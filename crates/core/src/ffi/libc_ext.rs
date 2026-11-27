@@ -257,6 +257,15 @@ unsafe extern "C" {
     pub(crate) fn closedir(dirp: *mut c_void) -> i32;
     #[cfg(unix)]
     pub(crate) fn symlink(target: *const u8, linkpath: *const u8) -> i32;
+    pub(crate) fn getnameinfo(
+        addr: *const c_void,
+        addrlen: u32,
+        host: *mut c_char,
+        hostlen: u32,
+        serv: *mut c_char,
+        servlen: u32,
+        flags: i32,
+    ) -> i32;
 }
 
 // `pthread_exit` force-unwinds the calling thread, so it keeps the `C-unwind` ABI its callers

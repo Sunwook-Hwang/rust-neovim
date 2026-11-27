@@ -236,19 +236,6 @@ struct SockAddrIn6 {
     sin6_scope_id: u32,
 }
 
-unsafe extern "C" {
-    #[link_name = "getnameinfo"]
-    fn getnameinfo_ffi(
-        addr: *const c_void,
-        addrlen: u32,
-        host: *mut c_char,
-        hostlen: u32,
-        serv: *mut c_char,
-        servlen: u32,
-        flags: i32,
-    ) -> i32;
-}
-
 fn posix_getnameinfo(ip: IpAddr, port: u16, flags: i32) -> UvResult<(String, String)> {
     let mut host_buf = [0u8; 1025];
     let mut serv_buf = [0u8; 32];
@@ -271,7 +258,7 @@ fn posix_getnameinfo(ip: IpAddr, port: u16, flags: i32) -> UvResult<(String, Str
             };
             // SAFETY: `sa`, `host_buf`, and `serv_buf` are valid live buffers with exact sizes.
             unsafe {
-                getnameinfo_ffi(
+                crate::ffi::libc_ext::getnameinfo(
                     (&raw const sa).cast(),
                     core::mem::size_of::<SockAddrIn>() as u32,
                     host_buf.as_mut_ptr().cast(),
@@ -302,7 +289,7 @@ fn posix_getnameinfo(ip: IpAddr, port: u16, flags: i32) -> UvResult<(String, Str
             };
             // SAFETY: `sa`, `host_buf`, and `serv_buf` are valid live buffers with exact sizes.
             unsafe {
-                getnameinfo_ffi(
+                crate::ffi::libc_ext::getnameinfo(
                     (&raw const sa).cast(),
                     core::mem::size_of::<SockAddrIn6>() as u32,
                     host_buf.as_mut_ptr().cast(),
