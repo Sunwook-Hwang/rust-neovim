@@ -6,7 +6,9 @@
 //! `grepformat`) directly through native editor APIs without invoking LuaJIT
 //! or eagerly booting the Steel VM.
 
+use core::cell::RefCell;
 use core::ptr;
+use std::collections::HashMap;
 use std::ffi::CString;
 
 use crate::api::autocmd::{AutocmdOptions, create_augroup, create_autocmd};
@@ -404,6 +406,103 @@ impl DefaultsHost for SteelDefaultsHost {
     }
 }
 
+thread_local! {
+    /// Active `Progress` autocmd items (`id -> percent`), mirroring `vim.ui.progress_status()`.
+    static PROGRESS_ITEMS: RefCell<HashMap<String, i64>> = RefCell::new(HashMap::new());
+}
+
+fn record_progress_event(data: &ScriptObject) {
+    let ScriptObject::Dict(entries) = data else {
+        return;
+    };
+    let mut id: Option<String> = None;
+    let mut percent: i64 = 0;
+    let mut status: Option<&str> = None;
+    for (k, v) in entries {
+        match k.as_str() {
+            "id" => match v {
+                ScriptObject::Str(s) if !s.is_empty() => id = Some(s.clone()),
+                ScriptObject::Int(n) => id = Some(n.to_string()),
+                _ => {}
+            },
+            "percent" => {
+                if let ScriptObject::Int(n) = v {
+                    percent = *n;
+                }
+            }
+            "status" => {
+                if let ScriptObject::Str(s) = v {
+                    status = Some(s.as_str());
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(id) = id else {
+        return;
+    };
+    let done = percent == 100 || matches!(status, Some("success" | "failed" | "cancel"));
+    PROGRESS_ITEMS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if done {
+            map.remove(&id);
+        } else {
+            map.insert(id, percent);
+        }
+    });
+}
+
+fn format_progress_status(items: &HashMap<String, i64>) -> String {
+    let count = items.len();
+    if count == 0 {
+        return String::new();
+    }
+    let sum: i64 = items.values().copied().sum();
+    let avg = sum.div_euclid(count as i64);
+    format!("{avg}%%({count}) ")
+}
+
+fn format_diagnostic_status(counts: &[usize; 5]) -> String {
+    use crate::runtime_rs::diagnostic::Severity;
+    let mut parts = Vec::new();
+    for sev in Severity::ALL {
+        let n = counts[sev as usize];
+        if n > 0 {
+            parts.push(format!("%#{}#{}:{n}", sev.hl_group(), sev.sign_text()));
+        }
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("{}%## ", parts.join(" "))
+    }
+}
+
+/// Evaluates native statusline helpers (`v:steel._rvim_stl_progress` /
+/// `v:steel._rvim_stl_diagnostic`) directly in Rust without invoking Lua or the Steel VM.
+pub(crate) fn eval_native_statusline_fn(name: &[u8]) -> Option<String> {
+    match name {
+        b"_rvim_stl_progress" => Some(PROGRESS_ITEMS.with(|c| format_progress_status(&c.borrow()))),
+        b"_rvim_stl_diagnostic" => {
+            #[cfg(test)]
+            {
+                Some(String::new())
+            }
+            #[cfg(not(test))]
+            {
+                // SAFETY: Called on the editor main thread during statusline evaluation.
+                let cur_buf = unsafe { crate::api::vim::nvim_get_current_buf() };
+                let counts = crate::runtime_rs::diagnostic::count(
+                    Some(cur_buf),
+                    &crate::runtime_rs::diagnostic::GetOpts::default(),
+                );
+                Some(format_diagnostic_status(&counts))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Native Vimscript equivalent of Neovim's default `'statusline'` (`options.lua:8723-8734`)
 /// without `v:lua` or `luaeval` calls on every redraw.
 pub(crate) const STEEL_DEFAULT_STATUSLINE: &str = concat!(
@@ -411,9 +510,11 @@ pub(crate) const STEEL_DEFAULT_STATUSLINE: &str = concat!(
     "%f %h%w%m%r ",
     "%{% &buftype ==# 'terminal' && &channel > 0 && get(nvim_get_chan_info(&channel), 'exitcode', -1) >= 0 ? printf('[Exit: %d]', nvim_get_chan_info(&channel).exitcode) : '' %}",
     "%=",
+    "%{% nvim_get_current_win() == str2nr(get(g:, 'actual_curwin', -1)) ? v:steel._rvim_stl_progress() : '' %}",
     "%{% &showcmdloc == 'statusline' ? '%-10.S ' : '' %}",
     "%{% exists('b:keymap_name') ? '<'..b:keymap_name..'> ' : '' %}",
     "%{% &busy > 0 ? '◐ ' : '' %}",
+    "%{% v:steel._rvim_stl_diagnostic() %}",
     "%{% &ruler ? ( &rulerformat == '' ? '%-14.(%l,%c%V%) %P' : &rulerformat ) : '' %}",
 );
 
@@ -426,6 +527,19 @@ pub(crate) unsafe fn init_defaults() {
     let mut host = SteelDefaultsHost;
     apply_defaults(&mut host);
     host.set_string_option("statusline", STEEL_DEFAULT_STATUSLINE);
+    let group_id = create_augroup("nvim.ui.progress_status", true).unwrap_or(-1);
+    let opts = AutocmdOptions {
+        group: (group_id >= 0).then_some(ScriptObject::Int(group_id)),
+        desc: Some("Tracks progress messages for Steel default statusline"),
+        ..AutocmdOptions::default()
+    };
+    let cb = native::register(|ev| {
+        if let NativeEvent::Autocmd(aev) = ev {
+            record_progress_event(&aev.data);
+        }
+        NativeResult::Value(ScriptObject::Nil)
+    });
+    let _ = create_autocmd(&["Progress"], opts, ScriptFn::native(cb));
 }
 
 #[cfg(test)]
@@ -449,6 +563,51 @@ mod tests {
         assert!(!STEEL_DEFAULT_STATUSLINE.contains("v:lua"));
         assert!(!STEEL_DEFAULT_STATUSLINE.contains("luaeval"));
         assert!(STEEL_DEFAULT_STATUSLINE.contains("nvim_get_chan_info"));
+        assert!(STEEL_DEFAULT_STATUSLINE.contains("v:steel._rvim_stl_progress()"));
+        assert!(STEEL_DEFAULT_STATUSLINE.contains("v:steel._rvim_stl_diagnostic()"));
         assert!(STEEL_DEFAULT_STATUSLINE.contains("&ruler"));
+    }
+
+    #[test]
+    fn native_statusline_progress_and_diagnostic_format_match_upstream() {
+        assert_eq!(format_diagnostic_status(&[0, 0, 0, 0, 0]), "");
+        assert_eq!(
+            format_diagnostic_status(&[0, 1, 2, 0, 0]),
+            "%#DiagnosticError#E:1 %#DiagnosticWarn#W:2%## "
+        );
+
+        let mut items = HashMap::new();
+        assert_eq!(format_progress_status(&items), "");
+        items.insert("p1".to_string(), 50);
+        assert_eq!(format_progress_status(&items), "50%%(1) ");
+        items.insert("p2".to_string(), 100);
+        assert_eq!(format_progress_status(&items), "75%%(2) ");
+
+        // Exercise Progress autocmd state transitions
+        PROGRESS_ITEMS.with(|c| c.borrow_mut().clear());
+        record_progress_event(&ScriptObject::Dict(vec![
+            ("id".to_string(), ScriptObject::Str("job1".to_string())),
+            ("percent".to_string(), ScriptObject::Int(40)),
+            (
+                "status".to_string(),
+                ScriptObject::Str("running".to_string()),
+            ),
+        ]));
+        assert_eq!(
+            eval_native_statusline_fn(b"_rvim_stl_progress").as_deref(),
+            Some("40%%(1) ")
+        );
+        record_progress_event(&ScriptObject::Dict(vec![
+            ("id".to_string(), ScriptObject::Str("job1".to_string())),
+            ("percent".to_string(), ScriptObject::Int(100)),
+            (
+                "status".to_string(),
+                ScriptObject::Str("success".to_string()),
+            ),
+        ]));
+        assert_eq!(
+            eval_native_statusline_fn(b"_rvim_stl_progress").as_deref(),
+            Some("")
+        );
     }
 }

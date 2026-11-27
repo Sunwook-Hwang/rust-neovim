@@ -112,6 +112,7 @@ unsafe fn get_buf(id: i32, e: *mut Error) -> i32 {
 
 /// Returns `(bufnr, row_0based, col_0based)` for window `id` (`0` = current window)
 /// without arena allocation or Lua entry.
+#[cfg(not(test))]
 pub(crate) unsafe fn win_buf_and_cursor(id: i32) -> Option<(i32, u32, u32)> {
     // SAFETY: Caller invokes on the editor main thread with initialized window/buffer hosts.
     unsafe {

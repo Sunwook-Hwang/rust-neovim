@@ -888,7 +888,19 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                     if let Some(steel_name) = steel_name {
                         argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
                         error = 5;
-                        crate::steel::commands::call_named(steel_name, args, count, result);
+                        if let Some(stl_str) =
+                            crate::steel::defaults::eval_native_statusline_fn(steel_name)
+                        {
+                            (*result).kind = STRING;
+                            (*result).data.string = crate::allocation::reovim_xmemdupz(
+                                stl_str.as_ptr().cast(),
+                                stl_str.len(),
+                                &raw const crate::foundations::memory_retired::reovim_allocation_host,
+                            )
+                            .cast();
+                        } else {
+                            crate::steel::commands::call_named(steel_name, args, count, result);
+                        }
                         retired::update_force_abort();
                         ret = 1;
                         break 'dispatch;
@@ -931,7 +943,17 @@ pub(super) unsafe fn call_simple_steel(name: &[u8], ret: *mut Value) {
     unsafe {
         (*ret).kind = NUMBER;
         (*ret).data.number = 0;
-        crate::steel::commands::call_named(name, ptr::null_mut(), 0, ret);
+        if let Some(stl_str) = crate::steel::defaults::eval_native_statusline_fn(name) {
+            (*ret).kind = STRING;
+            (*ret).data.string = crate::allocation::reovim_xmemdupz(
+                stl_str.as_ptr().cast(),
+                stl_str.len(),
+                &raw const crate::foundations::memory_retired::reovim_allocation_host,
+            )
+            .cast();
+        } else {
+            crate::steel::commands::call_named(name, ptr::null_mut(), 0, ret);
+        }
         retired::update_force_abort();
     }
 }
