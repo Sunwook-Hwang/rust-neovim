@@ -472,7 +472,7 @@ fn byte_offset_to_pos(
     origin_col: usize,
     byte_offset: usize,
 ) -> (usize, usize) {
-    let clamped = byte_offset.min(text.len());
+    let clamped = text.floor_char_boundary(byte_offset.min(text.len()));
     let prefix = &text[..clamped];
     let mut row = origin_row;
     let mut col = origin_col;
@@ -984,7 +984,11 @@ fn apply_edit_to_state(
     new_len: usize,
     target_idx: Option<usize>,
 ) {
-    let edit_end = (edit_start + old_len).min(state.text.len());
+    let raw_end = edit_start.saturating_add(old_len).min(state.text.len());
+    let edit_start = state
+        .text
+        .floor_char_boundary(edit_start.min(state.text.len()));
+    let edit_end = state.text.ceil_char_boundary(raw_end).max(edit_start);
     let actual_old_len = edit_end.saturating_sub(edit_start);
     let delta = new_len as isize - actual_old_len as isize;
     let new_end = edit_start + new_len;
@@ -1402,5 +1406,37 @@ mod tests {
 
         let zero = session.jump(1).expect("should jump to $0");
         assert_eq!((zero.start_byte, zero.end_byte), (7, 7));
+    }
+
+    #[test]
+    fn byte_offset_to_pos_snaps_mid_multibyte_char() {
+        // "한글" = 6 UTF-8 bytes (3 + 3); byte 1 is inside '한', byte 4 is inside '글'.
+        assert_eq!(byte_offset_to_pos("한글", 2, 5, 1), (2, 5));
+        assert_eq!(byte_offset_to_pos("한글", 2, 5, 4), (2, 8));
+        // "🚀a" = 5 UTF-8 bytes (4 + 1); bytes 1..=3 are inside '🚀'.
+        assert_eq!(byte_offset_to_pos("🚀a", 0, 0, 1), (0, 0));
+        assert_eq!(byte_offset_to_pos("🚀a", 0, 0, 3), (0, 0));
+        assert_eq!(byte_offset_to_pos("🚀a", 0, 0, 4), (0, 4));
+    }
+
+    #[test]
+    fn on_text_change_snaps_mid_utf8_boundaries_for_hangul_and_emoji() {
+        let mut hangul = SnippetSession::new();
+        hangul
+            .expand("${1:한글} $0", 0, 0, &SnippetEnv::new())
+            .expect("expand hangul");
+        // Byte col 1 is mid-'한', old_len 1 lands inside '한'; must not panic.
+        hangul.on_text_change(0, 1, 1, 2);
+        let spans = hangul.spans().expect("hangul session stays active");
+        assert!(spans.iter().any(|s| s.index == 0));
+
+        let mut emoji = SnippetSession::new();
+        emoji
+            .expand("${1:🚀✨} $0", 0, 0, &SnippetEnv::new())
+            .expect("expand emoji");
+        // Byte col 2 is mid-'🚀', old_len 3 lands inside '✨'; must not panic.
+        emoji.on_text_change(0, 2, 3, 1);
+        let spans = emoji.spans().expect("emoji session stays active");
+        assert!(spans.iter().any(|s| s.index == 0));
     }
 }
