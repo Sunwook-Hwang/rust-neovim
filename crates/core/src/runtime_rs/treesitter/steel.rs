@@ -13,7 +13,7 @@ use steel::steel_vm::builtin::{Arity, BuiltInModule};
 use steel::steel_vm::register_fn::RegisterFn;
 use steel::{SteelErr, SteelVal};
 
-use super::{language, start_in_editor, stop_in_editor};
+use super::{highlights_in_range, is_active_in_editor, language, start_in_editor, stop_in_editor};
 
 #[path = "steel_ql.rs"]
 mod steel_ql;
@@ -169,6 +169,56 @@ fn ts_language_get_filetypes(lang: String) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn ts_active(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let bufnr = match args.first() {
+            Some(SteelVal::IntV(n)) => *n as i32,
+            None => 0,
+            _ => {
+                return Err(SteelErr::new(
+                    ErrorKind::TypeMismatch,
+                    "ts-active? expects ([bufnr])".to_string(),
+                ));
+            }
+        };
+        Ok(SteelVal::BoolV(is_active_in_editor(bufnr)))
+    })
+}
+
+fn ts_highlights_in_range(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let (bufnr, top, bot) = match args {
+            [SteelVal::IntV(b), SteelVal::IntV(t), SteelVal::IntV(e)] => {
+                (*b as i32, (*t).max(0) as u32, (*e).max(0) as u32)
+            }
+            _ => {
+                return Err(SteelErr::new(
+                    ErrorKind::TypeMismatch,
+                    "ts-highlights-in-range expects (bufnr top bot)".to_string(),
+                ));
+            }
+        };
+        let spans = highlights_in_range(bufnr, top, bot);
+        let items = spans.into_iter().map(|s| {
+            let hl = format!("@{}", s.capture);
+            let conceal = match s.conceal {
+                Some(c) => SteelVal::StringV(c.into()),
+                None => SteelVal::BoolV(false),
+            };
+            SteelVal::VectorV(SteelVector::from_iter([
+                SteelVal::IntV(s.start_row as isize),
+                SteelVal::IntV(s.start_col as isize),
+                SteelVal::IntV(s.end_row as isize),
+                SteelVal::IntV(s.end_col as isize),
+                SteelVal::StringV(hl.into()),
+                SteelVal::IntV(s.priority as isize),
+                conceal,
+            ]))
+        });
+        Ok(SteelVal::VectorV(SteelVector::from_iter(items)))
+    })
+}
+
 /// Builds the `rvim/treesitter` Steel `BuiltInModule` for registration by Chunk B.
 pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/treesitter");
@@ -182,6 +232,12 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_fn("ts-language-get-filetypes", ts_language_get_filetypes);
     m.register_native_fn("ts-start", ts_start, Arity::Range(0, 2));
     m.register_native_fn("ts-stop", ts_stop, Arity::Range(0, 1));
+    m.register_native_fn("ts-active?", ts_active, Arity::Range(0, 1));
+    m.register_native_fn(
+        "ts-highlights-in-range",
+        ts_highlights_in_range,
+        Arity::Exact(3),
+    );
     steel_ql::register(&mut m);
     m
 }

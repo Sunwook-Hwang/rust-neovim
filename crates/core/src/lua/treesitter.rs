@@ -503,8 +503,8 @@ binding!(reovim_ts_node_named_descendant_for_range, (s), {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Range {
-    start: Point,
-    end: Point,
+    pub(crate) start: Point,
+    pub(crate) end: Point,
     start_byte: u32,
     end_byte: u32,
 }

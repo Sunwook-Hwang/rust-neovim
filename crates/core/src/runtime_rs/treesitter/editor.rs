@@ -437,31 +437,42 @@ fn take_edits(buf: i32) -> Option<Vec<crate::lua::converter::treesitter::Edit>> 
 struct ActiveHighlightBuf {
     lang: String,
     ts_lang: *const c_void,
-    rendered_tick: i64,
-    rendered_ranges_by_win: HashMap<i32, (u32, u32)>,
 }
 
-/// Checks whether `(top, bot)` is already covered for `win_id` (or another window on the same tick).
-fn range_already_rendered(
-    rendered_tick: i64,
-    tick: i64,
-    rendered_ranges_by_win: &HashMap<i32, (u32, u32)>,
-    win_id: i32,
-    top: u32,
-    bot: u32,
+/// Decides whether a highlight span `[span_start, span_end)` should be emitted during an
+/// `on_range` callback for `[range_start, range_end)`, given the end of the previous
+/// `on_range` call in the same window redraw (`prev_emitted_end`).
+///
+/// Monotonic `on_range` calls keep active multiline/wide spans in `decor_state` across
+/// rows and column chunks, so any span starting strictly before `prev_emitted_end` was
+/// already inserted on an earlier chunk of this redraw.
+fn should_emit_span_for_range(
+    span_start: (u32, u32),
+    span_end: (u32, u32),
+    range_start: (u32, u32),
+    range_end: (u32, u32),
+    prev_emitted_end: Option<(u32, u32)>,
 ) -> bool {
-    if rendered_tick != tick {
+    if span_end <= range_start || span_start >= range_end {
         return false;
     }
-    if let Some(&(rtop, rbot)) = rendered_ranges_by_win.get(&win_id)
-        && top >= rtop
-        && bot <= rbot
+    if let Some(prev_end) = prev_emitted_end
+        && span_start < prev_end
     {
-        return true;
+        return false;
     }
-    rendered_ranges_by_win
-        .values()
-        .any(|&(rtop, rbot)| top >= rtop && bot <= rbot)
+    true
+}
+
+/// Converts `reovim_decor_providers_invoke_range`'s half-open `(start_row, start_col)..(end_row, end_col)`
+/// into an inclusive row range `(top, bot)` for Tree-sitter queries.
+fn range_to_inclusive_rows(start_row: u32, end_row: u32, end_col: u32) -> (u32, u32) {
+    let bot = if end_col == 0 && end_row > start_row {
+        end_row - 1
+    } else {
+        end_row
+    };
+    (start_row, bot.max(start_row))
 }
 
 /// Selects indices of `InlineRange`s overlapping `[top, bot]` (inclusive).
@@ -475,7 +486,12 @@ fn overlapping_inline_indices(ranges: &[InlineRange], top: u32, bot: u32) -> Vec
 }
 
 #[cfg(not(test))]
-const EAGER_LINE_THRESHOLD: i64 = 64;
+#[derive(Default, Clone, Copy)]
+struct RedrawRangeCursor {
+    win_id: i32,
+    buf_handle: i32,
+    last_end: Option<(u32, u32)>,
+}
 
 thread_local! {
     /// Cached `TSLanguage *` pointers loaded via `DynamicLibrary::keep_loaded`.
@@ -501,9 +517,13 @@ thread_local! {
     #[cfg(not(test))]
     static ACTIVE_HIGHLIGHT_BUFS: RefCell<HashMap<i32, ActiveHighlightBuf>> =
         RefCell::new(HashMap::new());
-    /// Whether the shared `decoration_provider::set_on_win` callback is currently registered.
+    /// Whether the shared `decoration_provider` `on_win` / `on_range` callbacks are registered.
     #[cfg(not(test))]
-    static ON_WIN_REGISTERED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    static PROVIDERS_REGISTERED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    /// Monotonic `on_range` deduplication cursor for the active window redraw.
+    #[cfg(not(test))]
+    static REDRAW_RANGE_CURSOR: core::cell::Cell<RedrawRangeCursor> =
+        const { core::cell::Cell::new(RedrawRangeCursor { win_id: 0, buf_handle: 0, last_end: None }) };
     /// Monotonic generation token for `AsyncParseJob` to reject stale `uv::schedule` callbacks.
     #[cfg(not(test))]
     static ASYNC_JOB_GEN: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
@@ -528,7 +548,7 @@ use crate::ffi::treesitter::{
     ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_match,
     ts_query_cursor_set_point_range, ts_query_delete, ts_query_new, ts_query_pattern_count,
     ts_query_predicates_for_pattern, ts_query_string_value_for_id, ts_tree_delete, ts_tree_edit,
-    ts_tree_root_node,
+    ts_tree_get_changed_ranges, ts_tree_root_node,
 };
 use crate::lua::converter::treesitter::PredicateStep;
 #[cfg(not(test))]
@@ -1573,18 +1593,37 @@ fn resolve_capture_hl_id(capture: &str, lang: &str) -> i32 {
 }
 
 #[cfg(not(test))]
-unsafe fn apply_spans_to_buffer(
-    buf_ptr: *mut c_void,
+#[derive(Clone, Copy)]
+struct EphemeralRangeWindow {
+    start: (u32, u32),
+    end: (u32, u32),
+    prev_emitted_end: Option<(u32, u32)>,
+}
+
+#[cfg(not(test))]
+unsafe fn apply_spans_ephemeral(
+    state: *mut crate::decoration::DecorState,
     ns_id: u32,
     lang: &str,
     spans: &[AppliedSpan],
+    window: EphemeralRangeWindow,
+    subpriority: u16,
 ) {
-    // SAFETY: `buf_ptr` is a live `buf_T` with initialized extmark/decoration hosts.
+    // SAFETY: `state` is `decor_state` during `reovim_decor_providers_invoke_range`.
     unsafe {
         let decor_host = (&raw const crate::decoration_retired::reovim_decoration_host)
             .cast::<crate::decoration::DecorationHost>();
         let mut hl_cache: HashMap<&str, i32> = HashMap::new();
         for span in spans {
+            if !should_emit_span_for_range(
+                (span.start_row, span.start_col),
+                (span.end_row, span.end_col),
+                window.start,
+                window.end,
+                window.prev_emitted_end,
+            ) {
+                continue;
+            }
             let hl = if span.capture.is_empty() || is_spell_capture(&span.capture) {
                 0
             } else {
@@ -1609,55 +1648,33 @@ unsafe fn apply_spans_to_buffer(
             if hl <= 0 && (flags & 64) == 0 && span.url.is_none() {
                 continue;
             }
-            let inline_hl = crate::decoration::InlineHighlight {
+            let inline = crate::decoration::InlineHighlight {
                 flags,
                 priority: span.priority,
                 highlight: hl,
                 conceal_char,
             };
-            let decor = if let Some(ref url_str) = span.url {
-                let mut sh = crate::decoration::reovim_decor_sh_from_inline(inline_hl, decor_host);
-                let url_ptr = crate::allocation::reovim_xmemdupz(
+            let mut sh = crate::decoration::reovim_decor_sh_from_inline(inline, decor_host);
+            if let Some(ref url_str) = span.url {
+                sh.url = crate::allocation::reovim_xmemdupz(
                     url_str.as_ptr().cast(),
                     url_str.len(),
                     &raw const crate::foundations::memory_retired::reovim_allocation_host,
                 )
                 .cast::<u8>();
-                sh.url = url_ptr;
-                sh.next = u32::MAX;
-                let sign_index = crate::decoration::reovim_decor_put_sh(sh, decor_host);
-                crate::decoration::InlineDecoration {
-                    ext: true,
-                    data: crate::decoration::InlineData {
-                        ext: crate::decoration::ExtDecoration {
-                            sign_index,
-                            virtual_text: ptr::null_mut(),
-                        },
-                    },
-                }
-            } else {
-                crate::decoration::InlineDecoration {
-                    ext: false,
-                    data: crate::decoration::InlineData {
-                        highlight: inline_hl,
-                    },
-                }
-            };
-            crate::extmark::extmark_set(
-                buf_ptr,
-                ns_id,
-                ptr::null_mut(),
+            }
+            crate::decoration::reovim_decor_range_add_sh(
+                state,
                 span.start_row as i32,
                 span.start_col as i32,
                 span.end_row as i32,
                 span.end_col as i32,
-                decor,
-                1 << 8, // kMTMetaInline
+                &mut sh,
                 true,
-                false,
-                true,
-                false,
-                ptr::null_mut(),
+                ns_id,
+                0,
+                subpriority,
+                decor_host,
             );
         }
     }
@@ -1695,13 +1712,7 @@ fn schedule_async_parse(buf_handle: i32, lang: String, expected_gen: u64) {
 }
 
 #[cfg(not(test))]
-unsafe fn trigger_async_redraw(buf_handle: i32, buf_ptr: *mut c_void) {
-    ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
-        if let Some(entry) = cell.borrow_mut().get_mut(&buf_handle) {
-            entry.rendered_tick = -1;
-            entry.rendered_ranges_by_win.clear();
-        }
-    });
+unsafe fn trigger_async_redraw(buf_ptr: *mut c_void) {
     // SAFETY: `buf_ptr` is a live `buf_T`; `40` = `UPD_NOT_VALID`.
     unsafe { crate::screen::retired::redraw_buf_later(buf_ptr, 40) };
 }
@@ -1856,7 +1867,7 @@ unsafe fn resume_async_parse(buf_handle: i32, lang: &str, expected_gen: u64) {
             schedule_async_parse(buf_handle, lang.to_string(), generation);
         }
         if need_redraw {
-            trigger_async_redraw(buf_handle, buf_ptr);
+            trigger_async_redraw(buf_ptr);
         }
     }
 }
@@ -1910,64 +1921,9 @@ pub fn get_captures_at_cursor_in_editor(win: i32) -> Vec<String> {
         let mut captures = Vec::new();
         PARSED_TREE_CACHE.with(|cache_cell| {
             let mut cache = cache_cell.borrow_mut();
-            let cached = cache
-                .entry((buf_handle, lang.clone()))
-                .or_insert_with(|| CachedBufTree {
-                    cached_tick: -1,
-                    text_len: 0,
-                    tree: ptr::null_mut(),
-                    inline_span_cache: HashMap::new(),
-                    inline_tree_cache: None,
-                    last_applied_edits: Vec::new(),
-                    async_job: None,
-                    timed_out_tick: None,
-                });
-            if cached.cached_tick != tick || cached.tree.is_null() {
-                let text = read_buffer_text(buf_handle, buf_ptr);
-                let edits = take_edits(buf_handle);
-                let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
-                let old_len = cached.text_len;
-                let mut applied = Vec::new();
-                let reuse = match edits {
-                    Some(edits)
-                        if !old_tree.is_null()
-                            && !edits.is_empty()
-                            && cached.cached_tick >= 0
-                            && edits.iter().fold(cached.text_len as i64, |len, e| {
-                                len + e.new_end_byte as i64 - e.old_end_byte as i64
-                            }) == text.len() as i64 =>
-                    {
-                        for edit in &edits {
-                            ts_tree_edit(old_tree, edit);
-                        }
-                        applied = edits;
-                        old_tree
-                    }
-                    _ => ptr::null_mut(),
-                };
-                if !old_tree.is_null() && reuse.is_null() {
-                    ts_tree_delete(old_tree);
-                }
-                cached.text_len = text.len();
-                cached.last_applied_edits.clear();
-                cached.async_job = None;
-                cached.timed_out_tick = None;
-                if text.is_empty() {
-                    if !reuse.is_null() {
-                        ts_tree_delete(reuse);
-                    }
-                    cached.inline_tree_cache = None;
-                } else {
-                    let tree = parse_text_to_tree_with_old(ts_lang, &text, reuse);
-                    if !reuse.is_null() {
-                        verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
-                        ts_tree_delete(reuse);
-                    }
-                    cached.last_applied_edits = applied;
-                    cached.tree = tree;
-                }
-                cached.cached_tick = tick;
-            }
+            let (cached, _) = ensure_tree_parsed_in_cache(
+                &mut cache, buf_handle, buf_ptr, &lang, ts_lang, tick, None, false,
+            );
             if cached.tree.is_null() {
                 return;
             }
@@ -2016,125 +1972,102 @@ pub fn get_captures_at_cursor_in_editor(win: i32) -> Vec<String> {
 }
 
 #[cfg(not(test))]
-unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u32) {
-    // SAFETY: Editor hosts are initialized on the main thread.
+#[allow(clippy::too_many_arguments)]
+unsafe fn ensure_tree_parsed_in_cache<'a>(
+    cache: &'a mut HashMap<(i32, String), CachedBufTree>,
+    buf_handle: i32,
+    buf_ptr: *mut c_void,
+    lang: &str,
+    ts_lang: *const c_void,
+    tick: i64,
+    budget_ns: Option<u64>,
+    schedule_redraws: bool,
+) -> (&'a mut CachedBufTree, Option<u64>) {
+    // SAFETY: Editor hosts are initialized on the main thread; `buf_ptr` is a live `buf_T`.
     unsafe {
-        let buf_ptr = find_buffer_ptr(buf_handle);
-        if buf_ptr.is_null() {
-            return;
+        let key = (buf_handle, lang.to_string());
+        if cache.len() >= MAX_CACHED_TREES && !cache.contains_key(&key) {
+            ACTIVE_HIGHLIGHT_BUFS.with(|active_cell| {
+                let active = active_cell.borrow();
+                cache.retain(|(b, _), _| active.contains_key(b));
+            });
+            if cache.len() >= MAX_CACHED_TREES {
+                cache.clear();
+            }
         }
-        let ns_id = get_hl_namespace();
-        let tick = get_changedtick(buf_handle);
-
-        let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
-            let map = cell.borrow();
-            let entry = map.get(&buf_handle)?;
-            if range_already_rendered(
-                entry.rendered_tick,
-                tick,
-                &entry.rendered_ranges_by_win,
-                win_id,
-                top,
-                bot,
-            ) {
-                return None;
-            }
-            Some((entry.lang.clone(), entry.ts_lang, entry.rendered_tick))
+        let cached = cache.entry(key).or_insert_with(|| CachedBufTree {
+            cached_tick: -1,
+            text_len: 0,
+            tree: ptr::null_mut(),
+            inline_span_cache: HashMap::new(),
+            inline_tree_cache: None,
+            last_applied_edits: Vec::new(),
+            async_job: None,
+            timed_out_tick: None,
         });
-        let Some((lang, ts_lang, prev_rendered_tick)) = active_meta else {
-            return;
-        };
-
-        let sync_only = force_sync_parsing();
-        let budget_ns = (!sync_only).then_some(PARSE_TIMEOUT_NS);
-        let mut tree_reparsed = false;
-        let mut deferred_async = false;
-        let mut spawned_async_gen: Option<u64> = None;
-        PARSED_TREE_CACHE.with(|cache_cell| {
-            let mut cache = cache_cell.borrow_mut();
-            if cache.len() >= MAX_CACHED_TREES && !cache.contains_key(&(buf_handle, lang.clone())) {
-                // Evict inactive buffers first; if still at capacity, drop all stale entries.
-                ACTIVE_HIGHLIGHT_BUFS.with(|active_cell| {
-                    let active = active_cell.borrow();
-                    cache.retain(|(b, _), _| active.contains_key(b));
-                });
-                if cache.len() >= MAX_CACHED_TREES {
-                    cache.clear();
-                }
-            }
-            let cached = cache
-                .entry((buf_handle, lang.clone()))
-                .or_insert_with(|| CachedBufTree {
-                    cached_tick: -1,
-                    text_len: 0,
-                    tree: ptr::null_mut(),
-                    inline_span_cache: HashMap::new(),
-                    inline_tree_cache: None,
-                    last_applied_edits: Vec::new(),
-                    async_job: None,
-                    timed_out_tick: None,
-                });
-            // While an async parse is already in flight for this buffer, skip starting a
-            // competing synchronous parse on rapid keystrokes (matches upstream
-            // `highlighter.lua`'s `if not highlighter.parsing` guard).
-            if cached.async_job.is_some() {
-                deferred_async = true;
-                return;
-            }
-            // If this exact tick already hit `MAX_ASYNC_PARSE_NS`, don't restart a 2 s
-            // parse on every subsequent redraw until the buffer actually changes again.
-            if should_skip_timed_out_tick(cached.timed_out_tick, tick) {
-                deferred_async = true;
-                return;
-            }
+        if budget_ns.is_some()
+            && (cached.async_job.is_some()
+                || should_skip_timed_out_tick(cached.timed_out_tick, tick))
+        {
+            return (cached, None);
+        }
+        if budget_ns.is_some() {
             cached.timed_out_tick = None;
-
-            if cached.cached_tick != tick || cached.tree.is_null() {
-                let text = read_buffer_text(buf_handle, buf_ptr);
-                let edits = take_edits(buf_handle);
-                let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
-                let old_len = cached.text_len;
-                let mut applied = Vec::new();
-                let reuse = match edits {
-                    // A change that sent no on_bytes (e.g. the 'inccommand' preview and its
-                    // restore) would leave the edited tree out of sync: only reuse it when edits
-                    // were logged and they account for the new length.
-                    Some(edits)
-                        if !old_tree.is_null()
-                            && !edits.is_empty()
-                            && cached.cached_tick >= 0
-                            && edits.iter().fold(cached.text_len as i64, |len, e| {
-                                len + e.new_end_byte as i64 - e.old_end_byte as i64
-                            }) == text.len() as i64 =>
-                    {
-                        for edit in &edits {
-                            ts_tree_edit(old_tree, edit);
-                        }
-                        applied = edits;
-                        old_tree
+        }
+        if cached.cached_tick != tick || cached.tree.is_null() {
+            let had_prev = cached.cached_tick >= 0;
+            let text = read_buffer_text(buf_handle, buf_ptr);
+            let edits = take_edits(buf_handle);
+            let old_tree = core::mem::replace(&mut cached.tree, ptr::null_mut());
+            let old_len = cached.text_len;
+            let mut applied = Vec::new();
+            let reuse = match edits {
+                // A change that sent no on_bytes (e.g. the 'inccommand' preview and its
+                // restore) would leave the edited tree out of sync: only reuse it when edits
+                // were logged and they account for the new length.
+                Some(edits)
+                    if !old_tree.is_null()
+                        && !edits.is_empty()
+                        && had_prev
+                        && edits.iter().fold(cached.text_len as i64, |len, e| {
+                            len + e.new_end_byte as i64 - e.old_end_byte as i64
+                        }) == text.len() as i64 =>
+                {
+                    for edit in &edits {
+                        ts_tree_edit(old_tree, edit);
                     }
-                    _ => ptr::null_mut(),
-                };
-                if !old_tree.is_null() && reuse.is_null() {
-                    ts_tree_delete(old_tree);
+                    applied = edits;
+                    old_tree
                 }
-                cached.text_len = text.len();
-                cached.last_applied_edits.clear();
-                if text.is_empty() {
-                    if !reuse.is_null() {
-                        ts_tree_delete(reuse);
-                    }
-                    cached.inline_tree_cache = None;
-                } else {
+                _ => ptr::null_mut(),
+            };
+            if !old_tree.is_null() && reuse.is_null() {
+                ts_tree_delete(old_tree);
+            }
+            cached.text_len = text.len();
+            cached.last_applied_edits.clear();
+            if budget_ns.is_none() {
+                cached.async_job = None;
+                cached.timed_out_tick = None;
+            }
+            if text.is_empty() {
+                if !reuse.is_null() {
+                    ts_tree_delete(reuse);
+                }
+                cached.inline_tree_cache = None;
+                if schedule_redraws && had_prev {
+                    crate::screen::retired::redraw_buf_later(buf_ptr, 40);
+                }
+            } else {
+                let tree = if budget_ns.is_some() {
                     let parser = take_reusable_parser();
                     if !parser.is_null() {
                         ts_parser_reset(parser);
                     }
                     let t0 = crate::os_time::reovim_os_hrtime();
-                    let tree = parse_with_budget(parser, ts_lang, &text, reuse, budget_ns);
+                    let t = parse_with_budget(parser, ts_lang, &text, reuse, budget_ns);
                     let elapsed = crate::os_time::reovim_os_hrtime().saturating_sub(t0);
-                    if tree.is_null() && budget_ns.is_some() && !parser.is_null() {
-                        // Exceeded 3 ms frame budget: continue asynchronously in 3 ms slices.
+                    if t.is_null() && !parser.is_null() {
                         let generation = next_async_job_gen();
                         cached.async_job = Some(AsyncParseJob {
                             generation,
@@ -2148,35 +2081,154 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
                             text,
                             elapsed_ns: elapsed,
                         });
-                        deferred_async = true;
-                        spawned_async_gen = Some(generation);
-                        return;
+                        return (cached, Some(generation));
                     }
                     return_reusable_parser(parser);
-                    if !reuse.is_null() {
-                        verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
-                        ts_tree_delete(reuse);
+                    t
+                } else {
+                    parse_text_to_tree_with_old(ts_lang, &text, reuse)
+                };
+                if !reuse.is_null() {
+                    verify_incremental_tree(ts_lang, &text, tree, old_len, &applied);
+                    if schedule_redraws && !tree.is_null() {
+                        let mut count: u32 = 0;
+                        let ranges = ts_tree_get_changed_ranges(reuse, tree, &raw mut count);
+                        if !ranges.is_null() {
+                            let slice = core::slice::from_raw_parts(ranges, count as usize);
+                            for r in slice {
+                                let start_lnum = (r.start.row as i32).saturating_add(1);
+                                let end_lnum = (r.end.row as i32).saturating_add(1);
+                                crate::screen::retired::redraw_buf_range_later(
+                                    buf_ptr, start_lnum, end_lnum,
+                                );
+                            }
+                            crate::ffi::libc_ext::free(ranges.cast());
+                        }
                     }
-                    cached.last_applied_edits = applied;
-                    cached.tree = tree;
+                    ts_tree_delete(reuse);
+                } else if schedule_redraws && had_prev {
+                    crate::screen::retired::redraw_buf_later(buf_ptr, 40);
                 }
-                cached.cached_tick = tick;
-                tree_reparsed = true;
+                cached.last_applied_edits = applied;
+                cached.tree = tree;
             }
+            cached.cached_tick = tick;
+        }
+        (cached, None)
+    }
+}
 
-            if tree_reparsed || prev_rendered_tick != tick {
-                crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
-            } else {
-                crate::extmark::extmark_clear(
-                    buf_ptr,
-                    ns_id,
-                    top as i32,
-                    0,
-                    bot.saturating_add(1) as i32,
-                    0,
-                );
+#[cfg(not(test))]
+unsafe fn prepare_window_tree(buf_handle: i32, win_id: i32) {
+    // SAFETY: Editor hosts are initialized on the main thread.
+    unsafe {
+        REDRAW_RANGE_CURSOR.set(RedrawRangeCursor {
+            win_id,
+            buf_handle,
+            last_end: None,
+        });
+        let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            let map = cell.borrow();
+            let entry = map.get(&buf_handle)?;
+            Some((entry.lang.clone(), entry.ts_lang))
+        });
+        let Some((lang, ts_lang)) = active_meta else {
+            return;
+        };
+        let buf_ptr = find_buffer_ptr(buf_handle);
+        if buf_ptr.is_null() {
+            return;
+        }
+        let tick = get_changedtick(buf_handle);
+        let budget_ns = (!force_sync_parsing()).then_some(PARSE_TIMEOUT_NS);
+        let spawned_async_gen = PARSED_TREE_CACHE.with(|cache_cell| {
+            let mut cache = cache_cell.borrow_mut();
+            let (_, generation) = ensure_tree_parsed_in_cache(
+                &mut cache, buf_handle, buf_ptr, &lang, ts_lang, tick, budget_ns, true,
+            );
+            generation
+        });
+        if let Some(generation) = spawned_async_gen {
+            schedule_async_parse(buf_handle, lang, generation);
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn on_range_callback(
+    win_id: i32,
+    buf_handle: i32,
+    start_row: i32,
+    start_col: i32,
+    end_row: i32,
+    end_col: i32,
+) {
+    let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+        let map = cell.borrow();
+        let entry = map.get(&buf_handle)?;
+        Some((entry.lang.clone(), entry.ts_lang))
+    });
+    let Some((lang, ts_lang)) = active_meta else {
+        return;
+    };
+
+    // SAFETY: Invoked on the editor main thread during `reovim_decor_providers_invoke_range`.
+    unsafe {
+        let buf_ptr = find_buffer_ptr(buf_handle);
+        if buf_ptr.is_null() {
+            return;
+        }
+        let state = (&raw mut crate::startup::globals_retired::decor_state)
+            .cast::<crate::decoration::DecorState>();
+        let win = (*state).window;
+        if win.is_null()
+            || *win
+                .cast::<u8>()
+                .add(crate::value::window::WIN_BUFFER)
+                .cast::<*mut c_void>()
+                != buf_ptr
+        {
+            return;
+        }
+
+        let sr = start_row.max(0) as u32;
+        let sc = start_col.max(0) as u32;
+        let er = end_row.max(0) as u32;
+        let ec = end_col.max(0) as u32;
+        if (er, ec) <= (sr, sc) {
+            return;
+        }
+
+        let mut cursor = REDRAW_RANGE_CURSOR.get();
+        if cursor.win_id != win_id || cursor.buf_handle != buf_handle {
+            cursor = RedrawRangeCursor {
+                win_id,
+                buf_handle,
+                last_end: None,
+            };
+        }
+        let prev_emitted_end = cursor.last_end;
+        let (top, bot) = range_to_inclusive_rows(sr, er, ec);
+        let ns_id = get_hl_namespace();
+        let tick = get_changedtick(buf_handle);
+
+        let budget_ns = (!force_sync_parsing()).then_some(PARSE_TIMEOUT_NS);
+        let mut deferred_async = false;
+        let mut spawned_async_gen: Option<u64> = None;
+        PARSED_TREE_CACHE.with(|cache_cell| {
+            let mut cache = cache_cell.borrow_mut();
+            let (cached, root_gen) = ensure_tree_parsed_in_cache(
+                &mut cache, buf_handle, buf_ptr, &lang, ts_lang, tick, budget_ns, false,
+            );
+            if let Some(generation) = root_gen {
+                deferred_async = true;
+                spawned_async_gen = Some(generation);
+                return;
             }
-            if cached.tree.is_null() {
+            if cached.async_job.is_some()
+                || should_skip_timed_out_tick(cached.timed_out_tick, tick)
+                || cached.tree.is_null()
+            {
                 return;
             }
             let spans = query_spans_on_tree(
@@ -2188,7 +2240,12 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
                 0,
                 0,
             );
-            apply_spans_to_buffer(buf_ptr, ns_id, &lang, &spans);
+            let range_window = EphemeralRangeWindow {
+                start: (sr, sc),
+                end: (er, ec),
+                prev_emitted_end,
+            };
+            apply_spans_ephemeral(state, ns_id, &lang, &spans, range_window, 1);
 
             if lang == "markdown"
                 && let Ok(inline_lang) = load_ts_language("markdown_inline")
@@ -2200,7 +2257,7 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
                     bot,
                     &mut visible_inlines,
                 );
-                let applied_edits = core::mem::take(&mut cached.last_applied_edits);
+                let applied_edits = &cached.last_applied_edits;
                 for range in &visible_inlines {
                     let local_top = top.saturating_sub(range.start_row);
                     let local_bot = bot.saturating_sub(range.start_row);
@@ -2341,7 +2398,14 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
                     };
                     let clipped =
                         clip_spans_to_included_ranges(raw_spans, &range.included_subranges);
-                    apply_spans_to_buffer(buf_ptr, ns_id, "markdown_inline", &clipped);
+                    apply_spans_ephemeral(
+                        state,
+                        ns_id,
+                        "markdown_inline",
+                        &clipped,
+                        range_window,
+                        2,
+                    );
                 }
             }
         });
@@ -2352,27 +2416,14 @@ unsafe fn highlight_buffer_range(buf_handle: i32, win_id: i32, top: u32, bot: u3
             }
             return;
         }
-
-        ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
-            if let Some(entry) = cell.borrow_mut().get_mut(&buf_handle) {
-                if entry.rendered_tick != tick {
-                    entry.rendered_ranges_by_win.clear();
-                    entry.rendered_tick = tick;
-                }
-                if entry.rendered_ranges_by_win.len() >= 32
-                    && !entry.rendered_ranges_by_win.contains_key(&win_id)
-                {
-                    entry.rendered_ranges_by_win.clear();
-                }
-                entry.rendered_ranges_by_win.insert(win_id, (top, bot));
-            }
-        });
+        cursor.last_end = Some((er, ec));
+        REDRAW_RANGE_CURSOR.set(cursor);
     }
 }
 
 #[cfg(not(test))]
-unsafe fn ensure_on_win_registered(ns_id: u32) {
-    if ON_WIN_REGISTERED.get() {
+unsafe fn ensure_providers_registered(ns_id: u32) {
+    if PROVIDERS_REGISTERED.get() {
         return;
     }
     let cb = crate::script::ScriptFn::from_closure(|args| {
@@ -2380,19 +2431,121 @@ unsafe fn ensure_on_win_registered(ns_id: u32) {
             _,
             crate::script::Object::Int(win),
             crate::script::Object::Int(buf),
-            crate::script::Object::Int(top),
-            crate::script::Object::Int(bot),
+            _,
+            _,
         ] = args
         {
-            let top = (*top).max(0) as u32;
-            let bot = (*bot).max(0) as u32;
             // SAFETY: Invoked on the editor main thread from `reovim_decor_providers_invoke_win`.
-            unsafe { highlight_buffer_range(*buf as i32, *win as i32, top, bot) };
+            unsafe { prepare_window_tree(*buf as i32, *win as i32) };
         }
         Ok(crate::script::Object::Nil)
     });
-    if crate::decoration_provider::set_on_win(ns_id, Some(cb)).is_ok() {
-        ON_WIN_REGISTERED.set(true);
+    if crate::decoration_provider::set_on_win(ns_id, Some(cb)).is_ok()
+        && crate::decoration_provider::set_on_range(ns_id, Some(on_range_callback)).is_ok()
+    {
+        PROVIDERS_REGISTERED.set(true);
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn unregister_providers_if_needed() {
+    if PROVIDERS_REGISTERED.get() {
+        // SAFETY: Editor main thread; unregisters shared `on_win` and `on_range` callbacks.
+        let ns_id = unsafe { get_hl_namespace() };
+        let _ = crate::decoration_provider::set_on_win(ns_id, None);
+        let _ = crate::decoration_provider::set_on_range(ns_id, None);
+        PROVIDERS_REGISTERED.set(false);
+    }
+}
+
+/// Returns `true` if editor Tree-sitter highlighting is currently active for `bufnr`.
+pub fn is_active_in_editor(bufnr: i32) -> bool {
+    #[cfg(not(test))]
+    {
+        // SAFETY: Editor main thread.
+        let buf_handle = unsafe { resolve_buf_handle(bufnr) };
+        ACTIVE_HIGHLIGHT_BUFS.with(|cell| cell.borrow().contains_key(&buf_handle))
+    }
+    #[cfg(test)]
+    {
+        super::is_active(bufnr)
+    }
+}
+
+/// Returns the highlight spans for `[top, bot]` (0-based inclusive rows) from the active
+/// cached Tree-sitter highlighter on `bufnr` (including `markdown_inline` injections).
+pub fn highlights_in_range(bufnr: i32, top: u32, bot: u32) -> Vec<AppliedSpan> {
+    #[cfg(test)]
+    {
+        let _ = (bufnr, top, bot);
+        Vec::new()
+    }
+    #[cfg(not(test))]
+    // SAFETY: Editor hosts are initialized on the main thread.
+    unsafe {
+        let buf_handle = resolve_buf_handle(bufnr);
+        let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            let map = cell.borrow();
+            let entry = map.get(&buf_handle)?;
+            Some((entry.lang.clone(), entry.ts_lang))
+        });
+        let Some((lang, ts_lang)) = active_meta else {
+            return Vec::new();
+        };
+        let buf_ptr = find_buffer_ptr(buf_handle);
+        if buf_ptr.is_null() {
+            return Vec::new();
+        }
+        let tick = get_changedtick(buf_handle);
+        let mut out = Vec::new();
+        PARSED_TREE_CACHE.with(|cache_cell| {
+            let mut cache = cache_cell.borrow_mut();
+            let (cached, _) = ensure_tree_parsed_in_cache(
+                &mut cache, buf_handle, buf_ptr, &lang, ts_lang, tick, None, false,
+            );
+            if cached.tree.is_null() {
+                return;
+            }
+            out.extend(query_spans_on_tree(
+                cached.tree,
+                ts_lang,
+                &lang,
+                NodeTextSource::Buffer(buf_ptr),
+                Some((top, bot)),
+                0,
+                0,
+            ));
+            if lang == "markdown"
+                && let Ok(inline_lang) = load_ts_language("markdown_inline")
+            {
+                let mut visible_inlines = Vec::new();
+                collect_inline_nodes_in_range(
+                    ts_tree_root_node(cached.tree),
+                    top,
+                    bot,
+                    &mut visible_inlines,
+                );
+                for range in &visible_inlines {
+                    let slice = read_buffer_range_text(buf_ptr, range);
+                    let raw_spans = if let Some(rel) = cached.inline_span_cache.get(&slice) {
+                        shift_spans(rel, range.start_row, range.start_col)
+                    } else {
+                        let rel = query_spans_on_text(inline_lang, "markdown_inline", &slice, 0, 0);
+                        let shifted = shift_spans(&rel, range.start_row, range.start_col);
+                        if cached.inline_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
+                            cached.inline_span_cache.clear();
+                        }
+                        cached.inline_span_cache.insert(slice, rel);
+                        shifted
+                    };
+                    out.extend(clip_spans_to_included_ranges(
+                        raw_spans,
+                        &range.included_subranges,
+                    ));
+                }
+            }
+        });
+        out
     }
 }
 
@@ -2409,22 +2562,19 @@ pub fn on_buffer_unload(bufnr: i32) {
         PARSED_TREE_CACHE.with(|cell| {
             cell.borrow_mut().retain(|(b, _), _| *b != bufnr);
         });
-        if became_empty && ON_WIN_REGISTERED.get() {
-            // SAFETY: Editor main thread; unregisters shared `on_win` callback.
-            let ns_id = unsafe { get_hl_namespace() };
-            let _ = crate::decoration_provider::set_on_win(ns_id, None);
-            ON_WIN_REGISTERED.set(false);
+        if became_empty {
+            // SAFETY: Editor main thread.
+            unsafe { unregister_providers_if_needed() };
         }
     }
     let _ = stop(bufnr);
 }
 
-/// Starts Tree-sitter highlighting (including markdown `conceal` and `markdown_inline`
-/// injections) on a live editor buffer (E-14).
+/// Starts ephemeral Tree-sitter highlighting (including markdown `conceal` and
+/// `markdown_inline` injections) on a live editor buffer (E-14).
 ///
-/// Small buffers (`<= 64` lines, e.g. LSP hover floats) are highlighted immediately;
-/// larger buffers highlight lazily per visible viewport via `decoration_provider::set_on_win`
-/// with `(bufnr, changedtick)` `TSTree` caching.
+/// Parses lazily on window redraw (`on_win`) with `(bufnr, changedtick)` `TSTree` caching
+/// and emits ephemeral decorations only for dirty lines via `decoration_provider::set_on_range`.
 pub fn start_in_editor(bufnr: i32, lang: Option<&str>) -> Result<(), String> {
     let raw_lang = lang
         .filter(|l| !l.is_empty())
@@ -2453,28 +2603,17 @@ pub fn start_in_editor(bufnr: i32, lang: Option<&str>) -> Result<(), String> {
                 ActiveHighlightBuf {
                     lang: resolved.clone(),
                     ts_lang,
-                    rendered_tick: -1,
-                    rendered_ranges_by_win: HashMap::new(),
                 },
             );
         });
-        ensure_on_win_registered(ns_id);
-
-        let mut err = crate::decoration::ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let line_count =
-            crate::api::buffer::entry_nvim_buf_line_count(buf_handle, (&raw mut err).cast());
-        if err.kind == -1 && line_count > 0 && line_count <= EAGER_LINE_THRESHOLD {
-            highlight_buffer_range(buf_handle, 0, 0, (line_count - 1) as u32);
-        }
+        ensure_providers_registered(ns_id);
+        crate::screen::retired::redraw_buf_later(buf_ptr, 40);
     }
 
     Ok(())
 }
 
-/// Stops Tree-sitter highlighting on `bufnr` and clears its extmarks (E-14).
+/// Stops Tree-sitter highlighting on `bufnr` and clears any extmarks (E-14).
 pub fn stop_in_editor(bufnr: i32) -> bool {
     #[cfg(not(test))]
     // SAFETY: Clears extmarks only when `buf_ptr` is valid and non-null.
@@ -2497,9 +2636,9 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
         if !buf_ptr.is_null() {
             let ns_id = get_hl_namespace();
             crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
-            if became_empty && ON_WIN_REGISTERED.get() {
-                let _ = crate::decoration_provider::set_on_win(ns_id, None);
-                ON_WIN_REGISTERED.set(false);
+            crate::screen::retired::redraw_buf_later(buf_ptr, 40);
+            if became_empty {
+                unregister_providers_if_needed();
             }
         }
     }
@@ -3005,15 +3144,70 @@ mod tests {
     }
 
     #[test]
-    fn split_windows_track_rendered_ranges_independently() {
-        let mut by_win = HashMap::new();
-        by_win.insert(1001, (0, 40));
-        by_win.insert(1002, (500, 540));
-
-        assert!(range_already_rendered(5, 5, &by_win, 1001, 0, 40));
-        assert!(range_already_rendered(5, 5, &by_win, 1002, 500, 540));
-        assert!(!range_already_rendered(5, 5, &by_win, 1002, 510, 560));
-        assert!(!range_already_rendered(5, 6, &by_win, 1001, 0, 40));
+    fn on_range_deduplicates_multiline_and_wide_line_spans() {
+        // Multiline span (5,10)..(15,2): emitted on row 5, skipped on row 6 and gapped row 10.
+        assert!(should_emit_span_for_range(
+            (5, 10),
+            (15, 2),
+            (5, 0),
+            (6, 0),
+            None
+        ));
+        assert!(!should_emit_span_for_range(
+            (5, 10),
+            (15, 2),
+            (6, 0),
+            (7, 0),
+            Some((6, 0))
+        ));
+        assert!(!should_emit_span_for_range(
+            (5, 10),
+            (15, 2),
+            (10, 0),
+            (11, 0),
+            Some((6, 0))
+        ));
+        // Span starting inside an unrendered gap [6,0)..[10,0) IS emitted on row 10.
+        assert!(should_emit_span_for_range(
+            (7, 0),
+            (15, 2),
+            (10, 0),
+            (11, 0),
+            Some((6, 0))
+        ));
+        // Wide line split at col 80: span crossing 80 emits once; span starting at 80 emits on chunk 2.
+        assert!(should_emit_span_for_range(
+            (5, 10),
+            (5, 120),
+            (5, 0),
+            (5, 80),
+            None
+        ));
+        assert!(!should_emit_span_for_range(
+            (5, 10),
+            (5, 120),
+            (5, 80),
+            (5, 160),
+            Some((5, 80))
+        ));
+        assert!(!should_emit_span_for_range(
+            (5, 80),
+            (5, 95),
+            (5, 0),
+            (5, 80),
+            None
+        ));
+        assert!(should_emit_span_for_range(
+            (5, 80),
+            (5, 95),
+            (5, 80),
+            (5, 160),
+            Some((5, 80))
+        ));
+        // Half-open to inclusive row conversion.
+        assert_eq!(range_to_inclusive_rows(5, 6, 0), (5, 5));
+        assert_eq!(range_to_inclusive_rows(5, 5, 80), (5, 5));
+        assert_eq!(range_to_inclusive_rows(5, 8, 12), (5, 8));
     }
 
     #[test]

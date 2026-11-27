@@ -20,11 +20,19 @@ struct NativeOnWinEntry {
     disabled: bool,
 }
 
+/// Native `on_range` decoration callback invoked per dirty line/segment during `win_line`:
+/// `(win, buf, start_row, start_col, end_row, end_col)`.
+pub(crate) type NativeOnRangeFn = fn(i32, i32, i32, i32, i32, i32);
+
 thread_local! {
     static NATIVE_ON_WIN: RefCell<BTreeMap<u32, NativeOnWinEntry>> =
         const { RefCell::new(BTreeMap::new()) };
     static ACTIVE_NATIVE_ON_WIN: Cell<usize> = const { Cell::new(0) };
     static ON_WIN_SNAPSHOT: RefCell<Vec<(u32, ScriptFn, bool)>> = const { RefCell::new(Vec::new()) };
+    static NATIVE_ON_RANGE: RefCell<BTreeMap<u32, NativeOnRangeFn>> =
+        const { RefCell::new(BTreeMap::new()) };
+    static ACTIVE_NATIVE_ON_RANGE: Cell<usize> = const { Cell::new(0) };
+    static ON_RANGE_SNAPSHOT: RefCell<Vec<NativeOnRangeFn>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Registers or clears a native/Steel/Lua `on_win` decoration provider callback for `ns` (E-18).
@@ -69,6 +77,68 @@ pub(crate) fn set_on_win(ns: u32, callback: Option<ScriptFn>) -> Result<(), Stri
 #[inline]
 pub(crate) fn has_native_on_win() -> bool {
     ACTIVE_NATIVE_ON_WIN.get() > 0
+}
+
+/// Registers or clears a native `on_range` decoration provider callback for `ns`.
+pub(crate) fn set_on_range(ns: u32, callback: Option<NativeOnRangeFn>) -> Result<(), String> {
+    if ns == 0 {
+        return Err("Invalid namespace id: 0".to_string());
+    }
+    NATIVE_ON_RANGE.with(|cell| {
+        let mut map = cell.borrow_mut();
+        match callback {
+            Some(cb) => {
+                if map.insert(ns, cb).is_none() {
+                    ACTIVE_NATIVE_ON_RANGE.set(ACTIVE_NATIVE_ON_RANGE.get().saturating_add(1));
+                }
+            }
+            None => {
+                if map.remove(&ns).is_some() {
+                    ACTIVE_NATIVE_ON_RANGE.set(ACTIVE_NATIVE_ON_RANGE.get().saturating_sub(1));
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Returns `true` if any native `on_range` decoration provider is registered.
+#[inline]
+pub(crate) fn has_native_on_range() -> bool {
+    ACTIVE_NATIVE_ON_RANGE.get() > 0
+}
+
+/// Invokes all registered native `on_range` providers for `(win, buf, start_row, start_col, end_row, end_col)`.
+pub(crate) fn invoke_native_on_range(
+    win: i32,
+    buf: i32,
+    start_row: i32,
+    start_col: i32,
+    end_row: i32,
+    end_col: i32,
+) {
+    if ACTIVE_NATIVE_ON_RANGE.get() == 0 {
+        return;
+    }
+    let mut snapshot = ON_RANGE_SNAPSHOT.with(|cell| {
+        cell.try_borrow_mut()
+            .map(|mut v| core::mem::take(&mut *v))
+            .unwrap_or_default()
+    });
+    snapshot.clear();
+    NATIVE_ON_RANGE.with(|cell| {
+        snapshot.extend(cell.borrow().values().copied());
+    });
+    for cb in snapshot.drain(..) {
+        cb(win, buf, start_row, start_col, end_row, end_col);
+    }
+    ON_RANGE_SNAPSHOT.with(|cell| {
+        if let Ok(mut buf_vec) = cell.try_borrow_mut()
+            && buf_vec.capacity() < snapshot.capacity()
+        {
+            *buf_vec = snapshot;
+        }
+    });
 }
 
 /// Invokes all active native `on_win` providers with `[ns, win, buf, top, bot]`.
@@ -322,5 +392,29 @@ mod tests {
         }
         assert_eq!(*calls.borrow(), 3);
         set_on_win(78, None).unwrap();
+    }
+
+    #[test]
+    fn set_on_range_registers_invokes_and_clears() {
+        type OnRangeCall = (i32, i32, i32, i32, i32, i32);
+        thread_local! {
+            static SEEN: StdRefCell<Vec<OnRangeCall>> =
+                const { StdRefCell::new(Vec::new()) };
+        }
+        fn cb(w: i32, b: i32, sr: i32, sc: i32, er: i32, ec: i32) {
+            SEEN.with(|s| s.borrow_mut().push((w, b, sr, sc, er, ec)));
+        }
+
+        assert!(set_on_range(0, None).is_err());
+        SEEN.with(|s| s.borrow_mut().clear());
+        set_on_range(79, Some(cb)).unwrap();
+        assert!(has_native_on_range());
+
+        invoke_native_on_range(1000, 1, 5, 0, 6, 0);
+        SEEN.with(|s| assert_eq!(*s.borrow(), vec![(1000, 1, 5, 0, 6, 0)]));
+
+        set_on_range(79, None).unwrap();
+        invoke_native_on_range(1000, 1, 6, 0, 7, 0);
+        SEEN.with(|s| assert_eq!(s.borrow().len(), 1));
     }
 }

@@ -405,6 +405,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
 /// # Safety
 /// Must be called on Neovim's main thread while `DECOR_PROVIDERS` is not being mutated.
 pub(crate) unsafe fn has_active_line_or_range_provider() -> bool {
+    if crate::decoration_provider::has_native_on_range() {
+        return true;
+    }
     // SAFETY: `DECOR_PROVIDERS` is main-thread-only static storage whose first `size` entries
     // are initialized `Provider` structs.
     unsafe {
@@ -525,6 +528,17 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                 crate::highlight::core::abi::reovim_hlcore_hl_check_ns(h.highlight());
             }
             i += 1;
+        }
+        if crate::decoration_provider::has_native_on_range() {
+            let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+            let win_handle = load::<i32>(window, WIN_HANDLE);
+            let buf_handle = load::<i32>(buffer, BUF_HANDLE);
+            *h.textlock() += 1;
+            crate::decoration_provider::invoke_native_on_range(
+                win_handle, buf_handle, start_row, start_col, end_row, end_col,
+            );
+            *h.textlock() -= 1;
+            crate::highlight::core::abi::reovim_hlcore_hl_check_ns(h.highlight());
         }
         *h.running() = false;
     }
@@ -1845,7 +1859,12 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         ] {
             for i in start..end {
                 let range = slot_range(state, *(*state).indices.items.add(i as usize));
-                if (*range).owned && (*range).kind == 2 {
+                if (*range).owned && (*range).kind == 0 && !(*range).data.sign.url.is_null() {
+                    crate::allocation::reovim_xfree(
+                        (*range).data.sign.url.cast_mut().cast(),
+                        (*(*h.screen()).messages()).allocation(),
+                    );
+                } else if (*range).owned && (*range).kind == 2 {
                     let vt = (*range).data.virtual_text;
                     clear_text(h, ptr::addr_of_mut!((*vt).data.text));
                     crate::allocation::reovim_xfree(
