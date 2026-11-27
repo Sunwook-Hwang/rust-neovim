@@ -11,6 +11,7 @@
 ;;   Steel `hash` as JSON objects (`{}`), and `void` as `null`.
 
 (require-builtin rvim/api)
+(require-builtin rvim/codecs as %codecs.)
 
 (provide
   json/encode
@@ -38,8 +39,10 @@
                        (hash-insert acc k (normalize-decoded v drop-obj-null?))))))))
     (else val)))
 
-(define (json/encode val)
-  (nvim_call_function "json_encode" (vector val)))
+(define (json/encode val . rest)
+  (if (or (null? rest) (void? (car rest)))
+      (%codecs.json-encode val)
+      (%codecs.json-encode val (car rest))))
 
 (define (json/decode str . rest)
   (let* ((opts (if (or (null? rest) (void? (car rest))) #f (car rest)))

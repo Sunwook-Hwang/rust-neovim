@@ -528,6 +528,147 @@ fn steel_spell_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// JSON (`vim.json.encode` / `rvim/json` native encoder)
+// ---------------------------------------------------------------------------
+
+fn json_write_string_bytes(bytes: &[u8], escape_slash: bool, out: &mut Vec<u8>) {
+    out.push(b'"');
+    crate::lua::converter::json::append_escaped_bytes(bytes, escape_slash, out);
+    out.push(b'"');
+}
+
+fn json_write_val(
+    val: &SteelVal,
+    escape_slash: bool,
+    out: &mut Vec<u8>,
+    depth: usize,
+) -> Result<(), SteelErr> {
+    if depth > 1000 {
+        return Err(err_generic("Cannot serialise, excessive nesting (1000)"));
+    }
+    match val {
+        SteelVal::Void => out.extend_from_slice(b"null"),
+        SteelVal::BoolV(true) => out.extend_from_slice(b"true"),
+        SteelVal::BoolV(false) => out.extend_from_slice(b"false"),
+        SteelVal::IntV(n) => {
+            use std::io::Write as _;
+            let _ = write!(out, "{}", *n);
+        }
+        SteelVal::NumV(f) => {
+            if !f.is_finite() {
+                return Err(err_generic(
+                    "Cannot serialise number: must not be NaN or Infinity",
+                ));
+            }
+            crate::lua::converter::json::format_g16(*f, out);
+        }
+        SteelVal::StringV(s) => json_write_string_bytes(s.as_bytes(), escape_slash, out),
+        SteelVal::SymbolV(s) => json_write_string_bytes(s.as_bytes(), escape_slash, out),
+        SteelVal::CharV(c) => {
+            let mut buf = [0u8; 4];
+            json_write_string_bytes(c.encode_utf8(&mut buf).as_bytes(), escape_slash, out);
+        }
+        SteelVal::ByteVector(bv) => {
+            let bytes = bv.to_vec();
+            json_write_string_bytes(&bytes, escape_slash, out);
+        }
+        SteelVal::ListV(list) => {
+            out.push(b'[');
+            for (i, item) in list.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                json_write_val(item, escape_slash, out, depth + 1)?;
+            }
+            out.push(b']');
+        }
+        SteelVal::VectorV(vec) => {
+            out.push(b'[');
+            for (i, item) in vec.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                json_write_val(item, escape_slash, out, depth + 1)?;
+            }
+            out.push(b']');
+        }
+        SteelVal::MutableVector(mv) => {
+            let items: Vec<SteelVal> = mv.borrow(|v| v.to_vec());
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                json_write_val(item, escape_slash, out, depth + 1)?;
+            }
+            out.push(b']');
+        }
+        SteelVal::HashMapV(map) => {
+            out.push(b'{');
+            let mut entries: Vec<(Vec<u8>, &SteelVal)> = Vec::with_capacity(map.len());
+            for (k, v) in map.iter() {
+                let key_bytes = match k {
+                    SteelVal::StringV(s) => s.as_bytes().to_vec(),
+                    SteelVal::SymbolV(s) => s.as_bytes().to_vec(),
+                    SteelVal::IntV(n) => n.to_string().into_bytes(),
+                    SteelVal::NumV(f) if f.is_finite() => {
+                        let mut kb = Vec::new();
+                        crate::lua::converter::json::format_g16(*f, &mut kb);
+                        kb
+                    }
+                    _ => {
+                        return Err(err_type(
+                            "Cannot serialise object key: expected string, symbol, or number",
+                        ));
+                    }
+                };
+                entries.push((key_bytes, v));
+            }
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            for (i, (k, v)) in entries.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                json_write_string_bytes(k, escape_slash, out);
+                out.push(b':');
+                json_write_val(v, escape_slash, out, depth + 1)?;
+            }
+            out.push(b'}');
+        }
+        _ => {
+            return Err(err_type(format!(
+                "Cannot serialise value of unsupported type: {val:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn steel_json_encode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let mut escape_slash = false;
+    if let Some(SteelVal::HashMapV(opts)) = args.get(1) {
+        for (k, v) in opts.iter() {
+            let key_is_escape_slash = matches!(
+                k,
+                SteelVal::StringV(s) if s.as_str() == "escape_slash"
+            ) || matches!(
+                k,
+                SteelVal::SymbolV(s) if s.as_str() == "escape_slash"
+            );
+            if key_is_escape_slash && let SteelVal::BoolV(b) = v {
+                escape_slash = *b;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(64);
+    json_write_val(&args[0], escape_slash, &mut out, 0)?;
+    match String::from_utf8(out) {
+        Ok(s) => Ok(SteelVal::StringV(SteelString::from(s.as_str()))),
+        Err(e) => Ok(SteelVal::ByteVector(SteelByteVector::new(e.into_bytes()))),
+    }
+}
+
 type BuiltinFn = fn(&[SteelVal]) -> Result<SteelVal, SteelErr>;
 
 /// Builds the `"rvim/codecs"` Steel builtin module.
@@ -536,6 +677,7 @@ pub(crate) fn build_codecs_module() -> BuiltInModule {
     let defs: &[(&'static str, BuiltinFn, Arity)] = &[
         ("base64-encode", steel_base64_encode, Arity::Exact(1)),
         ("base64-decode", steel_base64_decode, Arity::Exact(1)),
+        ("json-encode", steel_json_encode, Arity::Range(1, 2)),
         ("mpack-encode", steel_mpack_encode, Arity::Exact(1)),
         ("mpack-decode", steel_mpack_decode, Arity::Exact(1)),
         (
@@ -590,5 +732,70 @@ mod tests {
         let enc = steel_mpack_encode(std::slice::from_ref(&sample)).unwrap();
         let dec = steel_mpack_decode(&[enc]).unwrap();
         assert_eq!(dec, sample);
+    }
+
+    #[test]
+    fn json_encode_float_precision_compact_and_raw_bytes() {
+        // 16-significant-digit float parity with lua-cjson (not Vimscript 6-digit %g).
+        let acos0 = steel_json_encode(&[SteelVal::NumV(0.0_f64.acos())]).unwrap();
+        assert_eq!(acos0, SteelVal::StringV("1.570796326794897".into()));
+        assert_eq!(
+            steel_json_encode(&[SteelVal::NumV(0.1)]).unwrap(),
+            SteelVal::StringV("0.1".into())
+        );
+        assert_eq!(
+            steel_json_encode(&[SteelVal::NumV(1e300)]).unwrap(),
+            SteelVal::StringV("1e+300".into())
+        );
+
+        // Compact arrays and objects without whitespace after ':' or ','.
+        let arr =
+            SteelVal::ListV(vec![SteelVal::IntV(1), SteelVal::BoolV(true), SteelVal::Void].into());
+        assert_eq!(
+            steel_json_encode(&[arr]).unwrap(),
+            SteelVal::StringV("[1,true,null]".into())
+        );
+
+        let mut map = steel::HashMap::new();
+        map.insert(SteelVal::StringV("b".into()), SteelVal::IntV(2));
+        map.insert(SteelVal::StringV("a".into()), SteelVal::IntV(1));
+        assert_eq!(
+            steel_json_encode(&[SteelVal::HashMapV(SteelHashMap::from(steel::gc::Gc::new(
+                map
+            )))])
+            .unwrap(),
+            SteelVal::StringV(r#"{"a":1,"b":2}"#.into())
+        );
+
+        // Escape control chars and optional escape_slash.
+        assert_eq!(
+            steel_json_encode(&[SteelVal::StringV("a/b\n\t\"\\".into())]).unwrap(),
+            SteelVal::StringV(r#""a/b\n\t\"\\""#.into())
+        );
+        let mut opts = steel::HashMap::new();
+        opts.insert(
+            SteelVal::StringV("escape_slash".into()),
+            SteelVal::BoolV(true),
+        );
+        assert_eq!(
+            steel_json_encode(&[
+                SteelVal::StringV("a/b".into()),
+                SteelVal::HashMapV(SteelHashMap::from(steel::gc::Gc::new(opts))),
+            ])
+            .unwrap(),
+            SteelVal::StringV(r#""a\/b""#.into())
+        );
+
+        // Raw invalid UTF-8 bytes pass through as ByteVector without E474.
+        let raw = SteelVal::ByteVector(SteelByteVector::new(vec![b'a', 0x80, b'b']));
+        let enc_raw = steel_json_encode(&[raw]).unwrap();
+        match enc_raw {
+            SteelVal::ByteVector(bv) => assert_eq!(bv.to_vec(), vec![b'"', b'a', 0x80, b'b', b'"']),
+            other => panic!("expected ByteVector for raw bytes, got {other:?}"),
+        }
+
+        // NaN and Infinity are rejected.
+        assert!(steel_json_encode(&[SteelVal::NumV(f64::NAN)]).is_err());
+        assert!(steel_json_encode(&[SteelVal::NumV(f64::INFINITY)]).is_err());
     }
 }
