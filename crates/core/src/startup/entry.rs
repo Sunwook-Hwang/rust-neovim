@@ -72,8 +72,26 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
         super::check_and_set_isatty();
         scan::command_line_scan(params);
         early::set_argf_var();
-        nlua_init(argv.cast(), argc, (*params).lua_arg0);
-        host::startup_time_msg(c"init lua interpreter".as_ptr());
+        #[cfg(feature = "steel")]
+        {
+            let steel_mode = config::is_steel_startup(params);
+            crate::runtime::steel_loader::set_steel_startup_mode(steel_mode);
+            if steel_mode {
+                crate::lua::converter::executor::defer_lua_init(
+                    argv.cast(),
+                    argc,
+                    (*params).lua_arg0,
+                );
+            } else {
+                nlua_init(argv.cast(), argc, (*params).lua_arg0);
+                host::startup_time_msg(c"init lua interpreter".as_ptr());
+            }
+        }
+        #[cfg(not(feature = "steel"))]
+        {
+            nlua_init(argv.cast(), argc, (*params).lua_arg0);
+            host::startup_time_msg(c"init lua interpreter".as_ptr());
+        }
     }
 }
 
@@ -197,9 +215,7 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
         }
         #[cfg(feature = "steel")]
         {
-            let steel_mode = config::is_steel_startup(params);
-            crate::runtime::steel_loader::set_steel_startup_mode(steel_mode);
-            if steel_mode {
+            if crate::runtime::steel_loader::is_steel_startup_mode() {
                 crate::steel::defaults::init_defaults();
             } else {
                 nlua_init_defaults();

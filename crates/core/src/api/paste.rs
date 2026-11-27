@@ -84,9 +84,13 @@ mod stock {
 
     pub(super) unsafe fn is_stock() -> bool {
         unsafe {
-            let reference = STOCK_REF.load(Ordering::Relaxed);
             let state = crate::lua::converter::executor::retired::global_lstate;
-            if reference < 0 || state.is_null() {
+            if state.is_null() {
+                // LuaJIT has not booted yet, so `vim.paste` cannot have been overridden.
+                return true;
+            }
+            let reference = STOCK_REF.load(Ordering::Relaxed);
+            if reference < 0 {
                 return false;
             }
             let top = lua_gettop(state);

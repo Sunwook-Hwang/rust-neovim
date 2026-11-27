@@ -244,6 +244,9 @@ pub(crate) unsafe fn is_steel_startup(params: *const StartupParams) -> bool {
             let app = get_appname(false);
             !app.is_null() && CStr::from_ptr(app.cast()).to_bytes() == b"nvim"
         };
+        if !(*params).luaf.is_null() {
+            return false;
+        }
         let vimrc = (*params).use_vimrc;
         if !vimrc.is_null() {
             let bytes = CStr::from_ptr(vimrc).to_bytes();
