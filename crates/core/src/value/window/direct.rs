@@ -13,13 +13,10 @@ const BCO_ENTER: i32 = 1;
 const BCO_NOHELP: i32 = 4;
 const OPT_LOCAL: i32 = 2;
 const K_OPT_SCOPE_BUF: i32 = 2;
-const K_OPT_CMDHEIGHT: i32 = 44;
-const K_OPT_WINDOW: i32 = 358;
-const K_OPT_BUFHIDDEN: i32 = 27;
-const K_OPT_BUFTYPE: i32 = 29;
-const K_OPT_SWAPFILE: i32 = 297;
-const K_OPT_ICONSTRING: i32 = 138;
-const K_OPT_TITLESTRING: i32 = 327;
+use crate::options::ids::{
+    K_OPT_BUFHIDDEN, K_OPT_BUFTYPE, K_OPT_CMDHEIGHT, K_OPT_ICONSTRING, K_OPT_SWAPFILE,
+    K_OPT_TITLESTRING, K_OPT_WINDOW,
+};
 const FIND_IDENT: i32 = 1;
 const FIND_ANY: i32 = 1;
 const FIND_DEFINE: i32 = 2;

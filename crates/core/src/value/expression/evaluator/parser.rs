@@ -2493,8 +2493,7 @@ parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mu
     }
 });
 /// Option indexes of 'foldexpr' / 'foldtext' (upstream passes `kOptFoldexpr` / `kOptFoldtext`).
-const K_OPT_FOLDEXPR: i32 = 104;
-const K_OPT_FOLDTEXT: i32 = 113;
+use crate::options::ids::{K_OPT_FOLDEXPR, K_OPT_FOLDTEXT};
 parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
     unsafe {
         let script_context = (&raw mut super::retired::hosts::current_sctx).cast::<ScriptContext>();

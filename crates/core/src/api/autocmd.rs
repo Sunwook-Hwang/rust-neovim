@@ -96,21 +96,41 @@ const AUGROUP_DEFAULT: i32 = -1;
 const AUGROUP_ERROR: i32 = -2;
 const AUGROUP_ALL: i32 = -3;
 const LUA_NOREF: i32 = -2;
-const CLEAR_BITS: [u64; 5] = [1 << 4, 1 << 1, 1 << 2, 1 << 3, 1 << 5];
-const CREATE_BITS: [u64; 9] = [
-    1 << 5,
-    1 << 1,
-    1 << 9,
-    1 << 7,
-    1 << 2,
-    1 << 4,
-    1 << 6,
-    1 << 3,
-    1 << 8,
+const CLEAR_BITS: [u64; 5] = [
+    super::keydict_masks::clear_autocmds::BIT_BUFFER,
+    super::keydict_masks::clear_autocmds::BIT_BUF,
+    super::keydict_masks::clear_autocmds::BIT_EVENT,
+    super::keydict_masks::clear_autocmds::BIT_GROUP,
+    super::keydict_masks::clear_autocmds::BIT_PATTERN,
 ];
-const EXEC_BITS: [u64; 6] = [1 << 4, 1 << 1, 1 << 3, 1 << 6, 1 << 5, 1 << 2];
-const GET_BITS: [u64; 6] = [1 << 3, 1 << 4, 1 << 6, 1 << 5, 1 << 2, 1 << 1];
-const GROUP_CLEAR: u64 = 1 << 1;
+const CREATE_BITS: [u64; 9] = [
+    super::keydict_masks::create_autocmd::BIT_BUFFER,
+    super::keydict_masks::create_autocmd::BIT_BUF,
+    super::keydict_masks::create_autocmd::BIT_CALLBACK,
+    super::keydict_masks::create_autocmd::BIT_COMMAND,
+    super::keydict_masks::create_autocmd::BIT_DESC,
+    super::keydict_masks::create_autocmd::BIT_GROUP,
+    super::keydict_masks::create_autocmd::BIT_NESTED,
+    super::keydict_masks::create_autocmd::BIT_ONCE,
+    super::keydict_masks::create_autocmd::BIT_PATTERN,
+];
+const EXEC_BITS: [u64; 6] = [
+    super::keydict_masks::exec_autocmds::BIT_BUFFER,
+    super::keydict_masks::exec_autocmds::BIT_BUF,
+    super::keydict_masks::exec_autocmds::BIT_GROUP,
+    super::keydict_masks::exec_autocmds::BIT_MODELINE,
+    super::keydict_masks::exec_autocmds::BIT_PATTERN,
+    super::keydict_masks::exec_autocmds::BIT_DATA,
+];
+const GET_BITS: [u64; 6] = [
+    super::keydict_masks::get_autocmds::BIT_EVENT,
+    super::keydict_masks::get_autocmds::BIT_GROUP,
+    super::keydict_masks::get_autocmds::BIT_PATTERN,
+    super::keydict_masks::get_autocmds::BIT_BUFFER,
+    super::keydict_masks::get_autocmds::BIT_BUF,
+    super::keydict_masks::get_autocmds::BIT_ID,
+];
+const GROUP_CLEAR: u64 = super::keydict_masks::create_augroup::BIT_CLEAR;
 unsafe fn helper() -> &'static helpers::Host {
     unsafe { &*crate::api::vim::vim_hf::helpers() }
 }

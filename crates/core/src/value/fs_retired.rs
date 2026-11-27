@@ -83,8 +83,7 @@ const XP_CONTEXT: usize = 8;
 const XP_NUMFILES: usize = 80;
 const XP_FILES: usize = 104;
 const EXPAND_FILES: i32 = 2;
-const K_OPT_PATH: i32 = 217;
-const K_OPT_WILDIGNORECASE: i32 = 350;
+use crate::options::ids::{K_OPT_PATH, K_OPT_WILDIGNORECASE};
 
 unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
     unsafe {

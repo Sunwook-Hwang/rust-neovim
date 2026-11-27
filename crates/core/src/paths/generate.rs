@@ -20,8 +20,7 @@ use core::{
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
-const K_OPT_PATH: i32 = 217;
-const K_OPT_CDPATH: i32 = 33;
+use crate::options::ids::{K_OPT_CDPATH, K_OPT_PATH};
 
 #[inline]
 unsafe fn option_str(opt_idx: i32) -> *mut u8 {

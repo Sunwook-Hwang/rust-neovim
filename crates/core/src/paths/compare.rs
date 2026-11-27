@@ -19,7 +19,7 @@ use core::slice;
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::strncmp;
 
-const K_OPT_FILEIGNORECASE: i32 = 96;
+use crate::options::ids::K_OPT_FILEIGNORECASE;
 
 #[inline]
 pub(super) unsafe fn ignore_case() -> bool {

@@ -8,7 +8,7 @@ pub(super) use core::ffi::CStr;
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `kOptCpoptions`, `kOptValTypeString`.
-pub(crate) const K_OPT_CPOPTIONS: i32 = 61;
+pub(crate) use crate::options::ids::K_OPT_CPOPTIONS;
 pub(crate) const K_OPT_VAL_TYPE_STRING: i32 = 2;
 
 /// `set_option_value_give_err(kOptCpoptions, CSTR_AS_OPTVAL(value), 0)`.

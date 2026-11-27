@@ -154,7 +154,7 @@ pub(super) unsafe fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value {
 pub(super) const IOSIZE: usize = 1025;
 const OPT_VAL_STRING: i32 = 2;
 pub(super) const OPT_LOCAL: i32 = 2;
-const K_OPT_FILETYPE: i32 = 97;
+use crate::options::ids::K_OPT_FILETYPE;
 const EVENT_BUFREADPOST: i32 = 13;
 const EVENT_BUFWINENTER: i32 = 16;
 const K_EXTMARK_NO_UNDO: i32 = 2;

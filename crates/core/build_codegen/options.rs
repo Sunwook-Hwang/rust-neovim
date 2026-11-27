@@ -474,6 +474,17 @@ pub fn generate_options_table_from_lua_with_resolver(
     plat: TargetPlatform,
     resolver: &super::symbol_resolver::DirectSymbolIndex,
 ) -> (String, Vec<PathBuf>) {
+    let (table_rs, _ids_rs, watched) =
+        generate_options_from_lua_with_resolver(options_lua_src, native_dir, plat, resolver);
+    (table_rs, watched)
+}
+
+pub fn generate_options_from_lua_with_resolver(
+    options_lua_src: &str,
+    native_dir: &Path,
+    plat: TargetPlatform,
+    resolver: &super::symbol_resolver::DirectSymbolIndex,
+) -> (String, String, Vec<PathBuf>) {
     let (names, watched) = OptionNames::load_native(native_dir, plat);
 
     let marker = "local options = ";
@@ -494,6 +505,7 @@ pub fn generate_options_table_from_lua_with_resolver(
     let mut variables: BTreeSet<String> = BTreeSet::new();
     let mut functions: BTreeMap<String, bool> = BTreeMap::new();
     let mut entries: Vec<BTreeMap<String, String>> = Vec::with_capacity(opts_tbl.list.len());
+    let mut option_names: Vec<String> = Vec::with_capacity(opts_tbl.list.len());
 
     for (idx, item) in opts_tbl.list.iter().enumerate() {
         let LuaValue::Table(o) = item else {
@@ -502,6 +514,7 @@ pub fn generate_options_table_from_lua_with_resolver(
         let mut entry: BTreeMap<String, String> = BTreeMap::new();
 
         let full_name = o.get_str("full_name").expect("full_name");
+        option_names.push(full_name.clone());
         let abbreviation = o.get_str("abbreviation");
         entry.insert("fullname".into(), rust_cstr(full_name.as_bytes()));
         if let Some(abbr) = &abbreviation {
@@ -718,8 +731,26 @@ pub fn generate_options_table_from_lua_with_resolver(
 
     (
         render_options_rs_with_resolver(entries, &variables, &functions, resolver),
+        render_option_ids_rs(&option_names),
         watched,
     )
+}
+
+/// Renders `OUT_DIR/option_ids.rs`: `K_OPT_INVALID`, `K_OPT_<UPPER_FULL_NAME>`
+/// option indices matching `OPTIONS[idx]`, and `K_OPT_COUNT`.
+pub fn render_option_ids_rs(option_names: &[String]) -> String {
+    let mut code = String::from("pub(crate) const K_OPT_INVALID: i32 = -1;\n");
+    for (idx, full_name) in option_names.iter().enumerate() {
+        let upper = full_name.to_ascii_uppercase();
+        writeln!(code, "pub(crate) const K_OPT_{upper}: i32 = {idx};").unwrap();
+    }
+    writeln!(
+        code,
+        "pub(crate) const K_OPT_COUNT: usize = {};",
+        option_names.len()
+    )
+    .unwrap();
+    code
 }
 
 #[allow(dead_code)]

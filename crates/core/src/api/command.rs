@@ -1391,7 +1391,7 @@ unsafe fn execute(
                     ) {
                         break 'command;
                     }
-                    if filter.present & [1u64 << 2, 1 << 1][0] != 0 {
+                    if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
                         info.modifiers.filter_force = filter.force;
                         if *filter.pattern.data != 0 || filter.force {
                             info.modifiers.filter_pattern = helpers::reovim_api_string_to_cstr(
@@ -1572,55 +1572,55 @@ entry_export!("nvim_get_commands",entry_nvim_get_commands,get_global,(o:*const G
 entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,get_buffer,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
 
 const USER_BITS: [u64; 12] = [
-    1 << 2,
-    1 << 3,
-    1 << 1,
-    1 << 10,
-    1 << 5,
-    1 << 4,
-    1 << 6,
-    1 << 12,
-    1 << 7,
-    1 << 9,
-    1 << 8,
-    1 << 11,
+    super::keydict_masks::user_command::BIT_ADDR,
+    super::keydict_masks::user_command::BIT_BANG,
+    super::keydict_masks::user_command::BIT_BAR,
+    super::keydict_masks::user_command::BIT_COMPLETE,
+    super::keydict_masks::user_command::BIT_COUNT,
+    super::keydict_masks::user_command::BIT_DESC,
+    super::keydict_masks::user_command::BIT_FORCE,
+    super::keydict_masks::user_command::BIT_KEEPSCRIPT,
+    super::keydict_masks::user_command::BIT_NARGS,
+    super::keydict_masks::user_command::BIT_PREVIEW,
+    super::keydict_masks::user_command::BIT_RANGE,
+    super::keydict_masks::user_command::BIT_REGISTER,
 ];
 const CMD_BITS: [u64; 11] = [
-    1 << 1,
-    1 << 10,
-    1 << 7,
-    1 << 2,
-    1 << 3,
-    1 << 6,
-    1 << 8,
-    1 << 5,
-    1 << 9,
-    1 << 4,
-    1 << 11,
+    super::keydict_masks::cmd::BIT_CMD,
+    super::keydict_masks::cmd::BIT_RANGE,
+    super::keydict_masks::cmd::BIT_COUNT,
+    super::keydict_masks::cmd::BIT_REG,
+    super::keydict_masks::cmd::BIT_BANG,
+    super::keydict_masks::cmd::BIT_ARGS,
+    super::keydict_masks::cmd::BIT_MAGIC,
+    super::keydict_masks::cmd::BIT_MODS,
+    super::keydict_masks::cmd::BIT_NARGS,
+    super::keydict_masks::cmd::BIT_ADDR,
+    super::keydict_masks::cmd::BIT_NEXTCMD,
 ];
 const ADDRESS_KINDS: [i32; 8] = [0, 2, 4, 3, 1, 5, 8, 11];
 const EXTRA_FLAGS: [u32; 3] = [0x40000, 0x20000, 0x4000];
 const MOD_BITS: [u64; 20] = [
-    1 << 6,
-    1 << 19,
-    1 << 11,
-    1 << 5,
-    1 << 9,
-    1 << 16,
-    1 << 4,
-    1 << 7,
-    1 << 2,
-    1 << 17,
-    1 << 8,
-    1 << 13,
-    1 << 14,
-    1 << 20,
-    1 << 15,
-    1 << 18,
-    1 << 1,
-    1 << 10,
-    1 << 12,
-    1 << 3,
+    super::keydict_masks::cmd_mods::BIT_SILENT,
+    super::keydict_masks::cmd_mods::BIT_EMSG_SILENT,
+    super::keydict_masks::cmd_mods::BIT_UNSILENT,
+    super::keydict_masks::cmd_mods::BIT_FILTER,
+    super::keydict_masks::cmd_mods::BIT_SANDBOX,
+    super::keydict_masks::cmd_mods::BIT_NOAUTOCMD,
+    super::keydict_masks::cmd_mods::BIT_BROWSE,
+    super::keydict_masks::cmd_mods::BIT_CONFIRM,
+    super::keydict_masks::cmd_mods::BIT_HIDE,
+    super::keydict_masks::cmd_mods::BIT_HORIZONTAL,
+    super::keydict_masks::cmd_mods::BIT_KEEPALT,
+    super::keydict_masks::cmd_mods::BIT_KEEPJUMPS,
+    super::keydict_masks::cmd_mods::BIT_KEEPMARKS,
+    super::keydict_masks::cmd_mods::BIT_KEEPPATTERNS,
+    super::keydict_masks::cmd_mods::BIT_LOCKMARKS,
+    super::keydict_masks::cmd_mods::BIT_NOSWAPFILE,
+    super::keydict_masks::cmd_mods::BIT_TAB,
+    super::keydict_masks::cmd_mods::BIT_VERBOSE,
+    super::keydict_masks::cmd_mods::BIT_VERTICAL,
+    super::keydict_masks::cmd_mods::BIT_SPLIT,
 ];
 unsafe fn apply_autocmds_cast(
     event: i32,

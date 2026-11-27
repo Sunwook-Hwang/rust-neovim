@@ -48,7 +48,7 @@ const MAXPATHL: usize = 1024;
 
 const IOBUFF_SIZE: usize = 1025;
 const NAMEBUFF_SIZE: usize = 4096;
-const K_OPT_RUNTIMEPATH: i32 = 242;
+use crate::options::ids::K_OPT_RUNTIMEPATH;
 const EVENT_SOURCECMD: i32 = 103;
 const EVENT_SOURCEPOST: i32 = 104;
 const EVENT_SOURCEPRE: i32 = 105;

@@ -30,11 +30,9 @@ const DIFF_LINEMATCH: i32 = 0x1000;
 const DIFF_INLINE_CHAR: i32 = 0x8000;
 const XDF_INDENT_HEURISTIC: i32 = 1 << 23;
 const EVENT_DIFFUPDATED: i32 = 43;
-const K_OPT_DIFF: i32 = 70;
-const K_OPT_DIFFANCHORS: i32 = 71;
-const K_OPT_DIFFEXPR: i32 = 72;
-const K_OPT_DIFFOPT: i32 = 73;
-const K_OPT_SHELLREDIR: i32 = 260;
+use crate::options::ids::{
+    K_OPT_DIFF, K_OPT_DIFFANCHORS, K_OPT_DIFFEXPR, K_OPT_DIFFOPT, K_OPT_SHELLREDIR,
+};
 const OPT_GLOBAL: i32 = 0x01;
 const OPT_LOCAL: i32 = 0x02;
 const CMD_SPLIT: i32 = 420;

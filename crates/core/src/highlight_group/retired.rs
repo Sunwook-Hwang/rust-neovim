@@ -53,7 +53,7 @@ pub(crate) use crate::ffi::libc_ext::strcasecmp;
 use crate::ffi::libc_ext::strncasecmp;
 
 // Verified offsets and constants (from C build headers).
-const K_OPT_BACKGROUND: i32 = 13;
+use crate::options::ids::K_OPT_BACKGROUND;
 const EVENT_COLORSCHEME: i32 = 32;
 const EVENT_COLORSCHEMEPRE: i32 = 33;
 const DIP_START: i32 = 8;

@@ -46,7 +46,7 @@ pub(super) const BASENAMELEN: usize = 250;
 pub(crate) const TEMP_FILE_PATH_MAXLEN: usize = 256;
 pub(super) const BF_NOTEDITED: i32 = 8;
 pub(super) const UPD_NOT_VALID: i32 = 40;
-pub(super) const K_OPT_FILEENCODING: i32 = 92;
+pub(super) use crate::options::ids::K_OPT_FILEENCODING;
 pub(super) const VV_FCS_REASON: i32 = 38;
 pub(super) const VV_FCS_CHOICE: i32 = 39;
 pub(super) const MODE_NORMAL_BUSY: i32 = 4097;

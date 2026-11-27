@@ -31,22 +31,16 @@ use crate::steel::convert::{
 
 const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
 
-// `KeyDict_option` `is_set__option_` bit positions (`api_dispatch_wrappers.rs`).
-const OPT_BIT_BUF: u64 = 1u64 << 1;
-const OPT_BIT_WIN: u64 = 1u64 << 2;
-const OPT_BIT_SCOPE: u64 = 1u64 << 3;
-const OPT_BIT_FILETYPE: u64 = 1u64 << 4;
-
-// `KeyDict_keymap` `is_set__keymap_` bit positions (`api_dispatch_wrappers.rs`).
-const KM_BIT_DESC: u64 = 1u64 << 1;
-const KM_BIT_EXPR: u64 = 1u64 << 2;
-const KM_BIT_SCRIPT: u64 = 1u64 << 3;
-const KM_BIT_SILENT: u64 = 1u64 << 4;
-const KM_BIT_UNIQUE: u64 = 1u64 << 5;
-const KM_BIT_NOWAIT: u64 = 1u64 << 6;
-const KM_BIT_NOREMAP: u64 = 1u64 << 7;
-const KM_BIT_CALLBACK: u64 = 1u64 << 8;
-const KM_BIT_REPLACE_KEYCODES: u64 = 1u64 << 9;
+use crate::api::keydict_masks::keymap::{
+    BIT_CALLBACK as KM_BIT_CALLBACK, BIT_DESC as KM_BIT_DESC, BIT_EXPR as KM_BIT_EXPR,
+    BIT_NOREMAP as KM_BIT_NOREMAP, BIT_NOWAIT as KM_BIT_NOWAIT,
+    BIT_REPLACE_KEYCODES as KM_BIT_REPLACE_KEYCODES, BIT_SCRIPT as KM_BIT_SCRIPT,
+    BIT_SILENT as KM_BIT_SILENT, BIT_UNIQUE as KM_BIT_UNIQUE,
+};
+use crate::api::keydict_masks::option::{
+    BIT_BUF as OPT_BIT_BUF, BIT_FILETYPE as OPT_BIT_FILETYPE, BIT_SCOPE as OPT_BIT_SCOPE,
+    BIT_WIN as OPT_BIT_WIN,
+};
 
 /// Stack-backed NUL-terminated string for short (`<= 127` bytes) API arguments,
 /// avoiding both `Arena` heap allocation and full-buffer zeroing on hot paths.

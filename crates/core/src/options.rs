@@ -35,6 +35,11 @@ pub(crate) mod retired;
 pub mod startup;
 pub mod strings;
 
+#[allow(dead_code)]
+pub(crate) mod ids {
+    include!(concat!(env!("OUT_DIR"), "/option_ids.rs"));
+}
+
 /// `offsetof(vimoption_T, var)`
 pub(crate) const OPTION_VAR: usize = 32;
 /// `offsetof(buf_T, b_p_script_ctx)`

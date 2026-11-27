@@ -52,9 +52,7 @@ pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_s
 const BUF_B_CHARTAB: usize = 5592;
 const BUF_B_P_ISK: usize = 10448;
 const BUF_B_P_LISP: usize = 10544;
-const K_OPT_ISIDENT: i32 = 153;
-const K_OPT_ISPRINT: i32 = 155;
-const K_OPT_ISFNAME: i32 = 152;
+use crate::options::ids::{K_OPT_ISFNAME, K_OPT_ISIDENT, K_OPT_ISPRINT};
 const K_OPT_DY_FLAG_UHEX: u32 = 0x4;
 const EOL_MAC: i32 = 2;
 const CAR: i32 = 13;

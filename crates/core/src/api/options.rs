@@ -23,7 +23,12 @@ pub struct Options {
 /// `EVENT_FILETYPE`
 const EVENT_FILETYPE: i32 = 58;
 /// `1 << KEYSET_OPTIDX_option__{scope,win,buf,filetype}`
-const OPTION_BITS: [u64; 4] = [1 << 3, 1 << 2, 1 << 1, 1 << 4];
+const OPTION_BITS: [u64; 4] = [
+    super::keydict_masks::option::BIT_SCOPE,
+    super::keydict_masks::option::BIT_WIN,
+    super::keydict_masks::option::BIT_BUF,
+    super::keydict_masks::option::BIT_FILETYPE,
+];
 
 unsafe fn api() -> &'static vim::Host {
     &vim::reovim_api_vim_host

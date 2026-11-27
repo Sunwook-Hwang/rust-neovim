@@ -503,9 +503,12 @@ fn api_keysets(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::A
     if let Some(model) = api_model {
         let code = build_codegen::api_dispatch::render_api_keysets_rs(&model.keysets);
         fs::write(out_dir.join("api_keysets.rs"), code).expect("write api_keysets.rs");
+        let masks = build_codegen::api_dispatch::render_keydict_masks_rs(&model.keysets);
+        fs::write(out_dir.join("keydict_masks.rs"), masks).expect("write keydict_masks.rs");
         return;
     }
 
+    fs::write(out_dir.join("keydict_masks.rs"), "").expect("write keydict_masks.rs");
     let Some(text) = read_env_file("REOVIM_KEYSETS_DEFS") else {
         fs::write(out_dir.join("api_keysets.rs"), "").expect("write api_keysets.rs");
         return;
@@ -1683,11 +1686,12 @@ fn extract_between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
 /// `gen_options.lua`), with fallback to `REOVIM_OPTIONS` when `upstream/neovim` is absent.
 fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
     use build_codegen::options::{
-        Conditionals, OptionNames, TargetPlatform, generate_options_table_from_lua_with_resolver,
+        Conditionals, OptionNames, TargetPlatform, generate_options_from_lua_with_resolver,
         render_options_rs_with_resolver, rust_cstr,
     };
 
     let target = out_dir.join("options_table.rs");
+    let ids_target = out_dir.join("option_ids.rs");
     let plat = TargetPlatform::from_env_or_host();
     let native = upstream_neovim_dir().join("src/nvim");
     let options_lua = native.join("options.lua");
@@ -1695,12 +1699,13 @@ fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Dire
         println!("cargo:rerun-if-changed={}", options_lua.display());
         let src = fs::read_to_string(&options_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", options_lua.display()));
-        let (code, watched) =
-            generate_options_table_from_lua_with_resolver(&src, &native, plat, resolver);
+        let (code, ids_code, watched) =
+            generate_options_from_lua_with_resolver(&src, &native, plat, resolver);
         for file in watched {
             println!("cargo:rerun-if-changed={}", file.display());
         }
         fs::write(target, code).expect("write options_table.rs");
+        fs::write(ids_target, ids_code).expect("write option_ids.rs");
         return;
     }
 
@@ -1710,6 +1715,11 @@ fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Dire
             "pub(super) static mut OPTIONS: [VimOption; 0] = [];\n",
         )
         .expect("write options_table.rs");
+        fs::write(
+            ids_target,
+            "pub(crate) const K_OPT_INVALID: i32 = -1;\npub(crate) const K_OPT_COUNT: usize = 0;\n",
+        )
+        .expect("write option_ids.rs");
         return;
     };
     let path = PathBuf::from(path);
@@ -1721,16 +1731,32 @@ fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Dire
     for file in watched {
         println!("cargo:rerun-if-changed={}", file.display());
     }
+    let mut enum_ids = String::from("pub(crate) const K_OPT_INVALID: i32 = -1;\n");
+    let mut enum_count: usize = 0;
     for line in fs::read_to_string(&enum_path)
         .expect("read options_enum.generated.h")
         .lines()
     {
         if let Some((member, value)) = line.trim().trim_end_matches(',').split_once(" = ")
-            && let Ok(value) = value.parse()
+            && let Ok(value) = value.parse::<i64>()
         {
             names.constants.insert(member.to_owned(), value);
+            if let Some(opt) = member.strip_prefix("kOpt")
+                && opt != "Invalid"
+                && value >= 0
+            {
+                let upper = opt.to_ascii_uppercase();
+                writeln!(enum_ids, "pub(crate) const K_OPT_{upper}: i32 = {value};").unwrap();
+                enum_count = enum_count.max(value as usize + 1);
+            }
         }
     }
+    writeln!(
+        enum_ids,
+        "pub(crate) const K_OPT_COUNT: usize = {enum_count};"
+    )
+    .unwrap();
+    fs::write(ids_target, enum_ids).expect("write option_ids.rs");
     let text = fs::read_to_string(&path).expect("read REOVIM_OPTIONS");
     let start = text
         .find("static vimoption_T options[] = {")

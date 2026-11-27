@@ -20,8 +20,7 @@ use core::{
 };
 
 const EW_KEEPALL: i32 = 0x10;
-const K_OPT_WILDIGNORE: i32 = 349;
-const K_OPT_SUFFIXES: i32 = 295;
+use crate::options::ids::{K_OPT_SUFFIXES, K_OPT_WILDIGNORE};
 
 #[inline]
 unsafe fn option_str(opt_idx: i32) -> *mut u8 {

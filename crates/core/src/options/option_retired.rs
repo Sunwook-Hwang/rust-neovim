@@ -1188,3 +1188,70 @@ pub unsafe extern "C" fn c_get_scrolloff_value(window: *mut c_void) -> i64 {
 pub unsafe extern "C" fn c_get_sidescrolloff_value(window: *mut c_void) -> i64 {
     unsafe { lifecycle::reovim_get_sidescrolloff_value(window) }
 }
+
+#[cfg(test)]
+mod option_ids_tests {
+    use super::{ids, table};
+    use core::ffi::CStr;
+
+    #[test]
+    fn generated_option_ids_match_options_table() {
+        assert_eq!(ids::K_OPT_INVALID, -1);
+        let options_ptr = &raw const table::OPTIONS;
+        let options = unsafe { &*options_ptr };
+        assert_eq!(ids::K_OPT_COUNT, options.len());
+
+        let cases: &[(i32, &[u8])] = &[
+            (ids::K_OPT_ARABIC, b"arabic"),
+            (ids::K_OPT_BACKGROUND, b"background"),
+            (ids::K_OPT_BUFHIDDEN, b"bufhidden"),
+            (ids::K_OPT_BUFTYPE, b"buftype"),
+            (ids::K_OPT_CDPATH, b"cdpath"),
+            (ids::K_OPT_CMDHEIGHT, b"cmdheight"),
+            (ids::K_OPT_CPOPTIONS, b"cpoptions"),
+            (ids::K_OPT_DIFF, b"diff"),
+            (ids::K_OPT_DIFFANCHORS, b"diffanchors"),
+            (ids::K_OPT_DIFFEXPR, b"diffexpr"),
+            (ids::K_OPT_DIFFOPT, b"diffopt"),
+            (ids::K_OPT_ERRORFILE, b"errorfile"),
+            (ids::K_OPT_FILEENCODING, b"fileencoding"),
+            (ids::K_OPT_FILEIGNORECASE, b"fileignorecase"),
+            (ids::K_OPT_FILETYPE, b"filetype"),
+            (ids::K_OPT_FOLDEXPR, b"foldexpr"),
+            (ids::K_OPT_FOLDTEXT, b"foldtext"),
+            (ids::K_OPT_ICONSTRING, b"iconstring"),
+            (ids::K_OPT_INCLUDEEXPR, b"includeexpr"),
+            (ids::K_OPT_ISFNAME, b"isfname"),
+            (ids::K_OPT_ISIDENT, b"isident"),
+            (ids::K_OPT_ISPRINT, b"isprint"),
+            (ids::K_OPT_KEYMAP, b"keymap"),
+            (ids::K_OPT_PATH, b"path"),
+            (ids::K_OPT_RIGHTLEFT, b"rightleft"),
+            (ids::K_OPT_RUNTIMEPATH, b"runtimepath"),
+            (ids::K_OPT_SCROLLBACK, b"scrollback"),
+            (ids::K_OPT_SHADAFILE, b"shadafile"),
+            (ids::K_OPT_SHELLREDIR, b"shellredir"),
+            (ids::K_OPT_SHORTMESS, b"shortmess"),
+            (ids::K_OPT_SUFFIXES, b"suffixes"),
+            (ids::K_OPT_SUFFIXESADD, b"suffixesadd"),
+            (ids::K_OPT_SWAPFILE, b"swapfile"),
+            (ids::K_OPT_TITLESTRING, b"titlestring"),
+            (ids::K_OPT_VERBOSEFILE, b"verbosefile"),
+            (ids::K_OPT_WILDIGNORE, b"wildignore"),
+            (ids::K_OPT_WILDIGNORECASE, b"wildignorecase"),
+            (ids::K_OPT_WINDOW, b"window"),
+        ];
+
+        for &(idx, expected) in cases {
+            let entry = &options[usize::try_from(idx).expect("non-negative opt idx")];
+            let actual = unsafe { CStr::from_ptr(entry.fullname.cast()).to_bytes() };
+            assert_eq!(
+                actual,
+                expected,
+                "option index {idx} mismatch: got {:?}, expected {:?}",
+                core::str::from_utf8(actual),
+                core::str::from_utf8(expected)
+            );
+        }
+    }
+}

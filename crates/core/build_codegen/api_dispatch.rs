@@ -565,6 +565,45 @@ pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
     code
 }
 
+/// Renders `OUT_DIR/keydict_masks.rs`: one module per keyset with optional keys,
+/// exporting `BIT_<UPPER_KEY>: u64 = 1u64 << <optional_idx>` derived from the
+/// exact same `hashy_order(&ks.keys)` order used to build `*_table`.
+pub fn render_keydict_masks_rs(keysets: &[KeysetDef]) -> String {
+    let mut code = String::new();
+    for ks in keysets {
+        if !ks.has_optional {
+            continue;
+        }
+        let (neworder, _) = hashy_order(&ks.keys);
+        writeln!(
+            code,
+            "#[allow(dead_code, non_snake_case)]\npub(crate) mod {} {{",
+            rust_ident(&ks.name)
+        )
+        .unwrap();
+        for (i, key) in neworder.iter().enumerate() {
+            let const_name: String = key
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let bit = i + 1;
+            writeln!(
+                code,
+                "    pub(crate) const BIT_{const_name}: u64 = 1u64 << {bit};"
+            )
+            .unwrap();
+        }
+        code.push_str("}\n");
+    }
+    code
+}
+
 #[allow(dead_code)]
 pub fn render_api_dispatch_wrappers_rs(model: &ApiDispatchModel) -> String {
     render_api_dispatch_wrappers_rs_with_resolver(model, &DirectSymbolIndex::empty())

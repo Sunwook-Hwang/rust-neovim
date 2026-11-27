@@ -66,7 +66,7 @@ const BUF_B_P_PATH: usize = 10840;
 const BUF_B_FFNAME: usize = 160;
 pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
 pub(super) const K_SHELL_OPT_SILENT: i32 = 8;
-const K_OPT_SUFFIXES: i32 = 295;
+use crate::options::ids::K_OPT_SUFFIXES;
 
 #[cfg(unix)]
 pub(super) const PLATFORM: u32 = UNIX;

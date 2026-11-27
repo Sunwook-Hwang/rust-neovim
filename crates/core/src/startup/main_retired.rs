@@ -73,14 +73,10 @@ const EVENT_VIMENTER: c_int = 132;
 const EVENT_VIMLEAVE: c_int = 133;
 const EVENT_VIMLEAVEPRE: c_int = 134;
 
-pub(super) const K_OPT_ARABIC: c_int = 3;
-const K_OPT_ERRORFILE: c_int = 86;
-pub(super) const K_OPT_KEYMAP: c_int = 158;
-pub(super) const K_OPT_RIGHTLEFT: c_int = 238;
-pub(super) const K_OPT_SHADAFILE: c_int = 255;
-const K_OPT_SHORTMESS: c_int = 267;
-pub(super) const K_OPT_VERBOSEFILE: c_int = 340;
-const K_OPT_WINDOW: c_int = 358;
+pub(super) use crate::options::ids::{
+    K_OPT_ARABIC, K_OPT_KEYMAP, K_OPT_RIGHTLEFT, K_OPT_SHADAFILE, K_OPT_VERBOSEFILE,
+};
+use crate::options::ids::{K_OPT_ERRORFILE, K_OPT_SHORTMESS, K_OPT_WINDOW};
 
 const K_XDG_CONFIG_DIRS: c_int = 5;
 const K_EQUAL_FILES: c_int = 1;

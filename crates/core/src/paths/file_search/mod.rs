@@ -79,10 +79,8 @@ const VV_FNAME: i32 = 12;
 const EVENT_DIRCHANGED: i32 = 44;
 const EVENT_DIRCHANGEDPRE: i32 = 45;
 const OPT_LOCAL: i32 = 0x02;
-const K_OPT_INCLUDEEXPR: i32 = 146;
+use crate::options::ids::{K_OPT_INCLUDEEXPR, K_OPT_PATH, K_OPT_SUFFIXESADD};
 const K_BUF_OPT_INCLUDEEXPR: usize = 46;
-const K_OPT_PATH: i32 = 217;
-const K_OPT_SUFFIXESADD: i32 = 296;
 
 #[cfg(unix)]
 const PLATFORM_FLAGS: u32 = 1;
