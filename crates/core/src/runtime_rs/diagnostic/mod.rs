@@ -18,7 +18,9 @@ pub(crate) mod steel;
 pub mod types;
 
 #[allow(unused_imports)]
-pub use editor::{DiagnosticChangedEvent, reset_in_editor, set_in_editor, show_in_editor};
+pub use editor::{
+    DiagnosticChangedEvent, hide_in_editor, reset_in_editor, set_in_editor, show_in_editor,
+};
 #[allow(unused_imports)]
 pub use float::{FloatContent, FloatHighlightSpan, FloatOpts, FloatScope, build_float_content};
 #[allow(unused_imports)]
@@ -153,6 +155,27 @@ pub fn set_with_opts(
             store.entries.insert((namespace, bufnr), diagnostics);
         }
     });
+}
+
+/// Lists all namespace IDs currently known to the diagnostic store (sorted, unique).
+pub fn namespace_ids() -> Vec<NamespaceId> {
+    STORE.with(|cell| {
+        let store = cell.borrow();
+        let mut ids: std::collections::BTreeSet<NamespaceId> = std::collections::BTreeSet::new();
+        for &(ns, _) in store.entries.keys() {
+            ids.insert(ns);
+        }
+        for &ns in store.ns_configs.keys() {
+            ids.insert(ns);
+        }
+        for &ns in store.ns_enabled.keys() {
+            ids.insert(ns);
+        }
+        for &(ns, _) in store.ns_buf_enabled.keys() {
+            ids.insert(ns);
+        }
+        ids.into_iter().collect()
+    })
 }
 
 /// Clears diagnostics matching `(namespace, bufnr)` (`None` acts as wildcard, F1).

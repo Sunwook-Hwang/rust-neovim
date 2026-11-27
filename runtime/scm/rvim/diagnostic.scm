@@ -1,59 +1,190 @@
-;; rvim/diagnostic — Diagnostic facade (FLASH surface: slash + dashed aliases).
-;; Native Rust store exports live in builtin `rvim/diagnostic`; this facade keeps
-;; `rvim/bridge` for editor-UI operations (`open-float`, `jump`) until their editor
-;; adapters land, and exposes both `diagnostic/*` and `diagnostic-*` names.
+;; rvim/diagnostic — Native Rust diagnostic facade (zero Lua bridge).
+;; Exposes all 26 `vim.diagnostic.*` entrypoints in both slash (`diagnostic/*`)
+;; and dashed (`diagnostic-*`) naming.
 
-(require-builtin rvim/bridge)
+(require-builtin rvim/diagnostic)
+(require "rvim/string")
 
 (provide
+  diagnostic/config
   diagnostic/count
   diagnostic/enable
+  diagnostic/fromqflist
   diagnostic/get
+  diagnostic/get-namespace
+  diagnostic/get-namespaces
+  diagnostic/get-next
+  diagnostic/get-next-pos
+  diagnostic/get-prev
+  diagnostic/get-prev-pos
+  diagnostic/goto-next
+  diagnostic/goto-prev
+  diagnostic/hide
   diagnostic/is-enabled?
   diagnostic/jump
+  diagnostic/match
   diagnostic/open-float
+  diagnostic/reset
+  diagnostic/set
+  diagnostic/setloclist
+  diagnostic/setqflist
   diagnostic/severity
+  diagnostic/show
+  diagnostic/status
   diagnostic/toqflist
+  diagnostic-config
   diagnostic-count
   diagnostic-enable
+  diagnostic-fromqflist
   diagnostic-get
+  diagnostic-get-namespace
+  diagnostic-get-namespaces
+  diagnostic-get-next
+  diagnostic-get-next-pos
+  diagnostic-get-prev
+  diagnostic-get-prev-pos
+  diagnostic-goto-next
+  diagnostic-goto-prev
+  diagnostic-hide
   diagnostic-is-enabled
   diagnostic-is-enabled?
   diagnostic-jump
+  diagnostic-match
   diagnostic-open-float
+  diagnostic-reset
+  diagnostic-set
+  diagnostic-setloclist
+  diagnostic-setqflist
   diagnostic-severity
+  diagnostic-show
+  diagnostic-status
   diagnostic-toqflist)
 
+(define (diagnostic/config . rest)
+  (apply diagnostic-config rest))
+
 (define (diagnostic/count . rest)
-  (lua/call "vim.diagnostic" "count" (apply vector rest)))
+  (apply diagnostic-count rest))
 
 (define (diagnostic/enable . rest)
-  (lua/call "vim.diagnostic" "enable" (apply vector rest)))
+  (apply diagnostic-enable rest))
+
+(define (diagnostic/fromqflist items)
+  (diagnostic-fromqflist items))
 
 (define (diagnostic/get . rest)
-  (lua/call "vim.diagnostic" "get" (apply vector rest)))
+  (apply diagnostic-get rest))
+
+(define (diagnostic/get-namespace ns)
+  (diagnostic-get-namespace ns))
+
+(define (diagnostic/get-namespaces)
+  (diagnostic-get-namespaces))
+
+(define (diagnostic/get-next . rest)
+  (apply diagnostic-get-next rest))
+
+(define (diagnostic/get-next-pos . rest)
+  (apply diagnostic-get-next-pos rest))
+
+(define (diagnostic/get-prev . rest)
+  (apply diagnostic-get-prev rest))
+
+(define (diagnostic/get-prev-pos . rest)
+  (apply diagnostic-get-prev-pos rest))
+
+(define (diagnostic/goto-next . rest)
+  (apply diagnostic-goto-next rest))
+
+(define (diagnostic/goto-prev . rest)
+  (apply diagnostic-goto-prev rest))
+
+(define (diagnostic/hide . rest)
+  (apply diagnostic-hide rest))
 
 (define (diagnostic/is-enabled? . rest)
-  (lua/call "vim.diagnostic" "is_enabled" (apply vector rest)))
+  (apply diagnostic-is-enabled? rest))
 
 (define (diagnostic/jump . rest)
-  (lua/call "vim.diagnostic" "jump" (apply vector rest)))
+  (apply diagnostic-jump rest))
 
 (define (diagnostic/open-float . rest)
-  (lua/call "vim.diagnostic" "open_float" (apply vector rest)))
+  (apply diagnostic-open-float rest))
+
+(define (diagnostic/reset . rest)
+  (apply diagnostic-reset rest))
+
+(define (diagnostic/set . rest)
+  (apply diagnostic-set rest))
+
+(define (diagnostic/setloclist . rest)
+  (apply diagnostic-setloclist rest))
+
+(define (diagnostic/setqflist . rest)
+  (apply diagnostic-setqflist rest))
 
 (define (diagnostic/severity)
-  (lua/get "vim.diagnostic" "severity"))
+  (diagnostic-severity))
+
+(define (diagnostic/show . rest)
+  (apply diagnostic-show rest))
+
+(define (diagnostic/status . rest)
+  (if (null? rest)
+      (diagnostic-status 0)
+      (diagnostic-status (car rest))))
 
 (define (diagnostic/toqflist diagnostics)
-  (lua/call "vim.diagnostic" "toqflist" (vector diagnostics)))
+  (diagnostic-toqflist diagnostics))
 
-(define diagnostic-count diagnostic/count)
-(define diagnostic-enable diagnostic/enable)
-(define diagnostic-get diagnostic/get)
-(define diagnostic-is-enabled diagnostic/is-enabled?)
-(define diagnostic-is-enabled? diagnostic/is-enabled?)
-(define diagnostic-jump diagnostic/jump)
-(define diagnostic-open-float diagnostic/open-float)
-(define diagnostic-severity diagnostic/severity)
-(define diagnostic-toqflist diagnostic/toqflist)
+(define (diagnostic/match str . rest)
+  (cond
+    [(or (null? rest) (integer? (car rest)))
+     (apply diagnostic-match-line (cons str rest))]
+    [else
+     (let* ((pat (car rest))
+            (groups (if (pair? (cdr rest)) (cadr rest) '()))
+            (sev-map (if (and (pair? (cdr rest)) (pair? (cddr rest)) (hash? (caddr rest)))
+                         (caddr rest)
+                         (diagnostic-severity)))
+            (defaults (if (and (pair? (cdr rest))
+                               (pair? (cddr rest))
+                               (pair? (cdddr rest))
+                               (hash? (cadddr rest)))
+                          (cadddr rest)
+                          (hash)))
+            (caps (string/match str pat)))
+       (if (not caps)
+           #f
+           (let ((cap-list (cond
+                             [(list? caps) caps]
+                             [(vector? caps) (vector->list caps)]
+                             [else (list caps)])))
+             (let loop ((gs groups) (cs cap-list) (acc defaults))
+               (if (or (null? gs) (null? cs))
+                   (let* ((acc (if (and (hash-contains? acc "lnum") (not (hash-contains? acc "end_lnum")))
+                                   (hash-insert acc "end_lnum" (hash-get acc "lnum"))
+                                   acc))
+                          (acc (if (and (hash-contains? acc "col") (not (hash-contains? acc "end_col")))
+                                   (hash-insert acc "end_col" (hash-get acc "col"))
+                                   acc)))
+                     acc)
+                   (let ((g (car gs))
+                         (c (car cs)))
+                     (cond
+                       [(or (equal? g "lnum") (equal? g "col")
+                            (equal? g "end_lnum") (equal? g "end_col"))
+                        (let ((n (string->number c)))
+                          (loop (cdr gs)
+                                (cdr cs)
+                                (if n (hash-insert acc g (max 0 (- n 1))) acc)))]
+                       [(equal? g "severity")
+                        (let ((mapped (or (hash-try-get sev-map c)
+                                          (hash-try-get (diagnostic-severity) c))))
+                          (loop (cdr gs)
+                                (cdr cs)
+                                (if mapped (hash-insert acc "severity" mapped) acc)))]
+                       [else
+                        (loop (cdr gs) (cdr cs) (hash-insert acc g c))])))))))]))
+
+(define diagnostic-match diagnostic/match)

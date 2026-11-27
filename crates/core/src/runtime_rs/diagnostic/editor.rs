@@ -297,6 +297,40 @@ pub fn set_in_editor(
     }
 }
 
+/// Clears diagnostic extmarks for `(namespace, bufnr)` without deleting stored diagnostics.
+pub fn hide_in_editor(namespace: Option<NamespaceId>, bufnr: Option<BufHandle>) {
+    let existing = get(
+        bufnr,
+        &GetOpts {
+            namespace,
+            ..GetOpts::default()
+        },
+    );
+    let mut affected_pairs: BTreeSet<(NamespaceId, BufHandle)> = BTreeSet::new();
+    for d in &existing {
+        affected_pairs.insert((d.namespace, d.bufnr));
+    }
+    if let (Some(ns), Some(buf)) = (namespace, bufnr) {
+        affected_pairs.insert((ns, buf));
+    }
+
+    #[cfg(not(test))]
+    // SAFETY: `find_buffer_ptr` returns null or a live `buf_T`; `extmark_clear` operates
+    // only on non-null live buffers.
+    unsafe {
+        for &(ns, buf) in &affected_pairs {
+            let buf_ptr = find_buffer_ptr(buf);
+            if !buf_ptr.is_null() {
+                crate::extmark::extmark_clear(buf_ptr, ns, 0, 0, i32::MAX, i32::MAX);
+            }
+        }
+    }
+    #[cfg(test)]
+    {
+        let _ = affected_pairs;
+    }
+}
+
 /// Clears diagnostics matching `(namespace, bufnr)`, clears their extmarks in the editor,
 /// and emits `DiagnosticChanged` with an empty list for each affected buffer (E-13).
 pub fn reset_in_editor(

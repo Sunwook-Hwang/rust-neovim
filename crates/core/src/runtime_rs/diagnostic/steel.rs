@@ -15,10 +15,11 @@ use steel::steel_vm::register_fn::RegisterFn;
 use steel::{SteelErr, SteelVal};
 
 use super::{
-    Diagnostic, DiagnosticCode, EnableFilter, FloatOpts, GetOpts, JumpOpts, Severity,
+    Diagnostic, DiagnosticCode, EnableFilter, FloatOpts, GetOpts, JumpOpts, QfItem, Severity,
     SeverityFilter, SeveritySort, SignsConfig, UnderlineConfig, VirtualLinesConfig,
-    VirtualTextConfig, config, count, enable, get, get_next, get_prev, is_enabled,
-    open_float_content, reset_in_editor, status, toqflist,
+    VirtualTextConfig, config, count, enable, fromqflist, get, get_next, get_prev, hide_in_editor,
+    is_enabled, match_pattern, namespace_ids, open_float_content, reset_in_editor, set_in_editor,
+    show_in_editor, status, toqflist,
 };
 use crate::script::Object;
 use crate::steel::{object_to_steel, steel_to_object};
@@ -527,6 +528,295 @@ fn diagnostic_reset(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn diagnostic_set(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let ns = match args.first() {
+            Some(SteelVal::IntV(n)) => (*n).max(0) as u32,
+            _ => {
+                return Err(SteelErr::new(
+                    ErrorKind::TypeMismatch,
+                    "diagnostic-set: expected integer namespace".to_string(),
+                ));
+            }
+        };
+        let buf = match args.get(1) {
+            Some(SteelVal::IntV(n)) => *n as i32,
+            _ => {
+                return Err(SteelErr::new(
+                    ErrorKind::TypeMismatch,
+                    "diagnostic-set: expected integer bufnr".to_string(),
+                ));
+            }
+        };
+        let obj = steel_to_object(&args[2])?;
+        let diags: Vec<Diagnostic> = match obj {
+            Object::Array(items) => items
+                .iter()
+                .filter_map(|item| {
+                    let mut d = object_to_diagnostic(item)?;
+                    d.bufnr = buf;
+                    d.namespace = ns;
+                    Some(d)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        set_in_editor(ns, buf, diags, None);
+        Ok(SteelVal::Void)
+    })
+}
+
+fn diagnostic_show(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let ns = match args.first() {
+            Some(SteelVal::IntV(n)) => Some((*n).max(0) as u32),
+            _ => None,
+        };
+        let buf = match args.get(1) {
+            Some(SteelVal::IntV(n)) => *n as i32,
+            _ => 0,
+        };
+        if let Some(ns) = ns {
+            show_in_editor(ns, buf, None);
+        } else {
+            for id in namespace_ids() {
+                show_in_editor(id, buf, None);
+            }
+        }
+        Ok(SteelVal::Void)
+    })
+}
+
+fn diagnostic_hide(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let ns = match args.first() {
+            Some(SteelVal::IntV(n)) => Some((*n).max(0) as u32),
+            _ => None,
+        };
+        let buf = match args.get(1) {
+            Some(SteelVal::IntV(n)) => Some(*n as i32),
+            _ => None,
+        };
+        hide_in_editor(ns, buf);
+        Ok(SteelVal::Void)
+    })
+}
+
+fn parse_jump_opts(arg: Option<&SteelVal>, default_count: i32) -> Result<JumpOpts, SteelErr> {
+    let mut opts = JumpOpts {
+        count: default_count,
+        ..JumpOpts::default()
+    };
+    if let Some(val) = arg
+        && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
+        && let Object::Dict(entries) = steel_to_object(val)?
+    {
+        for (k, v) in entries {
+            match (k.as_str(), v) {
+                ("count", Object::Int(n)) => opts.count = n as i32,
+                ("bufnr", Object::Int(n)) => opts.bufnr = Some(n as i32),
+                ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
+                ("wrap", Object::Bool(b)) => opts.wrap = b,
+                ("severity", sv) => opts.severity = parse_severity_filter(&sv),
+                ("pos", Object::Array(ref arr)) if arr.len() >= 2 => {
+                    if let (Object::Int(l), Object::Int(c)) = (&arr[0], &arr[1]) {
+                        opts.pos = ((*l).max(0) as u32, (*c).max(0) as u32);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(opts)
+}
+
+fn diagnostic_get_next(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let opts = parse_jump_opts(args.first(), 1)?;
+        match get_next(&opts) {
+            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            None => Ok(SteelVal::BoolV(false)),
+        }
+    })
+}
+
+fn diagnostic_get_prev(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let opts = parse_jump_opts(args.first(), 1)?;
+        match get_prev(&opts) {
+            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            None => Ok(SteelVal::BoolV(false)),
+        }
+    })
+}
+
+fn diagnostic_get_next_pos(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let opts = parse_jump_opts(args.first(), 1)?;
+        match get_next(&opts) {
+            Some(d) => object_to_steel(&Object::Array(vec![
+                Object::Int(i64::from(d.lnum)),
+                Object::Int(i64::from(d.col)),
+            ])),
+            None => Ok(SteelVal::BoolV(false)),
+        }
+    })
+}
+
+fn diagnostic_get_prev_pos(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let opts = parse_jump_opts(args.first(), 1)?;
+        match get_prev(&opts) {
+            Some(d) => object_to_steel(&Object::Array(vec![
+                Object::Int(i64::from(d.lnum)),
+                Object::Int(i64::from(d.col)),
+            ])),
+            None => Ok(SteelVal::BoolV(false)),
+        }
+    })
+}
+
+fn diagnostic_goto_next(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let opts = parse_jump_opts(args.first(), 1)?;
+        match get_next(&opts) {
+            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            None => Ok(SteelVal::BoolV(false)),
+        }
+    })
+}
+
+fn diagnostic_goto_prev(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let opts = parse_jump_opts(args.first(), 1)?;
+        match get_prev(&opts) {
+            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            None => Ok(SteelVal::BoolV(false)),
+        }
+    })
+}
+
+fn diagnostic_fromqflist(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let Some(val) = args.first() else {
+            return object_to_steel(&Object::Array(Vec::new()));
+        };
+        let obj = steel_to_object(val)?;
+        let qf_items: Vec<QfItem> = match obj {
+            Object::Array(items) => items
+                .into_iter()
+                .filter_map(|item| {
+                    let Object::Dict(entries) = item else {
+                        return None;
+                    };
+                    let mut bufnr = 0i32;
+                    let mut lnum = 1u32;
+                    let mut end_lnum = 0u32;
+                    let mut col = 1u32;
+                    let mut end_col = 0u32;
+                    let mut text = String::new();
+                    let mut kind = 'E';
+                    let mut nr = None;
+                    let mut module = None;
+                    for (k, v) in entries {
+                        match (k.as_str(), v) {
+                            ("bufnr", Object::Int(n)) => bufnr = n as i32,
+                            ("lnum", Object::Int(n)) => lnum = n.max(0) as u32,
+                            ("end_lnum", Object::Int(n)) => end_lnum = n.max(0) as u32,
+                            ("col", Object::Int(n)) => col = n.max(0) as u32,
+                            ("end_col", Object::Int(n)) => end_col = n.max(0) as u32,
+                            ("text", Object::Str(s)) => text = s,
+                            ("type", Object::Str(s)) => {
+                                if let Some(ch) = s.chars().next() {
+                                    kind = ch;
+                                }
+                            }
+                            ("nr", Object::Int(n)) => nr = Some(n),
+                            ("module", Object::Str(s)) => module = Some(s),
+                            _ => {}
+                        }
+                    }
+                    Some(QfItem {
+                        bufnr,
+                        lnum,
+                        end_lnum: if end_lnum == 0 { lnum } else { end_lnum },
+                        col,
+                        end_col: if end_col == 0 { col } else { end_col },
+                        text,
+                        kind,
+                        nr,
+                        module,
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let arr = Object::Array(
+            fromqflist(&qf_items)
+                .into_iter()
+                .map(diagnostic_to_object)
+                .collect(),
+        );
+        object_to_steel(&arr)
+    })
+}
+
+fn diagnostic_get_namespace(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let ns = match args.first() {
+            Some(SteelVal::IntV(n)) => (*n).max(0) as u32,
+            _ => {
+                return Err(SteelErr::new(
+                    ErrorKind::TypeMismatch,
+                    "diagnostic-get-namespace: expected integer namespace".to_string(),
+                ));
+            }
+        };
+        let out = Object::Dict(vec![
+            ("name".to_string(), Object::Str(format!("ns_{ns}"))),
+            ("user_data".to_string(), Object::Dict(Vec::new())),
+        ]);
+        object_to_steel(&out)
+    })
+}
+
+fn diagnostic_get_namespaces(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let mut map = steel::HashMap::new();
+        for ns in namespace_ids() {
+            let meta = Object::Dict(vec![
+                ("name".to_string(), Object::Str(format!("ns_{ns}"))),
+                ("user_data".to_string(), Object::Dict(Vec::new())),
+            ]);
+            map.insert(SteelVal::IntV(ns as isize), object_to_steel(&meta)?);
+        }
+        Ok(SteelVal::HashMapV(steel::rvals::SteelHashMap::from(
+            steel::gc::Gc::new(map),
+        )))
+    })
+}
+
+fn diagnostic_match_line(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let line = match args.first() {
+            Some(SteelVal::StringV(s)) => s.as_str(),
+            _ => return Ok(SteelVal::BoolV(false)),
+        };
+        let bufnr = match args.get(1) {
+            Some(SteelVal::IntV(n)) => *n as i32,
+            _ => 0,
+        };
+        let source = match args.get(2) {
+            Some(SteelVal::StringV(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        match match_pattern(line, bufnr, source) {
+            Some(d) => object_to_steel(&diagnostic_to_object(d)),
+            None => Ok(SteelVal::BoolV(false)),
+        }
+    })
+}
+
 /// Builds the `rvim/diagnostic` Steel `BuiltInModule` for registration by Chunk B.
 pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/diagnostic");
@@ -563,7 +853,60 @@ pub(crate) fn module() -> BuiltInModule {
         Arity::Range(0, 1),
     );
     m.register_native_fn("diagnostic-toqflist", diagnostic_toqflist, Arity::Exact(1));
+    m.register_native_fn(
+        "diagnostic-fromqflist",
+        diagnostic_fromqflist,
+        Arity::Exact(1),
+    );
     m.register_native_fn("diagnostic-reset", diagnostic_reset, Arity::Range(0, 2));
+    m.register_native_fn("diagnostic-set", diagnostic_set, Arity::Range(3, 4));
+    m.register_native_fn("diagnostic-show", diagnostic_show, Arity::Range(0, 4));
+    m.register_native_fn("diagnostic-hide", diagnostic_hide, Arity::Range(0, 2));
+    m.register_native_fn(
+        "diagnostic-get-next",
+        diagnostic_get_next,
+        Arity::Range(0, 1),
+    );
+    m.register_native_fn(
+        "diagnostic-get-prev",
+        diagnostic_get_prev,
+        Arity::Range(0, 1),
+    );
+    m.register_native_fn(
+        "diagnostic-get-next-pos",
+        diagnostic_get_next_pos,
+        Arity::Range(0, 1),
+    );
+    m.register_native_fn(
+        "diagnostic-get-prev-pos",
+        diagnostic_get_prev_pos,
+        Arity::Range(0, 1),
+    );
+    m.register_native_fn(
+        "diagnostic-goto-next",
+        diagnostic_goto_next,
+        Arity::Range(0, 1),
+    );
+    m.register_native_fn(
+        "diagnostic-goto-prev",
+        diagnostic_goto_prev,
+        Arity::Range(0, 1),
+    );
+    m.register_native_fn(
+        "diagnostic-get-namespace",
+        diagnostic_get_namespace,
+        Arity::Exact(1),
+    );
+    m.register_native_fn(
+        "diagnostic-get-namespaces",
+        diagnostic_get_namespaces,
+        Arity::Exact(0),
+    );
+    m.register_native_fn(
+        "diagnostic-match-line",
+        diagnostic_match_line,
+        Arity::Range(1, 3),
+    );
     m
 }
 
