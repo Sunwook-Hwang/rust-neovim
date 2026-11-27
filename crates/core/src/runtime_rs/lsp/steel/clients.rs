@@ -130,7 +130,10 @@ fn method_args(
 fn request_impl(id: ClientId, args: &[SteelVal], raw: bool) -> Result<SteelVal> {
     let method = text(&args[0])?;
     let params = opt_data(value(args, 1))?;
-    let handler = value(args, 2).map(procedure).transpose()?.map(handler);
+    let handler = value(args, 2)
+        .map(procedure)
+        .transpose()?
+        .map(response_handler);
     let bufnr = value(args, 3).map(buf_nr).transpose()?;
     let request = if raw {
         state::request_raw

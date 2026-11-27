@@ -192,6 +192,17 @@ fn handler(f: crate::script::ScriptFn) -> Handler {
     })
 }
 
+/// Response callback for client-initiated `client:request` / `buf_request`:
+/// matches Lua by ignoring the callback's return value instead of converting it to JSON.
+fn response_handler(f: crate::script::ScriptFn) -> Handler {
+    Rc::new(move |err, result, ctx| {
+        match handler_args(err, result, ctx).and_then(|args| call_fn(f.id(), args)) {
+            Ok(_) => HandlerOutcome::Nothing,
+            Err(err) => HandlerOutcome::Failed(err.to_string()),
+        }
+    })
+}
+
 fn handler_context(value: &SteelVal) -> Result<HandlerContext> {
     let ctx = data(value)?;
     let num = |key| ctx.get(key).and_then(Json::as_i64);
@@ -298,7 +309,10 @@ pub(crate) fn module() -> BuiltInModule {
         with_editor();
         let bufnr = buf_nr(&args[0])?;
         let method = text(&args[1])?;
-        let cb = value(args, 3).map(procedure).transpose()?.map(handler);
+        let cb = value(args, 3)
+            .map(procedure)
+            .transpose()?
+            .map(response_handler);
         let params = if value(args, 2).is_some_and(SteelVal::is_function) {
             let f = procedure(&args[2])?;
             Params::PerClient(Rc::new(move |id, buf| {
