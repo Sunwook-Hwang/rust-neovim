@@ -110,7 +110,22 @@ fn client_id(value: &SteelVal) -> Result<ClientId> {
     Ok(ClientId(integer(id)?))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct JsonNull;
+impl ::steel::rvals::Custom for JsonNull {}
+
+fn json_null() -> SteelVal {
+    JsonNull.into_steelval().expect("JsonNull")
+}
+
+fn is_json_null(value: &SteelVal) -> bool {
+    JsonNull::from_steelval(value).is_ok()
+}
+
 fn data(value: &SteelVal) -> Result<Json> {
+    if is_json_null(value) {
+        return Ok(Json::Null);
+    }
     object_to_json(&steel_to_object(value)?).map_err(invalid)
 }
 
@@ -166,6 +181,7 @@ fn handler_args(
 fn handler(f: crate::script::ScriptFn) -> Handler {
     Rc::new(move |err, result, ctx| {
         match handler_args(err, result, ctx).and_then(|args| call_fn(f.id(), args)) {
+            Ok(value) if is_json_null(&value) => HandlerOutcome::Result(Json::Null),
             Ok(SteelVal::Void) => HandlerOutcome::Nothing,
             Ok(value) => match data(&value) {
                 Ok(result) => HandlerOutcome::Result(result),
@@ -212,6 +228,7 @@ fn response_error(value: &SteelVal) -> Result<ResponseError> {
 fn outcome(outcome: HandlerOutcome) -> Result<SteelVal> {
     match outcome {
         HandlerOutcome::Nothing => Ok(SteelVal::Void),
+        HandlerOutcome::Result(Json::Null) => Ok(json_null()),
         HandlerOutcome::Result(value) => to_val(&value),
         HandlerOutcome::Error(err) => to_val(&err.to_json()),
         HandlerOutcome::SelectMessageAction { .. } => Err(invalid(
@@ -449,6 +466,11 @@ pub(crate) fn module() -> BuiltInModule {
         Ok(protocol::symbol_kind_name(integer(&args[0])?)
             .map_or(SteelVal::Void, |name| name.to_owned().into()))
     });
+    m.register_value("lsp-json-null", json_null());
+    m.register_value("json-null", json_null());
+    bind!(m, "lsp-json-null?", 1, 1, |args| {
+        Ok(SteelVal::BoolV(is_json_null(&args[0])))
+    });
     m.register_value(
         "lsp-error-codes",
         record(
@@ -634,4 +656,21 @@ pub(crate) fn module() -> BuiltInModule {
         )))
     });
     module
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_null_sentinel_distinguishes_null_result_from_nothing() {
+        let null_val = outcome(HandlerOutcome::Result(Json::Null)).unwrap();
+        assert!(is_json_null(&null_val));
+        assert!(!matches!(null_val, SteelVal::Void));
+        assert_eq!(data(&null_val).unwrap(), Json::Null);
+
+        let nothing_val = outcome(HandlerOutcome::Nothing).unwrap();
+        assert!(matches!(nothing_val, SteelVal::Void));
+        assert!(!is_json_null(&nothing_val));
+    }
 }

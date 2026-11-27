@@ -4,6 +4,7 @@
 (require-builtin rvim/bridge)
 
 (provide
+  json-null
   lsp-apply-text-edits
   lsp-buf-attach-client!
   lsp-buf-call
@@ -30,6 +31,8 @@
   lsp-get-client-by-id
   lsp-get-clients
   lsp-get-configs
+  lsp-json-null
+  lsp-json-null?
   lsp-locations-to-items
   lsp-make-formatting-params
   lsp-make-position-params
