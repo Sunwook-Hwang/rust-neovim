@@ -101,12 +101,16 @@ fn steel_callback_modifiers(modifiers: &CommandModifiers) -> crate::script::Obje
 }
 
 #[cfg(feature = "steel")]
-unsafe fn call_steel(name: *const u8, flags: u32, id: i32, state: ExpansionState) {
+unsafe fn steel_options(
+    name: *const u8,
+    flags: u32,
+    state: ExpansionState,
+) -> crate::script::Object {
     use crate::script::Object;
 
     // SAFETY: the command parser owns the snapshot's strings and argument arrays.
     // Copy them before invoking a callback, which can delete or replace the command.
-    let options = unsafe {
+    unsafe {
         let text = |bytes: &[u8]| Object::Str(String::from_utf8_lossy(bytes).into_owned());
         let raw_args = bytes(state.argument);
         let extra = retired::ATTRIBUTE_MASKS[4];
@@ -186,8 +190,34 @@ unsafe fn call_steel(name: *const u8, flags: u32, id: i32, state: ExpansionState
             .map(|(name, value)| (name.to_owned(), value))
             .collect(),
         )
-    };
-    crate::steel::call_ref_discard(id, &[options]);
+    }
+}
+
+/// Run a Steel `preview(opts, ns, buf)` callback; like Lua, only 0, 1 or 2 count.
+#[cfg(feature = "steel")]
+unsafe fn steel_preview(id: i32, options: crate::script::Object) -> i32 {
+    use crate::script::{Object, ScriptEngine};
+
+    let buffer = unsafe { super::ex_getln_retired::c_cmdpreview_get_bufnr() };
+    let arguments = [
+        options,
+        Object::Int(i64::from(unsafe {
+            super::ex_getln_retired::c_cmdpreview_get_ns()
+        })),
+        if buffer == 0 {
+            Object::Nil
+        } else {
+            Object::Int(i64::from(buffer))
+        },
+    ];
+    match crate::script::call_ref(ScriptEngine::Steel, id, &arguments) {
+        Ok(Object::Int(result @ 0..=2)) => result as i32,
+        Ok(_) => 0,
+        Err(error) => {
+            crate::script::report_error("Steel preview callback", &error.message);
+            0
+        }
+    }
 }
 
 /// # Safety
@@ -204,18 +234,21 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
             .cast::<Command>()
             .offset(load::<i32>(eap, retired::EA_USERIDX) as isize);
         if preview {
+            #[cfg(feature = "steel")]
+            if let Some(id) = crate::script::steel_keymap_ref((*cmd).preview_reference) {
+                return steel_preview(
+                    id,
+                    steel_options((*cmd).name, (*cmd).flags, state(eap, cmd)),
+                );
+            }
             assert!((*cmd).preview_reference > 0);
             return retired::nlua_do_ucmd(cmd.cast(), eap, true);
         }
         #[cfg(feature = "steel")]
         if (*cmd).steel_reference > 0 {
             // SAFETY: the live command owns these fields through argument construction.
-            call_steel(
-                (*cmd).name,
-                (*cmd).flags,
-                (*cmd).steel_reference,
-                state(eap, cmd),
-            );
+            let options = steel_options((*cmd).name, (*cmd).flags, state(eap, cmd));
+            crate::steel::call_ref_discard((*cmd).steel_reference, &[options]);
             return 0;
         }
         if (*cmd).lua_reference > 0 {

@@ -77,7 +77,10 @@ unsafe fn current() -> *mut GArray {
 }
 unsafe fn release_reference(reference: *mut i32) {
     unsafe {
-        if *reference != retired::LUA_NOREF {
+        if let Some(id) = crate::script::steel_keymap_ref(*reference) {
+            crate::script::free_ref(crate::script::ScriptEngine::Steel, id);
+            *reference = retired::LUA_NOREF;
+        } else if *reference != retired::LUA_NOREF {
             retired::api_free_luaref(*reference);
             *reference = retired::LUA_NOREF;
         }

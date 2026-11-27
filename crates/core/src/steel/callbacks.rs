@@ -257,6 +257,33 @@ pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
     }
 }
 
+/// Call a user-command `complete(ArgLead CmdLine CursorPos)` function. Strings cross
+/// byte-for-byte both ways; non-string items of the returned list are skipped.
+pub(crate) fn call_user_complete(
+    id: i32,
+    pattern: &[u8],
+    line: &[u8],
+    column: i64,
+) -> Result<Vec<Vec<u8>>, SteelErr> {
+    use super::convert::{bytes_to_steel_string, steel_str_to_bytes};
+
+    let args = vec![
+        SteelVal::StringV(bytes_to_steel_string(pattern)),
+        SteelVal::StringV(bytes_to_steel_string(line)),
+        SteelVal::IntV(column as isize),
+    ];
+    let Object::Array(items) = steel_to_object(&super::call_ref_vec(id, args)?)? else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .iter()
+        .filter_map(|item| match item {
+            Object::Str(word) => Some(steel_str_to_bytes(word).into_owned()),
+            _ => None,
+        })
+        .collect())
+}
+
 pub(crate) fn call_ref_discard(id: i32, args: &[Object]) {
     let result = args
         .iter()

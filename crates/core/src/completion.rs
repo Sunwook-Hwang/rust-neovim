@@ -1578,12 +1578,56 @@ export!(reovim_ExpandUserList, (xp:*mut c_void,matches:*mut *mut *mut u8,count:*
     1
 });
 export!(reovim_ExpandUserLua, (xp:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8) -> i32, h, {
+    #[cfg(feature = "steel")]
+    if let Some(id) = crate::script::steel_keymap_ref(load::<i32>(xp,crate::lua::converter::executor::retired::XP_LUAREF)) {
+        return steel_user_matches(id,xp,count,matches);
+    }
     let mut value = crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}};
     h.call_user_lua(xp,&mut value);
     if value.kind != 4 { crate::value::typval_retired::entry_tv_clear(&mut value); return 0; }
     reovim_process_user_list(value.data.list,matches,count,h);
     1
 });
+/// The Steel side of `reovim_ExpandUserLua`: call `complete(ArgLead, CmdLine, CursorPos)`
+/// with the same arguments as the Lua path and keep the returned strings.
+#[cfg(feature = "steel")]
+unsafe fn steel_user_matches(
+    id: i32,
+    xp: *mut c_void,
+    count: *mut i32,
+    matches: *mut *mut *mut u8,
+) -> i32 {
+    unsafe {
+        let words = match crate::steel::call_user_complete(
+            id,
+            bytes(load::<*const u8>(xp, crate::options::EXPAND_PATTERN)),
+            bytes(load::<*const u8>(xp, crate::options::EXPAND_LINE)),
+            i64::from(load::<i32>(xp, crate::options::EXPAND_COLUMN)),
+        ) {
+            Ok(words) => words,
+            Err(error) => {
+                let message = crate::steel::error_text(&error);
+                crate::script::report_error("Steel complete callback", &message);
+                return 0;
+            }
+        };
+        *matches = ptr::null_mut();
+        *count = words.len() as i32;
+        if !words.is_empty() {
+            let array =
+                crate::options::retired::xmalloc(words.len() * core::mem::size_of::<*mut u8>())
+                    .cast::<*mut u8>();
+            for (index, word) in words.iter().enumerate() {
+                let copy = crate::options::retired::xmalloc(word.len() + 1);
+                ptr::copy_nonoverlapping(word.as_ptr(), copy, word.len());
+                *copy.add(word.len()) = 0;
+                *array.add(index) = copy;
+            }
+            *matches = array;
+        }
+        1
+    }
+}
 static mut HEALTH_NAMES: crate::decoration::ApiObject = crate::decoration::ApiObject {
     kind: 0,
     data: crate::decoration::ApiData { integer: 0 },

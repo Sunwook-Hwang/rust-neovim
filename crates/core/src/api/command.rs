@@ -237,6 +237,16 @@ unsafe fn create_buffer(
         *curbuf = old;
     }
 }
+/// Copy a Steel `complete`/`preview` function into a `LuaRef` slot (`< -2`), as keymaps do.
+fn steel_option_slot(option: &Object) -> Option<i32> {
+    match script_ref_parts(option) {
+        Some((ScriptEngine::Steel, id)) if option.kind == SCRIPT_REF => {
+            script::steel_keymap_slot(script::copy_ref(ScriptEngine::Steel, id))
+        }
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // Preserve Native create_user_command ownership boundary.
 unsafe fn create(
     id: u64,
@@ -422,14 +432,22 @@ unsafe fn create(
                     }
                 }
                 _ => {
-                    if has(o, COMPLETE) {
+                    if let Some(slot) = steel_option_slot(&o.complete) {
+                        context = usercmd_retired::EXPAND_USER_LUA;
+                        completion_reference = slot;
+                    } else if has(o, COMPLETE) {
                         expect(e, c"complete", c"Function or String", ptr::null());
                         break 'validate;
                     }
                 }
             }
             if has(o, PREVIEW) {
-                if o.preview.kind != 7 {
+                if o.preview.kind == 7 {
+                    preview_reference = o.preview.data.lua_ref;
+                    o.preview.data.lua_ref = usercmd_retired::LUA_NOREF;
+                } else if let Some(slot) = steel_option_slot(&o.preview) {
+                    preview_reference = slot;
+                } else {
                     expect(
                         e,
                         c"preview",
@@ -439,8 +457,6 @@ unsafe fn create(
                     break 'validate;
                 }
                 argt |= 0x0800_0000u32;
-                preview_reference = o.preview.data.lua_ref;
-                o.preview.data.lua_ref = usercmd_retired::LUA_NOREF;
             }
             let replacement = match cmd.kind {
                 7 | SCRIPT_REF => {
@@ -495,7 +511,9 @@ unsafe fn create(
             return;
         }
         for ref_ in [reference, completion_reference, preview_reference] {
-            if ref_ != usercmd_retired::LUA_NOREF {
+            if let Some(id) = script::steel_keymap_ref(ref_) {
+                script::free_ref(ScriptEngine::Steel, id);
+            } else if ref_ != usercmd_retired::LUA_NOREF {
                 executor::reovim_lua_free_ref(ref_, crate::api::vim::vim_hf::lua());
             }
         }

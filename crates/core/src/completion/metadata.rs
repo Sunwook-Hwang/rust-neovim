@@ -39,6 +39,26 @@ fn string(value: ApiString) -> ApiObject {
 unsafe fn borrowed_object(value: *const u8) -> ApiObject {
     unsafe { string(borrowed(value)) }
 }
+/// A new reference to a stored `complete`/`preview` function: a Lua ref, or a Steel
+/// ref kept in a `LuaRef` slot (`< -2`).
+unsafe fn function_reference(slot: i32) -> ApiObject {
+    use crate::script::{self, ScriptEngine, api_object::script_ref_object};
+
+    if let Some(id) = script::steel_keymap_ref(slot) {
+        return script_ref_object(
+            ScriptEngine::Steel,
+            script::copy_ref(ScriptEngine::Steel, id),
+        );
+    }
+    ApiObject {
+        kind: retired::OBJECT_KINDS[5],
+        data: ApiData {
+            // SAFETY: `slot` is a live Lua registry ref owned by the command; `api_new_luaref`
+            // only copies it on the main thread.
+            lua_ref: unsafe { retired::api_new_luaref(slot) },
+        },
+    }
+}
 unsafe fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
     // Count/range calls reach here only for a nonnegative Native default.
     let mut buffer = [0u8; 20];
@@ -114,14 +134,10 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                 );
             }
             if (*cmd).preview_reference != retired::LUA_NOREF {
-                let reference = retired::api_new_luaref((*cmd).preview_reference);
                 put(
                     &mut item,
                     c"preview".as_ptr().cast(),
-                    ApiObject {
-                        kind: retired::OBJECT_KINDS[5],
-                        data: ApiData { lua_ref: reference },
-                    },
+                    function_reference((*cmd).preview_reference),
                 );
             }
             if (*cmd).steel_reference > 0 {
@@ -172,12 +188,7 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
             );
             put(&mut item, c"nargs".as_ptr().cast(), string(copied));
             let completion = if (*cmd).completion_reference != retired::LUA_NOREF {
-                ApiObject {
-                    kind: retired::OBJECT_KINDS[5],
-                    data: ApiData {
-                        lua_ref: retired::api_new_luaref((*cmd).completion_reference),
-                    },
-                }
+                function_reference((*cmd).completion_reference)
             } else {
                 let name = reovim_get_command_complete((*cmd).completion);
                 if name.is_null() {
