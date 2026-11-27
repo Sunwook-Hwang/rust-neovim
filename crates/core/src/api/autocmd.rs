@@ -1220,6 +1220,12 @@ pub(crate) fn create_autocmd(
         o.present |= CREATE_BITS[5];
         o.group = arena.object(group);
     }
+    if opts.nested {
+        o.present |= CREATE_BITS[6];
+    }
+    if opts.once {
+        o.present |= CREATE_BITS[7];
+    }
     if !opts.pattern.is_empty() {
         o.present |= CREATE_BITS[8];
         o.pattern = arena.object(&ScriptObject::Array(

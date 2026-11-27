@@ -1,0 +1,421 @@
+//! Steel-mode replacement for `nlua_init_defaults()` (`vim._core.defaults`).
+//!
+//! Implements [`DefaultsHost`] over the authoritative pure-Rust tables in
+//! [`crate::runtime_rs::defaults`], registering every Neovim v0.12.5 default
+//! user command, keymap, popup menu, augroup/autocmd, and option (`grepprg` /
+//! `grepformat`) directly through native editor APIs without invoking LuaJIT
+//! or eagerly booting the Steel VM.
+
+use core::ptr;
+use std::ffi::CString;
+
+use crate::api::autocmd::{AutocmdOptions, create_augroup, create_autocmd};
+use crate::api::command::{UserOptions, entry_nvim_create_user_command};
+use crate::api::keydict_masks::keymap::{
+    BIT_DESC as KM_BIT_DESC, BIT_EXPR as KM_BIT_EXPR, BIT_NOREMAP as KM_BIT_NOREMAP,
+    BIT_SILENT as KM_BIT_SILENT,
+};
+use crate::api::keydict_masks::user_command::{
+    BIT_BANG as CMD_BIT_BANG, BIT_COMPLETE as CMD_BIT_COMPLETE, BIT_COUNT as CMD_BIT_COUNT,
+    BIT_DESC as CMD_BIT_DESC, BIT_NARGS as CMD_BIT_NARGS,
+};
+use crate::command::services::do_cmdline_cmd;
+use crate::decoration::{ApiData, ApiError, ApiObject, ApiString};
+use crate::input::mapping::KeymapOptions;
+use crate::runtime_rs::defaults::{
+    DefaultsHost, apply_defaults,
+    autocmds::{AutocmdAction, AutocmdSpec},
+    commands::{CommandComplete, CommandNargs, UserCommandSpec},
+    keymaps::{KeymapAction, KeymapSpec, UnimpairedAction},
+};
+use crate::script::{
+    NativeEvent, NativeResult, Object as ScriptObject, ScriptEngine, ScriptFn,
+    api_object::{ApiArena, script_ref_object},
+    native,
+};
+
+const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
+
+fn api_str(bytes: &[u8]) -> ApiString {
+    ApiString {
+        data: bytes.as_ptr().cast_mut(),
+        size: bytes.len(),
+    }
+}
+
+fn nil_object() -> ApiObject {
+    ApiObject {
+        kind: 0,
+        data: ApiData { integer: 0 },
+    }
+}
+
+fn run_ex(cmd: &str) {
+    if let Ok(cstr) = CString::new(cmd) {
+        // SAFETY: `cstr` is NUL-terminated and executed on the main editor thread.
+        unsafe { do_cmdline_cmd(cstr.as_ptr().cast()) };
+    }
+}
+
+fn cmd_inspect(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
+    run_ex(r#"steel (begin (require "rvim/defaults") (defaults/inspect ""))"#);
+    Ok(steel::SteelVal::Void)
+}
+
+fn cmd_inspect_tree(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
+    run_ex(r#"steel (begin (require "rvim/defaults") (defaults/inspect-tree ""))"#);
+    Ok(steel::SteelVal::Void)
+}
+
+fn cmd_edit_query(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
+    run_ex(r#"steel (begin (require "rvim/defaults") (defaults/edit-query ""))"#);
+    Ok(steel::SteelVal::Void)
+}
+
+fn cmd_open(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
+    run_ex(r#"steel (begin (require "rvim/defaults") (defaults/open ""))"#);
+    Ok(steel::SteelVal::Void)
+}
+
+fn cmd_noop(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
+    Ok(steel::SteelVal::Void)
+}
+
+fn steel_command_fn(
+    name: &'static str,
+) -> fn(&[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
+    match name {
+        "Inspect" => cmd_inspect,
+        "InspectTree" => cmd_inspect_tree,
+        "EditQuery" => cmd_edit_query,
+        "Open" => cmd_open,
+        _ => cmd_noop,
+    }
+}
+
+fn unimpaired_rhs(action: UnimpairedAction) -> String {
+    match action {
+        UnimpairedAction::Count1 { cmd } => format!(
+            "<Cmd>try<Bar>execute v:count1 . '{cmd}'<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
+        ),
+        UnimpairedAction::OptionalCount { cmd } => format!(
+            "<Cmd>try<Bar>execute (v:count ? v:count : '') . '{cmd}'<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
+        ),
+        UnimpairedAction::RangeCount1 { cmd } => format!(
+            "<Cmd>try<Bar>execute v:count1 . '{cmd}'<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
+        ),
+        UnimpairedAction::OptionalRangeCount { cmd } => format!(
+            "<Cmd>try<Bar>execute (v:count ? v:count : '') . '{cmd}'<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
+        ),
+        UnimpairedAction::CountOrCmd {
+            count_cmd,
+            zero_cmd,
+        } => format!(
+            "<Cmd>try<Bar>execute (v:count ? (v:count . '{count_cmd}') : '{zero_cmd}')<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
+        ),
+        UnimpairedAction::RangeOrCmd {
+            count_cmd,
+            zero_cmd,
+        } => format!(
+            "<Cmd>try<Bar>execute (v:count ? (v:count . '{count_cmd}') : '{zero_cmd}')<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
+        ),
+        UnimpairedAction::OperatorFunc { func } => {
+            if func.contains("below") {
+                r#"'<Cmd>call append(line("."), repeat([""], v:count1))<CR>'"#.to_string()
+            } else {
+                r#"'<Cmd>call append(line(".") - 1, repeat([""], v:count1))<CR>'"#.to_string()
+            }
+        }
+    }
+}
+
+fn delegate_rhs(lhs: &str, expr: bool, lua_target: &str) -> String {
+    let steel_call = match lua_target {
+        "vim.ui.open" => r#"(defaults/gx)"#,
+        "vim._comment.operator" => r#"(defaults/comment-toggle)"#,
+        "vim._comment.line" => r#"(defaults/comment-line)"#,
+        "vim._comment.textobject" => r#"(defaults/comment-toggle)"#,
+        "vim.lsp.buf.rename" => r#"(defaults/lsp-rename)"#,
+        "vim.lsp.buf.code_action" => r#"(defaults/lsp-code-action)"#,
+        "vim.lsp.codelens.run" => r#"(defaults/lsp-codelens-run)"#,
+        "vim.lsp.buf.references" => r#"(defaults/lsp-references)"#,
+        "vim.lsp.buf.implementation" => r#"(defaults/lsp-implementation)"#,
+        "vim.lsp.buf.type_definition" => r#"(defaults/lsp-type-definition)"#,
+        "vim.lsp.buf.document_symbol" => r#"(defaults/lsp-document-symbol)"#,
+        "vim.lsp.buf.signature_help" => r#"(defaults/lsp-signature-help)"#,
+        "vim.diagnostic.jump" if lhs == "]d" => r#"(defaults/diag-jump 1)"#,
+        "vim.diagnostic.jump" if lhs == "[d" => r#"(defaults/diag-jump -1)"#,
+        "vim.diagnostic.jump" if lhs == "]D" => r#"(defaults/diag-jump-last)"#,
+        "vim.diagnostic.jump" if lhs == "[D" => r#"(defaults/diag-jump-first)"#,
+        "vim.diagnostic.open_float" => r#"(defaults/diag-open-float)"#,
+        _ => "(void)",
+    };
+    if expr {
+        if lua_target.contains("snippet") {
+            format!("'{lhs}'")
+        } else {
+            format!(r#"'<Cmd>steel (begin (require "rvim/defaults") {steel_call})<CR>'"#)
+        }
+    } else {
+        format!(r#"<Cmd>steel (begin (require "rvim/defaults") {steel_call})<CR>"#)
+    }
+}
+
+fn menu_ex_for_steel(ex_cmd: &str) -> String {
+    if ex_cmd.contains("vim.lsp.buf.definition()") {
+        r#"anoremenu PopUp.Go\ to\ definition      <Cmd>steel (begin (require "rvim/defaults") (defaults/lsp-definition))<CR>"#
+            .to_string()
+    } else if ex_cmd.contains("vim.diagnostic.open_float()") {
+        r#"anoremenu PopUp.Show\ Diagnostics       <Cmd>steel (begin (require "rvim/defaults") (defaults/diag-open-float))<CR>"#
+            .to_string()
+    } else if ex_cmd.contains("vim.diagnostic.setqflist()") {
+        r#"anoremenu PopUp.Show\ All\ Diagnostics  <Cmd>steel (begin (require "rvim/defaults") (defaults/diag-setqflist))<CR>"#
+            .to_string()
+    } else {
+        ex_cmd.to_string()
+    }
+}
+
+fn find_in_path(name: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| {
+        let candidate = dir.join(name);
+        candidate.is_file()
+    })
+}
+
+struct SteelDefaultsHost;
+
+impl DefaultsHost for SteelDefaultsHost {
+    fn create_user_command(&mut self, spec: &UserCommandSpec) {
+        let mut arena = ApiArena::new();
+        let name_obj = arena.object(&ScriptObject::Str(spec.name.to_owned()));
+        let desc_obj = arena.object(&ScriptObject::Str(spec.desc.to_owned()));
+        let nargs_obj = match spec.nargs {
+            CommandNargs::Zero => arena.object(&ScriptObject::Int(0)),
+            CommandNargs::Optional => arena.object(&ScriptObject::Str("?".to_owned())),
+            CommandNargs::One => arena.object(&ScriptObject::Int(1)),
+        };
+
+        let Ok(cmd_ref) =
+            crate::steel::register_ref(steel::SteelVal::FuncV(steel_command_fn(spec.name)))
+        else {
+            return;
+        };
+        let cmd_obj = script_ref_object(ScriptEngine::Steel, cmd_ref);
+
+        let mut present = CMD_BIT_DESC | CMD_BIT_NARGS;
+        if spec.bang {
+            present |= CMD_BIT_BANG;
+        }
+        let count_obj = if spec.count {
+            present |= CMD_BIT_COUNT;
+            ApiObject {
+                kind: 1, // kObjectTypeBoolean
+                data: ApiData { boolean: true },
+            }
+        } else {
+            nil_object()
+        };
+        let complete_obj = match spec.complete {
+            CommandComplete::None => nil_object(),
+            CommandComplete::File => {
+                present |= CMD_BIT_COMPLETE;
+                arena.object(&ScriptObject::Str("file".to_owned()))
+            }
+            CommandComplete::Custom(_target) => {
+                present |= CMD_BIT_COMPLETE;
+                arena.object(&ScriptObject::Str(
+                    "customlist,rvim_defaults_edit_query_complete".to_owned(),
+                ))
+            }
+        };
+
+        let mut opts = UserOptions {
+            present,
+            addr: nil_object(),
+            bang: spec.bang,
+            bar: false,
+            complete: complete_obj,
+            count: count_obj,
+            desc: desc_obj,
+            force: false,
+            keepscript: false,
+            nargs: nargs_obj,
+            preview: nil_object(),
+            range: nil_object(),
+            register_: false,
+        };
+        let mut err = ApiError {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        // SAFETY: `name_obj`, `opts`, and `err` are live in `arena`/stack for the call
+        // on the main editor thread; `name_obj` is a string object.
+        unsafe {
+            entry_nvim_create_user_command(
+                LUA_INTERNAL_CALL,
+                name_obj.data.string,
+                cmd_obj,
+                &mut opts,
+                &mut err,
+            );
+        }
+        if err.kind != -1 && !err.message.is_null() {
+            // SAFETY: `err.message` was allocated via `xmalloc` on error.
+            unsafe { crate::allocation::xfree(err.message.cast()) };
+        }
+    }
+
+    fn set_keymap(&mut self, spec: &KeymapSpec) {
+        let rhs_owned: String = match spec.action {
+            KeymapAction::Rhs(rhs) => rhs.to_owned(),
+            KeymapAction::VisualSearch { forward } => {
+                let dir = if forward { 1 } else { 0 };
+                format!(
+                    r#"'<Cmd>steel (begin (require "rvim/defaults") (defaults/visual-search {dir}))<CR>'"#
+                )
+            }
+            KeymapAction::Unimpaired(action) => unimpaired_rhs(action),
+            KeymapAction::Delegate { lua_target } => delegate_rhs(spec.lhs, spec.expr, lua_target),
+        };
+        let Ok(lhs_c) = CString::new(spec.lhs) else {
+            return;
+        };
+        let Ok(rhs_c) = CString::new(rhs_owned) else {
+            return;
+        };
+        let Ok(desc_c) = CString::new(spec.desc) else {
+            return;
+        };
+
+        for &mode in spec.modes {
+            let Ok(mode_c) = CString::new(mode) else {
+                continue;
+            };
+            let mut dict = KeymapOptions {
+                present: KM_BIT_NOREMAP | KM_BIT_DESC,
+                noremap: spec.noremap,
+                nowait: false,
+                silent: spec.silent,
+                script: false,
+                expression: spec.expr,
+                unique: false,
+                callback: 0,
+                description: api_str(desc_c.as_bytes()),
+                replace_keycodes: false,
+            };
+            if spec.expr {
+                dict.present |= KM_BIT_EXPR;
+            }
+            if spec.silent {
+                dict.present |= KM_BIT_SILENT;
+            }
+            let mut err = ApiError {
+                kind: -1,
+                message: ptr::null_mut(),
+            };
+            // SAFETY: Stack strings, `dict`, and `err` remain live across `nvim_set_keymap`.
+            unsafe {
+                crate::api::vim::nvim_set_keymap(
+                    LUA_INTERNAL_CALL,
+                    api_str(mode_c.as_bytes()),
+                    api_str(lhs_c.as_bytes()),
+                    api_str(rhs_c.as_bytes()),
+                    &mut dict,
+                    &mut err,
+                );
+            }
+            if err.kind != -1 && !err.message.is_null() {
+                // SAFETY: `err.message` was allocated via `xmalloc` on error.
+                unsafe { crate::allocation::xfree(err.message.cast()) };
+            }
+        }
+    }
+
+    fn execute_menu_ex(&mut self, ex_cmd: &str) {
+        let cmd = menu_ex_for_steel(ex_cmd);
+        run_ex(&cmd);
+    }
+
+    fn create_augroup(&mut self, name: &str) {
+        let _ = create_augroup(name, true);
+    }
+
+    fn create_autocmd(&mut self, spec: &AutocmdSpec) {
+        let patterns: Vec<&str> = spec.pattern.into_iter().collect();
+        let opts = AutocmdOptions {
+            group: spec.group.map(|g| ScriptObject::Str(g.to_owned())),
+            pattern: &patterns,
+            buffer: None,
+            desc: spec.desc,
+            once: spec.once,
+            nested: spec.nested,
+        };
+        let cb = match spec.action {
+            AutocmdAction::Command(cmd) => native::register(move |_ev: &NativeEvent<'_>| {
+                run_ex(cmd);
+                NativeResult::Value(ScriptObject::Nil)
+            }),
+            AutocmdAction::Callback(tag) => native::register(move |_ev: &NativeEvent<'_>| {
+                match tag {
+                    "defaults.enable_ctx_menu" => {
+                        run_ex(
+                            r#"steel (begin (require "rvim/defaults") (defaults/popupmenu-enable))"#,
+                        );
+                    }
+                    "defaults.cmdwin_syntax" => {
+                        run_ex("syntax sync maxlines=1");
+                    }
+                    _ => {}
+                }
+                NativeResult::Value(ScriptObject::Nil)
+            }),
+        };
+        let _ = create_autocmd(&[spec.event], opts, ScriptFn::native(cb));
+    }
+
+    fn is_executable(&self, name: &str) -> bool {
+        find_in_path(name)
+    }
+
+    fn set_string_option(&mut self, name: &str, value: &str) {
+        let escaped = value.replace('\'', "''");
+        run_ex(&format!("let &{name} = '{escaped}'"));
+    }
+
+    fn vim_did_enter(&self) -> bool {
+        // Matches upstream `defaults.lua` L557 (`if vim.v.vim_did_enter` where `0` is truthy in Lua),
+        // so no extra `VimEnter` autocmd is left registered after startup.
+        true
+    }
+}
+
+/// Initialize Neovim v0.12.5 default commands, keymaps, menus, augroups/autocmds,
+/// and options for Steel mode without invoking LuaJIT (`nlua_init_defaults`).
+///
+/// # Safety
+/// Must be called on the main editor thread during startup `configure()`.
+pub(crate) unsafe fn init_defaults() {
+    let mut host = SteelDefaultsHost;
+    apply_defaults(&mut host);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime_rs::defaults::menus::POPUP_MENU_EX;
+
+    #[test]
+    fn menu_translation_has_no_lua_commands() {
+        for &line in POPUP_MENU_EX {
+            let translated = menu_ex_for_steel(line);
+            assert!(
+                !translated.contains("<Cmd>lua "),
+                "Steel popup menu must not invoke Lua: {translated}"
+            );
+        }
+    }
+}

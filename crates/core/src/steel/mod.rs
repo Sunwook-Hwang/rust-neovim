@@ -14,6 +14,7 @@ pub(crate) mod commands;
 mod config_cache;
 mod convert;
 pub(crate) mod core_bindings;
+pub(crate) mod defaults;
 mod error_format;
 pub(crate) mod ffi_bindings;
 mod loader;

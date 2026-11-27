@@ -195,6 +195,13 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
             host::entry_script_output_error((*params).scriptout);
             host::os_exit(2);
         }
+        #[cfg(feature = "steel")]
+        if config::is_steel_startup(params) {
+            crate::steel::defaults::init_defaults();
+        } else {
+            nlua_init_defaults();
+        }
+        #[cfg(not(feature = "steel"))]
         nlua_init_defaults();
         host::startup_time_msg(c"init default mappings & autocommands".as_ptr());
         let none = !(*params).use_vimrc.is_null() && CStr::from_ptr((*params).use_vimrc) == c"NONE";
