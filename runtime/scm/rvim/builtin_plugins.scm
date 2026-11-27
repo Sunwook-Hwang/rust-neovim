@@ -1,7 +1,11 @@
 ;; rvim/builtin_plugins — Native Steel replacements for upstream
 ;; `runtime/plugin/{man,net,osc52,shada,spellfile}.lua` in Steel startup mode.
-;; Loaded automatically during `load_plugins()` when initialized from a `.scm`
-;; config so those 5 runtime `.lua` files are never executed.
+;; Used when initialized from a `.scm` config so those runtime `.lua` files are
+;; never executed. The user `init.scm` compile unit requires this module, so its
+;; startup image caches it; `load_plugins()` then calls
+;; `rvim/builtin-plugins-register!`, after `init.scm` has run.
+
+(provide rvim/builtin-plugins-register!)
 
 (require-builtin rvim/api)
 (require-builtin rvim/stdlib-native)
@@ -569,9 +573,10 @@
             (when enabled
               (bp-editorconfig-apply buf))))))))
 
-(bp-register-editorconfig)
-(bp-register-man)
-(bp-register-net)
-(bp-register-osc52)
-(bp-register-shada)
-(bp-register-spellfile)
+(define (rvim/builtin-plugins-register!)
+  (bp-register-editorconfig)
+  (bp-register-man)
+  (bp-register-net)
+  (bp-register-osc52)
+  (bp-register-shada)
+  (bp-register-spellfile))

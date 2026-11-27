@@ -148,7 +148,38 @@ fn write_image(path: &Path, key: [u8; 16], payload: &[u8]) -> std::io::Result<()
     result
 }
 
+/// Appends the built-in plugin module to the startup compile unit, after the user's forms so
+/// their source spans are unchanged. Skipped unless the module 'runtimepath' resolves is the
+/// source this binary embeds: a stale runtime directory must not break `init.scm`. Also skipped
+/// when `init.scm` does not parse on its own, so an unclosed string, list, or block comment
+/// reports the same error it would without the appended forms.
+fn with_builtin_plugins(mut source: String) -> String {
+    if steel::parser::parser::Parser::parse(&source).is_err() {
+        return source;
+    }
+    // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
+    let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
+    let found = roots
+        .and_then(|roots| {
+            crate::runtime::steel_loader::resolve_module_in_roots(
+                &roots,
+                super::BUILTIN_PLUGINS_MODULE,
+            )
+        })
+        .and_then(|path| fs::read(path).ok())
+        .is_some_and(|bytes| bytes == super::BUILTIN_PLUGINS_SCM.as_bytes());
+    if found {
+        source.push_str(&format!(
+            "\n(require \"{}\")\n(define {} rvim/builtin-plugins-register!)\n",
+            super::BUILTIN_PLUGINS_MODULE,
+            super::BUILTIN_PLUGINS_ENTRY,
+        ));
+    }
+    source
+}
+
 pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
+    let source = with_builtin_plugins(source);
     let (Some(cache), Some(key)) = (cache_path(), cache_key(path, &source)) else {
         return runtime::eval(&source, Some(path)).map(drop);
     };

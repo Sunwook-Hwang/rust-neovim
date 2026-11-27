@@ -139,12 +139,33 @@ pub(crate) fn eval_str(src: &str) -> Result<SteelVal, SteelErr> {
     runtime::eval(src, None)
 }
 
+/// Module the user `init.scm` compile unit requires so its startup image caches the built-in
+/// plugin definitions.
+const BUILTIN_PLUGINS_MODULE: &str = "rvim/builtin_plugins";
+/// Global the `init.scm` compile unit binds to the module's register function.
+const BUILTIN_PLUGINS_ENTRY: &str = "rvim/%builtin-plugins-register!";
+/// The module source this binary was built with.
+const BUILTIN_PLUGINS_SCM: &str = include_str!("../../../../runtime/scm/rvim/builtin_plugins.scm");
+
 /// Register native Steel built-in runtime plugins (`man`, `net`, `osc52`, `shada`, `spellfile`)
 /// in Steel startup mode, replacing `upstream/neovim/runtime/plugin/*.lua` without executing Lua.
+/// Calls the register function `init.scm` already compiled; compiles the embedded source only
+/// when `init.scm` did not bind it (`-u file.scm`, the module on runtimepath missing or not this
+/// build's, or an error).
 pub(crate) fn load_builtin_plugins() {
-    const BUILTIN_PLUGINS_SCM: &str =
-        include_str!("../../../../runtime/scm/rvim/builtin_plugins.scm");
-    if let Err(err) = eval_str(BUILTIN_PLUGINS_SCM) {
+    // The compiler reserves the global's slot, so it reads as void when `init.scm` failed
+    // before the define ran.
+    let result = match runtime::global(BUILTIN_PLUGINS_ENTRY) {
+        Ok(register) if register.is_function() => call_value(register, Vec::new()).map(drop),
+        _ => {
+            crate::startup::trace_steel_startup(c"Steel builtin plugins compile");
+            eval_str(&format!(
+                "{BUILTIN_PLUGINS_SCM}\n(rvim/builtin-plugins-register!)"
+            ))
+            .map(drop)
+        }
+    };
+    if let Err(err) = result {
         report(&err);
     }
 }
