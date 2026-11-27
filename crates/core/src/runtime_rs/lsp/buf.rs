@@ -379,6 +379,15 @@ fn location_request(
     opts: LocationOpts,
 ) -> Result<(), String> {
     let bufnr = api::current_buf();
+    let clients = state::get_clients(&ClientFilter {
+        bufnr: Some(Bufnr(bufnr as i32)),
+        method: Some(method.to_string()),
+        ..Default::default()
+    });
+    if clients.is_empty() {
+        api::notify(&unsupported_method(method), api::LOG_WARN);
+        return Ok(());
+    }
     let win = api::current_win();
     let params = Params::PerClient(Rc::new(move |id, _| {
         Ok(Some(make_position_params(
@@ -408,7 +417,7 @@ fn location_request(
                 }
             }
             if all_items.is_empty() {
-                api::notify("No location found", 2);
+                api::notify("No locations found", 2);
                 return Ok(());
             }
             if opts.on_list.is_some() || all_items.len() > 1 {
