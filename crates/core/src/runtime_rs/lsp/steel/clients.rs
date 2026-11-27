@@ -256,7 +256,7 @@ fn is_stopped(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal
 struct HandlerValue(Handler);
 impl ::steel::rvals::Custom for HandlerValue {}
 
-fn raw_handler(call: Option<Handler>) -> Result<SteelVal> {
+pub(super) fn raw_handler(call: Option<Handler>) -> Result<SteelVal> {
     let Some(call) = call else {
         return Ok(SteelVal::BoolV(false));
     };

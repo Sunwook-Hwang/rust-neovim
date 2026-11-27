@@ -294,12 +294,12 @@ pub(crate) fn module() -> BuiltInModule {
         })
         .map_err(invalid)
     });
-    bind!(m, "lsp-buf-request-all", 4, 4, |args| {
+    bind!(m, "lsp-buf-request-all", 2, 4, |args| {
         with_editor();
         let bufnr = buf_nr(&args[0])?;
         let method = text(&args[1])?;
-        let callback = procedure(&args[3])?;
-        let params = if args[2].is_function() {
+        let callback = value(args, 3).map(procedure).transpose()?;
+        let params = if value(args, 2).is_some_and(SteelVal::is_function) {
             let f = procedure(&args[2])?;
             Params::PerClient(Rc::new(move |id, buf| {
                 let value = clients::client_value(id)
@@ -317,6 +317,9 @@ pub(crate) fn module() -> BuiltInModule {
             &method,
             &params,
             Rc::new(move |results, ctx| {
+                let Some(callback) = &callback else {
+                    return;
+                };
                 let result = (|| -> Result<SteelVal> {
                     let mut map = ::steel::HashMap::new();
                     for (id, result) in results {
@@ -356,8 +359,16 @@ pub(crate) fn module() -> BuiltInModule {
     bind!(m, "lsp-uri-from-bufnr", 1, 1, |args| {
         Ok(util::uri_from_bufnr(integer(&args[0])?).into())
     });
+    bind!(m, "lsp-uri-to-bufnr", 1, 1, |args| {
+        util::uri_to_bufnr(&text(&args[0])?).into_steelval()
+    });
     bind!(m, "lsp-uri-to-fname", 1, 1, |args| {
         Ok(super::client::uri_to_fname(&text(&args[0])?).into())
+    });
+    bind!(m, "lsp-get-offset-encoding", 0, 1, |args| {
+        let buf = api::resolve_buf(value(args, 0).map(integer).transpose()?);
+        Ok(util::get_offset_encoding(buf)
+            .map_or(SteelVal::BoolV(false), |e| e.name().to_owned().into()))
     });
     bind!(m, "lsp-str-utfindex", 2, 4, |args| {
         let bytes = bytes(&args[0])?;
@@ -407,6 +418,45 @@ pub(crate) fn module() -> BuiltInModule {
     bind!(m, "lsp-make-formatting-params", 0, 1, |args| {
         to_val(&util::make_formatting_params(opt_data(value(args, 0))?).map_err(invalid)?)
     });
+    bind!(m, "lsp-make-range-params", 0, 2, |args| {
+        with_editor();
+        to_val(
+            &util::make_range_params(
+                value(args, 0).map(integer).transpose()?,
+                value(args, 1).map(enc).transpose()?,
+            )
+            .map_err(invalid)?,
+        )
+    });
+    bind!(m, "lsp-make-given-range-params", 0, 4, |args| {
+        with_editor();
+        let pair = |v: &SteelVal| -> Result<(i64, i64)> {
+            let items = sequence::<i64>(v)?;
+            let [row, col] = items.as_slice() else {
+                return Err(invalid("expected a 2-element (row, col) position"));
+            };
+            Ok((*row, *col))
+        };
+        to_val(
+            &util::make_given_range_params(
+                value(args, 0).map(pair).transpose()?,
+                value(args, 1).map(pair).transpose()?,
+                value(args, 2).map(integer).transpose()?,
+                value(args, 3).map(enc).transpose()?,
+            )
+            .map_err(invalid)?,
+        )
+    });
+    bind!(m, "lsp-character-offset", 4, 4, |args| {
+        util::character_offset(
+            integer(&args[0])?,
+            integer(&args[1])?,
+            integer(&args[2])?,
+            enc(&args[3])?,
+        )
+        .map_err(invalid)?
+        .into_steelval()
+    });
     bind!(m, "lsp-apply-text-edits", 3, 4, |args| {
         let items = data(&args[0])?;
         let items = items
@@ -419,6 +469,11 @@ pub(crate) fn module() -> BuiltInModule {
             opt_data(value(args, 3))?.as_ref(),
         )
         .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-apply-workspace-edit", 1, 2, |args| {
+        apply::apply_workspace_edit(&data(&args[0])?, value(args, 1).map(enc).transpose()?)
+            .map_err(invalid)?;
         Ok(SteelVal::Void)
     });
     bind!(m, "lsp-locations-to-items", 2, 2, |args| {
@@ -654,6 +709,88 @@ pub(crate) fn module() -> BuiltInModule {
         Ok(SteelVal::BoolV(super::semantic_tokens_editor::is_enabled(
             buf,
         )))
+    });
+    bind!(m, "lsp-semantic-tokens-start!", 2, 3, |args| {
+        with_editor();
+        super::semantic_tokens_editor::attach(client_id(&args[1])?, buf_nr(&args[0])?)
+            .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-semantic-tokens-stop!", 2, 2, |args| {
+        with_editor();
+        super::semantic_tokens_editor::detach(client_id(&args[1])?, buf_nr(&args[0])?);
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-semantic-tokens-refresh", 3, 3, |args| {
+        with_editor();
+        outcome(super::semantic_tokens_editor::refresh(
+            value(args, 0).map(response_error).transpose()?.as_ref(),
+            &handler_context(&args[2])?,
+        ))
+    });
+    bind!(m, "lsp-diagnostic-get-namespace", 1, 3, |args| {
+        with_editor();
+        let id = client_id(&args[0])?;
+        let is_pull = value(args, 1)
+            .map(bool::from_steelval)
+            .transpose()?
+            .unwrap_or(false);
+        let pull_id = value(args, 2).map(text).transpose()?;
+        diagnostics::diagnostic_namespace(id, is_pull, pull_id.as_deref()).into_steelval()
+    });
+    bind!(m, "lsp-default-handler", 1, 1, |args| {
+        with_editor();
+        clients::raw_handler(super::handlers::default_handler(&text(&args[0])?))
+    });
+    bind!(m, "lsp-make-client-capabilities", 0, 0, |args| {
+        let _ = args;
+        to_val(&protocol::make_client_capabilities())
+    });
+    bind!(m, "lsp-protocol-table", 1, 1, |args| {
+        let build_bimap = |entries: &[(&str, i64)]| -> SteelVal {
+            let mut map = ::steel::HashMap::new();
+            for &(name, code) in entries {
+                let s: SteelVal = name.to_owned().into();
+                let n = SteelVal::IntV(code as isize);
+                map.insert(s.clone(), n.clone());
+                map.insert(n, s);
+            }
+            SteelVal::HashMapV(::steel::rvals::SteelHashMap::from(::steel::gc::Gc::new(
+                map,
+            )))
+        };
+        let build_1based = |names: &[&str]| -> SteelVal {
+            let mut map = ::steel::HashMap::new();
+            for (i, &name) in names.iter().enumerate() {
+                let s: SteelVal = name.to_owned().into();
+                let n = SteelVal::IntV((i + 1) as isize);
+                map.insert(s.clone(), n.clone());
+                map.insert(n, s);
+            }
+            SteelVal::HashMapV(::steel::rvals::SteelHashMap::from(::steel::gc::Gc::new(
+                map,
+            )))
+        };
+        Ok(match text(&args[0])?.as_str() {
+            "ErrorCodes" => build_bimap(super::rpc::ERROR_CODES),
+            "SymbolKind" => build_1based(protocol::SYMBOL_KIND),
+            "CompletionItemKind" => build_1based(protocol::COMPLETION_ITEM_KIND),
+            "DiagnosticSeverity" => build_bimap(&[
+                ("Error", 1),
+                ("Warning", 2),
+                ("Information", 3),
+                ("Hint", 4),
+            ]),
+            "TextDocumentSyncKind" => build_bimap(&[("None", 0), ("Full", 1), ("Incremental", 2)]),
+            "MessageType" => build_bimap(&[
+                ("Error", 1),
+                ("Warning", 2),
+                ("Info", 3),
+                ("Log", 4),
+                ("Debug", 5),
+            ]),
+            _ => SteelVal::BoolV(false),
+        })
     });
     module
 }
