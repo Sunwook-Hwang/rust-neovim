@@ -10,6 +10,12 @@ codegen-units = 1
 strip = "debuginfo"
 panic = "unwind"
 
+[profile.verify]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+incremental = true
+
 # Keep `reovim-core` and `reovim-lpeg` at opt-level=3 while optimizing mlua glue and xdiff for size.
 [profile.release.package.mlua]
 opt-level = "s"
