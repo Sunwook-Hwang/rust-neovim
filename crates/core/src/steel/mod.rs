@@ -18,6 +18,7 @@ pub(crate) mod defaults;
 mod error_format;
 pub(crate) mod ffi_bindings;
 pub(crate) mod filetype;
+pub(crate) mod provider;
 mod loader;
 mod refs;
 mod runtime;

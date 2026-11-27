@@ -452,6 +452,45 @@ pub(crate) fn intercept_runtime_filetype_lua(path: &[u8]) -> bool {
     true
 }
 
+/// Properties `$VIMRUNTIME/lua/editorconfig.lua` defines; its syntax file lists them as keywords.
+const EDITORCONFIG_PROPERTIES: &str = "charset end_of_line indent_size indent_style insert_final_newline \
+max_line_length root spelling_language tab_width trim_trailing_whitespace";
+
+fn is_runtime_editorconfig_syntax(path: &[u8]) -> bool {
+    // Sourced paths may be resolved through symlinks, so also accept the upstream
+    // `runtime/` layout, as `steel_loader::is_steel_replaced_runtime_plugin_bytes` does.
+    path.ends_with(b"/runtime/syntax/editorconfig.vim")
+        || std::env::var_os("VIMRUNTIME").is_some_and(|root| {
+            std::path::Path::new(&root)
+                .join("syntax/editorconfig.vim")
+                .as_os_str()
+                .as_encoded_bytes()
+                == path
+        })
+}
+
+/// In Steel startup mode, run upstream `syntax/editorconfig.vim` natively: its
+/// `lua<<` block only turns `require('editorconfig').properties` into keywords.
+pub(crate) fn intercept_runtime_vim_script(path: &[u8]) -> bool {
+    if !crate::runtime::steel_loader::is_steel_startup_mode()
+        || !is_runtime_editorconfig_syntax(path)
+    {
+        return false;
+    }
+    for cmd in [
+        "runtime! syntax/dosini.vim",
+        "unlet! b:current_syntax",
+        r#"syntax match editorconfigUnknownProperty "^\s*\zs[a-zA-Z0-9_-]\+\ze\s*=""#,
+        "syntax keyword editorconfigProperty root",
+        &format!("syntax keyword editorconfigProperty {EDITORCONFIG_PROPERTIES}"),
+        "hi def link editorconfigProperty dosiniLabel",
+        "let b:current_syntax = 'editorconfig'",
+    ] {
+        run_ex(cmd);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

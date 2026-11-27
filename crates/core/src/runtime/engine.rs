@@ -385,7 +385,17 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         {
             super::steel_loader::exec_file(name);
         } else {
-            firstline = source_vim(&raw mut cookie);
+            #[cfg(feature = "steel")]
+            // SAFETY: `name` is checked non-null and NUL-terminated (duplicated script path).
+            let handled = !name.is_null()
+                && crate::steel::filetype::intercept_runtime_vim_script(
+                    CStr::from_ptr(name.cast()).to_bytes(),
+                );
+            #[cfg(not(feature = "steel"))]
+            let handled = false;
+            if !handled {
+                firstline = source_vim(&raw mut cookie);
+            }
         }
 
         if profiling && !item.is_null() {

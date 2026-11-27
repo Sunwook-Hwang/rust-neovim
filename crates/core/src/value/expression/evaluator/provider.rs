@@ -59,7 +59,11 @@ provider!(eval_has_provider,reovim_provider_has,(feature:*const u8,throw_fast:bo
   let mut normalized=[0u8;32];name(&mut normalized,b"",feature,b"");if let Some(i)=normalized.iter().position(|b|*b==b'_'){normalized[i]=0;}
   let mut buffer=[0u8;256];let mut tv=core::mem::MaybeUninit::<Value>::uninit();let mut len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
   if reovim_eval_variable(ev,buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
-   len=name(&mut buffer,b"provider#",normalized.as_ptr(),b"#bogus");crate::runtime::retired::c_script_autoload(buffer.as_ptr(),len as usize,false);
+   #[cfg(all(feature = "steel", unix))]
+   let native=steel_define_provider(normalized.as_ptr());
+   #[cfg(not(all(feature = "steel", unix)))]
+   let native=false;
+   if !native{len=name(&mut buffer,b"provider#",normalized.as_ptr(),b"#bogus");crate::runtime::retired::c_script_autoload(buffer.as_ptr(),len as usize,false);}
    len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
    if reovim_eval_variable(ev,buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
     name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if !userfunc::reovim_user_find_func(user_host(),buffer.as_ptr()).is_null() && super::retired::hosts::p_lpl()!=0{super::retired::hosts::reovim_provider_diagnostic(1,normalized.as_ptr(),ptr::null());}return false;
@@ -70,6 +74,81 @@ provider!(eval_has_provider,reovim_provider_has,(feature:*const u8,throw_fast:bo
   ok
  }
 });
+/// Steel mode: load the python3/ruby/perl/node provider without the Lua host
+/// detection in `autoload/provider/*.vim`. Returns `true` when it set
+/// `g:loaded_{name}_provider` (0 without a host, 2 with the provider functions defined).
+///
+/// # Safety
+/// `provider` is a NUL-terminated provider name; main thread only.
+#[cfg(all(feature = "steel", unix))]
+unsafe fn steel_define_provider(provider: *const u8) -> bool {
+    if !crate::runtime::steel_loader::is_steel_startup_mode() {
+        return false;
+    }
+    // SAFETY: caller passes a NUL-terminated name.
+    let provider = unsafe { std::ffi::CStr::from_ptr(provider.cast()) }.to_bytes();
+    if !matches!(provider, b"python3" | b"ruby" | b"perl" | b"node") {
+        return false;
+    }
+    let host_prog_set = |var: &str| {
+        let full = format!("g:{var}");
+        let mut tv = core::mem::MaybeUninit::<Value>::uninit();
+        // SAFETY: `full` outlives the call; a found value is cleared before returning.
+        unsafe {
+            let ev = crate::host_tables::evaluator();
+            if reovim_eval_variable(
+                ev,
+                full.as_ptr(),
+                full.len() as i32,
+                tv.as_mut_ptr(),
+                ptr::null_mut(),
+                false,
+                true,
+            ) == 0
+            {
+                // 0 = the variable is not defined.
+                return false;
+            }
+            let value = tv.as_mut_ptr();
+            let set = !((*value).kind == STRING
+                && ((*value).data.string.is_null() || *(*value).data.string == 0));
+            crate::value::typval_retired::entry_tv_clear(value);
+            set
+        }
+    };
+    let script = match crate::steel::provider::detect(provider, host_prog_set) {
+        Some(prog) => crate::steel::provider::define_script(provider, &prog),
+        None => Some(format!(
+            "let g:loaded_{}_provider = 0\n",
+            String::from_utf8_lossy(provider)
+        )),
+    };
+    let Some(script) = script else {
+        return false;
+    };
+    // `provider#{name}#…` may only be defined from a file ending in its autoload
+    // path (E746), so source the script from `…/autoload/provider/{name}.vim`.
+    let dir = std::env::temp_dir()
+        .join(format!("rvim-provider-{}", std::process::id()))
+        .join("autoload/provider");
+    let path = dir.join(format!("{}.vim", String::from_utf8_lossy(provider)));
+    if std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&path, script))
+        .is_err()
+    {
+        return false;
+    }
+    let quoted = path.to_string_lossy().replace('\'', "''");
+    let Ok(cmd) = std::ffi::CString::new(format!("execute 'source' fnameescape('{quoted}')"))
+    else {
+        return false;
+    };
+    // SAFETY: valid NUL-terminated Ex command on the main thread.
+    unsafe { crate::command::services::do_cmdline_cmd(cmd.as_ptr().cast()) };
+    let _ = std::fs::remove_file(&path);
+    true
+}
+
 provider!(eval_call_provider,reovim_provider_call,(key:*mut u8,method:*mut u8,arguments:*mut List,discard:bool)->Value,{
  unsafe{
   use super::retired::hosts;
