@@ -244,6 +244,7 @@ struct AsyncInner {
     raw: AtomicPtr<c_void>,
     closed: AtomicBool,
     payload: Mutex<Vec<ThreadVal>>,
+    walk: Mutex<Option<super::WalkToken>>,
 }
 
 // SAFETY: `uv_async_send` is explicitly thread-safe in libuv; `payload` is Mutex-guarded;
@@ -328,6 +329,7 @@ fn async_new(callback: RootedCallback) -> UvResult<AsyncHandle> {
             raw: AtomicPtr::new(raw),
             closed: AtomicBool::new(false),
             payload: Mutex::new(Vec::new()),
+            walk: Mutex::new(Some(super::register_walk_handle("async"))),
         });
         let boxed = Box::into_raw(Box::new(AsyncBox {
             inner: Arc::clone(&inner),
@@ -361,6 +363,12 @@ fn async_close_impl(handle: &AsyncHandle) {
     if handle.0.closed.swap(true, Ordering::AcqRel) {
         return;
     }
+    let _ = handle
+        .0
+        .walk
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     let raw = handle.0.raw.load(Ordering::Acquire);
     if raw.is_null() {
         return;

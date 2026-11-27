@@ -233,6 +233,7 @@ struct UdpInner {
     raw: Box<UdpStorage>,
     recv_cb: Option<Box<RootedCallback>>,
     closing: bool,
+    _walk: super::WalkToken,
 }
 
 unsafe extern "C" fn udp_close_cb(handle: *mut c_void) {
@@ -383,6 +384,7 @@ fn new_udp_impl(flags: u32) -> UvResult<UdpHandle> {
         raw: storage,
         recv_cb: None,
         closing: false,
+        _walk: super::register_walk_handle("udp"),
     }))))))
 }
 
@@ -393,7 +395,7 @@ fn new_udp_impl(flags: u32) -> UvResult<UdpHandle> {
 #[repr(C, align(16))]
 struct TtyStorage([MaybeUninit<u8>; 512]);
 
-struct TtyOwner(RefCell<Option<Box<TtyStorage>>>);
+struct TtyOwner(RefCell<Option<(Box<TtyStorage>, super::WalkToken)>>);
 
 unsafe extern "C" fn tty_close_cb(handle: *mut c_void) {
     // SAFETY: `handle` was allocated by `Box::into_raw(Box<TtyStorage>)`.
@@ -402,7 +404,7 @@ unsafe extern "C" fn tty_close_cb(handle: *mut c_void) {
 
 impl Drop for TtyOwner {
     fn drop(&mut self) {
-        if let Some(raw) = self.0.borrow_mut().take() {
+        if let Some((raw, _walk)) = self.0.borrow_mut().take() {
             let raw_ptr = Box::into_raw(raw).cast::<c_void>();
             // SAFETY: `raw_ptr` is an initialized `uv_tty_t` on the main loop.
             unsafe { ffi::uv_close(raw_ptr, Some(tty_close_cb)) };
@@ -792,14 +794,18 @@ pub(super) fn register(module: &mut BuiltInModule) {
         // SAFETY: `ensure_main_loop` verified the main loop; `storage` exceeds `sizeof(uv_tty_t)`.
         let rc = unsafe { ffi::uv_tty_init(raw_main_loop(), raw_ptr, fd, i32::from(readable)) };
         luv_result(UvError::from_status(rc), &[], |_| {
-            TtyHandle(Rc::new(TtyOwner(RefCell::new(Some(storage))))).into_steelval()
+            TtyHandle(Rc::new(TtyOwner(RefCell::new(Some((
+                storage,
+                super::register_walk_handle("tty"),
+            ))))))
+            .into_steelval()
         })
     });
     register_uv_fn!(module, "uv/tty-set-mode", 2, 2, |args| {
         let handle = TtyHandle::from_steelval(&args[0])?;
         let mode = parse_tty_mode(&args[1])?;
         let mut guard = handle.0.0.borrow_mut();
-        let raw = guard
+        let (raw, _) = guard
             .as_mut()
             .ok_or_else(|| invalid("tty handle is closed"))?;
         let raw_ptr = raw.as_mut() as *mut TtyStorage as *mut c_void;
@@ -815,7 +821,7 @@ pub(super) fn register(module: &mut BuiltInModule) {
     register_uv_fn!(module, "uv/tty-get-winsize", 1, 1, |args| {
         let handle = TtyHandle::from_steelval(&args[0])?;
         let mut guard = handle.0.0.borrow_mut();
-        let raw = guard
+        let (raw, _) = guard
             .as_mut()
             .ok_or_else(|| invalid("tty handle is closed"))?;
         let raw_ptr = raw.as_mut() as *mut TtyStorage as *mut c_void;

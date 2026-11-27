@@ -24,7 +24,12 @@ use ::steel::{
     rvals::{FromSteelVal, IntoSteelVal, SteelByteVector, SteelHashMap, SteelVector},
     steel_vm::builtin::{Arity, BuiltInModule},
 };
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
+use std::sync::{
+    LazyLock, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 use super::{
     error::{UvError, UvResult},
@@ -32,6 +37,41 @@ use super::{
 };
 
 pub(crate) type Result<T> = std::result::Result<T, SteelErr>;
+
+static NEXT_WALK_ID: AtomicU64 = AtomicU64::new(1);
+static STEEL_WALK_HANDLES: LazyLock<Mutex<BTreeMap<u64, &'static str>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+/// RAII registration for a live Steel-owned `rvim/uv` handle so `uv-walk` visits
+/// only Steel handles (matching luv's `vim.uv.walk`) and excludes internal editor handles.
+pub(super) struct WalkToken(u64);
+
+impl Drop for WalkToken {
+    fn drop(&mut self) {
+        STEEL_WALK_HANDLES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+pub(super) fn register_walk_handle(kind: &'static str) -> WalkToken {
+    let id = NEXT_WALK_ID.fetch_add(1, Ordering::Relaxed);
+    STEEL_WALK_HANDLES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id, kind);
+    WalkToken(id)
+}
+
+pub(super) fn snapshot_walk_handles() -> Vec<&'static str> {
+    STEEL_WALK_HANDLES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .copied()
+        .collect()
+}
 
 pub(crate) fn invalid(message: impl Into<String>) -> SteelErr {
     SteelErr::new(ErrorKind::Generic, message.into())
@@ -537,5 +577,26 @@ pub(super) fn filesystem_path(value: &SteelVal) -> Result<std::path::PathBuf> {
         String::from_utf8(bytes(value)?)
             .map(Into::into)
             .map_err(|_| invalid("invalid path"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walk_registry_tracks_live_steel_handles() {
+        let base = snapshot_walk_handles().len();
+        let t1 = register_walk_handle("timer");
+        let t2 = register_walk_handle("idle");
+        let snap = snapshot_walk_handles();
+        assert_eq!(snap.len(), base + 2);
+        assert_eq!(&snap[base..], &["timer", "idle"]);
+        drop(t1);
+        let snap = snapshot_walk_handles();
+        assert_eq!(snap.len(), base + 1);
+        assert_eq!(&snap[base..], &["idle"]);
+        drop(t2);
+        assert_eq!(snapshot_walk_handles().len(), base);
     }
 }

@@ -87,6 +87,7 @@ pub(super) struct LoopHandleInner {
     kind: LoopHandleKind,
     raw: *mut c_void,
     closing: bool,
+    walk: Option<super::WalkToken>,
 }
 
 #[derive(Clone)]
@@ -127,6 +128,7 @@ impl LoopHandle {
             kind,
             raw,
             closing: false,
+            walk: Some(super::register_walk_handle(kind.name())),
         }))))
     }
 
@@ -149,6 +151,7 @@ impl LoopHandle {
             return;
         }
         state.closing = true;
+        let _ = state.walk.take();
         let raw = state.raw;
         state.raw = ptr::null_mut();
         // SAFETY: `raw` is an initialized libuv handle; `on_handle_close` frees its `HandleData` and storage.
@@ -271,34 +274,17 @@ unsafe extern "C-unwind" fn fs_poll_cb(
     });
 }
 
-unsafe extern "C" fn walk_cb(handle: *mut c_void, arg: *mut c_void) {
-    let _ = crate::script::catch_panic(|| {
-        let ref_id = arg as usize as i32;
-        // SAFETY: `uv_handle_get_type` reads the type field of a live handle.
-        let kind = unsafe { libuv::uv_handle_get_type(handle) };
-        let ptr = crate::runtime_rs::uv::native::helpers::uv_handle_type_name(kind);
-        let name = if ptr.is_null() {
-            "unknown".to_owned()
-        } else {
-            // SAFETY: static NUL-terminated name.
-            unsafe { CStr::from_ptr(ptr.cast()) }
-                .to_string_lossy()
-                .into_owned()
-        };
-        let _ = crate::steel::call_ref(ref_id, &[SteelVal::StringV(name.into())]);
-    });
-}
-
-/// `uv-walk` runs its callback synchronously, so it pushes its `VmCore` for the
-/// callback to re-enter instead of the (busy) engine.
+/// `uv-walk` runs its callback synchronously for each live Steel-owned `rvim/uv`
+/// handle (matching luv's `vim.uv.walk`, excluding internal editor handles),
+/// pushing its `VmCore` so the callback can re-enter Steel.
 fn uv_walk(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal>> {
     let _vm = crate::steel::push_vm_core(ctx);
     Some((|| {
-        let loop_ = main_loop_ptr()?;
         let cb = RootedCallback::new(&args[0])?;
-        let arg = cb.ref_id() as usize as *mut c_void;
-        // SAFETY: `loop_` is live and `cb` stays rooted for the synchronous duration of `uv_walk`.
-        unsafe { libuv::uv_walk(loop_, walk_cb, arg) };
+        let ref_id = cb.ref_id();
+        for kind in super::snapshot_walk_handles() {
+            let _ = crate::steel::call_ref(ref_id, &[SteelVal::StringV(kind.into())]);
+        }
         Ok(SteelVal::Void)
     })())
 }

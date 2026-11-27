@@ -46,7 +46,7 @@ macro_rules! register_uv_fn {
 // Signal handle wrapper
 // ---------------------------------------------------------------------------
 
-struct SignalOwner(SignalId);
+struct SignalOwner(SignalId, super::WalkToken);
 
 impl Drop for SignalOwner {
     fn drop(&mut self) {
@@ -113,6 +113,7 @@ struct PollInner {
     raw: Box<PollStorage>,
     callback: Option<Box<RootedCallback>>,
     closing: bool,
+    _walk: super::WalkToken,
 }
 
 unsafe extern "C" fn poll_close_cb(handle: *mut c_void) {
@@ -188,6 +189,7 @@ fn new_poll_impl(fd: i32, socket: bool) -> UvResult<PollHandle> {
             raw: storage,
             callback: None,
             closing: false,
+            _walk: super::register_walk_handle("poll"),
         }),
     )))))
 }
@@ -439,7 +441,11 @@ pub(super) fn register(module: &mut BuiltInModule) {
     // 2. Signal (4)
     register_uv_fn!(module, "uv/new-signal", 0, 0, |_args| {
         luv_result(signal::signal_new(), &[], |id| {
-            SignalHandle(Rc::new(SignalOwner(id))).into_steelval()
+            SignalHandle(Rc::new(SignalOwner(
+                id,
+                super::register_walk_handle("signal"),
+            )))
+            .into_steelval()
         })
     });
     register_uv_fn!(module, "uv/signal-start", 3, 3, |args| {

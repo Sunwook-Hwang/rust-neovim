@@ -64,11 +64,18 @@ impl Id {
     }
 }
 
-struct Owner(Id);
+struct Owner(Id, RefCell<Option<super::WalkToken>>);
+
+impl Owner {
+    fn close(&self) {
+        let _ = self.1.borrow_mut().take();
+        self.0.close();
+    }
+}
 
 impl Drop for Owner {
     fn drop(&mut self) {
-        self.0.close();
+        self.close();
     }
 }
 
@@ -109,7 +116,8 @@ impl Custom for Request {
 }
 
 fn handle(id: Id) -> Result<SteelVal> {
-    Handle(Rc::new(Owner(id))).into_steelval()
+    let walk = RefCell::new(Some(super::register_walk_handle(id.kind_name())));
+    Handle(Rc::new(Owner(id, walk))).into_steelval()
 }
 
 fn request(result: UvResult<StreamRequest>, kind: &'static str) -> Result<SteelVal> {
@@ -229,7 +237,9 @@ fn spawn(args: &[SteelVal]) -> Result<SteelVal> {
         },
     );
     luv_result(result, &[], |(id, pid)| {
-        let handle = Handle(Rc::new(Owner(Id::Process(id, pid))));
+        let id = Id::Process(id, pid);
+        let walk = RefCell::new(Some(super::register_walk_handle(id.kind_name())));
+        let handle = Handle(Rc::new(Owner(id, walk)));
         owner.replace(Some(handle.clone()));
         vec![handle.into_steelval()?, SteelVal::IntV(pid as isize)].into_steelval()
     })
@@ -385,11 +395,11 @@ pub(super) fn register(module: &mut BuiltInModule) {
             }
             return Ok(SteelVal::Void);
         }
-        let id = Handle::from_steelval(&args[0])?.0.0;
-        if id.is_closing() {
+        let handle = Handle::from_steelval(&args[0])?;
+        if handle.0.0.is_closing() {
             return Err(invalid("handle is already closing"));
         }
-        id.close();
+        handle.0.close();
         if let Some(cb_val) = args.get(1).filter(|v| !absent(v)) {
             let cb = RootedCallback::new(cb_val)?;
             let _ = uv::schedule(move || {
