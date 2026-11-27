@@ -3,6 +3,7 @@
 
 (require-builtin rvim/api)
 (require-builtin rvim/ui)
+(require "rvim/fn")
 
 (provide
   ui/select
@@ -25,22 +26,19 @@
   void)
 
 (define (default-ui-input opts on-confirm)
-  (let* ((prompt (if (and (hash? opts) (hash-contains? opts "prompt"))
-                     (hash-get opts "prompt")
-                     ""))
-         (default-val (if (and (hash? opts) (hash-contains? opts "default"))
-                          (hash-get opts "default")
-                          ""))
-         (has-comp? (and (hash? opts)
-                         (hash-contains? opts "completion")
-                         (string? (hash-get opts "completion"))))
-         (args (if has-comp?
-                   (vector prompt default-val (hash-get opts "completion"))
-                   (vector prompt default-val)))
-         (res (nvim_call_function "input" args)))
-    (if (and (string? res) (> (string-length res) 0))
-        (on-confirm res)
-        (on-confirm #f))))
+  ;; Default `cancelreturn` to void (Vimscript `v:null`) so confirming an empty
+  ;; string (`""`) stays distinct from cancelling (`<Esc>`/`<C-c>`). A caller's
+  ;; own `cancelreturn` passes through unchanged, as in upstream `vim.ui.input`.
+  (let* ((base (if (hash? opts) opts (hash)))
+         (call-opts (if (hash-contains? base "cancelreturn")
+                        base
+                        (hash-insert base "cancelreturn" void))))
+    (with-handler
+      (lambda (_err) (on-confirm #f))
+      (let ((res (fn/call "input" call-opts)))
+        (if (void? res)
+            (on-confirm #f)
+            (on-confirm res))))))
 
 (define (ui/input opts on-confirm)
   (let ((o (if (hash? opts) opts (hash))))
