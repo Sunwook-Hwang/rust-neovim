@@ -274,6 +274,25 @@ pub(super) fn module() -> steel::steel_vm::builtin::BuiltInModule {
     module
 }
 
+fn native_vsteel_dispatch(
+    name: &str,
+    args: &[crate::script::Object],
+) -> Option<Result<crate::script::Object, String>> {
+    match name {
+        "rvim_lsp_tagfunc" => Some(crate::runtime_rs::lsp::buf::tagfunc(args)),
+        "rvim_lsp_omnifunc" => Some(crate::runtime_rs::lsp::buf::omnifunc(args)),
+        "rvim_lsp_formatexpr" => Some(crate::runtime_rs::lsp::buf::formatexpr(args)),
+        _ => None,
+    }
+}
+
+fn is_native_vsteel_function(name: &str) -> bool {
+    matches!(
+        name,
+        "rvim_lsp_tagfunc" | "rvim_lsp_omnifunc" | "rvim_lsp_formatexpr"
+    )
+}
+
 /// SAFETY: the dispatcher owns `argc` initialized arguments and the writable result.
 pub(crate) unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *mut Value) {
     report_result(|| {
@@ -281,7 +300,20 @@ pub(crate) unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *
         if unsafe { retired_check_secure() } {
             return Ok(());
         }
-        let function = named_function(source_text(name)?)?;
+        let fn_name = source_text(name)?;
+        if is_native_vsteel_function(fn_name) {
+            // SAFETY: caller owns `argc` initialized arguments and writable `ret`.
+            let objs: Vec<crate::script::Object> = (0..argc)
+                .map(|i| unsafe { crate::api::converter::script_arg(args.add(i as usize)) })
+                .collect();
+            if let Some(res) = native_vsteel_dispatch(fn_name, &objs) {
+                let obj = res.map_err(runtime::generic)?;
+                // SAFETY: caller owns `ret`.
+                unsafe { crate::api::converter::script_result(&obj, ret) };
+                return Ok(());
+            }
+        }
+        let function = named_function(fn_name)?;
         // SAFETY: arguments remain valid until the synchronous editor call returns.
         unsafe { call_typvals(function, args, argc, ret) }
     });
@@ -304,6 +336,11 @@ fn named_function(name: &str) -> Result<SteelVal, SteelErr> {
 }
 
 pub(crate) fn function_exists(name: &[u8]) -> bool {
+    if let Ok(fn_name) = source_text(name)
+        && is_native_vsteel_function(fn_name)
+    {
+        return true;
+    }
     runtime::is_initialized() && source_text(name).and_then(named_function).is_ok()
 }
 

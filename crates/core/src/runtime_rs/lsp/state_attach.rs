@@ -92,24 +92,28 @@ fn client_data(id: ClientId) -> Json {
     Json::Object(vec![("client_id".into(), Json::Int(i64::from(id.0)))])
 }
 
+const STEEL_TAGFUNC: &str = "v:steel.rvim_lsp_tagfunc";
+const STEEL_OMNIFUNC: &str = "v:steel.rvim_lsp_omnifunc";
+const STEEL_FORMATEXPR: &str = "v:steel.rvim_lsp_formatexpr()";
+
 /// `lsp._set_defaults(client, bufnr)` in `lsp.lua`.
 fn set_defaults(id: ClientId, buf: Bufnr) {
     let ed = editor();
     if supports_method(id, "textDocument/definition", Some(buf))
         && ed.buf_option_is_empty_or_default(buf, "tagfunc")
     {
-        ed.set_buf_option_str(buf, "tagfunc", "v:lua.vim.lsp.tagfunc");
+        ed.set_buf_option_str(buf, "tagfunc", STEEL_TAGFUNC);
     }
     if supports_method(id, "textDocument/completion", Some(buf))
         && ed.buf_option_is_empty_or_default(buf, "omnifunc")
     {
-        ed.set_buf_option_str(buf, "omnifunc", "v:lua.vim.lsp.omnifunc");
+        ed.set_buf_option_str(buf, "omnifunc", STEEL_OMNIFUNC);
     }
     if supports_method(id, "textDocument/rangeFormatting", Some(buf))
         && ed.buf_option_is_empty_or_default(buf, "formatprg")
         && ed.buf_option_is_empty_or_default(buf, "formatexpr")
     {
-        ed.set_buf_option_str(buf, "formatexpr", "v:lua.vim.lsp.formatexpr()");
+        ed.set_buf_option_str(buf, "formatexpr", STEEL_FORMATEXPR);
     }
     if supports_method(id, "textDocument/diagnostic", Some(buf))
         && let Err(err) = diagnostics::enable(buf)
@@ -210,6 +214,31 @@ pub(crate) fn on_detach(id: ClientId, buf: Bufnr) {
     changetracking::reset_buf(id, buf);
     did_close(id, buf);
     with_client(id, |c| c.attached_buffers.remove(&buf));
+    if editor().buf_is_valid(buf) {
+        let remaining = get_clients(&ClientFilter {
+            bufnr: Some(buf),
+            ..Default::default()
+        });
+        let clear_if = |opt: &str, expected: &str, method: &str| {
+            let still_supported = remaining
+                .iter()
+                .any(|&cid| supports_method(cid, method, Some(buf)));
+            if !still_supported
+                && let Ok(crate::script::Object::Str(cur)) =
+                    crate::runtime_rs::lsp::api::buf_option(i64::from(buf.0), opt)
+                && cur == expected
+            {
+                editor().set_buf_option_str(buf, opt, "");
+            }
+        };
+        clear_if("tagfunc", STEEL_TAGFUNC, "textDocument/definition");
+        clear_if("omnifunc", STEEL_OMNIFUNC, "textDocument/completion");
+        clear_if(
+            "formatexpr",
+            STEEL_FORMATEXPR,
+            "textDocument/rangeFormatting",
+        );
+    }
     handlers::diagnostic_reset(id, buf);
 }
 

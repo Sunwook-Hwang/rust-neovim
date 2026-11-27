@@ -279,15 +279,13 @@
     [else (error (string-append "lsp/sync: unsupported function " fn-name))]))
 
 (define (lsp/omnifunc findstart base)
-  (if (= findstart 1)
-      -1
-      '()))
+  (lsp-omnifunc findstart base))
 
 (define (lsp/formatexpr . rest)
-  0)
+  (apply lsp-formatexpr rest))
 
-(define (lsp/tagfunc pattern flags info)
-  '())
+(define (lsp/tagfunc pattern flags . rest)
+  (lsp-tagfunc pattern flags))
 
 (define (lsp/foldexpr . rest)
   "0")

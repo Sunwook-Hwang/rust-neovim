@@ -196,10 +196,14 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
             host::os_exit(2);
         }
         #[cfg(feature = "steel")]
-        if config::is_steel_startup(params) {
-            crate::steel::defaults::init_defaults();
-        } else {
-            nlua_init_defaults();
+        {
+            let steel_mode = config::is_steel_startup(params);
+            crate::runtime::steel_loader::set_steel_startup_mode(steel_mode);
+            if steel_mode {
+                crate::steel::defaults::init_defaults();
+            } else {
+                nlua_init_defaults();
+            }
         }
         #[cfg(not(feature = "steel"))]
         nlua_init_defaults();

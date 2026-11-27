@@ -977,3 +977,301 @@ pub(crate) fn ctx_to_object(ctx: &HandlerContext) -> Object {
     }
     Object::Dict(out)
 }
+
+/// Implements `'omnifunc'` (`vim.lsp.omnifunc` / `vim.lsp.completion._omnifunc`).
+pub(crate) fn omnifunc(args: &[Object]) -> Result<Object, String> {
+    let findstart = args.first().map(int).unwrap_or(0);
+    let buf = Bufnr(api::resolve_buf(None) as i32);
+    let clients = state::get_clients(&ClientFilter {
+        bufnr: Some(buf),
+        method: Some("textDocument/completion".into()),
+        ..Default::default()
+    });
+    if clients.is_empty() {
+        return Ok(if findstart == 1 {
+            Object::Int(-1)
+        } else {
+            Object::Array(Vec::new())
+        });
+    }
+    super::completion_editor::get(None)?;
+    Ok(Object::Int(-2))
+}
+
+/// Implements `'formatexpr'` (`vim.lsp.formatexpr`).
+pub(crate) fn formatexpr(args: &[Object]) -> Result<Object, String> {
+    let timeout_ms = args
+        .first()
+        .and_then(|obj| match obj {
+            Object::Dict(entries) => entries
+                .iter()
+                .find_map(|(k, v)| (k == "timeout_ms").then(|| int(v).max(1) as u64)),
+            _ => None,
+        })
+        .unwrap_or(500);
+
+    let mode = match api::call_function("mode", Vec::new())? {
+        Object::Str(s) => s,
+        _ => String::new(),
+    };
+    if matches!(mode.as_str(), "i" | "R" | "ic" | "ix") {
+        return Ok(Object::Int(1));
+    }
+
+    let start_lnum = api::int_of("nvim_get_vvar", &[Object::Str("lnum".into())])?;
+    let count = api::int_of("nvim_get_vvar", &[Object::Str("count".into())])?;
+    let end_lnum = start_lnum + count - 1;
+    if start_lnum <= 0 || end_lnum <= 0 {
+        return Ok(Object::Int(0));
+    }
+
+    let buf = Bufnr(api::resolve_buf(None) as i32);
+    let clients = state::get_clients(&ClientFilter {
+        bufnr: Some(buf),
+        ..Default::default()
+    });
+    for id in clients {
+        if !state::supports_method(id, "textDocument/rangeFormatting", Some(buf)) {
+            continue;
+        }
+        let mut params = super::util::make_formatting_params(None)?;
+        let end_line = match api::call_function("getline", vec![Object::Int(end_lnum)])? {
+            Object::Str(s) => s,
+            _ => String::new(),
+        };
+        let enc = offset_encoding(id);
+        let end_col = super::position::utf_len(end_line.as_bytes(), enc) as i64;
+        if let Json::Object(ref mut map) = params {
+            map.push((
+                "range".into(),
+                Json::Object(vec![
+                    (
+                        "start".into(),
+                        Json::Object(vec![
+                            ("line".into(), Json::Int(start_lnum - 1)),
+                            ("character".into(), Json::Int(0)),
+                        ]),
+                    ),
+                    (
+                        "end".into(),
+                        Json::Object(vec![
+                            ("line".into(), Json::Int(end_lnum - 1)),
+                            ("character".into(), Json::Int(end_col)),
+                        ]),
+                    ),
+                ]),
+            ));
+        }
+        if let Ok(Some(resp)) = state::request_sync(
+            id,
+            "textDocument/rangeFormatting",
+            Some(params),
+            timeout_ms,
+            Some(buf),
+        ) && resp.result.is_some()
+        {
+            super::handlers::apply_text_edits(id, resp.result.as_ref(), buf);
+            return Ok(Object::Int(0));
+        }
+    }
+    Ok(Object::Int(0))
+}
+
+fn mk_tag_item(
+    name: &str,
+    range: &Json,
+    uri: &str,
+    enc: OffsetEncoding,
+    kind: Option<&str>,
+) -> Option<Object> {
+    let start = range.get("start")?;
+    let line = start.get("line").and_then(Json::as_i64)?;
+    let bufnr = super::util::uri_to_bufnr(uri);
+    let byte = super::util::line_byte_from_position(bufnr, start, enc).unwrap_or(0) + 1;
+    let mut dict = vec![
+        ("name".into(), Object::Str(name.to_owned())),
+        (
+            "filename".into(),
+            Object::Str(super::client::uri_to_fname(uri)),
+        ),
+        (
+            "cmd".into(),
+            Object::Str(format!("/\\%{}l\\%{}c/", line + 1, byte)),
+        ),
+    ];
+    if let Some(kind) = kind {
+        dict.push(("kind".into(), Object::Str(kind.to_owned())));
+    }
+    Some(Object::Dict(dict))
+}
+
+fn push_definition_tags(pattern: &str, result: &Json, enc: OffsetEncoding, out: &mut Vec<Object>) {
+    if let Some(range) = result.get("range")
+        && let Some(uri) = result.get("uri").and_then(Json::as_str)
+    {
+        if let Some(item) = mk_tag_item(pattern, range, uri, enc, None) {
+            out.push(item);
+        }
+        return;
+    }
+    if let Some(items) = result.as_array() {
+        for loc in items {
+            if let (Some(range), Some(uri)) =
+                (loc.get("range"), loc.get("uri").and_then(Json::as_str))
+            {
+                if let Some(item) = mk_tag_item(pattern, range, uri, enc, None) {
+                    out.push(item);
+                }
+            } else if let (Some(range), Some(uri)) = (
+                loc.get("targetSelectionRange")
+                    .or_else(|| loc.get("targetRange")),
+                loc.get("targetUri").and_then(Json::as_str),
+            ) && let Some(item) = mk_tag_item(pattern, range, uri, enc, None)
+            {
+                out.push(item);
+            }
+        }
+    }
+}
+
+/// Implements `'tagfunc'` (`vim.lsp.tagfunc` / `vim.lsp._tagfunc`).
+pub(crate) fn tagfunc(args: &[Object]) -> Result<Object, String> {
+    let pattern = match args.first() {
+        Some(Object::Str(s)) => s.as_str(),
+        _ => "",
+    };
+    let flags = match args.get(1) {
+        Some(Object::Str(s)) => s.as_str(),
+        _ => "",
+    };
+    // Avoid definition/symbol queries for insert completion (`'i'` flag).
+    if flags.contains('i') {
+        return Ok(Object::Nil);
+    }
+
+    let buf = Bufnr(api::resolve_buf(None) as i32);
+    let mut results = Vec::new();
+    if flags.contains('c') {
+        let win = api::int_of("nvim_get_current_win", &[])?;
+        let clients = state::get_clients(&ClientFilter {
+            bufnr: Some(buf),
+            method: Some("textDocument/definition".into()),
+            ..Default::default()
+        });
+        for id in clients {
+            let enc = offset_encoding(id);
+            let params = make_position_params(Some(win), Some(enc))?;
+            if let Ok(Some(resp)) =
+                state::request_sync(id, "textDocument/definition", Some(params), 1000, Some(buf))
+                && let Some(res) = resp.result.as_ref()
+            {
+                push_definition_tags(pattern, res, enc, &mut results);
+            }
+        }
+    } else {
+        let params = Json::Object(vec![("query".into(), Json::Str(pattern.to_owned()))]);
+        let clients = state::get_clients(&ClientFilter {
+            bufnr: Some(buf),
+            method: Some("workspace/symbol".into()),
+            ..Default::default()
+        });
+        for id in clients {
+            let enc = offset_encoding(id);
+            if let Ok(Some(resp)) = state::request_sync(
+                id,
+                "workspace/symbol",
+                Some(params.clone()),
+                1000,
+                Some(buf),
+            ) && let Some(symbols) = resp.result.as_ref().and_then(Json::as_array)
+            {
+                for sym in symbols {
+                    let Some(name) = sym.get("name").and_then(Json::as_str) else {
+                        continue;
+                    };
+                    let Some(loc) = sym.get("location") else {
+                        continue;
+                    };
+                    let (Some(range), Some(uri)) =
+                        (loc.get("range"), loc.get("uri").and_then(Json::as_str))
+                    else {
+                        continue;
+                    };
+                    let kind = sym
+                        .get("kind")
+                        .and_then(Json::as_i64)
+                        .and_then(super::protocol::symbol_kind_name)
+                        .unwrap_or("Unknown");
+                    if let Some(item) = mk_tag_item(name, range, uri, enc, Some(kind)) {
+                        results.push(item);
+                    }
+                }
+            }
+        }
+    }
+
+    if results.is_empty() {
+        Ok(Object::Nil)
+    } else {
+        Ok(Object::Array(results))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tagfunc_ignores_insert_completion_flag() {
+        let res = tagfunc(&[Object::Str("foo".into()), Object::Str("i".into())]).unwrap();
+        assert_eq!(res, Object::Nil);
+    }
+
+    #[test]
+    fn push_definition_tags_handles_location_and_location_link() {
+        let loc = Json::Object(vec![
+            ("uri".into(), Json::Str("file:///tmp/demo.lua".into())),
+            (
+                "range".into(),
+                Json::Object(vec![(
+                    "start".into(),
+                    Json::Object(vec![
+                        ("line".into(), Json::Int(4)),
+                        ("character".into(), Json::Int(2)),
+                    ]),
+                )]),
+            ),
+        ]);
+        let mut out = Vec::new();
+        push_definition_tags("target", &loc, OffsetEncoding::Utf16, &mut out);
+        assert_eq!(out.len(), 1);
+        let Object::Dict(ref d) = out[0] else {
+            panic!("expected tag dict");
+        };
+        assert!(d.contains(&("name".into(), Object::Str("target".into()))));
+        assert!(d.contains(&("filename".into(), Object::Str("/tmp/demo.lua".into()))));
+        assert!(d.contains(&("cmd".into(), Object::Str("/\\%5l\\%1c/".into()))));
+
+        let links = Json::Array(vec![Json::Object(vec![
+            ("targetUri".into(), Json::Str("file:///tmp/link.lua".into())),
+            (
+                "targetSelectionRange".into(),
+                Json::Object(vec![(
+                    "start".into(),
+                    Json::Object(vec![
+                        ("line".into(), Json::Int(9)),
+                        ("character".into(), Json::Int(0)),
+                    ]),
+                )]),
+            ),
+        ])]);
+        let mut out2 = Vec::new();
+        push_definition_tags("sym", &links, OffsetEncoding::Utf16, &mut out2);
+        assert_eq!(out2.len(), 1);
+        let Object::Dict(ref d2) = out2[0] else {
+            panic!("expected tag dict");
+        };
+        assert!(d2.contains(&("filename".into(), Object::Str("/tmp/link.lua".into()))));
+        assert!(d2.contains(&("cmd".into(), Object::Str("/\\%10l\\%1c/".into()))));
+    }
+}

@@ -964,6 +964,33 @@ pub(crate) fn module() -> BuiltInModule {
         buf::definition(opts).map_err(invalid)?;
         Ok(SteelVal::Void)
     });
+    bind!(m, "lsp-omnifunc", 0, 2, |args| {
+        with_editor();
+        let objs = args
+            .iter()
+            .map(steel_to_object)
+            .collect::<Result<Vec<_>>>()?;
+        let out = buf::omnifunc(&objs).map_err(invalid)?;
+        object_to_steel(&out)
+    });
+    bind!(m, "lsp-formatexpr", 0, 1, |args| {
+        with_editor();
+        let objs = args
+            .iter()
+            .map(steel_to_object)
+            .collect::<Result<Vec<_>>>()?;
+        let out = buf::formatexpr(&objs).map_err(invalid)?;
+        object_to_steel(&out)
+    });
+    bind!(m, "lsp-tagfunc", 0, 3, |args| {
+        with_editor();
+        let objs = args
+            .iter()
+            .map(steel_to_object)
+            .collect::<Result<Vec<_>>>()?;
+        let out = buf::tagfunc(&objs).map_err(invalid)?;
+        object_to_steel(&out)
+    });
     bind!(m, "lsp-buf-implementation", 0, 1, |args| {
         with_editor();
         let opts = parse_loc_opts(value(args, 0).unwrap_or(&SteelVal::Void))?;

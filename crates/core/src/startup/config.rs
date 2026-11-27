@@ -138,11 +138,7 @@ unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
                 if candidate.kind == InitKind::Scm {
                     crate::runtime::steel_loader::set_steel_startup_mode(true);
                 }
-                let ok = source(candidate.path.0, true);
-                if candidate.kind == InitKind::Scm && !ok {
-                    crate::runtime::steel_loader::set_steel_startup_mode(false);
-                }
-                ok
+                source(candidate.path.0, true)
             };
             if loaded {
                 for other in &candidates[idx + 1..] {
@@ -301,9 +297,6 @@ pub(super) unsafe fn source_startup_scripts(params: *const StartupParams) {
                     crate::runtime::steel_loader::set_steel_startup_mode(true);
                 }
                 if !source(vimrc, false) {
-                    if is_scm {
-                        crate::runtime::steel_loader::set_steel_startup_mode(false);
-                    }
                     host::startup_unreadable(vimrc);
                 }
             }
