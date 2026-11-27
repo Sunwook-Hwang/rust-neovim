@@ -281,6 +281,8 @@ struct CachedBufTree {
     tree: *mut c_void,
     /// Content-keyed cache of relative `markdown_inline` spans for small paragraphs (`<= 64` lines).
     inline_span_cache: HashMap<String, Vec<AppliedSpan>>,
+    /// Content-keyed cache of relative fenced code block spans keyed by `(lang, content)`.
+    fenced_span_cache: HashMap<(String, String), Vec<AppliedSpan>>,
     /// Incrementally-updated `markdown_inline` tree for oversized (`> 64`-line) inline nodes.
     inline_tree_cache: Option<CachedInlineTree>,
     /// Edits applied during the most recent block-level incremental re-parse (for inline reuse).
@@ -1688,6 +1690,171 @@ unsafe fn collect_inline_nodes_in_range(
 }
 
 #[cfg(not(test))]
+struct FencedCodeBlock {
+    lang: String,
+    start_row: u32,
+    start_col: u32,
+    end_row: u32,
+    end_col: u32,
+}
+
+/// Normalizes a Markdown fenced code block info string (e.g. ```` ```lua ````, ```` ```py ````)
+/// into a Tree-sitter language name.
+fn resolve_fenced_code_lang(info: &str) -> Option<String> {
+    let token = info
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == '{' || c == ',')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('.');
+    if token.is_empty() {
+        return None;
+    }
+    let lower = token.to_ascii_lowercase();
+    let mapped = match lower.as_str() {
+        "py" | "python3" => "python",
+        "rs" => "rust",
+        "js" => "javascript",
+        "ts" => "typescript",
+        "sh" | "shell" | "zsh" => "bash",
+        "yml" => "yaml",
+        "md" => "markdown",
+        "viml" | "vimscript" => "vim",
+        "c++" | "cxx" | "cc" => "cpp",
+        other => other,
+    };
+    Some(mapped.to_owned())
+}
+
+#[cfg(not(test))]
+unsafe fn collect_fenced_code_blocks_in_range(
+    node: TsNode,
+    buf_ptr: *mut c_void,
+    top: u32,
+    bot: u32,
+    out: &mut Vec<FencedCodeBlock>,
+) {
+    // SAFETY: `node` belongs to a live `TSTree` and `buf_ptr` is a live `buf_T`.
+    unsafe {
+        let sp = ts_node_start_point(node);
+        let ep = ts_node_end_point(node);
+        if ep.row < top || sp.row > bot {
+            return;
+        }
+        let ty = ts_node_type(node);
+        if !ty.is_null() && CStr::from_ptr(ty.cast()).to_bytes() == b"fenced_code_block" {
+            let n = ts_node_named_child_count(node);
+            let mut lang: Option<String> = None;
+            let mut content_range: Option<(u32, u32, u32, u32)> = None;
+            for i in 0..n {
+                let child = ts_node_named_child(node, i);
+                let cty = ts_node_type(child);
+                if cty.is_null() {
+                    continue;
+                }
+                match CStr::from_ptr(cty.cast()).to_bytes() {
+                    b"info_string" => {
+                        let csp = ts_node_start_point(child);
+                        let cep = ts_node_end_point(child);
+                        let info = read_buffer_points_text(
+                            buf_ptr, csp.row, csp.column, cep.row, cep.column,
+                        );
+                        lang = resolve_fenced_code_lang(&info);
+                    }
+                    b"code_fence_content" => {
+                        let csp = ts_node_start_point(child);
+                        let cep = ts_node_end_point(child);
+                        if (csp.row, csp.column) < (cep.row, cep.column) {
+                            content_range = Some((csp.row, csp.column, cep.row, cep.column));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let (Some(lang), Some((sr, sc, er, ec))) = (lang, content_range)
+                && er >= top
+                && sr <= bot
+            {
+                out.push(FencedCodeBlock {
+                    lang,
+                    start_row: sr,
+                    start_col: sc,
+                    end_row: er,
+                    end_col: ec,
+                });
+            }
+            return;
+        }
+        let n = ts_node_named_child_count(node);
+        for i in 0..n {
+            collect_fenced_code_blocks_in_range(
+                ts_node_named_child(node, i),
+                buf_ptr,
+                top,
+                bot,
+                out,
+            );
+        }
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn query_fenced_code_block_spans(
+    cached: &mut CachedBufTree,
+    buf_ptr: *mut c_void,
+    top: u32,
+    bot: u32,
+) -> Vec<(String, Vec<AppliedSpan>)> {
+    let mut blocks = Vec::new();
+    // SAFETY: `cached.tree` is non-null and `buf_ptr` is live on the main editor thread.
+    unsafe {
+        collect_fenced_code_blocks_in_range(
+            ts_tree_root_node(cached.tree),
+            buf_ptr,
+            top,
+            bot,
+            &mut blocks,
+        );
+    }
+    let mut results = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let Ok(inj_ts_lang) = load_ts_language(&block.lang) else {
+            continue;
+        };
+        // SAFETY: `buf_ptr` is a live `buf_T` and `block` coordinates came from its parsed tree.
+        let slice = unsafe {
+            read_buffer_points_text(
+                buf_ptr,
+                block.start_row,
+                block.start_col,
+                block.end_row,
+                block.end_col,
+            )
+        };
+        if slice.is_empty() {
+            continue;
+        }
+        let cache_key = (block.lang.clone(), slice);
+        let shifted = if let Some(rel) = cached.fenced_span_cache.get(&cache_key) {
+            shift_spans(rel, block.start_row, block.start_col)
+        } else {
+            // SAFETY: `inj_ts_lang` is a resident `TSLanguage *`.
+            let rel = unsafe { query_spans_on_text(inj_ts_lang, &block.lang, &cache_key.1, 0, 0) };
+            let shifted = shift_spans(&rel, block.start_row, block.start_col);
+            if cached.fenced_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
+                cached.fenced_span_cache.clear();
+            }
+            cached.fenced_span_cache.insert(cache_key, rel);
+            shifted
+        };
+        if !shifted.is_empty() {
+            results.push((block.lang, shifted));
+        }
+    }
+    results
+}
+
+#[cfg(not(test))]
 fn resolve_capture_hl_id(capture: &str, lang: &str) -> i32 {
     let trimmed = capture.strip_prefix('@').unwrap_or(capture);
     if trimmed.is_empty() || trimmed.starts_with('_') {
@@ -2351,6 +2518,7 @@ pub fn foldexpr_in_editor(
                     text_len: 0,
                     tree: ptr::null_mut(),
                     inline_span_cache: HashMap::new(),
+                    fenced_span_cache: HashMap::new(),
                     inline_tree_cache: None,
                     last_applied_edits: Vec::new(),
                     async_job: None,
@@ -2481,32 +2649,36 @@ pub fn get_captures_at_cursor_in_editor(win: i32) -> Vec<String> {
             );
             captures.extend(captures_covering_pos(&spans, row, col));
 
-            if lang == "markdown"
-                && let Ok(inline_lang) = load_ts_language("markdown_inline")
-            {
-                let mut visible_inlines = Vec::new();
-                collect_inline_nodes_in_range(
-                    ts_tree_root_node(cached.tree),
-                    row,
-                    row,
-                    &mut visible_inlines,
-                );
-                for range in &visible_inlines {
-                    let slice = read_buffer_range_text(buf_ptr, range);
-                    let raw_spans = if let Some(rel) = cached.inline_span_cache.get(&slice) {
-                        shift_spans(rel, range.start_row, range.start_col)
-                    } else {
-                        let rel = query_spans_on_text(inline_lang, "markdown_inline", &slice, 0, 0);
-                        let shifted = shift_spans(&rel, range.start_row, range.start_col);
-                        if cached.inline_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
-                            cached.inline_span_cache.clear();
-                        }
-                        cached.inline_span_cache.insert(slice, rel);
-                        shifted
-                    };
-                    let clipped =
-                        clip_spans_to_included_ranges(raw_spans, &range.included_subranges);
-                    captures.extend(captures_covering_pos(&clipped, row, col));
+            if lang == "markdown" {
+                if let Ok(inline_lang) = load_ts_language("markdown_inline") {
+                    let mut visible_inlines = Vec::new();
+                    collect_inline_nodes_in_range(
+                        ts_tree_root_node(cached.tree),
+                        row,
+                        row,
+                        &mut visible_inlines,
+                    );
+                    for range in &visible_inlines {
+                        let slice = read_buffer_range_text(buf_ptr, range);
+                        let raw_spans = if let Some(rel) = cached.inline_span_cache.get(&slice) {
+                            shift_spans(rel, range.start_row, range.start_col)
+                        } else {
+                            let rel =
+                                query_spans_on_text(inline_lang, "markdown_inline", &slice, 0, 0);
+                            let shifted = shift_spans(&rel, range.start_row, range.start_col);
+                            if cached.inline_span_cache.len() >= MAX_INLINE_SPAN_CACHE {
+                                cached.inline_span_cache.clear();
+                            }
+                            cached.inline_span_cache.insert(slice, rel);
+                            shifted
+                        };
+                        let clipped =
+                            clip_spans_to_included_ranges(raw_spans, &range.included_subranges);
+                        captures.extend(captures_covering_pos(&clipped, row, col));
+                    }
+                }
+                for (_, spans) in query_fenced_code_block_spans(cached, buf_ptr, row, row) {
+                    captures.extend(captures_covering_pos(&spans, row, col));
                 }
             }
         });
@@ -2543,6 +2715,7 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             text_len: 0,
             tree: ptr::null_mut(),
             inline_span_cache: HashMap::new(),
+            fenced_span_cache: HashMap::new(),
             inline_tree_cache: None,
             last_applied_edits: Vec::new(),
             async_job: None,
@@ -2951,6 +3124,11 @@ fn on_range_callback(
                     );
                 }
             }
+            if lang == "markdown" {
+                for (inj_lang, spans) in query_fenced_code_block_spans(cached, buf_ptr, top, bot) {
+                    apply_spans_ephemeral(state, ns_id, &inj_lang, &spans, range_window, 2);
+                }
+            }
         });
 
         if deferred_async {
@@ -3085,6 +3263,11 @@ pub fn highlights_in_range(bufnr: i32, top: u32, bot: u32) -> Vec<AppliedSpan> {
                         raw_spans,
                         &range.included_subranges,
                     ));
+                }
+            }
+            if lang == "markdown" {
+                for (_, spans) in query_fenced_code_block_spans(cached, buf_ptr, top, bot) {
+                    out.extend(spans);
                 }
             }
         });
@@ -4158,5 +4341,18 @@ mod tests {
             201
         );
         assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn resolve_fenced_code_lang_normalizes_info_strings() {
+        assert_eq!(resolve_fenced_code_lang("lua"), Some("lua".to_string()));
+        assert_eq!(
+            resolve_fenced_code_lang("  LUA {linenos=true}"),
+            Some("lua".to_string())
+        );
+        assert_eq!(resolve_fenced_code_lang("py"), Some("python".to_string()));
+        assert_eq!(resolve_fenced_code_lang(".rs"), Some("rust".to_string()));
+        assert_eq!(resolve_fenced_code_lang("sh"), Some("bash".to_string()));
+        assert_eq!(resolve_fenced_code_lang("   "), None);
     }
 }
