@@ -88,22 +88,17 @@ unsafe fn source_matching(
         for i in 0..count {
             let name = *files.add(i as usize);
             let matches = if let Some(ext) = ext {
-                if ext == c"scm"
+                let skip = (ext == c"scm"
                     && super::steel_loader::is_queries_path_bytes(
                         CStr::from_ptr(name.cast()).to_bytes(),
-                    )
-                {
-                    false
-                } else if ext == c"lua"
-                    && super::steel_loader::is_steel_startup_mode()
-                    && super::steel_loader::is_steel_replaced_runtime_plugin_bytes(
-                        CStr::from_ptr(name.cast()).to_bytes(),
-                    )
-                {
-                    false
-                } else {
-                    super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
-                }
+                    ))
+                    || (ext == c"lua"
+                        && super::steel_loader::is_steel_startup_mode()
+                        && super::steel_loader::is_steel_replaced_runtime_plugin_bytes(
+                            CStr::from_ptr(name.cast()).to_bytes(),
+                        ));
+                !skip
+                    && super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
             } else {
                 !super::search::native_paths().path_with_extension(name, c"vim".as_ptr().cast())
                     && !super::search::native_paths()

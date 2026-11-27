@@ -20,6 +20,11 @@ use std::borrow::Cow;
 /// non-UTF-8 raw bytes `0x80..=0xFF` losslessly inside `SteelString` across
 /// Neovim API / Vimscript round-trips (PEP 383 surrogateescape analog using valid
 /// Unicode scalar values outside BMP / SPUA-A Nerd Font icon ranges).
+///
+/// Known limitation: because `SteelString` carries no out-of-band tag, literal
+/// Unicode characters in `U+10FE80..=U+10FEFF` present in valid UTF-8 source text
+/// collide with this sentinel range and are decoded back to raw bytes `0x80..=0xFF`
+/// when converted from Steel to Neovim/Vimscript.
 const RAW_BYTE_PUA_BASE: u32 = 0x10_FE00;
 const RAW_BYTE_PUA_START: char = '\u{10FE80}';
 const RAW_BYTE_PUA_END: char = '\u{10FEFF}';
@@ -1254,6 +1259,20 @@ mod tests {
         assert_eq!(
             steel_str_to_bytes(encoded_mixed.as_str()).as_ref(),
             mixed.as_slice()
+        );
+    }
+
+    #[test]
+    fn literal_sentinel_pua_codepoints_decode_as_raw_bytes() {
+        // Known limitation: literal SPUA-B characters in `U+10FE80..=U+10FEFF` share the
+        // sentinel range with raw non-UTF-8 bytes `0x80..=0xFF`, so round-tripping them
+        // through `steel_str_to_bytes` decodes them to single bytes rather than 4-byte UTF-8.
+        let literal = "a\u{10FE80}\u{10FEFD}\u{10FEFF}b";
+        let encoded = bytes_to_steel_string(literal.as_bytes());
+        assert_eq!(encoded.as_str(), literal);
+        assert_eq!(
+            steel_str_to_bytes(encoded.as_str()).as_ref(),
+            &[b'a', 0x80, 0xFD, 0xFF, b'b']
         );
     }
 }
