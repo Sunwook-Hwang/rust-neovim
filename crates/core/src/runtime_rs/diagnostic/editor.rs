@@ -324,6 +324,7 @@ pub fn show_in_editor(namespace: NamespaceId, bufnr: BufHandle, opts: Option<&Di
         .map(|cfg| cfg.update_in_insert)
         .unwrap_or_else(|| super::config(None, Some(namespace)).update_in_insert);
     #[cfg(not(test))]
+    // SAFETY: `is_insert_mode` checks for a non-null state host and writes into a stack buffer.
     if !update_in_insert && unsafe { is_insert_mode() } {
         DEFERRED_INSERT_SHOWS.with(|cell| {
             cell.borrow_mut().insert((namespace, bufnr));

@@ -366,6 +366,8 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
     data: *mut ApiObject,
     host: *const EngineHost,
 ) -> bool {
+    // SAFETY: Caller guarantees `host`, `buf`, `fname`, `io`, `eap`, and `data` satisfy the
+    // `reovim_autocmd_engine` ABI contract for the duration of this dispatch.
     let fired = unsafe { apply(&*host, event, fname, io, force, group, buf, eap, data) };
     if event == 74 {
         // EVENT_INSERTLEAVE: flush diagnostics deferred while `update_in_insert == false`.
