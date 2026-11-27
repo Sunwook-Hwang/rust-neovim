@@ -92,15 +92,36 @@ fn client_data(id: ClientId) -> Json {
     Json::Object(vec![("client_id".into(), Json::Int(i64::from(id.0)))])
 }
 
-/// `Client:on_attach`. `lsp._set_defaults` and the capability modules
-/// (`lsp._capability.all`) have no Rust counterpart yet; see the work log.
-pub(crate) fn client_on_attach(id: ClientId, buf: Bufnr) {
+/// `lsp._set_defaults(client, bufnr)` in `lsp.lua`.
+fn set_defaults(id: ClientId, buf: Bufnr) {
+    let ed = editor();
+    if supports_method(id, "textDocument/definition", Some(buf))
+        && ed.buf_option_is_empty_or_default(buf, "tagfunc")
+    {
+        ed.set_buf_option_str(buf, "tagfunc", "v:lua.vim.lsp.tagfunc");
+    }
+    if supports_method(id, "textDocument/completion", Some(buf))
+        && ed.buf_option_is_empty_or_default(buf, "omnifunc")
+    {
+        ed.set_buf_option_str(buf, "omnifunc", "v:lua.vim.lsp.omnifunc");
+    }
+    if supports_method(id, "textDocument/rangeFormatting", Some(buf))
+        && ed.buf_option_is_empty_or_default(buf, "formatprg")
+        && ed.buf_option_is_empty_or_default(buf, "formatexpr")
+    {
+        ed.set_buf_option_str(buf, "formatexpr", "v:lua.vim.lsp.formatexpr()");
+    }
     if supports_method(id, "textDocument/diagnostic", Some(buf))
         && let Err(err) = diagnostics::enable(buf)
     {
-        editor().echo_err(&err);
+        ed.echo_err(&err);
     }
+}
+
+/// `Client:on_attach`.
+pub(crate) fn client_on_attach(id: ClientId, buf: Bufnr) {
     did_open(id, buf);
+    set_defaults(id, buf);
     editor().exec_autocmds("LspAttach", Some(buf), client_data(id));
     let callbacks = with_client(id, |c| c.config.on_attach.clone().unwrap_or_default());
     for cb in callbacks.unwrap_or_default() {

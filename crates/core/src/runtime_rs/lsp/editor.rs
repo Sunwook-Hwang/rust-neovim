@@ -105,6 +105,70 @@ impl EditorPort for RealEditor {
         option(buf, "eol").is_truthy()
     }
 
+    fn buf_option_is_empty_or_default(&self, buf: Bufnr, name: &str) -> bool {
+        if string(option(buf, name)).is_empty() {
+            return true;
+        }
+        let info = api::call(
+            "nvim_get_option_info2",
+            &[
+                Object::Str(name.into()),
+                Object::Dict(vec![("buf".into(), Object::Int(buf.0.into()))]),
+            ],
+        );
+        let sid = match info {
+            Ok(Object::Dict(entries)) => {
+                entries
+                    .into_iter()
+                    .find_map(|(k, v)| match (k.as_str(), v) {
+                        ("last_set_sid", Object::Int(n)) => Some(n),
+                        _ => None,
+                    })
+            }
+            _ => None,
+        };
+        let Some(sid) = sid else {
+            return false;
+        };
+        let scripts = api::call_function(
+            "getscriptinfo",
+            vec![Object::Dict(vec![("sid".into(), Object::Int(sid))])],
+        );
+        let script_name = match scripts {
+            Ok(Object::Array(mut items)) if items.len() == 1 => match items.pop() {
+                Some(Object::Dict(entries)) => {
+                    entries
+                        .into_iter()
+                        .find_map(|(k, v)| match (k.as_str(), v) {
+                            ("name", Object::Str(s)) => Some(s),
+                            _ => None,
+                        })
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(script_name) = script_name else {
+            return false;
+        };
+        let vimruntime = string(
+            api::call_function("expand", vec![Object::Str("$VIMRUNTIME".into())])
+                .unwrap_or(Object::Nil),
+        );
+        !vimruntime.is_empty() && script_name.starts_with(&vimruntime)
+    }
+
+    fn set_buf_option_str(&self, buf: Bufnr, name: &str, value: &str) {
+        let _ = api::call(
+            "nvim_set_option_value",
+            &[
+                Object::Str(name.into()),
+                Object::Str(value.into()),
+                Object::Dict(vec![("buf".into(), Object::Int(buf.0.into()))]),
+            ],
+        );
+    }
+
     fn cwd(&self) -> PathBuf {
         string(api::call_function("getcwd", vec![]).unwrap_or(Object::Nil)).into()
     }

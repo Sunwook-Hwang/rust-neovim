@@ -58,6 +58,12 @@ pub(crate) trait EditorPort {
     fn fileformat(&self, buf: Bufnr) -> String;
     /// `'eol'`.
     fn eol(&self, buf: Bufnr) -> bool;
+    /// `is_empty_or_default(bufnr, option)` from `lsp.lua`.
+    fn buf_option_is_empty_or_default(&self, _buf: Bufnr, _name: &str) -> bool {
+        false
+    }
+    /// Sets a string buffer-local option via `nvim_set_option_value(name, value, { buf })`.
+    fn set_buf_option_str(&self, _buf: Bufnr, _name: &str, _value: &str) {}
     fn cwd(&self) -> PathBuf;
     fn executable(&self, command: &str) -> bool;
     /// `stdpath('log')`.
