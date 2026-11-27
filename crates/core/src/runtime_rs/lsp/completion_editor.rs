@@ -39,6 +39,7 @@ struct Session {
     pending: BTreeMap<ClientId, i64>,
     timer: Option<CancelTimer>,
     generation: u64,
+    start_cursor: Option<(usize, usize)>,
 }
 
 thread_local! {
@@ -478,14 +479,148 @@ fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Re
             return Err(err);
         }
     }
+    let start_col = server_boundary.unwrap_or(boundary);
+    SESSION.with_borrow_mut(|session| {
+        session.start_cursor = Some(((row - 1).max(0) as usize, start_col));
+    });
     api::call_function(
         "complete",
-        vec![
-            Object::Int(server_boundary.unwrap_or(boundary) as i64 + 1),
-            Object::Array(matches),
-        ],
+        vec![Object::Int(start_col as i64 + 1), Object::Array(matches)],
     )
     .map(drop)
+}
+
+fn expand_snippet_text(
+    input: &str,
+    row: usize,
+    col: usize,
+) -> Result<(String, crate::runtime_rs::plugins::snippet::SnippetSpan), String> {
+    #[cfg(feature = "steel")]
+    {
+        crate::runtime_rs::plugins::steel::expand_snippet_session(input, row, col)
+    }
+    #[cfg(not(feature = "steel"))]
+    {
+        let env = crate::runtime_rs::plugins::snippet::SnippetEnv::new();
+        let mut session = crate::runtime_rs::plugins::snippet::SnippetSession::new();
+        session
+            .expand(input, row, col, &env)
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn indent_snippet_body(
+    buf: Bufnr,
+    start_row: usize,
+    start_col: usize,
+    snippet_body: &str,
+) -> Result<String, String> {
+    let line = match api::call(
+        "nvim_buf_get_lines",
+        &[
+            Object::Int(buf.0.into()),
+            Object::Int(start_row as i64),
+            Object::Int(start_row as i64 + 1),
+            Object::Bool(false),
+        ],
+    )? {
+        Object::Array(mut lines) if !lines.is_empty() => match lines.remove(0) {
+            Object::Str(s) => s,
+            _ => String::new(),
+        },
+        _ => String::new(),
+    };
+    let prefix_len = start_col.min(line.len());
+    let base_indent: String = line
+        .as_bytes()
+        .iter()
+        .take(prefix_len)
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .map(|&b| b as char)
+        .collect();
+    let expandtab = api::call(
+        "nvim_get_option_value",
+        &[
+            Object::Str("expandtab".into()),
+            Object::Dict(vec![("buf".into(), Object::Int(buf.0.into()))]),
+        ],
+    )?
+    .is_truthy();
+    let sw = api::int_of("shiftwidth", &[])
+        .ok()
+        .or_else(|| match api::call_function("shiftwidth", vec![]) {
+            Ok(Object::Int(n)) => Some(n),
+            _ => None,
+        })
+        .unwrap_or(2)
+        .max(0) as usize;
+    let tab_replacement = if expandtab {
+        " ".repeat(sw)
+    } else {
+        "\t".to_string()
+    };
+    let mut out = String::with_capacity(snippet_body.len() + base_indent.len() * 4);
+    for (i, part) in snippet_body.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+            out.push_str(&base_indent);
+        }
+        if expandtab {
+            out.push_str(&part.replace('\t', &tab_replacement));
+        } else {
+            out.push_str(part);
+        }
+    }
+    Ok(out)
+}
+
+fn apply_snippet_at(
+    buf: Bufnr,
+    start_row: usize,
+    start_col: usize,
+    snippet_body: &str,
+) -> Result<(), String> {
+    let indented = indent_snippet_body(buf, start_row, start_col, snippet_body)?;
+    let (rendered, span) = expand_snippet_text(&indented, start_row, start_col)?;
+    let lines: Vec<Object> = rendered
+        .split('\n')
+        .map(|s| Object::Str(s.to_owned()))
+        .collect();
+    let line_count = lines.len();
+    api::call(
+        "nvim_buf_set_text",
+        &[
+            Object::Int(buf.0.into()),
+            Object::Int(start_row as i64),
+            Object::Int(start_col as i64),
+            Object::Int(start_row as i64),
+            Object::Int(start_col as i64),
+            Object::Array(lines),
+        ],
+    )?;
+    #[cfg(feature = "steel")]
+    {
+        let end_row = start_row + line_count.saturating_sub(1);
+        let last_line_len = rendered.rsplit('\n').next().map_or(0, str::len);
+        let end_col = if line_count <= 1 {
+            start_col + last_line_len
+        } else {
+            last_line_len
+        };
+        crate::runtime_rs::plugins::steel::activate_snippet_editor_session(
+            buf.0.into(),
+            start_row,
+            start_col,
+            end_row,
+            end_col,
+        )?;
+        crate::runtime_rs::plugins::steel::select_snippet_span(&span)?;
+    }
+    #[cfg(not(feature = "steel"))]
+    {
+        let _ = (line_count, span);
+    }
+    Ok(())
 }
 
 fn complete_done(buf: Bufnr) -> Result<(), String> {
@@ -493,6 +628,10 @@ fn complete_done(buf: Bufnr) -> Result<(), String> {
     if convert::field(&event, "reason") != Some(&Object::Str("accept".into())) {
         return Ok(());
     }
+    let start_cursor = SESSION.with_borrow_mut(|session| session.start_cursor.take());
+    let (cur_row_1, cur_col_0) = api::win_cursor(api::current_win())?;
+    let cur_row = (cur_row_1 - 1).max(0) as usize;
+    let cur_col = cur_col_0.max(0) as usize;
     reset(false);
     let raw = api::call("nvim_get_vvar", &[Object::Str("completed_item".into())])?;
     let data = ["user_data", "nvim", "lsp"]
@@ -518,11 +657,15 @@ fn complete_done(buf: Bufnr) -> Result<(), String> {
     }) else {
         return Ok(());
     };
-    if item.get("insertTextFormat").and_then(Json::as_i64) == Some(2)
-        && (item.get("textEdit").is_some() || item.get("insertText").is_some())
-    {
-        return Err("interactive snippet expansion requires a native vim.snippet.expand".into());
-    }
+    let snippet_body = if item.get("insertTextFormat").and_then(Json::as_i64) == Some(2) {
+        item.get("textEdit")
+            .and_then(|te| te.get("newText"))
+            .and_then(Json::as_str)
+            .or_else(|| item.get("insertText").and_then(Json::as_str))
+            .map(str::to_owned)
+    } else {
+        None
+    };
     let context = HandlerContext {
         method: "textDocument/completion".into(),
         client_id: id,
@@ -532,8 +675,76 @@ fn complete_done(buf: Bufnr) -> Result<(), String> {
         version: None,
     };
     let apply = move |edits: Option<&Json>, command: Option<&Json>| -> Result<(), String> {
-        if let Some(edits) = edits.and_then(Json::as_array) {
-            apply::apply_text_edits(edits, buf.0.into(), enc, None)?;
+        let (mut sr, mut sc) = start_cursor.unwrap_or((cur_row, cur_col));
+        let mut anchor_mark: Option<(i64, i64)> = None;
+        if snippet_body.is_some() {
+            if cur_row > sr || (cur_row == sr && cur_col > sc) {
+                api::call(
+                    "nvim_buf_set_text",
+                    &[
+                        Object::Int(buf.0.into()),
+                        Object::Int(sr as i64),
+                        Object::Int(sc as i64),
+                        Object::Int(cur_row as i64),
+                        Object::Int(cur_col as i64),
+                        Object::Array(vec![Object::Str(String::new())]),
+                    ],
+                )?;
+            }
+            if edits
+                .and_then(Json::as_array)
+                .is_some_and(|e| !e.is_empty())
+            {
+                let ns = api::int_of(
+                    "nvim_create_namespace",
+                    &[Object::Str("nvim.lsp.completion.snippet".into())],
+                )?;
+                let mark_id = api::int_of(
+                    "nvim_buf_set_extmark",
+                    &[
+                        Object::Int(buf.0.into()),
+                        Object::Int(ns),
+                        Object::Int(sr as i64),
+                        Object::Int(sc as i64),
+                        Object::Dict(vec![("right_gravity".into(), Object::Bool(true))]),
+                    ],
+                )?;
+                anchor_mark = Some((ns, mark_id));
+            }
+        }
+        let edits_res = if let Some(edits) = edits.and_then(Json::as_array) {
+            apply::apply_text_edits(edits, buf.0.into(), enc, None)
+        } else {
+            Ok(())
+        };
+        if let Some((ns, mark_id)) = anchor_mark {
+            if edits_res.is_ok()
+                && let Ok(Object::Array(pos)) = api::call(
+                    "nvim_buf_get_extmark_by_id",
+                    &[
+                        Object::Int(buf.0.into()),
+                        Object::Int(ns),
+                        Object::Int(mark_id),
+                        Object::Dict(Vec::new()),
+                    ],
+                )
+                && pos.len() >= 2
+            {
+                sr = api::int(&pos[0]).max(0) as usize;
+                sc = api::int(&pos[1]).max(0) as usize;
+            }
+            let _ = api::call(
+                "nvim_buf_del_extmark",
+                &[
+                    Object::Int(buf.0.into()),
+                    Object::Int(ns),
+                    Object::Int(mark_id),
+                ],
+            );
+        }
+        edits_res?;
+        if let Some(body) = snippet_body.as_deref() {
+            apply_snippet_at(buf, sr, sc, body)?;
         }
         if let Some(command) = command {
             state::exec_cmd(id, command, &context, None)?;

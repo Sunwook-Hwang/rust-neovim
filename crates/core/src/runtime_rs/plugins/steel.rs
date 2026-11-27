@@ -17,9 +17,33 @@ use steel::{HashMap, SteelErr, SteelVal};
 
 use super::{comment, editorconfig, osc52, snippet, ui_open, version};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabstopGravity {
+    Expand,
+    Lock,
+    Shift,
+}
+
+#[derive(Clone)]
+struct SnippetTabstopMark {
+    index: u32,
+    extmark_id: i64,
+}
+
+struct SnippetEditorState {
+    buf: i64,
+    ns: i64,
+    snippet_extmark_id: i64,
+    tabstops: Vec<SnippetTabstopMark>,
+    current_tabstop_pos: usize,
+    syncing: bool,
+}
+
 thread_local! {
     static SNIPPET_SESSION: RefCell<snippet::SnippetSession> =
         RefCell::new(snippet::SnippetSession::new());
+    static SNIPPET_EDITOR_STATE: RefCell<Option<SnippetEditorState>> =
+        const { RefCell::new(None) };
 }
 
 fn guard<T, F: FnOnce() -> Result<T, SteelErr>>(f: F) -> Result<T, SteelErr> {
@@ -109,6 +133,572 @@ fn span_to_hash(span: &snippet::SnippetSpan, text: Option<String>) -> SteelVal {
     make_hash(entries)
 }
 
+pub(crate) fn select_snippet_span(span: &snippet::SnippetSpan) -> Result<(), String> {
+    use crate::runtime_rs::lsp::api;
+    use crate::script::Object;
+
+    let mode = match api::call_function("mode", vec![])? {
+        Object::Str(s) => s,
+        _ => String::new(),
+    };
+    api::call(
+        "nvim_win_set_cursor",
+        &[
+            Object::Int(0),
+            Object::Array(vec![
+                Object::Int(span.start_row as i64 + 1),
+                Object::Int(span.start_col as i64),
+            ]),
+        ],
+    )?;
+    let is_empty = span.start_row == span.end_row && span.start_col == span.end_col;
+    if span.index == 0 || is_empty {
+        if mode != "i" {
+            let line = match api::call("nvim_get_current_line", &[])? {
+                Object::Str(s) => s,
+                _ => String::new(),
+            };
+            let startinsert = if span.end_col >= line.len() {
+                "startinsert!"
+            } else {
+                "startinsert"
+            };
+            if mode.starts_with('s') || mode.starts_with('S') {
+                api::call(
+                    "nvim_command",
+                    &[Object::Str(
+                        "call feedkeys(nvim_replace_termcodes('<Esc>', v:true, v:false, v:true), 'n')"
+                            .into(),
+                    )],
+                )?;
+            }
+            api::call("nvim_command", &[Object::Str(startinsert.into())])?;
+        }
+    } else {
+        let prefix = if mode != "n" { "<Esc>" } else { "" };
+        let cmd = format!(
+            "call feedkeys(nvim_replace_termcodes('{prefix}<Cmd>call cursor({},{})<CR>v<Cmd>call cursor({},{})<CR>o<C-g><C-r>_', v:true, v:false, v:true), 'n')",
+            span.start_row + 1,
+            span.start_col + 1,
+            span.end_row + 1,
+            span.end_col,
+        );
+        api::call("nvim_command", &[Object::Str(cmd)])?;
+    }
+    Ok(())
+}
+
+fn get_extmark_range(buf: i64, ns: i64, id: i64) -> Option<(usize, usize, usize, usize)> {
+    use crate::runtime_rs::lsp::{api, convert};
+    use crate::script::Object;
+
+    let res = api::call(
+        "nvim_buf_get_extmark_by_id",
+        &[
+            Object::Int(buf),
+            Object::Int(ns),
+            Object::Int(id),
+            Object::Dict(vec![("details".into(), Object::Bool(true))]),
+        ],
+    )
+    .ok()?;
+    let Object::Array(arr) = res else {
+        return None;
+    };
+    if arr.len() < 2 {
+        return None;
+    }
+    let start_row = api::int(&arr[0]).max(0) as usize;
+    let start_col = api::int(&arr[1]).max(0) as usize;
+    let (end_row, end_col) = if let Some(details) = arr.get(2) {
+        let er = convert::field(details, "end_row")
+            .map(|v| api::int(v).max(0) as usize)
+            .unwrap_or(start_row);
+        let ec = convert::field(details, "end_col")
+            .map(|v| api::int(v).max(0) as usize)
+            .unwrap_or(start_col);
+        (er, ec)
+    } else {
+        (start_row, start_col)
+    };
+    Some((start_row, start_col, end_row, end_col))
+}
+
+fn set_range_extmark(
+    buf: i64,
+    ns: i64,
+    range: (usize, usize, usize, usize),
+    gravity: TabstopGravity,
+    hl_group: Option<&str>,
+) -> Result<i64, String> {
+    use crate::runtime_rs::lsp::api;
+    use crate::script::Object;
+
+    let (right_gravity, end_right_gravity) = match gravity {
+        TabstopGravity::Expand => (false, true),
+        TabstopGravity::Lock => (false, false),
+        TabstopGravity::Shift => (true, true),
+    };
+    let mut opts = vec![
+        ("right_gravity".into(), Object::Bool(right_gravity)),
+        ("end_right_gravity".into(), Object::Bool(end_right_gravity)),
+        ("end_row".into(), Object::Int(range.2 as i64)),
+        ("end_col".into(), Object::Int(range.3 as i64)),
+    ];
+    if let Some(hl) = hl_group {
+        opts.push(("hl_group".into(), Object::Str(hl.into())));
+    }
+    api::int_of(
+        "nvim_buf_set_extmark",
+        &[
+            Object::Int(buf),
+            Object::Int(ns),
+            Object::Int(range.0 as i64),
+            Object::Int(range.1 as i64),
+            Object::Dict(opts),
+        ],
+    )
+}
+
+fn update_tabstop_gravities(st: &mut SnippetEditorState) {
+    use crate::runtime_rs::lsp::api;
+    use crate::script::Object;
+
+    let active_pos = st.current_tabstop_pos;
+    for (pos, mark) in st.tabstops.iter_mut().enumerate() {
+        let Some(range) = get_extmark_range(st.buf, st.ns, mark.extmark_id) else {
+            continue;
+        };
+        let (gravity, hl) = if pos == active_pos {
+            (TabstopGravity::Expand, "SnippetTabstopActive")
+        } else if pos < active_pos {
+            (TabstopGravity::Lock, "SnippetTabstop")
+        } else {
+            (TabstopGravity::Shift, "SnippetTabstop")
+        };
+        let _ = api::call(
+            "nvim_buf_del_extmark",
+            &[
+                Object::Int(st.buf),
+                Object::Int(st.ns),
+                Object::Int(mark.extmark_id),
+            ],
+        );
+        if let Ok(new_id) = set_range_extmark(st.buf, st.ns, range, gravity, Some(hl)) {
+            mark.extmark_id = new_id;
+        }
+    }
+}
+
+fn pos_in_range(row: usize, col: usize, r: (usize, usize, usize, usize)) -> bool {
+    (row > r.0 || (row == r.0 && col >= r.1)) && (row < r.2 || (row == r.2 && col <= r.3))
+}
+
+fn check_snippet_cursor_bounds() {
+    use crate::runtime_rs::lsp::api;
+    use crate::script::Object;
+
+    let mode = match api::call_function("mode", vec![]) {
+        Ok(Object::Str(s)) => s,
+        _ => String::new(),
+    };
+    if !(mode.starts_with('i') || mode.starts_with('s') || mode.starts_with('S')) {
+        return;
+    }
+    let Ok((r1, c0)) = api::win_cursor(api::current_win()) else {
+        clear_snippet_editor_session();
+        return;
+    };
+    let cr = (r1 - 1).max(0) as usize;
+    let cc = c0.max(0) as usize;
+
+    let action = SNIPPET_EDITOR_STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let st = guard.as_mut()?;
+        if st.syncing {
+            return Some(None);
+        }
+        let Some(srange) = get_extmark_range(st.buf, st.ns, st.snippet_extmark_id) else {
+            return Some(Some(None));
+        };
+        if !pos_in_range(cr, cc, srange) {
+            return Some(Some(None));
+        }
+        for (pos, mark) in st.tabstops.iter().enumerate() {
+            let Some(tr) = get_extmark_range(st.buf, st.ns, mark.extmark_id) else {
+                continue;
+            };
+            if pos_in_range(cr, cc, tr) && mark.index != 0 {
+                let idx = mark.index;
+                if st.current_tabstop_pos != pos {
+                    st.current_tabstop_pos = pos;
+                    update_tabstop_gravities(st);
+                }
+                return Some(Some(Some(idx)));
+            }
+        }
+        Some(Some(None))
+    });
+
+    match action {
+        Some(Some(Some(idx))) => {
+            SNIPPET_SESSION.with(|cell| cell.borrow_mut().set_current_tabstop_index(idx));
+        }
+        Some(Some(None)) => {
+            clear_snippet_editor_session();
+        }
+        _ => {}
+    }
+}
+
+fn sync_snippet_text_change() {
+    use crate::runtime_rs::lsp::api;
+    use crate::script::Object;
+
+    let (buf, ns, snippet_id, active_index, active_id, mirror_ids) = match SNIPPET_EDITOR_STATE
+        .with(|cell| {
+            let guard = cell.borrow();
+            let st = guard.as_ref()?;
+            if st.syncing {
+                return None;
+            }
+            let active = st.tabstops.get(st.current_tabstop_pos)?;
+            let mirrors: Vec<(usize, i64)> = st
+                .tabstops
+                .iter()
+                .enumerate()
+                .filter(|(pos, m)| *pos != st.current_tabstop_pos && m.index == active.index)
+                .map(|(pos, m)| (pos, m.extmark_id))
+                .collect();
+            Some((
+                st.buf,
+                st.ns,
+                st.snippet_extmark_id,
+                active.index,
+                active.extmark_id,
+                mirrors,
+            ))
+        }) {
+        Some(v) => v,
+        None => return,
+    };
+
+    let line_count = api::int_of("nvim_buf_line_count", &[Object::Int(buf)])
+        .unwrap_or(0)
+        .max(0) as usize;
+    let Some(srange) = get_extmark_range(buf, ns, snippet_id) else {
+        clear_snippet_editor_session();
+        return;
+    };
+    if (srange.0 == srange.2 && srange.1 == srange.3) || srange.2 + 1 > line_count {
+        clear_snippet_editor_session();
+        return;
+    }
+    if mirror_ids.is_empty() || active_index == 0 {
+        return;
+    }
+    let Some(arange) = get_extmark_range(buf, ns, active_id) else {
+        return;
+    };
+    let text_lines = match api::call(
+        "nvim_buf_get_text",
+        &[
+            Object::Int(buf),
+            Object::Int(arange.0 as i64),
+            Object::Int(arange.1 as i64),
+            Object::Int(arange.2 as i64),
+            Object::Int(arange.3 as i64),
+            Object::Dict(Vec::new()),
+        ],
+    ) {
+        Ok(Object::Array(arr)) => arr
+            .into_iter()
+            .map(|o| match o {
+                Object::Str(s) => s,
+                _ => String::new(),
+            })
+            .collect::<Vec<_>>(),
+        _ => return,
+    };
+    let line_objs: Vec<Object> = text_lines.iter().cloned().map(Object::Str).collect();
+    let added_rows = text_lines.len().saturating_sub(1);
+    let last_len = text_lines.last().map_or(0, String::len);
+
+    SNIPPET_EDITOR_STATE.with(|cell| {
+        if let Some(st) = cell.borrow_mut().as_mut() {
+            st.syncing = true;
+        }
+    });
+    for (mpos, mid) in mirror_ids {
+        let Some(mr) = get_extmark_range(buf, ns, mid) else {
+            continue;
+        };
+        let _ = api::call(
+            "nvim_buf_set_text",
+            &[
+                Object::Int(buf),
+                Object::Int(mr.0 as i64),
+                Object::Int(mr.1 as i64),
+                Object::Int(mr.2 as i64),
+                Object::Int(mr.3 as i64),
+                Object::Array(line_objs.clone()),
+            ],
+        );
+        let new_er = mr.0 + added_rows;
+        let new_ec = if added_rows == 0 {
+            mr.1 + last_len
+        } else {
+            last_len
+        };
+        let _ = api::call(
+            "nvim_buf_del_extmark",
+            &[Object::Int(buf), Object::Int(ns), Object::Int(mid)],
+        );
+        SNIPPET_EDITOR_STATE.with(|cell| {
+            if let Some(st) = cell.borrow_mut().as_mut()
+                && let Some(mark) = st.tabstops.get_mut(mpos)
+            {
+                let gravity = if mpos < st.current_tabstop_pos {
+                    TabstopGravity::Lock
+                } else {
+                    TabstopGravity::Shift
+                };
+                if let Ok(new_id) = set_range_extmark(
+                    buf,
+                    ns,
+                    (mr.0, mr.1, new_er, new_ec),
+                    gravity,
+                    Some("SnippetTabstop"),
+                ) {
+                    mark.extmark_id = new_id;
+                }
+            }
+        });
+    }
+    SNIPPET_EDITOR_STATE.with(|cell| {
+        if let Some(st) = cell.borrow_mut().as_mut() {
+            st.syncing = false;
+        }
+    });
+}
+
+fn clear_snippet_editor_ui() {
+    use crate::runtime_rs::lsp::api;
+    use crate::script::Object;
+
+    let prev = SNIPPET_EDITOR_STATE.with(|cell| cell.borrow_mut().take());
+    if let Some(st) = prev {
+        let _ = api::call(
+            "nvim_create_augroup",
+            &[
+                Object::Str("nvim.snippet".into()),
+                Object::Dict(vec![("clear".into(), Object::Bool(true))]),
+            ],
+        );
+        if matches!(
+            api::call("nvim_buf_is_valid", &[Object::Int(st.buf)]),
+            Ok(Object::Bool(true))
+        ) {
+            let _ = api::call(
+                "nvim_buf_clear_namespace",
+                &[
+                    Object::Int(st.buf),
+                    Object::Int(st.ns),
+                    Object::Int(0),
+                    Object::Int(-1),
+                ],
+            );
+        }
+    }
+}
+
+pub(crate) fn clear_snippet_editor_session() {
+    clear_snippet_editor_ui();
+    SNIPPET_SESSION.with(|cell| cell.borrow_mut().stop());
+}
+
+pub(crate) fn activate_snippet_editor_session(
+    buf: i64,
+    start_row: usize,
+    start_col: usize,
+    end_row: usize,
+    end_col: usize,
+) -> Result<(), String> {
+    use crate::api::autocmd::{AutocmdOptions, create_autocmd};
+    use crate::runtime_rs::lsp::api;
+    use crate::script::native::{NativeEvent, NativeResult, register};
+    use crate::script::{Object, ScriptFn};
+
+    clear_snippet_editor_ui();
+    let (active, spans, active_index) = SNIPPET_SESSION.with(|cell| {
+        let s = cell.borrow();
+        (
+            s.active(None),
+            s.spans().map(|sl| sl.to_vec()).unwrap_or_default(),
+            s.current_tabstop_index().unwrap_or(0),
+        )
+    });
+    if !active || spans.is_empty() {
+        return Ok(());
+    }
+    let ns = api::int_of(
+        "nvim_create_namespace",
+        &[Object::Str("nvim.snippet".into())],
+    )?;
+    let _ = api::call(
+        "nvim_buf_clear_namespace",
+        &[
+            Object::Int(buf),
+            Object::Int(ns),
+            Object::Int(0),
+            Object::Int(-1),
+        ],
+    );
+    let snippet_extmark_id = set_range_extmark(
+        buf,
+        ns,
+        (start_row, start_col, end_row, end_col),
+        TabstopGravity::Expand,
+        None,
+    )?;
+
+    let mut ordered_spans = spans;
+    ordered_spans.sort_by_key(|s| (s.start_row, s.start_col, s.end_row, s.end_col));
+    let current_tabstop_pos = ordered_spans
+        .iter()
+        .position(|s| s.index == active_index)
+        .unwrap_or(0);
+    let mut tabstops = Vec::with_capacity(ordered_spans.len());
+    for (pos, sp) in ordered_spans.iter().enumerate() {
+        let (gravity, hl) = if pos == current_tabstop_pos {
+            (TabstopGravity::Expand, "SnippetTabstopActive")
+        } else if pos < current_tabstop_pos {
+            (TabstopGravity::Lock, "SnippetTabstop")
+        } else {
+            (TabstopGravity::Shift, "SnippetTabstop")
+        };
+        let id = set_range_extmark(
+            buf,
+            ns,
+            (sp.start_row, sp.start_col, sp.end_row, sp.end_col),
+            gravity,
+            Some(hl),
+        )?;
+        tabstops.push(SnippetTabstopMark {
+            index: sp.index,
+            extmark_id: id,
+        });
+    }
+
+    let group = api::call(
+        "nvim_create_augroup",
+        &[
+            Object::Str("nvim.snippet".into()),
+            Object::Dict(vec![("clear".into(), Object::Bool(true))]),
+        ],
+    )?;
+    let unload_cb = register(|_| {
+        clear_snippet_editor_session();
+        NativeResult::Keep
+    });
+    create_autocmd(
+        &["BufLeave", "BufUnload", "BufDelete"],
+        AutocmdOptions {
+            group: Some(group.clone()),
+            buffer: Some(buf as i32),
+            ..Default::default()
+        },
+        ScriptFn::native(unload_cb),
+    )?;
+    let moved_cb = register(|event| {
+        if let NativeEvent::Autocmd(_) = event {
+            check_snippet_cursor_bounds();
+        }
+        NativeResult::Keep
+    });
+    create_autocmd(
+        &["CursorMoved", "CursorMovedI"],
+        AutocmdOptions {
+            group: Some(group.clone()),
+            buffer: Some(buf as i32),
+            ..Default::default()
+        },
+        ScriptFn::native(moved_cb),
+    )?;
+    let mode_cb = register(|event| {
+        if let NativeEvent::Autocmd(aev) = event {
+            if aev.r#match == "s:n" || aev.r#match == "i:n" {
+                let _ = crate::runtime_rs::uv::schedule(|| {
+                    let active = SNIPPET_SESSION.with(|cell| cell.borrow().active(None));
+                    if !active {
+                        return;
+                    }
+                    let mode = match crate::runtime_rs::lsp::api::call_function("mode", vec![]) {
+                        Ok(crate::script::Object::Str(s)) => s,
+                        _ => String::new(),
+                    };
+                    let keep = mode
+                        .as_bytes()
+                        .first()
+                        .is_some_and(|b| matches!(b, b's' | b'i' | b'R' | b'S' | 0x13));
+                    if !keep {
+                        clear_snippet_editor_session();
+                    }
+                });
+            } else if aev.r#match.ends_with(":i") {
+                check_snippet_cursor_bounds();
+            }
+        }
+        NativeResult::Keep
+    });
+    create_autocmd(
+        &["ModeChanged"],
+        AutocmdOptions {
+            group: Some(group.clone()),
+            buffer: Some(buf as i32),
+            ..Default::default()
+        },
+        ScriptFn::native(mode_cb),
+    )?;
+    let text_cb = register(|event| {
+        if let NativeEvent::Autocmd(_) = event {
+            sync_snippet_text_change();
+        }
+        NativeResult::Keep
+    });
+    create_autocmd(
+        &["TextChanged", "TextChangedI", "TextChangedP"],
+        AutocmdOptions {
+            group: Some(group),
+            buffer: Some(buf as i32),
+            ..Default::default()
+        },
+        ScriptFn::native(text_cb),
+    )?;
+    SNIPPET_EDITOR_STATE.with(|cell| {
+        *cell.borrow_mut() = Some(SnippetEditorState {
+            buf,
+            ns,
+            snippet_extmark_id,
+            tabstops,
+            current_tabstop_pos,
+            syncing: false,
+        });
+    });
+    Ok(())
+}
+
+pub(crate) fn expand_snippet_session(
+    input: &str,
+    row: usize,
+    col: usize,
+) -> Result<(String, snippet::SnippetSpan), String> {
+    let env = snippet::SnippetEnv::new();
+    SNIPPET_SESSION
+        .with(|cell| cell.borrow_mut().expand(input, row, col, &env))
+        .map_err(|e| e.to_string())
+}
+
 fn snippet_expand(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let input = expect_string(args.first(), "snippet-expand")?;
@@ -168,7 +758,29 @@ fn snippet_jump(direction: isize) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let res = SNIPPET_SESSION.with(|cell| cell.borrow_mut().jump(direction as i32));
         Ok(match res {
-            Some(span) => span_to_hash(&span, None),
+            Some(mut span) => {
+                let live_range = SNIPPET_EDITOR_STATE.with(|cell| {
+                    let mut guard = cell.borrow_mut();
+                    let st = guard.as_mut()?;
+                    let pos = st.tabstops.iter().position(|m| m.index == span.index)?;
+                    st.current_tabstop_pos = pos;
+                    update_tabstop_gravities(st);
+                    let id = st.tabstops[pos].extmark_id;
+                    get_extmark_range(st.buf, st.ns, id)
+                });
+                if let Some((sr, sc, er, ec)) = live_range {
+                    span.start_row = sr;
+                    span.start_col = sc;
+                    span.end_row = er;
+                    span.end_col = ec;
+                    select_snippet_span(&span).map_err(generic_err)?;
+                    let still_active = SNIPPET_SESSION.with(|cell| cell.borrow().active(None));
+                    if !still_active || span.index == 0 {
+                        clear_snippet_editor_session();
+                    }
+                }
+                span_to_hash(&span, None)
+            }
             None => SteelVal::BoolV(false),
         })
     })
@@ -176,7 +788,7 @@ fn snippet_jump(direction: isize) -> Result<SteelVal, SteelErr> {
 
 fn snippet_stop() -> Result<SteelVal, SteelErr> {
     guard(|| {
-        SNIPPET_SESSION.with(|cell| cell.borrow_mut().stop());
+        clear_snippet_editor_session();
         Ok(SteelVal::BoolV(true))
     })
 }

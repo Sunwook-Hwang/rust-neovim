@@ -884,6 +884,16 @@ impl SnippetSession {
             .map(|s| s.ordered_indices[s.current_pos])
     }
 
+    /// Updates the current active tabstop index when the cursor moves to
+    /// another tabstop in the buffer.
+    pub fn set_current_tabstop_index(&mut self, index: u32) {
+        if let Some(state) = self.state.as_mut()
+            && let Some(pos) = state.ordered_indices.iter().position(|&i| i == index)
+        {
+            state.current_pos = pos;
+        }
+    }
+
     /// Updates tabstop byte ranges and coordinates after a buffer edit at
     /// `(row, col)` replacing `old_len` bytes with `new_len` bytes, and
     /// synchronizes all linked tabstops sharing the active tabstop index.
