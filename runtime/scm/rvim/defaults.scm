@@ -7,6 +7,7 @@
 (require "rvim/cmd")
 (require "rvim/ui")
 (require "rvim/pos")
+(require "rvim/inspector")
 (require "rvim/diagnostic")
 (require "rvim/lsp")
 (require "rvim/shared")
@@ -115,8 +116,10 @@
 (define (defaults/lsp-document-symbol)
   (lsp-buf-document-symbol))
 
+;; No Steel signatureHelp client yet. Without clients Lua is silent too (the
+;; `buf_request_all` handler never runs).
 (define (defaults/lsp-signature-help)
-  (lsp-buf-signature-help))
+  (void))
 
 (define (defaults/lsp-definition)
   (lsp-buf-definition))

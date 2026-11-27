@@ -52,6 +52,16 @@ fn nil_object() -> ApiObject {
     }
 }
 
+/// Loads `rvim/defaults`. `:steel` and `steeleval()` reject `require` inside an expression, so
+/// every call into the module first runs this as its own top-level command.
+const REQUIRE_DEFAULTS: &str = r#"steel (require "rvim/defaults")"#;
+
+/// Loads `rvim/defaults` and evaluates `call` now.
+pub(super) fn run_steel(call: &str) {
+    run_ex(REQUIRE_DEFAULTS);
+    run_ex(&format!("steel {call}"));
+}
+
 fn run_ex(cmd: &str) {
     if let Ok(cstr) = CString::new(cmd) {
         // SAFETY: `cstr` is NUL-terminated and executed on the main editor thread.
@@ -60,22 +70,22 @@ fn run_ex(cmd: &str) {
 }
 
 fn cmd_inspect(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    run_ex(r#"steel (begin (require "rvim/defaults") (defaults/inspect ""))"#);
+    run_steel(r#"(defaults/inspect "")"#);
     Ok(steel::SteelVal::Void)
 }
 
 fn cmd_inspect_tree(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    run_ex(r#"steel (begin (require "rvim/defaults") (defaults/inspect-tree ""))"#);
+    run_steel(r#"(defaults/inspect-tree "")"#);
     Ok(steel::SteelVal::Void)
 }
 
 fn cmd_edit_query(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    run_ex(r#"steel (begin (require "rvim/defaults") (defaults/edit-query ""))"#);
+    run_steel(r#"(defaults/edit-query "")"#);
     Ok(steel::SteelVal::Void)
 }
 
 fn cmd_open(_args: &[steel::SteelVal]) -> Result<steel::SteelVal, steel::SteelErr> {
-    run_ex(r#"steel (begin (require "rvim/defaults") (defaults/open ""))"#);
+    run_steel(r#"(defaults/open "")"#);
     Ok(steel::SteelVal::Void)
 }
 

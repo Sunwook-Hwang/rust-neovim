@@ -91,9 +91,15 @@ pub(crate) fn is_initialized() -> bool {
     ENGINE.with(|cell| cell.try_borrow().map(|e| e.is_some()).unwrap_or(true))
 }
 
-/// Call `func`: through the innermost running builtin's `VmCore` when Steel is on the
-/// stack, otherwise through the engine. Never unwinds.
+/// Call `func`: a native function directly, otherwise through the innermost running
+/// builtin's `VmCore` when Steel is on the stack, otherwise through the engine. Never
+/// unwinds.
 pub(crate) fn call_value(func: SteelVal, args: Vec<SteelVal>) -> Result<SteelVal, SteelErr> {
+    // A native function needs no VM: calling it directly leaves the engine unborrowed,
+    // so the editor code it runs (`:steel`, a `<Cmd>steel` mapping) can evaluate Steel.
+    if let SteelVal::FuncV(native) = func {
+        return caught("Steel call", || native(&args));
+    }
     match VM_STACK.with_borrow(|s| s.last().copied()) {
         // SAFETY: the pointer was pushed by `push_vm_core` from the `&mut VmCore` the VM
         // passed to a builtin that is still running further up this thread's stack; its
@@ -120,13 +126,10 @@ pub(crate) fn global(name: &str) -> Result<SteelVal, SteelErr> {
 /// Evaluate source and return the last value (`Void` when empty).
 pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal, SteelErr> {
     if let Some(vm) = VM_STACK.with_borrow(|stack| stack.last().copied()) {
-        let path = path.ok_or_else(|| {
-            generic("cannot evaluate Steel source while a Steel builtin is running")
-        })?;
         return caught("Steel evaluation", || {
             // SAFETY: the top entry belongs to the suspended builtin on this thread.
             // Its guard holds the exclusive borrow and nested builtins stack their own guards.
-            unsafe { (*vm).eval_file_reentrant(src.to_owned(), path.to_path_buf()) }
+            unsafe { (*vm).eval_file_reentrant(src.to_owned(), path.map(|p| p.to_path_buf())) }
         });
     }
     let src = src.to_owned();
@@ -272,6 +275,44 @@ mod tests {
         );
         assert!(last("(host-panic)").contains("boom"));
         assert_eq!(last("(+ 40 2)"), "42");
+        shutdown();
+    }
+
+    /// `:Inspect` shape: a native user-command callback runs `:steel` at depth 0.
+    #[test]
+    fn native_callback_evaluates_steel_at_depth_zero() {
+        setup();
+        fn native_eval(_args: &[SteelVal]) -> SResult<SteelVal> {
+            eval("(+ 40 2)", None)
+        }
+        let id = super::super::register_ref(SteelVal::FuncV(native_eval)).unwrap();
+        assert_eq!(super::super::call_ref(id, &[]).unwrap().to_string(), "42");
+        super::super::free_ref(id);
+        shutdown();
+    }
+
+    /// `(nvim_command "steel ...")` shape: pathless source evaluated from a builtin.
+    #[test]
+    fn builtin_evaluates_pathless_source() {
+        setup();
+        fn host_eval(ctx: &mut VmCore, args: &[SteelVal]) -> Option<SResult<SteelVal>> {
+            let _guard = push_vm_core(ctx);
+            let Some(SteelVal::StringV(src)) = args.first() else {
+                return Some(Err(generic("host-eval: expected a string")));
+            };
+            Some(eval(src.as_str(), None))
+        }
+        with_engine(|engine| {
+            engine.register_value("host-eval", SteelVal::BuiltIn(host_eval));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            last("(list 1 (host-eval \"(define nested-x 7) (+ nested-x 1)\") 2)"),
+            "(1 8 2)"
+        );
+        assert_eq!(last("nested-x"), "7");
+        assert_eq!(depth(), 0);
         shutdown();
     }
 

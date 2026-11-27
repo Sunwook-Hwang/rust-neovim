@@ -8,7 +8,10 @@ use std::rc::Rc;
 use ::steel::{
     SteelVal,
     rvals::{Custom, FromSteelVal, IntoSteelVal},
-    steel_vm::builtin::BuiltInModule,
+    steel_vm::{
+        VmCore,
+        builtin::{Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition},
+    },
 };
 
 use super::{
@@ -286,6 +289,20 @@ unsafe extern "C" fn walk_cb(handle: *mut c_void, arg: *mut c_void) {
     });
 }
 
+/// `uv-walk` runs its callback synchronously, so it pushes its `VmCore` for the
+/// callback to re-enter instead of the (busy) engine.
+fn uv_walk(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal>> {
+    let _vm = crate::steel::push_vm_core(ctx);
+    Some((|| {
+        let loop_ = main_loop_ptr()?;
+        let cb = RootedCallback::new(&args[0])?;
+        let arg = cb.ref_id() as usize as *mut c_void;
+        // SAFETY: `loop_` is live and `cb` stays rooted for the synchronous duration of `uv_walk`.
+        unsafe { libuv::uv_walk(loop_, walk_cb, arg) };
+        Ok(SteelVal::Void)
+    })())
+}
+
 pub(super) fn register(module: &mut BuiltInModule) {
     // Loop & metrics (14)
     bind!(module, "uv-backend-fd", 0, 0, |_args| {
@@ -400,13 +417,14 @@ pub(super) fn register(module: &mut BuiltInModule) {
         unsafe { libuv::uv_update_time(loop_) };
         Ok(SteelVal::Void)
     });
-    bind!(module, "uv-walk", 1, 1, |args| {
-        let loop_ = main_loop_ptr()?;
-        let cb = RootedCallback::new(&args[0])?;
-        let arg = cb.ref_id() as usize as *mut c_void;
-        // SAFETY: `loop_` is live and `cb` stays rooted for the synchronous duration of `uv_walk`.
-        unsafe { libuv::uv_walk(loop_, walk_cb, arg) };
-        Ok(SteelVal::Void)
+    module.register_native_fn_definition(NativeFunctionDefinition {
+        name: "uv-walk",
+        aliases: &[],
+        func: BuiltInFunctionType::Context(uv_walk),
+        arity: Arity::Exact(1),
+        doc: None,
+        is_const: false,
+        signature: None,
     });
 
     // Idle / Prepare / Check handles (9)
