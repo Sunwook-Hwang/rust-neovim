@@ -1,15 +1,37 @@
-;; Filetype registration & matching facade (`rvim/filetype`), backed by Rust `runtime_rs::filetype`.
+;; Filetype registration, matching, option lookup & registry inspection (`rvim/filetype`),
+;; backed by Rust `runtime_rs::filetype` and `rvim/api` (zero Lua bridge).
 
 (require-builtin rvim/filetype-native as ft-native/)
 (require-builtin rvim/api)
 
 (provide filetype-add!
          filetype-match
-         filetype-known)
+         filetype-known
+         filetype-get-option
+         filetype-inspect)
 
 (define filetype-known ft-native/filetype-known)
 
 (define *filetype-autocmd-installed* (box #f))
+(define *ft-option-cache* (hash))
+(define *ft-autocmd-count* -1)
+
+;; Track user-registered rules for `filetype-inspect`
+(define *ft-user-ext* (hash))
+(define *ft-user-filename* (hash))
+(define *ft-user-pattern* (hash))
+
+(define (merge-hash dst src)
+  (if (not (hash? src))
+      dst
+      (let loop ((keys (hash-keys->list src)) (acc dst))
+        (if (null? keys)
+            acc
+            (let ((k (car keys)))
+              (loop (cdr keys) (hash-insert acc k (hash-get src k))))))))
+
+(define (copy-hash h)
+  (merge-hash (hash) h))
 
 (define (ensure-filetype-autocmd!)
   (unless (unbox *filetype-autocmd-installed*)
@@ -29,6 +51,16 @@
                                (nvim_set_option_value "filetype" ft (hash "buf" buf))))))))))
 
 (define (filetype-add! spec)
+  (when (hash? spec)
+    (let ((ext (or (hash-try-get spec "extension") (hash-try-get spec 'extension)))
+          (fname (or (hash-try-get spec "filename") (hash-try-get spec 'filename)))
+          (pat (or (hash-try-get spec "pattern") (hash-try-get spec 'pattern))))
+      (when (hash? ext)
+        (set! *ft-user-ext* (merge-hash *ft-user-ext* ext)))
+      (when (hash? fname)
+        (set! *ft-user-filename* (merge-hash *ft-user-filename* fname)))
+      (when (hash? pat)
+        (set! *ft-user-pattern* (merge-hash *ft-user-pattern* pat)))))
   (let ([ok (ft-native/filetype-add! spec)])
     (ensure-filetype-autocmd!)
     ok))
@@ -48,3 +80,28 @@
               (ft-native/filetype-match with-contents))
             (ft-native/filetype-match opts)))
       (ft-native/filetype-match opts)))
+
+(define (filetype-get-option filetype option)
+  (let* ((aus (nvim_get_autocmds (hash "event" "FileType")))
+         (au-count (cond
+                     ((list? aus) (length aus))
+                     ((vector? aus) (vector-length aus))
+                     (else 0))))
+    (unless (= au-count *ft-autocmd-count*)
+      (set! *ft-option-cache* (hash))
+      (set! *ft-autocmd-count* au-count))
+    (let ((ft-map (if (hash-contains? *ft-option-cache* filetype)
+                      (hash-get *ft-option-cache* filetype)
+                      (hash))))
+      (if (hash-contains? ft-map option)
+          (hash-get ft-map option)
+          (let ((val (nvim_get_option_value option (hash "filetype" filetype))))
+            (set! *ft-option-cache*
+                  (hash-insert *ft-option-cache* filetype (hash-insert ft-map option val)))
+            val)))))
+
+(define (filetype-inspect)
+  (hash
+    "extension" (copy-hash *ft-user-ext*)
+    "filename" (copy-hash *ft-user-filename*)
+    "pattern" (copy-hash *ft-user-pattern*)))
