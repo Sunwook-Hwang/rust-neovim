@@ -3,7 +3,7 @@ use super::search::native_paths;
 use super::source::{NO_RTP, OPT, START};
 use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::{
-    allocation::xstrdup,
+    allocation::{xfree, xstrdup},
     completion::reovim_globpath,
     garray::{GArray, ga_grow, ga_remove_duplicate_strings},
 };
@@ -65,7 +65,11 @@ unsafe fn runtime_matches(
             } else {
                 &[false][..]
             } {
-                let suffix = if dirs { &b"*"[..] } else { &b"*.{vim,lua}"[..] };
+                let suffix = if dirs {
+                    &b"*"[..]
+                } else {
+                    &b"*.{vim,lua,scm}"[..]
+                };
                 let glob_flags = if dirs { 0x10 } else { 0 };
                 if flags & NO_RTP == 0 {
                     collect(
@@ -101,10 +105,18 @@ unsafe fn runtime_matches(
         }
         let paths = native_paths();
         let sep_count = pattern.iter().filter(|&&b| paths.is_separator(b)).count();
+        let mut write = 0usize;
         for i in 0..output.len as usize {
             let p = *output.data.cast::<*mut u8>().add(i);
             let raw = CStr::from_ptr(p.cast()).to_bytes();
             let mut len = raw.len();
+            if len > 4
+                && raw[len - 4..].eq_ignore_ascii_case(b".scm")
+                && super::steel_loader::is_queries_path_bytes(raw)
+            {
+                xfree(p.cast());
+                continue;
+            }
             if len > 4
                 && !keep_ext
                 && [b".vim", b".lua", b".scm"]
@@ -126,7 +138,10 @@ unsafe fn runtime_matches(
                 ptr::copy(p.add(start), p, len - start);
                 *p.add(len - start) = 0;
             }
+            *output.data.cast::<*mut u8>().add(write) = p;
+            write += 1;
         }
+        output.len = write as i32;
         if output.len != 0 {
             ga_remove_duplicate_strings(&mut output);
         }
