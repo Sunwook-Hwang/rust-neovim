@@ -774,6 +774,8 @@ fn fast_keymap_set_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     };
     let mut desc_buf: Option<StackCString> = None;
     let mut buf_handle: Option<i32> = None;
+    let mut has_buf = false;
+    let mut has_buffer = false;
     let mut has_remap = false;
     let mut has_noremap = false;
     let mut has_replace_keycodes = false;
@@ -790,10 +792,37 @@ fn fast_keymap_set_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         for (k, v) in map.iter() {
             let key = extract_str_bytes(k, "keymap/set: opts keys must be strings or symbols")?;
             match key {
+                b"buf" => match v {
+                    SteelVal::Void => {}
+                    SteelVal::BoolV(false) => {
+                        has_buf = true;
+                        buf_handle = None;
+                    }
+                    SteelVal::IntV(n) => {
+                        has_buf = true;
+                        buf_handle = Some(*n as i32);
+                    }
+                    _ => {
+                        return Err(SteelErr::new(
+                            ErrorKind::TypeMismatch,
+                            "keymap: buf option must be integer or false".into(),
+                        ));
+                    }
+                },
                 b"buffer" => match v {
-                    SteelVal::BoolV(true) => buf_handle = Some(0),
-                    SteelVal::BoolV(false) | SteelVal::Void => buf_handle = None,
-                    SteelVal::IntV(n) => buf_handle = Some(*n as i32),
+                    SteelVal::Void => {}
+                    SteelVal::BoolV(true) => {
+                        has_buffer = true;
+                        buf_handle = Some(0);
+                    }
+                    SteelVal::BoolV(false) => {
+                        has_buffer = true;
+                        buf_handle = None;
+                    }
+                    SteelVal::IntV(n) => {
+                        has_buffer = true;
+                        buf_handle = Some(*n as i32);
+                    }
                     _ => {
                         return Err(SteelErr::new(
                             ErrorKind::TypeMismatch,
@@ -905,6 +934,12 @@ fn fast_keymap_set_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             }
         }
     }
+    if has_buf && has_buffer {
+        return Err(SteelErr::new(
+            ErrorKind::Generic,
+            "Conflict: 'buf' not allowed with 'buffer'".into(),
+        ));
+    }
     let _ = has_noremap;
     if dict.expression && !has_replace_keycodes {
         dict.replace_keycodes = true;
@@ -983,22 +1018,58 @@ fn fast_keymap_del(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<Ste
         let lhs_bytes = extract_str_bytes(&args[1], "keymap/del: lhs must be a string")?;
         let mut lhs_c = StackCString::from_bytes(lhs_bytes);
         let mut buf_handle: Option<i32> = None;
+        let mut has_buf = false;
+        let mut has_buffer = false;
         if let Some(SteelVal::HashMapV(map)) = args.get(2) {
             for (k, v) in map.iter() {
-                if let Ok(b"buffer") = extract_str_bytes(k, "") {
-                    match v {
-                        SteelVal::BoolV(true) => buf_handle = Some(0),
-                        SteelVal::BoolV(false) | SteelVal::Void => buf_handle = None,
-                        SteelVal::IntV(n) => buf_handle = Some(*n as i32),
+                match extract_str_bytes(k, "") {
+                    Ok(b"buf") => match v {
+                        SteelVal::Void => {}
+                        SteelVal::BoolV(false) => {
+                            has_buf = true;
+                            buf_handle = None;
+                        }
+                        SteelVal::IntV(n) => {
+                            has_buf = true;
+                            buf_handle = Some(*n as i32);
+                        }
+                        _ => {
+                            return Err(SteelErr::new(
+                                ErrorKind::TypeMismatch,
+                                "keymap: buf option must be integer or false".into(),
+                            ));
+                        }
+                    },
+                    Ok(b"buffer") => match v {
+                        SteelVal::Void => {}
+                        SteelVal::BoolV(true) => {
+                            has_buffer = true;
+                            buf_handle = Some(0);
+                        }
+                        SteelVal::BoolV(false) => {
+                            has_buffer = true;
+                            buf_handle = None;
+                        }
+                        SteelVal::IntV(n) => {
+                            has_buffer = true;
+                            buf_handle = Some(*n as i32);
+                        }
                         _ => {
                             return Err(SteelErr::new(
                                 ErrorKind::TypeMismatch,
                                 "keymap: buffer option must be boolean or integer".into(),
                             ));
                         }
-                    }
+                    },
+                    _ => {}
                 }
             }
+        }
+        if has_buf && has_buffer {
+            return Err(SteelErr::new(
+                ErrorKind::Generic,
+                "Conflict: 'buf' not allowed with 'buffer'".into(),
+            ));
         }
         let mut err = ApiError {
             kind: -1,
