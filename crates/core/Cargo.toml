@@ -23,6 +23,6 @@ selftest = []
 
 [dependencies]
 xdiff = { path = "../xdiff" }
-steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std"], optional = true }
+steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"], optional = true }
 reovim-lpeg = { path = "../lpeg" }
 xxhash-rust = { version = "0.8", features = ["xxh3"], optional = true }
