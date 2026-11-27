@@ -273,12 +273,170 @@ impl Drop for AsyncParseJob {
     }
 }
 
+/// Cached root highlight spans for a materialized viewport row range `[top, bot]`.
+/// Updated incrementally across edits using `ts_tree_get_changed_ranges` so unchanged
+/// lines are not re-queried on every edit or `CursorMoved` redraw.
+struct RootSpanCache {
+    top: u32,
+    bot: u32,
+    spans: Vec<AppliedSpan>,
+}
+
+/// Sorts and merges overlapping or adjacent inclusive row intervals `(start_row, end_row)`.
+fn merge_row_intervals(mut intervals: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    if intervals.len() <= 1 {
+        return intervals;
+    }
+    intervals.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(intervals.len());
+    for (start, end) in intervals {
+        let (s, e) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        if let Some(last) = merged.last_mut()
+            && s <= last.1.saturating_add(1)
+        {
+            if e > last.1 {
+                last.1 = e;
+            }
+        } else {
+            merged.push((s, e));
+        }
+    }
+    merged
+}
+
+/// Clamps sorted inclusive row intervals to `[top, bot]`.
+fn clamp_row_intervals(intervals: &[(u32, u32)], top: u32, bot: u32) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for &(s, e) in intervals {
+        if e < top || s > bot {
+            continue;
+        }
+        out.push((s.max(top), e.min(bot)));
+    }
+    out
+}
+
+/// Evicts any cached span whose row range `[start_row, end_row]` overlaps a dirty interval.
+fn evict_dirty_spans(spans: &mut Vec<AppliedSpan>, dirty: &[(u32, u32)]) {
+    spans.retain(|s| {
+        !dirty
+            .iter()
+            .any(|&(dt, db)| s.end_row >= dt && s.start_row <= db)
+    });
+}
+
+/// Shifts existing `pending_dirty` row intervals across a single line-shifting edit `(es, eo, en)`.
+fn shift_dirty_intervals(dirty: &mut [(u32, u32)], es: u32, eo: u32, en: u32) {
+    let delta = i64::from(en) - i64::from(eo);
+    for (dt, db) in dirty.iter_mut() {
+        if *db < es {
+            continue;
+        }
+        if *dt > eo {
+            *dt = (i64::from(*dt) + delta).max(0) as u32;
+            *db = (i64::from(*db) + delta).max(0) as u32;
+        } else {
+            *dt = (*dt).min(es);
+            *db = if *db > eo {
+                (i64::from(*db) + delta).max(i64::from(en)) as u32
+            } else {
+                en
+            };
+        }
+    }
+}
+
+/// Updates `cache` and `pending_dirty` after an incremental tree-sitter parse.
+/// `edits` holds `(start_row, old_end_row, new_end_row)` for each applied edit in order;
+/// `changed_ranges` holds `(start_row, end_row)` from `ts_tree_get_changed_ranges`.
+fn apply_edits_to_root_span_cache(
+    cache: &mut Option<RootSpanCache>,
+    pending_dirty: &mut Vec<(u32, u32)>,
+    edits: &[(u32, u32, u32)],
+    changed_ranges: &[(u32, u32)],
+) {
+    let Some(c) = cache.as_mut() else {
+        pending_dirty.clear();
+        return;
+    };
+    let line_shift_count = edits
+        .iter()
+        .filter(|&&(_, old_end, new_end)| old_end != new_end)
+        .count();
+    if line_shift_count > 1 {
+        *cache = None;
+        pending_dirty.clear();
+        return;
+    }
+    for &(es, eo, en) in edits {
+        if eo != en {
+            // Invalidate if a line shift starts above the cached viewport or reaches/crosses
+            // `c.bot` (e.g. a deletion pulling unqueried rows into `[c.top, c.bot]`).
+            if es < c.top || (es <= c.bot && eo >= c.bot) {
+                *cache = None;
+                pending_dirty.clear();
+                return;
+            }
+            let delta = i64::from(en) - i64::from(eo);
+            if es <= c.bot {
+                // Strictly inside viewport (`c.top <= es` and `eo < c.bot`).
+                c.spans.retain(|s| s.end_row < es || s.start_row > eo);
+                for s in &mut c.spans {
+                    if s.start_row > eo {
+                        s.start_row = (i64::from(s.start_row) + delta).max(0) as u32;
+                        s.end_row = (i64::from(s.end_row) + delta).max(0) as u32;
+                    }
+                }
+                c.bot = (i64::from(c.bot) + delta).max(i64::from(c.top)) as u32;
+            }
+            // When `es > c.bot`, never expand `c.bot` across unqueried rows.
+            shift_dirty_intervals(pending_dirty, es, eo, en);
+        }
+        pending_dirty.push((es, en));
+    }
+    for &(cs, ce) in changed_ranges {
+        pending_dirty.push((cs, ce));
+    }
+    let merged = merge_row_intervals(core::mem::take(pending_dirty));
+    *pending_dirty = merged;
+}
+
+#[cfg(not(test))]
+fn log_ts_query_event(kind: &str, top: u32, bot: u32) {
+    static QUERY_LOG_PATH: std::sync::OnceLock<Option<std::path::PathBuf>> =
+        std::sync::OnceLock::new();
+    let Some(path) = QUERY_LOG_PATH.get_or_init(|| {
+        std::env::var_os("RVI_TS_QUERY_LOG")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    }) else {
+        return;
+    };
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write as _;
+        let rows = bot.saturating_sub(top).saturating_add(1);
+        let _ = writeln!(f, "{kind} {top}..{bot} rows={rows}");
+    }
+}
+
 #[cfg(not(test))]
 struct CachedBufTree {
     cached_tick: i64,
     /// Byte length of the text the tree was parsed from (checks the edit log is complete).
     text_len: usize,
     tree: *mut c_void,
+    /// Cached root highlight spans for the last materialized viewport `[top, bot]`.
+    root_span_cache: Option<RootSpanCache>,
+    /// Merged inclusive row intervals awaiting partial re-query into `root_span_cache`.
+    pending_dirty_rows: Vec<(u32, u32)>,
     /// Content-keyed cache of relative `markdown_inline` spans for small paragraphs (`<= 64` lines).
     inline_span_cache: HashMap<String, Vec<AppliedSpan>>,
     /// Content-keyed cache of relative fenced code block spans keyed by `(lang, content)`.
@@ -505,6 +663,7 @@ fn overlapping_inline_indices(ranges: &[InlineRange], top: u32, bot: u32) -> Vec
 struct RedrawRangeCursor {
     win_id: i32,
     buf_handle: i32,
+    win_range: Option<(u32, u32)>,
     last_end: Option<(u32, u32)>,
 }
 
@@ -555,7 +714,7 @@ thread_local! {
     /// Monotonic `on_range` deduplication cursor for the active window redraw.
     #[cfg(not(test))]
     static REDRAW_RANGE_CURSOR: core::cell::Cell<RedrawRangeCursor> =
-        const { core::cell::Cell::new(RedrawRangeCursor { win_id: 0, buf_handle: 0, last_end: None }) };
+        const { core::cell::Cell::new(RedrawRangeCursor { win_id: 0, buf_handle: 0, win_range: None, last_end: None }) };
     /// Monotonic generation token for `AsyncParseJob` to reject stale `uv::schedule` callbacks.
     #[cfg(not(test))]
     static ASYNC_JOB_GEN: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
@@ -2101,6 +2260,8 @@ unsafe fn resume_async_parse(buf_handle: i32, lang: &str, expected_gen: u64) {
                 let _ = take_edits(buf_handle);
                 let buf_len = read_buffer_byte_len(buf_handle);
                 cached.text_len = buf_len;
+                cached.root_span_cache = None;
+                cached.pending_dirty_rows.clear();
                 cached.last_applied_edits.clear();
                 cached.timed_out_tick = None;
                 if buf_len == 0 {
@@ -2163,6 +2324,8 @@ unsafe fn resume_async_parse(buf_handle: i32, lang: &str, expected_gen: u64) {
                         ts_tree_delete(cached.tree);
                     }
                     cached.tree = tree;
+                    cached.root_span_cache = None;
+                    cached.pending_dirty_rows.clear();
                     cached.cached_tick = job.target_tick;
                     cached.last_applied_edits = core::mem::take(applied_edits);
                     need_redraw = true;
@@ -2517,6 +2680,8 @@ pub fn foldexpr_in_editor(
                     cached_tick: -1,
                     text_len: 0,
                     tree: ptr::null_mut(),
+                    root_span_cache: None,
+                    pending_dirty_rows: Vec::new(),
                     inline_span_cache: HashMap::new(),
                     fenced_span_cache: HashMap::new(),
                     inline_tree_cache: None,
@@ -2551,6 +2716,8 @@ pub fn foldexpr_in_editor(
                     ts_tree_delete(old_tree);
                 }
                 cached.text_len = buf_len;
+                cached.root_span_cache = None;
+                cached.pending_dirty_rows.clear();
                 cached.last_applied_edits.clear();
                 cached.async_job = None;
                 cached.timed_out_tick = None;
@@ -2714,6 +2881,8 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             cached_tick: -1,
             text_len: 0,
             tree: ptr::null_mut(),
+            root_span_cache: None,
+            pending_dirty_rows: Vec::new(),
             inline_span_cache: HashMap::new(),
             fenced_span_cache: HashMap::new(),
             inline_tree_cache: None,
@@ -2770,6 +2939,8 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                 if !reuse.is_null() {
                     ts_tree_delete(reuse);
                 }
+                cached.root_span_cache = None;
+                cached.pending_dirty_rows.clear();
                 cached.inline_tree_cache = None;
                 if schedule_redraws && had_prev {
                     crate::screen::retired::redraw_buf_later(buf_ptr, 40);
@@ -2785,6 +2956,8 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                     let elapsed = crate::os_time::reovim_os_hrtime().saturating_sub(t0);
                     if t.is_null() && !parser.is_null() {
                         let generation = next_async_job_gen();
+                        cached.root_span_cache = None;
+                        cached.pending_dirty_rows.clear();
                         cached.async_job = Some(AsyncParseJob {
                             generation,
                             stage: AsyncParseStage::Root {
@@ -2806,24 +2979,46 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                 };
                 if !reuse.is_null() {
                     verify_incremental_tree(ts_lang, buf_ptr, tree, old_len, buf_len, &applied);
-                    if schedule_redraws && !tree.is_null() {
+                    let mut changed_rows: Vec<(u32, u32)> = Vec::new();
+                    if !tree.is_null() {
                         let mut count: u32 = 0;
                         let ranges = ts_tree_get_changed_ranges(reuse, tree, &raw mut count);
                         if !ranges.is_null() {
                             let slice = core::slice::from_raw_parts(ranges, count as usize);
+                            changed_rows.reserve(slice.len());
                             for r in slice {
-                                let start_lnum = (r.start.row as i32).saturating_add(1);
-                                let end_lnum = (r.end.row as i32).saturating_add(1);
-                                crate::screen::retired::redraw_buf_range_later(
-                                    buf_ptr, start_lnum, end_lnum,
-                                );
+                                changed_rows.push((r.start.row, r.end.row));
+                                if schedule_redraws {
+                                    let start_lnum = (r.start.row as i32).saturating_add(1);
+                                    let end_lnum = (r.end.row as i32).saturating_add(1);
+                                    crate::screen::retired::redraw_buf_range_later(
+                                        buf_ptr, start_lnum, end_lnum,
+                                    );
+                                }
                             }
                             crate::ffi::libc_ext::free(ranges.cast());
                         }
+                        let edit_rows: Vec<(u32, u32, u32)> = applied
+                            .iter()
+                            .map(|e| (e.start.row, e.old_end.row, e.new_end.row))
+                            .collect();
+                        apply_edits_to_root_span_cache(
+                            &mut cached.root_span_cache,
+                            &mut cached.pending_dirty_rows,
+                            &edit_rows,
+                            &changed_rows,
+                        );
+                    } else {
+                        cached.root_span_cache = None;
+                        cached.pending_dirty_rows.clear();
                     }
                     ts_tree_delete(reuse);
-                } else if schedule_redraws && had_prev {
-                    crate::screen::retired::redraw_buf_later(buf_ptr, 40);
+                } else {
+                    cached.root_span_cache = None;
+                    cached.pending_dirty_rows.clear();
+                    if schedule_redraws && had_prev {
+                        crate::screen::retired::redraw_buf_later(buf_ptr, 40);
+                    }
                 }
                 cached.last_applied_edits = applied;
                 cached.tree = tree;
@@ -2835,12 +3030,15 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
 }
 
 #[cfg(not(test))]
-unsafe fn prepare_window_tree(buf_handle: i32, win_id: i32) {
+unsafe fn prepare_window_tree(buf_handle: i32, win_id: i32, top_row: i64, bot_row: i64) {
     // SAFETY: Editor hosts are initialized on the main thread.
     unsafe {
+        let win_top = top_row.max(0) as u32;
+        let win_bot = bot_row.max(i64::from(win_top)) as u32;
         REDRAW_RANGE_CURSOR.set(RedrawRangeCursor {
             win_id,
             buf_handle,
+            win_range: Some((win_top, win_bot)),
             last_end: None,
         });
         let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
@@ -2867,6 +3065,104 @@ unsafe fn prepare_window_tree(buf_handle: i32, win_id: i32) {
         if let Some(generation) = spawned_async_gen {
             schedule_async_parse(buf_handle, lang, generation);
         }
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn resolve_root_spans_for_range<'a>(
+    cached: &'a mut CachedBufTree,
+    ts_lang: *const c_void,
+    lang: &str,
+    buf_ptr: *mut c_void,
+    top: u32,
+    bot: u32,
+    win_range: Option<(u32, u32)>,
+) -> &'a [AppliedSpan] {
+    // SAFETY: `cached.tree` and `ts_lang` are valid live tree-sitter handles on the main thread.
+    unsafe {
+        let covers = cached
+            .root_span_cache
+            .as_ref()
+            .is_some_and(|c| c.top <= top && bot <= c.bot);
+        if covers {
+            let c = cached.root_span_cache.as_mut().unwrap();
+            if cached.pending_dirty_rows.is_empty() {
+                log_ts_query_event("hit", top, bot);
+                return &c.spans;
+            }
+            let pending = core::mem::take(&mut cached.pending_dirty_rows);
+            let dirty = clamp_row_intervals(&pending, c.top, c.bot);
+            if dirty.is_empty() {
+                log_ts_query_event("hit", top, bot);
+                return &c.spans;
+            }
+            evict_dirty_spans(&mut c.spans, &dirty);
+            if dirty.len() == 1 {
+                let (dt, db) = dirty[0];
+                log_ts_query_event("dirty", dt, db);
+                let fresh = query_spans_on_tree(
+                    cached.tree,
+                    ts_lang,
+                    lang,
+                    NodeTextSource::Buffer(buf_ptr),
+                    Some((dt, db)),
+                    0,
+                    0,
+                );
+                c.spans.extend(fresh);
+            } else {
+                let mut seen: std::collections::HashSet<(u32, u32, u32, u32, String, u16)> =
+                    std::collections::HashSet::new();
+                for (dt, db) in dirty {
+                    log_ts_query_event("dirty", dt, db);
+                    let fresh = query_spans_on_tree(
+                        cached.tree,
+                        ts_lang,
+                        lang,
+                        NodeTextSource::Buffer(buf_ptr),
+                        Some((dt, db)),
+                        0,
+                        0,
+                    );
+                    for s in fresh {
+                        let key = (
+                            s.start_row,
+                            s.start_col,
+                            s.end_row,
+                            s.end_col,
+                            s.capture.clone(),
+                            s.priority,
+                        );
+                        if seen.insert(key) {
+                            c.spans.push(s);
+                        }
+                    }
+                }
+            }
+            c.spans.sort_by_key(|s| s.start_row);
+            return &c.spans;
+        }
+        cached.pending_dirty_rows.clear();
+        let (query_top, query_bot) = match win_range {
+            Some((wt, wb)) if wt <= wb => (top.min(wt), bot.max(wb)),
+            _ => (top, bot),
+        };
+        log_ts_query_event("full", query_top, query_bot);
+        let spans = query_spans_on_tree(
+            cached.tree,
+            ts_lang,
+            lang,
+            NodeTextSource::Buffer(buf_ptr),
+            Some((query_top, query_bot)),
+            0,
+            0,
+        );
+        cached.root_span_cache = Some(RootSpanCache {
+            top: query_top,
+            bot: query_bot,
+            spans,
+        });
+        &cached.root_span_cache.as_ref().unwrap().spans
     }
 }
 
@@ -2920,9 +3216,11 @@ fn on_range_callback(
             cursor = RedrawRangeCursor {
                 win_id,
                 buf_handle,
+                win_range: None,
                 last_end: None,
             };
         }
+        let win_range = cursor.win_range;
         let prev_emitted_end = cursor.last_end;
         let (top, bot) = range_to_inclusive_rows(sr, er, ec);
         let ns_id = get_hl_namespace();
@@ -2947,21 +3245,14 @@ fn on_range_callback(
             {
                 return;
             }
-            let spans = query_spans_on_tree(
-                cached.tree,
-                ts_lang,
-                &lang,
-                NodeTextSource::Buffer(buf_ptr),
-                Some((top, bot)),
-                0,
-                0,
-            );
+            let spans =
+                resolve_root_spans_for_range(cached, ts_lang, &lang, buf_ptr, top, bot, win_range);
             let range_window = EphemeralRangeWindow {
                 start: (sr, sc),
                 end: (er, ec),
                 prev_emitted_end,
             };
-            apply_spans_ephemeral(state, ns_id, &lang, &spans, range_window, 1);
+            apply_spans_ephemeral(state, ns_id, &lang, spans, range_window, 1);
 
             if lang == "markdown"
                 && let Ok(inline_lang) = load_ts_language("markdown_inline")
@@ -3152,12 +3443,12 @@ unsafe fn ensure_providers_registered(ns_id: u32) {
             _,
             crate::script::Object::Int(win),
             crate::script::Object::Int(buf),
-            _,
-            _,
+            crate::script::Object::Int(top_row),
+            crate::script::Object::Int(bot_row),
         ] = args
         {
             // SAFETY: Invoked on the editor main thread from `reovim_decor_providers_invoke_win`.
-            unsafe { prepare_window_tree(*buf as i32, *win as i32) };
+            unsafe { prepare_window_tree(*buf as i32, *win as i32, *top_row, *bot_row) };
         }
         Ok(crate::script::Object::Nil)
     });
@@ -4354,5 +4645,111 @@ mod tests {
         assert_eq!(resolve_fenced_code_lang(".rs"), Some("rust".to_string()));
         assert_eq!(resolve_fenced_code_lang("sh"), Some("bash".to_string()));
         assert_eq!(resolve_fenced_code_lang("   "), None);
+    }
+
+    fn dummy_span(sr: u32, er: u32, cap: &str) -> AppliedSpan {
+        AppliedSpan {
+            start_row: sr,
+            start_col: 0,
+            end_row: er,
+            end_col: 5,
+            capture: cap.to_string(),
+            priority: 100,
+            pattern_index: 0,
+            conceal: None,
+            url: None,
+        }
+    }
+
+    #[test]
+    fn root_span_cache_merges_clamps_shifts_and_evicts_dirty_rows() {
+        assert_eq!(
+            merge_row_intervals(vec![(10, 12), (2, 3), (4, 5), (11, 14)]),
+            vec![(2, 5), (10, 14)]
+        );
+        assert_eq!(
+            clamp_row_intervals(&[(0, 4), (10, 15), (25, 30)], 3, 20),
+            vec![(3, 4), (10, 15)]
+        );
+
+        // Same-line edit on row 10 marks only row 10 dirty and keeps other spans.
+        let mut cache = Some(RootSpanCache {
+            top: 5,
+            bot: 25,
+            spans: vec![
+                dummy_span(6, 6, "keyword"),
+                dummy_span(10, 10, "string"),
+                dummy_span(12, 12, "number"),
+            ],
+        });
+        let mut dirty = Vec::new();
+        apply_edits_to_root_span_cache(&mut cache, &mut dirty, &[(10, 10, 10)], &[(10, 10)]);
+        assert_eq!(dirty, vec![(10, 10)]);
+        evict_dirty_spans(&mut cache.as_mut().unwrap().spans, &dirty);
+        let remaining: Vec<u32> = cache
+            .as_ref()
+            .unwrap()
+            .spans
+            .iter()
+            .map(|s| s.start_row)
+            .collect();
+        assert_eq!(remaining, vec![6, 12]);
+
+        // Inserting 1 line at row 10 shifts row 12 -> row 13 and marks [10, 11] dirty.
+        dirty.clear();
+        apply_edits_to_root_span_cache(&mut cache, &mut dirty, &[(10, 10, 11)], &[(10, 11)]);
+        assert_eq!(dirty, vec![(10, 11)]);
+        let shifted: Vec<u32> = cache
+            .as_ref()
+            .unwrap()
+            .spans
+            .iter()
+            .map(|s| s.start_row)
+            .collect();
+        assert_eq!(shifted, vec![6, 13]);
+        assert_eq!(cache.as_ref().unwrap().bot, 26);
+
+        // Edit above viewport invalidates cache cleanly.
+        apply_edits_to_root_span_cache(&mut cache, &mut dirty, &[(2, 2, 3)], &[(2, 3)]);
+        assert!(cache.is_none());
+        assert!(dirty.is_empty());
+
+        // (1) Deletion crossing `c.bot` (e.g. view 0..40, 10dd at row 36) must invalidate cache
+        // so rows pulled up from below `c.bot` are not served as empty cache hits.
+        let mut cache1 = Some(RootSpanCache {
+            top: 0,
+            bot: 40,
+            spans: vec![dummy_span(10, 10, "keyword"), dummy_span(38, 38, "number")],
+        });
+        let mut dirty1 = Vec::new();
+        apply_edits_to_root_span_cache(&mut cache1, &mut dirty1, &[(36, 46, 36)], &[(36, 36)]);
+        assert!(cache1.is_none());
+        assert!(dirty1.is_empty());
+
+        // (2) Edit below `c.bot` (e.g. append at row 150 while view is 0..40) must NOT expand `c.bot`.
+        let mut cache2 = Some(RootSpanCache {
+            top: 0,
+            bot: 40,
+            spans: vec![dummy_span(10, 10, "keyword")],
+        });
+        let mut dirty2 = Vec::new();
+        apply_edits_to_root_span_cache(&mut cache2, &mut dirty2, &[(150, 150, 151)], &[(150, 151)]);
+        assert_eq!(cache2.as_ref().unwrap().bot, 40);
+
+        // (3) Same-batch edit on row 30 followed by line insert on row 5 must shift row 30 -> 31 in `pending_dirty`.
+        let mut cache3 = Some(RootSpanCache {
+            top: 0,
+            bot: 40,
+            spans: vec![dummy_span(10, 10, "keyword"), dummy_span(30, 30, "number")],
+        });
+        let mut dirty3 = Vec::new();
+        apply_edits_to_root_span_cache(
+            &mut cache3,
+            &mut dirty3,
+            &[(30, 30, 30), (5, 5, 6)],
+            &[(5, 6)],
+        );
+        assert_eq!(dirty3, vec![(5, 6), (31, 31)]);
+        assert_eq!(cache3.as_ref().unwrap().bot, 41);
     }
 }
