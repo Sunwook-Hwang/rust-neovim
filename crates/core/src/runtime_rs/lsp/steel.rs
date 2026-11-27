@@ -294,6 +294,101 @@ pub(crate) fn module() -> BuiltInModule {
         })
         .map_err(invalid)
     });
+    bind!(m, "lsp-buf-request", 2, 4, |args| {
+        with_editor();
+        let bufnr = buf_nr(&args[0])?;
+        let method = text(&args[1])?;
+        let cb = value(args, 3).map(procedure).transpose()?.map(handler);
+        let params = if value(args, 2).is_some_and(SteelVal::is_function) {
+            let f = procedure(&args[2])?;
+            Params::PerClient(Rc::new(move |id, buf| {
+                let value = clients::client_value(id)
+                    .and_then(|client| {
+                        call_fn(f.id(), vec![client, SteelVal::IntV(buf.0 as isize)])
+                    })
+                    .map_err(|err| err.to_string())?;
+                opt_data((!absent(&value)).then_some(&value)).map_err(|err| err.to_string())
+            }))
+        } else {
+            Params::Value(opt_data(value(args, 2))?)
+        };
+        let ids =
+            buf::buf_request(Some(bufnr.0.into()), &method, &params, cb, None).map_err(invalid)?;
+        let mut map = ::steel::HashMap::new();
+        for (&cid, &rid) in &ids {
+            map.insert(SteelVal::IntV(cid.0 as isize), SteelVal::IntV(rid as isize));
+        }
+        let ids_val = SteelVal::HashMapV(::steel::rvals::SteelHashMap::from(::steel::gc::Gc::new(
+            map,
+        )));
+        let cancel_fn = clients::bound_value(
+            CancelRequests(ids).into_steelval()?,
+            SteelVal::BuiltIn(cancel_requests),
+        )?;
+        Ok(SteelVal::ListV(
+            vec![ids_val, cancel_fn].into_iter().collect(),
+        ))
+    });
+    bind!(m, "lsp-is-enabled?", 1, 1, |args| {
+        with_editor();
+        Ok(SteelVal::BoolV(state::is_enabled(&text(&args[0])?)))
+    });
+    bind!(m, "lsp-client-is-stopped?", 1, 1, |args| {
+        with_editor();
+        Ok(SteelVal::BoolV(state::is_stopped(client_id(&args[0])?)))
+    });
+    bind!(m, "lsp-stop-client!", 1, 2, |args| {
+        with_editor();
+        let force = value(args, 1).map(clients::stop_mode).transpose()?;
+        let ids: Vec<ClientId> = match &args[0] {
+            SteelVal::ListV(items) => items.iter().map(client_id).collect::<Result<Vec<_>>>()?,
+            SteelVal::VectorV(items) => items.iter().map(client_id).collect::<Result<Vec<_>>>()?,
+            SteelVal::MutableVector(items) => {
+                items.borrow(|items| items.iter().map(client_id).collect::<Result<Vec<_>>>())?
+            }
+            single => vec![client_id(single)?],
+        };
+        for id in ids {
+            state::stop(id, force);
+        }
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-get-log-path", 0, 0, |args| {
+        let _ = args;
+        with_editor();
+        Ok(super::log::get_filename().into())
+    });
+    bind!(m, "lsp-set-log-level!", 1, 1, |args| {
+        with_editor();
+        match &args[0] {
+            SteelVal::StringV(s) => super::log::set_level_name(s.as_str()).map_err(invalid)?,
+            other => super::log::set_level_number(integer(other)?).map_err(invalid)?,
+        }
+        Ok(SteelVal::Void)
+    });
+    {
+        let mut errs = ::steel::HashMap::new();
+        for &(name, code) in &[
+            ("INVALID_SERVER_MESSAGE", 1isize),
+            ("INVALID_SERVER_JSON", 2),
+            ("NO_RESULT_CALLBACK_FOUND", 3),
+            ("READ_ERROR", 4),
+            ("NOTIFICATION_HANDLER_ERROR", 5),
+            ("SERVER_REQUEST_HANDLER_ERROR", 6),
+            ("SERVER_RESULT_CALLBACK_ERROR", 7),
+        ] {
+            let s: SteelVal = name.to_owned().into();
+            let n = SteelVal::IntV(code);
+            errs.insert(s.clone(), n.clone());
+            errs.insert(n, s);
+        }
+        m.register_value(
+            "lsp-client-errors",
+            SteelVal::HashMapV(::steel::rvals::SteelHashMap::from(::steel::gc::Gc::new(
+                errs,
+            ))),
+        );
+    }
     bind!(m, "lsp-buf-request-all", 2, 4, |args| {
         with_editor();
         let bufnr = buf_nr(&args[0])?;

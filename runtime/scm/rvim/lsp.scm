@@ -12,10 +12,13 @@
   lsp-buf-detach-client!
   lsp-buf-is-attached?
   lsp-buf-references
+  lsp-buf-request
   lsp-buf-request-all
   lsp-buf-version
   lsp-character-offset
+  lsp-client-errors
   lsp-client-handler
+  lsp-client-is-stopped?
   lsp-client-set-settings!
   lsp-client-wrap-requests!
   lsp-completion-enable!
@@ -34,7 +37,9 @@
   lsp-get-client-by-id
   lsp-get-clients
   lsp-get-configs
+  lsp-get-log-path
   lsp-get-offset-encoding
+  lsp-is-enabled?
   lsp-json-null
   lsp-json-null?
   lsp-locations-to-items
@@ -49,8 +54,10 @@
   lsp-semantic-tokens-refresh
   lsp-semantic-tokens-start!
   lsp-semantic-tokens-stop!
+  lsp-set-log-level!
   lsp-show-document
   lsp-start!
+  lsp-stop-client!
   lsp-str-byteindex
   lsp-str-utfindex
   lsp-symbol-kind-name
@@ -59,14 +66,30 @@
   lsp-uri-to-fname
   lsp/config
   lsp/enable
+  lsp/is-enabled?
   lsp/start
+  lsp/start-client
+  lsp/stop-client
   lsp/get-clients
+  lsp/get-active-clients
   lsp/get-client-by-id
   lsp/get-configs
+  lsp/get-buffers-by-client-id
+  lsp/for-each-buffer-client
   lsp/buf-attach-client
   lsp/buf-detach-client
+  lsp/buf-get-clients
   lsp/buf-is-attached?
+  lsp/buf-notify
+  lsp/buf-request
   lsp/buf-request-all
+  lsp/buf-request-sync
+  lsp/client
+  lsp/client-errors
+  lsp/client-is-stopped?
+  lsp/get-log-path
+  lsp/set-log-level
+  lsp/with
   lsp/buf
   lsp/completion
   lsp/diagnostic
@@ -104,6 +127,89 @@
 
 (define (lsp/buf-request-all bufnr method . rest)
   (apply lsp-buf-request-all (cons bufnr (cons method rest))))
+
+(define (lsp/is-enabled? name)
+  (lsp-is-enabled? name))
+
+(define (lsp/start-client . rest)
+  (apply lsp-start! rest))
+
+(define (lsp/stop-client . rest)
+  (apply lsp-stop-client! rest))
+
+(define (lsp/get-active-clients . rest)
+  (apply lsp-get-clients rest))
+
+(define (lsp/buf-get-clients . rest)
+  (let ((bufnr (if (null? rest) 0 (car rest))))
+    (lsp-get-clients (hash "bufnr" bufnr))))
+
+(define (lsp/get-buffers-by-client-id id)
+  (let ((client (lsp-get-client-by-id id)))
+    (if client
+        (hash-keys->list (hash-get client "attached_buffers"))
+        '())))
+
+(define (lsp/for-each-buffer-client bufnr callback)
+  (for-each
+    (lambda (client)
+      (callback client (hash-get client "id") bufnr))
+    (lsp-get-clients (hash "bufnr" bufnr))))
+
+(define (lsp/buf-notify bufnr method . rest)
+  (let ((params (if (null? rest) #f (car rest)))
+        (sent #f))
+    (for-each
+      (lambda (client)
+        (when ((hash-get client "supports_method") method bufnr)
+          (when ((hash-get client "notify") method params bufnr)
+            (set! sent #t))))
+      (lsp-get-clients (hash "bufnr" bufnr)))
+    sent))
+
+(define (lsp/buf-request bufnr method . rest)
+  (apply lsp-buf-request (cons bufnr (cons method rest))))
+
+(define (lsp/buf-request-sync bufnr method . rest)
+  (let ((params (if (pair? rest) (car rest) #f))
+        (timeout (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) 1000))
+        (clients (lsp-get-clients (hash "bufnr" bufnr)))
+        (acc (hash)))
+    (if (null? clients)
+        #f
+        (begin
+          (for-each
+            (lambda (client)
+              (when ((hash-get client "supports_method") method bufnr)
+                (let ((resp ((hash-get client "request_sync") method params timeout bufnr)))
+                  (when resp
+                    (set! acc (hash-insert acc (hash-get client "id") resp))))))
+            clients)
+          acc))))
+
+(define (lsp/client-errors)
+  lsp-client-errors)
+
+(define (lsp/client-is-stopped? id)
+  (lsp-client-is-stopped? id))
+
+(define (lsp/client fn-name . args)
+  (cond
+    [(equal? fn-name "is_stopped") (apply lsp-client-is-stopped? args)]
+    [(equal? fn-name "stop") (apply lsp-stop-client! args)]
+    [(equal? fn-name "get_by_id") (apply lsp-get-client-by-id args)]
+    [(equal? fn-name "errors") lsp-client-errors]
+    [else (error (string-append "lsp/client: unsupported function " fn-name))]))
+
+(define (lsp/get-log-path)
+  (lsp-get-log-path))
+
+(define (lsp/set-log-level level)
+  (lsp-set-log-level! level))
+
+(define (lsp/with handler config)
+  (lambda (err result ctx)
+    (handler err result ctx config)))
 
 (define (lsp/buf fn-name . args)
   (cond
