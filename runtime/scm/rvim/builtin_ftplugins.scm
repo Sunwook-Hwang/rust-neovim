@@ -2,6 +2,8 @@
 ;; `runtime/ftplugin/{lua,markdown,help,query}.lua` replacements in Steel mode.
 ;; Loaded once during `load_builtin_plugins()` at Steel startup.
 
+(provide rvim/builtin-ftplugins-register!)
+
 ;; Prefixed so this unit binds its own globals. Plain requires here clobbered the
 ;; user config's bindings to the same builtins.
 (require-builtin rvim/api as %ft.)
@@ -248,11 +250,12 @@
 (define (rvim-ft-help-runnable . _args)
   (%ft.nvim_notify "No code block found" 2 (hash)))
 
-(%ft.steel-export! "rvim_ft_lua_includeexpr" rvim-ft-lua-includeexpr)
-(%ft.steel-export! "rvim_ft_lua_omnifunc" rvim-ft-lua-omnifunc)
-(%ft.steel-export! "rvim_ft_ts_foldexpr" rvim-ft-ts-foldexpr)
-(%ft.steel-export! "rvim_ft_ts_stop" rvim-ft-ts-stop)
-(%ft.steel-export! "rvim_ft_query_omnifunc" rvim-ft-query-omnifunc)
-(%ft.steel-export! "rvim_ft_show_toc" rvim-ft-show-toc)
-(%ft.steel-export! "rvim_ft_jump_heading" rvim-ft-jump-heading)
-(%ft.steel-export! "rvim_ft_help_runnable" rvim-ft-help-runnable)
+(define (rvim/builtin-ftplugins-register!)
+  (%ft.steel-export! "rvim_ft_lua_includeexpr" rvim-ft-lua-includeexpr)
+  (%ft.steel-export! "rvim_ft_lua_omnifunc" rvim-ft-lua-omnifunc)
+  (%ft.steel-export! "rvim_ft_ts_foldexpr" rvim-ft-ts-foldexpr)
+  (%ft.steel-export! "rvim_ft_ts_stop" rvim-ft-ts-stop)
+  (%ft.steel-export! "rvim_ft_query_omnifunc" rvim-ft-query-omnifunc)
+  (%ft.steel-export! "rvim_ft_show_toc" rvim-ft-show-toc)
+  (%ft.steel-export! "rvim_ft_jump_heading" rvim-ft-jump-heading)
+  (%ft.steel-export! "rvim_ft_help_runnable" rvim-ft-help-runnable))

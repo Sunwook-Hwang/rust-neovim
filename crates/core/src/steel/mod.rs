@@ -149,10 +149,19 @@ const BUILTIN_PLUGINS_ENTRY: &str = "rvim/%builtin-plugins-register!";
 /// The module source this binary was built with.
 const BUILTIN_PLUGINS_SCM: &str = include_str!("../../../../runtime/scm/rvim/builtin_plugins.scm");
 
+/// Module the user `init.scm` compile unit requires so its startup image caches the built-in
+/// ftplugin callbacks.
+const BUILTIN_FTPLUGINS_MODULE: &str = "rvim/builtin_ftplugins";
+/// Global the `init.scm` compile unit binds to the ftplugin register function.
+const BUILTIN_FTPLUGINS_ENTRY: &str = "rvim/%builtin-ftplugins-register!";
+/// The ftplugin module source this binary was built with.
+const BUILTIN_FTPLUGINS_SCM: &str =
+    include_str!("../../../../runtime/scm/rvim/builtin_ftplugins.scm");
+
 /// Register native Steel built-in runtime plugins (`man`, `net`, `osc52`, `shada`, `spellfile`,
 /// `editorconfig`) and `v:steel.*` ftplugin callbacks in Steel startup mode without executing Lua.
-/// Calls the register function `init.scm` already compiled; compiles the embedded source only
-/// when `init.scm` did not bind it (`-u file.scm`, the module on runtimepath missing or not this
+/// Calls the register functions `init.scm` already compiled; compiles the embedded source only
+/// when `init.scm` did not bind them (`-u file.scm`, the module on runtimepath missing or not this
 /// build's, or an error).
 pub(crate) fn load_builtin_plugins() {
     // The compiler reserves the global's slot, so it reads as void when `init.scm` failed
@@ -170,9 +179,17 @@ pub(crate) fn load_builtin_plugins() {
     if let Err(err) = result {
         report(&err);
     }
-    const BUILTIN_FTPLUGINS_SCM: &str =
-        include_str!("../../../../runtime/scm/rvim/builtin_ftplugins.scm");
-    if let Err(err) = eval_str(BUILTIN_FTPLUGINS_SCM) {
+    let ft_result = match runtime::global(BUILTIN_FTPLUGINS_ENTRY) {
+        Ok(register) if register.is_function() => call_value(register, Vec::new()).map(drop),
+        _ => {
+            crate::startup::trace_steel_startup(c"Steel builtin ftplugins compile");
+            eval_str(&format!(
+                "{BUILTIN_FTPLUGINS_SCM}\n(rvim/builtin-ftplugins-register!)"
+            ))
+            .map(drop)
+        }
+    };
+    if let Err(err) = ft_result {
         report(&err);
     }
 }

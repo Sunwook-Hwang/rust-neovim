@@ -12,7 +12,7 @@ use xxhash_rust::xxh3::xxh3_128;
 
 use super::{SteelErr, runtime};
 
-const MAGIC: &[u8] = b"RVISCM5";
+const MAGIC: &[u8] = b"RVISCM6";
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 thread_local! {
@@ -159,22 +159,35 @@ fn with_builtin_plugins(mut source: String) -> String {
     }
     // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
     let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
-    let found = roots
-        .and_then(|roots| {
-            crate::runtime::steel_loader::resolve_module_in_roots(
-                &roots,
-                super::BUILTIN_PLUGINS_MODULE,
-            )
-        })
-        .and_then(|path| fs::read(path).ok())
-        .is_some_and(|bytes| bytes == super::BUILTIN_PLUGINS_SCM.as_bytes());
-    if found {
-        source.push_str(&format!(
-            "\n(require \"{}\")\n(define {} rvim/builtin-plugins-register!)\n",
-            super::BUILTIN_PLUGINS_MODULE,
-            super::BUILTIN_PLUGINS_ENTRY,
-        ));
-    }
+    let append_if_matching =
+        |source: &mut String, module: &str, embedded: &str, entry: &str, register_fn: &str| {
+            let found = roots
+                .as_deref()
+                .and_then(|roots| {
+                    crate::runtime::steel_loader::resolve_module_in_roots(roots, module)
+                })
+                .and_then(|path| fs::read(path).ok())
+                .is_some_and(|bytes| bytes == embedded.as_bytes());
+            if found {
+                source.push_str(&format!(
+                    "\n(require \"{module}\")\n(define {entry} {register_fn})\n",
+                ));
+            }
+        };
+    append_if_matching(
+        &mut source,
+        super::BUILTIN_PLUGINS_MODULE,
+        super::BUILTIN_PLUGINS_SCM,
+        super::BUILTIN_PLUGINS_ENTRY,
+        "rvim/builtin-plugins-register!",
+    );
+    append_if_matching(
+        &mut source,
+        super::BUILTIN_FTPLUGINS_MODULE,
+        super::BUILTIN_FTPLUGINS_SCM,
+        super::BUILTIN_FTPLUGINS_ENTRY,
+        "rvim/builtin-ftplugins-register!",
+    );
     source
 }
 
