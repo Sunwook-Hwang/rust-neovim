@@ -353,9 +353,10 @@ pub fn get_prev(opts: &JumpOpts) -> Option<Diagnostic> {
     Some(items[idx].clone())
 }
 
-/// Converts diagnostics to 1-based quickfix items matching `vim.diagnostic.toqflist`.
+/// Converts diagnostics to 1-based quickfix items matching `vim.diagnostic.toqflist`,
+/// sorted by `(bufnr, lnum, col)` (upstream `vim/diagnostic.lua` L2937-2947).
 pub fn toqflist(diagnostics: &[Diagnostic]) -> Vec<QfItem> {
-    diagnostics
+    let mut items: Vec<QfItem> = diagnostics
         .iter()
         .map(|d| QfItem {
             bufnr: d.bufnr,
@@ -371,7 +372,9 @@ pub fn toqflist(diagnostics: &[Diagnostic]) -> Vec<QfItem> {
             },
             module: d.source.clone(),
         })
-        .collect()
+        .collect();
+    items.sort_by_key(|item| (item.bufnr, item.lnum, item.col));
+    items
 }
 
 /// Converts 1-based quickfix items to diagnostics matching `vim.diagnostic.fromqflist`.
@@ -627,6 +630,22 @@ mod tests {
         assert_eq!(back[0].col, 4);
         assert_eq!(back[0].severity, Severity::Error);
         assert_eq!(back[1].severity, Severity::Hint);
+    }
+
+    #[test]
+    fn toqflist_sorts_by_bufnr_lnum_col() {
+        let unsorted = vec![
+            Diagnostic::new(2, 10, 4, Severity::Warn, "b2-l10-c4"),
+            Diagnostic::new(1, 20, 0, Severity::Warn, "b1-l20-c0"),
+            Diagnostic::new(1, 5, 8, Severity::Error, "b1-l5-c8"),
+            Diagnostic::new(1, 5, 2, Severity::Warn, "b1-l5-c2"),
+        ];
+        let qf = toqflist(&unsorted);
+        let texts: Vec<&str> = qf.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec!["b1-l5-c2", "b1-l5-c8", "b1-l20-c0", "b2-l10-c4"]
+        );
     }
 
     #[test]
