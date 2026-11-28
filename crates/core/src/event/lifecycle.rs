@@ -79,6 +79,9 @@ pub unsafe extern "C" fn reovim_event_teardown(
         server::teardown_native();
         channel::reovim_channel_channel_teardown(channel::native_host());
         proc::reovim_event_proc_proc_teardown(main_loop, proc_host::native_host());
+        crate::runtime_rs::uv::discard_scheduled();
+        crate::runtime_rs::lsp::state::terminate_remaining();
+        crate::runtime_rs::uv::teardown_processes(main_loop);
         timer_teardown();
         reovim_signal_teardown();
         reovim_terminal_teardown();

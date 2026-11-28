@@ -780,7 +780,10 @@ pub(crate) use requests::*;
 
 /// The LSP `VimLeavePre` hook waits for transports to close.
 pub(crate) fn shutdown() {
-    let clients = get_clients(&ClientFilter::default());
+    let clients = get_clients(&ClientFilter {
+        uninitialized: true,
+        ..ClientFilter::default()
+    });
     let mut timeout = 0;
     for &id in &clients {
         let mode = with_client_ref(id, |c| c.exit_timeout);
@@ -811,13 +814,35 @@ pub(crate) fn shutdown() {
             }),
         )
     });
-    let _ = ed.wait(timeout, 200, &mut || {
+    let _ = ed.wait(timeout, 10, &mut || {
         clients
             .iter()
             .all(|&id| with_client_ref(id, |client| client.transport.is_closing()).unwrap_or(true))
     });
     if let Some(cancel) = warning {
         cancel();
+    }
+    // Any LSP client still alive after the VimLeavePre wait must be terminated so
+    // `runtime_rs::uv::teardown_processes` reaps it before `os_exit` instead of
+    // leaving an orphaned server writing into `XDG_CACHE_HOME`.
+    terminate_remaining();
+}
+
+/// Terminate any LSP client transports still open during `reovim_event_teardown`
+/// (including clients spawned by scheduled callbacks drained after `VimLeavePre`).
+pub(crate) fn terminate_remaining() {
+    if !is_installed() {
+        return;
+    }
+    for id in get_clients(&ClientFilter {
+        uninitialized: true,
+        ..ClientFilter::default()
+    }) {
+        with_client(id, |client| {
+            if !client.transport.is_closing() {
+                client.transport.terminate();
+            }
+        });
     }
 }
 

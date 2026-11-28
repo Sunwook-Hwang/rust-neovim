@@ -14,8 +14,14 @@ use std::ffi::CStr;
 
 type ExitCallback = Box<dyn FnOnce(ExitStatus)>;
 
+struct LiveProcess {
+    on_exit: ExitCallback,
+    detached: bool,
+    signaled: bool,
+}
+
 thread_local! {
-    static EXITS: RefCell<std::collections::HashMap<ProcessId, ExitCallback>> =
+    static EXITS: RefCell<std::collections::HashMap<ProcessId, LiveProcess>> =
         RefCell::new(std::collections::HashMap::new());
 }
 
@@ -119,8 +125,8 @@ unsafe extern "C" fn exited(raw: *mut c_void, code: i64, signal: i32) {
             return;
         };
         let callback = EXITS.with(|exits| exits.borrow_mut().remove(&id));
-        if let Some(callback) = callback {
-            callback(ExitStatus { code, signal });
+        if let Some(live) = callback {
+            (live.on_exit)(ExitStatus { code, signal });
         }
     });
 }
@@ -189,7 +195,17 @@ pub(crate) fn spawn(
     // SAFETY: successful spawn initialized this process slot. The callback can run only after
     // returning to the loop.
     let pid = unsafe { ffi::uv_process_get_pid(raw) };
-    EXITS.with(|exits| exits.borrow_mut().insert(id, Box::new(on_exit)));
+    let detached = options.detach;
+    EXITS.with(|exits| {
+        exits.borrow_mut().insert(
+            id,
+            LiveProcess {
+                on_exit: Box::new(on_exit),
+                detached,
+                signaled: false,
+            },
+        )
+    });
     handles::on_close(id.0, HandleKind::Process, move || {
         EXITS.with(|exits| exits.borrow_mut().remove(&id));
     })?;
@@ -199,7 +215,15 @@ pub(crate) fn spawn(
 pub(crate) fn kill(id: ProcessId, signal: i32) -> UvResult<()> {
     let raw = handles::handle_ptr(id.0, HandleKind::Process)?;
     // SAFETY: the registry validated the kind and liveness of the process handle.
-    UvError::from_status(unsafe { ffi::uv_process_kill(raw, signal) }).map(drop)
+    let res = UvError::from_status(unsafe { ffi::uv_process_kill(raw, signal) }).map(drop);
+    if res.is_ok() && signal != 0 {
+        EXITS.with(|exits| {
+            if let Some(live) = exits.borrow_mut().get_mut(&id) {
+                live.signaled = true;
+            }
+        });
+    }
+    res
 }
 
 pub(crate) fn close(id: ProcessId) {
@@ -208,4 +232,57 @@ pub(crate) fn close(id: ProcessId) {
 
 pub(crate) fn is_closing(id: ProcessId) -> bool {
     handles::is_closing_handle(id.0, HandleKind::Process)
+}
+
+/// Live processes that must be reaped before exit: all non-detached children plus any
+/// detached child (such as an LSP server) that was already signaled to terminate.
+fn live_to_reap() -> Vec<(ProcessId, bool)> {
+    EXITS.with(|exits| {
+        exits
+            .borrow()
+            .iter()
+            .filter_map(|(&id, live)| {
+                (!live.detached || live.signaled).then_some((id, live.signaled))
+            })
+            .collect()
+    })
+}
+
+/// Terminate and reap live non-detached (and already-signaled detached) `runtime_rs::uv` child
+/// processes during `reovim_event_teardown` so grandchildren (e.g. LSP servers) never outlive
+/// the editor.
+pub(crate) fn teardown(main_loop: *mut c_void) {
+    crate::runtime_rs::lsp::state::terminate_remaining();
+    let mut ids = live_to_reap();
+    if ids.is_empty() {
+        return;
+    }
+    for &(id, already_signaled) in &ids {
+        if !already_signaled {
+            let _ = kill(id, 15);
+        }
+    }
+    // SAFETY: `reovim_event_teardown` runs on the main editor thread with the live event host.
+    let host = unsafe { crate::event::runtime::native_host() };
+    let poll_until_reaped = |budget: std::time::Duration| -> Vec<(ProcessId, bool)> {
+        let start = std::time::Instant::now();
+        loop {
+            // SAFETY: `main_loop` is the live editor loop during `reovim_event_teardown`.
+            unsafe {
+                crate::event::loop_state::reovim_event_loop_loop_poll_events(main_loop, 10, host);
+            }
+            crate::runtime_rs::lsp::state::terminate_remaining();
+            let remaining = live_to_reap();
+            if remaining.is_empty() || start.elapsed() >= budget {
+                return remaining;
+            }
+        }
+    };
+    ids = poll_until_reaped(std::time::Duration::from_millis(1000));
+    if !ids.is_empty() {
+        for &(id, _) in &ids {
+            let _ = kill(id, 9);
+        }
+        let _ = poll_until_reaped(std::time::Duration::from_millis(500));
+    }
 }
