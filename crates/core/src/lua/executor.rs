@@ -1514,6 +1514,7 @@ vim.on_key = function(...) local id = on_key(...) set(on_key()) return id end";
 ///
 /// # Safety
 /// Invoked by LuaJIT with a live `State`.
+#[cfg(feature = "steel")]
 unsafe extern "C-unwind" fn native_ts_active_lang(state: *mut State) -> i32 {
     // SAFETY: `state` is live; `lua_tointeger` reads arg 1 and `lua_pushlstring`/`lua_pushnil` push 1 value.
     unsafe {
@@ -1534,6 +1535,7 @@ unsafe extern "C-unwind" fn native_ts_active_lang(state: *mut State) -> i32 {
 ///
 /// # Safety
 /// Invoked by LuaJIT with a live `State`.
+#[cfg(feature = "steel")]
 unsafe extern "C-unwind" fn native_ts_stop(state: *mut State) -> i32 {
     // SAFETY: `state` is live; `lua_tointeger` reads arg 1 on the main editor thread.
     unsafe {
@@ -1550,6 +1552,7 @@ unsafe extern "C-unwind" fn native_ts_stop(state: *mut State) -> i32 {
 ///
 /// # Safety
 /// `state` is a live main Lua state with `package.preload` initialized.
+#[cfg(feature = "steel")]
 unsafe fn bridge_native_ts_highlighter_active(state: *mut State) {
     const CHUNK: &[u8] = br#"local native_lang, native_stop = ...
 local loaders = package.loaders or package.searchers
@@ -1905,6 +1908,8 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
         return false;
     }
     track_lua_on_key_callbacks(state);
+    // The native highlighter runs only in the Steel binary; Lua-only builds keep stock `highlighter.active`.
+    #[cfg(feature = "steel")]
     bridge_native_ts_highlighter_active(state);
     true
 });
