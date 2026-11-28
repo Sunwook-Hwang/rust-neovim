@@ -6,14 +6,23 @@ use super::{
     runtime::runtime_hf,
     stream, stream_host,
 };
-use crate::allocation::{reovim_xfree, reovim_xmalloc};
+use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xrealloc};
 use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, ptr};
 type ReadCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
+unsafe fn capacity(s: *mut c_void) -> usize {
+    unsafe {
+        if read::<bool>(s, rstream_host::GROWN) {
+            rstream_host::BLOCK_SIZE
+        } else {
+            rstream_host::INITIAL_SIZE
+        }
+    }
+}
 unsafe fn space(s: *mut c_void, _h: &Host) -> usize {
     unsafe {
         read::<*mut u8>(s, rstream_host::BUFFER)
-            .add(rstream_host::BLOCK_SIZE)
+            .add(capacity(s))
             .offset_from(read(s, rstream_host::WRITE_POS)) as usize
     }
 }
@@ -27,7 +36,8 @@ unsafe fn init(s: *mut c_void, _h: &Host) {
     unsafe {
         write(s, rstream_host::READ_CB, None::<ReadCallback>);
         write(s, rstream_host::NUM_BYTES, 0usize);
-        let p = reovim_xmalloc(rstream_host::BLOCK_SIZE, runtime_hf::allocation()).cast::<u8>();
+        write(s, rstream_host::GROWN, false);
+        let p = reovim_xmalloc(rstream_host::INITIAL_SIZE, runtime_hf::allocation()).cast::<u8>();
         for offset in [
             rstream_host::BUFFER,
             rstream_host::READ_POS,
@@ -193,8 +203,31 @@ unsafe fn idle(handle: *mut c_void, h: &Host) {
         invoke(s, false, h);
     }
 }
+/// A buffer that filled up grows once to `BLOCK_SIZE` (RS-114 bulk RPC reads), after the
+/// read callback returned, so no caller still holds a pointer into the old block.
+unsafe fn grow_if_full(s: *mut c_void) {
+    unsafe {
+        if read::<bool>(s, rstream_host::GROWN) || !read::<bool>(s, rstream_host::PAUSED_FULL) {
+            return;
+        }
+        let old = read::<*mut u8>(s, rstream_host::BUFFER);
+        let rd = read::<*mut u8>(s, rstream_host::READ_POS).offset_from(old) as usize;
+        let wr = read::<*mut u8>(s, rstream_host::WRITE_POS).offset_from(old) as usize;
+        let p = reovim_xrealloc(
+            old.cast(),
+            rstream_host::BLOCK_SIZE,
+            runtime_hf::allocation(),
+        )
+        .cast::<u8>();
+        write(s, rstream_host::BUFFER, p);
+        write(s, rstream_host::READ_POS, p.add(rd));
+        write(s, rstream_host::WRITE_POS, p.add(wr));
+        write(s, rstream_host::GROWN, true);
+    }
+}
 unsafe fn consume(s: *mut c_void, consumed: usize, h: &Host) {
     unsafe {
+        grow_if_full(s);
         let mut p = read::<*mut u8>(s, rstream_host::READ_POS).add(consumed);
         write(s, rstream_host::READ_POS, p);
         let end = read::<*mut u8>(s, rstream_host::WRITE_POS);
@@ -331,16 +364,56 @@ export!(shim reovim_event_rstream_fread_idle_cb, idle, (handle: *mut c_void) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::rstream_host;
+    use super::{consume, init, read, rstream_host, write};
+    use core::ffi::c_void;
+
+    const RSTREAM_SIZE: usize = 464;
+
+    fn capacity(s: *mut c_void) -> usize {
+        // SAFETY: `s` is a live zeroed rstream buffer initialised by `init`.
+        unsafe {
+            super::space(s, &0)
+                + read::<*mut u8>(s, rstream_host::WRITE_POS)
+                    .offset_from(read(s, rstream_host::BUFFER)) as usize
+        }
+    }
 
     #[test]
-    // A runtime assert keeps this RED on main (`got 4096`) instead of a compile error.
-    #[allow(clippy::assertions_on_constants)]
-    fn rstream_read_buffer_is_at_least_64kib() {
-        assert!(
-            rstream_host::BLOCK_SIZE >= 65_536,
-            "RS-114 requires client rstream read buffer >= 64 KiB, got {}",
-            rstream_host::BLOCK_SIZE
-        );
+    fn rstream_read_buffer_starts_small_and_grows_once_to_64kib() {
+        let mut raw = vec![0u8; RSTREAM_SIZE];
+        let s = raw.as_mut_ptr().cast::<c_void>();
+        // SAFETY: `raw` is a zeroed rstream-sized buffer owned by this test; only rstream
+        // fields are touched and the read buffer is freed by `close` below.
+        unsafe {
+            init(s, &0);
+            assert_eq!(
+                capacity(s),
+                4096,
+                "startup read buffer must match nvim ARENA_BLOCK_SIZE"
+            );
+            let buf = read::<*mut u8>(s, rstream_host::BUFFER);
+            for i in 0..4096 {
+                *buf.add(i) = (i % 251) as u8;
+            }
+            write(s, rstream_host::WRITE_POS, buf.add(4096));
+            write(s, rstream_host::PAUSED_FULL, true);
+            consume(s, 96, &0);
+            assert_eq!(capacity(s), 65_536, "RS-114: a full buffer grows to 64 KiB");
+            let buf = read::<*mut u8>(s, rstream_host::BUFFER);
+            assert_eq!(read::<*mut u8>(s, rstream_host::READ_POS), buf);
+            assert_eq!(read::<*mut u8>(s, rstream_host::WRITE_POS), buf.add(4000));
+            for i in 0..4000 {
+                assert_eq!(*buf.add(i), ((i + 96) % 251) as u8);
+            }
+            write(s, rstream_host::WRITE_POS, buf.add(65_536));
+            write(s, rstream_host::PAUSED_FULL, true);
+            consume(s, 0, &0);
+            assert_eq!(
+                capacity(s),
+                65_536,
+                "growth happens once; 64 KiB stays the cap"
+            );
+            super::close(s, s, &0);
+        }
     }
 }
