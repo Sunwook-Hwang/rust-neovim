@@ -410,23 +410,38 @@ pub unsafe extern "C" fn reovim_status_redraw_all(host: *const ScreenHost) {
         }
     }
 }
-/// Returns `true` if `buffer` is currently displayed by any window in the active tabpage.
+/// Redraws statuslines only for windows displaying `buffer`, mirroring
+/// `nvim__redraw({ buf = buffer, statusline = true })` without dirtying `curwin`'s
+/// `redraw_cmdline` or `must_redraw` when `curwin` is a floating window.
 ///
 /// # Safety
 /// `buffer` and `host` must point to live native editor structures on the main thread.
 #[cfg_attr(any(not(feature = "steel"), test), allow(dead_code))]
-pub(crate) unsafe fn buf_displayed_in_tab(buffer: *mut c_void, host: *const ScreenHost) -> bool {
+pub(crate) unsafe fn redraw_buf_statuslines_now(
+    buffer: *mut c_void,
+    host: *const ScreenHost,
+) -> bool {
     // SAFETY: Caller guarantees `host` and its window list are valid on the main thread.
     unsafe {
         let h = &*host;
+        let mut redrawn = false;
         let mut window = first(h);
         while !window.is_null() {
             if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
-                return true;
+                crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(
+                    window,
+                    (*h.highlights()).core(),
+                );
+                crate::statusline::reovim_win_redr_status(window, h.status());
+                crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(
+                    ptr::null_mut(),
+                    (*h.highlights()).core(),
+                );
+                redrawn = true;
             }
             window = load(window, crate::value::window::WIN_NEXT);
         }
-        false
+        redrawn
     }
 }
 

@@ -243,20 +243,21 @@ unsafe fn emit_diagnostic_changed(buf_ptr: *mut c_void, items: &[Diagnostic]) {
             &raw mut data,
         );
         // Mirror Neovim's `nvim.diagnostic.status` augroup (`nvim__redraw({buf, statusline=true})`):
-        // only redraw statuslines and flush UI when `buf_ptr` is actually displayed in a window,
-        // avoiding no-op ruler flushes for background/unloaded buffers (e.g. workspace diagnostics).
+        // redraw statuslines directly on windows displaying `buf_ptr` without calling
+        // `reovim_status_redraw_buf`, so a focused floating window (`w_status_height == 0`)
+        // never gets `redraw_cmdline` / `must_redraw` dirtied.
         let screen = crate::host_tables::screen();
-        if !screen.is_null() && crate::screen::buf_displayed_in_tab(buf_ptr, screen) {
+        if !screen.is_null() {
             let s = &*screen;
             let saved_lazy = *s.lazyredraw();
             let saved_disabled = *s.redrawing_disabled();
             *s.redrawing_disabled() = 0;
             *s.lazyredraw().cast_mut() = 0;
-            crate::screen::reovim_status_redraw_buf(buf_ptr, screen);
-            crate::screen::reovim_redraw_statuslines(screen);
-            let ui = crate::host_tables::ui();
-            if !ui.is_null() {
-                crate::ui::reovim_ui_flush(ui);
+            if crate::screen::redraw_buf_statuslines_now(buf_ptr, screen) {
+                let ui = crate::host_tables::ui();
+                if !ui.is_null() {
+                    crate::ui::reovim_ui_flush(ui);
+                }
             }
             *s.redrawing_disabled() = saved_disabled;
             *s.lazyredraw().cast_mut() = saved_lazy;

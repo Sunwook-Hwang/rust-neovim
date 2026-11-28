@@ -755,6 +755,133 @@ fn picker_read_preview(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     Ok(SteelVal::ListV(lines.into()))
 }
 
+fn parse_vimgrep_line(line: &str, has_col: bool) -> Option<(&str, &str, isize, isize, &str)> {
+    let bytes = line.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel) = line[search_from..].find(':') {
+        let c1 = search_from + rel;
+        let rest1 = &line[c1 + 1..];
+        let rel2 = rest1.find(':')?;
+        let lnum_str = &rest1[..rel2];
+        if !lnum_str.is_empty() && lnum_str.bytes().all(|b| b.is_ascii_digit()) {
+            let c2 = c1 + 1 + rel2;
+            if has_col {
+                let rest2 = &line[c2 + 1..];
+                let Some(rel3) = rest2.find(':') else {
+                    search_from = c1 + 1;
+                    continue;
+                };
+                let col_str = &rest2[..rel3];
+                if !col_str.is_empty() && col_str.bytes().all(|b| b.is_ascii_digit()) {
+                    let lnum = lnum_str.parse::<isize>().ok()?;
+                    let col = col_str.parse::<isize>().ok()?;
+                    let content = &rest2[rel3 + 1..];
+                    return Some((&line[..c1], lnum_str, lnum, col, content));
+                }
+            } else {
+                let lnum = lnum_str.parse::<isize>().ok()?;
+                let content = &line[c2 + 1..];
+                return Some((&line[..c1], lnum_str, lnum, 1, content));
+            }
+        }
+        search_from = c1 + 1;
+        if search_from >= bytes.len() {
+            break;
+        }
+    }
+    None
+}
+
+fn picker_parse_vimgrep(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let SteelVal::StringV(output) = &args[0] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "picker-parse-vimgrep: output must be a string".into(),
+        ));
+    };
+    let SteelVal::StringV(root) = &args[1] else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "picker-parse-vimgrep: root must be a string".into(),
+        ));
+    };
+    let has_col = !matches!(args.get(2), Some(SteelVal::BoolV(false)));
+    let limited = matches!(args.get(3), Some(SteelVal::BoolV(true)));
+    let maximum = match args.get(4) {
+        None => Some(10_000usize),
+        Some(SteelVal::BoolV(false)) => None,
+        Some(SteelVal::IntV(n)) => Some((*n).max(0) as usize),
+        _ => {
+            return Err(SteelErr::new(
+                ErrorKind::TypeMismatch,
+                "picker-parse-vimgrep: maximum must be an integer or #f".into(),
+            ));
+        }
+    };
+
+    let root_s = root.as_str();
+    let mut prefix = String::with_capacity(root_s.len() + 1);
+    prefix.push_str(root_s);
+    prefix.push('/');
+
+    let k_filename = SteelVal::StringV("filename".into());
+    let k_lnum = SteelVal::StringV("lnum".into());
+    let k_col = SteelVal::StringV("col".into());
+    let k_text = SteelVal::StringV("text".into());
+    let k_label = SteelVal::StringV("label".into());
+
+    let s = output.as_str();
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    let mut scanned = 0usize;
+    while maximum.is_none_or(|m| scanned < m) {
+        let line = match s[offset..].find('\n') {
+            Some(rel) => {
+                let l = &s[offset..offset + rel];
+                offset += rel + 1;
+                l
+            }
+            None => {
+                if !limited && offset < s.len() {
+                    let l = &s[offset..];
+                    offset = s.len();
+                    l
+                } else {
+                    break;
+                }
+            }
+        };
+        scanned += 1;
+        if let Some((filename, lnum_str, lnum, col, content)) = parse_vimgrep_line(line, has_col) {
+            let text = truncate_utf8_prefix(content, 300);
+            let label = if let Some(rel_path) = filename.strip_prefix(&prefix) {
+                let short_c = truncate_utf8_prefix(content, 200);
+                let mut lbl =
+                    String::with_capacity(rel_path.len() + 1 + lnum_str.len() + 1 + short_c.len());
+                lbl.push_str(rel_path);
+                lbl.push(':');
+                lbl.push_str(lnum_str);
+                lbl.push(' ');
+                lbl.push_str(short_c);
+                lbl
+            } else {
+                truncate_utf8_prefix(line, 300).to_owned()
+            };
+            let mut map = SteelMap::new();
+            map.insert(k_filename.clone(), SteelVal::StringV(filename.into()));
+            map.insert(k_lnum.clone(), SteelVal::IntV(lnum));
+            map.insert(k_col.clone(), SteelVal::IntV(col));
+            map.insert(k_text.clone(), SteelVal::StringV(text.into()));
+            map.insert(k_label.clone(), SteelVal::StringV(label.into()));
+            out.push(SteelVal::HashMapV(SteelHashMap::from(Gc::new(map))));
+        }
+        if offset >= s.len() {
+            break;
+        }
+    }
+    Ok(SteelVal::ListV(out.into()))
+}
+
 /// Builds the `"rvim/picker"` Steel module.
 pub(crate) fn build_picker_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/picker");
@@ -793,6 +920,11 @@ pub(crate) fn build_picker_module() -> BuiltInModule {
     );
     reg!("picker-strip-prefix", picker_strip_prefix, Arity::Exact(2));
     reg!("picker-parse-osc51", picker_parse_osc51, Arity::Exact(1));
+    reg!(
+        "picker-parse-vimgrep",
+        picker_parse_vimgrep,
+        Arity::Range(2, 5)
+    );
     reg!(
         "picker-read-preview",
         picker_read_preview,
