@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::SystemTime;
 
 use steel::SteelVal;
@@ -547,85 +547,157 @@ fn scan_file_requires(path: &Path) -> Vec<String> {
     out
 }
 
-struct ParallelBatchReport {
-    workers: usize,
-    compiled: usize,
-    results: Vec<Option<RelocatableModuleImage>>,
+struct WaveJob {
+    snap: Arc<steel::steel_vm::engine::CompileWorkerSnapshot>,
+    tasks: Vec<String>,
+    order: Vec<usize>,
+    cursor: AtomicUsize,
+    compiled: AtomicUsize,
+    slots: Vec<Mutex<Option<RelocatableModuleImage>>>,
+    remaining_workers: AtomicUsize,
 }
 
-/// Compile uncached `(require "...")` units in parallel on scoped worker threads using a
-/// `CompileWorkerSnapshot` of `engine`. Workers never execute bytecode; the main thread
-/// validates, applies, and executes every module in exact `init.scm` order.
-fn compile_batch_parallel(
-    engine: &steel::steel_vm::engine::Engine,
-    init_path: &Path,
-    roots: &[PathBuf],
-    tasks: &[(usize, String, Option<PathBuf>)],
-) -> ParallelBatchReport {
-    let workers = tasks.len().min(
-        std::thread::available_parallelism()
-            .map_or(4, |n| n.get())
-            .clamp(2, 4),
-    );
-    // Longest-job-first scheduling by file size so large modules start immediately.
-    let mut order: Vec<usize> = (0..tasks.len()).collect();
-    order.sort_by_key(|&idx| {
-        let size = tasks[idx]
-            .2
-            .as_ref()
-            .and_then(|p| fs::metadata(p).ok())
-            .map_or(0, |m| m.len());
-        std::cmp::Reverse(size)
-    });
+struct PoolShared {
+    state: Mutex<(usize, Option<Arc<WaveJob>>, bool)>,
+    wake_workers: Condvar,
+    wake_main: Condvar,
+}
 
-    let snap = engine.snapshot_compile_state();
-    let roots_arc = Arc::new(roots.to_vec());
-    let cursor = AtomicUsize::new(0);
-    let compiled = AtomicUsize::new(0);
-    let slots: Vec<Mutex<Option<RelocatableModuleImage>>> =
-        (0..tasks.len()).map(|_| Mutex::new(None)).collect();
+/// Reusable worker pool initialized ONCE per consecutive `(require "...")` run so multi-wave
+/// cold startups never re-run `create_compile_worker_engine()` between waves.
+struct ParallelCompilePool {
+    workers: usize,
+    shared: Arc<PoolShared>,
+    handles: Vec<std::thread::JoinHandle<()>>,
+}
 
-    std::thread::scope(|scope| {
+impl ParallelCompilePool {
+    fn new(
+        workers: usize,
+        init_path: PathBuf,
+        roots: Vec<PathBuf>,
+        initial_snap: steel::steel_vm::engine::CompileWorkerSnapshot,
+    ) -> Self {
+        let shared = Arc::new(PoolShared {
+            state: Mutex::new((0, None, false)),
+            wake_workers: Condvar::new(),
+            wake_main: Condvar::new(),
+        });
+        let roots_arc = Arc::new(roots);
+        let init_snap_arc = Arc::new(initial_snap);
+        let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
-            let snap_ref = &snap;
-            let roots_worker = Arc::clone(&roots_arc);
-            let cursor_ref = &cursor;
-            let compiled_ref = &compiled;
-            let order_ref = &order;
-            let slots_ref = &slots;
-            scope.spawn(move || {
+            let shared_w = Arc::clone(&shared);
+            let roots_w = Arc::clone(&roots_arc);
+            let init_snap_w = Arc::clone(&init_snap_arc);
+            let init_path_w = init_path.clone();
+            handles.push(std::thread::spawn(move || {
                 let mut worker =
-                    super::snapshot::create_compile_worker_engine(roots_worker, snap_ref);
-                let cp = worker.capture_worker_checkpoint();
+                    super::snapshot::create_compile_worker_engine(roots_w, &init_snap_w);
+                let mut seen_gen = 0usize;
                 loop {
-                    let pos = cursor_ref.fetch_add(1, Ordering::Relaxed);
-                    if pos >= order_ref.len() {
-                        break;
-                    }
-                    let task_idx = order_ref[pos];
-                    worker.restore_worker_checkpoint(&cp);
-                    if let Ok((_, mod_img)) = worker.compile_and_capture_module_unit(
-                        tasks[task_idx].1.clone(),
-                        init_path.to_path_buf(),
-                    ) {
-                        compiled_ref.fetch_add(1, Ordering::Relaxed);
-                        if let Ok(mut guard) = slots_ref[task_idx].lock() {
-                            *guard = Some(mod_img);
+                    let job = {
+                        let mut guard = shared_w.state.lock().expect("pool lock");
+                        while guard.0 == seen_gen && !guard.2 {
+                            guard = shared_w.wake_workers.wait(guard).expect("pool wait");
+                        }
+                        if guard.2 {
+                            return;
+                        }
+                        seen_gen = guard.0;
+                        guard.1.clone()
+                    };
+                    if let Some(job) = job {
+                        if seen_gen > 1 {
+                            worker.restore_compile_state(&job.snap);
+                        }
+                        let cp = worker.capture_worker_checkpoint();
+                        loop {
+                            let pos = job.cursor.fetch_add(1, Ordering::Relaxed);
+                            if pos >= job.order.len() {
+                                break;
+                            }
+                            let task_idx = job.order[pos];
+                            worker.restore_worker_checkpoint(&cp);
+                            if let Ok((_, mod_img)) = worker.compile_and_capture_module_unit(
+                                job.tasks[task_idx].clone(),
+                                init_path_w.clone(),
+                            ) {
+                                job.compiled.fetch_add(1, Ordering::Relaxed);
+                                if let Ok(mut slot) = job.slots[task_idx].lock() {
+                                    *slot = Some(mod_img);
+                                }
+                            }
+                        }
+                        worker.restore_worker_checkpoint(&cp);
+                        if job.remaining_workers.fetch_sub(1, Ordering::AcqRel) == 1 {
+                            let _guard = shared_w.state.lock().expect("pool lock");
+                            shared_w.wake_main.notify_one();
                         }
                     }
                 }
-            });
+            }));
         }
-    });
+        Self {
+            workers,
+            shared,
+            handles,
+        }
+    }
 
-    let results = slots
-        .into_iter()
-        .map(|m| m.into_inner().ok().flatten())
-        .collect();
-    ParallelBatchReport {
-        workers,
-        compiled: compiled.load(Ordering::Relaxed),
-        results,
+    fn run_wave(
+        &self,
+        snap: steel::steel_vm::engine::CompileWorkerSnapshot,
+        tasks: &[(usize, String, Option<PathBuf>)],
+    ) -> (usize, Vec<Option<RelocatableModuleImage>>) {
+        let mut order: Vec<usize> = (0..tasks.len()).collect();
+        order.sort_by_key(|&idx| {
+            let size = tasks[idx]
+                .2
+                .as_ref()
+                .and_then(|p| fs::metadata(p).ok())
+                .map_or(0, |m| m.len());
+            std::cmp::Reverse(size)
+        });
+        let job = Arc::new(WaveJob {
+            snap: Arc::new(snap),
+            tasks: tasks.iter().map(|(_, s, _)| s.clone()).collect(),
+            order,
+            cursor: AtomicUsize::new(0),
+            compiled: AtomicUsize::new(0),
+            slots: (0..tasks.len()).map(|_| Mutex::new(None)).collect(),
+            remaining_workers: AtomicUsize::new(self.workers),
+        });
+        {
+            let mut guard = self.shared.state.lock().expect("pool lock");
+            guard.0 += 1;
+            guard.1 = Some(Arc::clone(&job));
+            self.shared.wake_workers.notify_all();
+            while job.remaining_workers.load(Ordering::Acquire) > 0 {
+                guard = self.shared.wake_main.wait(guard).expect("pool wait");
+            }
+            guard.1 = None;
+        }
+        let compiled = job.compiled.load(Ordering::Relaxed);
+        let results = job
+            .slots
+            .iter()
+            .map(|m| m.lock().ok().and_then(|mut g| g.take()))
+            .collect();
+        (compiled, results)
+    }
+}
+
+impl Drop for ParallelCompilePool {
+    fn drop(&mut self) {
+        {
+            let mut guard = self.shared.state.lock().expect("pool lock");
+            guard.2 = true;
+            self.shared.wake_workers.notify_all();
+        }
+        for h in self.handles.drain(..) {
+            let _ = h.join();
+        }
     }
 }
 
@@ -712,6 +784,7 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 let mut hits = 0usize;
                 let mut misses = 0usize;
                 let mut par_workers = 0usize;
+                let mut par_pool_inits = 0usize;
                 let mut par_compiled = 0usize;
                 let mut par_applied = 0usize;
                 // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
@@ -831,6 +904,7 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                         wave_ends.push(run_len);
                     }
 
+                    let mut pool: Option<ParallelCompilePool> = None;
                     let mut wave_start = 0usize;
                     for wave_end in wave_ends {
                         let wave_len = wave_end - wave_start;
@@ -859,13 +933,26 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                             && uncached_tasks.len() >= 3
                             && let Some(roots_slice) = roots.as_deref()
                         {
-                            let report =
-                                compile_batch_parallel(engine, path, roots_slice, &uncached_tasks);
-                            par_workers = par_workers.max(report.workers);
-                            par_compiled += report.compiled;
-                            for ((local_off, _, _), img) in
-                                uncached_tasks.iter().zip(report.results)
-                            {
+                            let wave_snap = engine.snapshot_compile_state();
+                            let active_pool = pool.get_or_insert_with(|| {
+                                let w = uncached_count.min(
+                                    std::thread::available_parallelism()
+                                        .map_or(4, |n| n.get())
+                                        .clamp(2, 5),
+                                );
+                                par_workers = par_workers.max(w);
+                                par_pool_inits += w;
+                                ParallelCompilePool::new(
+                                    w,
+                                    path.to_path_buf(),
+                                    roots_slice.to_vec(),
+                                    wave_snap.clone(),
+                                )
+                            });
+                            let (compiled, results) =
+                                active_pool.run_wave(wave_snap, &uncached_tasks);
+                            par_compiled += compiled;
+                            for ((local_off, _, _), img) in uncached_tasks.iter().zip(results) {
                                 par_by_local[*local_off] = img;
                             }
                         }
@@ -944,7 +1031,7 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 }
                 if par_workers > 0
                     && let Ok(msg) = CString::new(format!(
-                        "Steel init parallel (workers={par_workers}, compiled={par_compiled}, applied={par_applied})"
+                        "Steel init parallel (workers={par_workers}, pool_inits={par_pool_inits}, compiled={par_compiled}, applied={par_applied})"
                     ))
                 {
                     crate::startup::trace_steel_startup(&msg);
