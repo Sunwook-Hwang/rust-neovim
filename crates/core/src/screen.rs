@@ -410,6 +410,26 @@ pub unsafe extern "C" fn reovim_status_redraw_all(host: *const ScreenHost) {
         }
     }
 }
+/// Returns `true` if `buffer` is currently displayed by any window in the active tabpage.
+///
+/// # Safety
+/// `buffer` and `host` must point to live native editor structures on the main thread.
+#[cfg_attr(any(not(feature = "steel"), test), allow(dead_code))]
+pub(crate) unsafe fn buf_displayed_in_tab(buffer: *mut c_void, host: *const ScreenHost) -> bool {
+    // SAFETY: Caller guarantees `host` and its window list are valid on the main thread.
+    unsafe {
+        let h = &*host;
+        let mut window = first(h);
+        while !window.is_null() {
+            if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
+                return true;
+            }
+            window = load(window, crate::value::window::WIN_NEXT);
+        }
+        false
+    }
+}
+
 /// # Safety
 /// Buffer and host point to native editor windows and redraw flags.
 pub unsafe extern "C" fn reovim_status_redraw_buf(buffer: *mut c_void, host: *const ScreenHost) {

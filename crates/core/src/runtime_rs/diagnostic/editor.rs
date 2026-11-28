@@ -243,10 +243,10 @@ unsafe fn emit_diagnostic_changed(buf_ptr: *mut c_void, items: &[Diagnostic]) {
             &raw mut data,
         );
         // Mirror Neovim's `nvim.diagnostic.status` augroup (`nvim__redraw({buf, statusline=true})`):
-        // temporarily lift `redrawing_disabled`/`lazyredraw`, redraw statuslines for windows
-        // displaying `buf_ptr`, and flush UI.
+        // only redraw statuslines and flush UI when `buf_ptr` is actually displayed in a window,
+        // avoiding no-op ruler flushes for background/unloaded buffers (e.g. workspace diagnostics).
         let screen = crate::host_tables::screen();
-        if !screen.is_null() {
+        if !screen.is_null() && crate::screen::buf_displayed_in_tab(buf_ptr, screen) {
             let s = &*screen;
             let saved_lazy = *s.lazyredraw();
             let saved_disabled = *s.redrawing_disabled();
