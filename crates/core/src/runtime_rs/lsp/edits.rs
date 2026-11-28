@@ -103,7 +103,7 @@ pub(crate) fn apply_text_edits(
         .enumerate()
         .collect();
     // Upstream's comparator is a total order (index breaks ties), so any sort agrees.
-    ordered.sort_by(|(ia, a), (ib, b)| {
+    ordered.sort_unstable_by(|(ia, a), (ib, b)| {
         (b.start.line, b.start.character, ib).cmp(&(a.start.line, a.start.character, ia))
     });
 

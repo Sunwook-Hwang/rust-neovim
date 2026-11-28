@@ -75,18 +75,6 @@ fn table_name(table: &[&'static str], value: i64) -> Option<&'static str> {
         .and_then(|i| table.get(i).copied())
 }
 
-/// `get_value_set(constants.CodeActionKind)`: the kind values, sorted.
-const CODE_ACTION_KINDS: &[&str] = &[
-    "",
-    "quickfix",
-    "refactor",
-    "refactor.extract",
-    "refactor.inline",
-    "refactor.rewrite",
-    "source",
-    "source.organizeImports",
-];
-
 fn obj(entries: Vec<(&str, Json)>) -> Json {
     Json::Object(
         entries
@@ -96,344 +84,73 @@ fn obj(entries: Vec<(&str, Json)>) -> Json {
     )
 }
 
-fn strs(items: &[&str]) -> Json {
-    Json::Array(items.iter().map(|s| Json::Str(s.to_string())).collect())
-}
-
-fn range(n: i64) -> Json {
-    Json::Array((1..=n).map(Json::Int).collect())
-}
-
-fn t() -> Json {
-    Json::Bool(true)
-}
-
 fn f() -> Json {
     Json::Bool(false)
 }
 
-fn dynamic(on: bool) -> Json {
-    obj(vec![("dynamicRegistration", Json::Bool(on))])
+macro_rules! client_capabilities_json {
+    ($watch_dynamic:literal) => {
+        concat!(
+            r#"{"general":{"positionEncodings":["utf-8","utf-16","utf-32"]},"#,
+            r#""textDocument":{"#,
+            r#""diagnostic":{"dynamicRegistration":true,"tagSupport":{"valueSet":[1,2]},"dataSupport":true,"relatedInformation":true,"relatedDocumentSupport":true},"#,
+            r#""inlayHint":{"dynamicRegistration":true,"resolveSupport":{"properties":["textEdits","tooltip","command","label.location","label.tooltip","label.command"]}},"#,
+            r#""semanticTokens":{"dynamicRegistration":false,"tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable","property","enumMember","event","function","method","macro","keyword","modifier","comment","string","number","regexp","operator","decorator"],"tokenModifiers":["declaration","definition","readonly","static","deprecated","abstract","async","modification","documentation","defaultLibrary"],"formats":["relative"],"requests":{"range":true,"full":{"delta":true}},"overlappingTokenSupport":true,"multilineTokenSupport":true,"serverCancelSupport":false,"augmentsSyntaxTokens":true},"#,
+            r#""synchronization":{"dynamicRegistration":false,"willSave":true,"willSaveWaitUntil":true,"didSave":true},"#,
+            r#""codeAction":{"dynamicRegistration":true,"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports"]}},"isPreferredSupport":true,"dataSupport":true,"resolveSupport":{"properties":["edit","command"]},"disabledSupport":true,"honorsChangeAnnotations":true},"#,
+            r#""codeLens":{"dynamicRegistration":false,"resolveSupport":{"properties":["command"]}},"#,
+            r#""foldingRange":{"dynamicRegistration":false,"lineFoldingOnly":true,"foldingRangeKind":{"valueSet":["comment","imports","region"]},"foldingRange":{"collapsedText":true}},"#,
+            r#""formatting":{"dynamicRegistration":true},"#,
+            r#""rangeFormatting":{"dynamicRegistration":true,"rangesSupport":true},"#,
+            r#""completion":{"dynamicRegistration":false,"completionItem":{"snippetSupport":true,"commitCharactersSupport":false,"preselectSupport":false,"deprecatedSupport":true,"documentationFormat":["markdown","plaintext"],"insertReplaceSupport":true,"resolveSupport":{"properties":["additionalTextEdits","command","documentation"]},"tagSupport":{"valueSet":[1]},"labelDetailsSupport":true},"completionItemKind":{"valueSet":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25]},"completionList":{"itemDefaults":["editRange","insertTextFormat","insertTextMode","data"]},"contextSupport":true},"#,
+            r#""declaration":{"linkSupport":true},"#,
+            r#""definition":{"linkSupport":true,"dynamicRegistration":true},"#,
+            r#""documentLink":{"dynamicRegistration":false,"tooltipSupport":false},"#,
+            r#""implementation":{"linkSupport":true},"#,
+            r#""inlineCompletion":{"dynamicRegistration":false},"#,
+            r#""typeDefinition":{"linkSupport":true},"#,
+            r#""hover":{"dynamicRegistration":true,"contentFormat":["markdown","plaintext"]},"#,
+            r#""signatureHelp":{"dynamicRegistration":false,"signatureInformation":{"activeParameterSupport":true,"noActiveParameterSupport":true,"documentationFormat":["markdown","plaintext"],"parameterInformation":{"labelOffsetSupport":true}}},"#,
+            r#""references":{"dynamicRegistration":false},"#,
+            r#""documentHighlight":{"dynamicRegistration":false},"#,
+            r#""documentSymbol":{"dynamicRegistration":false,"symbolKind":{"valueSet":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26]},"hierarchicalDocumentSymbolSupport":true,"tagSupport":{"valueSet":[1]}},"#,
+            r#""rename":{"dynamicRegistration":true,"prepareSupport":true,"honorsChangeAnnotations":true},"#,
+            r#""publishDiagnostics":{"relatedInformation":true,"tagSupport":{"valueSet":[1,2]},"dataSupport":true},"#,
+            r#""callHierarchy":{"dynamicRegistration":false},"#,
+            r#""colorProvider":{"dynamicRegistration":true},"#,
+            r#""selectionRange":{"dynamicRegistration":false},"#,
+            r#""linkedEditingRange":{"dynamicRegistration":false},"#,
+            r#""onTypeFormatting":{"dynamicRegistration":false}},"#,
+            r#""workspace":{"#,
+            r#""symbol":{"dynamicRegistration":false,"symbolKind":{"valueSet":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26]}},"#,
+            r#""configuration":true,"#,
+            r#""didChangeConfiguration":{"dynamicRegistration":false},"#,
+            r#""workspaceFolders":true,"#,
+            r#""applyEdit":true,"#,
+            r#""workspaceEdit":{"resourceOperations":["rename","create","delete"],"normalizesLineEndings":true,"changeAnnotationSupport":{"groupsOnLabel":true}},"#,
+            r#""semanticTokens":{"refreshSupport":true},"#,
+            r#""didChangeWatchedFiles":{"dynamicRegistration":"#,
+            $watch_dynamic,
+            r#","relativePatternSupport":true},"#,
+            r#""codeLens":{"refreshSupport":true},"#,
+            r#""inlayHint":{"refreshSupport":true},"#,
+            r#""diagnostics":{"refreshSupport":true},"#,
+            r#""fileOperations":{"dynamicRegistration":false,"didCreate":false,"willCreate":false,"didRename":false,"willRename":false,"didDelete":false,"willDelete":false}},"#,
+            r#""window":{"workDoneProgress":true,"showMessage":{"messageActionItem":{"additionalPropertiesSupport":true}},"showDocument":{"support":true}}}"#,
+        )
+    };
 }
 
-fn properties(items: &[&str]) -> Json {
-    obj(vec![("properties", strs(items))])
-}
-
-fn value_set(set: Json) -> Json {
-    obj(vec![("valueSet", set)])
-}
+/// Static JSON payload for `vim.lsp.protocol.make_client_capabilities()`,
+/// parsed via `Json::parse` to avoid ~14 KiB of constructor codegen.
+#[cfg(any(target_os = "macos", windows))]
+const CLIENT_CAPABILITIES_JSON: &str = client_capabilities_json!("true");
+#[cfg(not(any(target_os = "macos", windows)))]
+const CLIENT_CAPABILITIES_JSON: &str = client_capabilities_json!("false");
 
 /// `vim.lsp.protocol.make_client_capabilities()`.
 pub(crate) fn make_client_capabilities() -> Json {
-    let markup = || strs(&["markdown", "plaintext"]);
-    let diagnostic_tags = || value_set(range(2));
-    let text_document = obj(vec![
-        (
-            "diagnostic",
-            obj(vec![
-                ("dynamicRegistration", t()),
-                ("tagSupport", diagnostic_tags()),
-                ("dataSupport", t()),
-                ("relatedInformation", t()),
-                ("relatedDocumentSupport", t()),
-            ]),
-        ),
-        (
-            "inlayHint",
-            obj(vec![
-                ("dynamicRegistration", t()),
-                (
-                    "resolveSupport",
-                    properties(&[
-                        "textEdits",
-                        "tooltip",
-                        "command",
-                        "label.location",
-                        "label.tooltip",
-                        "label.command",
-                    ]),
-                ),
-            ]),
-        ),
-        (
-            "semanticTokens",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                (
-                    "tokenTypes",
-                    strs(&[
-                        "namespace",
-                        "type",
-                        "class",
-                        "enum",
-                        "interface",
-                        "struct",
-                        "typeParameter",
-                        "parameter",
-                        "variable",
-                        "property",
-                        "enumMember",
-                        "event",
-                        "function",
-                        "method",
-                        "macro",
-                        "keyword",
-                        "modifier",
-                        "comment",
-                        "string",
-                        "number",
-                        "regexp",
-                        "operator",
-                        "decorator",
-                    ]),
-                ),
-                (
-                    "tokenModifiers",
-                    strs(&[
-                        "declaration",
-                        "definition",
-                        "readonly",
-                        "static",
-                        "deprecated",
-                        "abstract",
-                        "async",
-                        "modification",
-                        "documentation",
-                        "defaultLibrary",
-                    ]),
-                ),
-                ("formats", strs(&["relative"])),
-                (
-                    "requests",
-                    obj(vec![("range", t()), ("full", obj(vec![("delta", t())]))]),
-                ),
-                ("overlappingTokenSupport", t()),
-                ("multilineTokenSupport", t()),
-                ("serverCancelSupport", f()),
-                ("augmentsSyntaxTokens", t()),
-            ]),
-        ),
-        (
-            "synchronization",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                ("willSave", t()),
-                ("willSaveWaitUntil", t()),
-                ("didSave", t()),
-            ]),
-        ),
-        (
-            "codeAction",
-            obj(vec![
-                ("dynamicRegistration", t()),
-                (
-                    "codeActionLiteralSupport",
-                    obj(vec![("codeActionKind", value_set(strs(CODE_ACTION_KINDS)))]),
-                ),
-                ("isPreferredSupport", t()),
-                ("dataSupport", t()),
-                ("resolveSupport", properties(&["edit", "command"])),
-                ("disabledSupport", t()),
-                ("honorsChangeAnnotations", t()),
-            ]),
-        ),
-        (
-            "codeLens",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                ("resolveSupport", properties(&["command"])),
-            ]),
-        ),
-        (
-            "foldingRange",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                ("lineFoldingOnly", t()),
-                (
-                    "foldingRangeKind",
-                    value_set(strs(&["comment", "imports", "region"])),
-                ),
-                ("foldingRange", obj(vec![("collapsedText", t())])),
-            ]),
-        ),
-        ("formatting", dynamic(true)),
-        (
-            "rangeFormatting",
-            obj(vec![("dynamicRegistration", t()), ("rangesSupport", t())]),
-        ),
-        (
-            "completion",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                (
-                    "completionItem",
-                    obj(vec![
-                        ("snippetSupport", t()),
-                        ("commitCharactersSupport", f()),
-                        ("preselectSupport", f()),
-                        ("deprecatedSupport", t()),
-                        ("documentationFormat", markup()),
-                        ("insertReplaceSupport", t()),
-                        (
-                            "resolveSupport",
-                            properties(&["additionalTextEdits", "command", "documentation"]),
-                        ),
-                        ("tagSupport", value_set(range(1))),
-                        ("labelDetailsSupport", t()),
-                    ]),
-                ),
-                ("completionItemKind", value_set(range(25))),
-                (
-                    "completionList",
-                    obj(vec![(
-                        "itemDefaults",
-                        strs(&["editRange", "insertTextFormat", "insertTextMode", "data"]),
-                    )]),
-                ),
-                ("contextSupport", t()),
-            ]),
-        ),
-        ("declaration", obj(vec![("linkSupport", t())])),
-        (
-            "definition",
-            obj(vec![("linkSupport", t()), ("dynamicRegistration", t())]),
-        ),
-        (
-            "documentLink",
-            obj(vec![("dynamicRegistration", f()), ("tooltipSupport", f())]),
-        ),
-        ("implementation", obj(vec![("linkSupport", t())])),
-        ("inlineCompletion", dynamic(false)),
-        ("typeDefinition", obj(vec![("linkSupport", t())])),
-        (
-            "hover",
-            obj(vec![
-                ("dynamicRegistration", t()),
-                ("contentFormat", markup()),
-            ]),
-        ),
-        (
-            "signatureHelp",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                (
-                    "signatureInformation",
-                    obj(vec![
-                        ("activeParameterSupport", t()),
-                        ("noActiveParameterSupport", t()),
-                        ("documentationFormat", markup()),
-                        (
-                            "parameterInformation",
-                            obj(vec![("labelOffsetSupport", t())]),
-                        ),
-                    ]),
-                ),
-            ]),
-        ),
-        ("references", dynamic(false)),
-        ("documentHighlight", dynamic(false)),
-        (
-            "documentSymbol",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                ("symbolKind", value_set(range(26))),
-                ("hierarchicalDocumentSymbolSupport", t()),
-                ("tagSupport", value_set(range(1))),
-            ]),
-        ),
-        (
-            "rename",
-            obj(vec![
-                ("dynamicRegistration", t()),
-                ("prepareSupport", t()),
-                ("honorsChangeAnnotations", t()),
-            ]),
-        ),
-        (
-            "publishDiagnostics",
-            obj(vec![
-                ("relatedInformation", t()),
-                ("tagSupport", diagnostic_tags()),
-                ("dataSupport", t()),
-            ]),
-        ),
-        ("callHierarchy", dynamic(false)),
-        ("colorProvider", dynamic(true)),
-        ("selectionRange", dynamic(false)),
-        ("linkedEditingRange", dynamic(false)),
-        ("onTypeFormatting", dynamic(false)),
-    ]);
-    // Upstream advertises dynamic file watching only where its watcher is
-    // recursive (`sysname == 'Darwin' or 'Windows_NT'`).
-    let watch_dynamic = cfg!(any(target_os = "macos", windows));
-    let workspace = obj(vec![
-        (
-            "symbol",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                ("symbolKind", value_set(range(26))),
-            ]),
-        ),
-        ("configuration", t()),
-        ("didChangeConfiguration", dynamic(false)),
-        ("workspaceFolders", t()),
-        ("applyEdit", t()),
-        (
-            "workspaceEdit",
-            obj(vec![
-                ("resourceOperations", strs(&["rename", "create", "delete"])),
-                ("normalizesLineEndings", t()),
-                ("changeAnnotationSupport", obj(vec![("groupsOnLabel", t())])),
-            ]),
-        ),
-        ("semanticTokens", obj(vec![("refreshSupport", t())])),
-        (
-            "didChangeWatchedFiles",
-            obj(vec![
-                ("dynamicRegistration", Json::Bool(watch_dynamic)),
-                ("relativePatternSupport", t()),
-            ]),
-        ),
-        ("codeLens", obj(vec![("refreshSupport", t())])),
-        ("inlayHint", obj(vec![("refreshSupport", t())])),
-        ("diagnostics", obj(vec![("refreshSupport", t())])),
-        (
-            "fileOperations",
-            obj(vec![
-                ("dynamicRegistration", f()),
-                ("didCreate", f()),
-                ("willCreate", f()),
-                ("didRename", f()),
-                ("willRename", f()),
-                ("didDelete", f()),
-                ("willDelete", f()),
-            ]),
-        ),
-    ]);
-    let window = obj(vec![
-        ("workDoneProgress", t()),
-        (
-            "showMessage",
-            obj(vec![(
-                "messageActionItem",
-                obj(vec![("additionalPropertiesSupport", t())]),
-            )]),
-        ),
-        ("showDocument", obj(vec![("support", t())])),
-    ]);
-    obj(vec![
-        (
-            "general",
-            obj(vec![(
-                "positionEncodings",
-                strs(&["utf-8", "utf-16", "utf-32"]),
-            )]),
-        ),
-        ("textDocument", text_document),
-        ("workspace", workspace),
-        ("window", window),
-    ])
+    Json::parse(CLIENT_CAPABILITIES_JSON.as_bytes()).expect("valid static client capabilities JSON")
 }
 
 /// `protocol.TextDocumentSyncKind` values (None, Full, Incremental).
@@ -497,50 +214,110 @@ pub(crate) fn truthy(value: Option<&Json>) -> bool {
 
 /// `protocol._provider_to_client_registration`.
 pub(crate) fn provider_to_client_registration(provider: &str) -> Option<&'static [&'static str]> {
-    Some(match provider {
-        "callHierarchyProvider" => &["textDocument", "callHierarchy"],
-        "codeActionProvider" => &["textDocument", "codeAction"],
-        "codeLensProvider" => &["textDocument", "codeLens"],
-        "colorProvider" => &["textDocument", "colorProvider"],
-        "completionProvider" => &["textDocument", "completion"],
-        "declarationProvider" => &["textDocument", "declaration"],
-        "definitionProvider" => &["textDocument", "definition"],
-        "diagnosticProvider" => &["textDocument", "diagnostic"],
-        "documentFormattingProvider" => &["textDocument", "formatting"],
-        "documentHighlightProvider" => &["textDocument", "documentHighlight"],
-        "documentLinkProvider" => &["textDocument", "documentLink"],
-        "documentOnTypeFormattingProvider" => &["textDocument", "onTypeFormatting"],
-        "documentRangeFormattingProvider" => &["textDocument", "rangeFormatting"],
-        "documentSymbolProvider" => &["textDocument", "documentSymbol"],
-        "executeCommandProvider" => &["workspace", "executeCommand"],
-        "foldingRangeProvider" => &["textDocument", "foldingRange"],
-        "hoverProvider" => &["textDocument", "hover"],
-        "implementationProvider" => &["textDocument", "implementation"],
-        "inlayHintProvider" => &["textDocument", "inlayHint"],
-        "inlineCompletionProvider" => &["textDocument", "inlineCompletion"],
-        "inlineValueProvider" => &["textDocument", "inlineValue"],
-        "linkedEditingRangeProvider" => &["textDocument", "linkedEditingRange"],
-        "monikerProvider" => &["textDocument", "moniker"],
-        "referencesProvider" => &["textDocument", "references"],
-        "renameProvider" => &["textDocument", "rename"],
-        "selectionRangeProvider" => &["textDocument", "selectionRange"],
-        "semanticTokensProvider" => &["textDocument", "semanticTokens"],
-        "signatureHelpProvider" => &["textDocument", "signatureHelp"],
-        "textDocumentSync" => &["textDocument", "synchronization"],
-        "typeDefinitionProvider" => &["textDocument", "typeDefinition"],
-        "typeHierarchyProvider" => &["textDocument", "typeHierarchy"],
-        "workspace/didChangeConfiguration" => &["workspace", "didChangeConfiguration"],
-        "workspace/didChangeWatchedFiles" => &["workspace", "didChangeWatchedFiles"],
-        "workspace/didCreateFiles" => &["workspace", "fileOperations", "didCreate"],
-        "workspace/didDeleteFiles" => &["workspace", "fileOperations", "didDelete"],
-        "workspace/didRenameFiles" => &["workspace", "fileOperations", "didRename"],
-        "workspace/textDocumentContent" => &["workspace", "textDocumentContent"],
-        "workspace/willCreateFiles" => &["workspace", "fileOperations", "willCreate"],
-        "workspace/willDeleteFiles" => &["workspace", "fileOperations", "willDelete"],
-        "workspace/willRenameFiles" => &["workspace", "fileOperations", "willRename"],
-        "workspaceSymbolProvider" => &["workspace", "symbol"],
-        _ => return None,
-    })
+    const TABLE: &[(&str, &[&str])] = &[
+        ("callHierarchyProvider", &["textDocument", "callHierarchy"]),
+        ("codeActionProvider", &["textDocument", "codeAction"]),
+        ("codeLensProvider", &["textDocument", "codeLens"]),
+        ("colorProvider", &["textDocument", "colorProvider"]),
+        ("completionProvider", &["textDocument", "completion"]),
+        ("declarationProvider", &["textDocument", "declaration"]),
+        ("definitionProvider", &["textDocument", "definition"]),
+        ("diagnosticProvider", &["textDocument", "diagnostic"]),
+        (
+            "documentFormattingProvider",
+            &["textDocument", "formatting"],
+        ),
+        (
+            "documentHighlightProvider",
+            &["textDocument", "documentHighlight"],
+        ),
+        ("documentLinkProvider", &["textDocument", "documentLink"]),
+        (
+            "documentOnTypeFormattingProvider",
+            &["textDocument", "onTypeFormatting"],
+        ),
+        (
+            "documentRangeFormattingProvider",
+            &["textDocument", "rangeFormatting"],
+        ),
+        (
+            "documentSymbolProvider",
+            &["textDocument", "documentSymbol"],
+        ),
+        ("executeCommandProvider", &["workspace", "executeCommand"]),
+        ("foldingRangeProvider", &["textDocument", "foldingRange"]),
+        ("hoverProvider", &["textDocument", "hover"]),
+        (
+            "implementationProvider",
+            &["textDocument", "implementation"],
+        ),
+        ("inlayHintProvider", &["textDocument", "inlayHint"]),
+        (
+            "inlineCompletionProvider",
+            &["textDocument", "inlineCompletion"],
+        ),
+        ("inlineValueProvider", &["textDocument", "inlineValue"]),
+        (
+            "linkedEditingRangeProvider",
+            &["textDocument", "linkedEditingRange"],
+        ),
+        ("monikerProvider", &["textDocument", "moniker"]),
+        ("referencesProvider", &["textDocument", "references"]),
+        ("renameProvider", &["textDocument", "rename"]),
+        (
+            "selectionRangeProvider",
+            &["textDocument", "selectionRange"],
+        ),
+        (
+            "semanticTokensProvider",
+            &["textDocument", "semanticTokens"],
+        ),
+        ("signatureHelpProvider", &["textDocument", "signatureHelp"]),
+        ("textDocumentSync", &["textDocument", "synchronization"]),
+        (
+            "typeDefinitionProvider",
+            &["textDocument", "typeDefinition"],
+        ),
+        ("typeHierarchyProvider", &["textDocument", "typeHierarchy"]),
+        (
+            "workspace/didChangeConfiguration",
+            &["workspace", "didChangeConfiguration"],
+        ),
+        (
+            "workspace/didChangeWatchedFiles",
+            &["workspace", "didChangeWatchedFiles"],
+        ),
+        (
+            "workspace/didCreateFiles",
+            &["workspace", "fileOperations", "didCreate"],
+        ),
+        (
+            "workspace/didDeleteFiles",
+            &["workspace", "fileOperations", "didDelete"],
+        ),
+        (
+            "workspace/didRenameFiles",
+            &["workspace", "fileOperations", "didRename"],
+        ),
+        (
+            "workspace/textDocumentContent",
+            &["workspace", "textDocumentContent"],
+        ),
+        (
+            "workspace/willCreateFiles",
+            &["workspace", "fileOperations", "willCreate"],
+        ),
+        (
+            "workspace/willDeleteFiles",
+            &["workspace", "fileOperations", "willDelete"],
+        ),
+        (
+            "workspace/willRenameFiles",
+            &["workspace", "fileOperations", "willRename"],
+        ),
+        ("workspaceSymbolProvider", &["workspace", "symbol"]),
+    ];
+    TABLE.iter().find(|&&(k, _)| k == provider).map(|&(_, v)| v)
 }
 
 /// `protocol._request_name_to_server_capability`. Self-mapped methods
@@ -586,133 +363,219 @@ pub(crate) fn request_name_to_server_capability(method: &str) -> Option<Vec<&str
     if let Some(m) = SELF_MAPPED.iter().find(|m| **m == method) {
         return Some(vec![m]);
     }
-    let path: &[&str] = match method {
-        "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls" => &["callHierarchyProvider"],
-        "codeAction/resolve" => &["codeActionProvider", "resolveProvider"],
-        "codeLens/resolve" => &["codeLensProvider", "resolveProvider"],
-        "completionItem/resolve" => &["completionProvider", "resolveProvider"],
-        "documentLink/resolve" => &["documentLinkProvider", "resolveProvider"],
-        "inlayHint/resolve" => &["inlayHintProvider", "resolveProvider"],
-        "textDocument/codeAction" => &["codeActionProvider"],
-        "textDocument/codeLens" => &["codeLensProvider"],
-        "textDocument/colorPresentation" | "textDocument/documentColor" => &["colorProvider"],
-        "textDocument/completion" => &["completionProvider"],
-        "textDocument/declaration" => &["declarationProvider"],
-        "textDocument/definition" => &["definitionProvider"],
-        "textDocument/diagnostic" => &["diagnosticProvider"],
-        "textDocument/didChange" => &["textDocumentSync"],
-        "textDocument/didClose" | "textDocument/didOpen" => &["textDocumentSync", "openClose"],
-        "textDocument/didSave" => &["textDocumentSync", "save"],
-        "textDocument/documentHighlight" => &["documentHighlightProvider"],
-        "textDocument/documentLink" => &["documentLinkProvider"],
-        "textDocument/documentSymbol" => &["documentSymbolProvider"],
-        "textDocument/foldingRange" => &["foldingRangeProvider"],
-        "textDocument/formatting" => &["documentFormattingProvider"],
-        "textDocument/hover" => &["hoverProvider"],
-        "textDocument/implementation" => &["implementationProvider"],
-        "textDocument/inlayHint" => &["inlayHintProvider"],
-        "textDocument/inlineCompletion" => &["inlineCompletionProvider"],
-        "textDocument/inlineValue" => &["inlineValueProvider"],
-        "textDocument/linkedEditingRange" => &["linkedEditingRangeProvider"],
-        "textDocument/moniker" => &["monikerProvider"],
-        "textDocument/onTypeFormatting" => &["documentOnTypeFormattingProvider"],
-        "textDocument/prepareCallHierarchy" => &["callHierarchyProvider"],
-        "textDocument/prepareRename" => &["renameProvider", "prepareProvider"],
-        "textDocument/prepareTypeHierarchy" => &["typeHierarchyProvider"],
-        "textDocument/rangeFormatting" => &["documentRangeFormattingProvider"],
-        "textDocument/rangesFormatting" => &["documentRangeFormattingProvider", "rangesSupport"],
-        "textDocument/references" => &["referencesProvider"],
-        "textDocument/rename" => &["renameProvider"],
-        "textDocument/selectionRange" => &["selectionRangeProvider"],
-        "textDocument/semanticTokens/full" | "textDocument/semanticTokens" => {
-            &["semanticTokensProvider"]
-        }
-        "textDocument/semanticTokens/full/delta" => &["semanticTokensProvider", "full", "delta"],
-        "textDocument/semanticTokens/range" => &["semanticTokensProvider", "range"],
-        "textDocument/signatureHelp" => &["signatureHelpProvider"],
-        "textDocument/typeDefinition" => &["typeDefinitionProvider"],
-        "textDocument/willSave" => &["textDocumentSync", "willSave"],
-        "textDocument/willSaveWaitUntil" => &["textDocumentSync", "willSaveWaitUntil"],
-        "workspaceSymbol/resolve" => &["workspaceSymbolProvider", "resolveProvider"],
-        "workspace/diagnostic" => &["diagnosticProvider", "workspaceDiagnostics"],
-        "workspace/didChangeWorkspaceFolders" => {
-            &["workspace", "workspaceFolders", "changeNotifications"]
-        }
-        "workspace/didCreateFiles" => &["workspace", "fileOperations", "didCreate"],
-        "workspace/didDeleteFiles" => &["workspace", "fileOperations", "didDelete"],
-        "workspace/didRenameFiles" => &["workspace", "fileOperations", "didRename"],
-        "workspace/executeCommand" => &["executeCommandProvider"],
-        "workspace/symbol" => &["workspaceSymbolProvider"],
-        "workspace/textDocumentContent" => &["workspace", "textDocumentContent"],
-        "workspace/willCreateFiles" => &["workspace", "fileOperations", "willCreate"],
-        "workspace/willDeleteFiles" => &["workspace", "fileOperations", "willDelete"],
-        "workspace/willRenameFiles" => &["workspace", "fileOperations", "willRename"],
-        "workspace/workspaceFolders" => &["workspace", "workspaceFolders"],
-        _ => return None,
-    };
-    Some(path.to_vec())
+    const TABLE: &[(&str, &[&str])] = &[
+        ("callHierarchy/incomingCalls", &["callHierarchyProvider"]),
+        ("callHierarchy/outgoingCalls", &["callHierarchyProvider"]),
+        (
+            "codeAction/resolve",
+            &["codeActionProvider", "resolveProvider"],
+        ),
+        ("codeLens/resolve", &["codeLensProvider", "resolveProvider"]),
+        (
+            "completionItem/resolve",
+            &["completionProvider", "resolveProvider"],
+        ),
+        (
+            "documentLink/resolve",
+            &["documentLinkProvider", "resolveProvider"],
+        ),
+        (
+            "inlayHint/resolve",
+            &["inlayHintProvider", "resolveProvider"],
+        ),
+        ("textDocument/codeAction", &["codeActionProvider"]),
+        ("textDocument/codeLens", &["codeLensProvider"]),
+        ("textDocument/colorPresentation", &["colorProvider"]),
+        ("textDocument/documentColor", &["colorProvider"]),
+        ("textDocument/completion", &["completionProvider"]),
+        ("textDocument/declaration", &["declarationProvider"]),
+        ("textDocument/definition", &["definitionProvider"]),
+        ("textDocument/diagnostic", &["diagnosticProvider"]),
+        ("textDocument/didChange", &["textDocumentSync"]),
+        ("textDocument/didClose", &["textDocumentSync", "openClose"]),
+        ("textDocument/didOpen", &["textDocumentSync", "openClose"]),
+        ("textDocument/didSave", &["textDocumentSync", "save"]),
+        (
+            "textDocument/documentHighlight",
+            &["documentHighlightProvider"],
+        ),
+        ("textDocument/documentLink", &["documentLinkProvider"]),
+        ("textDocument/documentSymbol", &["documentSymbolProvider"]),
+        ("textDocument/foldingRange", &["foldingRangeProvider"]),
+        ("textDocument/formatting", &["documentFormattingProvider"]),
+        ("textDocument/hover", &["hoverProvider"]),
+        ("textDocument/implementation", &["implementationProvider"]),
+        ("textDocument/inlayHint", &["inlayHintProvider"]),
+        (
+            "textDocument/inlineCompletion",
+            &["inlineCompletionProvider"],
+        ),
+        ("textDocument/inlineValue", &["inlineValueProvider"]),
+        (
+            "textDocument/linkedEditingRange",
+            &["linkedEditingRangeProvider"],
+        ),
+        ("textDocument/moniker", &["monikerProvider"]),
+        (
+            "textDocument/onTypeFormatting",
+            &["documentOnTypeFormattingProvider"],
+        ),
+        (
+            "textDocument/prepareCallHierarchy",
+            &["callHierarchyProvider"],
+        ),
+        (
+            "textDocument/prepareRename",
+            &["renameProvider", "prepareProvider"],
+        ),
+        (
+            "textDocument/prepareTypeHierarchy",
+            &["typeHierarchyProvider"],
+        ),
+        (
+            "textDocument/rangeFormatting",
+            &["documentRangeFormattingProvider"],
+        ),
+        (
+            "textDocument/rangesFormatting",
+            &["documentRangeFormattingProvider", "rangesSupport"],
+        ),
+        ("textDocument/references", &["referencesProvider"]),
+        ("textDocument/rename", &["renameProvider"]),
+        ("textDocument/selectionRange", &["selectionRangeProvider"]),
+        (
+            "textDocument/semanticTokens/full",
+            &["semanticTokensProvider"],
+        ),
+        ("textDocument/semanticTokens", &["semanticTokensProvider"]),
+        (
+            "textDocument/semanticTokens/full/delta",
+            &["semanticTokensProvider", "full", "delta"],
+        ),
+        (
+            "textDocument/semanticTokens/range",
+            &["semanticTokensProvider", "range"],
+        ),
+        ("textDocument/signatureHelp", &["signatureHelpProvider"]),
+        ("textDocument/typeDefinition", &["typeDefinitionProvider"]),
+        ("textDocument/willSave", &["textDocumentSync", "willSave"]),
+        (
+            "textDocument/willSaveWaitUntil",
+            &["textDocumentSync", "willSaveWaitUntil"],
+        ),
+        (
+            "workspaceSymbol/resolve",
+            &["workspaceSymbolProvider", "resolveProvider"],
+        ),
+        (
+            "workspace/diagnostic",
+            &["diagnosticProvider", "workspaceDiagnostics"],
+        ),
+        (
+            "workspace/didChangeWorkspaceFolders",
+            &["workspace", "workspaceFolders", "changeNotifications"],
+        ),
+        (
+            "workspace/didCreateFiles",
+            &["workspace", "fileOperations", "didCreate"],
+        ),
+        (
+            "workspace/didDeleteFiles",
+            &["workspace", "fileOperations", "didDelete"],
+        ),
+        (
+            "workspace/didRenameFiles",
+            &["workspace", "fileOperations", "didRename"],
+        ),
+        ("workspace/executeCommand", &["executeCommandProvider"]),
+        ("workspace/symbol", &["workspaceSymbolProvider"]),
+        (
+            "workspace/textDocumentContent",
+            &["workspace", "textDocumentContent"],
+        ),
+        (
+            "workspace/willCreateFiles",
+            &["workspace", "fileOperations", "willCreate"],
+        ),
+        (
+            "workspace/willDeleteFiles",
+            &["workspace", "fileOperations", "willDelete"],
+        ),
+        (
+            "workspace/willRenameFiles",
+            &["workspace", "fileOperations", "willRename"],
+        ),
+        (
+            "workspace/workspaceFolders",
+            &["workspace", "workspaceFolders"],
+        ),
+    ];
+    TABLE
+        .iter()
+        .find(|&&(k, _)| k == method)
+        .map(|&(_, path)| path.to_vec())
 }
 
 /// `protocol._method_supports_dynamic_registration`.
 pub(crate) fn method_supports_dynamic_registration(method: &str) -> bool {
-    matches!(
-        method,
-        "notebookDocument/didChange"
-            | "notebookDocument/didClose"
-            | "notebookDocument/didOpen"
-            | "notebookDocument/didSave"
-            | "textDocument/codeAction"
-            | "textDocument/codeLens"
-            | "textDocument/colorPresentation"
-            | "textDocument/completion"
-            | "textDocument/declaration"
-            | "textDocument/definition"
-            | "textDocument/diagnostic"
-            | "textDocument/didChange"
-            | "textDocument/didClose"
-            | "textDocument/didOpen"
-            | "textDocument/didSave"
-            | "textDocument/documentColor"
-            | "textDocument/documentHighlight"
-            | "textDocument/documentLink"
-            | "textDocument/documentSymbol"
-            | "textDocument/foldingRange"
-            | "textDocument/formatting"
-            | "textDocument/hover"
-            | "textDocument/implementation"
-            | "textDocument/inlayHint"
-            | "textDocument/inlineCompletion"
-            | "textDocument/inlineValue"
-            | "textDocument/linkedEditingRange"
-            | "textDocument/moniker"
-            | "textDocument/onTypeFormatting"
-            | "textDocument/prepareCallHierarchy"
-            | "textDocument/prepareTypeHierarchy"
-            | "textDocument/rangeFormatting"
-            | "textDocument/rangesFormatting"
-            | "textDocument/references"
-            | "textDocument/rename"
-            | "textDocument/selectionRange"
-            | "textDocument/semanticTokens/full"
-            | "textDocument/semanticTokens/full/delta"
-            | "textDocument/semanticTokens/range"
-            | "textDocument/signatureHelp"
-            | "textDocument/typeDefinition"
-            | "textDocument/willSave"
-            | "textDocument/willSaveWaitUntil"
-            | "workspace/didChangeConfiguration"
-            | "workspace/didChangeWatchedFiles"
-            | "workspace/didChangeWorkspaceFolders"
-            | "workspace/didCreateFiles"
-            | "workspace/didDeleteFiles"
-            | "workspace/didRenameFiles"
-            | "workspace/executeCommand"
-            | "workspace/symbol"
-            | "workspace/textDocumentContent"
-            | "workspace/willCreateFiles"
-            | "workspace/willDeleteFiles"
-            | "workspace/willRenameFiles"
-    )
+    const METHODS: &[&str] = &[
+        "notebookDocument/didChange",
+        "notebookDocument/didClose",
+        "notebookDocument/didOpen",
+        "notebookDocument/didSave",
+        "textDocument/codeAction",
+        "textDocument/codeLens",
+        "textDocument/colorPresentation",
+        "textDocument/completion",
+        "textDocument/declaration",
+        "textDocument/definition",
+        "textDocument/diagnostic",
+        "textDocument/didChange",
+        "textDocument/didClose",
+        "textDocument/didOpen",
+        "textDocument/didSave",
+        "textDocument/documentColor",
+        "textDocument/documentHighlight",
+        "textDocument/documentLink",
+        "textDocument/documentSymbol",
+        "textDocument/foldingRange",
+        "textDocument/formatting",
+        "textDocument/hover",
+        "textDocument/implementation",
+        "textDocument/inlayHint",
+        "textDocument/inlineCompletion",
+        "textDocument/inlineValue",
+        "textDocument/linkedEditingRange",
+        "textDocument/moniker",
+        "textDocument/onTypeFormatting",
+        "textDocument/prepareCallHierarchy",
+        "textDocument/prepareTypeHierarchy",
+        "textDocument/rangeFormatting",
+        "textDocument/rangesFormatting",
+        "textDocument/references",
+        "textDocument/rename",
+        "textDocument/selectionRange",
+        "textDocument/semanticTokens/full",
+        "textDocument/semanticTokens/full/delta",
+        "textDocument/semanticTokens/range",
+        "textDocument/signatureHelp",
+        "textDocument/typeDefinition",
+        "textDocument/willSave",
+        "textDocument/willSaveWaitUntil",
+        "workspace/didChangeConfiguration",
+        "workspace/didChangeWatchedFiles",
+        "workspace/didChangeWorkspaceFolders",
+        "workspace/didCreateFiles",
+        "workspace/didDeleteFiles",
+        "workspace/didRenameFiles",
+        "workspace/executeCommand",
+        "workspace/symbol",
+        "workspace/textDocumentContent",
+        "workspace/willCreateFiles",
+        "workspace/willDeleteFiles",
+        "workspace/willRenameFiles",
+    ];
+    METHODS.contains(&method)
 }
 
 /// `protocol._method_supports_static_registration`.

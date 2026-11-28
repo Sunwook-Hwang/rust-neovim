@@ -115,7 +115,7 @@ fn collect_scm_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
         return;
     };
     let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    entries.sort();
+    entries.sort_unstable();
     for path in entries {
         if is_queries_path(&path) {
             continue;

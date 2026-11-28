@@ -231,7 +231,7 @@ impl LanguageTree {
 
         let mut desired: BTreeMap<String, Vec<Vec<ByteRange>>> = BTreeMap::new();
         for (lang, mut ranges) in grouped_combined {
-            ranges.sort_by_key(|r| (r.start_byte, r.end_byte));
+            ranges.sort_unstable_by_key(|r| (r.start_byte, r.end_byte));
             desired.entry(lang).or_default().push(ranges);
         }
         for (lang, regions) in grouped_separate {

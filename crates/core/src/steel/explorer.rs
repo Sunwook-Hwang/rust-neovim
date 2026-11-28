@@ -197,7 +197,7 @@ fn scan_and_sort_dir(dir: &str, hidden: bool, sort_key: &str, reverse: bool) -> 
         });
     }
 
-    items.sort_by(|a, b| {
+    items.sort_unstable_by(|a, b| {
         if a.is_dir != b.is_dir {
             return if a.is_dir {
                 Ordering::Less

@@ -296,9 +296,9 @@ impl FiletypeRegistry {
                 }
             }
             self.user_pattern_pos
-                .sort_by(|a, b| b.priority.cmp(&a.priority).then(a.order.cmp(&b.order)));
+                .sort_unstable_by(|a, b| b.priority.cmp(&a.priority).then(a.order.cmp(&b.order)));
             self.user_pattern_neg
-                .sort_by(|a, b| b.priority.cmp(&a.priority).then(a.order.cmp(&b.order)));
+                .sort_unstable_by(|a, b| b.priority.cmp(&a.priority).then(a.order.cmp(&b.order)));
         }
     }
 

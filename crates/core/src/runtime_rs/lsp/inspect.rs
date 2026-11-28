@@ -147,7 +147,7 @@ fn put_value(out: &mut String, value: &Json, level: usize, newline: &str, indent
                 return;
             }
             let mut keys: Vec<&(String, Json)> = map.iter().collect();
-            keys.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+            keys.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
             out.push('{');
             for (i, (k, v)) in keys.into_iter().enumerate() {
                 if i > 0 {

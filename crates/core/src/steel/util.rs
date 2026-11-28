@@ -333,7 +333,7 @@ fn write_inspect(val: &Object, depth: usize, newline: &str, indent: &str, out: &
             }
             let mut sorted: Vec<(&str, &Object)> =
                 pairs.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            sorted.sort_by(|a, b| a.0.cmp(b.0));
+            sorted.sort_unstable_by(|a, b| a.0.cmp(b.0));
             out.push('{');
             out.push_str(newline);
             for (i, (k, v)) in sorted.iter().enumerate() {

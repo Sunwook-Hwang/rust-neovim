@@ -1001,7 +1001,16 @@ enum KeyRaw {
 
 struct KeyEntry {
     escaped: Vec<u8>,
+    order: usize,
     raw: KeyRaw,
+}
+
+fn sort_key_entries(entries: &mut [KeyEntry]) {
+    entries.sort_unstable_by(|a, b| {
+        a.escaped
+            .cmp(&b.escaped)
+            .then_with(|| a.order.cmp(&b.order))
+    });
 }
 
 fn append_newline_and_indent(out: &mut Vec<u8>, indent: &[u8], depth: usize) {
@@ -1130,6 +1139,7 @@ unsafe fn encode_object(
                     append_escaped_bytes(bytes, opts.escape_slash, &mut escaped);
                     KeyEntry {
                         escaped,
+                        order: entries.len(),
                         raw: KeyRaw::Str(bytes.to_vec()),
                     }
                 }
@@ -1142,6 +1152,7 @@ unsafe fn encode_object(
                     let num = unsafe { lua_tonumber(state, -2) };
                     KeyEntry {
                         escaped,
+                        order: entries.len(),
                         raw: KeyRaw::Num(num),
                     }
                 }
@@ -1157,7 +1168,7 @@ unsafe fn encode_object(
             unsafe { lua_pop(state, 1) };
         }
 
-        entries.sort_by(|a, b| a.escaped.cmp(&b.escaped));
+        sort_key_entries(&mut entries);
 
         for (idx, entry) in entries.iter().enumerate() {
             if idx > 0 {
@@ -1839,5 +1850,32 @@ mod tests {
         assert_eq!(escaped(text.as_bytes(), true), text.as_bytes());
         assert_eq!(escaped(b"a/b\"c\\d\n", false), br#"a/b\"c\\d\n"#.to_vec());
         assert_eq!(escaped(b"a/b", true), br"a\/b".to_vec());
+    }
+
+    #[test]
+    fn sort_key_entries_preserves_order_for_colliding_num_and_str_keys() {
+        // Numeric key 1 and string key "1" both encode to escaped bytes b"1".
+        // Mixing them across >32 entries exercises quicksort partitioning and verifies
+        // the original lua_next order tie-breaker is preserved.
+        let mut entries = Vec::new();
+        for i in 0..40usize {
+            let (escaped, raw) = match i {
+                5 => (b"1".to_vec(), KeyRaw::Num(1.0)),
+                25 => (b"1".to_vec(), KeyRaw::Str(b"1".to_vec())),
+                _ => (format!("k{i:02}").into_bytes(), KeyRaw::Num(i as f64)),
+            };
+            entries.push(KeyEntry {
+                escaped,
+                order: i,
+                raw,
+            });
+        }
+        sort_key_entries(&mut entries);
+        let ones: Vec<usize> = entries
+            .iter()
+            .filter(|e| e.escaped == b"1")
+            .map(|e| e.order)
+            .collect();
+        assert_eq!(ones, vec![5, 25]);
     }
 }

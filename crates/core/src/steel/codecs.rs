@@ -625,7 +625,7 @@ fn json_write_val(
                 };
                 entries.push((key_bytes, v));
             }
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
             for (i, (k, v)) in entries.iter().enumerate() {
                 if i > 0 {
                     out.push(b',');
