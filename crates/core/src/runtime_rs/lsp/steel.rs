@@ -351,7 +351,7 @@ fn cancel_requests(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<Ste
 /// Registers the native exports and the binder used by client method values.
 pub(crate) fn register(engine: &mut ::steel::steel_vm::engine::Engine) -> Result<()> {
     engine.register_module(module());
-    clients::install(engine)
+    Ok(())
 }
 
 pub(crate) fn module() -> BuiltInModule {

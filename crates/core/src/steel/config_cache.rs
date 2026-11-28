@@ -130,13 +130,11 @@ pub(super) fn should_cache() -> bool {
     CONFIG_STARTUP.get() && !runtime::is_initialized()
 }
 
-fn cache_path() -> Option<PathBuf> {
+fn cache_subpath(subpath: &CStr) -> Option<PathBuf> {
     // SAFETY: Steel startup runs on the main editor thread. The helper returns
     // an owned NUL-terminated path that is freed with xfree.
     let raw = unsafe {
-        crate::environment::stdpaths::entry_stdpaths_user_cache_subpath(
-            c"steel/init.image".as_ptr().cast(),
-        )
+        crate::environment::stdpaths::entry_stdpaths_user_cache_subpath(subpath.as_ptr().cast())
     };
     if raw.is_null() {
         return None;
@@ -151,18 +149,15 @@ fn cache_path() -> Option<PathBuf> {
     Some(path)
 }
 
-fn cache_key(path: &Path, source: &str) -> Option<[u8; 16]> {
-    let resolved = path.canonicalize().ok()?;
-    let mut inputs = Vec::new();
-    for item in [
-        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
-        path.as_os_str().as_bytes(),
-        resolved.as_os_str().as_bytes(),
-        source.as_bytes(),
-    ] {
-        inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
-        inputs.extend_from_slice(item);
-    }
+fn cache_path() -> Option<PathBuf> {
+    cache_subpath(c"steel/init.image")
+}
+
+fn prelude_cache_path() -> Option<PathBuf> {
+    cache_subpath(c"steel/prelude.image")
+}
+
+fn append_compiler_env(inputs: &mut Vec<u8>) {
     for name in [
         "STEEL_HOME",
         "STEEL_MODULE_INLINE",
@@ -176,6 +171,35 @@ fn cache_key(path: &Path, source: &str) -> Option<[u8; 16]> {
         inputs.extend_from_slice(&(value.len() as u64).to_le_bytes());
         inputs.extend_from_slice(value);
     }
+}
+
+fn prelude_cache_key() -> [u8; 16] {
+    let mut inputs = Vec::new();
+    for item in [
+        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
+        b"steel::PRELUDE".as_slice(),
+        steel::PRELUDE.as_bytes(),
+    ] {
+        inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
+        inputs.extend_from_slice(item);
+    }
+    append_compiler_env(&mut inputs);
+    StartupProgramImage::content_hash(&inputs)
+}
+
+fn cache_key(path: &Path, source: &str) -> Option<[u8; 16]> {
+    let resolved = path.canonicalize().ok()?;
+    let mut inputs = Vec::new();
+    for item in [
+        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
+        path.as_os_str().as_bytes(),
+        resolved.as_os_str().as_bytes(),
+        source.as_bytes(),
+    ] {
+        inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
+        inputs.extend_from_slice(item);
+    }
+    append_compiler_env(&mut inputs);
     Some(StartupProgramImage::content_hash(&inputs))
 }
 
@@ -245,7 +269,16 @@ fn make_cold_loader(
     })
 }
 
-fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingColdLoader)> {
+struct SplitHotRead {
+    file: File,
+    image_mtime: Option<(u64, u32)>,
+    hot: StartupHotImage,
+    cold_offset: u64,
+    cold_len: u64,
+    cold_xxh3: [u8; 16],
+}
+
+fn read_split_hot(path: &Path, key: [u8; 16]) -> Option<SplitHotRead> {
     let mut file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     let file_len = meta.len();
@@ -283,6 +316,25 @@ fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingCol
         let reader = BufReader::with_capacity(64 * 1024, (&file).take(hot_len));
         StartupHotImage::from_reader(reader, hot_len).ok()?
     };
+    Some(SplitHotRead {
+        file,
+        image_mtime,
+        hot,
+        cold_offset,
+        cold_len,
+        cold_xxh3,
+    })
+}
+
+fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingColdLoader)> {
+    let SplitHotRead {
+        file,
+        image_mtime,
+        hot,
+        cold_offset,
+        cold_len,
+        cold_xxh3,
+    } = read_split_hot(path, key)?;
     // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
     let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
     let mut runtime_paths = HashMap::new();
@@ -376,6 +428,39 @@ fn with_builtin_plugins(mut source: String) -> String {
         "rvim/builtin-ftplugins-register!",
     );
     source
+}
+
+pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Result<(), SteelErr> {
+    let Some(cache) = prelude_cache_path() else {
+        return engine.compile_and_run_raw_program(steel::PRELUDE).map(drop);
+    };
+    let key = prelude_cache_key();
+    if let Some(SplitHotRead {
+        file,
+        hot,
+        cold_offset,
+        cold_len,
+        cold_xxh3,
+        ..
+    }) = read_split_hot(&cache, key)
+        && engine.prepare_startup_hot_image(&hot)
+    {
+        crate::startup::trace_steel_startup(c"Steel prelude image hit");
+        let cold_loader = make_cold_loader(file, cold_offset, cold_len, cold_xxh3, Vec::new());
+        return engine
+            .run_prepared_prelude_hot_image(hot, cold_loader)
+            .map(drop);
+    }
+    crate::startup::trace_steel_startup(c"Steel prelude compile");
+    let program = engine.compile_startup_source(steel::PRELUDE)?;
+    let encoded = engine.encode_prelude_program_split(&program);
+    engine.run_compiled_startup(program)?;
+    if let Ok((hot, cold)) = encoded
+        && HEADER_LEN + hot.len() as u64 + cold.len() as u64 <= MAX_IMAGE_BYTES
+    {
+        let _ = write_image(&cache, key, &hot, &cold);
+    }
+    Ok(())
 }
 
 fn runtime_image_key() -> [u8; 16] {

@@ -10,6 +10,7 @@ thread_local! {
     static BIND_METHOD: Cell<Option<i32>> = const { Cell::new(None) };
 }
 
+#[cfg(test)]
 pub(super) fn install(engine: &mut ::steel::steel_vm::engine::Engine) -> Result<()> {
     let bind = engine
         .compile_and_run_raw_program(
@@ -29,9 +30,18 @@ fn bound(id: ClientId, method: SteelVal) -> Result<SteelVal> {
 }
 
 pub(super) fn bound_value(value: SteelVal, method: SteelVal) -> Result<SteelVal> {
-    let factory = BIND_METHOD
-        .get()
-        .ok_or_else(|| invalid("LSP method binder is uninitialized"))?;
+    let factory = match BIND_METHOD.get() {
+        Some(id) => id,
+        None => {
+            let bind = crate::steel::eval(
+                "(lambda (invoke method value) (lambda args (invoke method value args)))",
+                None,
+            )?;
+            let id = crate::steel::register_ref(bind)?;
+            BIND_METHOD.set(Some(id));
+            id
+        }
+    };
     crate::steel::call_ref(factory, &[SteelVal::BuiltIn(invoke_bound), method, value])
 }
 

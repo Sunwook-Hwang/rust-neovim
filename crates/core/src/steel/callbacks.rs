@@ -7,7 +7,7 @@ use std::collections::HashMap as StdHashMap;
 
 use steel::gc::{Gc, ShareableMut};
 use steel::rvals::{AsRefSteelVal, Custom, IntoSteelVal, SteelHashMap, SteelVector};
-use steel::steel_vm::{VmCore, engine::Engine};
+use steel::steel_vm::VmCore;
 use steel::{HashMap, SteelErr, SteelVal};
 
 use crate::decoration::ApiDict;
@@ -34,28 +34,23 @@ struct ForeignCallback {
 }
 impl Custom for ForeignCallback {}
 
-pub(super) fn install_foreign_factory(engine: &mut Engine) -> Result<(), SteelErr> {
-    let mut values = engine.compile_and_run_raw_program(
-        "(lambda (handle invoke) (lambda args (invoke handle args)))",
-    )?;
-    let factory = values
-        .pop()
-        .expect("the foreign callback factory is one expression");
-    FOREIGN_FACTORY.set(Some(super::register_ref(factory)?));
-    Ok(())
-}
-
 pub(super) fn clear_foreign_factory() {
     FOREIGN_FACTORY.set(None);
 }
 
 fn wrap_foreign_callback(callback: &ScriptFn) -> Result<SteelVal, SteelErr> {
-    if FOREIGN_FACTORY.get().is_none() {
-        super::runtime::with_engine(|_| Ok(()))?;
-    }
-    let factory = FOREIGN_FACTORY
-        .get()
-        .expect("engine initialized the callback factory");
+    let factory = match FOREIGN_FACTORY.get() {
+        Some(id) => id,
+        None => {
+            let compiled = super::runtime::eval(
+                "(lambda (handle invoke) (lambda args (invoke handle args)))",
+                None,
+            )?;
+            let id = super::register_ref(compiled)?;
+            FOREIGN_FACTORY.set(Some(id));
+            id
+        }
+    };
     let handle = ForeignCallback {
         callback: callback.clone(),
         wrapper: Cell::new(None),

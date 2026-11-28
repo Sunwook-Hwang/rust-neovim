@@ -37,7 +37,7 @@ pub(crate) use callbacks::{
 };
 pub(crate) use config_cache::{flush_pending_write, startup_cache_scope};
 #[allow(unused_imports)]
-pub(crate) use runtime::{VmCoreGuard, call_value, push_vm_core, shutdown};
+pub(crate) use runtime::{VmCoreGuard, call_value, eval, push_vm_core, shutdown};
 #[allow(unused_imports)]
 pub(crate) use steel::steel_vm::VmCore;
 pub(crate) use steel::{SteelErr, SteelVal};
