@@ -372,12 +372,92 @@ fn with_builtin_plugins(mut source: String) -> String {
     source
 }
 
+fn runtime_image_key() -> [u8; 16] {
+    let mut inputs = Vec::new();
+    let tag = b"rvim-runtime-base-v1";
+    for item in [
+        tag.as_slice(),
+        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
+    ] {
+        inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
+        inputs.extend_from_slice(item);
+    }
+    for name in [
+        "STEEL_HOME",
+        "STEEL_MODULE_INLINE",
+        "STEEL_CLOSURE_LIFTING",
+        "STEEL_INLINE",
+        "STEEL_INLINE_RECURSIVE",
+    ] {
+        let value = std::env::var_os(name);
+        inputs.push(u8::from(value.is_some()));
+        let value = value.as_deref().map(OsStrExt::as_bytes).unwrap_or(&[]);
+        inputs.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        inputs.extend_from_slice(value);
+    }
+    StartupProgramImage::content_hash(&inputs)
+}
+
+fn runtime_image_path() -> Option<PathBuf> {
+    if let Some(val) = std::env::var_os("REOVIM_STEEL_RUNTIME_IMAGE") {
+        if val == "0" || val.is_empty() {
+            return None;
+        }
+        let p = PathBuf::from(val);
+        return p.is_file().then_some(p);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(bin_dir) = exe.parent()
+        && let Some(prefix) = bin_dir.parent()
+    {
+        for rel in [
+            "runtime/scm/rvim.image",
+            "share/nvim/runtime/scm/rvim.image",
+        ] {
+            let candidate = prefix.join(rel);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(rt) = std::env::var_os("VIMRUNTIME") {
+        let candidate = PathBuf::from(rt).join("scm/rvim.image");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
+    if let Some(dump_path) = std::env::var_os("REOVIM_STEEL_DUMP_RUNTIME_IMAGE") {
+        let dump_path = PathBuf::from(dump_path);
+        let rt_key = runtime_image_key();
+        return runtime::with_engine(|engine| {
+            runtime::caught("Steel runtime image dump", || {
+                let program = engine.compile_startup_program(source, path.to_path_buf())?;
+                engine.run_compiled_startup_ref(&program)?;
+                let (hot, cold) = engine.encode_startup_program_split(&program)?;
+                write_image(&dump_path, rt_key, &hot, &cold).map_err(|err| {
+                    SteelErr::new(
+                        steel::rerrs::ErrorKind::Generic,
+                        format!("runtime image write: {err}"),
+                    )
+                })
+            })
+        });
+    }
+    let uses_rvim_modules = source.contains("\"rvim/") || source.len() > 1024;
     let source = with_builtin_plugins(source);
     let (Some(cache), Some(key)) = (cache_path(), cache_key(path, &source)) else {
         return runtime::eval(&source, Some(path)).map(drop);
     };
     let image = read_image(&cache, key);
+    let rt_image = if image.is_none() && uses_rvim_modules {
+        runtime_image_path().and_then(|rt_path| read_image(&rt_path, runtime_image_key()))
+    } else {
+        None
+    };
     runtime::with_engine(|engine| {
         runtime::caught("Steel startup evaluation", || {
             if let Some((mut hot, cold_loader)) = image {
@@ -392,6 +472,20 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 }
                 trace_cache_skip("symbol map base mismatch");
             }
+            let rt_base = if let Some((rt_hot, rt_cold_loader)) = rt_image {
+                if engine.prepare_startup_hot_image(&rt_hot) {
+                    if let Ok(rt_cold) = rt_cold_loader() {
+                        crate::startup::trace_steel_startup(c"Steel runtime image hit");
+                        engine.apply_runtime_base_image(rt_hot, rt_cold).ok()
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             crate::startup::trace_steel_startup(c"Steel init compile");
             let program = engine.compile_startup_program(source, path.to_path_buf())?;
             STARTUP_SOURCED_RECORD.with(|cell| *cell.borrow_mut() = Some((Vec::new(), Vec::new())));
@@ -404,6 +498,7 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 &program,
                 sourced_files,
                 &extra_requires,
+                rt_base.as_ref(),
             );
             match encoded {
                 Ok((hot, cold))
