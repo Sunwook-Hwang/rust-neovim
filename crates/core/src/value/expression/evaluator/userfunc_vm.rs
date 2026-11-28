@@ -12,23 +12,30 @@ use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[path = "userfunc_expr.rs"]
+mod expr;
+
 enum Stmt {
     Let {
         line_no: i32,
         arg: Box<[u8]>,
         is_const: bool,
     },
+    LetLocal {
+        line_no: i32,
+        let_: expr::LetLocal,
+    },
     Call {
         line_no: i32,
-        expr: Box<[u8]>,
+        expr: expr::Expr,
     },
     Return {
         line_no: i32,
-        expr: Option<Box<[u8]>>,
+        expr: Option<expr::Expr>,
     },
     IfFalse {
         line_no: i32,
-        cond: Box<[u8]>,
+        cond: expr::Expr,
         jump_false: usize,
         jump_err: usize,
     },
@@ -64,10 +71,25 @@ struct TryFrame {
     loop_depth: usize,
 }
 
-type CacheEntry = (usize, usize, i32, Option<Rc<[Stmt]>>);
+struct Compiled {
+    stmts: Box<[Stmt]>,
+    /// Locals live in slots (`expr` subset) instead of the `l:` dict.
+    slots: bool,
+}
+
+type CacheEntry = (usize, usize, i32, Option<Rc<Compiled>>);
 
 thread_local! {
     static COMPILED: RefCell<Vec<CacheEntry>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Calls run with slot locals and with the `l:` dict, for `RVI_USERFUNC_STATS_PATH`.
+static SLOT_CALLS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static DICT_CALLS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub(super) fn call_stats() -> (u64, u64) {
+    use core::sync::atomic::Ordering::Relaxed;
+    (SLOT_CALLS.load(Relaxed), DICT_CALLS.load(Relaxed))
 }
 
 pub(super) fn invalidate(fp: *const Function) {
@@ -122,8 +144,22 @@ fn is_empty_or_comment(s: &[u8]) -> bool {
     s.is_empty() || s[0] == b'"'
 }
 
+/// Source text with no `env`; with one, the `expr` subset or `None`.
+fn compile_expr<'a>(
+    rest: &'a [u8],
+    env: &mut Option<&mut expr::CompileEnv<'a>>,
+) -> Option<expr::Expr> {
+    match env {
+        Some(env) => expr::parse_expr(rest, env),
+        None => Some(expr::Expr::Raw(nul_box(rest))),
+    }
+}
+
 #[inline(never)]
-fn compile_lines(lines: &[&[u8]]) -> Option<Vec<Stmt>> {
+fn compile_lines<'a>(
+    lines: &[&'a [u8]],
+    mut env: Option<&mut expr::CompileEnv<'a>>,
+) -> Option<Vec<Stmt>> {
     let mut stmts: Vec<Stmt> = Vec::with_capacity(lines.len());
     let mut if_stack: Vec<IfFrame> = Vec::new();
     let mut loop_stack: Vec<LoopFrame> = Vec::new();
@@ -161,6 +197,14 @@ fn compile_lines(lines: &[&[u8]]) -> Option<Vec<Stmt>> {
                 if rest.is_empty() || !rest.contains(&b'=') {
                     return None;
                 }
+                if let Some(env) = env.as_deref_mut() {
+                    if kw == b"const" {
+                        return None;
+                    }
+                    let let_ = expr::parse_let(rest, env)?;
+                    stmts.push(Stmt::LetLocal { line_no, let_ });
+                    continue;
+                }
                 stmts.push(Stmt::Let {
                     line_no,
                     arg: nul_box(rest),
@@ -171,13 +215,15 @@ fn compile_lines(lines: &[&[u8]]) -> Option<Vec<Stmt>> {
                 if rest.is_empty() || rest[0] == b'"' {
                     return None;
                 }
-                stmts.push(Stmt::Call {
-                    line_no,
-                    expr: nul_box(rest),
-                });
+                let expr = compile_expr(rest, &mut env)?;
+                stmts.push(Stmt::Call { line_no, expr });
             }
             b"return" | b"retu" | b"ret" => {
-                let expr = (!is_empty_or_comment(rest)).then(|| nul_box(rest));
+                let expr = if is_empty_or_comment(rest) {
+                    None
+                } else {
+                    Some(compile_expr(rest, &mut env)?)
+                };
                 stmts.push(Stmt::Return { line_no, expr });
             }
             b"if" => {
@@ -187,7 +233,7 @@ fn compile_lines(lines: &[&[u8]]) -> Option<Vec<Stmt>> {
                 let cond_idx = stmts.len();
                 stmts.push(Stmt::IfFalse {
                     line_no,
-                    cond: nul_box(rest),
+                    cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -214,7 +260,7 @@ fn compile_lines(lines: &[&[u8]]) -> Option<Vec<Stmt>> {
                 }
                 stmts.push(Stmt::IfFalse {
                     line_no,
-                    cond: nul_box(rest),
+                    cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -267,7 +313,7 @@ fn compile_lines(lines: &[&[u8]]) -> Option<Vec<Stmt>> {
                 let top = stmts.len();
                 stmts.push(Stmt::IfFalse {
                     line_no,
-                    cond: nul_box(rest),
+                    cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
                 });
@@ -369,9 +415,12 @@ fn compile_lines(lines: &[&[u8]]) -> Option<Vec<Stmt>> {
     Some(stmts)
 }
 
+/// # Safety
+/// `fp` is a live user function whose lines and parameter names are C strings.
 #[inline(never)]
-unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<[Stmt]>> {
+unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<Compiled>> {
     let key = fp as usize;
+    // SAFETY: Caller passes a live `fp`; only its line array header is read.
     let (data_ptr, len) = unsafe { ((*fp).lines.data as usize, (*fp).lines.len) };
     let hit = COMPILED.with(|c| {
         let cache = c.borrow();
@@ -398,7 +447,26 @@ unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<[Stmt]>> {
             slices.push(unsafe { core::slice::from_raw_parts(p, garray::string_len(p)) });
         }
     }
-    let compiled: Option<Rc<[Stmt]>> = compile_lines(&slices).map(Rc::from);
+    // SAFETY: `(*fp).args` holds the parameter names; those with a default come last.
+    let params = unsafe {
+        let names = (*fp).args.data.cast::<*mut u8>();
+        let fixed = (*fp).args.len - (*fp).defaults.len.max(0);
+        (0..fixed.max(0) as usize)
+            .map(|i| *names.add(i))
+            .map(|p| core::slice::from_raw_parts(p, garray::string_len(p)))
+            .collect()
+    };
+    let mut env = expr::CompileEnv::new(params);
+    let compiled = match compile_lines(&slices, Some(&mut env)) {
+        Some(stmts) => Some((stmts, true)),
+        _ => compile_lines(&slices, None).map(|stmts| (stmts, false)),
+    };
+    let compiled = compiled.map(|(stmts, slots)| {
+        Rc::new(Compiled {
+            stmts: stmts.into_boxed_slice(),
+            slots,
+        })
+    });
     COMPILED.with(|c| {
         let mut cache = c.borrow_mut();
         match cache.binary_search_by_key(&key, |e| e.0) {
@@ -421,9 +489,20 @@ fn with_mut_cstr<R>(src: &[u8], f: impl FnOnce(*mut u8) -> R) -> R {
     }
 }
 
+/// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
+///
+/// # Safety
+/// Main editor thread, from `call_user_func` with its live `fc`, `fp` and argument array.
 #[inline(never)]
-pub(super) unsafe fn try_run(h: &UserFunctionHost, fc: *mut Call, fp: *mut Function) -> bool {
+pub(super) unsafe fn try_run(
+    h: &UserFunctionHost,
+    fc: *mut Call,
+    fp: *mut Function,
+    args: *const Value,
+) -> bool {
     use crate::command::commandline::{CompiledBody, PendingTry};
+    // SAFETY: Caller contract above; every statement runs on the editor thread between
+    // `CompiledBody::begin` and `end`, with slot values cleared before returning.
     unsafe {
         if *h.profiling() == 1
             || *h.verbose() >= 12
@@ -432,11 +511,28 @@ pub(super) unsafe fn try_run(h: &UserFunctionHost, fc: *mut Call, fp: *mut Funct
         {
             return false;
         }
-        let Some(stmts) = get_or_compile(fp) else {
+        let Some(compiled) = get_or_compile(fp) else {
             return false;
         };
+        // test_garbagecollect_now() marks only the `l:` dict, not slots.
+        if compiled.slots && retired::reovim_user_testing() {
+            return false;
+        }
         let Some(mut body) = CompiledBody::begin(fc.cast()) else {
             return true;
+        };
+        let counter = if compiled.slots {
+            &SLOT_CALLS
+        } else {
+            &DICT_CALLS
+        };
+        counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let stmts = &compiled.stmts;
+        let mut locals: [Value; expr::MAX_LOCALS] = core::mem::zeroed();
+        let mut ctx = expr::EvalCtx {
+            h,
+            locals: &mut locals,
+            args,
         };
         // Open `:try` regions: (finally pc, pending state once its `:finally` is entered).
         let mut tries: Vec<(usize, Option<PendingTry>)> = Vec::new();
@@ -477,18 +573,19 @@ pub(super) unsafe fn try_run(h: &UserFunctionHost, fc: *mut Call, fp: *mut Funct
                         })
                     })
                 }
+                Stmt::LetLocal { line_no, let_ } => {
+                    *retired::reovim_userfunc_source_line() = *line_no;
+                    pc += 1;
+                    body.run(c"let", || expr::assign(&mut ctx, let_))
+                }
                 Stmt::Call { line_no, expr } => {
                     *retired::reovim_userfunc_source_line() = *line_no;
                     pc += 1;
                     body.run(c"call", || {
-                        with_mut_cstr(expr, |mut p| {
-                            let mut tv: Value = core::mem::zeroed();
-                            let mut eval = EvalArg::parsing();
-                            eval.flags = 1;
-                            if reovim_eval1(h.evaluator(), &mut p, &mut tv, &mut eval) != 0 {
-                                crate::value::typval_retired::entry_tv_clear(&mut tv);
-                            }
-                        })
+                        let mut tv: Value = core::mem::zeroed();
+                        if expr::eval(&mut ctx, expr, &mut tv) {
+                            crate::value::typval_retired::entry_tv_clear(&mut tv);
+                        }
                     })
                 }
                 Stmt::Return { line_no, expr } => {
@@ -499,11 +596,7 @@ pub(super) unsafe fn try_run(h: &UserFunctionHost, fc: *mut Call, fp: *mut Funct
                         let res = (*fc).result;
                         let mut tv: Value = core::mem::zeroed();
                         if let Some(expr) = expr {
-                            with_mut_cstr(expr, |mut p| {
-                                let mut eval = EvalArg::parsing();
-                                eval.flags = 1;
-                                ok = reovim_eval1(h.evaluator(), &mut p, &mut tv, &mut eval) != 0;
-                            });
+                            ok = expr::eval(&mut ctx, expr, &mut tv);
                         } else {
                             tv.kind = NUMBER;
                             tv.data.number = 0;
@@ -528,8 +621,8 @@ pub(super) unsafe fn try_run(h: &UserFunctionHost, fc: *mut Call, fp: *mut Funct
                 } => {
                     *retired::reovim_userfunc_source_line() = *line_no;
                     let (mut err, mut truthy) = (false, false);
-                    let stop = body.run(c"if", || {
-                        with_mut_cstr(cond, |p| {
+                    let stop = body.run(c"if", || match cond {
+                        expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
                             truthy = reovim_eval_to_bool(
                                 h.evaluator(),
                                 p,
@@ -538,7 +631,15 @@ pub(super) unsafe fn try_run(h: &UserFunctionHost, fc: *mut Call, fp: *mut Funct
                                 false,
                                 false,
                             );
-                        })
+                        }),
+                        // eval_to_bool: a failed evaluation or conversion is an error.
+                        _ => {
+                            let mut tv: Value = core::mem::zeroed();
+                            let n = expr::eval(&mut ctx, cond, &mut tv)
+                                .then(|| expr::take_number(&mut tv))
+                                .flatten();
+                            (err, truthy) = (n.is_none(), n.is_some_and(|n| n != 0));
+                        }
                     });
                     pc = if err {
                         *jump_err
@@ -590,6 +691,9 @@ pub(super) unsafe fn try_run(h: &UserFunctionHost, fc: *mut Call, fp: *mut Funct
         while let Some((_, Some(pending))) = tries.pop() {
             body.end_try(pending);
         }
+        locals
+            .iter_mut()
+            .for_each(|v| crate::value::typval_retired::entry_tv_clear(v));
         body.end();
         true
     }

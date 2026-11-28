@@ -1111,13 +1111,17 @@ function!(function_list_modified,reovim_user_function_list_modified,(h,previous:
 
 static FUNC_LINE_COPIES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-/// Writes `{"line_copies":N}` (body lines copied for `do_cmdline`) to `RVI_USERFUNC_STATS_PATH`.
+/// Writes `{"line_copies":N,"slot_calls":S,"dict_calls":D}` to `RVI_USERFUNC_STATS_PATH`:
+/// body lines copied for `do_cmdline`, and compiled calls with slot or `l:` dict locals.
 pub fn dump_userfunc_stats() {
     if let Ok(path) = std::env::var("RVI_USERFUNC_STATS_PATH")
         && !path.is_empty()
     {
         let n = FUNC_LINE_COPIES.load(core::sync::atomic::Ordering::Relaxed);
-        let _ = std::fs::write(path, format!("{{\"line_copies\":{n}}}\n"));
+        let (slots, dicts) = vm::call_stats();
+        let json =
+            format!("{{\"line_copies\":{n},\"slot_calls\":{slots},\"dict_calls\":{dicts}}}\n");
+        let _ = std::fs::write(path, json);
     }
 }
 
@@ -1974,7 +1978,7 @@ function!(call_user_func,reovim_user_call_user_func,(h,fp:*mut Function,count:i3
         let saved_error=*h.did_emsg();*h.did_emsg().cast_mut()=0;
         if failed_default && ((*fp).flags&1!=0 || *r.try_level>0){*h.did_emsg().cast_mut()=1;}
         else if lambda{let mut expression=(*(*fp).lines.data.cast::<*mut u8>()).add(7);*r.nesting+=1;let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(h.evaluator(),&mut expression,result,&mut eval);*r.nesting-=1;}
-        else if !vm::try_run(h,fc,fp){retired::reovim_userfunc_run_lines(fc);}
+        else if !vm::try_run(h,fc,fp,args){retired::reovim_userfunc_run_lines(fc);}
         handle_defer_one(h,*h.current());*r.redraw_disabled-=1;
         if (*h.did_emsg()!=0 && (*fp).flags&1!=0) || (*result).kind==UNKNOWN{crate::value::typval_retired::entry_tv_clear(result);(*result).kind=NUMBER;(*result).data.number= -1;}
         if profile_call{
