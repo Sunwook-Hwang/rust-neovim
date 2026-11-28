@@ -1,4 +1,16 @@
 // File conversion owns no editor storage; native write buffers stay borrowed.
+static WRITE_COPY_OPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Dump the `:w` line-copy operation count if `RVI_WRITE_STATS_PATH` is set.
+pub fn dump_write_copy_stats() {
+    if let Ok(path) = std::env::var("RVI_WRITE_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = WRITE_COPY_OPS.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"copy_ops\":{count}}}\n"));
+    }
+}
+
 #[repr(C)]
 struct WriteBuffer {
     fd: i32,
@@ -1412,25 +1424,35 @@ unsafe fn buf_write(
                 state.flags = write_flags;
                 file_format = h.write_file_format(buffer, args);
                 let mut output = bytes;
+                let mac = file_format == super::WRITE_EOL_MAC;
                 line = start;
                 while line <= end {
-                    let mut input = eval_retired::reovim_buffer_get_line(buffer, line);
+                    let input = eval_retired::reovim_buffer_get_line(buffer, line);
+                    let mut rest = CStr::from_ptr(input.cast()).to_bytes();
                     if undo_file {
-                        let length = CStr::from_ptr(input.cast()).to_bytes_with_nul().len();
-                        h.write_hash_update(hash_state, input, length as u32 as usize);
+                        h.write_hash_update(hash_state, input, rest.len() + 1);
                     }
-                    while *input != 0 {
-                        let byte = *input;
-                        *output = if byte == b'\n' {
-                            0
-                        } else if byte == b'\r' && file_format == super::WRITE_EOL_MAC {
-                            b'\n'
+                    while !rest.is_empty() {
+                        WRITE_COPY_OPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let count = rest.len().min((size - state.len) as usize);
+                        // SAFETY: `output` is `bytes + state.len` and `state.len < size`, so `count`
+                        // bytes fit in the `size`-byte write buffer, which never aliases the line.
+                        let chunk = std::slice::from_raw_parts_mut(output, count);
+                        chunk.copy_from_slice(&rest[..count]);
+                        if mac {
+                            chunk.iter_mut().for_each(|b| {
+                                *b = match *b {
+                                    b'\n' => 0,
+                                    b'\r' => b'\n',
+                                    other => other,
+                                }
+                            });
                         } else {
-                            byte
-                        };
-                        input = input.add(1);
-                        output = output.add(1);
-                        state.len += 1;
+                            chunk.iter_mut().for_each(|b| *b = if *b == b'\n' { 0 } else { *b });
+                        }
+                        rest = &rest[count..];
+                        output = output.add(count);
+                        state.len += count as i32;
                         if state.len != size {
                             continue;
                         }
