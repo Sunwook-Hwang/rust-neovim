@@ -198,9 +198,9 @@ mod tests {
             engine.builtin_modules().inner().contains_key("rvim/codecs"),
             "rvim/codecs should be materialized after require-builtin"
         );
-        let bytes = engine
-            .encode_startup_program(&compiled)
-            .expect("encode_startup_program");
+        let (hot_bytes, _cold_bytes) = engine
+            .encode_startup_program_split(&compiled)
+            .expect("encode_startup_program_split");
         let vals = engine
             .run_compiled_startup(compiled)
             .expect("run_compiled_startup");
@@ -211,15 +211,19 @@ mod tests {
         );
 
         let image =
-            steel::steel_vm::engine::StartupProgramImage::from_bytes(&bytes).expect("from_bytes");
+            steel::steel_vm::engine::StartupHotImage::from_bytes(&hot_bytes).expect("from_bytes");
         let mut fresh = create_engine().expect("fresh create_engine");
         assert!(
             !fresh.builtin_modules().inner().contains_key("rvim/codecs"),
             "fresh engine should start with rvim/codecs unmaterialized"
         );
+        assert!(
+            fresh.prepare_startup_hot_image(&image),
+            "prepare_startup_hot_image should match"
+        );
         let restored = fresh
-            .run_startup_program(image)
-            .expect("run_startup_program");
+            .run_prepared_startup_hot_image(image, None)
+            .expect("run_prepared_startup_hot_image");
         assert_eq!(
             restored.last().map(|v| v.to_string()),
             Some("\"aGk=\"".to_string()),
