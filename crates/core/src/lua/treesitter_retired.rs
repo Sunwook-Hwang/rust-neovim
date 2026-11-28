@@ -33,7 +33,6 @@ use core::{
 
 pub(super) use crate::allocation::xstrdup;
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
-pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len};
 
 /// Verified `buf_T` field offsets.
 pub(super) const BUF_ML_LINE_COUNT: usize = 8;

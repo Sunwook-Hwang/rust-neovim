@@ -603,6 +603,9 @@ struct CachedBufTree {
     last_applied_edits: Vec<crate::lua::converter::treesitter::Edit>,
     /// In-flight time-sliced async parse job when a single parse exceeds `PARSE_TIMEOUT_NS`.
     async_job: Option<AsyncParseJob>,
+    /// In-flight background OS-thread parse generation and target `changedtick`.
+    bg_parse_gen: Option<u64>,
+    bg_parse_tick: Option<i64>,
     /// Last `changedtick` that exceeded `MAX_ASYNC_PARSE_NS` and was abandoned.
     timed_out_tick: Option<i64>,
 }
@@ -1921,24 +1924,25 @@ unsafe fn read_buffer_points_text(
     end_col: u32,
 ) -> String {
     const MEMLINE_HOST: crate::storage::memline::Host = crate::storage::memline::Host(0);
-    let mut out = String::new();
+    let rows = end_row.saturating_sub(start_row) as usize + 1;
+    let mut out = String::with_capacity(rows.saturating_mul(64));
     for row in start_row..=end_row {
         if row > start_row {
             out.push('\n');
         }
         // SAFETY: `buf_ptr` is a live `buf_T`; `row + 1` is a 1-based line number; `MEMLINE_HOST` is ZST.
-        let line_ptr = unsafe {
-            crate::storage::memline::reovim_ml_get_buf(
+        let (line_ptr, line_len) = unsafe {
+            crate::storage::memline::ml_get_with_length(
                 buf_ptr,
                 row.saturating_add(1) as i32,
                 &MEMLINE_HOST,
             )
         };
-        if line_ptr.is_null() {
+        if line_ptr.is_null() || line_len <= 0 {
             continue;
         }
-        // SAFETY: `reovim_ml_get_buf` returns a NUL-terminated line string.
-        let bytes = unsafe { CStr::from_ptr(line_ptr.cast()) }.to_bytes();
+        // SAFETY: `ml_get_with_length` returns a valid pointer with `line_len` non-NUL bytes.
+        let bytes = unsafe { core::slice::from_raw_parts(line_ptr, line_len as usize) };
         let start = if row == start_row {
             (start_col as usize).min(bytes.len())
         } else {
@@ -1949,7 +1953,12 @@ unsafe fn read_buffer_points_text(
         } else {
             bytes.len()
         };
-        out.push_str(&String::from_utf8_lossy(&bytes[start..end]));
+        let slice = &bytes[start..end];
+        if let Ok(valid) = core::str::from_utf8(slice) {
+            out.push_str(valid);
+        } else {
+            out.push_str(&String::from_utf8_lossy(slice));
+        }
     }
     out
 }
@@ -2833,6 +2842,209 @@ unsafe fn get_changedtick(buf_handle: i32) -> i64 {
     if err.kind == -1 { tick } else { -1 }
 }
 
+/// Minimum buffer byte length to offload an initial full parse onto a background OS thread
+/// using contiguous `ts_parser_parse_string` (avoiding 3 ms main-thread slicing, `input_cb`,
+/// and per-token `progress_cb` overhead on large files).
+#[cfg(not(test))]
+const BG_PARSE_MIN_BYTES: usize = 64 * 1024;
+
+static BG_MAIN_LOOP: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// Disarms background Tree-sitter parse wakeups before the main event loop closes its mutex.
+pub(crate) fn discard_bg_parses() {
+    *BG_MAIN_LOOP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+#[cfg(not(test))]
+struct BgParseResult {
+    buf_handle: i32,
+    lang: String,
+    target_tick: i64,
+    generation: u64,
+    tree: *mut c_void,
+}
+
+#[cfg(not(test))]
+unsafe fn read_buffer_contiguous_bytes(buf_ptr: *mut c_void, est_bytes: usize) -> Vec<u8> {
+    const MEMLINE_HOST: crate::storage::memline::Host = crate::storage::memline::Host(0);
+    // SAFETY: `buf_ptr` is a live `buf_T` on the main thread; field offsets match `buf_T`.
+    unsafe {
+        let count = *buf_ptr
+            .byte_add(crate::value::window::BUF_LINES)
+            .cast::<i32>();
+        if count <= 0 {
+            return Vec::new();
+        }
+        let binary = *buf_ptr
+            .byte_add(crate::value::window::BUFFER_BINARY)
+            .cast::<i32>();
+        let fixed = *buf_ptr
+            .byte_add(crate::storage::memline::B_P_FIXEOL)
+            .cast::<i32>();
+        let eol = *buf_ptr
+            .byte_add(crate::value::window::BUFFER_EOL)
+            .cast::<i32>();
+        let no_eol = *buf_ptr
+            .byte_add(crate::value::window::BUFFER_NOEOL_LINE)
+            .cast::<i32>();
+        let mut out = Vec::with_capacity(est_bytes.saturating_add(16));
+        for lnum in 1..=count {
+            let (ptr, len) =
+                crate::storage::memline::ml_get_with_length(buf_ptr, lnum, &MEMLINE_HOST);
+            if !ptr.is_null() && len > 0 {
+                out.extend_from_slice(core::slice::from_raw_parts(ptr, len as usize));
+            }
+            if lnum != count || (binary == 0 && fixed != 0) || (lnum != no_eol && eol != 0) {
+                out.push(b'\n');
+            }
+        }
+        out
+    }
+}
+
+#[cfg(not(test))]
+unsafe extern "C" fn bg_parse_complete_cb(argv: *mut *mut c_void) {
+    // SAFETY: `argv[0]` was created via `Box::into_raw` in `spawn_bg_parse` and delivered on the
+    // main editor loop via `entry_loop_schedule_deferred`.
+    unsafe {
+        if argv.is_null() || (*argv).is_null() {
+            return;
+        }
+        let res = Box::from_raw((*argv).cast::<BgParseResult>());
+        let active_lang = ACTIVE_HIGHLIGHT_BUFS
+            .with(|cell| cell.borrow().get(&res.buf_handle).map(|e| e.lang.clone()));
+        let buf_ptr = if active_lang.as_deref() == Some(res.lang.as_str()) {
+            find_buffer_ptr(res.buf_handle)
+        } else {
+            ptr::null_mut()
+        };
+        let current_tick = if buf_ptr.is_null() {
+            -1
+        } else {
+            get_changedtick(res.buf_handle)
+        };
+        let mut need_redraw = false;
+        let mut tree_to_free = res.tree;
+
+        PARSED_TREE_CACHE.with(|cache_cell| {
+            let mut cache = cache_cell.borrow_mut();
+            let Some(cached) = cache.get_mut(&(res.buf_handle, res.lang.clone())) else {
+                return;
+            };
+            if cached.bg_parse_gen != Some(res.generation) {
+                return;
+            }
+            cached.bg_parse_gen = None;
+            cached.bg_parse_tick = None;
+            if buf_ptr.is_null() {
+                return;
+            }
+            if current_tick != res.target_tick {
+                need_redraw = true;
+                return;
+            }
+            if !tree_to_free.is_null() {
+                if !cached.tree.is_null() {
+                    ts_tree_delete(cached.tree);
+                }
+                cached.tree = tree_to_free;
+                tree_to_free = ptr::null_mut();
+                cached.root_span_cache = None;
+                cached.pending_dirty_rows.clear();
+                cached.cached_tick = res.target_tick;
+                cached.timed_out_tick = None;
+                need_redraw = true;
+            }
+        });
+
+        if !tree_to_free.is_null() {
+            ts_tree_delete(tree_to_free);
+        }
+        if need_redraw && !buf_ptr.is_null() {
+            trigger_async_redraw(buf_ptr);
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn spawn_bg_parse(
+    buf_handle: i32,
+    lang: String,
+    ts_lang: *const c_void,
+    target_tick: i64,
+    generation: u64,
+    text: Vec<u8>,
+) -> bool {
+    let main_loop = crate::runtime_rs::uv::raw_main_loop();
+    if main_loop.is_null() || ts_lang.is_null() {
+        return false;
+    }
+    {
+        let mut guard = BG_MAIN_LOOP
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(main_loop.addr());
+    }
+    let ts_lang_addr = ts_lang.addr();
+    std::thread::Builder::new()
+        .name("ts-bg-parse".to_string())
+        .spawn(move || {
+            // SAFETY: `ts_lang_addr` is a resident immutable `TSLanguage *`; `parser` is owned
+            // exclusively by this worker thread; `text` is owned exclusively by this closure.
+            let tree = unsafe {
+                let parser = ts_parser_new();
+                if parser.is_null() {
+                    ptr::null_mut()
+                } else {
+                    let t = if ts_parser_set_language(parser, ts_lang_addr as *const c_void) {
+                        ts_parser_parse_string(
+                            parser,
+                            ptr::null_mut(),
+                            text.as_ptr(),
+                            text.len() as u32,
+                        )
+                    } else {
+                        ptr::null_mut()
+                    };
+                    ts_parser_delete(parser);
+                    t
+                }
+            };
+            drop(text);
+            let guard = BG_MAIN_LOOP
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(loop_addr) = *guard {
+                let boxed = Box::into_raw(Box::new(BgParseResult {
+                    buf_handle,
+                    lang,
+                    target_tick,
+                    generation,
+                    tree,
+                }));
+                let mut argv = [ptr::null_mut(); 10];
+                argv[0] = boxed.cast();
+                // SAFETY: `BG_MAIN_LOOP` is held across `entry_loop_schedule_deferred`, which
+                // prevents `close_if_main` from proceeding to `loop_close` / `mutex_destroy`.
+                unsafe {
+                    crate::event::loop_state::entry_loop_schedule_deferred(
+                        loop_addr as *mut c_void,
+                        crate::event::multiqueue::Event {
+                            handler: Some(bg_parse_complete_cb),
+                            argv,
+                        },
+                    );
+                }
+            } else if !tree.is_null() {
+                // SAFETY: Editor is shutting down; this thread owns `tree`.
+                unsafe { ts_tree_delete(tree) };
+            }
+        })
+        .is_ok()
+}
+
 #[cfg(not(test))]
 fn schedule_async_parse(buf_handle: i32, lang: String, expected_gen: u64) {
     let _ = crate::runtime_rs::uv::schedule(move || {
@@ -3342,6 +3554,8 @@ pub fn foldexpr_in_editor(
                     inline_tree_cache: None,
                     last_applied_edits: Vec::new(),
                     async_job: None,
+                    bg_parse_gen: None,
+                    bg_parse_tick: None,
                     timed_out_tick: None,
                 });
             if cached.cached_tick != tick || cached.tree.is_null() {
@@ -3547,10 +3761,13 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             inline_tree_cache: None,
             last_applied_edits: Vec::new(),
             async_job: None,
+            bg_parse_gen: None,
+            bg_parse_tick: None,
             timed_out_tick: None,
         });
         if budget_ns.is_some()
             && (cached.async_job.is_some()
+                || (cached.bg_parse_gen.is_some() && cached.bg_parse_tick == Some(tick))
                 || should_skip_timed_out_tick(cached.timed_out_tick, tick))
         {
             return (cached, None);
@@ -3590,6 +3807,8 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             }
             cached.text_len = buf_len;
             cached.last_applied_edits.clear();
+            cached.bg_parse_gen = None;
+            cached.bg_parse_tick = None;
             if budget_ns.is_none() {
                 cached.async_job = None;
                 cached.timed_out_tick = None;
@@ -3605,6 +3824,24 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                     crate::screen::retired::redraw_buf_later(buf_ptr, 40);
                 }
             } else {
+                if reuse.is_null() && budget_ns.is_some() && buf_len >= BG_PARSE_MIN_BYTES {
+                    let text = read_buffer_contiguous_bytes(buf_ptr, buf_len);
+                    let generation = next_async_job_gen();
+                    if spawn_bg_parse(
+                        buf_handle,
+                        lang.to_string(),
+                        ts_lang,
+                        tick,
+                        generation,
+                        text,
+                    ) {
+                        cached.root_span_cache = None;
+                        cached.pending_dirty_rows.clear();
+                        cached.bg_parse_gen = Some(generation);
+                        cached.bg_parse_tick = Some(tick);
+                        return (cached, None);
+                    }
+                }
                 let tree = if budget_ns.is_some() {
                     let parser = take_reusable_parser();
                     if !parser.is_null() {
@@ -5501,5 +5738,29 @@ mod tests {
         );
         assert_eq!(dirty3, vec![(5, 6), (31, 31)]);
         assert_eq!(cache3.as_ref().unwrap().bot, 41);
+    }
+
+    #[test]
+    fn ts_large_parse_offloads_to_background_and_avoids_strlen() {
+        let src = include_str!("editor.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("fn spawn_bg_parse("),
+            "editor.rs must offload large initial tree-sitter parses to a background OS thread"
+        );
+        assert!(
+            src.contains("fn discard_bg_parses("),
+            "editor.rs must disarm background parse wakeups on main-loop shutdown"
+        );
+        let rbp_start = src
+            .find("unsafe fn read_buffer_points_text(")
+            .expect("read_buffer_points_text present");
+        let rbp_body = &src[rbp_start..rbp_start + 1500];
+        assert!(
+            rbp_body.contains("ml_get_with_length(") && rbp_body.contains("with_capacity("),
+            "read_buffer_points_text must pre-allocate and use ml_get_with_length instead of CStr::from_ptr"
+        );
     }
 }

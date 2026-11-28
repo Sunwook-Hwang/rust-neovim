@@ -1220,9 +1220,12 @@ pub(super) unsafe fn reovim_ts_input_chunk(
             position.column as usize,
             count,
             |number| {
-                let text = retired::ml_get_buf(buffer, number);
-                let length = retired::ml_get_buf_len(buffer, number) as usize;
-                (text, length)
+                let (text, length) = crate::storage::memline::ml_get_with_length(
+                    buffer,
+                    number,
+                    crate::host_tables::memline(),
+                );
+                (text.cast_const(), length.max(0) as usize)
             },
             |number| {
                 number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0)
