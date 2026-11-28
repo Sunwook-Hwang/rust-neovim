@@ -146,10 +146,25 @@ fn put_value(out: &mut String, value: &Json, level: usize, newline: &str, indent
                 out.push_str("vim.empty_dict()");
                 return;
             }
-            let mut keys: Vec<&(String, Json)> = map.iter().collect();
-            keys.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+            let mut keys: Vec<(usize, &(String, Json))> = map.iter().enumerate().collect();
+            keys.sort_unstable_by(|a, b| {
+                a.1.0
+                    .as_bytes()
+                    .cmp(b.1.0.as_bytes())
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            let mut deduped: Vec<&(String, Json)> = Vec::with_capacity(keys.len());
+            for (_, entry) in keys {
+                if let Some(last) = deduped.last_mut()
+                    && last.0 == entry.0
+                {
+                    *last = entry;
+                } else {
+                    deduped.push(entry);
+                }
+            }
             out.push('{');
-            for (i, (k, v)) in keys.into_iter().enumerate() {
+            for (i, (k, v)) in deduped.into_iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
@@ -194,5 +209,24 @@ mod tests {
         assert_eq!(lua_number(123456.5), "123456.5");
         assert_eq!(lua_number(-2.0), "-2");
         assert_eq!(inspect_str("a\u{1}2\\"), r#""a\0012\\""#);
+    }
+
+    #[test]
+    fn duplicate_keys_keep_last_value() {
+        // Oracle: nvim --clean --headless -c 'lua print(vim.inspect(vim.json.decode([[{"a":1,"b":2,"a":3,"nested":{"x":true,"x":false}}]]), {newline=" ", indent=""}))'
+        let parsed = Json::parse(br#"{"a":1,"b":2,"a":3,"nested":{"x":true,"x":false}}"#).unwrap();
+        assert_eq!(
+            inspect(&parsed, " ", ""),
+            "{ a = 3, b = 2, nested = { x = false } }"
+        );
+        assert_eq!(parsed.get("a"), Some(&Json::Int(3)));
+
+        // Direct JsonMap construction with duplicate keys must also keep only the last value.
+        let manual = Json::Object(vec![
+            ("a".to_string(), Json::Int(1)),
+            ("b".to_string(), Json::Int(2)),
+            ("a".to_string(), Json::Int(3)),
+        ]);
+        assert_eq!(inspect(&manual, " ", ""), "{ a = 3, b = 2 }");
     }
 }

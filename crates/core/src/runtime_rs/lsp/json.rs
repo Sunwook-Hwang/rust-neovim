@@ -193,8 +193,10 @@ impl Parser<'_> {
     }
 
     fn object(&mut self, depth: usize) -> Result<Json, ParseError> {
+        const LINEAR_LIMIT: usize = 16;
         self.pos += 1;
         let mut map = JsonMap::new();
+        let mut index: Option<std::collections::HashMap<String, usize>> = None;
         self.skip_ws();
         if self.eat(b'}') {
             return Ok(Json::Object(map));
@@ -211,7 +213,26 @@ impl Parser<'_> {
             }
             self.skip_ws();
             let value = self.value(depth + 1)?;
-            map.push((key, value));
+            if let Some(idx) = index.as_mut() {
+                if let Some(&pos) = idx.get(&key) {
+                    map[pos].1 = value;
+                } else {
+                    let pos = map.len();
+                    idx.insert(key.clone(), pos);
+                    map.push((key, value));
+                }
+            } else if let Some(existing) = map.iter_mut().find(|(k, _)| *k == key) {
+                existing.1 = value;
+            } else {
+                map.push((key, value));
+                if map.len() == LINEAR_LIMIT {
+                    let mut idx = std::collections::HashMap::with_capacity(LINEAR_LIMIT * 2);
+                    for (pos, (k, _)) in map.iter().enumerate() {
+                        idx.insert(k.clone(), pos);
+                    }
+                    index = Some(idx);
+                }
+            }
             self.skip_ws();
             if self.eat(b',') {
                 continue;
@@ -389,5 +410,24 @@ mod tests {
             Json::Int(i64::MAX)
         );
         assert!(matches!(Json::parse(b"1e400"), Ok(Json::Float(f)) if f.is_infinite()));
+    }
+
+    #[test]
+    fn large_object_deduplicates_keys_linearly() {
+        let mut buf = String::from("{");
+        for i in 0..10_000 {
+            if i > 0 {
+                buf.push(',');
+            }
+            buf.push_str(&format!("\"k{i:06}\":{i}"));
+        }
+        buf.push_str(",\"k000000\":999999,\"k009999\":888888}");
+        let parsed = Json::parse(buf.as_bytes()).unwrap();
+        let Json::Object(map) = &parsed else {
+            panic!("expected object");
+        };
+        assert_eq!(map.len(), 10_000);
+        assert_eq!(parsed.get("k000000"), Some(&Json::Int(999_999)));
+        assert_eq!(parsed.get("k009999"), Some(&Json::Int(888_888)));
     }
 }
