@@ -76,15 +76,19 @@ pub fn render_steel_api_bindings_rs_with_resolver(
          fn steel_api_panic_err(api_name: &'static str) -> SteelErr {\n\
          \x20   SteelErr::new(ErrorKind::Generic, format!(\"internal panic in {api_name}\"))\n\
          }\n\
+         type SteelApiBody = unsafe fn(&[SteelVal], *mut Arena, &mut ApiError, &mut *const u8) -> SteelVal;\n\
+         type SteelApiResBody = unsafe fn(&[SteelVal], *mut Arena, &mut ApiError, &mut *const u8) -> Result<SteelVal, SteelErr>;\n\
          #[inline(never)]\n\
-         fn run_steel_api_ref(\n\
+         fn run_steel_api_inner(\n\
          \x20   api_name: &'static str,\n\
          \x20   args: &[SteelVal],\n\
-         \x20   nargs: usize,\n\
-         \x20   fast: bool,\n\
-         \x20   textlock_mode: u8,\n\
-         \x20   body: &mut dyn FnMut(&mut ApiError, &mut *const u8) -> Result<SteelVal, SteelErr>,\n\
+         \x20   flags: u32,\n\
+         \x20   body: Option<SteelApiBody>,\n\
+         \x20   res_body: Option<SteelApiResBody>,\n\
          ) -> Result<SteelVal, SteelErr> {\n\
+         \x20   let nargs = (flags & 0xff) as usize;\n\
+         \x20   let fast = (flags & 0x100) != 0;\n\
+         \x20   let textlock_mode = ((flags >> 9) & 0x3) as u8;\n\
          \x20   std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n\
          \x20       if args.len() != nargs {\n\
          \x20           return Err(steel_api_arity_err(nargs));\n\
@@ -108,23 +112,56 @@ pub fn render_steel_api_bindings_rs_with_resolver(
          \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
          \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
          \x20           }\n\
-         \x20           body(&mut err, &mut err_param)\n\
+         \x20           let mut arena = ArenaGuard::new();\n\
+         \x20           if let Some(f) = body {\n\
+         \x20               let val = f(args, arena.as_mut_ptr(), &mut err, &mut err_param);\n\
+         \x20               if err.kind != -1 {\n\
+         \x20                   return Err(api_error_to_steel(&mut err, err_param));\n\
+         \x20               }\n\
+         \x20               Ok(val)\n\
+         \x20           } else if let Some(f) = res_body {\n\
+         \x20               let out = f(args, arena.as_mut_ptr(), &mut err, &mut err_param);\n\
+         \x20               if err.kind != -1 {\n\
+         \x20                   return Err(api_error_to_steel(&mut err, err_param));\n\
+         \x20               }\n\
+         \x20               out\n\
+         \x20           } else {\n\
+         \x20               Ok(SteelVal::Void)\n\
+         \x20           }\n\
          \x20       }\n\
          \x20   }))\n\
          \x20   .unwrap_or_else(|_| Err(steel_api_panic_err(api_name)))\n\
+         }\n\
+         #[inline(never)]\n\
+         fn run_steel_api_ref(\n\
+         \x20   api_name: &'static str,\n\
+         \x20   args: &[SteelVal],\n\
+         \x20   flags: u32,\n\
+         \x20   body: SteelApiBody,\n\
+         ) -> Result<SteelVal, SteelErr> {\n\
+         \x20   run_steel_api_inner(api_name, args, flags, Some(body), None)\n\
          }\n\
          #[inline(never)]\n\
          fn run_steel_api_ctx(\n\
          \x20   ctx: &mut VmCore<'_>,\n\
          \x20   api_name: &'static str,\n\
          \x20   args: &[SteelVal],\n\
-         \x20   nargs: usize,\n\
-         \x20   fast: bool,\n\
-         \x20   textlock_mode: u8,\n\
-         \x20   body: &mut dyn FnMut(&mut ApiError, &mut *const u8) -> Result<SteelVal, SteelErr>,\n\
+         \x20   flags: u32,\n\
+         \x20   body: SteelApiBody,\n\
          ) -> Option<Result<SteelVal, SteelErr>> {\n\
          \x20   let _vm_guard = crate::steel::push_vm_core(ctx);\n\
-         \x20   Some(run_steel_api_ref(api_name, args, nargs, fast, textlock_mode, body))\n\
+         \x20   Some(run_steel_api_inner(api_name, args, flags, Some(body), None))\n\
+         }\n\
+         #[inline(never)]\n\
+         fn run_steel_api_ctx_res(\n\
+         \x20   ctx: &mut VmCore<'_>,\n\
+         \x20   api_name: &'static str,\n\
+         \x20   args: &[SteelVal],\n\
+         \x20   flags: u32,\n\
+         \x20   body: SteelApiResBody,\n\
+         ) -> Option<Result<SteelVal, SteelErr>> {\n\
+         \x20   let _vm_guard = crate::steel::push_vm_core(ctx);\n\
+         \x20   Some(run_steel_api_inner(api_name, args, flags, None, Some(body)))\n\
          }\n",
     );
     let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
@@ -262,7 +299,7 @@ fn emit_steel_api_fn(
     }
     if f.receives_arena {
         extern_params.push("*mut Arena".to_owned());
-        rust_call_args.push("arena.as_mut_ptr()".to_owned());
+        rust_call_args.push("arena".to_owned());
     }
     if f.has_lua_imp {
         extern_params.push("*mut State".to_owned());
@@ -289,34 +326,48 @@ fn emit_steel_api_fn(
     } else {
         0
     };
-    let fast = f.fast;
+    let flags: u32 = (nargs as u32) | (u32::from(f.fast) << 8) | (u32::from(textlock_mode) << 9);
+    let body_name = format!("body_{fn_name}");
     if is_ref {
         writeln!(
             code,
-            "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
-             fn {fn_name}(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {{\n\
-             \x20   run_steel_api_ref(\"{api_name}\", args, {nargs}, {fast}, {textlock_mode}, &mut |err, err_param| {{\n\
-             \x20       // SAFETY: Generated Neovim API wrapper obeys the C/Rust API ABI, owns its\n\
-             \x20       // per-call `ArenaGuard`, and runs on the main editor thread.\n\
-             \x20       unsafe {{"
+            "fn {fn_name}(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {{\n\
+             \x20   run_steel_api_ref(\"{api_name}\", args, {flags}, {body_name})\n\
+             }}\n\
+             #[allow(unused_variables, unused_mut, unused_assignments)]\n\
+             unsafe fn {body_name}(args: &[SteelVal], arena: *mut Arena, err: &mut ApiError, err_param: &mut *const u8) -> SteelVal {{\n\
+             \x20   unsafe {{"
+        )
+        .unwrap();
+    } else if direct_context_call {
+        writeln!(
+            code,
+            "fn {fn_name}(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {{\n\
+             \x20   run_steel_api_ctx_res(ctx, \"{api_name}\", args, {flags}, {body_name})\n\
+             }}\n\
+             #[allow(unused_variables, unused_mut, unused_assignments)]\n\
+             unsafe fn {body_name}(args: &[SteelVal], arena: *mut Arena, err: &mut ApiError, err_param: &mut *const u8) -> Result<SteelVal, SteelErr> {{\n\
+             \x20   unsafe {{"
         )
         .unwrap();
     } else {
         writeln!(
             code,
-            "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
-             fn {fn_name}(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {{\n\
-             \x20   run_steel_api_ctx(ctx, \"{api_name}\", args, {nargs}, {fast}, {textlock_mode}, &mut |err, err_param| {{\n\
-             \x20       // SAFETY: Generated Neovim API wrapper obeys the C/Rust API ABI, owns its\n\
-             \x20       // per-call `ArenaGuard`, and runs on the main editor thread.\n\
-             \x20       unsafe {{"
+            "fn {fn_name}(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {{\n\
+             \x20   run_steel_api_ctx(ctx, \"{api_name}\", args, {flags}, {body_name})\n\
+             }}\n\
+             #[allow(unused_variables, unused_mut, unused_assignments)]\n\
+             unsafe fn {body_name}(args: &[SteelVal], arena: *mut Arena, err: &mut ApiError, err_param: &mut *const u8) -> SteelVal {{\n\
+             \x20   unsafe {{"
         )
         .unwrap();
     }
 
-    if !direct_buffer_lines && !direct_context_call {
-        code.push_str("            let mut arena = ArenaGuard::new();\n");
-    }
+    let early_ret = if direct_context_call {
+        "Ok(SteelVal::Void)"
+    } else {
+        "SteelVal::Void"
+    };
 
     for kind in &arg_kinds {
         match kind {
@@ -328,18 +379,18 @@ fn emit_steel_api_fn(
                 };
                 writeln!(
                     code,
-                    "            let mut arg{idx}: {kty} = core::mem::zeroed();\n\
-                     \x20           {converter}(\n\
-                     \x20               &args[{idx}],\n\
-                     \x20               (&raw mut arg{idx}).cast(),\n\
-                     \x20               {kty}_get_field,\n\
-                     \x20               (err_param as *mut *const u8).cast(),\n\
-                     \x20               arena.as_mut_ptr(),\n\
-                     \x20               err,\n\
-                     \x20           );\n\
-                     \x20           if err.kind != -1 {{\n\
-                     \x20               return Err(api_error_to_steel(err, *err_param));\n\
-                     \x20           }}"
+                    "        let mut arg{idx}: {kty} = core::mem::zeroed();\n\
+                     \x20       {converter}(\n\
+                     \x20           &args[{idx}],\n\
+                     \x20           (&raw mut arg{idx}).cast(),\n\
+                     \x20           {kty}_get_field,\n\
+                     \x20           (err_param as *mut *const u8).cast(),\n\
+                     \x20           arena,\n\
+                     \x20           err,\n\
+                     \x20       );\n\
+                     \x20       if err.kind != -1 {{\n\
+                     \x20           return {early_ret};\n\
+                     \x20       }}"
                 )
                 .unwrap();
             }
@@ -353,18 +404,14 @@ fn emit_steel_api_fn(
                 if direct_context_call && *idx == 1 {
                     continue;
                 }
-                let arena_arg = if *takes_arena {
-                    "arena.as_mut_ptr(), "
-                } else {
-                    ""
-                };
+                let arena_arg = if *takes_arena { "arena, " } else { "" };
                 writeln!(
                     code,
-                    "            let arg{idx}: {rust_ty} = {conv_fn}(&args[{idx}], {arena_arg}err);\n\
-                     \x20           if err.kind != -1 {{\n\
-                     \x20               *err_param = c\"{}\".as_ptr().cast();\n\
-                     \x20               return Err(api_error_to_steel(err, *err_param));\n\
-                     \x20           }}",
+                    "        let arg{idx}: {rust_ty} = {conv_fn}(&args[{idx}], {arena_arg}err);\n\
+                     \x20       if err.kind != -1 {{\n\
+                     \x20           *err_param = c\"{}\".as_ptr().cast();\n\
+                     \x20           return {early_ret};\n\
+                     \x20       }}",
                     escape_rust_cstr(err_param)
                 )
                 .unwrap();
@@ -375,8 +422,8 @@ fn emit_steel_api_fn(
                 {
                     writeln!(
                         code,
-                        "            let _command_callback = crate::script::api_object::script_ref_parts(&arg{idx})\n\
-                         \x20               .map(|(_, id)| crate::script::ScriptFn::from_steel_ref(id));"
+                        "        let _command_callback = crate::script::api_object::script_ref_parts(&arg{idx})\n\
+                         \x20           .map(|(_, id)| crate::script::ScriptFn::from_steel_ref(id));"
                     )
                     .unwrap();
                 }
@@ -396,27 +443,13 @@ fn emit_steel_api_fn(
         } else {
             "win_call_steel"
         };
-        writeln!(code, "            {helper}(arg0, &args[1])").unwrap();
+        writeln!(code, "        {helper}(arg0, &args[1])").unwrap();
     } else if direct_buffer_lines {
-        code.push_str(
-            "            let ret = crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, err);\n\
-             \x20           if err.kind != -1 {\n\
-             \x20               return Err(api_error_to_steel(err, *err_param));\n\
-             \x20           }\n\
-             \x20           Ok(ret)\n",
-        );
+        code.push_str("        crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, err)\n");
     } else if ret_rust_ty == "()" {
-        writeln!(
-            code,
-            "            {call_expr};\n\
-             \x20           if err.kind != -1 {{\n\
-             \x20               return Err(api_error_to_steel(err, *err_param));\n\
-             \x20           }}\n\
-             \x20           Ok(SteelVal::Void)"
-        )
-        .unwrap();
+        writeln!(code, "        {call_expr};\n        SteelVal::Void").unwrap();
     } else {
-        writeln!(code, "            let ret = {call_expr};").unwrap();
+        writeln!(code, "        let ret = {call_expr};").unwrap();
         let ret_rt = real_type(&f.return_type, false);
         let convert_expr = if let Some(kname) = ret_rt.strip_prefix("KeyDict_") {
             format!(
@@ -441,13 +474,13 @@ fn emit_steel_api_fn(
         if f.ret_alloc {
             writeln!(
                 code,
-                "            if err.kind != -1 {{\n\
-                 \x20               api_free_{}(ret);\n\
-                 \x20               return Err(api_error_to_steel(err, *err_param));\n\
-                 \x20           }}\n\
-                 \x20           let out = {convert_expr};\n\
+                "        if err.kind != -1 {{\n\
                  \x20           api_free_{}(ret);\n\
-                 \x20           Ok(out)",
+                 \x20           return SteelVal::Void;\n\
+                 \x20       }}\n\
+                 \x20       let out = {convert_expr};\n\
+                 \x20       api_free_{}(ret);\n\
+                 \x20       out",
                 ret_rt.to_ascii_lowercase(),
                 ret_rt.to_ascii_lowercase()
             )
@@ -462,26 +495,26 @@ fn emit_steel_api_fn(
             // These arena-backed results own their callback references.
             writeln!(
                 code,
-                "            if err.kind != -1 {{\n\
-                 \x20               return Err(api_error_to_steel(err, *err_param));\n\
-                 \x20           }}\n\
-                 \x20           let out = {convert_expr};\n\
-                 \x20           crate::api::helpers::entry_api_luarefs_free_{}(ret);\n\
-                 \x20           Ok(out)",
+                "        if err.kind != -1 {{\n\
+                 \x20           return SteelVal::Void;\n\
+                 \x20       }}\n\
+                 \x20       let out = {convert_expr};\n\
+                 \x20       crate::api::helpers::entry_api_luarefs_free_{}(ret);\n\
+                 \x20       out",
                 ret_rt.to_ascii_lowercase()
             )
             .unwrap();
         } else {
             writeln!(
                 code,
-                "            if err.kind != -1 {{\n\
-                 \x20               return Err(api_error_to_steel(err, *err_param));\n\
-                 \x20           }}\n\
-                 \x20           Ok({convert_expr})"
+                "        if err.kind != -1 {{\n\
+                 \x20           return SteelVal::Void;\n\
+                 \x20       }}\n\
+                 \x20       {convert_expr}"
             )
             .unwrap();
         }
     }
 
-    code.push_str("        }\n    })\n}\n");
+    code.push_str("    }\n}\n");
 }
