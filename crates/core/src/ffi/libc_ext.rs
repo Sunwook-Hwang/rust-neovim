@@ -336,6 +336,17 @@ unsafe extern "C" {
 // Consolidated libc declarations moved from os_pty/os_proc/os_signal/os_time/tag/ex_session.
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {
+    #[cfg(unix)]
+    pub(crate) fn mmap(
+        addr: *mut c_void,
+        len: usize,
+        prot: c_int,
+        flags: c_int,
+        fd: c_int,
+        offset: i64,
+    ) -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn munmap(addr: *mut c_void, len: usize) -> c_int;
     #[cfg(feature = "steel")]
     pub(crate) fn mi_collect(force: bool);
     #[cfg(feature = "steel")]

@@ -209,6 +209,60 @@ fn cache_key(path: &Path, source: &str) -> Option<[u8; 16]> {
     Some(StartupProgramImage::content_hash(&inputs))
 }
 
+struct MmapImage {
+    ptr: *mut std::ffi::c_void,
+    len: usize,
+}
+
+// SAFETY: `MmapImage` holds a read-only `PROT_READ | MAP_PRIVATE` mapping whose bytes
+// are immutable for the lifetime of the mapping; `munmap` runs only in `Drop`.
+unsafe impl Send for MmapImage {}
+unsafe impl Sync for MmapImage {}
+
+impl MmapImage {
+    fn map(file: &File, len: usize) -> Option<Self> {
+        if len == 0 {
+            return None;
+        }
+        use std::os::unix::io::AsRawFd;
+        const PROT_READ: std::ffi::c_int = 0x01;
+        const MAP_PRIVATE: std::ffi::c_int = 0x02;
+        // SAFETY: `file` is a valid open descriptor of length `len > 0`;
+        // read-only private mapping starting at offset 0.
+        let ptr = unsafe {
+            crate::ffi::libc_ext::mmap(
+                std::ptr::null_mut(),
+                len,
+                PROT_READ,
+                MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr.is_null() || ptr as usize == usize::MAX {
+            return None;
+        }
+        Some(Self { ptr, len })
+    }
+}
+
+impl AsRef<[u8]> for MmapImage {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: `self.ptr` is valid for `self.len` immutable bytes until `Drop`.
+        unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len) }
+    }
+}
+
+impl Drop for MmapImage {
+    fn drop(&mut self) {
+        // SAFETY: `(self.ptr, self.len)` came from a successful `mmap` in `Self::map`.
+        unsafe {
+            let _ = crate::ffi::libc_ext::munmap(self.ptr, self.len);
+        }
+    }
+}
+
 #[cold]
 #[inline(never)]
 fn make_cold_loader(
@@ -220,20 +274,57 @@ fn make_cold_loader(
 ) -> PendingColdLoader {
     Arc::new(move || {
         crate::startup::trace_steel_startup(c"Steel cold image load");
-        let mut buf = vec![0u8; cold_len as usize];
-        file.read_exact_at(&mut buf, cold_offset).map_err(|err| {
+        let off = cold_offset as usize;
+        let len = cold_len as usize;
+        let end = off.checked_add(len).ok_or_else(|| {
             SteelErr::new(
                 steel::rerrs::ErrorKind::Generic,
-                format!("startup cold image: {err}"),
+                "startup cold image: range overflow".to_owned(),
             )
         })?;
-        if xxh3_128(&buf).to_le_bytes() != cold_xxh3 {
+        // Re-check current inode length before mapping: if an external writer truncated
+        // the file in place, mapping past EOF and reading would raise SIGBUS.
+        let cur_len = file
+            .metadata()
+            .map_err(|err| {
+                SteelErr::new(
+                    steel::rerrs::ErrorKind::Generic,
+                    format!("startup cold image: {err}"),
+                )
+            })?
+            .len();
+        if cur_len < end as u64 {
+            return Err(SteelErr::new(
+                steel::rerrs::ErrorKind::Generic,
+                "startup cold image: truncated".to_owned(),
+            ));
+        }
+        // Map the file on demand so warm startup retains zero file-backed pages,
+        // while cold decode avoids allocating a multi-MiB heap read buffer and
+        // unmaps immediately on return (re-callable / idempotent for A4 re-arm).
+        // Fall back to `pread` if `mmap` is unavailable.
+        let mapped = MmapImage::map(&file, end);
+        let fallback_buf;
+        let cold_bytes: &[u8] = if let Some(ref m) = mapped {
+            &m.as_ref()[off..end]
+        } else {
+            let mut buf = vec![0u8; len];
+            file.read_exact_at(&mut buf, cold_offset).map_err(|err| {
+                SteelErr::new(
+                    steel::rerrs::ErrorKind::Generic,
+                    format!("startup cold image: {err}"),
+                )
+            })?;
+            fallback_buf = buf;
+            &fallback_buf
+        };
+        if xxh3_128(cold_bytes).to_le_bytes() != cold_xxh3 {
             return Err(SteelErr::new(
                 steel::rerrs::ErrorKind::Generic,
                 "startup cold image: checksum mismatch".to_owned(),
             ));
         }
-        let mut cold = StartupColdImage::from_bytes(&buf)?;
+        let mut cold = StartupColdImage::from_bytes(cold_bytes)?;
         cold.set_file_metadata(file_metadata.iter().cloned());
         Ok(cold)
     })
@@ -275,14 +366,24 @@ fn read_split_hot(path: &Path, key: [u8; 16]) -> Option<SplitHotRead> {
     let cold_offset = HEADER_LEN + hot_len;
     let cold_len = payload_len - hot_len;
 
-    // Read ONLY the hot section once, verify hot_xxh3 in memory, and decode without
-    // reading, hashing, or allocating the cold compiler state / sources section.
-    let mut hot_buf = vec![0u8; hot_len as usize];
-    file.read_exact_at(&mut hot_buf, HEADER_LEN).ok()?;
-    if xxh3_128(&hot_buf).to_le_bytes() != hot_xxh3 {
-        return None;
-    }
-    let hot = StartupHotImage::from_bytes(&hot_buf).ok()?;
+    // Map ONLY [0, cold_offset) so cold pages are never mapped or faulted, and the
+    // hot mapping is unmapped automatically as soon as `StartupHotImage` is dropped
+    // after `run_prepared_startup_hot_image`. Fall back to `pread` if `mmap` fails.
+    let hot = if let Some(mapped) = MmapImage::map(&file, cold_offset as usize).map(Arc::new) {
+        let hot_slice = &mapped.as_ref().as_ref()[HEADER_LEN as usize..cold_offset as usize];
+        if xxh3_128(hot_slice).to_le_bytes() != hot_xxh3 {
+            return None;
+        }
+        let backing: Arc<dyn AsRef<[u8]> + Send + Sync> = mapped;
+        StartupHotImage::from_mapped_bytes(backing, HEADER_LEN as usize, hot_len as usize).ok()?
+    } else {
+        let mut hot_buf = vec![0u8; hot_len as usize];
+        file.read_exact_at(&mut hot_buf, HEADER_LEN).ok()?;
+        if xxh3_128(&hot_buf).to_le_bytes() != hot_xxh3 {
+            return None;
+        }
+        StartupHotImage::from_bytes(&hot_buf).ok()?
+    };
     Some(SplitHotRead {
         file,
         image_mtime,
@@ -1265,6 +1366,93 @@ mod bytecode_dump_tests {
             .run_prepared_startup_hot_image(reloaded_hot, Some(reloaded_cold))
             .expect("run reloaded");
         assert_eq!(vals2.last().map(ToString::to_string).as_deref(), Some("42"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmap_split_image_cold_loader_is_idempotent_and_survives_file_unlink() {
+        let dir =
+            std::env::temp_dir().join(format!("rvi-b3-mmap-idempotent-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let init_path = dir.join("init.scm");
+        let cache_file = dir.join("init.image");
+        let src = "(define b3-val 99)\n(define (b3-add x) (+ b3-val x))\nb3-val\n";
+        fs::write(&init_path, src).expect("write init.scm");
+        let key = cache_key(&init_path, src).expect("cache key");
+
+        let mut writer = super::super::snapshot::create_engine().expect("writer engine");
+        let program = writer
+            .compile_startup_program(src.to_owned(), init_path.clone())
+            .expect("compile");
+        let (hot_bytes, cold_bytes) = writer
+            .encode_startup_program_split(&program)
+            .expect("encode split");
+        write_image(&cache_file, key, &hot_bytes, &cold_bytes).expect("write image");
+
+        let (hot, cold_loader) = read_image(&cache_file, key).expect("mmap read_image");
+
+        // Unlinking the on-disk file after mmap must not invalidate the mapping or cold loader.
+        fs::remove_file(&cache_file).expect("unlink cache_file");
+
+        // Cold loader must be idempotent (re-callable across A4 drop/re-arm cycles).
+        let cold1 = cold_loader().expect("first cold load");
+        let cold2 = cold_loader().expect("second cold load");
+        drop(cold1);
+        drop(cold2);
+
+        // Hot execution + subsequent dynamic eval (triggering cold load) must work cleanly.
+        let mut reader = super::super::snapshot::create_engine().expect("reader engine");
+        assert!(reader.prepare_startup_hot_image(&hot));
+        let vals = reader
+            .run_prepared_startup_hot_image(hot, Some(cold_loader))
+            .expect("run hot");
+        assert_eq!(vals.last().map(ToString::to_string).as_deref(), Some("99"));
+
+        let eval_vals = reader
+            .compile_and_run_raw_program("(b3-add 1)")
+            .expect("dynamic eval triggers cold load");
+        assert_eq!(
+            eval_vals.last().map(ToString::to_string).as_deref(),
+            Some("100")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmap_cold_loader_handles_inplace_truncate_without_sigbus() {
+        let dir = std::env::temp_dir().join(format!("rvi-b3-mmap-truncate-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let init_path = dir.join("init.scm");
+        let cache_file = dir.join("init.image");
+        let src = "(define b3-trunc 7)\nb3-trunc\n";
+        fs::write(&init_path, src).expect("write init.scm");
+        let key = cache_key(&init_path, src).expect("cache key");
+
+        let mut writer = super::super::snapshot::create_engine().expect("writer engine");
+        let program = writer
+            .compile_startup_program(src.to_owned(), init_path.clone())
+            .expect("compile");
+        let (hot_bytes, cold_bytes) = writer
+            .encode_startup_program_split(&program)
+            .expect("encode split");
+        write_image(&cache_file, key, &hot_bytes, &cold_bytes).expect("write image");
+
+        let (_hot, cold_loader) = read_image(&cache_file, key).expect("mmap read_image");
+
+        // Simulate an external process truncating the same inode in place while mapped.
+        OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&cache_file)
+            .expect("truncate in place");
+
+        // Must return Err cleanly without raising SIGBUS.
+        assert!(
+            cold_loader().is_err(),
+            "in-place truncated cold image must fail cleanly without SIGBUS"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
