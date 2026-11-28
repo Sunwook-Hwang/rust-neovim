@@ -1,5 +1,6 @@
 //! Highlight groups borrow native arrays, maps and namespace callbacks.
 pub mod boundary;
+mod init_tables;
 pub mod retired;
 use crate::garray::{self, GArray};
 use crate::value::expression::evaluator::parser::ScriptContext;
@@ -59,9 +60,7 @@ impl GroupHost {
     }
     #[inline(always)]
     pub(crate) fn colors(&self) -> *const ColorName {
-        (&raw mut retired::color_name_table)
-            .cast::<ColorName>()
-            .cast_const()
+        (&raw const retired::color_name_table).cast::<ColorName>()
     }
     #[inline(always)]
     pub(crate) fn include_none(&self) -> *const i32 {
@@ -236,7 +235,7 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
         if (*h.groups()).data.is_null() {
             (*h.groups()).itemsize = mem::size_of::<Group>() as i32;
             garray::reovim_ga_set_growsize(h.array(), h.groups(), 10);
-            garray::grow(h.array(), h.groups(), 300);
+            garray::grow(h.array(), h.groups(), 450);
         }
         if (*h.groups()).len >= 20000 {
             group_error(2, h);
@@ -423,6 +422,17 @@ pub unsafe extern "C" fn reovim_name_to_ctermcolor(name: *const u8, host: *const
         -1
     }
 }
+#[inline]
+fn cmp_ascii_ignore_case(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let ord = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+        if ord != core::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
 /// # Safety
 /// Name is NUL-terminated, index is writable and host references native colors.
 pub unsafe extern "C" fn reovim_name_to_color(
@@ -454,14 +464,13 @@ pub unsafe extern "C" fn reovim_name_to_color(
                 return value;
             }
         }
-        if retired::strcasecmp(name, c"bg".as_ptr().cast()) == 0
-            || retired::strcasecmp(name, c"background".as_ptr().cast()) == 0
+        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        if name_bytes.eq_ignore_ascii_case(b"bg") || name_bytes.eq_ignore_ascii_case(b"background")
         {
             *index = -4;
             return *h.normal_bg();
         }
-        if retired::strcasecmp(name, c"fg".as_ptr().cast()) == 0
-            || retired::strcasecmp(name, c"foreground".as_ptr().cast()) == 0
+        if name_bytes.eq_ignore_ascii_case(b"fg") || name_bytes.eq_ignore_ascii_case(b"foreground")
         {
             *index = -3;
             return *h.normal_fg();
@@ -471,14 +480,14 @@ pub unsafe extern "C" fn reovim_name_to_color(
         while low < high {
             let mid = (low + high) / 2;
             let color = h.colors().add(mid);
-            let cmp = retired::strcasecmp(name, (*color).name);
-            if cmp < 0 {
-                high = mid;
-            } else if cmp > 0 {
-                low = mid + 1;
-            } else {
-                *index = mid as i32;
-                return (*color).color;
+            let table_name = core::ffi::CStr::from_ptr((*color).name.cast()).to_bytes();
+            match cmp_ascii_ignore_case(name_bytes, table_name) {
+                core::cmp::Ordering::Less => high = mid,
+                core::cmp::Ordering::Greater => low = mid + 1,
+                core::cmp::Ordering::Equal => {
+                    *index = mid as i32;
+                    return (*color).color;
+                }
             }
         }
         *index = -1;
@@ -970,6 +979,273 @@ unsafe fn load_colors(h: &GroupHost, name: *mut u8) -> i32 {
 pub unsafe extern "C" fn reovim_load_colors(name: *mut u8, host: *const GroupHost) -> i32 {
     unsafe { load_colors(&*host, name) }
 }
+unsafe fn apply_init_link(h: &GroupHost, entry: &init_tables::InitLink, force: bool, init: bool) {
+    unsafe {
+        let from_bytes = entry.from.to_bytes();
+        let to_bytes = entry.to.to_bytes();
+        let from_id = check_group(h, from_bytes.as_ptr(), from_bytes.len());
+        let to_id = if to_bytes.is_empty() {
+            0
+        } else {
+            check_group(h, to_bytes.as_ptr(), to_bytes.len())
+        };
+        if from_id <= 0 {
+            return;
+        }
+        let g = group(h, from_id - 1);
+        if force || (*g).default_link == 0 {
+            (*g).default_link = to_id;
+            update_script(h, ptr::addr_of_mut!((*g).default_context));
+        }
+        if !init || (*g).set == 0 {
+            if to_id > 0 && !force && !init && has_settings(h, from_id - 1, true) {
+                return;
+            }
+            let old_sid = *ptr::addr_of!((*g).script_context)
+                .cast::<u8>()
+                .add(h.script_id())
+                .cast::<i32>();
+            let current_sid = *h
+                .script_context()
+                .cast::<u8>()
+                .add(h.script_id())
+                .cast::<i32>();
+            if (*g).link != to_id || old_sid != current_sid || (*g).cleared {
+                if !init {
+                    (*g).set |= 8;
+                }
+                (*g).link = to_id;
+                update_script(h, ptr::addr_of_mut!((*g).script_context));
+                (*g).cleared = false;
+                crate::screen::reovim_redraw_all_later(35, (*h.messages()).screen());
+                *h.need_changed() = true;
+            }
+        }
+    }
+}
+
+unsafe fn apply_init_gui_color(
+    h: &GroupHost,
+    index: i32,
+    init: bool,
+    rgb_idx: i16,
+    color: *mut i32,
+    color_index: *mut i32,
+) -> bool {
+    unsafe {
+        let g = group(h, index);
+        if init && (*g).set & 4 != 0 {
+            return false;
+        }
+        if !init {
+            (*g).set |= 4;
+        }
+        let old_color = *color;
+        let old_index = *color_index;
+        match rgb_idx {
+            -1 => {
+                *color = -1;
+                *color_index = -1;
+            }
+            -4 => {
+                *color = *h.normal_bg();
+                *color_index = -4;
+            }
+            -3 => {
+                *color = *h.normal_fg();
+                *color_index = -3;
+            }
+            idx => {
+                *color = (*h.colors().add(idx as usize)).color;
+                *color_index = idx as i32;
+            }
+        }
+        *color != old_color || *color_index != old_index
+    }
+}
+
+unsafe fn apply_init_def(h: &GroupHost, entry: &init_tables::InitDef, force: bool, init: bool) {
+    unsafe {
+        let name_bytes = entry.name.to_bytes();
+        let id = check_group(h, name_bytes.as_ptr(), name_bytes.len());
+        if id == 0 {
+            return;
+        }
+        let index = id - 1;
+        let default = entry.flags & init_tables::FLAG_DEFAULT != 0;
+        if default && has_settings(h, index, true) {
+            return;
+        }
+        let mut before = [0u8; mem::size_of::<Group>()];
+        ptr::copy_nonoverlapping(
+            group(h, index).cast::<u8>(),
+            before.as_mut_ptr(),
+            before.len(),
+        );
+        let normal = entry.flags & init_tables::FLAG_NORMAL != 0;
+        if force && init {
+            reovim_highlight_clear(index, h);
+            (*group(h, index)).set = 0;
+        }
+        let mut did_change = false;
+        if entry.flags & init_tables::FLAG_HAS_CTERM != 0 {
+            let g = group(h, index);
+            if !init || (*g).set & 2 == 0 {
+                if !init {
+                    (*g).set |= 2;
+                }
+                (*g).cterm = entry.cterm;
+                (*g).cterm_bold = false;
+            }
+        }
+        if entry.flags & init_tables::FLAG_HAS_GUI != 0 {
+            let g = group(h, index);
+            if !init || (*g).set & 4 == 0 {
+                if !init {
+                    (*g).set |= 4;
+                }
+                (*g).gui = entry.gui;
+            }
+        }
+        if entry.cterm_fg != init_tables::CTERM_UNSET {
+            let g = group(h, index);
+            if !init || (*g).set & 2 == 0 {
+                if !init {
+                    (*g).set |= 2;
+                }
+                if (*g).cterm_bold {
+                    (*g).cterm &= !2;
+                    (*g).cterm_bold = false;
+                }
+                let color = if entry.flags & init_tables::FLAG_CTERMFG_NAMED != 0 {
+                    let mut bold = -1;
+                    let c = reovim_lookup_color(entry.cterm_fg as i32, true, &mut bold, h);
+                    let g = group(h, index);
+                    if bold == 1 {
+                        (*g).cterm |= 2;
+                        (*g).cterm_bold = true;
+                    } else if bold == 0 {
+                        (*g).cterm &= !2;
+                    }
+                    c
+                } else {
+                    entry.cterm_fg as i32
+                };
+                (*group(h, index)).cterm_fg = color.wrapping_add(1);
+                if normal {
+                    *h.normal_cterm_fg() = color.wrapping_add(1);
+                }
+            }
+        }
+        if entry.cterm_bg != init_tables::CTERM_UNSET {
+            let g = group(h, index);
+            if !init || (*g).set & 2 == 0 {
+                if !init {
+                    (*g).set |= 2;
+                }
+                let color = if entry.flags & init_tables::FLAG_CTERMBG_NAMED != 0 {
+                    let mut bold = -1;
+                    let c = reovim_lookup_color(entry.cterm_bg as i32, false, &mut bold, h);
+                    let g = group(h, index);
+                    if bold == 1 {
+                        (*g).cterm |= 2;
+                        (*g).cterm_bold = true;
+                    } else if bold == 0 {
+                        (*g).cterm &= !2;
+                    }
+                    c
+                } else {
+                    entry.cterm_bg as i32
+                };
+                (*group(h, index)).cterm_bg = color.wrapping_add(1);
+                if normal {
+                    *h.normal_cterm_bg() = color.wrapping_add(1);
+                }
+            }
+        }
+        if entry.rgb_fg_idx != init_tables::RGB_UNSET {
+            let g = group(h, index);
+            did_change |= apply_init_gui_color(
+                h,
+                index,
+                init,
+                entry.rgb_fg_idx,
+                ptr::addr_of_mut!((*g).rgb_fg),
+                ptr::addr_of_mut!((*g).rgb_fg_index),
+            );
+            if normal {
+                *h.normal_fg_mut() = (*group(h, index)).rgb_fg;
+            }
+        }
+        if entry.rgb_bg_idx != init_tables::RGB_UNSET {
+            let g = group(h, index);
+            did_change |= apply_init_gui_color(
+                h,
+                index,
+                init,
+                entry.rgb_bg_idx,
+                ptr::addr_of_mut!((*g).rgb_bg),
+                ptr::addr_of_mut!((*g).rgb_bg_index),
+            );
+            if normal {
+                *h.normal_bg_mut() = (*group(h, index)).rgb_bg;
+            }
+        }
+        if entry.rgb_sp_idx != init_tables::RGB_UNSET {
+            let g = group(h, index);
+            did_change |= apply_init_gui_color(
+                h,
+                index,
+                init,
+                entry.rgb_sp_idx,
+                ptr::addr_of_mut!((*g).rgb_sp),
+                ptr::addr_of_mut!((*g).rgb_sp_index),
+            );
+            if normal {
+                *h.normal_sp() = (*group(h, index)).rgb_sp;
+            }
+        }
+        if entry.flags & init_tables::FLAG_HAS_BLEND != 0 {
+            (*group(h, index)).blend = entry.blend as i32;
+        }
+        let g = group(h, index);
+        (*g).cleared = false;
+        if !init || (*g).set & 8 == 0 {
+            (*g).link = 0;
+        }
+        let mut changed_highlight = false;
+        if normal {
+            reovim_highlight_attr_set_all(h);
+            if !crate::ui::reovim_ui_has(5, (*h.messages()).ui()) && *h.starting() == 0 {
+                crate::ui::reovim_ui_refresh((*h.messages()).ui());
+            } else {
+                crate::ui::reovim_ui_default_colors_set((*h.messages()).ui());
+            }
+            changed_highlight = true;
+            crate::screen::reovim_redraw_all_later(40, (*h.messages()).screen());
+        } else {
+            set_attr(h, index);
+        }
+        update_script(h, ptr::addr_of_mut!((*group(h, index)).script_context));
+        let after = core::slice::from_raw_parts(group(h, index).cast::<u8>(), before.len());
+        if (did_change || after != before) && !changed_highlight {
+            if !*h.updating_screen() {
+                crate::screen::reovim_redraw_all_later(40, (*h.messages()).screen());
+            }
+            *h.need_changed() = true;
+        }
+    }
+}
+
+pub(crate) unsafe fn apply_init_cmdline(h: &GroupHost, reset: bool, init: bool) {
+    unsafe {
+        apply_init_def(h, &init_tables::INIT_CMDLINE_INTERNAL_ERROR, reset, init);
+        for link in &init_tables::INIT_CMDLINE_LINKS {
+            apply_init_link(h, link, reset, init);
+        }
+    }
+}
+
 /// # Safety
 /// Host owns live highlight state, initialization tables and synchronous callbacks.
 pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *const GroupHost) {
@@ -992,23 +1268,34 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *c
         }
         if both {
             *h.had_both() = true;
-            let mut i = 0;
-            while !(*h.initial_both().add(i)).is_null() {
-                highlight_command(h, *h.initial_both().add(i), reset, true);
-                i += 1;
+            for def in &init_tables::INIT_BOTH_DEFS_0 {
+                apply_init_def(h, def, reset, true);
+            }
+            for link in &init_tables::INIT_BOTH_LINKS_1 {
+                apply_init_link(h, link, reset, true);
+            }
+            for def in &init_tables::INIT_BOTH_DEFS_2 {
+                apply_init_def(h, def, reset, true);
+            }
+            for link in &init_tables::INIT_BOTH_LINKS_3 {
+                apply_init_link(h, link, reset, true);
+            }
+            for def in &init_tables::INIT_BOTH_DEFS_4 {
+                apply_init_def(h, def, reset, true);
+            }
+            for link in &init_tables::INIT_BOTH_LINKS_5 {
+                apply_init_link(h, link, reset, true);
             }
         } else if !*h.had_both() {
             return;
         }
-        let initial = if **h.background() == b'l' {
-            h.initial_light()
+        let theme_defs: &[init_tables::InitDef] = if **h.background() == b'l' {
+            &init_tables::INIT_LIGHT
         } else {
-            h.initial_dark()
+            &init_tables::INIT_DARK
         };
-        let mut i = 0;
-        while !(*initial.add(i)).is_null() {
-            highlight_command(h, *initial.add(i), reset, true);
-            i += 1;
+        for def in theme_defs {
+            apply_init_def(h, def, reset, true);
         }
         boundary::reovim_group_syn_init_cmdline_highlight(false, false);
     }

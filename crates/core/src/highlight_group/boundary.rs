@@ -109,18 +109,7 @@ pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32) -> *mut u8 {
 /// Command list and Native command execution services remain live through callbacks.
 pub unsafe extern "C" fn reovim_group_syn_init_cmdline_highlight(reset: bool, init: bool) {
     unsafe {
-        let initial_commandline: *const *const u8 =
-            super::retired::highlight_init_cmdline.as_ptr().cast();
-        let mut index = 0;
-        while !(*initial_commandline.add(index)).is_null() {
-            highlight_command(
-                &super::retired::reovim_highlight_group_host,
-                *initial_commandline.add(index),
-                reset,
-                init,
-            );
-            index += 1;
-        }
+        apply_init_cmdline(&super::retired::reovim_highlight_group_host, reset, init);
     }
 }
 /// # Safety
