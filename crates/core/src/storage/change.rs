@@ -579,17 +579,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_lines(
         if undo && super::undo::reovim_undo_save_range(first, count, 2, h.undo()) == 0 {
             return;
         }
-        let mut n = 0;
-        while n < count {
-            if (*lines(current(h), h)).flags & 1 != 0 {
-                break;
-            }
-            memline::reovim_ml_delete_current(first, 1, h.memline());
-            n += 1;
-            if first > (*lines(current(h), h)).count {
-                break;
-            }
-        }
+        let n = memline::reovim_ml_delete_range(current(h), first, count, 1, h.memline());
         (*cursor(h)).col = 0;
         self::retired::check_cursor_lnum(*(*h.window()).current_win());
         reovim_change_line_marks(first, n, true, h);

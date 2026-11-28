@@ -858,9 +858,40 @@ pub unsafe extern "C" fn reovim_do_put(
                             (*cursor()).line = number;
                             index = 1;
                         }
+                        if flags & 1 == 0 && index < size {
+                            let end_idx = if motion != 0 { size } else { size - 1 };
+                            if end_idx > index {
+                                let mut bulk: Vec<(*mut u8, i32)> =
+                                    Vec::with_capacity(end_idx - index);
+                                for j in index..end_idx {
+                                    let entry = *array.add(j);
+                                    bulk.push((entry.data, (entry.size + 1) as i32));
+                                }
+                                let inserted = memline::reovim_ml_append_bulk_ptrs(
+                                    buffer(),
+                                    number,
+                                    &bulk,
+                                    0,
+                                    crate::host_tables::memline(),
+                                );
+                                new_line += inserted as i32;
+                                number += inserted as i32;
+                                added += inserted as i32;
+                                index += inserted;
+                                if inserted < bulk.len() {
+                                    break 'copies;
+                                }
+                            }
+                            if motion == 0 && index == size - 1 {
+                                number += 1;
+                                added += 1;
+                                index += 1;
+                            }
+                        }
                         while index < size {
                             if motion != 0 || index < size - 1 {
-                                if append(number, (*array.add(index)).data, 0) == 0 {
+                                let entry = *array.add(index);
+                                if append(number, entry.data, (entry.size + 1) as i32) == 0 {
                                     break 'copies;
                                 }
                                 new_line += 1;

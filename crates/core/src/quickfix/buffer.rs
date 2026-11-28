@@ -94,8 +94,16 @@ unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
                 retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
                 return;
             }
-            while (*lines(*wh.current_buf())).flags & 1 == 0 {
-                if crate::storage::memline::reovim_ml_delete_current(1, 0, ml) == 0 {
+            if (*lines(*wh.current_buf())).flags & 1 == 0 {
+                let total = (*lines(*wh.current_buf())).count;
+                if crate::storage::memline::reovim_ml_delete_range(
+                    *wh.current_buf(),
+                    1,
+                    total,
+                    0,
+                    ml,
+                ) < total
+                {
                     retired::internal_error(c"qf_fill_buffer()".as_ptr().cast());
                     return;
                 }

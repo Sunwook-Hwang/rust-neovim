@@ -1771,6 +1771,297 @@ pub unsafe extern "C-unwind" fn reovim_ml_position_char(
         }
     }
 }
+/// Per-line chunk update for `k` lines at slot `index` of `d`, as `reovim_ml_delete_impl` does.
+unsafe fn delete_block_lines_one_by_one(
+    b: *mut c_void,
+    first: i32,
+    k: i32,
+    d: *mut DataBlock,
+    index: i32,
+    h: &Host,
+) {
+    // SAFETY: Caller guarantees `b`, `d`, and `h` are live and `index..index+k` are valid in `d`.
+    unsafe {
+        for j in 0..k {
+            let slot = (index + j) as usize;
+            let start = (*indices(d).add(slot) & MASK) as i32;
+            let sz = if slot == 0 {
+                (*d).end.wrapping_sub(start as u32)
+            } else {
+                (*indices(d).add(slot - 1) & MASK).wrapping_sub(start as u32)
+            } as i32;
+            update_chunk(b, first, sz, 2, h);
+        }
+    }
+}
+
+/// Updates `(*l).chunks` when deleting `k` contiguous lines starting at `first`
+/// from `DataBlock` `d` at slot `index` (`RS-088`).
+unsafe fn update_chunk_delete_block(
+    b: *mut c_void,
+    first: i32,
+    k: i32,
+    total_bytes: i32,
+    d: *mut DataBlock,
+    index: i32,
+    h: &Host,
+) {
+    // SAFETY: Caller guarantees `b`, `d`, and `h` are live and `index..index+k` are valid in `d`.
+    unsafe {
+        let l = lines(b, h);
+        if (*l).chunk_count == -1 || total_bytes == 0 {
+            return;
+        }
+        if (*l).chunks.is_null() || (*l).chunk_count <= 0 {
+            // `update_chunk` allocates the chunk array on first use; preserve parity.
+            delete_block_lines_one_by_one(b, first, k, d, index, h);
+            return;
+        }
+        *h.last_buffer() = ptr::null_mut();
+        let mut current_line = 1;
+        let mut current_index = 0;
+        while current_index < (*l).chunk_count - 1
+            && first >= current_line + (*(*l).chunks.add(current_index as usize)).lines
+        {
+            current_line += (*(*l).chunks.add(current_index as usize)).lines;
+            current_index += 1;
+        }
+        let chunk = (*l).chunks.add(current_index as usize);
+        if first + k <= current_line + (*chunk).lines {
+            // Fast path: all `k` deleted lines lie within one chunk.
+            (*chunk).lines -= k;
+            (*chunk).bytes -= total_bytes;
+            let mut idx = current_index;
+            let mut c = chunk;
+            if idx < (*l).chunk_count - 1 && (*c).lines + (*c.add(1)).lines <= 400 {
+                idx += 1;
+                c = (*l).chunks.add(idx as usize);
+            } else if idx == 0 && (*c).lines <= 0 {
+                (*l).chunk_count -= 1;
+                if (*l).chunk_count > 0 {
+                    ptr::copy((*l).chunks.add(1), (*l).chunks, (*l).chunk_count as usize);
+                }
+                return;
+            } else if idx == 0 || ((*c).lines > 10 && (*c).lines + (*c.sub(1)).lines > 400) {
+                return;
+            }
+            (*c.sub(1)).lines += (*c).lines;
+            (*c.sub(1)).bytes += (*c).bytes;
+            (*l).chunk_count -= 1;
+            if idx < (*l).chunk_count {
+                ptr::copy(
+                    (*l).chunks.add(idx as usize + 1),
+                    (*l).chunks.add(idx as usize),
+                    ((*l).chunk_count - idx) as usize,
+                );
+            }
+            return;
+        }
+        // Straddle fallback: update each line across the chunk boundary.
+        delete_block_lines_one_by_one(b, first, k, d, index, h);
+    }
+}
+
+/// Bulk-deletes up to `count` contiguous lines starting at 1-based `first` (`RS-088`).
+/// Returns the number of lines deleted.
+/// # Safety
+/// `b` and `host` are live and follow Native memline delete ownership contracts.
+pub(crate) unsafe fn reovim_ml_delete_range(
+    b: *mut c_void,
+    first: i32,
+    count: i32,
+    flags: i32,
+    host: *const Host,
+) -> i32 {
+    // SAFETY: Caller guarantees live `b` and `host` on the main editor thread.
+    unsafe {
+        if count <= 0 || first < 1 {
+            return 0;
+        }
+        let h = &*host;
+        reovim_ml_flush(b, false, h);
+        let l = lines(b, h);
+        let mut deleted = 0;
+        while deleted < count {
+            if (*l).flags & 1 != 0 || first > (*l).count {
+                break;
+            }
+            let remaining = count - deleted;
+            if (*l).count == 1 || remaining == 1 {
+                if reovim_ml_delete_impl(b, first, flags, h) == 0 {
+                    break;
+                }
+                deleted += 1;
+                continue;
+            }
+            let m = (*l).file;
+            if m.is_null() {
+                break;
+            }
+            let block = reovim_ml_find(b, first, 0x01, h);
+            if block.is_null() {
+                break;
+            }
+            let d = (*block).data.cast::<DataBlock>();
+            let blk_count = (*l).high - (*l).low + 1;
+            let index = first - (*l).low;
+            // Leave at least 1 line for `reovim_ml_delete_impl` to handle the empty-buffer sentinel.
+            let k = remaining.min(blk_count - index).min((*l).count - 1);
+            if k <= 1 {
+                if reovim_ml_delete_impl(b, first, flags, h) == 0 {
+                    break;
+                }
+                deleted += 1;
+                continue;
+            }
+            let hi_end = if index == 0 {
+                (*d).end
+            } else {
+                *indices(d).add((index - 1) as usize) & MASK
+            };
+            let lo_start = *indices(d).add((index + k - 1) as usize) & MASK;
+            let total_bytes = hi_end.wrapping_sub(lo_start);
+            if *h.inhibit() == 0 {
+                if !*field::<bool>(b, B_UPDATE_NEED_CODEPOINTS) {
+                    let bytes = total_bytes as usize;
+                    *field::<usize>(b, DELETED_BYTES) =
+                        (*field::<usize>(b, DELETED_BYTES)).wrapping_add(bytes);
+                    *field::<usize>(b, DELETED_BYTES2) =
+                        (*field::<usize>(b, DELETED_BYTES2)).wrapping_add(bytes);
+                } else {
+                    for j in 0..k {
+                        let slot = (index + j) as usize;
+                        let s = (*indices(d).add(slot) & MASK) as usize;
+                        let sz = if slot == 0 {
+                            (*d).end.wrapping_sub(s as u32)
+                        } else {
+                            (*indices(d).add(slot - 1) & MASK).wrapping_sub(s as u32)
+                        } as isize;
+                        reovim_ml_deleted_len(b, d.cast::<u8>().add(s), sz - 1, h);
+                    }
+                }
+            }
+            // Update chunks BEFORE mutating `DataBlock` indices (needed if straddling a chunk).
+            update_chunk_delete_block(b, first, k, total_bytes as i32, d, index, h);
+            if *h.lowest() != 0 && *h.lowest() > first {
+                *h.lowest() = (*h.lowest() - k).max(first);
+            }
+            if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
+                *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+            }
+            (*l).count -= k;
+            (*l).added -= k;
+            (*l).high -= k;
+            if k == blk_count {
+                memfile::reovim_mf_free(m, block, h.memfile());
+                (*l).locked = ptr::null_mut();
+                let mut stack_index = (*l).top - 1;
+                while stack_index >= 0 {
+                    (*l).top = 0;
+                    let ip = (*l).stack.add(stack_index as usize);
+                    let p_idx = (*ip).index;
+                    let p_block = memfile::reovim_mf_get(m, (*ip).number, 1, h.memfile());
+                    if p_block.is_null() {
+                        return deleted;
+                    }
+                    let p = (*p_block).data.cast::<PointerBlock>();
+                    if (*p).id != POINTER {
+                        native::ml_error(10, b, 0);
+                        memfile::reovim_mf_put(m, p_block, false, false, h.memfile());
+                        return deleted;
+                    }
+                    (*p).count -= 1;
+                    let p_count = i32::from((*p).count);
+                    if p_count == 0 {
+                        memfile::reovim_mf_free(m, p_block, h.memfile());
+                    } else {
+                        if p_count != p_idx {
+                            ptr::copy(
+                                entries(p).add((p_idx + 1) as usize),
+                                entries(p).add(p_idx as usize),
+                                (p_count - p_idx) as usize,
+                            );
+                        }
+                        memfile::reovim_mf_put(m, p_block, true, false, h.memfile());
+                        (*l).top = stack_index;
+                        if (*l).added != 0 {
+                            reovim_ml_lineadd(b, (*l).added, h);
+                            (*(*l).stack.add((*l).top as usize)).high += (*l).added;
+                        }
+                        (*l).top += 1;
+                        break;
+                    }
+                    stack_index -= 1;
+                }
+            } else {
+                let text_start = (*d).start as usize;
+                ptr::copy(
+                    d.cast::<u8>().add(text_start),
+                    d.cast::<u8>().add(text_start + total_bytes as usize),
+                    (lo_start as usize).saturating_sub(text_start),
+                );
+                let moved = (blk_count - index - k) as usize;
+                let dst = indices(d).add(index as usize);
+                let src = indices(d).add((index + k) as usize);
+                for j in 0..moved {
+                    *dst.add(j) = (*src.add(j)).wrapping_add(total_bytes);
+                }
+                (*d).free = (*d).free.wrapping_add(total_bytes + 4 * k as u32);
+                (*d).start = (*d).start.wrapping_add(total_bytes);
+                (*d).count -= i64::from(k);
+                (*l).flags |= 4 | 8;
+            }
+            deleted += k;
+        }
+        deleted
+    }
+}
+
+/// Appends a slice of `(text_ptr, len_with_nul)` lines after 0-based `after_lnum` with
+/// a single upfront flush and open check (`RS-097`/`RS-130`).
+/// Returns the number of lines successfully appended.
+/// # Safety
+/// Every `(ptr, len)` entry is a valid NUL-terminated buffer of `len` bytes (`len > 0`).
+pub(crate) unsafe fn reovim_ml_append_bulk_ptrs(
+    b: *mut c_void,
+    after_lnum: i32,
+    items: &[(*mut u8, i32)],
+    flags: i32,
+    host: *const Host,
+) -> usize {
+    // SAFETY: Caller guarantees live `b`, `host`, and valid `(ptr, len)` slices.
+    unsafe {
+        if items.is_empty() {
+            return 0;
+        }
+        let h = &*host;
+        let l = lines(b, h);
+        if (*l).file.is_null() {
+            if b == *h.current() {
+                if native::ml_open_buffer() == 0 {
+                    return 0;
+                }
+            } else {
+                return 0;
+            }
+        }
+        if after_lnum > (*l).count {
+            return 0;
+        }
+        if (*l).number != 0 {
+            reovim_ml_flush(b, false, h);
+        }
+        let mut appended = 0usize;
+        for (n, &(text, len)) in (after_lnum..).zip(items.iter()) {
+            if reovim_ml_append_impl(b, n, text, len, flags, h) == 0 {
+                break;
+            }
+            appended += 1;
+        }
+        appended
+    }
+}
+
 /// # Safety
 /// Buffer, input text and host callbacks obey the append controller's ownership contract.
 pub unsafe extern "C-unwind" fn reovim_ml_append_flush(
@@ -2362,5 +2653,19 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn rs_088_097_130_has_bulk_range_delete_and_append() {
+        let src = include_str!("memline.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("fn reovim_ml_delete_range(")
+                && src.contains("fn reovim_ml_append_bulk_ptrs(")
+                && src.contains("fn delete_block_lines_one_by_one("),
+            "RS-088/097/130: memline.rs must provide bulk range delete (with null-chunks fallback) and bulk append helpers"
+        );
     }
 }
