@@ -440,6 +440,9 @@ fn register_lazy_builtin_plugin_stubs() {
         mask |= GUARD_MAN;
     }
 
+    // 2. plugin/osc52.lua (native Rust so UIEnter in `--clean` never boots Steel)
+    crate::runtime_rs::plugins::osc52::register_live_autocmds();
+
     type LazyAutocmdSpec = (
         &'static [&'static str],
         &'static [&'static str],
@@ -470,24 +473,6 @@ fn register_lazy_builtin_plugin_stubs() {
                     &["FileReadCmd"],
                     URL_PATS,
                     "Read remote files (:read https://example.com)",
-                ),
-            ],
-        ),
-        (
-            "nvim.osc52",
-            0,
-            "",
-            false,
-            &[
-                (
-                    &["UIEnter"],
-                    &[],
-                    "Enable OSC 52 feature flag if a supporting TUI is attached",
-                ),
-                (
-                    &["UILeave"],
-                    &[],
-                    "Reset OSC 52 feature flag if no TUIs are attached",
                 ),
             ],
         ),

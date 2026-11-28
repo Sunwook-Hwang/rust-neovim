@@ -305,6 +305,165 @@ pub(crate) fn register<H: PluginHost>(host: &mut H) {
     });
 }
 
+fn has_tty_ui() -> bool {
+    let Ok(crate::script::Object::Array(uis)) =
+        crate::runtime_rs::lsp::api::call("nvim_list_uis", &[])
+    else {
+        return false;
+    };
+    uis.iter().any(|ui| {
+        matches!(
+            ui,
+            crate::script::Object::Dict(entries)
+                if entries
+                    .iter()
+                    .any(|(k, v)| k == "stdout_tty" && matches!(v, crate::script::Object::Bool(true)))
+        )
+    })
+}
+
+fn get_termfeatures_dict() -> Option<Vec<(String, crate::script::Object)>> {
+    match crate::runtime_rs::lsp::api::call(
+        "nvim_get_var",
+        &[crate::script::Object::Str("termfeatures".to_owned())],
+    ) {
+        Ok(crate::script::Object::Dict(entries)) => Some(entries),
+        _ => None,
+    }
+}
+
+fn osc52_disabled() -> bool {
+    get_termfeatures_dict().is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|(k, v)| k == "osc52" && matches!(v, crate::script::Object::Bool(false)))
+    })
+}
+
+fn osc52_already_set() -> bool {
+    get_termfeatures_dict().is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|(k, v)| k == "osc52" && !matches!(v, crate::script::Object::Nil))
+    })
+}
+
+fn set_termfeatures_osc52(val: Option<bool>) {
+    let mut entries = get_termfeatures_dict().unwrap_or_default();
+    entries.retain(|(k, _)| k != "osc52");
+    if let Some(flag) = val {
+        entries.push(("osc52".to_owned(), crate::script::Object::Bool(flag)));
+    }
+    let _ = crate::runtime_rs::lsp::api::call(
+        "nvim_set_var",
+        &[
+            crate::script::Object::Str("termfeatures".to_owned()),
+            crate::script::Object::Dict(entries),
+        ],
+    );
+}
+
+fn term_response_sequence(data: &crate::script::Object) -> Option<&str> {
+    let crate::script::Object::Dict(entries) = data else {
+        return None;
+    };
+    entries.iter().find_map(|(k, v)| match v {
+        crate::script::Object::Str(s) if k == "sequence" => Some(s.as_str()),
+        _ => None,
+    })
+}
+
+/// Registers the live native `nvim.osc52` `UIEnter`/`UILeave` autocmds directly in Rust
+/// so interactive `--clean` startups never boot the Steel VM on `UIEnter`.
+#[cold]
+#[inline(never)]
+pub(crate) fn register_live_autocmds() {
+    use crate::api::autocmd::{AutocmdOptions, create_autocmd};
+    use crate::script::{NativeEvent, NativeResult, Object, ScriptFn, native};
+
+    let Ok(group) = crate::runtime_rs::lsp::api::call(
+        "nvim_create_augroup",
+        &[
+            Object::Str(AUGROUP.to_owned()),
+            Object::Dict(vec![("clear".to_owned(), Object::Bool(true))]),
+        ],
+    ) else {
+        return;
+    };
+
+    let group_enter = group.clone();
+    let enter_cb = native::register(move |event| {
+        if !matches!(event, NativeEvent::Autocmd(_)) {
+            return NativeResult::Keep;
+        }
+        if !osc52_disabled() && has_tty_ui() {
+            set_termfeatures_osc52(None);
+            let resp_cb = native::register(|ev| {
+                let NativeEvent::Autocmd(ac) = ev else {
+                    return NativeResult::Keep;
+                };
+                let Some(seq) = term_response_sequence(&ac.data) else {
+                    return NativeResult::Keep;
+                };
+                if let Some(supported) = da1_supports_osc52(seq) {
+                    if supported && !osc52_already_set() {
+                        set_termfeatures_osc52(Some(true));
+                    }
+                    return NativeResult::Detach;
+                }
+                if let Some(supported) = xtgettcap_ms_supports_osc52(seq) {
+                    if supported && !osc52_already_set() {
+                        set_termfeatures_osc52(Some(true));
+                    }
+                    return NativeResult::Detach;
+                }
+                NativeResult::Keep
+            });
+            let _ = create_autocmd(
+                &["TermResponse"],
+                AutocmdOptions {
+                    group: Some(group_enter.clone()),
+                    nested: true,
+                    ..Default::default()
+                },
+                ScriptFn::native(resp_cb),
+            );
+            let _ = crate::runtime_rs::lsp::api::call(
+                "nvim_ui_send",
+                &[Object::Str(DA1_REQUEST.to_owned())],
+            );
+        }
+        NativeResult::Keep
+    });
+
+    let _ = create_autocmd(
+        &["UIEnter"],
+        AutocmdOptions {
+            group: Some(group.clone()),
+            desc: Some("Enable OSC 52 feature flag if a supporting TUI is attached"),
+            ..Default::default()
+        },
+        ScriptFn::native(enter_cb),
+    );
+
+    let leave_cb = native::register(|event| {
+        if matches!(event, NativeEvent::Autocmd(_)) && !osc52_disabled() && !has_tty_ui() {
+            set_termfeatures_osc52(None);
+        }
+        NativeResult::Keep
+    });
+
+    let _ = create_autocmd(
+        &["UILeave"],
+        AutocmdOptions {
+            group: Some(group),
+            desc: Some("Reset OSC 52 feature flag if no TUIs are attached"),
+            ..Default::default()
+        },
+        ScriptFn::native(leave_cb),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::MockPluginEnv;
