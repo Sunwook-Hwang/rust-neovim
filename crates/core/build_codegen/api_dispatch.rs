@@ -798,8 +798,7 @@ fn emit_handle_fn(
         writeln!(
             code,
             "        if args.size != {nargs} {{\n\
-             \x20           api_set_error(error, 0, c\"Wrong number of arguments: expecting {nargs} but got %zu\".as_ptr().cast(), args.size);\n\
-             \x20           return nil_object();\n\
+             \x20           return handle_arity_err(error, {nargs}, args.size);\n\
              \x20       }}"
         )
         .unwrap();
@@ -810,7 +809,7 @@ fn emit_handle_fn(
         let aty = real_type(raw_ty, false);
         let exp = escape_rust_cstr(raw_ty);
         let err_stmt = format!(
-            "api_set_error(error, 0, c\"Wrong type for argument {j} when calling {api_name}, expecting {exp}\".as_ptr().cast()); return nil_object();"
+            "return handle_arg_type_err(error, {j}, c\"{api_name}\".as_ptr().cast(), c\"{exp}\".as_ptr().cast());"
         );
         if aty == "Object" {
             writeln!(code, "        let arg_{j} = *args.items.add({i});").unwrap();
@@ -892,15 +891,13 @@ fn emit_handle_fn(
 
     if f.textlock {
         code.push_str(
-            "        if text_locked() {\n\
-             \x20           api_set_error(error, 0, c\"%s\".as_ptr().cast(), get_text_locked_msg());\n\
+            "        if handle_check_textlock(error, false) {\n\
              \x20           return nil_object();\n\
              \x20       }\n",
         );
     } else if f.textlock_allow_cmdwin {
         code.push_str(
-            "        if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {\n\
-             \x20           api_set_error(error, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
+            "        if handle_check_textlock(error, true) {\n\
              \x20           return nil_object();\n\
              \x20       }\n",
         );
@@ -975,24 +972,28 @@ pub fn render_lua_api_bindings_rs_with_resolver(
         code,
         "#[unsafe(no_mangle)]\n\
          pub unsafe extern \"C-unwind\" fn nlua_add_api_functions(lstate: *mut State) {{\n\
-         \x20   unsafe {{\n\
-         \x20       lua_createtable(lstate, 0, {});",
-        registered.len()
+         \x20   const DEFS: &[(&core::ffi::CStr, unsafe extern \"C-unwind\" fn(*mut State) -> i32)] = &["
     )
     .unwrap();
     for (binding, api) in &registered {
-        writeln!(
-            code,
-            "        lua_pushcclosure(lstate, {binding}, 0);\n\
-             \x20       lua_setfield(lstate, -2, c\"{api}\".as_ptr().cast());"
-        )
-        .unwrap();
+        writeln!(code, "        (c\"{api}\", {binding}),").unwrap();
     }
-    code.push_str(
-        "        lua_setfield(lstate, -2, c\"api\".as_ptr().cast());\n\
-         \x20   }\n\
-         }\n",
-    );
+    writeln!(
+        code,
+        "    ];\n\
+         \x20   // SAFETY: Caller passes a valid Lua state with the `vim` table on top of the stack.\n\
+         \x20   unsafe {{\n\
+         \x20       lua_createtable(lstate, 0, {});\n\
+         \x20       for &(name, func) in DEFS {{\n\
+         \x20           lua_pushcclosure(lstate, func, 0);\n\
+         \x20           lua_setfield(lstate, -2, name.as_ptr().cast());\n\
+         \x20       }}\n\
+         \x20       lua_setfield(lstate, -2, c\"api\".as_ptr().cast());\n\
+         \x20   }}\n\
+         }}\n",
+        registered.len()
+    )
+    .unwrap();
 
     let header = render_extern_header_with_resolver(&extern_fns, resolver);
     format!("{header}{code}")
@@ -1006,7 +1007,6 @@ fn emit_lua_api_fn(
 ) {
     let api_name = &f.name;
     let nargs = f.parameters.len();
-    let plural = if nargs == 1 { "" } else { "s" };
 
     // Build pop descriptors in reverse parameter order (N down to 1), matching Lua stack order.
     enum PopKind {
@@ -1098,6 +1098,8 @@ fn emit_lua_api_fn(
         .entry(api_name.clone())
         .or_insert((extern_params, ret_rust_ty.clone()));
 
+    let prologue_flags: u8 =
+        u8::from(!f.fast) | (u8::from(f.textlock) << 1) | (u8::from(f.textlock_allow_cmdwin) << 2);
     writeln!(
         code,
         "#[allow(unused_variables, unused_mut, unused_assignments, unused_labels)]\n\
@@ -1107,37 +1109,11 @@ fn emit_lua_api_fn(
          \x20       let mut arena = Arena {{ block: core::ptr::null_mut(), position: 0, size: 0 }};\n\
          \x20       let mut err_param: *const u8 = core::ptr::null();\n\
          \x20       'exit_0: {{\n\
-         \x20           if lua_gettop(lstate) != {nargs} {{\n\
-         \x20               api_set_error(&mut err, 1, c\"Expected {nargs} argument{plural}\".as_ptr().cast());\n\
+         \x20           if !nlua_api_prologue(lstate, {nargs}, c\"{api_name}\".as_ptr().cast(), {prologue_flags}, &mut err) {{\n\
          \x20               break 'exit_0;\n\
          \x20           }}"
     )
     .unwrap();
-
-    if !f.fast {
-        writeln!(
-            code,
-            "            if !nlua_is_deferred_safe() {{\n\
-             \x20               return luaL_error(lstate, (&raw const e_fast_api_disabled).cast::<u8>(), c\"{api_name}\".as_ptr());\n\
-             \x20           }}"
-        )
-        .unwrap();
-    }
-    if f.textlock {
-        code.push_str(
-            "            if text_locked() {\n\
-             \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), get_text_locked_msg());\n\
-             \x20               break 'exit_0;\n\
-             \x20           }\n",
-        );
-    } else if f.textlock_allow_cmdwin {
-        code.push_str(
-            "            if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {\n\
-             \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
-             \x20               break 'exit_0;\n\
-             \x20           }\n",
-        );
-    }
 
     let mut cleanups: Vec<(usize, String)> = Vec::new();
     for p in &pops {
@@ -1281,20 +1257,7 @@ fn emit_lua_api_fn(
     writeln!(
         code,
         "        }}\n\
-         \x20       arena_mem_free(arena_finish(&mut arena));\n\
-         \x20       if err.kind != -1 {{\n\
-         \x20           luaL_where(lstate, 1);\n\
-         \x20           if !err_param.is_null() {{\n\
-         \x20               lua_pushstring(lstate, c\"Invalid '\".as_ptr().cast());\n\
-         \x20               lua_pushstring(lstate, err_param);\n\
-         \x20               lua_pushstring(lstate, c\"': \".as_ptr().cast());\n\
-         \x20           }}\n\
-         \x20           lua_pushstring(lstate, err.message);\n\
-         \x20           api_clear_error(&mut err);\n\
-         \x20           lua_concat(lstate, if !err_param.is_null() {{ 5 }} else {{ 2 }});\n\
-         \x20           return lua_error(lstate);\n\
-         \x20       }}\n\
-         \x20       {ret_count}\n\
+         \x20       nlua_api_finish(lstate, &mut arena, &mut err, err_param, {ret_count})\n\
          \x20   }}\n\
          }}\n"
     )

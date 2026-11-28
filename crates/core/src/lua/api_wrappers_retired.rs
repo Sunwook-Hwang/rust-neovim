@@ -110,4 +110,77 @@ unsafe fn nlua_push_keydict(state: *mut State, value: *mut c_void, table: *mut K
     unsafe { super::converter_retired::entry_nlua_push_keydict(state, value, table.cast()) }
 }
 
+#[inline(never)]
+unsafe fn nlua_api_prologue(
+    lstate: *mut State,
+    nargs: i32,
+    api_name: *const u8,
+    flags: u8,
+    err: *mut ApiError,
+) -> bool {
+    // SAFETY: Called from generated `nlua_api_*` wrappers on the main editor thread with valid
+    // Lua state, `ApiError` pointer, and static NUL-terminated `api_name`.
+    unsafe {
+        if lua_gettop(lstate) != nargs {
+            let fmt = if nargs == 1 {
+                c"Expected %d argument"
+            } else {
+                c"Expected %d arguments"
+            };
+            api_set_error(err, 1, fmt.as_ptr().cast(), nargs);
+            return false;
+        }
+        if (flags & 1) != 0 && !nlua_is_deferred_safe() {
+            luaL_error(
+                lstate,
+                (&raw const e_fast_api_disabled).cast::<u8>(),
+                api_name,
+            );
+        }
+        if (flags & 2) != 0 && text_locked() {
+            api_set_error(err, 0, c"%s".as_ptr().cast(), get_text_locked_msg());
+            return false;
+        } else if (flags & 4) != 0
+            && (*(&raw const textlock).cast::<i32>() != 0 || expr_map_locked())
+        {
+            api_set_error(
+                err,
+                0,
+                c"%s".as_ptr().cast(),
+                (&raw const e_textlock).cast::<u8>(),
+            );
+            return false;
+        }
+    }
+    true
+}
+
+#[inline(never)]
+unsafe fn nlua_api_finish(
+    lstate: *mut State,
+    arena: *mut Arena,
+    err: *mut ApiError,
+    err_param: *const u8,
+    ret_count: i32,
+) -> i32 {
+    // SAFETY: Called at the end of generated `nlua_api_*` wrappers with valid Lua state,
+    // per-call `Arena`, `ApiError`, and optional static NUL-terminated `err_param`.
+    unsafe {
+        arena_mem_free(arena_finish(arena));
+        if (*err).kind != -1 {
+            luaL_where(lstate, 1);
+            if !err_param.is_null() {
+                lua_pushstring(lstate, c"Invalid '".as_ptr().cast());
+                lua_pushstring(lstate, err_param);
+                lua_pushstring(lstate, c"': ".as_ptr().cast());
+            }
+            lua_pushstring(lstate, (*err).message);
+            api_clear_error(err);
+            lua_concat(lstate, if !err_param.is_null() { 5 } else { 2 });
+            return lua_error(lstate);
+        }
+        ret_count
+    }
+}
+
 include!(concat!(env!("OUT_DIR"), "/lua_api_bindings.rs"));

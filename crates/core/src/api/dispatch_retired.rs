@@ -56,6 +56,70 @@ unsafe fn api_keydict_to_dict(
     unsafe { super::helpers::entry_api_keydict_to_dict(value, table.cast_const(), size, arena) }
 }
 
+#[cold]
+#[inline(never)]
+unsafe fn handle_arity_err(error: *mut ApiError, expected: usize, got: usize) -> ApiObject {
+    // SAFETY: Caller passes a valid `ApiError` pointer on the main editor thread.
+    unsafe {
+        api_set_error(
+            error,
+            0,
+            c"Wrong number of arguments: expecting %zu but got %zu"
+                .as_ptr()
+                .cast(),
+            expected,
+            got,
+        );
+    }
+    nil_object()
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn handle_arg_type_err(
+    error: *mut ApiError,
+    idx: i32,
+    api_name: *const u8,
+    expected: *const u8,
+) -> ApiObject {
+    // SAFETY: Caller passes a valid `ApiError` pointer and NUL-terminated static C strings.
+    unsafe {
+        api_set_error(
+            error,
+            0,
+            c"Wrong type for argument %d when calling %s, expecting %s"
+                .as_ptr()
+                .cast(),
+            idx,
+            api_name,
+            expected,
+        );
+    }
+    nil_object()
+}
+
+#[inline(never)]
+unsafe fn handle_check_textlock(error: *mut ApiError, allow_cmdwin: bool) -> bool {
+    // SAFETY: Runs on the main editor thread with a valid `ApiError` pointer.
+    unsafe {
+        if !allow_cmdwin {
+            if text_locked() {
+                api_set_error(error, 0, c"%s".as_ptr().cast(), get_text_locked_msg());
+                return true;
+            }
+        } else if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {
+            api_set_error(
+                error,
+                0,
+                c"%s".as_ptr().cast(),
+                (&raw const e_textlock).cast::<u8>(),
+            );
+            return true;
+        }
+    }
+    false
+}
+
 include!(concat!(env!("OUT_DIR"), "/api_keysets.rs"));
 include!(concat!(env!("OUT_DIR"), "/api_dispatch_wrappers.rs"));
 
