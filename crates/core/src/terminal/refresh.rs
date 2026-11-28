@@ -58,6 +58,59 @@ pub(super) struct Refresh {
     pub(super) ver: i32,
 }
 use crate::cursor::retired::entry_coladvance as coladvance;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::time::Instant;
+
+const REFRESH_DELAY_MS: u64 = 10;
+/// Number of consecutive damage flushes allowed at `0 ms` after an idle period
+/// (`>= REFRESH_DELAY_MS`). Allows multi-chunk shell startup sequences (e.g. macOS zsh
+/// `PROMPT_SP` marker/padding/CR followed immediately by the prompt) to flush immediately while
+/// still coalescing sustained output bursts to at most 100 Hz (`REFRESH_DELAY_MS`).
+const LEADING_EDGE_BURST_BUDGET: u8 = 4;
+
+/// Monotonic millisecond timestamp (1-based; 0 means "never refreshed") of the most recent
+/// `reovim_terminal_refresh_timer_cb` pass that flushed actual screen damage.
+static LAST_DAMAGE_REFRESH_MS: AtomicU64 = AtomicU64::new(0);
+/// Consecutive damage flushes performed within the current active burst window (`< REFRESH_DELAY_MS`).
+static LEADING_EDGE_BURST_COUNT: AtomicU8 = AtomicU8::new(0);
+/// `true` when the currently armed `refresh_timer` was started for non-damage work (cursor/resize)
+/// with the full `REFRESH_DELAY_MS` delay, so incoming leading-edge screen damage can promote it
+/// to `0 ms`.
+static WAITING_ON_NON_DAMAGE: AtomicBool = AtomicBool::new(false);
+
+fn monotonic_ms() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    let base = *EPOCH.get_or_init(Instant::now);
+    // +1 so 0 remains reserved as the "never refreshed" sentinel.
+    base.elapsed().as_millis().min(u128::from(u64::MAX - 1)) as u64 + 1
+}
+
+/// Leading-edge coalescing delay for PTY screen damage: flush immediately (`0 ms`) for up to
+/// `LEADING_EDGE_BURST_BUDGET` chunks after an idle period (`>= REFRESH_DELAY_MS`, covering
+/// initial shell prompts including zsh `PROMPT_SP` and interactive keystrokes), then coalesce
+/// sustained bursts to at most 100 Hz (`REFRESH_DELAY_MS`).
+fn leading_edge_refresh_delay_ms(now_ms: u64, last_ms: u64, burst_count: u8) -> u64 {
+    if last_ms == 0 {
+        return 0;
+    }
+    let elapsed = now_ms.saturating_sub(last_ms);
+    if elapsed >= REFRESH_DELAY_MS || burst_count < LEADING_EDGE_BURST_BUDGET {
+        return 0;
+    }
+    REFRESH_DELAY_MS.saturating_sub(elapsed)
+}
+
+/// Computes the updated `(last_ms, burst_count)` after a damage flush at `now_ms`.
+fn next_damage_burst_state(now_ms: u64, last_ms: u64, burst_count: u8) -> (u64, u8) {
+    let next_count = if last_ms == 0 || now_ms.saturating_sub(last_ms) >= REFRESH_DELAY_MS {
+        1
+    } else {
+        burst_count.saturating_add(1).min(LEADING_EDGE_BURST_BUDGET)
+    };
+    (now_ms, next_count)
+}
+
 unsafe fn windows(mut action: impl FnMut(Terminal)) {
     unsafe {
         let h = retired::refresh_host();
@@ -111,9 +164,31 @@ pub(super) unsafe extern "C" fn reovim_terminal_invalidate_terminal(
             return;
         }
         super::cells::mark_dirty(term);
+        let is_damage = start >= 0 && end > start;
         if !*h.waiting {
-            time_watcher_start(h.timer, reovim_terminal_refresh_timer_cb, 10, 0);
+            let delay = if is_damage {
+                leading_edge_refresh_delay_ms(
+                    monotonic_ms(),
+                    LAST_DAMAGE_REFRESH_MS.load(Ordering::Relaxed),
+                    LEADING_EDGE_BURST_COUNT.load(Ordering::Relaxed),
+                )
+            } else {
+                REFRESH_DELAY_MS
+            };
+            WAITING_ON_NON_DAMAGE.store(!is_damage && delay > 0, Ordering::Relaxed);
+            time_watcher_start(h.timer, reovim_terminal_refresh_timer_cb, delay, 0);
             *h.waiting = true;
+        } else if is_damage
+            && WAITING_ON_NON_DAMAGE.load(Ordering::Relaxed)
+            && leading_edge_refresh_delay_ms(
+                monotonic_ms(),
+                LAST_DAMAGE_REFRESH_MS.load(Ordering::Relaxed),
+                LEADING_EDGE_BURST_COUNT.load(Ordering::Relaxed),
+            ) == 0
+        {
+            WAITING_ON_NON_DAMAGE.store(false, Ordering::Relaxed);
+            time_watcher_stop(h.timer);
+            time_watcher_start(h.timer, reovim_terminal_refresh_timer_cb, 0, 0);
         }
     }
 }
@@ -137,17 +212,32 @@ unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: T
     unsafe {
         let h = retired::refresh_host();
         *h.waiting = false;
+        WAITING_ON_NON_DAMAGE.store(false, Ordering::Relaxed);
         if *EXITING {
             return;
         }
         block_autocmds();
         // Buffer callbacks may deliver new damage while this batch is refreshing.
         let mut dirty = ptr::replace(h.dirty, core::mem::zeroed());
+        let t = retired::transport();
+        let mut flushed_damage = false;
         for i in 0..dirty.hash.keys as usize {
             let term = *dirty.keys.cast::<Terminal>().add(i);
             if !read::<bool>(term, h.sync) {
+                if read::<i32>(term, t.start) < read::<i32>(term, t.end) {
+                    flushed_damage = true;
+                }
                 reovim_terminal_refresh_terminal(term);
             }
+        }
+        if flushed_damage {
+            let (next_ms, next_count) = next_damage_burst_state(
+                monotonic_ms(),
+                LAST_DAMAGE_REFRESH_MS.load(Ordering::Relaxed),
+                LEADING_EDGE_BURST_COUNT.load(Ordering::Relaxed),
+            );
+            LAST_DAMAGE_REFRESH_MS.store(next_ms, Ordering::Relaxed);
+            LEADING_EDGE_BURST_COUNT.store(next_count, Ordering::Relaxed);
         }
         reovim_set_destroy(&raw mut dirty, array_host());
         unblock_autocmds();
@@ -387,5 +477,36 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_cursor(term: Terminal, v
             _ => {}
         }
         ui_mode_info_set();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leading_edge_delay_flushes_idle_immediately_and_coalesces_bursts() {
+        // Initial damage and multi-chunk startup sequence (up to LEADING_EDGE_BURST_BUDGET)
+        // flush at 0 ms.
+        let mut last = 0;
+        let mut cnt = 0;
+        for step in 0..LEADING_EDGE_BURST_BUDGET {
+            let now = 100 + u64::from(step);
+            assert_eq!(leading_edge_refresh_delay_ms(now, last, cnt), 0);
+            (last, cnt) = next_damage_burst_state(now, last, cnt);
+            assert_eq!(cnt, step + 1);
+        }
+        // Once the leading-edge budget is exhausted, coalesce at 100 Hz (10 ms).
+        assert_eq!(
+            leading_edge_refresh_delay_ms(last, last, cnt),
+            REFRESH_DELAY_MS
+        );
+        assert_eq!(leading_edge_refresh_delay_ms(last + 3, last, cnt), 7);
+        assert_eq!(leading_edge_refresh_delay_ms(last + 9, last, cnt), 1);
+        assert_eq!(leading_edge_refresh_delay_ms(last + 10, last, cnt), 0);
+        // After an idle gap >= REFRESH_DELAY_MS, budget resets to 1 on the next flush.
+        let (last_idle, cnt_idle) = next_damage_burst_state(250, last, cnt);
+        assert_eq!((last_idle, cnt_idle), (250, 1));
+        assert_eq!(leading_edge_refresh_delay_ms(252, last_idle, cnt_idle), 0);
     }
 }

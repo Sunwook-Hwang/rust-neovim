@@ -298,6 +298,12 @@ mod macos_fast_spawn {
     const POSIX_SPAWN_SETSID: i16 = 0x0400;
     const POSIX_SPAWN_CLOEXEC_DEFAULT: i16 = 0x4000;
 
+    /// Returns `true` when Apple's `/bin/bash` is present and executable.
+    fn has_bin_bash() -> bool {
+        static HAS_BASH: OnceLock<bool> = OnceLock::new();
+        *HAS_BASH.get_or_init(|| is_executable_file(Path::new("/bin/bash")))
+    }
+
     /// Returns `true` when macOS `/bin/sh` dispatches to `/bin/bash` (the default via
     /// `/var/select/sh -> /bin/bash`). Unlike `/bin/dash`, `/bin/zsh`, or direct TUI binaries
     /// (`lazygit`, `python3`), Apple's `/bin/bash` acquires the controlling terminal (`/dev/tty`)
@@ -310,14 +316,21 @@ mod macos_fast_spawn {
         })
     }
 
+    /// Trampoline command executed by `/bin/bash -p -c` to acquire `/dev/tty` in the new session
+    /// before replacing itself with the target program (`$1` = `argv[0]`, `$2` = `program`,
+    /// `$3..` = `argv[1..]`). `command -v` + `shopt -s execfail` ensure exec failure exits 122
+    /// silently like `reovim_init_child`; `-p` ignores startup files; bash increments `SHLVL` on
+    /// entry and decrements it on `exec`, preserving a numeric `SHLVL`.
+    const CTTY_TRAMPOLINE_SCRIPT: &CStr = c"command -v \"$2\" >/dev/null 2>&1 || exit 122; shopt -s execfail; exec -a \"$1\" -- \"$2\" \"${@:3}\"; exit 122";
+
     fn is_executable_file(path: &Path) -> bool {
         std::fs::metadata(path)
             .is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111) != 0)
     }
 
-    /// Resolves `program` against `path_env` and returns the absolute path ONLY when it is
-    /// guaranteed to acquire `/dev/tty` itself under `posix_spawn(POSIX_SPAWN_SETSID)` on macOS.
-    /// All other programs return `None` so `reovim_pty_proc_spawn` uses `forkpty(3)` + `TIOCSCTTY`.
+    /// Resolves `program` against `path_env` and returns the absolute path when it is
+    /// guaranteed to acquire `/dev/tty` itself under `posix_spawn(POSIX_SPAWN_SETSID)` on macOS
+    /// without needing the `/bin/bash -p -c` trampoline.
     pub(super) fn resolve_ctty_safe_shell(
         program: &[u8],
         path_env: Option<&[u8]>,
@@ -349,26 +362,129 @@ mod macos_fast_spawn {
         None
     }
 
+    /// Builds the `argv` vector for the `/bin/bash -p -c` ctty trampoline.
+    ///
+    /// # Safety
+    /// `argv` must be a non-null, NULL-terminated array of valid C strings with non-null `argv[0]`,
+    /// and `program` must be a non-null valid C string. Returned pointers borrow from static
+    /// literals, `program`, and `argv`.
+    unsafe fn build_trampoline_argv(
+        program: *const u8,
+        argv: *mut *mut u8,
+    ) -> Option<Vec<*mut u8>> {
+        // SAFETY: Caller guarantees `argv` is NULL-terminated and `program` is non-null.
+        unsafe {
+            let argv0 = *argv;
+            if argv0.is_null() {
+                return None;
+            }
+            let mut out: Vec<*mut u8> = Vec::with_capacity(10);
+            out.push(c"/bin/bash".as_ptr().cast_mut().cast());
+            out.push(c"-p".as_ptr().cast_mut().cast());
+            out.push(c"-c".as_ptr().cast_mut().cast());
+            out.push(CTTY_TRAMPOLINE_SCRIPT.as_ptr().cast_mut().cast());
+            out.push(c"_".as_ptr().cast_mut().cast());
+            out.push(argv0);
+            out.push(program.cast_mut());
+            let mut cur = argv.add(1);
+            while !(*cur).is_null() {
+                out.push(*cur);
+                cur = cur.add(1);
+            }
+            out.push(ptr::null_mut());
+            Some(out)
+        }
+    }
+
+    struct EnvScan<'a> {
+        path: Option<&'a [u8]>,
+        pwd: Option<&'a [u8]>,
+        has_numeric_shlvl: bool,
+        has_bash_sensitive: bool,
+    }
+
+    fn is_bash_sensitive_env(entry: &[u8]) -> bool {
+        const PREFIXES: &[&[u8]] = &[
+            b"SHELLOPTS=",
+            b"BASHOPTS=",
+            b"BASH_ENV=",
+            b"ENV=",
+            b"IFS=",
+            b"POSIXLY_CORRECT=",
+            b"CDPATH=",
+            b"GLOBIGNORE=",
+            b"BASH_FUNC_",
+        ];
+        PREFIXES.iter().any(|p| entry.starts_with(p))
+    }
+
+    #[cfg(test)]
+    fn scan_env_slice<'a>(entries: &[&'a [u8]]) -> EnvScan<'a> {
+        let mut scan = EnvScan {
+            path: None,
+            pwd: None,
+            has_numeric_shlvl: false,
+            has_bash_sensitive: false,
+        };
+        for &bytes in entries {
+            if let Some(val) = bytes.strip_prefix(b"PATH=") {
+                scan.path = Some(val);
+            } else if let Some(val) = bytes.strip_prefix(b"PWD=") {
+                scan.pwd = Some(val);
+            } else if let Some(val) = bytes.strip_prefix(b"SHLVL=") {
+                scan.has_numeric_shlvl = !val.is_empty() && val.iter().all(u8::is_ascii_digit);
+            } else if is_bash_sensitive_env(bytes) {
+                scan.has_bash_sensitive = true;
+            }
+        }
+        scan
+    }
+
+    fn env_allows_trampoline(scan: &EnvScan<'_>, cwd: Option<&[u8]>) -> bool {
+        if scan.has_bash_sensitive || scan.path.is_none() || !scan.has_numeric_shlvl {
+            return false;
+        }
+        match (scan.pwd, cwd) {
+            (Some(_), None) => true,
+            (Some(pwd), Some(c)) => pwd == c,
+            (None, _) => false,
+        }
+    }
+
     /// # Safety
     /// `envp` must be a non-null, NULL-terminated array of valid NUL-terminated C strings.
-    unsafe fn extract_env_path<'a>(envp: *const *mut u8) -> Option<&'a [u8]> {
+    unsafe fn scan_envp<'a>(envp: *const *mut u8) -> EnvScan<'a> {
+        let mut scan = EnvScan {
+            path: None,
+            pwd: None,
+            has_numeric_shlvl: false,
+            has_bash_sensitive: false,
+        };
         let mut cur = envp;
         // SAFETY: Caller guarantees `envp` is NULL-terminated with valid C string entries.
         unsafe {
             while !(*cur).is_null() {
                 let bytes = CStr::from_ptr((*cur).cast()).to_bytes();
                 if let Some(val) = bytes.strip_prefix(b"PATH=") {
-                    return Some(val);
+                    scan.path = Some(val);
+                } else if let Some(val) = bytes.strip_prefix(b"PWD=") {
+                    scan.pwd = Some(val);
+                } else if let Some(val) = bytes.strip_prefix(b"SHLVL=") {
+                    scan.has_numeric_shlvl = !val.is_empty() && val.iter().all(u8::is_ascii_digit);
+                } else if is_bash_sensitive_env(bytes) {
+                    scan.has_bash_sensitive = true;
                 }
                 cur = cur.add(1);
             }
         }
-        None
+        scan
     }
 
     /// Fast macOS PTY spawn via `openpty` + `posix_spawn` (avoiding `fork()` page-table copy on
-    /// large-RSS Steel processes) for shells proven to acquire `/dev/tty` on startup.
-    /// Returns `None` to fall back cleanly to `forkpty(3)` for all other executables or on error.
+    /// large-RSS Steel processes). Shells proven to self-acquire `/dev/tty` (`/bin/bash`,
+    /// `/bin/sh -> /bin/bash`) spawn directly; all other programs (`/bin/zsh`, `python3`, TUI
+    /// binaries) spawn via `/bin/bash -p -c` so the new session acquires `/dev/tty` before `exec`.
+    /// Returns `None` to fall back cleanly to `forkpty(3)` on error or when `/bin/bash` is absent.
     ///
     /// # Safety
     /// `p` must point to a valid `PtyProcess`; `winsize` must point to a valid `winsize` struct.
@@ -390,7 +506,7 @@ mod macos_fast_spawn {
                 return None;
             }
             let program_bytes = CStr::from_ptr(program.cast()).to_bytes();
-            if !matches!(program_bytes, b"/bin/bash" | b"/bin/sh" | b"bash" | b"sh") {
+            if program_bytes.is_empty() {
                 return None;
             }
 
@@ -399,11 +515,25 @@ mod macos_fast_spawn {
                 return None;
             }
             let envp = env_raw.cast::<*mut u8>();
-            let path_env = extract_env_path(envp);
-            let Some(resolved) = resolve_ctty_safe_shell(program_bytes, path_env) else {
-                crate::environment::reovim_os_free_fullenv(env_raw.cast());
-                return None;
-            };
+            let env_scan = scan_envp(envp);
+            let cwd = read::<*const u8>(p, libuv_proc_host::PROC_CWD);
+            let cwd_bytes = (!cwd.is_null()).then(|| CStr::from_ptr(cwd.cast()).to_bytes());
+
+            let mut trampoline_argv: Option<Vec<*mut u8>> = None;
+            let (spawn_path, spawn_argv): (&'static CStr, *const *mut u8) =
+                if let Some(resolved) = resolve_ctty_safe_shell(program_bytes, env_scan.path) {
+                    (resolved, argv.cast_const())
+                } else if has_bin_bash() && env_allows_trampoline(&env_scan, cwd_bytes) {
+                    let Some(vec) = build_trampoline_argv(program, argv) else {
+                        crate::environment::reovim_os_free_fullenv(env_raw.cast());
+                        return None;
+                    };
+                    trampoline_argv = Some(vec);
+                    (c"/bin/bash", trampoline_argv.as_ref().unwrap().as_ptr())
+                } else {
+                    crate::environment::reovim_os_free_fullenv(env_raw.cast());
+                    return None;
+                };
 
             let mut master = -1;
             let mut slave = -1;
@@ -435,7 +565,6 @@ mod macos_fast_spawn {
                     && posix_spawn_file_actions_adddup2(&mut fa, 0, 1) == 0
                     && posix_spawn_file_actions_adddup2(&mut fa, 0, 2) == 0;
             }
-            let cwd = read::<*const u8>(p, libuv_proc_host::PROC_CWD);
             if ok && !cwd.is_null() {
                 ok = posix_spawn_file_actions_addchdir_np(&mut fa, cwd) == 0;
             }
@@ -454,10 +583,18 @@ mod macos_fast_spawn {
 
             let mut pid = 0;
             let spawned = if ok {
-                posix_spawn(&mut pid, resolved.as_ptr().cast(), &fa, &attr, argv, envp) == 0
+                posix_spawn(
+                    &mut pid,
+                    spawn_path.as_ptr().cast(),
+                    &fa,
+                    &attr,
+                    spawn_argv,
+                    envp,
+                ) == 0
             } else {
                 false
             };
+            drop(trampoline_argv);
 
             if fa_inited {
                 let _ = posix_spawn_file_actions_destroy(&mut fa);
@@ -518,6 +655,81 @@ mod macos_fast_spawn {
                 None
             );
             let _ = std::fs::remove_dir_all(&tmp);
+        }
+
+        #[test]
+        fn build_trampoline_argv_preserves_argv0_program_and_tail_args() {
+            let mut argv = [
+                c"custom-zsh".as_ptr().cast_mut().cast::<u8>(),
+                c"-c".as_ptr().cast_mut().cast::<u8>(),
+                c"/bin/echo hi".as_ptr().cast_mut().cast::<u8>(),
+                ptr::null_mut(),
+            ];
+            let program = c"/bin/zsh".as_ptr().cast::<u8>();
+            // SAFETY: `argv` is NULL-terminated with valid static C strings and `program` is valid.
+            let built = unsafe { build_trampoline_argv(program, argv.as_mut_ptr()) }.unwrap();
+            assert!(built.last().unwrap().is_null());
+            let strs: Vec<&str> = built[..built.len() - 1]
+                .iter()
+                .map(|&p| {
+                    // SAFETY: Each non-null element is a static NUL-terminated UTF-8 C string.
+                    unsafe { CStr::from_ptr(p.cast()) }.to_str().unwrap()
+                })
+                .collect();
+            assert_eq!(
+                strs,
+                vec![
+                    "/bin/bash",
+                    "-p",
+                    "-c",
+                    CTTY_TRAMPOLINE_SCRIPT.to_str().unwrap(),
+                    "_",
+                    "custom-zsh",
+                    "/bin/zsh",
+                    "-c",
+                    "/bin/echo hi",
+                ]
+            );
+        }
+
+        #[test]
+        fn env_allows_trampoline_falls_back_on_bash_sensitive_or_missing_vars() {
+            let base: &[&[u8]] = &[b"PATH=/usr/bin:/bin", b"PWD=/tmp", b"SHLVL=2"];
+            assert!(env_allows_trampoline(&scan_env_slice(base), None));
+            assert!(env_allows_trampoline(&scan_env_slice(base), Some(b"/tmp")));
+            assert!(!env_allows_trampoline(&scan_env_slice(base), Some(b"/var")));
+
+            for sensitive in [
+                b"SHELLOPTS=errexit".as_slice(),
+                b"BASHOPTS=extglob".as_slice(),
+                b"BASH_ENV=/tmp/rc".as_slice(),
+                b"ENV=/tmp/shrc".as_slice(),
+                b"IFS=,".as_slice(),
+                b"POSIXLY_CORRECT=1".as_slice(),
+                b"BASH_FUNC_foo%%=() { :; }".as_slice(),
+            ] {
+                let mut env = base.to_vec();
+                env.push(sensitive);
+                assert!(
+                    !env_allows_trampoline(&scan_env_slice(&env), None),
+                    "expected fallback for {:?}",
+                    String::from_utf8_lossy(sensitive)
+                );
+            }
+
+            // Missing SHLVL or PWD or non-numeric SHLVL must fall back to forkpty.
+            assert!(!env_allows_trampoline(
+                &scan_env_slice(&[b"PATH=/usr/bin:/bin", b"PWD=/tmp"]),
+                None
+            ));
+            assert!(!env_allows_trampoline(
+                &scan_env_slice(&[b"PATH=/usr/bin:/bin", b"SHLVL=2"]),
+                None
+            ));
+            assert!(!env_allows_trampoline(
+                &scan_env_slice(&[b"PATH=/usr/bin:/bin", b"PWD=/tmp", b"SHLVL=abc"]),
+                None
+            ));
         }
     }
 }
