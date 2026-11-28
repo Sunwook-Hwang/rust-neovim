@@ -3,7 +3,7 @@
 /// Steel builds put the Rust heap (Steel VM, compiler, startup image) on
 /// mimalloc so pages freed after init go back to the OS. See
 /// `docs/steel/m3-allocator.md`.
-#[cfg(all(feature = "steel", not(rvi_pgo_instrument)))]
+#[cfg(feature = "steel")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
