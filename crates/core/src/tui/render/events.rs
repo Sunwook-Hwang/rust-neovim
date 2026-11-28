@@ -208,6 +208,18 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_scroll(
         }
     }
 }
+pub(in crate::tui) const DEFAULT_HL_ATTRS: HlAttrs = HlAttrs {
+    rgb_ae_attr: 0,
+    cterm_ae_attr: 0,
+    rgb_fg_color: -1,
+    rgb_bg_color: -1,
+    rgb_sp_color: -1,
+    cterm_fg_color: 0,
+    cterm_bg_color: 0,
+    hl_blend: -1,
+    url: -1,
+};
+
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_hl_attr_define(
     tui: Tui,
     id: i64,
@@ -218,14 +230,23 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_hl_attr_define(
         attrs.cterm_ae_attr = cterm.cterm_ae_attr;
         attrs.cterm_fg_color = cterm.cterm_fg_color;
         attrs.cterm_bg_color = cterm.cterm_bg_color;
+        if id < 0 {
+            return;
+        }
         let v = tui
             .byte_add(super::super::retired::grid_events_host().attrs)
             .cast::<Vector<HlAttrs>>();
         let index = id as usize;
+        let old_size = (*v).size;
         if index >= (*v).capacity {
             grow(v, (index + 1).next_power_of_two());
         }
-        (*v).size = (*v).size.max(index + 1);
+        if index >= old_size {
+            for slot in old_size..index {
+                (*v).items.add(slot).write(DEFAULT_HL_ATTRS);
+            }
+            (*v).size = index + 1;
+        }
         (*v).items.add(index).write(attrs);
     }
 }
@@ -355,3 +376,89 @@ pub(crate) unsafe extern "C" fn reovim_tui_is_stopped(tui: Tui) -> bool {
 }
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_update_menu(_: Tui) {}
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_icon(_: Tui, _: ApiString) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::allocation::{xfree, xmalloc};
+    use core::mem::size_of;
+
+    fn attrs_eq(a: HlAttrs, b: HlAttrs) -> bool {
+        a.rgb_ae_attr == b.rgb_ae_attr
+            && a.cterm_ae_attr == b.cterm_ae_attr
+            && a.rgb_fg_color == b.rgb_fg_color
+            && a.rgb_bg_color == b.rgb_bg_color
+            && a.rgb_sp_color == b.rgb_sp_color
+            && a.cterm_fg_color == b.cterm_fg_color
+            && a.cterm_bg_color == b.cterm_bg_color
+            && a.hl_blend == b.hl_blend
+            && a.url == b.url
+    }
+
+    #[test]
+    fn attr_table_growth_fills_defaults_for_skipped_ids() {
+        let off = crate::tui::retired::grid_events_host().attrs;
+        let mut storage = vec![0u8; off + size_of::<Vector<HlAttrs>>()];
+        let tui = storage.as_mut_ptr().cast::<core::ffi::c_void>();
+        // SAFETY: `storage` is sized to hold `Vector<HlAttrs>` at `off`, and `items` is allocated
+        // via `xmalloc` and released via `xfree` before `storage` drops.
+        unsafe {
+            let v = tui.byte_add(off).cast::<Vector<HlAttrs>>();
+            let cap = 8usize;
+            let items = xmalloc(cap * size_of::<HlAttrs>()).cast::<HlAttrs>();
+            let sentinel = HlAttrs {
+                rgb_ae_attr: 0x5a,
+                cterm_ae_attr: 0x5a,
+                rgb_fg_color: 0x123456,
+                rgb_bg_color: 0x654321,
+                rgb_sp_color: 0x111111,
+                cterm_fg_color: 7,
+                cterm_bg_color: 9,
+                hl_blend: 50,
+                url: 42,
+            };
+            for i in 0..cap {
+                items.add(i).write(sentinel);
+            }
+            items.write(DEFAULT_HL_ATTRS);
+            (*v).items = items;
+            (*v).size = 1;
+            (*v).capacity = cap;
+
+            let defined = HlAttrs {
+                rgb_ae_attr: 1,
+                cterm_ae_attr: 2,
+                rgb_fg_color: 0x00ff00,
+                rgb_bg_color: -1,
+                rgb_sp_color: -1,
+                cterm_fg_color: 3,
+                cterm_bg_color: 4,
+                hl_blend: -1,
+                url: -1,
+            };
+            // Define a sparse id inside current capacity (skips 1..5).
+            reovim_tui_hl_attr_define(tui, 5, defined, defined);
+            assert_eq!((*v).size, 6);
+            assert!(attrs_eq(*(*v).items.add(5), defined));
+            for slot in 1..5 {
+                assert!(
+                    attrs_eq(*(*v).items.add(slot), DEFAULT_HL_ATTRS),
+                    "skipped slot {slot} should hold default HlAttrs"
+                );
+            }
+
+            // Define a sparse id beyond capacity (triggers table growth, skips 6..12).
+            reovim_tui_hl_attr_define(tui, 12, defined, defined);
+            assert_eq!((*v).size, 13);
+            assert!(attrs_eq(*(*v).items.add(12), defined));
+            for slot in 6..12 {
+                assert!(
+                    attrs_eq(*(*v).items.add(slot), DEFAULT_HL_ATTRS),
+                    "grown gap slot {slot} should hold default HlAttrs"
+                );
+            }
+
+            xfree((*v).items.cast());
+        }
+    }
+}

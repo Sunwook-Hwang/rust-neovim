@@ -67,6 +67,9 @@ unsafe fn attrs(tui: Tui, id: i32) -> HlAttrs {
         let v = &*tui
             .byte_add(super::retired::attrs_host().attrs)
             .cast::<Vector<HlAttrs>>();
+        if id < 0 || (id as usize) >= v.size {
+            return super::render::events::DEFAULT_HL_ATTRS;
+        }
         *v.items.add(id as usize)
     }
 }

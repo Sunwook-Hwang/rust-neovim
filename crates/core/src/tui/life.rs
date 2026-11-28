@@ -95,17 +95,9 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
         (*attrs).capacity = 8;
         (*attrs).size = 1;
         (*attrs).items = xmalloc(8 * size_of::<HlAttrs>()).cast();
-        (*attrs).items.write(HlAttrs {
-            rgb_ae_attr: 0,
-            cterm_ae_attr: 0,
-            rgb_fg_color: -1,
-            rgb_bg_color: -1,
-            rgb_sp_color: -1,
-            cterm_fg_color: 0,
-            cterm_bg_color: 0,
-            hl_blend: -1,
-            url: -1,
-        });
+        (*attrs)
+            .items
+            .write(super::render::events::DEFAULT_HL_ATTRS);
         write(
             tui,
             h.tk_ti_hook_fn,
