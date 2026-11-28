@@ -163,6 +163,7 @@ pub(crate) fn create_engine() -> Result<Engine, SteelErr> {
     let mut engine = base_engine();
     register_all_modules_direct(&mut engine);
     engine.compile_and_run_raw_program(steel::PRELUDE)?;
+    engine.publish_default_prelude_macros();
     super::api::register_post_prelude_modules(&mut engine)?;
     super::callbacks::install_foreign_factory(&mut engine)?;
     Ok(engine)
