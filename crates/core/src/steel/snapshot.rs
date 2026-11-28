@@ -132,39 +132,12 @@ const ALL_MODULE_NAMES: &[&str] = &[
     "steel/bytevectors",
 ];
 
-fn register_all_modules_direct(engine: &mut Engine) {
-    let mut prefixed = String::with_capacity(64);
-    for &mod_name in ALL_MODULE_NAMES {
-        let Some(module) = engine.builtin_modules().get(mod_name) else {
-            continue;
-        };
-        let entries: Vec<(String, steel::SteelVal)> = {
-            let map = module.inner_map();
-            let mut pairs: Vec<(String, steel::SteelVal)> = map
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.clone()))
-                .collect();
-            // Deterministic order so StartupProgramImage symbol indices match across runs.
-            pairs.sort_by(|a, b| a.0.cmp(&b.0));
-            pairs
-        };
-        for (key, val) in &entries {
-            engine.register_value(key, val.clone());
-            prefixed.clear();
-            prefixed.push_str("#%prim.");
-            prefixed.push_str(key);
-            engine.register_value(&prefixed, val.clone());
-        }
-    }
-}
-
 /// Ready-to-use engine compiled from source (or restored from `prelude.image`).
 pub(crate) fn create_engine() -> Result<Engine, SteelErr> {
     let mut engine = base_engine();
-    register_all_modules_direct(&mut engine);
+    engine.register_module_exports_bulk(ALL_MODULE_NAMES);
     super::config_cache::eval_prelude(&mut engine)?;
     engine.publish_default_prelude_macros();
-    super::api::register_post_prelude_modules(&mut engine)?;
     Ok(engine)
 }
 
@@ -182,6 +155,10 @@ mod tests {
         assert!(
             !engine.builtin_modules().inner().contains_key("rvim/diff"),
             "rvim/diff should not be materialized before first require-builtin"
+        );
+        assert!(
+            !engine.builtin_modules().inner().contains_key("rvim/lsp"),
+            "rvim/lsp should not be materialized before first require-builtin"
         );
 
         let src = "(require-builtin rvim/codecs)\n(base64-encode \"hi\")\n".to_string();
@@ -409,6 +386,51 @@ mod tests {
             res2.is_err(),
             "subsequent compile after failed cold restore must still fail loudly"
         );
+    }
+
+    #[test]
+    fn bulk_module_export_registration_preserves_exact_symbol_indices() {
+        let mut seq = base_engine();
+        let mut prefixed = String::with_capacity(64);
+        let mut expected_names = Vec::new();
+        for &mod_name in ALL_MODULE_NAMES {
+            let Some(module) = seq.builtin_modules().get(mod_name) else {
+                continue;
+            };
+            let entries: Vec<(String, steel::SteelVal)> = {
+                let map = module.inner_map();
+                let mut pairs: Vec<(String, steel::SteelVal)> = map
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect();
+                pairs.sort_by(|a, b| a.0.cmp(&b.0));
+                pairs
+            };
+            for (key, val) in &entries {
+                seq.register_value(key, val.clone());
+                expected_names.push(key.clone());
+                prefixed.clear();
+                prefixed.push_str("#%prim.");
+                prefixed.push_str(key);
+                seq.register_value(&prefixed, val.clone());
+                expected_names.push(prefixed.clone());
+            }
+        }
+
+        let mut bulk = base_engine();
+        bulk.register_module_exports_bulk(ALL_MODULE_NAMES);
+
+        for name in &expected_names {
+            assert!(
+                bulk.extract_value(name).is_ok(),
+                "bulk registration missing global {name}"
+            );
+            assert_eq!(
+                bulk.global_idx(name),
+                seq.global_idx(name),
+                "symbol index mismatch for {name}"
+            );
+        }
     }
 
     #[test]

@@ -299,6 +299,7 @@ pub(crate) const LAZY_RVIM_MODULE_NAMES: &[&str] = &[
     "rvim/statusline",
     "rvim/core-native",
     "rvim/ffi",
+    "rvim/lsp",
 ];
 
 /// Constructs a single `rvim/*` builtin module on demand for `ModuleResolver`.
@@ -328,13 +329,7 @@ pub(crate) fn resolve_lazy_builtin_module(name: &str) -> Option<BuiltInModule> {
         "rvim/statusline" => Some(crate::runtime_rs::statusline::module()),
         "rvim/core-native" => Some(super::core_bindings::build_core_native_module()),
         "rvim/ffi" => Some(super::ffi_bindings::build_ffi_module()),
+        "rvim/lsp" => Some(crate::runtime_rs::lsp::steel::module()),
         _ => None,
     }
-}
-
-/// Registers post-prelude Steel modules whose initialization compiles Scheme
-/// helper definitions against `steel::PRELUDE` (E's `rvim/lsp`).
-pub(crate) fn register_post_prelude_modules(engine: &mut Engine) -> Result<(), SteelErr> {
-    crate::runtime_rs::lsp::steel::register(engine)?;
-    Ok(())
 }
