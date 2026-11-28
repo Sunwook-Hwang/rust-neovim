@@ -308,6 +308,26 @@ pub(crate) fn error_text(err: &SteelErr) -> String {
         .to_owned()
 }
 
+/// Drop resident Steel compile-time scratch state after `init.scm` finishes and return
+/// freed mimalloc pages to the OS.
+#[cold]
+#[inline(never)]
+pub(super) fn drop_compiler_state_after_init() {
+    let mut dropped = false;
+    ENGINE.with(|cell| {
+        if let Ok(mut slot) = cell.try_borrow_mut()
+            && let Some(engine) = slot.as_mut()
+        {
+            engine.drop_compiler_state();
+            dropped = true;
+        }
+    });
+    if dropped {
+        crate::startup::trace_steel_startup(c"Steel compiler state dropped");
+        crate::allocation::purge_freed_heap_immediately();
+    }
+}
+
 /// Orderly teardown: refs first, then the engine. Idempotent.
 pub(crate) fn shutdown() {
     FILE_EXEC_CACHE.with_borrow_mut(HashMap::clear);

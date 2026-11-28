@@ -12,7 +12,6 @@ use steel::gc::Gc;
 use steel::rerrs::ErrorKind;
 use steel::rvals::{FromSteelVal, SteelHashMap, SteelVector};
 use steel::steel_vm::builtin::{Arity, BuiltInModule};
-use steel::steel_vm::register_fn::RegisterFn;
 use steel::{HashMap, SteelErr, SteelVal};
 
 use super::{comment, editorconfig, osc52, snippet, ui_open, version};
@@ -84,7 +83,7 @@ fn make_string_vec(items: impl IntoIterator<Item = String>) -> SteelVal {
 
 fn expect_string(val: Option<&SteelVal>, context: &str) -> Result<String, SteelErr> {
     match val {
-        Some(SteelVal::StringV(s)) => Ok(s.to_string()),
+        Some(SteelVal::StringV(s) | SteelVal::SymbolV(s)) => Ok(s.to_string()),
         _ => Err(type_err(format!("{context} expects a string"))),
     }
 }
@@ -754,8 +753,12 @@ fn snippet_active(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn snippet_jump(direction: isize) -> Result<SteelVal, SteelErr> {
+fn snippet_jump(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
+        let direction = match args.first() {
+            Some(SteelVal::IntV(n)) => *n,
+            _ => return Err(type_err("snippet-jump direction must be an integer")),
+        };
         let res = SNIPPET_SESSION.with(|cell| cell.borrow_mut().jump(direction as i32));
         Ok(match res {
             Some(mut span) => {
@@ -786,7 +789,7 @@ fn snippet_jump(direction: isize) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn snippet_stop() -> Result<SteelVal, SteelErr> {
+fn snippet_stop(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         clear_snippet_editor_session();
         Ok(SteelVal::BoolV(true))
@@ -840,8 +843,9 @@ fn ui_open_exec(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn ui_get_urls(line: String) -> Result<SteelVal, SteelErr> {
+fn ui_get_urls(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
+        let line = expect_string(args.first(), "ui-get-urls")?;
         let urls = ui_open::extract_urls_from_line(&line)
             .into_iter()
             .map(|m| m.url);
@@ -861,15 +865,19 @@ fn osc52_copy_sequence(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn osc52_parse_paste(response: String) -> Result<SteelVal, SteelErr> {
-    guard(|| match osc52::parse_paste_response(&response) {
-        Some(text) => Ok(make_string_vec(text.split('\n').map(str::to_string))),
-        None => Ok(SteelVal::BoolV(false)),
+fn osc52_parse_paste(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let response = expect_string(args.first(), "osc52-parse-paste")?;
+        match osc52::parse_paste_response(&response) {
+            Some(text) => Ok(make_string_vec(text.split('\n').map(str::to_string))),
+            None => Ok(SteelVal::BoolV(false)),
+        }
     })
 }
 
-fn osc52_send(sequence: String) -> Result<SteelVal, SteelErr> {
+fn osc52_send(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
+        let sequence = expect_string(args.first(), "osc52-send")?;
         let nul = format!("{sequence}\0");
         let content = crate::decoration::ApiString {
             data: nul.as_ptr().cast_mut(),
@@ -899,22 +907,29 @@ fn osc52_send(sequence: String) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn osc52_da1_supports(seq: String) -> Result<SteelVal, SteelErr> {
-    guard(|| match osc52::da1_supports_osc52(&seq) {
-        Some(v) => Ok(SteelVal::BoolV(v)),
-        None => Ok(SteelVal::Void),
-    })
-}
-
-fn osc52_xtgettcap_ms_supports(seq: String) -> Result<SteelVal, SteelErr> {
-    guard(|| match osc52::xtgettcap_ms_supports_osc52(&seq) {
-        Some(v) => Ok(SteelVal::BoolV(v)),
-        None => Ok(SteelVal::Void),
-    })
-}
-
-fn editorconfig_resolve(path: String) -> Result<SteelVal, SteelErr> {
+fn osc52_da1_supports(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
+        let seq = expect_string(args.first(), "osc52-da1-supports?")?;
+        match osc52::da1_supports_osc52(&seq) {
+            Some(v) => Ok(SteelVal::BoolV(v)),
+            None => Ok(SteelVal::Void),
+        }
+    })
+}
+
+fn osc52_xtgettcap_ms_supports(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let seq = expect_string(args.first(), "osc52-xtgettcap-ms-supports?")?;
+        match osc52::xtgettcap_ms_supports_osc52(&seq) {
+            Some(v) => Ok(SteelVal::BoolV(v)),
+            None => Ok(SteelVal::Void),
+        }
+    })
+}
+
+fn editorconfig_resolve(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let path = expect_string(args.first(), "editorconfig-resolve")?;
         let (props, root) = editorconfig::resolve_for_path_with_root(std::path::Path::new(&path));
         let mut map = HashMap::new();
         for (k, v) in props {
@@ -938,12 +953,16 @@ fn comment_toggle_lines(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn version_parse(s: String) -> Result<SteelVal, SteelErr> {
-    guard(|| Ok(version_hash(version::parse(&s))))
+fn version_parse(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let s = expect_string(args.first(), "version-parse")?;
+        Ok(version_hash(version::parse(&s)))
+    })
 }
 
-fn version_parse_strict(s: String) -> Result<SteelVal, SteelErr> {
+fn version_parse_strict(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
+        let s = expect_string(args.first(), "version-parse-strict")?;
         Ok(version_hash(version::parse_with_opts(
             &s,
             version::ParseOpts { strict: true },
@@ -977,22 +996,28 @@ fn parse_version_pair(a: &str, b: &str) -> Result<(version::Version, version::Ve
     Ok((va, vb))
 }
 
-fn version_lt(a: String, b: String) -> Result<SteelVal, SteelErr> {
+fn version_lt(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
+        let a = expect_string(args.first(), "version-lt")?;
+        let b = expect_string(args.get(1), "version-lt")?;
         let (va, vb) = parse_version_pair(&a, &b)?;
         Ok(SteelVal::BoolV(version::lt(&va, &vb)))
     })
 }
 
-fn version_eq(a: String, b: String) -> Result<SteelVal, SteelErr> {
+fn version_eq(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
+        let a = expect_string(args.first(), "version-eq")?;
+        let b = expect_string(args.get(1), "version-eq")?;
         let (va, vb) = parse_version_pair(&a, &b)?;
         Ok(SteelVal::BoolV(version::eq(&va, &vb)))
     })
 }
 
-fn version_gt(a: String, b: String) -> Result<SteelVal, SteelErr> {
+fn version_gt(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
+        let a = expect_string(args.first(), "version-gt")?;
+        let b = expect_string(args.get(1), "version-gt")?;
         let (va, vb) = parse_version_pair(&a, &b)?;
         Ok(SteelVal::BoolV(version::gt(&va, &vb)))
     })
@@ -1032,35 +1057,38 @@ fn man_open_page(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn man_read_page(ref_str: String) -> Result<SteelVal, SteelErr> {
-    guard(|| match crate::runtime_rs::man::read_page(&ref_str) {
-        Ok(()) => Ok(SteelVal::StringV("".into())),
-        Err(e) => Ok(SteelVal::StringV(e.into())),
+fn man_read_page(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let ref_str = expect_string(args.first(), "man-read-page")?;
+        match crate::runtime_rs::man::read_page(&ref_str) {
+            Ok(()) => Ok(SteelVal::StringV("".into())),
+            Err(e) => Ok(SteelVal::StringV(e.into())),
+        }
     })
 }
 
-fn man_refresh_page() -> Result<SteelVal, SteelErr> {
+fn man_refresh_page(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| match crate::runtime_rs::man::refresh_page() {
         Ok(()) => Ok(SteelVal::StringV("".into())),
         Err(e) => Ok(SteelVal::StringV(e.into())),
     })
 }
 
-fn man_init_pager() -> Result<SteelVal, SteelErr> {
+fn man_init_pager(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| match crate::runtime_rs::man::init_pager() {
         Ok(()) => Ok(SteelVal::StringV("".into())),
         Err(e) => Ok(SteelVal::StringV(e.into())),
     })
 }
 
-fn man_show_toc() -> Result<SteelVal, SteelErr> {
+fn man_show_toc(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let _ = crate::runtime_rs::man::show_toc();
         Ok(SteelVal::Void)
     })
 }
 
-fn man_register_autocmds() -> Result<SteelVal, SteelErr> {
+fn man_register_autocmds(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let _ = crate::runtime_rs::man::register_autocmds();
         Ok(SteelVal::Void)
@@ -1069,36 +1097,58 @@ fn man_register_autocmds() -> Result<SteelVal, SteelErr> {
 
 /// Builds the `rvim/stdlib-native` Steel `BuiltInModule`.
 pub(crate) fn module() -> BuiltInModule {
+    type NativeFn = fn(&[SteelVal]) -> Result<SteelVal, SteelErr>;
+    const FUNCS: &[(&str, NativeFn, Arity)] = &[
+        ("snippet-expand", snippet_expand, Arity::Range(1, 3)),
+        ("snippet-active?", snippet_active, Arity::Range(0, 1)),
+        ("snippet-jump", snippet_jump, Arity::Exact(1)),
+        ("snippet-stop", snippet_stop, Arity::Exact(0)),
+        ("ui-open-cmd", ui_open_cmd, Arity::Range(1, 2)),
+        ("ui-open", ui_open_exec, Arity::Range(1, 2)),
+        ("ui-get-urls", ui_get_urls, Arity::Exact(1)),
+        ("osc52-copy-sequence", osc52_copy_sequence, Arity::Exact(2)),
+        ("osc52-parse-paste", osc52_parse_paste, Arity::Exact(1)),
+        ("osc52-send", osc52_send, Arity::Exact(1)),
+        ("osc52-da1-supports?", osc52_da1_supports, Arity::Exact(1)),
+        (
+            "osc52-xtgettcap-ms-supports?",
+            osc52_xtgettcap_ms_supports,
+            Arity::Exact(1),
+        ),
+        (
+            "editorconfig-resolve",
+            editorconfig_resolve,
+            Arity::Exact(1),
+        ),
+        ("man-open-page", man_open_page, Arity::Range(0, 3)),
+        ("man-read-page", man_read_page, Arity::Exact(1)),
+        ("man-refresh-page", man_refresh_page, Arity::Exact(0)),
+        ("man-init-pager", man_init_pager, Arity::Exact(0)),
+        ("man-show-toc", man_show_toc, Arity::Exact(0)),
+        (
+            "man-register-autocmds",
+            man_register_autocmds,
+            Arity::Exact(0),
+        ),
+        (
+            "comment-toggle-lines",
+            comment_toggle_lines,
+            Arity::Exact(2),
+        ),
+        ("version-parse", version_parse, Arity::Exact(1)),
+        (
+            "version-parse-strict",
+            version_parse_strict,
+            Arity::Exact(1),
+        ),
+        ("version-lt", version_lt, Arity::Exact(2)),
+        ("version-eq", version_eq, Arity::Exact(2)),
+        ("version-gt", version_gt, Arity::Exact(2)),
+    ];
     let mut m = BuiltInModule::new("rvim/stdlib-native");
-    m.register_native_fn("snippet-expand", snippet_expand, Arity::Range(1, 3));
-    m.register_native_fn("snippet-active?", snippet_active, Arity::Range(0, 1));
-    m.register_fn("snippet-jump", snippet_jump);
-    m.register_fn("snippet-stop", snippet_stop);
-    m.register_native_fn("ui-open-cmd", ui_open_cmd, Arity::Range(1, 2));
-    m.register_native_fn("ui-open", ui_open_exec, Arity::Range(1, 2));
-    m.register_fn("ui-get-urls", ui_get_urls);
-    m.register_native_fn("osc52-copy-sequence", osc52_copy_sequence, Arity::Exact(2));
-    m.register_fn("osc52-parse-paste", osc52_parse_paste);
-    m.register_fn("osc52-send", osc52_send);
-    m.register_fn("osc52-da1-supports?", osc52_da1_supports);
-    m.register_fn("osc52-xtgettcap-ms-supports?", osc52_xtgettcap_ms_supports);
-    m.register_fn("editorconfig-resolve", editorconfig_resolve);
-    m.register_native_fn("man-open-page", man_open_page, Arity::Range(0, 3));
-    m.register_fn("man-read-page", man_read_page);
-    m.register_fn("man-refresh-page", man_refresh_page);
-    m.register_fn("man-init-pager", man_init_pager);
-    m.register_fn("man-show-toc", man_show_toc);
-    m.register_fn("man-register-autocmds", man_register_autocmds);
-    m.register_native_fn(
-        "comment-toggle-lines",
-        comment_toggle_lines,
-        Arity::Exact(2),
-    );
-    m.register_fn("version-parse", version_parse);
-    m.register_fn("version-parse-strict", version_parse_strict);
-    m.register_fn("version-lt", version_lt);
-    m.register_fn("version-eq", version_eq);
-    m.register_fn("version-gt", version_gt);
+    for &(name, func, arity) in FUNCS {
+        m.register_native_fn(name, func, arity);
+    }
     m
 }
 
@@ -1229,6 +1279,26 @@ mod tests {
         assert_eq!(
             format!("{:?}", res.last().unwrap()),
             r#"'(1 2 3 #false #false 3 #true #true #true)"#
+        );
+    }
+
+    #[test]
+    fn native_string_fns_accept_symbol_args() {
+        let mut engine = vm();
+        let res = engine
+            .run(
+                r#"
+                (require-builtin rvim/stdlib-native)
+                (list
+                  (hash-get (version-parse 'v1.2.3) "minor")
+                  (version-lt 'v1.0.0 'v2.0.0)
+                  (ui-get-urls 'https://example.com))
+                "#,
+            )
+            .expect("symbol args failed");
+        assert_eq!(
+            format!("{:?}", res.last().unwrap()),
+            r#"'(2 #true #("https://example.com"))"#
         );
     }
 }

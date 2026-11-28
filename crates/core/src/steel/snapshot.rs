@@ -294,4 +294,113 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn drop_compiler_state_preserves_runtime_and_rehydrates_on_compile() {
+        let mut engine = create_engine().expect("create_engine");
+        engine
+            .compile_and_run_raw_program("(define *a4-val* 41)\n(define (a4-inc x) (+ x 1))\n")
+            .expect("initial eval");
+
+        // Without a verified cold loader, dropping transient compiler state must preserve
+        // live macros/modules while shrinking excess SymbolMap capacity.
+        let macros_before = engine.compiler_macro_env_len();
+        engine.drop_compiler_state();
+        assert_eq!(
+            engine.compiler_macro_env_len(),
+            macros_before,
+            "without a verified cold loader, macro_env must not be dropped"
+        );
+
+        // Runtime O(1) global extraction works immediately after drop.
+        assert_eq!(engine.extract_value("*a4-val*").unwrap().to_string(), "41");
+
+        // Subsequent compilation evaluates with prelude macros intact.
+        engine
+            .compile_and_run_raw_program("(define *a4-after* (when #t (a4-inc *a4-val*)))\n")
+            .expect("post-drop eval");
+        assert_eq!(
+            engine.extract_value("*a4-after*").unwrap().to_string(),
+            "42"
+        );
+    }
+
+    #[test]
+    fn vm_source_readers_ensure_cold_startup_loaded() {
+        let mut engine = create_engine().expect("create_engine");
+        let path =
+            std::env::temp_dir().join(format!("rvi-a4-origin-test-{}.scm", std::process::id()));
+        let src = "(define (a4-inner) (syntax-originating-file (#%syntax/raw 1 #f (current-function-span))))\n(define (a4-origin) (car (list (a4-inner))))\n";
+        std::fs::write(&path, src).expect("write temp scm");
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let prog = engine
+            .compile_startup_program(src.to_owned(), path.clone())
+            .expect("compile_startup_program");
+        let _ = std::fs::remove_file(&path);
+        engine
+            .run_compiled_startup_ref(&prog)
+            .expect("run_compiled_startup_ref");
+        let (_hot, cold) = engine
+            .encode_startup_program_hot_and_cold(&prog, Vec::new(), &[], None)
+            .expect("encode_startup_program_hot_and_cold");
+        let cold_bytes = cold.encode_bytes().expect("encode cold");
+
+        // Drop compiler state and arm lazy cold rehydration (just like warm/cold A4).
+        let loader: steel::steel_vm::engine::PendingColdLoader = std::sync::Arc::new(move || {
+            steel::steel_vm::engine::StartupColdImage::from_bytes(&cold_bytes)
+        });
+        engine.drop_compiler_state_with_loader(loader);
+        assert!(engine.has_pending_cold_startup());
+
+        // Calling a precompiled closure that invokes `syntax-originating-file` must
+        // materialize cold sources without going through the compiler.
+        let origin = engine
+            .call_function_by_name_with_args("a4-origin", vec![])
+            .expect("a4-origin call");
+        assert!(
+            !engine.has_pending_cold_startup(),
+            "syntax-originating-file must materialize pending cold sources before reading them"
+        );
+        assert!(
+            origin == steel::SteelVal::StringV(path.to_string_lossy().into_owned().into())
+                || origin
+                    == steel::SteelVal::StringV(canonical.to_string_lossy().into_owned().into()),
+            "syntax-originating-file must restore cold sources before reading them, got {origin:?}"
+        );
+    }
+
+    #[test]
+    fn failing_cold_loader_surfaces_error_instead_of_silent_empty_compile() {
+        let mut engine = create_engine().expect("create_engine");
+        engine
+            .compile_and_run_raw_program("(define *a4-x* 1)\n")
+            .expect("initial eval");
+
+        let failing_loader: steel::steel_vm::engine::PendingColdLoader =
+            std::sync::Arc::new(|| {
+                Err(steel::rerrs::SteelErr::new(
+                    steel::rerrs::ErrorKind::Generic,
+                    "injected cold restore failure".to_owned(),
+                ))
+            });
+        engine.drop_compiler_state_with_loader(failing_loader);
+
+        let res = engine.compile_and_run_raw_program("(+ *a4-x* 1)");
+        assert!(
+            res.is_err(),
+            "failing cold startup loader must surface a SteelErr instead of compiling with empty state"
+        );
+        let msg = res.unwrap_err().to_string();
+        assert!(
+            msg.contains("injected cold restore failure"),
+            "expected loader failure reason in error, got: {msg}"
+        );
+
+        // Subsequent compile must also keep surfacing the error instead of silently continuing.
+        let res2 = engine.compile_and_run_raw_program("(+ *a4-x* 2)");
+        assert!(
+            res2.is_err(),
+            "subsequent compile after failed cold restore must still fail loudly"
+        );
+    }
 }
