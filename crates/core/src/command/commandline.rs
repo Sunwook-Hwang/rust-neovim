@@ -543,3 +543,174 @@ pub(crate) unsafe fn source_getter() -> *const c_void {
 pub(crate) unsafe fn source_getter_fn() -> Getter {
     unsafe { mem::transmute::<*const c_void, Getter>(source_getter()) }
 }
+
+/// `do_cmdline`'s shell around a user-function body for the compiled runner (RS-044):
+/// the same prologue, per-command exception bookkeeping and epilogue as running the
+/// body through `get_func_line`, without fetching or re-parsing lines.
+pub(crate) struct CompiledBody {
+    private: Box<*mut Message>,
+    saved_messages: *mut *mut Message,
+    initial_try: i32,
+    stack: ConditionalStack,
+    cookie: *mut c_void,
+    entered_nesting: bool,
+}
+
+/// Error, interrupt and exception state set aside while a `:finally` clause runs.
+pub(crate) struct PendingTry {
+    errors: i32,
+    interrupted: bool,
+    thrown: bool,
+    exception: *mut c_void,
+}
+
+impl CompiledBody {
+    /// Prologue. `None` when the call is too deep (E169 reported, nothing to run).
+    ///
+    /// # Safety
+    /// Main thread; `cookie` is the live `funccall` of the function being run.
+    pub(crate) unsafe fn begin(cookie: *mut c_void) -> Option<Self> {
+        unsafe {
+            let life = &*normal_native::exceptions();
+            let ex = &*life.primitive();
+            let mut body = Self {
+                private: Box::new(ptr::null_mut()),
+                saved_messages: *ex.messages(),
+                initial_try: 0,
+                stack: mem::zeroed(),
+                cookie,
+                entered_nesting: false,
+            };
+            body.stack.index = -1;
+            *ex.messages() = &mut *body.private;
+            if reovim_do_cmdline_start(normal_native::services()) == 0 {
+                (life.error())(commandline_error_text(0));
+                reovim_do_errthrow(ptr::null_mut(), ptr::null(), normal_native::exceptions());
+                *ex.messages() = body.saved_messages;
+                return None;
+            }
+            if *super::execution::nesting() == super::ex_docmd_retired::func_level(cookie) {
+                *super::execution::nesting() += 1;
+                body.entered_nesting = true;
+            }
+            if *commandline_native::recursive() == 0 {
+                *ex.force_abort() = false;
+                *life.suppress() = false;
+            }
+            body.initial_try = *ex.try_level();
+            *ex.thrown() = false;
+            *ex.errors() = 0;
+            *super::ex_docmd_retired::line_native::key_typed() = false;
+            Some(body)
+        }
+    }
+
+    /// Runs one statement as `do_one_cmd` would around it, then applies `do_cmdline`'s
+    /// per-command rules. Returns `true` when the body must stop or unwind to `:finally`.
+    ///
+    /// # Safety
+    /// Main thread, between `begin` and `end`.
+    pub(crate) unsafe fn run(&mut self, name: &core::ffi::CStr, f: impl FnOnce()) -> bool {
+        unsafe {
+            let life = &*normal_native::exceptions();
+            let ex = &*life.primitive();
+            let stack = (&raw mut self.stack).cast::<c_void>();
+            *commandline_native::recursive() += 1;
+            *super::execution::nesting() += 1;
+            f();
+            if *ex.rethrow() {
+                (life.do_throw())(stack);
+            }
+            *ex.rethrow() = false;
+            *normal_native::check_stack() = false;
+            reovim_do_errthrow(stack, name.as_ptr().cast(), normal_native::exceptions());
+            *super::execution::nesting() -= 1;
+            *commandline_native::recursive() -= 1;
+            if *ex.errors() != 0
+                && !*ex.force_abort()
+                && super::ex_docmd_retired::func_has_abort(self.cookie) == 0
+            {
+                *ex.errors() = 0;
+            }
+            *ex.try_level() = self.initial_try + self.stack.try_level;
+            if *ex.try_level() == 0 && *ex.errors() == 0 && !*ex.interrupted() && !*ex.thrown() {
+                *ex.force_abort() = false;
+            }
+            reovim_do_intthrow(stack, normal_native::exceptions());
+            *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) || *ex.thrown()
+        }
+    }
+
+    /// `:try`: errors inside now convert to exceptions.
+    pub(crate) unsafe fn enter_try(&mut self) {
+        unsafe {
+            self.stack.try_level += 1;
+            *(*(*normal_native::exceptions()).primitive()).try_level() =
+                self.initial_try + self.stack.try_level;
+        }
+    }
+
+    /// Entering `:finally`: set the pending state aside so the clause runs clean.
+    pub(crate) unsafe fn enter_finally(&mut self) -> PendingTry {
+        unsafe {
+            let ex = &*(*normal_native::exceptions()).primitive();
+            let pending = PendingTry {
+                errors: mem::replace(&mut *ex.errors(), 0),
+                interrupted: mem::replace(&mut *commandline_native::interrupted(), false),
+                thrown: mem::replace(&mut *ex.thrown(), false),
+                exception: *ex.current(),
+            };
+            self.stack.try_level -= 1;
+            *ex.try_level() = self.initial_try + self.stack.try_level;
+            pending
+        }
+    }
+
+    /// `:endtry`: resume the pending state unless the clause raised its own.
+    /// Returns `true` when the body must stop.
+    pub(crate) unsafe fn end_try(&mut self, pending: PendingTry) -> bool {
+        unsafe {
+            let ex = &*(*normal_native::exceptions()).primitive();
+            let own = *ex.errors() != 0 || *ex.interrupted() || *ex.thrown();
+            if !own {
+                *ex.errors() = pending.errors;
+                *commandline_native::interrupted() = pending.interrupted;
+                *ex.thrown() = pending.thrown;
+                if pending.thrown {
+                    *ex.current() = pending.exception;
+                }
+            }
+            *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) || *ex.thrown()
+        }
+    }
+
+    /// Epilogue, as at the end of `do_cmdline` for a function body.
+    pub(crate) unsafe fn end(mut self) {
+        unsafe {
+            let life = &*normal_native::exceptions();
+            let ex = &*life.primitive();
+            *ex.try_level() = self.initial_try;
+            reovim_do_errthrow(
+                (&raw mut self.stack).cast(),
+                c"endfunction".as_ptr().cast(),
+                normal_native::exceptions(),
+            );
+            if *ex.try_level() == 0 {
+                if *ex.thrown() {
+                    reovim_handle_did_throw();
+                } else if *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) {
+                    *life.suppress() = true;
+                }
+            }
+            if *ex.thrown() {
+                *ex.rethrow() = true;
+            }
+            if self.entered_nesting {
+                *super::execution::nesting() -= 1;
+            }
+            *ex.messages() = self.saved_messages;
+            *commandline_native::did_endif() = false;
+            reovim_do_cmdline_end(normal_native::services());
+        }
+    }
+}

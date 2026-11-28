@@ -2,6 +2,8 @@
 //! Mutation remains on the main thread; no reference survives a host callback.
 use super::*;
 use core::mem::{offset_of, size_of};
+#[path = "userfunc_vm.rs"]
+mod vm;
 
 #[repr(C)]
 pub struct Function {
@@ -266,6 +268,7 @@ function!(func_remove,reovim_user_func_remove,(h, fp:*mut Function)->bool,{
 });
 function!(func_clear_items,reovim_user_func_clear_items,(h, fp:*mut Function)->(),{
     unsafe {
+        vm::invalidate(fp);
         let values=&*h.values();
         for array in [ptr::addr_of_mut!((*fp).args),ptr::addr_of_mut!((*fp).defaults),ptr::addr_of_mut!((*fp).lines)] {
             garray::reovim_ga_clear_strings(values.array(),array);
@@ -1106,6 +1109,18 @@ function!(function_list_modified,reovim_user_function_list_modified,(h,previous:
     unsafe {if previous!=(*h.table()).changed{(crate::value::typval_retired::reovim_value_message)(h.modified_error());1}else{0}}
 });
 
+static FUNC_LINE_COPIES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Writes `{"line_copies":N}` (body lines copied for `do_cmdline`) to `RVI_USERFUNC_STATS_PATH`.
+pub fn dump_userfunc_stats() {
+    if let Ok(path) = std::env::var("RVI_USERFUNC_STATS_PATH")
+        && !path.is_empty()
+    {
+        let n = FUNC_LINE_COPIES.load(core::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(path, format!("{{\"line_copies\":{n}}}\n"));
+    }
+}
+
 function!(get_func_line,reovim_user_get_func_line,(h,c:i32,cookie:*mut core::ffi::c_void,indent:i32,do_concat:bool)->*mut u8,{
     unsafe {
         let _=(c,indent,do_concat);let fc=cookie.cast::<Call>();let fp=(*fc).function;
@@ -1118,7 +1133,7 @@ function!(get_func_line,reovim_user_get_func_line,(h,c:i32,cookie:*mut core::ffi
             while (*fc).line<(*fp).lines.len && (*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize)).is_null(){(*fc).line+=1;}
             if (*fc).line<(*fp).lines.len {
                 let source=*(*fp).lines.data.cast::<*mut u8>().add((*fc).line as usize);
-                line=duplicate(h,source,garray::string_len(source));(*fc).line+=1;*retired::reovim_userfunc_source_line()=(*fc).line;
+                line=duplicate(h,source,garray::string_len(source));FUNC_LINE_COPIES.fetch_add(1,core::sync::atomic::Ordering::Relaxed);(*fc).line+=1;*retired::reovim_userfunc_source_line()=(*fc).line;
                 if *h.profiling()==1{crate::profile::reovim_profile_function_line_start(cookie, lifecycle::profile_host());}
             }
         }
@@ -1959,7 +1974,7 @@ function!(call_user_func,reovim_user_call_user_func,(h,fp:*mut Function,count:i3
         let saved_error=*h.did_emsg();*h.did_emsg().cast_mut()=0;
         if failed_default && ((*fp).flags&1!=0 || *r.try_level>0){*h.did_emsg().cast_mut()=1;}
         else if lambda{let mut expression=(*(*fp).lines.data.cast::<*mut u8>()).add(7);*r.nesting+=1;let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(h.evaluator(),&mut expression,result,&mut eval);*r.nesting-=1;}
-        else{retired::reovim_userfunc_run_lines(fc);}
+        else if !vm::try_run(h,fc,fp){retired::reovim_userfunc_run_lines(fc);}
         handle_defer_one(h,*h.current());*r.redraw_disabled-=1;
         if (*h.did_emsg()!=0 && (*fp).flags&1!=0) || (*result).kind==UNKNOWN{crate::value::typval_retired::entry_tv_clear(result);(*result).kind=NUMBER;(*result).data.number= -1;}
         if profile_call{
