@@ -452,6 +452,10 @@ unsafe extern "C" fn queued_error_event(argv: *mut *mut core::ffi::c_void) {
     }
 }
 
+/// Serializes unit tests that read or mutate the process-global `in_fast_callback` counter.
+#[cfg(test)]
+pub(crate) static FAST_CALLBACK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,6 +558,7 @@ mod tests {
 
     #[test]
     fn fast_callback_guard_nests() {
+        let _lock = FAST_CALLBACK_LOCK.lock().unwrap();
         assert!(is_deferred_safe());
         {
             let _a = FastCallbackGuard::enter();

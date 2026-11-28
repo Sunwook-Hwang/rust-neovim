@@ -304,12 +304,8 @@ pub(crate) use steel_bindings::build_wait_module;
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
-
-    // Serialize tests that touch the process-global `in_fast_callback` counter.
-    static FAST_CALLBACK_LOCK: Mutex<()> = Mutex::new(());
+    use crate::script::FAST_CALLBACK_LOCK;
 
     #[test]
     fn wait_returns_true_immediately_when_predicate_holds() {
