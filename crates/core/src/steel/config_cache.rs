@@ -13,7 +13,8 @@ use steel::SteelVal;
 use steel::parser::parser::StartupRequire;
 use steel::steel_vm::VmCore;
 use steel::steel_vm::engine::{
-    PendingColdLoader, StartupColdImage, StartupHotImage, StartupProgramImage, StartupSourcedFile,
+    PendingColdLoader, RelocatableModuleImage, StartupColdImage, StartupHotImage, StartupProgram,
+    StartupProgramImage, StartupSourcedFile, TopLevelUnit, split_top_level_forms,
 };
 use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
@@ -23,6 +24,10 @@ const MAGIC: &[u8] = b"RVISCM9";
 // MAGIC (7) + key (16) + hot_len (8) + hot_xxh3 (16) + cold_xxh3 (16) = 63 bytes.
 const HEADER_LEN: u64 = 7 + 16 + 8 + 16 + 16;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+const MOD_MAGIC: &[u8] = b"RVIMOD1";
+// MOD_MAGIC (7) + key (16) + payload_xxh3 (16) = 39 bytes.
+const MOD_HEADER_LEN: usize = 7 + 16 + 16;
+const MAX_MOD_BYTES: u64 = 16 * 1024 * 1024;
 
 type RecordedSourced = (Vec<StartupSourcedFile>, Vec<StartupRequire>);
 
@@ -429,6 +434,92 @@ fn runtime_image_path() -> Option<PathBuf> {
     None
 }
 
+fn mod_cache_key(canonical_mod: &Path) -> [u8; 16] {
+    let mut inputs = Vec::new();
+    for item in [
+        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
+        canonical_mod.as_os_str().as_bytes(),
+    ] {
+        inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
+        inputs.extend_from_slice(item);
+    }
+    StartupProgramImage::content_hash(&inputs)
+}
+
+fn mod_cache_path(mods_dir: &Path, mod_key: [u8; 16]) -> PathBuf {
+    mods_dir.join(format!("{:032x}.mod", u128::from_le_bytes(mod_key)))
+}
+
+fn read_mod_image(
+    path: &Path,
+    key: [u8; 16],
+) -> Option<(RelocatableModuleImage, Option<(u64, u32)>)> {
+    let mut file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    let file_len = meta.len();
+    if !(MOD_HEADER_LEN as u64..=MAX_MOD_BYTES).contains(&file_len) {
+        return None;
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs(), d.subsec_nanos()));
+    let mut bytes = Vec::with_capacity(file_len as usize);
+    file.read_to_end(&mut bytes).ok()?;
+    if bytes.len() < MOD_HEADER_LEN || &bytes[..7] != MOD_MAGIC || bytes[7..23] != key {
+        return None;
+    }
+    let expected_xxh3: [u8; 16] = bytes[23..39].try_into().ok()?;
+    let payload = &bytes[MOD_HEADER_LEN..];
+    if xxh3_128(payload).to_le_bytes() != expected_xxh3 {
+        return None;
+    }
+    let img = RelocatableModuleImage::from_bytes(payload).ok()?;
+    Some((img, mtime))
+}
+
+fn write_mod_image(path: &Path, key: [u8; 16], payload: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let write_result = (|| -> std::io::Result<()> {
+        file.write_all(MOD_MAGIC)?;
+        file.write_all(&key)?;
+        file.write_all(&xxh3_128(payload).to_le_bytes())?;
+        file.write_all(payload)?;
+        file.flush()
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+fn resolve_require_in_roots(
+    roots: Option<&[PathBuf]>,
+    requester: &Path,
+    spec: &str,
+) -> Option<PathBuf> {
+    let candidate = roots
+        .and_then(|r| crate::runtime::steel_loader::resolve_module_in_roots(r, spec))
+        .or_else(|| {
+            let p = Path::new(spec);
+            requester.parent().map(|parent| parent.join(p))
+        })?;
+    candidate.canonicalize().ok()
+}
+
 pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     if let Some(dump_path) = std::env::var_os("REOVIM_STEEL_DUMP_RUNTIME_IMAGE") {
         let dump_path = PathBuf::from(dump_path);
@@ -458,6 +549,9 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     } else {
         None
     };
+    let mods_dir = cache.parent().map(|dir| dir.join("mods"));
+    let mod_cache_enabled =
+        std::env::var_os("REOVIM_STEEL_MOD_CACHE").as_deref() != Some(OsStr::new("0"));
     runtime::with_engine(|engine| {
         runtime::caught("Steel startup evaluation", || {
             if let Some((mut hot, cold_loader)) = image {
@@ -486,11 +580,94 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
             } else {
                 None
             };
-            crate::startup::trace_steel_startup(c"Steel init compile");
-            let program = engine.compile_startup_program(source, path.to_path_buf())?;
             STARTUP_SOURCED_RECORD.with(|cell| *cell.borrow_mut() = Some((Vec::new(), Vec::new())));
             let _record_guard = RecordGuard;
-            engine.run_compiled_startup_ref(&program)?;
+
+            let split_units = if mod_cache_enabled && mods_dir.is_some() {
+                split_top_level_forms(&source).filter(|units| {
+                    units
+                        .iter()
+                        .filter(|u| matches!(u, TopLevelUnit::Require { .. }))
+                        .count()
+                        >= 2
+                })
+            } else {
+                None
+            };
+
+            let mut pending_mods: Vec<(PathBuf, [u8; 16], RelocatableModuleImage)> = Vec::new();
+            let program = if let (Some(units), Some(mods_dir)) = (split_units, mods_dir) {
+                let mut combined: Option<StartupProgram> = None;
+                let mut hits = 0usize;
+                let mut misses = 0usize;
+                // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
+                let mut roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
+                for unit in units {
+                    let unit_prog = match unit {
+                        TopLevelUnit::Require { spec, src } => {
+                            let resolved_mod =
+                                resolve_require_in_roots(roots.as_deref(), path, &spec);
+                            let cached_prog = resolved_mod.as_ref().and_then(|canonical| {
+                                let mkey = mod_cache_key(canonical);
+                                let mpath = mod_cache_path(&mods_dir, mkey);
+                                let (img, mtime) = read_mod_image(&mpath, mkey)?;
+                                let valid = img.is_valid(engine, mtime, |req| {
+                                    resolve_require_in_roots(
+                                        roots.as_deref(),
+                                        &req.requester,
+                                        &req.spec,
+                                    )
+                                });
+                                if !valid {
+                                    return None;
+                                }
+                                engine.apply_relocatable_module_image(&img).ok()
+                            });
+                            if let Some(prog) = cached_prog {
+                                hits += 1;
+                                engine.run_compiled_startup_ref(&prog)?;
+                                prog
+                            } else {
+                                misses += 1;
+                                let (prog, mod_img) = engine
+                                    .compile_and_capture_module_unit(src, path.to_path_buf())?;
+                                engine.run_compiled_startup_ref(&prog)?;
+                                if let Some(canonical) = resolved_mod {
+                                    let mkey = mod_cache_key(&canonical);
+                                    let mpath = mod_cache_path(&mods_dir, mkey);
+                                    pending_mods.push((mpath, mkey, mod_img));
+                                }
+                                prog
+                            }
+                        }
+                        TopLevelUnit::Inline(src) => {
+                            let prog = engine.compile_startup_program(src, path.to_path_buf())?;
+                            engine.run_compiled_startup_ref(&prog)?;
+                            // Inline expressions may update `runtimepath` (e.g. `opt-prepend`).
+                            // SAFETY: Editor thread with initialized runtimepath.
+                            roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
+                            prog
+                        }
+                    };
+                    match &mut combined {
+                        Some(acc) => acc.append(unit_prog),
+                        None => combined = Some(unit_prog),
+                    }
+                }
+                if let Ok(msg) = CString::new(format!(
+                    "Steel init incremental (hits={hits}, misses={misses})"
+                )) {
+                    crate::startup::trace_steel_startup(&msg);
+                }
+                engine.set_source_text(path.to_path_buf(), source);
+                combined.expect("split_units had at least 2 require units")
+            } else {
+                crate::startup::trace_steel_startup(c"Steel init compile");
+                let program = engine.compile_startup_program(source, path.to_path_buf())?;
+                engine.run_compiled_startup_ref(&program)?;
+                program
+            };
+
             let (sourced_files, extra_requires) = STARTUP_SOURCED_RECORD
                 .with(|cell| cell.borrow_mut().take())
                 .unwrap_or_default();
@@ -503,24 +680,28 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
             match encoded {
                 Ok((hot, cold)) => {
                     // Offload StartupColdImage bincode serialization (~40 ms), xxh3 hashing,
-                    // disk write, and atomic rename to a background thread so startup reaches
-                    // `--- NVIM STARTED ---` immediately; `flush_pending_write()` joins cleanly
-                    // during `steel::shutdown()`.
+                    // disk write, atomic rename, and per-module `.mod` writes to a background
+                    // thread so startup reaches `--- NVIM STARTED ---` immediately;
+                    // `flush_pending_write()` joins cleanly during `os_exit` / `shutdown()`.
                     flush_pending_write();
                     crate::startup::trace_steel_startup(c"Steel init image bg-encode");
                     let cache_bg = cache.clone();
                     match std::thread::Builder::new()
                         .name("rvi-image-write".to_owned())
                         .spawn(move || {
-                            let Ok(cold_bytes) = cold.encode_bytes() else {
-                                return;
-                            };
-                            if HEADER_LEN + (hot.len() as u64) + (cold_bytes.len() as u64)
-                                > MAX_IMAGE_BYTES
+                            if let Ok(cold_bytes) = cold.encode_bytes()
+                                && HEADER_LEN + (hot.len() as u64) + (cold_bytes.len() as u64)
+                                    <= MAX_IMAGE_BYTES
                             {
-                                return;
+                                let _ = write_image(&cache_bg, key, &hot, &cold_bytes);
                             }
-                            let _ = write_image(&cache_bg, key, &hot, &cold_bytes);
+                            for (mpath, mkey, mod_img) in pending_mods {
+                                if let Ok(bytes) = mod_img.to_bytes()
+                                    && (MOD_HEADER_LEN + bytes.len()) as u64 <= MAX_MOD_BYTES
+                                {
+                                    let _ = write_mod_image(&mpath, mkey, &bytes);
+                                }
+                            }
                         }) {
                         Ok(handle) => {
                             PENDING_IMAGE_WRITE.with(|cell| *cell.borrow_mut() = Some(handle));
