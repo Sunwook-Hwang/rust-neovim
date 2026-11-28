@@ -1,13 +1,13 @@
 //! Owner A (3면): engine construction (snapshot restore lands in step 3).
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, ThreadId};
 
 use steel::SteelErr;
 use steel::compiler::modules::SourceModuleResolver;
 use steel::steel_vm::builtin::BuiltInModule;
-use steel::steel_vm::engine::{Engine, ModuleResolver};
+use steel::steel_vm::engine::{CompileWorkerSnapshot, Engine, ModuleResolver};
 use steel::steel_vm::primitives::register_builtin_modules;
 
 static EDITOR_THREAD: OnceLock<ThreadId> = OnceLock::new();
@@ -49,6 +49,39 @@ impl ModuleResolver for RvimLazyModuleResolver {
             .map(|&s| s.to_owned())
             .collect()
     }
+}
+
+struct StaticRootsResolver(Arc<Vec<PathBuf>>);
+
+impl SourceModuleResolver for StaticRootsResolver {
+    fn resolve(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    fn exists(&self, _name: &str) -> bool {
+        false
+    }
+
+    fn resolve_path(&self, name: &str) -> Option<PathBuf> {
+        crate::runtime::steel_loader::resolve_module_in_roots(&self.0, name)
+    }
+}
+
+/// Compile-only worker engine initialized on a background thread from a main-thread
+/// [`CompileWorkerSnapshot`]. Never touches C/editor state and never executes bytecode.
+pub(super) fn create_compile_worker_engine(
+    roots: Arc<Vec<PathBuf>>,
+    snap: &CompileWorkerSnapshot,
+) -> Engine {
+    let mut engine = Engine::new_raw_no_kernel();
+    register_builtin_modules(&mut engine, false);
+    engine.register_lazy_module_resolver(RvimLazyModuleResolver);
+    engine.register_module(super::commands::module());
+    engine.register_module(super::commands::lua_override_module());
+    engine.register_module(super::schedule::module());
+    engine.register_source_module_resolver(StaticRootsResolver(roots));
+    engine.restore_compile_state(snap);
+    engine
 }
 
 /// Base engine: no kernel, Rust primitives. Built identically by the snapshot writer

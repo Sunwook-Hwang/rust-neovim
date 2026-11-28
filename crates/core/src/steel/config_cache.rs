@@ -6,7 +6,8 @@ use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use steel::SteelVal;
@@ -520,6 +521,114 @@ fn resolve_require_in_roots(
     candidate.canonicalize().ok()
 }
 
+/// Extract literal `(require "spec")` strings from a `.scm` file for lightweight
+/// dependency-wave planning (purely an optimization hint; correctness is enforced by `is_valid`).
+fn scan_file_requires(path: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let needle = b"(require \"";
+    let mut pos = 0;
+    while let Some(rel) = bytes[pos..].windows(needle.len()).position(|w| w == needle) {
+        let start = pos + rel + needle.len();
+        if let Some(end_rel) = bytes[start..].iter().position(|&b| b == b'"') {
+            if let Ok(spec) = std::str::from_utf8(&bytes[start..start + end_rel])
+                && !spec.starts_with("rvim/")
+            {
+                out.push(spec.to_owned());
+            }
+            pos = start + end_rel + 1;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+struct ParallelBatchReport {
+    workers: usize,
+    compiled: usize,
+    results: Vec<Option<RelocatableModuleImage>>,
+}
+
+/// Compile uncached `(require "...")` units in parallel on scoped worker threads using a
+/// `CompileWorkerSnapshot` of `engine`. Workers never execute bytecode; the main thread
+/// validates, applies, and executes every module in exact `init.scm` order.
+fn compile_batch_parallel(
+    engine: &steel::steel_vm::engine::Engine,
+    init_path: &Path,
+    roots: &[PathBuf],
+    tasks: &[(usize, String, Option<PathBuf>)],
+) -> ParallelBatchReport {
+    let workers = tasks.len().min(
+        std::thread::available_parallelism()
+            .map_or(4, |n| n.get())
+            .clamp(2, 4),
+    );
+    // Longest-job-first scheduling by file size so large modules start immediately.
+    let mut order: Vec<usize> = (0..tasks.len()).collect();
+    order.sort_by_key(|&idx| {
+        let size = tasks[idx]
+            .2
+            .as_ref()
+            .and_then(|p| fs::metadata(p).ok())
+            .map_or(0, |m| m.len());
+        std::cmp::Reverse(size)
+    });
+
+    let snap = engine.snapshot_compile_state();
+    let roots_arc = Arc::new(roots.to_vec());
+    let cursor = AtomicUsize::new(0);
+    let compiled = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<RelocatableModuleImage>>> =
+        (0..tasks.len()).map(|_| Mutex::new(None)).collect();
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let snap_ref = &snap;
+            let roots_worker = Arc::clone(&roots_arc);
+            let cursor_ref = &cursor;
+            let compiled_ref = &compiled;
+            let order_ref = &order;
+            let slots_ref = &slots;
+            scope.spawn(move || {
+                let mut worker =
+                    super::snapshot::create_compile_worker_engine(roots_worker, snap_ref);
+                let cp = worker.capture_worker_checkpoint();
+                loop {
+                    let pos = cursor_ref.fetch_add(1, Ordering::Relaxed);
+                    if pos >= order_ref.len() {
+                        break;
+                    }
+                    let task_idx = order_ref[pos];
+                    worker.restore_worker_checkpoint(&cp);
+                    if let Ok((_, mod_img)) = worker.compile_and_capture_module_unit(
+                        tasks[task_idx].1.clone(),
+                        init_path.to_path_buf(),
+                    ) {
+                        compiled_ref.fetch_add(1, Ordering::Relaxed);
+                        if let Ok(mut guard) = slots_ref[task_idx].lock() {
+                            *guard = Some(mod_img);
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    let results = slots
+        .into_iter()
+        .map(|m| m.into_inner().ok().flatten())
+        .collect();
+    ParallelBatchReport {
+        workers,
+        compiled: compiled.load(Ordering::Relaxed),
+        results,
+    }
+}
+
 pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     if let Some(dump_path) = std::env::var_os("REOVIM_STEEL_DUMP_RUNTIME_IMAGE") {
         let dump_path = PathBuf::from(dump_path);
@@ -595,64 +704,250 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 None
             };
 
+            let parallel_enabled =
+                std::env::var_os("REOVIM_STEEL_COLD_PARALLEL").as_deref() != Some(OsStr::new("0"));
             let mut pending_mods: Vec<(PathBuf, [u8; 16], RelocatableModuleImage)> = Vec::new();
             let program = if let (Some(units), Some(mods_dir)) = (split_units, mods_dir) {
                 let mut combined: Option<StartupProgram> = None;
                 let mut hits = 0usize;
                 let mut misses = 0usize;
+                let mut par_workers = 0usize;
+                let mut par_compiled = 0usize;
+                let mut par_applied = 0usize;
                 // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
                 let mut roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
-                for unit in units {
-                    let unit_prog = match unit {
-                        TopLevelUnit::Require { spec, src } => {
-                            let resolved_mod =
-                                resolve_require_in_roots(roots.as_deref(), path, &spec);
-                            let cached_prog = resolved_mod.as_ref().and_then(|canonical| {
-                                let mkey = mod_cache_key(canonical);
-                                let mpath = mod_cache_path(&mods_dir, mkey);
-                                let (img, mtime) = read_mod_image(&mpath, mkey)?;
-                                let valid = img.is_valid(engine, mtime, |req| {
+                let mut ui = 0usize;
+                while ui < units.len() {
+                    if let TopLevelUnit::Inline(src) = &units[ui] {
+                        let prog =
+                            engine.compile_startup_program(src.clone(), path.to_path_buf())?;
+                        engine.run_compiled_startup_ref(&prog)?;
+                        // Inline expressions may update `runtimepath` (e.g. `opt-prepend`).
+                        // SAFETY: Editor thread with initialized runtimepath.
+                        roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
+                        match &mut combined {
+                            Some(acc) => acc.append(prog),
+                            None => combined = Some(prog),
+                        }
+                        ui += 1;
+                        continue;
+                    }
+
+                    // Collect a consecutive run of top-level `(require "...")` units.
+                    let run_start = ui;
+                    while ui < units.len() && matches!(units[ui], TopLevelUnit::Require { .. }) {
+                        ui += 1;
+                    }
+                    let run_len = ui - run_start;
+                    let mut resolved: Vec<Option<PathBuf>> = Vec::with_capacity(run_len);
+                    let mut uncached_count = 0usize;
+                    for offset in 0..run_len {
+                        let TopLevelUnit::Require { spec, .. } = &units[run_start + offset] else {
+                            unreachable!();
+                        };
+                        let res = resolve_require_in_roots(roots.as_deref(), path, spec);
+                        let has_mod_file = res
+                            .as_ref()
+                            .is_some_and(|c| mod_cache_path(&mods_dir, mod_cache_key(c)).is_file());
+                        if !has_mod_file {
+                            uncached_count += 1;
+                        }
+                        resolved.push(res);
+                    }
+
+                    // Before parallel compilation, scan lightweight `(require "...")` edges so:
+                    // 1) Pure helper submodules required by >=2 batch files (and not themselves in
+                    //    the batch) are pre-loaded into the snapshot once so workers don't
+                    //    duplicate them and fail `is_valid()`.
+                    // 2) In-batch modules required by >=2 later batch modules split the run into
+                    //    order-preserving waves so later waves see them in the snapshot.
+                    let mut wave_ends: Vec<usize> = Vec::new();
+                    if parallel_enabled
+                        && uncached_count >= 4
+                        && let Some(roots_slice) = roots.as_deref()
+                    {
+                        let batch_paths: HashMap<PathBuf, usize> = resolved
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(idx, p)| p.clone().map(|pb| (pb, idx)))
+                            .collect();
+                        let mut ext_counts: HashMap<PathBuf, (String, usize)> = HashMap::new();
+                        let mut in_batch_later_refs: HashMap<usize, usize> = HashMap::new();
+                        for (idx, maybe_path) in resolved.iter().enumerate() {
+                            let Some(mod_file) = maybe_path else {
+                                continue;
+                            };
+                            for dep_spec in scan_file_requires(mod_file) {
+                                let Some(dep_path) = resolve_require_in_roots(
+                                    Some(roots_slice),
+                                    mod_file,
+                                    &dep_spec,
+                                ) else {
+                                    continue;
+                                };
+                                if let Some(&provider_idx) = batch_paths.get(&dep_path) {
+                                    if provider_idx < idx {
+                                        *in_batch_later_refs.entry(provider_idx).or_insert(0) += 1;
+                                    }
+                                } else {
+                                    ext_counts
+                                        .entry(dep_path)
+                                        .and_modify(|e| e.1 += 1)
+                                        .or_insert((dep_spec, 1));
+                                }
+                            }
+                        }
+                        let mut shared_helpers: Vec<(PathBuf, String)> = ext_counts
+                            .into_iter()
+                            .filter(|(_, (_, cnt))| *cnt >= 2)
+                            .map(|(p, (spec, _))| (p, spec))
+                            .collect();
+                        shared_helpers.sort_by(|a, b| a.0.cmp(&b.0));
+                        for (helper_path, helper_spec) in shared_helpers {
+                            let helper_src = format!("(require \"{helper_spec}\")");
+                            let mkey = mod_cache_key(&helper_path);
+                            let mpath = mod_cache_path(&mods_dir, mkey);
+                            if let Ok((prog, mod_img)) = engine
+                                .compile_and_capture_module_unit(helper_src, path.to_path_buf())
+                            {
+                                engine.run_compiled_startup_ref(&prog)?;
+                                pending_mods.push((mpath, mkey, mod_img));
+                                match &mut combined {
+                                    Some(acc) => acc.append(prog),
+                                    None => combined = Some(prog),
+                                }
+                            }
+                        }
+                        let mut split_points: Vec<usize> = in_batch_later_refs
+                            .into_iter()
+                            .filter(|&(_, cnt)| cnt >= 2)
+                            .map(|(idx, _)| idx + 1)
+                            .collect();
+                        split_points.sort_unstable();
+                        split_points.dedup();
+                        wave_ends = split_points;
+                    }
+                    if wave_ends.last().copied() != Some(run_len) {
+                        wave_ends.push(run_len);
+                    }
+
+                    let mut wave_start = 0usize;
+                    for wave_end in wave_ends {
+                        let wave_len = wave_end - wave_start;
+                        let mut uncached_tasks: Vec<(usize, String, Option<PathBuf>)> = Vec::new();
+                        for local_off in 0..wave_len {
+                            let offset = wave_start + local_off;
+                            let TopLevelUnit::Require { src, .. } = &units[run_start + offset]
+                            else {
+                                unreachable!();
+                            };
+                            let has_mod_file = resolved[offset].as_ref().is_some_and(|c| {
+                                mod_cache_path(&mods_dir, mod_cache_key(c)).is_file()
+                            });
+                            if !has_mod_file {
+                                uncached_tasks.push((
+                                    local_off,
+                                    src.clone(),
+                                    resolved[offset].clone(),
+                                ));
+                            }
+                        }
+
+                        let mut par_by_local: Vec<Option<RelocatableModuleImage>> =
+                            (0..wave_len).map(|_| None).collect();
+                        if parallel_enabled
+                            && uncached_tasks.len() >= 3
+                            && let Some(roots_slice) = roots.as_deref()
+                        {
+                            let report =
+                                compile_batch_parallel(engine, path, roots_slice, &uncached_tasks);
+                            par_workers = par_workers.max(report.workers);
+                            par_compiled += report.compiled;
+                            for ((local_off, _, _), img) in
+                                uncached_tasks.iter().zip(report.results)
+                            {
+                                par_by_local[*local_off] = img;
+                            }
+                        }
+
+                        for (local_off, par_slot) in
+                            par_by_local.iter_mut().enumerate().take(wave_len)
+                        {
+                            let offset = wave_start + local_off;
+                            let TopLevelUnit::Require { src, .. } = &units[run_start + offset]
+                            else {
+                                unreachable!();
+                            };
+                            let resolved_mod = &resolved[offset];
+                            let unit_prog = if let Some(mod_img) = par_slot.take()
+                                && mod_img.is_valid(engine, None, |req| {
                                     resolve_require_in_roots(
                                         roots.as_deref(),
                                         &req.requester,
                                         &req.spec,
                                     )
-                                });
-                                if !valid {
-                                    return None;
-                                }
-                                engine.apply_relocatable_module_image(&img).ok()
-                            });
-                            if let Some(prog) = cached_prog {
-                                hits += 1;
-                                engine.run_compiled_startup_ref(&prog)?;
-                                prog
-                            } else {
+                                })
+                                && let Ok(prog) = engine.apply_relocatable_module_image(&mod_img)
+                            {
                                 misses += 1;
-                                let (prog, mod_img) = engine
-                                    .compile_and_capture_module_unit(src, path.to_path_buf())?;
+                                par_applied += 1;
                                 engine.run_compiled_startup_ref(&prog)?;
                                 if let Some(canonical) = resolved_mod {
-                                    let mkey = mod_cache_key(&canonical);
+                                    let mkey = mod_cache_key(canonical);
                                     let mpath = mod_cache_path(&mods_dir, mkey);
                                     pending_mods.push((mpath, mkey, mod_img));
                                 }
                                 prog
+                            } else {
+                                let cached_prog = resolved_mod.as_ref().and_then(|canonical| {
+                                    let mkey = mod_cache_key(canonical);
+                                    let mpath = mod_cache_path(&mods_dir, mkey);
+                                    let (img, mtime) = read_mod_image(&mpath, mkey)?;
+                                    let valid = img.is_valid(engine, mtime, |req| {
+                                        resolve_require_in_roots(
+                                            roots.as_deref(),
+                                            &req.requester,
+                                            &req.spec,
+                                        )
+                                    });
+                                    if !valid {
+                                        return None;
+                                    }
+                                    engine.apply_relocatable_module_image(&img).ok()
+                                });
+                                if let Some(prog) = cached_prog {
+                                    hits += 1;
+                                    engine.run_compiled_startup_ref(&prog)?;
+                                    prog
+                                } else {
+                                    misses += 1;
+                                    let (prog, mod_img) = engine.compile_and_capture_module_unit(
+                                        src.clone(),
+                                        path.to_path_buf(),
+                                    )?;
+                                    engine.run_compiled_startup_ref(&prog)?;
+                                    if let Some(canonical) = resolved_mod {
+                                        let mkey = mod_cache_key(canonical);
+                                        let mpath = mod_cache_path(&mods_dir, mkey);
+                                        pending_mods.push((mpath, mkey, mod_img));
+                                    }
+                                    prog
+                                }
+                            };
+                            match &mut combined {
+                                Some(acc) => acc.append(unit_prog),
+                                None => combined = Some(unit_prog),
                             }
                         }
-                        TopLevelUnit::Inline(src) => {
-                            let prog = engine.compile_startup_program(src, path.to_path_buf())?;
-                            engine.run_compiled_startup_ref(&prog)?;
-                            // Inline expressions may update `runtimepath` (e.g. `opt-prepend`).
-                            // SAFETY: Editor thread with initialized runtimepath.
-                            roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
-                            prog
-                        }
-                    };
-                    match &mut combined {
-                        Some(acc) => acc.append(unit_prog),
-                        None => combined = Some(unit_prog),
+                        wave_start = wave_end;
                     }
+                }
+                if par_workers > 0
+                    && let Ok(msg) = CString::new(format!(
+                        "Steel init parallel (workers={par_workers}, compiled={par_compiled}, applied={par_applied})"
+                    ))
+                {
+                    crate::startup::trace_steel_startup(&msg);
                 }
                 if let Ok(msg) = CString::new(format!(
                     "Steel init incremental (hits={hits}, misses={misses})"
