@@ -434,6 +434,9 @@ pub(crate) unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *
                 return Ok(());
             }
         }
+        if fn_name.starts_with("rvim_ft_") {
+            super::ensure_builtin_ftplugins_loaded();
+        }
         if argc == 0 {
             let exported = EXPORTS
                 .with_borrow(|exports| exports.get(fn_name).and_then(|&id| super::ref_value(id)));
@@ -476,6 +479,15 @@ fn named_function(name: &str) -> Result<SteelVal, SteelErr> {
 /// The Steel procedure that answers `v:lua.<name>`, if a built-in plugin
 /// registered one with `lua-override!`.
 pub(crate) fn lua_override_for(name: &[u8]) -> Option<SteelVal> {
+    if matches!(
+        name,
+        b"require'vim.ui.clipboard.osc52'.copy"
+            | b"require'vim.ui.clipboard.osc52'.paste"
+            | b"vim.version.parse"
+            | b"vim.version.lt"
+    ) {
+        super::ensure_builtin_plugins_loaded();
+    }
     let name = std::str::from_utf8(name).ok()?;
     LUA_OVERRIDES.with_borrow(|overrides| overrides.get(name).and_then(|&id| super::ref_value(id)))
 }

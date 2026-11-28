@@ -166,38 +166,388 @@ const BUILTIN_FTPLUGINS_SCM: &str =
 
 /// Register native Steel built-in runtime plugins (`man`, `net`, `osc52`, `shada`, `spellfile`,
 /// `editorconfig`) and `v:steel.*` ftplugin callbacks in Steel startup mode without executing Lua.
-/// Calls the register functions `init.scm` already compiled; compiles the embedded source only
-/// when `init.scm` did not bind them (`-u file.scm`, the module on runtimepath missing or not this
-/// build's, or an error).
+///
+/// When `init.scm` already ran (`runtime::is_initialized()`), calls the register functions
+/// compiled into `init.image`. When no `init.scm` ran (`--clean`, `-u NONE`, or empty config),
+/// installs lightweight pure-Rust guards/autocmds without booting the Steel VM and defers both
+/// `builtin_plugins` and `builtin_ftplugins` to first use (loading pre-compiled `rvim.image`).
 pub(crate) fn load_builtin_plugins() {
-    // The compiler reserves the global's slot, so it reads as void when `init.scm` failed
-    // before the define ran.
-    let result = match runtime::global(BUILTIN_PLUGINS_ENTRY) {
+    if !runtime::is_initialized() {
+        PENDING_BUILTIN_PLUGINS.set(true);
+        PENDING_BUILTIN_FTPLUGINS.set(true);
+        register_lazy_builtin_plugin_stubs();
+        return;
+    }
+    if let Ok(register) = runtime::global(BUILTIN_PLUGINS_ENTRY)
+        && register.is_function()
+    {
+        if let Err(err) = call_value(register, Vec::new()) {
+            report(&err);
+        }
+    } else {
+        PENDING_BUILTIN_PLUGINS.set(true);
+        ensure_builtin_plugins_loaded();
+    }
+    if let Ok(register) = runtime::global(BUILTIN_FTPLUGINS_ENTRY)
+        && register.is_function()
+    {
+        if let Err(err) = call_value(register, Vec::new()) {
+            report(&err);
+        }
+    } else {
+        PENDING_BUILTIN_FTPLUGINS.set(true);
+    }
+    runtime::drop_compiler_state_after_init();
+}
+
+thread_local! {
+    static PENDING_BUILTIN_PLUGINS: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    static PENDING_BUILTIN_FTPLUGINS: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    /// Bitmask of `g:loaded_*` vars set by `register_lazy_builtin_plugin_stubs()` so
+    /// `ensure_builtin_plugins_loaded()` clears only its own placeholders before invoking
+    /// `rvim/builtin-plugins-register!`, preserving any user-pre-set guards.
+    static LAZY_GUARD_MASK: core::cell::Cell<u8> = const { core::cell::Cell::new(0) };
+}
+
+const GUARD_MAN: u8 = 1 << 0;
+const GUARD_NET: u8 = 1 << 1;
+const GUARD_SHADA: u8 = 1 << 2;
+const GUARD_SPELLFILE: u8 = 1 << 3;
+
+#[cold]
+#[inline(never)]
+fn ensure_runtime_image_for_builtins() {
+    let _ = runtime::with_engine(|engine| {
+        let bound = engine
+            .extract_value(BUILTIN_PLUGINS_ENTRY)
+            .is_ok_and(|v| v.is_function())
+            || engine
+                .extract_value(BUILTIN_FTPLUGINS_ENTRY)
+                .is_ok_and(|v| v.is_function());
+        if !bound {
+            let _ = config_cache::try_apply_runtime_hot_image(engine);
+        }
+        Ok(())
+    });
+}
+
+#[cold]
+#[inline(never)]
+fn invoke_or_compile_builtin(
+    entry: &str,
+    trace: &'static core::ffi::CStr,
+    scm: &str,
+    call_expr: &str,
+) {
+    ensure_runtime_image_for_builtins();
+    let result = match runtime::global(entry) {
         Ok(register) if register.is_function() => call_value(register, Vec::new()).map(drop),
         _ => {
-            crate::startup::trace_steel_startup(c"Steel builtin plugins compile");
-            eval_str(&format!(
-                "{BUILTIN_PLUGINS_SCM}\n(rvim/builtin-plugins-register!)"
-            ))
-            .map(drop)
+            let res = eval_str(&format!("{scm}\n{call_expr}")).map(drop);
+            crate::startup::trace_steel_startup(trace);
+            res
         }
     };
     if let Err(err) = result {
         report(&err);
     }
-    let ft_result = match runtime::global(BUILTIN_FTPLUGINS_ENTRY) {
-        Ok(register) if register.is_function() => call_value(register, Vec::new()).map(drop),
-        _ => {
-            crate::startup::trace_steel_startup(c"Steel builtin ftplugins compile");
-            eval_str(&format!(
-                "{BUILTIN_FTPLUGINS_SCM}\n(rvim/builtin-ftplugins-register!)"
-            ))
-            .map(drop)
-        }
-    };
-    if let Err(err) = ft_result {
-        report(&err);
+    if runtime::depth() == 0 {
+        runtime::drop_compiler_state_after_init();
     }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn ensure_builtin_plugins_loaded() {
+    if !PENDING_BUILTIN_PLUGINS.replace(false) {
+        return;
+    }
+    let mask = LAZY_GUARD_MASK.replace(0);
+    for (bit, name) in [
+        (GUARD_MAN, "loaded_man"),
+        (GUARD_NET, "loaded_nvim_net_plugin"),
+        (GUARD_SHADA, "loaded_shada_plugin"),
+        (GUARD_SPELLFILE, "loaded_spellfile_plugin"),
+    ] {
+        if mask & bit != 0 {
+            let _ = crate::runtime_rs::lsp::api::call(
+                "nvim_del_var",
+                &[crate::script::Object::Str(name.to_owned())],
+            );
+        }
+    }
+    invoke_or_compile_builtin(
+        BUILTIN_PLUGINS_ENTRY,
+        c"Steel builtin plugins compile",
+        BUILTIN_PLUGINS_SCM,
+        "(rvim/builtin-plugins-register!)",
+    );
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn ensure_builtin_ftplugins_loaded() {
+    if !PENDING_BUILTIN_FTPLUGINS.replace(false) {
+        return;
+    }
+    invoke_or_compile_builtin(
+        BUILTIN_FTPLUGINS_ENTRY,
+        c"Steel builtin ftplugins compile",
+        BUILTIN_FTPLUGINS_SCM,
+        "(rvim/builtin-ftplugins-register!)",
+    );
+}
+
+#[cold]
+#[inline(never)]
+fn global_var_exists(name: &str) -> bool {
+    crate::runtime_rs::lsp::api::call(
+        "nvim_get_var",
+        &[crate::script::Object::Str(name.to_owned())],
+    )
+    .is_ok()
+}
+
+#[cold]
+#[inline(never)]
+fn global_var_truthy(name: &str) -> bool {
+    match crate::runtime_rs::lsp::api::call(
+        "nvim_get_var",
+        &[crate::script::Object::Str(name.to_owned())],
+    ) {
+        Ok(crate::script::Object::Bool(b)) => b,
+        Ok(crate::script::Object::Int(i)) => i != 0,
+        Ok(crate::script::Object::Str(s)) => !s.is_empty(),
+        Ok(crate::script::Object::Nil) | Err(_) => false,
+        Ok(_) => true,
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn has_editorconfig_for_path(file: &str) -> bool {
+    if file.is_empty() {
+        return false;
+    }
+    let mut cur = Path::new(file).parent();
+    while let Some(dir) = cur {
+        if dir.join(".editorconfig").is_file() {
+            return true;
+        }
+        cur = dir.parent();
+    }
+    false
+}
+
+#[cold]
+#[inline(never)]
+fn retrigger_lazy_group(group: &str, ev: &crate::script::AutocmdEvent) {
+    ensure_builtin_plugins_loaded();
+    let mut opts = vec![(
+        "group".to_owned(),
+        crate::script::Object::Str(group.to_owned()),
+    )];
+    if ev.buf > 0 {
+        opts.push((
+            "buffer".to_owned(),
+            crate::script::Object::Int(ev.buf.into()),
+        ));
+    }
+    let _ = crate::runtime_rs::lsp::api::call(
+        "nvim_exec_autocmds",
+        &[
+            crate::script::Object::Str(ev.event.clone()),
+            crate::script::Object::Dict(opts),
+        ],
+    );
+}
+
+#[cold]
+#[inline(never)]
+fn register_lazy_group(group_name: &'static str, specs: &[(&[&str], &[&str], &str)]) {
+    use crate::api::autocmd::{AutocmdOptions, create_autocmd};
+    use crate::script::{NativeEvent, NativeResult, Object, ScriptFn, native};
+
+    let Ok(group) = crate::runtime_rs::lsp::api::call(
+        "nvim_create_augroup",
+        &[
+            Object::Str(group_name.to_owned()),
+            Object::Dict(vec![("clear".to_owned(), Object::Bool(true))]),
+        ],
+    ) else {
+        return;
+    };
+    let cb = native::register(move |event| {
+        if let NativeEvent::Autocmd(ev) = event {
+            if group_name == "nvim.editorconfig" && !has_editorconfig_for_path(&ev.file) {
+                return NativeResult::Keep;
+            }
+            retrigger_lazy_group(group_name, ev);
+        }
+        NativeResult::Keep
+    });
+    for &(events, pattern, desc) in specs {
+        let _ = create_autocmd(
+            events,
+            AutocmdOptions {
+                group: Some(group.clone()),
+                pattern,
+                desc: if desc.is_empty() { None } else { Some(desc) },
+                ..Default::default()
+            },
+            ScriptFn::native(cb),
+        );
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn set_g_var(name: &str, val: crate::script::Object) {
+    let _ = crate::runtime_rs::lsp::api::call(
+        "nvim_set_var",
+        &[crate::script::Object::Str(name.to_owned()), val],
+    );
+}
+
+#[cold]
+#[inline(never)]
+fn register_lazy_builtin_plugin_stubs() {
+    use crate::script::Object;
+
+    let mut mask = 0u8;
+
+    // 1. plugin/man.lua (already 100% native Rust via runtime_rs/man.rs)
+    if !global_var_exists("loaded_man") {
+        set_g_var("loaded_man", Object::Bool(true));
+        let _ = crate::runtime_rs::lsp::api::call(
+            "nvim_create_user_command",
+            &[
+                Object::Str("Man".to_owned()),
+                Object::Str(
+                    "call v:steel._rvim_man_cmd(<bang>0, <range> ? <count> : -1, <q-mods>, [<f-args>])"
+                        .to_owned(),
+                ),
+                Object::Dict(vec![
+                    ("bang".to_owned(), Object::Bool(true)),
+                    ("bar".to_owned(), Object::Bool(true)),
+                    ("range".to_owned(), Object::Bool(true)),
+                    ("addr".to_owned(), Object::Str("other".to_owned())),
+                    ("nargs".to_owned(), Object::Str("*".to_owned())),
+                ]),
+            ],
+        );
+        let _ = crate::runtime_rs::man::register_autocmds();
+        mask |= GUARD_MAN;
+    }
+
+    type LazyAutocmdSpec = (
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static str,
+    );
+    type LazyGroupSpec = (
+        &'static str,
+        u8,
+        &'static str,
+        bool,
+        &'static [LazyAutocmdSpec],
+    );
+    const SHADA_PATS: &[&str] = &["*.shada", "*.shada.tmp.[a-z]"];
+    const URL_PATS: &[&str] = &["http://*", "https://*"];
+    const GROUPS: &[LazyGroupSpec] = &[
+        (
+            "nvim.net.remotefile",
+            GUARD_NET,
+            "loaded_nvim_net_plugin",
+            false,
+            &[
+                (
+                    &["BufReadCmd"],
+                    URL_PATS,
+                    "Edit remote files (:edit https://example.com)",
+                ),
+                (
+                    &["FileReadCmd"],
+                    URL_PATS,
+                    "Read remote files (:read https://example.com)",
+                ),
+            ],
+        ),
+        (
+            "nvim.osc52",
+            0,
+            "",
+            false,
+            &[
+                (
+                    &["UIEnter"],
+                    &[],
+                    "Enable OSC 52 feature flag if a supporting TUI is attached",
+                ),
+                (
+                    &["UILeave"],
+                    &[],
+                    "Reset OSC 52 feature flag if no TUIs are attached",
+                ),
+            ],
+        ),
+        (
+            "nvim.shada",
+            GUARD_SHADA,
+            "loaded_shada_plugin",
+            true,
+            &[
+                (&["BufReadCmd"], SHADA_PATS, ""),
+                (&["FileReadCmd"], SHADA_PATS, ""),
+                (&["BufWriteCmd"], SHADA_PATS, ""),
+                (&["FileWriteCmd", "FileAppendCmd"], SHADA_PATS, ""),
+                (&["SourceCmd"], SHADA_PATS, ""),
+            ],
+        ),
+        (
+            "nvim.spellfile",
+            GUARD_SPELLFILE,
+            "loaded_spellfile_plugin",
+            false,
+            &[(
+                &["SpellFileMissing"],
+                &[],
+                "Download missing spell files when setting spelllang",
+            )],
+        ),
+        (
+            "nvim.editorconfig",
+            0,
+            "",
+            false,
+            &[(&["BufNewFile", "BufRead", "BufFilePost"], &[], "")],
+        ),
+    ];
+
+    for &(group, bit, guard_var, int_guard, specs) in GROUPS {
+        if !guard_var.is_empty() {
+            let blocked = if int_guard {
+                global_var_truthy(guard_var)
+            } else {
+                global_var_exists(guard_var)
+            };
+            if blocked {
+                continue;
+            }
+            set_g_var(
+                guard_var,
+                if int_guard {
+                    Object::Int(1)
+                } else {
+                    Object::Bool(true)
+                },
+            );
+            mask |= bit;
+        }
+        register_lazy_group(group, specs);
+    }
+
+    LAZY_GUARD_MASK.set(mask);
 }
 
 /// Load and evaluate a `.scm` file; backs `:steelfile` and the rtp loader (C).

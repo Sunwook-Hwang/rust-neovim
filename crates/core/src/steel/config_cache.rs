@@ -1055,6 +1055,28 @@ impl Drop for ParallelCompilePool {
     }
 }
 
+/// Load the pre-compiled `rvim.image` hot section directly onto a fresh engine (deferring
+/// its cold section lazily), binding `rvim/%builtin-plugins-register!` and
+/// `rvim/%builtin-ftplugins-register!` without compiling any `.scm` source.
+#[cold]
+#[inline(never)]
+pub(super) fn try_apply_runtime_hot_image(engine: &mut steel::steel_vm::engine::Engine) -> bool {
+    let Some(rt_path) = runtime_image_path() else {
+        return false;
+    };
+    let Some((rt_hot, rt_cold_loader)) = read_image_inner(&rt_path, runtime_image_key(), false)
+    else {
+        return false;
+    };
+    if !engine.prepare_startup_hot_image(&rt_hot) {
+        return false;
+    }
+    crate::startup::trace_steel_startup(c"Steel runtime image hit");
+    engine
+        .run_prepared_startup_hot_image(rt_hot, Some(rt_cold_loader))
+        .is_ok()
+}
+
 pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     if let Some(dump_path) = std::env::var_os("REOVIM_STEEL_DUMP_RUNTIME_IMAGE") {
         let dump_path = PathBuf::from(dump_path);

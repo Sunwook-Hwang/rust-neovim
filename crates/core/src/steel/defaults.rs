@@ -97,39 +97,34 @@ fn steel_command_ex(name: &str) -> Option<String> {
 }
 
 fn unimpaired_rhs(action: UnimpairedAction) -> String {
-    match action {
-        UnimpairedAction::Count1 { cmd } => format!(
-            "<Cmd>try<Bar>execute v:count1 . '{cmd}'<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
-        ),
-        UnimpairedAction::OptionalCount { cmd } => format!(
-            "<Cmd>try<Bar>execute (v:count ? v:count : '') . '{cmd}'<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
-        ),
-        UnimpairedAction::RangeCount1 { cmd } => format!(
-            "<Cmd>try<Bar>execute v:count1 . '{cmd}'<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
-        ),
-        UnimpairedAction::OptionalRangeCount { cmd } => format!(
-            "<Cmd>try<Bar>execute (v:count ? v:count : '') . '{cmd}'<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
-        ),
+    let body = match action {
+        UnimpairedAction::Count1 { cmd } | UnimpairedAction::RangeCount1 { cmd } => {
+            format!("v:count1 . '{cmd}'")
+        }
+        UnimpairedAction::OptionalCount { cmd } | UnimpairedAction::OptionalRangeCount { cmd } => {
+            format!("(v:count ? v:count : '') . '{cmd}'")
+        }
         UnimpairedAction::CountOrCmd {
             count_cmd,
             zero_cmd,
-        } => format!(
-            "<Cmd>try<Bar>execute (v:count ? (v:count . '{count_cmd}') : '{zero_cmd}')<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
-        ),
-        UnimpairedAction::RangeOrCmd {
+        }
+        | UnimpairedAction::RangeOrCmd {
             count_cmd,
             zero_cmd,
-        } => format!(
-            "<Cmd>try<Bar>execute (v:count ? (v:count . '{count_cmd}') : '{zero_cmd}')<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
-        ),
+        } => {
+            format!("(v:count ? (v:count . '{count_cmd}') : '{zero_cmd}')")
+        }
         UnimpairedAction::OperatorFunc { func } => {
-            if func.contains("below") {
+            return if func.contains("below") {
                 r#"'<Cmd>call append(line("."), repeat([""], v:count1))<CR>'"#.to_string()
             } else {
                 r#"'<Cmd>call append(line(".") - 1, repeat([""], v:count1))<CR>'"#.to_string()
-            }
+            };
         }
-    }
+    };
+    format!(
+        "<Cmd>try<Bar>execute {body}<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
+    )
 }
 
 /// How a delegate keymap reaches `rvim/defaults`.
