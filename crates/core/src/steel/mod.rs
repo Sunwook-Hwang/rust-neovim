@@ -35,7 +35,7 @@ pub(crate) use callbacks::{
     call_autocmd_ref, call_lua_ref_compat, call_ref_discard, call_ref_object, call_user_complete,
     object_to_steel, steel_to_object,
 };
-pub(crate) use config_cache::startup_cache_scope;
+pub(crate) use config_cache::{flush_pending_write, startup_cache_scope};
 #[allow(unused_imports)]
 pub(crate) use runtime::{VmCoreGuard, call_value, push_vm_core, shutdown};
 #[allow(unused_imports)]

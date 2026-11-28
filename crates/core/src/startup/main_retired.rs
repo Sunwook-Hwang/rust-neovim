@@ -754,6 +754,8 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
 pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
     unsafe {
         crate::key_trace::flush();
+        #[cfg(feature = "steel")]
+        crate::steel::flush_pending_write();
         let code = reovim_os_exit(r, event_teardown, reovim_exit_drain_output);
         std::process::exit(code)
     }

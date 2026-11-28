@@ -34,7 +34,7 @@ thread_local! {
 }
 
 /// Wait for any in-flight background `init.image` write to finish before process exit.
-pub(super) fn flush_pending_write() {
+pub(crate) fn flush_pending_write() {
     let handle = PENDING_IMAGE_WRITE.with(|cell| cell.borrow_mut().take());
     if let Some(handle) = handle {
         let _ = handle.join();
@@ -494,28 +494,33 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
             let (sourced_files, extra_requires) = STARTUP_SOURCED_RECORD
                 .with(|cell| cell.borrow_mut().take())
                 .unwrap_or_default();
-            let encoded = engine.encode_startup_program_split_with_sourced(
+            let encoded = engine.encode_startup_program_hot_and_cold(
                 &program,
                 sourced_files,
                 &extra_requires,
                 rt_base.as_ref(),
             );
             match encoded {
-                Ok((hot, cold))
-                    if HEADER_LEN + (hot.len() as u64) + (cold.len() as u64) > MAX_IMAGE_BYTES =>
-                {
-                    trace_cache_skip(format!("image is {} bytes", hot.len() + cold.len()));
-                }
                 Ok((hot, cold)) => {
-                    // Offload xxh3 hashing, disk write, and atomic rename to a background thread
-                    // so startup reaches first frame immediately; `flush_pending_write()` joins
-                    // cleanly during `steel::shutdown()`.
+                    // Offload StartupColdImage bincode serialization (~40 ms), xxh3 hashing,
+                    // disk write, and atomic rename to a background thread so startup reaches
+                    // `--- NVIM STARTED ---` immediately; `flush_pending_write()` joins cleanly
+                    // during `steel::shutdown()`.
                     flush_pending_write();
+                    crate::startup::trace_steel_startup(c"Steel init image bg-encode");
                     let cache_bg = cache.clone();
                     match std::thread::Builder::new()
                         .name("rvi-image-write".to_owned())
                         .spawn(move || {
-                            let _ = write_image(&cache_bg, key, &hot, &cold);
+                            let Ok(cold_bytes) = cold.encode_bytes() else {
+                                return;
+                            };
+                            if HEADER_LEN + (hot.len() as u64) + (cold_bytes.len() as u64)
+                                > MAX_IMAGE_BYTES
+                            {
+                                return;
+                            }
+                            let _ = write_image(&cache_bg, key, &hot, &cold_bytes);
                         }) {
                         Ok(handle) => {
                             PENDING_IMAGE_WRITE.with(|cell| *cell.borrow_mut() = Some(handle));
