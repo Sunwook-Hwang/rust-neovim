@@ -27,3 +27,7 @@ steel-core = { path = "../../vendor/steel/crates/steel-core", default-features =
 reovim-lpeg = { path = "../lpeg" }
 xxhash-rust = { version = "0.8", features = ["xxh3"], optional = true }
 mimalloc = { version = "0.1.48", default-features = false, optional = true }
+
+[lints.rust]
+# Set only by scripts/build_pgo.py stage 1 (instrumented PGO build without mimalloc).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rvi_pgo_instrument)"] }
