@@ -207,6 +207,9 @@ pub(crate) fn eval_file(path: &Path) -> Result<(), SteelErr> {
     if config_cache::should_cache() {
         return config_cache::eval(path, src);
     }
+    if path.parent().and_then(|p| p.file_name()) == Some(OsStr::new("colors")) {
+        return runtime::eval_cached_file(path, &src).map(drop);
+    }
     runtime::eval(&src, Some(path)).map(drop)
 }
 

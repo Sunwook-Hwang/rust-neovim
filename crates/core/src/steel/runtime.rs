@@ -7,12 +7,18 @@
 
 use core::cell::{Cell, RefCell};
 use core::marker::PhantomData;
+use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::path::{Path, PathBuf};
 
+use steel::compiler::program::Executable;
 use steel::rerrs::ErrorKind;
 use steel::steel_vm::VmCore;
 use steel::steel_vm::engine::Engine;
 use steel::{SteelErr, SteelVal};
+use xxhash_rust::xxh3::xxh3_128;
+
+const MAX_FILE_EXEC_CACHE_ENTRIES: usize = 64;
 
 // Neither the engine nor rooted values may be dropped by thread-local teardown:
 // dropping a root touches Steel's own thread-locals, which may already be gone
@@ -23,6 +29,10 @@ thread_local! {
     /// `VmCore` of each host builtin currently on the Rust stack, innermost last.
     static VM_STACK: RefCell<Vec<*mut VmCore<'static>>> = const { RefCell::new(Vec::new()) };
     static DISABLED: Cell<bool> = const { Cell::new(false) };
+    /// Compiled `Executable` cache for repeatedly sourced runtime `.scm` files
+    /// (such as `colors/*.scm`), keyed by `(path, xxh3_128(source))`.
+    static FILE_EXEC_CACHE: RefCell<HashMap<PathBuf, ([u8; 16], Executable)>> =
+        RefCell::new(HashMap::new());
 }
 
 /// Keeps a builtin's `VmCore` on the re-entrancy stack; pops on drop (also when the
@@ -186,6 +196,13 @@ pub(crate) fn global(name: &str) -> Result<SteelVal, SteelErr> {
 /// Evaluate source and return the last value (`Void` when empty).
 pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal, SteelErr> {
     if let Some(vm) = VM_STACK.with_borrow(|stack| stack.last().copied()) {
+        if let Some(path) = path
+            // SAFETY: the top VM_STACK entry belongs to the suspended builtin on this thread.
+            && let Some(res) =
+                unsafe { super::config_cache::try_eval_startup_sourced(vm, src, path) }
+        {
+            return caught("Steel evaluation", || res);
+        }
         return caught("Steel evaluation", || {
             // SAFETY: the top entry belongs to the suspended builtin on this thread.
             // Its guard holds the exclusive borrow and nested builtins stack their own guards.
@@ -200,6 +217,76 @@ pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal
                 Some(path) => engine.compile_and_run_raw_program_with_path(src, path)?,
                 None => engine.compile_and_run_raw_program(src)?,
             };
+            Ok(values.into_iter().last().unwrap_or(SteelVal::Void))
+        })
+    })
+}
+
+/// Evaluate a file whose compiled `Executable` can be safely reused across repeated
+/// invocations when its content hash (`xxh3_128`) is unchanged (e.g. `colors/*.scm`).
+pub(crate) fn eval_cached_file(path: &Path, src: &str) -> Result<SteelVal, SteelErr> {
+    let hash = xxh3_128(src.as_bytes()).to_le_bytes();
+    let cached = FILE_EXEC_CACHE.with_borrow(|cache| {
+        cache
+            .get(path)
+            .filter(|(h, _)| *h == hash)
+            .map(|(_, exec)| exec.clone())
+    });
+
+    if let Some(vm) = VM_STACK.with_borrow(|stack| stack.last().copied()) {
+        // SAFETY: the top VM_STACK entry belongs to the suspended builtin on this thread.
+        if let Some(res) = unsafe { super::config_cache::try_eval_startup_sourced(vm, src, path) } {
+            return caught("Steel cached evaluation", || res);
+        }
+        return caught("Steel cached evaluation", || {
+            let exec = match cached {
+                Some(exec) => exec,
+                None => {
+                    // SAFETY: the top entry belongs to the suspended builtin on this thread.
+                    let exec = unsafe {
+                        (*vm).compile_file_executable(src.to_owned(), Some(path.to_path_buf()))?
+                    };
+                    FILE_EXEC_CACHE.with_borrow_mut(|cache| {
+                        if cache.len() >= MAX_FILE_EXEC_CACHE_ENTRIES && !cache.contains_key(path) {
+                            cache.clear();
+                        }
+                        cache.insert(path.to_path_buf(), (hash, exec.clone()));
+                    });
+                    exec
+                }
+            };
+            // SAFETY: the top entry belongs to the suspended builtin on this thread.
+            unsafe { (*vm).run_executable_reentrant(&exec) }
+        });
+    }
+
+    let path_buf = path.to_path_buf();
+    let src_owned = if cached.is_none() {
+        Some(src.to_owned())
+    } else {
+        None
+    };
+    with_engine(move |engine| {
+        caught("Steel cached evaluation", || {
+            let exec = match cached {
+                Some(exec) => exec,
+                None => {
+                    let exec = engine.compile_file_executable(
+                        src_owned.expect("source present on cache miss"),
+                        Some(path_buf.clone()),
+                    )?;
+                    FILE_EXEC_CACHE.with_borrow_mut(|cache| {
+                        if cache.len() >= MAX_FILE_EXEC_CACHE_ENTRIES
+                            && !cache.contains_key(&path_buf)
+                        {
+                            cache.clear();
+                        }
+                        cache.insert(path_buf, (hash, exec.clone()));
+                    });
+                    exec
+                }
+            };
+            let values = engine.run_compiled_executable(&exec)?;
             Ok(values.into_iter().last().unwrap_or(SteelVal::Void))
         })
     })
@@ -223,6 +310,7 @@ pub(crate) fn error_text(err: &SteelErr) -> String {
 
 /// Orderly teardown: refs first, then the engine. Idempotent.
 pub(crate) fn shutdown() {
+    FILE_EXEC_CACHE.with_borrow_mut(HashMap::clear);
     super::commands::clear_exports();
     super::callbacks::clear_foreign_factory();
     super::refs::clear();

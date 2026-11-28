@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::{self, File, OpenOptions};
@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use steel::SteelVal;
+use steel::parser::parser::StartupRequire;
+use steel::steel_vm::VmCore;
 use steel::steel_vm::engine::{
-    PendingColdLoader, StartupColdImage, StartupHotImage, StartupProgramImage,
+    PendingColdLoader, StartupColdImage, StartupHotImage, StartupProgramImage, StartupSourcedFile,
 };
 use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
@@ -21,8 +24,79 @@ const MAGIC: &[u8] = b"RVISCM8";
 const HEADER_LEN: u64 = 7 + 16 + 8 + 16 + 16;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
+type RecordedSourced = (Vec<StartupSourcedFile>, Vec<StartupRequire>);
+
 thread_local! {
     static CONFIG_STARTUP: Cell<bool> = const { Cell::new(false) };
+    static STARTUP_SOURCED_RECORD: RefCell<Option<RecordedSourced>> = const { RefCell::new(None) };
+    static STARTUP_SOURCED_REPLAY: RefCell<Vec<StartupSourcedFile>> = const { RefCell::new(Vec::new()) };
+}
+
+struct ReplayGuard;
+impl Drop for ReplayGuard {
+    fn drop(&mut self) {
+        STARTUP_SOURCED_REPLAY.with(|cell| cell.borrow_mut().clear());
+    }
+}
+
+struct RecordGuard;
+impl Drop for RecordGuard {
+    fn drop(&mut self) {
+        STARTUP_SOURCED_RECORD.with(|cell| {
+            let _ = cell.borrow_mut().take();
+        });
+    }
+}
+
+/// Replay or record a Steel file sourced re-entrantly during `init.scm` execution
+/// (e.g. `colors/*.scm`), so warm startup avoids recompiling and loading the cold section.
+///
+/// # Safety
+/// `vm` must be a valid pointer to the active suspended `VmCore` on this thread.
+pub(super) unsafe fn try_eval_startup_sourced(
+    vm: *mut VmCore,
+    src: &str,
+    path: &Path,
+) -> Option<Result<SteelVal, SteelErr>> {
+    let hash = xxh3_128(src.as_bytes()).to_le_bytes();
+    let replay_hit = STARTUP_SOURCED_REPLAY.with(|cell| {
+        let list = cell.borrow();
+        list.iter()
+            .find(|entry| entry.path == path && entry.content_hash == hash)
+            .cloned()
+    });
+    if let Some(entry) = replay_hit {
+        let (instructions, spans) = entry.to_vm_parts();
+        // SAFETY: caller guarantees `vm` is the active suspended VmCore on this thread.
+        return Some(unsafe {
+            (*vm).run_instructions_reentrant(instructions, spans, &entry.symbol_map_adds)
+        });
+    }
+
+    let recording = STARTUP_SOURCED_RECORD.with(|cell| cell.borrow().is_some());
+    if !recording {
+        return None;
+    }
+
+    // SAFETY: caller guarantees `vm` is the active suspended VmCore on this thread.
+    let compiled =
+        unsafe { (*vm).compile_file_reentrant_with_adds(src.to_owned(), Some(path.to_path_buf())) };
+    let (executable, adds, requires) = match compiled {
+        Ok(parts) => parts,
+        Err(err) => return Some(Err(err)),
+    };
+    let entry =
+        StartupSourcedFile::from_executable(path.to_path_buf(), hash, &executable, adds.clone());
+    let (instructions, spans) = entry.to_vm_parts();
+    STARTUP_SOURCED_RECORD.with(|cell| {
+        if let Some((files, reqs)) = cell.borrow_mut().as_mut() {
+            files.push(entry);
+            reqs.extend(requires);
+        }
+    });
+    // `compile_file_reentrant_with_adds` already populated `symbol_map`; pass `&[]` for adds.
+    // SAFETY: caller guarantees `vm` is the active suspended VmCore on this thread.
+    Some(unsafe { (*vm).run_instructions_reentrant(instructions, spans, &[]) })
 }
 
 pub(crate) struct StartupCacheScope(bool);
@@ -291,9 +365,12 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     let image = read_image(&cache, key);
     runtime::with_engine(|engine| {
         runtime::caught("Steel startup evaluation", || {
-            if let Some((hot, cold_loader)) = image {
+            if let Some((mut hot, cold_loader)) = image {
                 if engine.prepare_startup_hot_image(&hot) {
                     crate::startup::trace_steel_startup(c"Steel init image hit");
+                    let sourced = hot.take_sourced_files();
+                    STARTUP_SOURCED_REPLAY.with(|cell| *cell.borrow_mut() = sourced);
+                    let _replay_guard = ReplayGuard;
                     return engine
                         .run_prepared_startup_hot_image(hot, Some(cold_loader))
                         .map(drop);
@@ -302,8 +379,17 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
             }
             crate::startup::trace_steel_startup(c"Steel init compile");
             let program = engine.compile_startup_program(source, path.to_path_buf())?;
-            let encoded = engine.encode_startup_program_split(&program);
-            engine.run_compiled_startup(program)?;
+            STARTUP_SOURCED_RECORD.with(|cell| *cell.borrow_mut() = Some((Vec::new(), Vec::new())));
+            let _record_guard = RecordGuard;
+            engine.run_compiled_startup_ref(&program)?;
+            let (sourced_files, extra_requires) = STARTUP_SOURCED_RECORD
+                .with(|cell| cell.borrow_mut().take())
+                .unwrap_or_default();
+            let encoded = engine.encode_startup_program_split_with_sourced(
+                &program,
+                sourced_files,
+                &extra_requires,
+            );
             match encoded {
                 Ok((hot, cold))
                     if HEADER_LEN + (hot.len() as u64) + (cold.len() as u64) > MAX_IMAGE_BYTES =>
