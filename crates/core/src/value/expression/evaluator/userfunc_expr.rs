@@ -1,15 +1,125 @@
 //! Pre-parsed expressions for `userfunc_vm` (RS-044 stage 2).
 //!
-//! When every `:let`/`:return`/`:if`/`:while` expression of a function
+//! When every `:let`/`:call`/`:return`/`:if`/`:while` expression of a function
 //! parses into [`Expr`], its `l:` variables live in stack slots and each operator
 //! runs through the primitive `eval1` would use (`typval_compare`,
 //! `eval_addsub_number`, `eexe_mod_op`, ...). Anything outside the subset makes
 //! the parser return `None`, and the function keeps the stage-1 source-text path.
 
 use super::*;
+use crate::value::expression::evaluator::retired::hosts;
 use crate::value::typval_retired::{entry_tv_clear, entry_tv_copy, entry_tv_get_number_chk};
+use core::cell::Cell;
+use core::ffi::c_void;
 
 pub(super) const MAX_LOCALS: usize = 16;
+const MAX_CALL_ARGS: usize = 8;
+
+/// Builtins a slot-local call may use: they neither evaluate strings, look variables
+/// up by name, nor run script code, so slot locals need not be visible to them. Any
+/// other builtin keeps the function on the `l:` dict path.
+const PURE_BUILTINS: &[&[u8]] = &[
+    b"abs",
+    b"add",
+    b"and",
+    b"byte2line",
+    b"byteidx",
+    b"byteidxcomp",
+    b"ceil",
+    b"char2nr",
+    b"charcol",
+    b"charidx",
+    b"col",
+    b"copy",
+    b"count",
+    b"cursor",
+    b"deepcopy",
+    b"empty",
+    b"escape",
+    b"extend",
+    b"float2nr",
+    b"floor",
+    b"fnameescape",
+    b"garbagecollect",
+    b"get",
+    b"getcurpos",
+    b"getline",
+    b"getpos",
+    b"has",
+    b"has_key",
+    b"indent",
+    b"index",
+    b"insert",
+    b"invert",
+    b"items",
+    b"join",
+    b"keys",
+    b"len",
+    b"line",
+    b"line2byte",
+    b"list2str",
+    b"match",
+    b"matchend",
+    b"matchlist",
+    b"matchstr",
+    b"matchstrpos",
+    b"max",
+    b"min",
+    b"nextnonblank",
+    b"nr2char",
+    b"or",
+    b"prevnonblank",
+    b"range",
+    b"remove",
+    b"repeat",
+    b"reverse",
+    b"shiftwidth",
+    b"slice",
+    b"split",
+    b"str2float",
+    b"str2nr",
+    b"strcharpart",
+    b"strchars",
+    b"strdisplaywidth",
+    b"stridx",
+    b"string",
+    b"strlen",
+    b"strpart",
+    b"strridx",
+    b"strtrans",
+    b"strwidth",
+    b"synID",
+    b"synIDattr",
+    b"synIDtrans",
+    b"test_garbagecollect_now",
+    b"tolower",
+    b"toupper",
+    b"tr",
+    b"trim",
+    b"type",
+    b"values",
+    b"virtcol",
+    b"xor",
+];
+
+/// A regex program compiled on first use and owned by its `Expr::Regex` node.
+pub(super) struct CachedRegex(Cell<*mut c_void>);
+
+impl Drop for CachedRegex {
+    fn drop(&mut self) {
+        let p = self.0.get();
+        if !p.is_null() {
+            // SAFETY: `p` came from `regex_compile` (or a regex_exec engine switch) and only
+            // this node holds it.
+            unsafe {
+                crate::regex::boundaries::reovim_regex_free_program(
+                    p.cast(),
+                    lifecycle::regex_boundary_host(),
+                );
+            }
+        }
+    }
+}
 
 pub(super) enum Expr {
     /// NUL-terminated source text, evaluated by `eval1` (functions outside the subset).
@@ -29,12 +139,31 @@ pub(super) enum Expr {
     Arith(u8, Box<Expr>, Box<Expr>),
     /// `typval_compare` kind, then `#`, `?` or 0 (use `'ignorecase'`).
     Cmp(i32, u8, Box<Expr>, Box<Expr>),
+    /// `&ignorecase` / `&ic`.
+    OptIc,
+    /// Builtin when `def` is non-null, else a user function; `name` is NUL-terminated.
+    Call {
+        def: *const Builtin,
+        name: Box<[u8]>,
+        args: Box<[Expr]>,
+    },
+    /// `subject =~ 'pat'`, `!~` (`kind` 7/8, case mode as in `Cmp`), or `match(subject,
+    /// 'pat')` (`kind` 0, `def` is `match`), with the pattern NUL-terminated.
+    Regex {
+        kind: i32,
+        ic: u8,
+        def: *const Builtin,
+        subject: Box<Expr>,
+        pat: Box<[u8]>,
+        prog: CachedRegex,
+    },
 }
 
 pub(super) struct CompileEnv<'a> {
     /// Parameters without a default value, in order (`a:name` reads `args[i]`).
     pub(super) params: Vec<&'a [u8]>,
     locals: Vec<&'a [u8]>,
+    builtin_calls: Vec<&'a [u8]>,
 }
 
 impl<'a> CompileEnv<'a> {
@@ -42,6 +171,7 @@ impl<'a> CompileEnv<'a> {
         Self {
             params,
             locals: Vec::new(),
+            builtin_calls: Vec::new(),
         }
     }
 
@@ -50,9 +180,12 @@ impl<'a> CompileEnv<'a> {
     }
 
     /// Slot for a `:let` target. Uppercase names may hold a Funcref that a call
-    /// would resolve, and `version` is `v:version` in every scope.
+    /// would resolve, `version` is `v:version` in every scope, and `self`,
+    /// `firstline` and `lastline` are read-only `l:` entries of dict/range functions.
     fn intern(&mut self, name: &'a [u8]) -> Option<u8> {
-        if name[0].is_ascii_uppercase() || name == b"version" {
+        if name[0].is_ascii_uppercase()
+            || matches!(name, b"version" | b"self" | b"firstline" | b"lastline")
+        {
             return None;
         }
         if let Some(slot) = self.local(name) {
@@ -62,6 +195,12 @@ impl<'a> CompileEnv<'a> {
             self.locals.push(name);
             (self.locals.len() - 1) as u8
         })
+    }
+
+    /// `false` when a local shares a called builtin's name: a Funcref held there
+    /// would be called instead of the builtin.
+    pub(super) fn consistent(&self) -> bool {
+        !self.locals.iter().any(|l| self.builtin_calls.contains(l))
     }
 }
 
@@ -136,8 +275,18 @@ impl<'a> Parser<'a, '_> {
             }
             _ => 0,
         };
-        let rhs = self.additive()?;
-        Some(Expr::Cmp(kind, ic, Box::new(lhs), Box::new(rhs)))
+        let (subject, rhs) = (Box::new(lhs), self.additive()?);
+        Some(match rhs {
+            Expr::Str(pat) if kind >= 7 => Expr::Regex {
+                kind,
+                ic,
+                def: ptr::null(),
+                subject,
+                pat,
+                prog: CachedRegex(Cell::new(ptr::null_mut())),
+            },
+            rhs => Expr::Cmp(kind, ic, subject, Box::new(rhs)),
+        })
     }
 
     fn additive(&mut self) -> Option<Expr> {
@@ -222,6 +371,11 @@ impl<'a> Parser<'a, '_> {
             self.pos += 1;
             return self.string(b);
         }
+        if b == b'&' {
+            let len = rest[1..].iter().take_while(|&&c| is_ident(c)).count();
+            self.pos += 1 + len;
+            return matches!(&rest[1..1 + len], b"ignorecase" | b"ic").then_some(Expr::OptIc);
+        }
         if b.is_ascii_digit() {
             let len = rest.iter().take_while(|c| c.is_ascii_digit()).count();
             // Octal (`017`), hex, binary, floats and blobs stay with `eval1`.
@@ -263,19 +417,78 @@ impl<'a> Parser<'a, '_> {
                 _ => None,
             };
         }
-        if self.peek() == Some(b'(') {
-            return None;
+        if self.peek() != Some(b'(') {
+            return self.local(ident, ident);
         }
-        self.local(ident, ident)
+        self.pos += 1;
+        let mut args = Vec::new();
+        if !self.eat(b")") {
+            loop {
+                if args.len() == MAX_CALL_ARGS {
+                    return None;
+                }
+                args.push(self.logic(false)?);
+                if self.eat(b")") {
+                    break;
+                }
+                if !self.eat(b",") {
+                    return None;
+                }
+            }
+        }
+        self.call(ident, args)
     }
 
     fn local(&self, name: &[u8], written: &[u8]) -> Option<Expr> {
         let slot = self.env.local(name)?;
         Some(Expr::Local(slot, nul_box(written)))
     }
+
+    fn call(&mut self, ident: &'a [u8], mut args: Vec<Expr>) -> Option<Expr> {
+        let name = nul_box(ident);
+        if ident[0].is_ascii_uppercase() {
+            let args = args.into_boxed_slice();
+            return Some(Expr::Call {
+                def: ptr::null(),
+                name,
+                args,
+            });
+        }
+        if !PURE_BUILTINS.contains(&ident) {
+            return None;
+        }
+        // SAFETY: `name` is NUL-terminated; `builtin_lookup` reads the static builtin table.
+        let def = unsafe { vars::retired::builtin_lookup(name.as_ptr()) };
+        if def.is_null() {
+            return None;
+        }
+        // SAFETY: `def` points into the static builtin table.
+        let (min, max) = unsafe { (usize::from((*def).min), usize::from((*def).max)) };
+        if args.len() < min || args.len() > max {
+            return None;
+        }
+        self.env.builtin_calls.push(ident);
+        if let (b"match", [_, Expr::Str(_)]) = (ident, args.as_slice()) {
+            let Some(Expr::Str(pat)) = args.pop() else {
+                return None;
+            };
+            let subject = Box::new(args.pop()?);
+            let prog = CachedRegex(Cell::new(ptr::null_mut()));
+            return Some(Expr::Regex {
+                kind: 0,
+                ic: 0,
+                def,
+                subject,
+                pat,
+                prog,
+            });
+        }
+        let args = args.into_boxed_slice();
+        Some(Expr::Call { def, name, args })
+    }
 }
 
-/// Parses a whole `:return`/`:if`/`:while` argument; a trailing `"` comment is allowed.
+/// Parses a whole `:call`/`:return`/`:if` argument; a trailing `"` comment is allowed.
 #[inline(never)]
 pub(super) fn parse_expr<'a>(src: &'a [u8], env: &mut CompileEnv<'a>) -> Option<Expr> {
     let mut p = Parser { src, pos: 0, env };
@@ -285,19 +498,24 @@ pub(super) fn parse_expr<'a>(src: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
 }
 
 pub(super) struct LetLocal {
-    pub(super) slot: u8,
-    /// NUL-terminated target as written (for E121/E704).
+    /// Slot, or `None` for an option (`&name`).
+    pub(super) slot: Option<u8>,
+    /// NUL-terminated target as written (for E121/E704, or `let_option`).
     pub(super) name: Box<[u8]>,
     /// `=`, or the operator of `+=`, `-=`, `*=`, `/=`, `%=`, `.=`/`..=`.
     pub(super) op: u8,
     pub(super) rhs: Expr,
 }
 
-/// Parses `name = expr` or `l:name op= expr` for a `:let` whose target is a local.
+/// Parses `name = expr`, `l:name op= expr` or `&name op= expr` for a `:let`.
 #[inline(never)]
 pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<LetLocal> {
-    let scoped = rest.starts_with(b"l:");
-    let start = if scoped { 2 } else { 0 };
+    let option = rest.starts_with(b"&");
+    let start = if rest.starts_with(b"l:") {
+        2
+    } else {
+        usize::from(option)
+    };
     let len = ident_len(&rest[start..]);
     let (var, written) = (&rest[start..start + len], &rest[..start + len]);
     if len == 0 || rest.get(start + len) == Some(&b':') {
@@ -311,10 +529,12 @@ pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
         _ => return None,
     };
     let rhs = parse_expr(&after[op_len..], env)?;
-    let slot = if op == b'=' {
-        env.intern(var)?
+    let slot = if option {
+        None
+    } else if op == b'=' {
+        Some(env.intern(var)?)
     } else {
-        env.local(var)?
+        Some(env.local(var)?)
     };
     Some(LetLocal {
         slot,
@@ -326,7 +546,8 @@ pub(super) fn parse_let<'a>(rest: &'a [u8], env: &mut CompileEnv<'a>) -> Option<
 
 pub(super) struct EvalCtx<'a> {
     pub(super) h: &'a UserFunctionHost,
-    pub(super) locals: &'a mut [Value; MAX_LOCALS],
+    /// `MAX_LOCALS` slots; garbage collection reads them too (`set_ref_in_slots`).
+    pub(super) locals: *mut Value,
     /// The call's argument array; every parameter without a default is present.
     pub(super) args: *const Value,
 }
@@ -339,6 +560,19 @@ unsafe fn set_number(out: *mut Value, n: i64) {
         (*out).kind = NUMBER;
         (*out).lock = 0;
         (*out).data.number = n;
+    }
+}
+
+/// # Safety
+/// `out` is writable; `s` is NUL-terminated.
+unsafe fn set_string(out: *mut Value, s: &[u8]) {
+    // SAFETY: `p` has room for `s`, terminator included; caller passes a writable `out`.
+    unsafe {
+        let p = crate::allocation::xmalloc(s.len()).cast::<u8>();
+        ptr::copy_nonoverlapping(s.as_ptr(), p, s.len());
+        (*out).kind = STRING;
+        (*out).lock = 0;
+        (*out).data.string = p;
     }
 }
 
@@ -380,25 +614,44 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: *mut Value) -
     unsafe {
         let ex = (*e).expression();
         match expr {
-            Expr::Raw(src) => with_mut_cstr(src, |mut p| {
+            // eval0: trailing text is E488, a failure with no message of its own E15.
+            Expr::Raw(src) => with_mut_cstr(src, |start| {
                 let mut arg = EvalArg::parsing();
                 arg.flags = 1;
-                reovim_eval1(e, &mut p, out, &mut arg) != 0
+                let (did, called) = (*hosts::did_emsg_ptr(), hosts::called_emsg());
+                let mut p = start;
+                let ok = reovim_eval1(e, &mut p, out, &mut arg) != 0;
+                let p = crate::text::reovim_text_skipwhite(p);
+                let trailing = ok && !(*e).ends_command(i32::from(*p));
+                if ok && !trailing {
+                    return true;
+                }
+                if trailing {
+                    entry_tv_clear(out);
+                }
+                if !vars::retired::reovim_evaluator_aborting()
+                    && *hosts::did_emsg_ptr() == did
+                    && hosts::called_emsg() == called
+                {
+                    let (msg, at) = if trailing {
+                        ((*e).trailing_arg(), p)
+                    } else {
+                        ((*e).invexpr(), start)
+                    };
+                    (crate::value::typval_retired::reovim_value_string_error)(msg, at);
+                }
+                false
             }),
             Expr::Int(n) => {
                 set_number(out, *n);
                 true
             }
             Expr::Str(s) => {
-                let p = crate::allocation::xmalloc(s.len()).cast::<u8>();
-                ptr::copy_nonoverlapping(s.as_ptr(), p, s.len());
-                (*out).kind = STRING;
-                (*out).lock = 0;
-                (*out).data.string = p;
+                set_string(out, s);
                 true
             }
             Expr::Local(slot, name) => {
-                let v = &ctx.locals[usize::from(*slot)];
+                let v = &*ctx.locals.add(usize::from(*slot));
                 if v.kind == UNKNOWN {
                     undefined(name);
                     return false;
@@ -493,16 +746,219 @@ pub(super) unsafe fn eval(ctx: &mut EvalCtx<'_>, expr: &Expr, out: *mut Value) -
                     entry_tv_clear(out);
                     return false;
                 }
-                let ic = match ic {
-                    b'#' => false,
-                    b'?' => true,
-                    _ => *(*e).ignorecase() != 0,
-                };
-                let ok = reovim_typval_compare(e, out, &mut b, *kind, ic) != 0;
+                let ok = reovim_typval_compare(e, out, &mut b, *kind, cmp_ic(e, *ic)) != 0;
                 entry_tv_clear(&mut b);
                 ok
             }
+            Expr::OptIc => {
+                set_number(out, i64::from(*(*e).ignorecase()));
+                true
+            }
+            Expr::Call { def, name, args } => {
+                let mut argv: [Value; MAX_CALL_ARGS + 1] = core::mem::zeroed();
+                for (i, arg) in args.iter().enumerate() {
+                    if !eval(ctx, arg, &mut argv[i]) {
+                        argv[..i].iter_mut().for_each(|v| entry_tv_clear(v));
+                        if !vars::retired::reovim_evaluator_aborting() {
+                            let msg = c"E116: Invalid arguments for function %s";
+                            (*e).function_error(msg.as_ptr().cast(), name.as_ptr());
+                        }
+                        return false;
+                    }
+                }
+                invoke(ctx, *def, name, &mut argv, args.len(), out)
+            }
+            Expr::Regex {
+                kind,
+                ic,
+                def,
+                subject,
+                pat,
+                prog,
+            } => {
+                if !eval(ctx, subject, out) {
+                    return false;
+                }
+                // Other subjects take the generic path (List items, conversion errors).
+                if !matches!((*out).kind, STRING | NUMBER) {
+                    let mut argv: [Value; MAX_CALL_ARGS + 1] = core::mem::zeroed();
+                    argv[0] = ptr::read(out);
+                    set_string(&mut argv[1], pat);
+                    if *kind == 0 {
+                        return invoke(ctx, *def, b"match\0", &mut argv, 2, out);
+                    }
+                    *out = argv[0];
+                    let ok =
+                        reovim_typval_compare(e, out, &mut argv[1], *kind, cmp_ic(e, *ic)) != 0;
+                    entry_tv_clear(&mut argv[1]);
+                    return ok;
+                }
+                let mut buf = [0u8; 65];
+                let text = crate::value::reovim_tv_get_string_buf_chk(
+                    ctx.h.values(),
+                    out,
+                    buf.as_mut_ptr(),
+                );
+                let text = if text.is_null() {
+                    c"".as_ptr().cast()
+                } else {
+                    text
+                };
+                let found = regex_find(e, pat, prog, text, cmp_ic(e, *ic));
+                entry_tv_clear(out);
+                set_number(
+                    out,
+                    match (*kind, found) {
+                        (0, Some(start)) => start,
+                        (0, None) => -1,
+                        (kind, found) => i64::from(found.is_some() != (kind == 8)),
+                    },
+                );
+                true
+            }
         }
+    }
+}
+
+/// `#`/`?` suffix, else `'ignorecase'`.
+///
+/// # Safety
+/// `e` is the live evaluator host.
+unsafe fn cmp_ic(e: *const EvaluatorHost, ic: u8) -> bool {
+    match ic {
+        b'#' => false,
+        b'?' => true,
+        // SAFETY: Caller passes the live evaluator host.
+        _ => unsafe { *(*e).ignorecase() != 0 },
+    }
+}
+
+/// `pattern_match`/`find_some_match` with the program kept in `prog`: byte offset of
+/// the first match in `text`.
+///
+/// # Safety
+/// `e` is the live evaluator host; `pat` and `text` are NUL-terminated.
+#[inline(never)]
+unsafe fn regex_find(
+    e: *const EvaluatorHost,
+    pat: &[u8],
+    prog: &CachedRegex,
+    text: *const u8,
+    ic: bool,
+) -> Option<i64> {
+    // SAFETY: 'cpoptions' is emptied around compile and exec as both callers do, then
+    // restored; the engine may replace the program, so it is stored back after exec.
+    unsafe {
+        let e = &*e;
+        let saved = *e.cpoptions();
+        *e.cpoptions() = e.empty_option();
+        if prog.0.get().is_null() {
+            prog.0.set(e.regex_compile(pat.as_ptr(), 3));
+        }
+        let mut found = None;
+        if !prog.0.get().is_null() {
+            let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
+            let regp = reg.as_mut_ptr();
+            (*regp).program = prog.0.get();
+            (*regp).ignorecase = ic;
+            if e.regex_exec(regp, text, 0) {
+                found = Some((*regp).start[0].offset_from(text) as i64);
+            }
+            prog.0.set((*regp).program);
+        }
+        *e.cpoptions() = saved;
+        found
+    }
+}
+
+/// `get_func_tv` after its arguments are evaluated: `call_func`, then the `eval_func`
+/// abort check. Clears `argv[..n]`.
+///
+/// # Safety
+/// Same contract as [`eval`]; `argv[..n]` is initialized and a non-null `def` is a
+/// builtin table entry.
+#[inline(never)]
+unsafe fn invoke(
+    ctx: &mut EvalCtx<'_>,
+    def: *const Builtin,
+    name: &[u8],
+    argv: &mut [Value; MAX_CALL_ARGS + 1],
+    n: usize,
+    out: *mut Value,
+) -> bool {
+    use super::super::retired::{function_arguments, reovim_user_testing};
+    // get_func_tv: under v:testing, test_garbagecollect_now() marks the arguments of
+    // calls in progress through `funcargs`.
+    // SAFETY: Editor thread; `argv` outlives the call and its entries are popped after it.
+    unsafe {
+        let testing = reovim_user_testing();
+        if testing {
+            let fa = function_arguments();
+            if (*fa).itemsize == 0 {
+                (*fa).itemsize = size_of::<*mut Value>() as i32;
+                (*fa).growsize = 50;
+            }
+            for arg in argv.iter_mut().take(n) {
+                garray::grow((*ctx.h.values()).array(), fa, 1);
+                *(*fa).data.cast::<*mut Value>().add((*fa).len as usize) = arg;
+                (*fa).len += 1;
+            }
+        }
+        let ok = invoke_call(ctx, def, name, argv, n, out);
+        if testing {
+            (*function_arguments()).len -= n as i32;
+        }
+        ok
+    }
+}
+
+/// # Safety
+/// Same contract as [`invoke`].
+unsafe fn invoke_call(
+    ctx: &mut EvalCtx<'_>,
+    def: *const Builtin,
+    name: &[u8],
+    argv: &mut [Value; MAX_CALL_ARGS + 1],
+    n: usize,
+    out: *mut Value,
+) -> bool {
+    let e = ctx.h.evaluator();
+    // SAFETY: `argv[..n]` is initialized and `argv[n]` is the terminator slot.
+    unsafe {
+        let ok = if def.is_null() {
+            let line = (*e).cursor_line();
+            let mut exec = FuncExec {
+                firstline: line,
+                lastline: line,
+                ..FuncExec::evaluated()
+            };
+            let argc = n as i32;
+            call_func(
+                ctx.h,
+                name.as_ptr(),
+                -1,
+                out,
+                argc,
+                argv.as_mut_ptr(),
+                &mut exec,
+            ) == 1
+        } else {
+            // call_func's builtin branch: the result defaults to 0, then call_internal_func.
+            set_number(out, 0);
+            argv[n].kind = UNKNOWN;
+            ((*def).function)(argv.as_mut_ptr(), out, (*def).data);
+            retired::update_force_abort();
+            true
+        };
+        argv[..n].iter_mut().for_each(|v| entry_tv_clear(v));
+        // eval_func: an error that aborts, or an uncaught exception, fails the expression.
+        if vars::retired::reovim_evaluator_aborting() {
+            if ok {
+                entry_tv_clear(out);
+            }
+            return false;
+        }
+        ok
     }
 }
 
@@ -520,7 +976,16 @@ pub(super) unsafe fn assign(ctx: &mut EvalCtx<'_>, let_: &LetLocal) {
         if !eval(ctx, &let_.rhs, &mut val) {
             return;
         }
-        let target = &mut ctx.locals[usize::from(let_.slot)];
+        let Some(slot) = let_.slot else {
+            let op = [let_.op, 0];
+            with_mut_cstr(&let_.name, |name| {
+                let host = lifecycle::var_runtime_host();
+                vars::reovim_vars_let_option(name, &mut val, false, ptr::null(), op.as_ptr(), host);
+            });
+            entry_tv_clear(&mut val);
+            return;
+        };
+        let target = &mut *ctx.locals.add(usize::from(slot));
         if let_.op == b'=' {
             // set_var_const: a Funcref needs a scoped or uppercase name (E704/E705).
             if matches!(val.kind, FUNC | PARTIAL)

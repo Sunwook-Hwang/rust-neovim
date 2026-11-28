@@ -35,6 +35,8 @@ enum Stmt {
     },
     IfFalse {
         line_no: i32,
+        /// `if`, `elseif` or `while`, for the `Vim(...)` exception prefix.
+        cmd: &'static core::ffi::CStr,
         cond: expr::Expr,
         jump_false: usize,
         jump_err: usize,
@@ -81,6 +83,24 @@ type CacheEntry = (usize, usize, i32, Option<Rc<Compiled>>);
 
 thread_local! {
     static COMPILED: RefCell<Vec<CacheEntry>> = const { RefCell::new(Vec::new()) };
+    /// Slot locals of the compiled calls now running: (call, first of `MAX_LOCALS` slots).
+    static SLOT_FRAMES: RefCell<Vec<(*const Call, *mut Value)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Marks `fc`'s slot locals for garbage collection, as `set_ref_in_funccal` marks `l:`.
+///
+/// # Safety
+/// Main editor thread, during a mark phase; registered slots belong to live calls.
+pub(super) unsafe fn set_ref_in_slots(h: &UserFunctionHost, fc: *const Call, id: i32) -> bool {
+    SLOT_FRAMES.with(|f| {
+        f.borrow().iter().filter(|e| e.0 == fc).any(|&(_, slots)| {
+            // SAFETY: `slots` stays registered only while its `try_run` frame owns the
+            // array; zeroed slots are UNKNOWN, which marking skips.
+            (0..expr::MAX_LOCALS).any(|i| unsafe {
+                gc::reovim_gc_item(h.gc(), slots.add(i), id, ptr::null_mut(), ptr::null_mut())
+            })
+        })
+    })
 }
 
 /// Calls run with slot locals and with the `l:` dict, for `RVI_USERFUNC_STATS_PATH`.
@@ -164,6 +184,9 @@ fn compile_lines<'a>(
     let mut if_stack: Vec<IfFrame> = Vec::new();
     let mut loop_stack: Vec<LoopFrame> = Vec::new();
     let mut try_stack: Vec<TryFrame> = Vec::new();
+    // Open blocks innermost last (`i`f, `w`hile, `t`ry): an end or `:else` that does not
+    // match the innermost one is left to do_cmdline, which reports E171/E580/...
+    let mut blocks: Vec<u8> = Vec::new();
 
     for (idx, &raw) in lines.iter().enumerate() {
         let line_no = (idx as i32) + 1;
@@ -192,6 +215,22 @@ fn compile_lines<'a>(
         }
         let rest = trim_ascii(after_kw);
 
+        let block = match kw {
+            b"if" | b"elseif" | b"elsei" | b"else" | b"el" | b"endif" | b"endi" | b"en" => b'i',
+            b"while" | b"whi" | b"wh" | b"endwhile" | b"endw" => b'w',
+            b"try" | b"finally" | b"fina" | b"endtry" | b"endt" => b't',
+            _ => 0,
+        };
+        if block != 0 {
+            if matches!(kw, b"if" | b"while" | b"whi" | b"wh" | b"try") {
+                blocks.push(block);
+            } else if blocks.last() != Some(&block) {
+                return None;
+            } else if kw.starts_with(b"en") {
+                blocks.pop();
+            }
+        }
+
         match kw {
             b"let" | b"const" => {
                 if rest.is_empty() || !rest.contains(&b'=') {
@@ -216,9 +255,18 @@ fn compile_lines<'a>(
                     return None;
                 }
                 let expr = compile_expr(rest, &mut env)?;
+                // ex_call needs a function call.
+                if env.is_some()
+                    && !matches!(
+                        expr,
+                        expr::Expr::Call { .. } | expr::Expr::Regex { kind: 0, .. }
+                    )
+                {
+                    return None;
+                }
                 stmts.push(Stmt::Call { line_no, expr });
             }
-            b"return" | b"retu" | b"ret" => {
+            b"return" | b"retu" => {
                 let expr = if is_empty_or_comment(rest) {
                     None
                 } else {
@@ -233,6 +281,7 @@ fn compile_lines<'a>(
                 let cond_idx = stmts.len();
                 stmts.push(Stmt::IfFalse {
                     line_no,
+                    cmd: c"if",
                     cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
@@ -260,6 +309,7 @@ fn compile_lines<'a>(
                 }
                 stmts.push(Stmt::IfFalse {
                     line_no,
+                    cmd: c"elseif",
                     cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
@@ -313,6 +363,7 @@ fn compile_lines<'a>(
                 let top = stmts.len();
                 stmts.push(Stmt::IfFalse {
                     line_no,
+                    cmd: c"while",
                     cond: compile_expr(rest, &mut env)?,
                     jump_false: 0,
                     jump_err: 0,
@@ -457,8 +508,14 @@ unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<Compiled>> {
             .collect()
     };
     let mut env = expr::CompileEnv::new(params);
-    let compiled = match compile_lines(&slices, Some(&mut env)) {
-        Some(stmts) => Some((stmts, true)),
+    // FC_CLOSURE: its `l:` names may live in the outer call (find_var_in_scoped_ht).
+    // SAFETY: Caller passes a live `fp`.
+    let closure = unsafe { (*fp).flags & 8 != 0 };
+    let compiled = match (!closure)
+        .then(|| compile_lines(&slices, Some(&mut env)))
+        .flatten()
+    {
+        Some(stmts) if env.consistent() => Some((stmts, true)),
         _ => compile_lines(&slices, None).map(|stmts| (stmts, false)),
     };
     let compiled = compiled.map(|(stmts, slots)| {
@@ -514,10 +571,6 @@ pub(super) unsafe fn try_run(
         let Some(compiled) = get_or_compile(fp) else {
             return false;
         };
-        // test_garbagecollect_now() marks only the `l:` dict, not slots.
-        if compiled.slots && retired::reovim_user_testing() {
-            return false;
-        }
         let Some(mut body) = CompiledBody::begin(fc.cast()) else {
             return true;
         };
@@ -529,9 +582,11 @@ pub(super) unsafe fn try_run(
         counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let stmts = &compiled.stmts;
         let mut locals: [Value; expr::MAX_LOCALS] = core::mem::zeroed();
+        let slots = locals.as_mut_ptr();
+        SLOT_FRAMES.with(|f| f.borrow_mut().push((fc, slots)));
         let mut ctx = expr::EvalCtx {
             h,
-            locals: &mut locals,
+            locals: slots,
             args,
         };
         // Open `:try` regions: (finally pc, pending state once its `:finally` is entered).
@@ -541,10 +596,16 @@ pub(super) unsafe fn try_run(
         // Leave the body, or jump to the innermost `:finally` not yet entered.
         macro_rules! unwind {
             () => {
-                match tries.iter().rposition(|t| t.1.is_none()) {
-                    Some(i) => {
-                        tries.truncate(i + 1);
-                        pc = tries[i].0;
+                let keep = tries
+                    .iter()
+                    .rposition(|t| t.1.is_none())
+                    .map_or(0, |i| i + 1);
+                for (_, pending) in tries.drain(keep..).rev() {
+                    body.leave_try(pending, false);
+                }
+                match tries.last() {
+                    Some(t) => {
+                        pc = t.0;
                         continue;
                     }
                     None => break,
@@ -581,47 +642,65 @@ pub(super) unsafe fn try_run(
                 Stmt::Call { line_no, expr } => {
                     *retired::reovim_userfunc_source_line() = *line_no;
                     pc += 1;
-                    body.run(c"call", || {
-                        let mut tv: Value = core::mem::zeroed();
-                        if expr::eval(&mut ctx, expr, &mut tv) {
-                            crate::value::typval_retired::entry_tv_clear(&mut tv);
+                    body.run(c"call", || match expr {
+                        // Source text: ex_call (E129/E107/E488, range = cursor line).
+                        expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
+                            let mut cmd: ExCommand = core::mem::zeroed();
+                            cmd.arg = p;
+                            cmd.firstline = (*h.evaluator()).cursor_line();
+                            cmd.lastline = cmd.firstline;
+                            ex_call(h, &mut cmd);
+                        }),
+                        _ => {
+                            let mut tv: Value = core::mem::zeroed();
+                            if expr::eval(&mut ctx, expr, &mut tv) {
+                                crate::value::typval_retired::entry_tv_clear(&mut tv);
+                            }
                         }
                     })
                 }
                 Stmt::Return { line_no, expr } => {
                     *retired::reovim_userfunc_source_line() = *line_no;
                     pc += 1;
-                    let mut ok = true;
+                    let mut ret = true;
                     let stop = body.run(c"return", || {
                         let res = (*fc).result;
                         let mut tv: Value = core::mem::zeroed();
-                        if let Some(expr) = expr {
-                            ok = expr::eval(&mut ctx, expr, &mut tv);
-                        } else {
-                            tv.kind = NUMBER;
-                            tv.data.number = 0;
-                        }
-                        // ex_return: a failed expression does not return.
+                        let ok = match expr {
+                            Some(expr) => expr::eval(&mut ctx, expr, &mut tv),
+                            None => {
+                                tv.kind = NUMBER;
+                                tv.data.number = 0;
+                                true
+                            }
+                        };
                         if ok {
                             crate::value::typval_retired::entry_tv_clear(res);
                             *res = tv;
+                        } else {
+                            // ex_return: also returns on error, unless that error aborts.
+                            retired::update_force_abort();
+                            ret = !vars::retired::reovim_evaluator_aborting();
+                        }
+                        if ret {
                             (*fc).returned = 1;
                         }
                     });
-                    if ok {
+                    if ret {
                         returning = true;
                     }
-                    stop || ok
+                    stop || ret
                 }
                 Stmt::IfFalse {
                     line_no,
+                    cmd,
                     cond,
                     jump_false,
                     jump_err,
                 } => {
                     *retired::reovim_userfunc_source_line() = *line_no;
                     let (mut err, mut truthy) = (false, false);
-                    let stop = body.run(c"if", || match cond {
+                    let stop = body.run(cmd, || match cond {
                         expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
                             truthy = reovim_eval_to_bool(
                                 h.evaluator(),
@@ -675,8 +754,8 @@ pub(super) unsafe fn try_run(
                 Stmt::EndTry => {
                     pc += 1;
                     match tries.pop() {
-                        Some((_, Some(pending))) => body.end_try(pending) || returning,
-                        _ => false,
+                        Some((_, pending)) => body.leave_try(pending, true) || returning,
+                        None => false,
                     }
                 }
             };
@@ -687,13 +766,9 @@ pub(super) unsafe fn try_run(
                 unwind!();
             }
         }
-        // Unwinding past a `:finally` that never ran its `:endtry` (left by break/return).
-        while let Some((_, Some(pending))) = tries.pop() {
-            body.end_try(pending);
-        }
-        locals
-            .iter_mut()
-            .for_each(|v| crate::value::typval_retired::entry_tv_clear(v));
+        SLOT_FRAMES.with(|f| f.borrow_mut().pop());
+        (0..expr::MAX_LOCALS)
+            .for_each(|i| crate::value::typval_retired::entry_tv_clear(slots.add(i)));
         body.end();
         true
     }

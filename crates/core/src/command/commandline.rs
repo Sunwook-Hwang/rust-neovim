@@ -654,30 +654,43 @@ impl CompiledBody {
     pub(crate) unsafe fn enter_finally(&mut self) -> PendingTry {
         unsafe {
             let ex = &*(*normal_native::exceptions()).primitive();
-            let pending = PendingTry {
+            PendingTry {
                 errors: mem::replace(&mut *ex.errors(), 0),
                 interrupted: mem::replace(&mut *commandline_native::interrupted(), false),
                 thrown: mem::replace(&mut *ex.thrown(), false),
                 exception: *ex.current(),
-            };
-            self.stack.try_level -= 1;
-            *ex.try_level() = self.initial_try + self.stack.try_level;
-            pending
+            }
         }
     }
 
-    /// `:endtry`: resume the pending state unless the clause raised its own.
-    /// Returns `true` when the body must stop.
-    pub(crate) unsafe fn end_try(&mut self, pending: PendingTry) -> bool {
+    /// Leaving a `:try` region (errors in its `:finally` were still inside it). At
+    /// `:endtry` (`resume`) the pending state comes back unless the clause raised its
+    /// own; leaving the clause by `:return`, an error or an exception discards it, as
+    /// `cleanup_conditionals` does. Returns `true` when the body must stop.
+    ///
+    /// # Safety
+    /// Main thread, between `begin` and `end`, once per `enter_try`.
+    pub(crate) unsafe fn leave_try(&mut self, pending: Option<PendingTry>, resume: bool) -> bool {
         unsafe {
-            let ex = &*(*normal_native::exceptions()).primitive();
-            let own = *ex.errors() != 0 || *ex.interrupted() || *ex.thrown();
-            if !own {
-                *ex.errors() = pending.errors;
-                *commandline_native::interrupted() = pending.interrupted;
-                *ex.thrown() = pending.thrown;
-                if pending.thrown {
-                    *ex.current() = pending.exception;
+            let life = normal_native::exceptions();
+            let ex = &*(*life).primitive();
+            self.stack.try_level -= 1;
+            *ex.try_level() = self.initial_try + self.stack.try_level;
+            if let Some(pending) = pending {
+                let own = *ex.errors() != 0 || *ex.interrupted() || *ex.thrown();
+                if resume && !own {
+                    *ex.errors() = pending.errors;
+                    *commandline_native::interrupted() = pending.interrupted;
+                    *ex.thrown() = pending.thrown;
+                    if pending.thrown {
+                        *ex.current() = pending.exception;
+                    }
+                } else if pending.thrown && !pending.exception.is_null() {
+                    crate::ex_eval::lifecycle::reovim_discard_exception(
+                        pending.exception.cast(),
+                        false,
+                        life,
+                    );
                 }
             }
             *ex.interrupted() || (*ex.errors() != 0 && *ex.force_abort()) || *ex.thrown()

@@ -700,6 +700,7 @@ function!(set_ref_in_funccal,reovim_user_set_ref_in_funccal,(h,fc:*mut Call,id:i
             if gc::reovim_gc_hash(h.gc(),ptr::addr_of_mut!((*fc).locals.table),id,ptr::null_mut())
                 || gc::reovim_gc_hash(h.gc(),ptr::addr_of_mut!((*fc).args.table),id,ptr::null_mut())
                 || gc::reovim_gc_list(h.gc(),ptr::addr_of_mut!((*fc).varargs),id,ptr::null_mut())
+                || vm::set_ref_in_slots(h,fc,id)
                 || set_ref_in_func(h,ptr::null_mut(),(*fc).function,id){return true;}
         }
         false
