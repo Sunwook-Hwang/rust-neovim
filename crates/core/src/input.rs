@@ -12,6 +12,9 @@ pub(crate) mod tui;
 use crate::regex::{Match, Prog};
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::ffi::libc_ext::strcmp;
 
@@ -308,8 +311,11 @@ unsafe fn initialize(h: &InputHost) {
         for kind in 0..5 {
             let table = *input_hf::history().add(kind);
             let output = if new_length > 0 {
-                crate::allocation::reovim_xmalloc(
-                    new_length as usize * size_of::<HistoryEntry>(),
+                // Zeroed pages from the allocator stay untouched until an entry is written,
+                // so a 10k-entry table costs no resident memory before it is used.
+                crate::allocation::reovim_xcalloc(
+                    new_length as usize,
+                    size_of::<HistoryEntry>(),
                     (*input_hf::messages()).allocation(),
                 )
                 .cast::<HistoryEntry>()
@@ -346,13 +352,6 @@ unsafe fn initialize(h: &InputHost) {
             } else {
                 new_length.min(old_length)
             };
-            if new_length > 0 {
-                ptr::write_bytes(
-                    output.add(copied as usize),
-                    0,
-                    (new_length - copied) as usize,
-                );
-            }
             *input_hf::indices().add(kind) = copied - 1;
             crate::allocation::reovim_xfree(table.cast(), (*input_hf::messages()).allocation());
             *input_hf::history().add(kind) = output;
@@ -361,6 +360,80 @@ unsafe fn initialize(h: &InputHost) {
     }
 }
 export!(reovim_init_history, () -> (), h, { initialize(h); });
+
+/// Negative filter for history dedupe: hashes of every string in a kind's table.
+/// A miss proves the string is absent, so a new entry skips the ring scan; a hit
+/// falls back to the exact scan. Removals never update the set, since a stale hash
+/// only costs a scan. `None` means unknown: the table was handed out for direct
+/// writes (shada merge), and the next lookup rebuilds the set from the ring.
+struct HistoryFilter {
+    kinds: [Option<HashSet<u64>>; 5],
+}
+thread_local! {
+    static FILTER: RefCell<HistoryFilter> = const { RefCell::new(HistoryFilter { kinds: [None, None, None, None, None] }) };
+}
+
+fn filter_key(kind: i32, text: &[u8], separator: i32) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    if kind == 1 {
+        (separator as u8).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn filter_reset(kind: i32, value: Option<HashSet<u64>>) {
+    if let Ok(kind) = usize::try_from(kind)
+        && kind < 5
+    {
+        FILTER.with_borrow_mut(|filter| filter.kinds[kind] = value);
+    }
+}
+
+fn filter_insert(kind: i32, key: u64) {
+    FILTER.with_borrow_mut(|filter| {
+        if let Some(set) = &mut filter.kinds[kind as usize] {
+            set.insert(key);
+        }
+    });
+}
+
+/// # Safety
+/// `table` is the live ring of `kind`, `input_hf::length()` entries long.
+unsafe fn filter_may_contain(kind: i32, key: u64, table: *const HistoryEntry) -> bool {
+    FILTER.with_borrow_mut(|filter| {
+        // SAFETY: `input_hf::length()` points at the live 'history' length global.
+        let length = unsafe { *input_hf::length() } as usize;
+        let slot = &mut filter.kinds[kind as usize];
+        // Stale hashes pile up as old entries rotate out; past twice the ring size
+        // the set is rebuilt so it stays bounded by 'history'.
+        if slot.as_ref().is_some_and(|set| set.len() > 2 * length) {
+            *slot = None;
+        }
+        let set = slot.get_or_insert_with(|| {
+            let mut set = HashSet::with_capacity(length);
+            for index in 0..length {
+                // SAFETY: `index < length`, and the caller guarantees `table` holds
+                // `length` initialized entries; a non-null string is NUL-terminated
+                // with its separator byte at `length + 1`.
+                unsafe {
+                    let entry = &*table.add(index);
+                    if !entry.string.is_null() {
+                        let text = CStr::from_ptr(entry.string.cast()).to_bytes();
+                        let separator = if kind == 1 {
+                            *entry.string.add(entry.length + 1) as i32
+                        } else {
+                            0
+                        };
+                        set.insert(filter_key(kind, text, separator));
+                    }
+                }
+            }
+            set
+        });
+        set.contains(&key)
+    })
+}
 
 unsafe fn contains(
     kind: i32,
@@ -375,6 +448,10 @@ unsafe fn contains(
             return 0;
         }
         let table = *input_hf::history().add(kind as usize);
+        let key = filter_key(kind, CStr::from_ptr(string.cast()).to_bytes(), separator);
+        if !filter_may_contain(kind, key, table) {
+            return 0;
+        }
         let mut index = newest;
         loop {
             let entry = table.add(index as usize);
@@ -484,6 +561,7 @@ export!(reovim_add_to_history, (kind:i32,string:*const u8,length:usize,in_mappin
     (*entry).length = length;
     *number += 1;
     (*entry).number = *number;
+    filter_insert(kind, filter_key(kind, CStr::from_ptr((*entry).string.cast()).to_bytes(), separator));
     if kind == 1 && in_mapping { *input_hf::last_mapping_tick() = *input_hf::mapping_tick(); }
 });
 
@@ -549,6 +627,7 @@ export!(reovim_clr_history, (kind:i32) -> i32, h, {
     for index in 0..*input_hf::length() { free_entry(table.add(index as usize),h); }
     *input_hf::indices().add(kind as usize) = -1;
     *input_hf::numbers().add(kind as usize) = 0;
+    filter_reset(kind, Some(HashSet::new()));
     1
 });
 
@@ -631,6 +710,7 @@ export!(reovim_hist_iter, (iterator:*const c_void,kind:u8,zero:bool,output:*mut 
 
 export!(reovim_hist_get_array, (kind:u8,index:*mut *mut i32,number:*mut *mut i32) -> *mut HistoryEntry, h, {
     initialize(h);
+    filter_reset(kind as i32, None);
     *index = input_hf::indices().add(kind as usize);
     *number = input_hf::numbers().add(kind as usize);
     *input_hf::history().add(kind as usize)
@@ -783,7 +863,7 @@ pub mod clipboard;
 
 export!(reovim_history_length, () -> i32, h, { *input_hf::length() });
 export!(reovim_history_table, (kind:i32) -> *mut HistoryEntry, h, { *input_hf::history().offset(kind as isize) });
-export!(reovim_history_set_table, (kind:i32,entry:*mut HistoryEntry) -> (), h, { *input_hf::history().offset(kind as isize)=entry; });
+export!(reovim_history_set_table, (kind:i32,entry:*mut HistoryEntry) -> (), h, { filter_reset(kind, None); *input_hf::history().offset(kind as isize)=entry; });
 export!(reovim_history_index_pointer, (kind:i32) -> *mut i32, h, { input_hf::indices().offset(kind as isize) });
 export!(reovim_history_number_pointer, (kind:i32) -> *mut i32, h, { input_hf::numbers().offset(kind as isize) });
 
