@@ -606,8 +606,10 @@ pub(crate) static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWr
         fallback: ptr::null(),
     },
 ]);
-/// `static lcs_chars_T lcs_chars;`
-pub(crate) static mut lcs_chars: [u32; 20] = [0; 20];
+/// `static lcs_chars_T lcs_chars;` Typed as `ListChars`: a `[u32; 20]` left the alignment
+/// its pointer fields need to the linker's placement of the static.
+// SAFETY: all-zero bytes are a valid `ListChars` (integers and null pointers).
+pub(crate) static mut lcs_chars: crate::options::ListChars = unsafe { core::mem::zeroed() };
 pub(crate) static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWrap([
     CharEntry {
         character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(0),
@@ -2968,3 +2970,20 @@ impl OptionHost {
 }
 
 pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost(0));
+
+#[cfg(test)]
+mod storage_alignment_tests {
+    fn layout_of<T>(_: *const T) -> (usize, usize) {
+        (core::mem::align_of::<T>(), core::mem::size_of::<T>())
+    }
+
+    /// `lcs_chars` is accessed as `ListChars` (through `LIST_CHAR_STATE`), whose pointer
+    /// fields need pointer alignment; its storage must guarantee it, not leave it to the
+    /// linker's placement.
+    #[test]
+    fn lcs_chars_storage_is_aligned_for_list_chars() {
+        let (align, size) = layout_of(&raw const super::lcs_chars);
+        assert!(align >= core::mem::align_of::<crate::options::ListChars>());
+        assert_eq!(size, core::mem::size_of::<crate::options::ListChars>());
+    }
+}

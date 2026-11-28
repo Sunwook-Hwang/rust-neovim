@@ -553,7 +553,6 @@ pub(super) unsafe extern "C-unwind" fn msg_puts(s: *const u8) {
 pub(super) use crate::event::channel::reovim_channel_find_native;
 pub(super) use crate::profile_retired::func_line_exec;
 pub(super) use crate::profile_retired::script_line_exec;
-use crate::value::expression::evaluator::userfunc::retired::entry_get_func_line as get_func_line;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_exception as v_exception;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_v_throwpoint as v_throwpoint;
 #[inline]
@@ -2043,7 +2042,10 @@ pub(crate) mod normal_native {
     }
     #[inline]
     pub(crate) fn function_getter() -> *const c_void {
-        get_func_line as *const c_void
+        // The getter user functions run with: a different function with the same body only
+        // compares equal when the linker folds the two.
+        crate::value::expression::evaluator::userfunc::retired::reovim_userfunc_get_func_line_unwind
+            as *const c_void
     }
     #[inline]
     pub(crate) fn source_getter() -> *const c_void {

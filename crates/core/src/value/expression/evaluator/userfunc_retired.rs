@@ -154,7 +154,7 @@ pub(super) unsafe extern "C" fn reovim_userfunc_profile_match(name: *mut u8) -> 
     unsafe { has_profiling(false, name, ptr::null_mut()) }
 }
 
-unsafe extern "C-unwind" fn reovim_userfunc_get_func_line_unwind(
+pub(crate) unsafe extern "C-unwind" fn reovim_userfunc_get_func_line_unwind(
     c: i32,
     cookie: *mut c_void,
     indent: i32,
@@ -624,3 +624,19 @@ uf_entry!(internal "set_ref_in_functions", entry_set_ref_in_functions, reovim_us
 uf_entry!(internal "set_ref_in_func_args", entry_set_ref_in_func_args, reovim_user_set_ref_in_func_args, (id:i32) -> bool);
 uf_entry!(internal "set_ref_in_func", entry_set_ref_in_func, reovim_user_set_ref_in_func, (key:*mut u8, fp:*mut Function, id:i32) -> bool);
 uf_entry!(internal "register_luafunc", entry_register_luafunc, reovim_user_register_luafunc, (lua:i32) -> *mut u8);
+
+#[cfg(test)]
+mod getter_identity_tests {
+    /// `do_cmdline` tells a user-function body from a sourced script by comparing the
+    /// getter's address with `function_getter()`. Two distinct functions only share an
+    /// address when the linker happens to fold one into the other, so the getter user
+    /// functions run with must be the very function `function_getter()` returns.
+    #[test]
+    fn do_cmdline_recognises_the_getter_user_functions_run_with() {
+        let passed = super::reovim_userfunc_get_func_line_unwind as *const core::ffi::c_void;
+        assert_eq!(
+            crate::command::ex_docmd_retired::normal_native::function_getter(),
+            passed
+        );
+    }
+}
