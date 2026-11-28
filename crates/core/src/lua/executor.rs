@@ -124,11 +124,92 @@ unsafe fn report(state: *mut State, message: *const u8) {
         pop(state, 1);
     }
 }
-unsafe fn pcall(state: *mut State, nargs: i32, mut nresults: i32) -> i32 {
+static ON_KEY_LUA_ROUNDTRIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PCALL_DEBUG_LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PCALL_HANDLER_STATE: std::sync::atomic::AtomicPtr<State> =
+    std::sync::atomic::AtomicPtr::new(ptr::null_mut());
+static PCALL_HANDLER_REF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static ON_KEY_LOOKUP_STATE: std::sync::atomic::AtomicPtr<State> =
+    std::sync::atomic::AtomicPtr::new(ptr::null_mut());
+static ON_KEY_LOOKUP_REF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Dump Lua hotpath counters (`on_key_roundtrips`, `pcall_debug_lookups`) if
+/// `RVI_LUA_HOTPATH_STATS_PATH` is set.
+pub fn dump_lua_hotpath_stats() {
+    if let Ok(path) = std::env::var("RVI_LUA_HOTPATH_STATS_PATH")
+        && !path.is_empty()
+    {
+        let on_key = ON_KEY_LUA_ROUNDTRIPS.load(std::sync::atomic::Ordering::Relaxed);
+        let pcall_dbg = PCALL_DEBUG_LOOKUPS.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(
+            &path,
+            format!("{{\"on_key_roundtrips\":{on_key},\"pcall_debug_lookups\":{pcall_dbg}}}\n"),
+        );
+    }
+}
+
+/// Error-only `lua_pcall` message handler that resolves `_G.debug.traceback`
+/// lazily so the success path avoids two hashed global table lookups per call.
+///
+/// # Safety
+/// Invoked only by `lua_pcall` on error with the error object at stack index 1.
+unsafe extern "C-unwind" fn pcall_traceback_handler(state: *mut State) -> i32 {
+    PCALL_DEBUG_LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: `state` is the live Lua state from `lua_pcall`; stack index 1 holds the error.
     unsafe {
         lua_getfield(state, GLOBALS, c"debug".as_ptr().cast());
-        lua_getfield(state, -1, c"traceback".as_ptr().cast());
-        lua_remove(state, -2);
+        if lua_type(state, -1) == TABLE {
+            lua_getfield(state, -1, c"traceback".as_ptr().cast());
+            if lua_type(state, -1) == 6 {
+                lua_pushvalue(state, 1);
+                lua_pushinteger(state, 2);
+                lua_call(state, 2, 1);
+                return 1;
+            }
+        }
+        lua_pushvalue(state, 1);
+        1
+    }
+}
+
+#[inline]
+unsafe fn push_cached_cfunc(
+    state: *mut State,
+    cached_state: &std::sync::atomic::AtomicPtr<State>,
+    cached_ref: &std::sync::atomic::AtomicI32,
+    func: unsafe extern "C-unwind" fn(*mut State) -> i32,
+) {
+    // SAFETY: `state` is a live Lua state; registry refs belong only to `cached_state`.
+    unsafe {
+        let owner = cached_state.load(Ordering::Acquire);
+        if owner == state {
+            let ref_id = cached_ref.load(Ordering::Relaxed);
+            if ref_id > 0 {
+                lua_rawgeti(state, REGISTRY, ref_id);
+                return;
+            }
+        }
+        lua_pushcclosure(state, func, 0);
+        if owner.is_null() {
+            lua_pushvalue(state, -1);
+            let ref_id = luaL_ref(state, REGISTRY);
+            if ref_id > 0 {
+                cached_ref.store(ref_id, Ordering::Relaxed);
+                cached_state.store(state, Ordering::Release);
+            }
+        }
+    }
+}
+
+unsafe fn pcall(state: *mut State, nargs: i32, mut nresults: i32) -> i32 {
+    // SAFETY: caller guarantees `state` is live with `1 + nargs` values on top of stack.
+    unsafe {
+        push_cached_cfunc(
+            state,
+            &PCALL_HANDLER_STATE,
+            &PCALL_HANDLER_REF,
+            pcall_traceback_handler,
+        );
         lua_insert(state, -2 - nargs);
         let before = lua_gettop(state);
         let status = lua_pcall(state, nargs, nresults, -2 - nargs);
@@ -1650,26 +1731,27 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     if *(&raw mut crate::lua::converter::executor::retired::reovim_lua_key_recursive).cast::<bool>() {
         return false;
     }
-    // Steel sessions skip the Lua round trip while no Lua `vim.on_key` callback
-    // exists; the Steel on-key hook still needs `typed` unescaped.
-    #[cfg(feature = "steel")]
-    if crate::runtime::steel_loader::is_steel_startup_mode()
-        && !LUA_ON_KEY_CALLBACKS.load(Ordering::Acquire)
-    {
+    // Skip the Lua round trip in both LuaJIT and Steel modes while no Lua `vim.on_key`
+    // callback is registered; `track_lua_on_key_callbacks` updates this flag in both modes.
+    if !LUA_ON_KEY_CALLBACKS.load(Ordering::Acquire) {
         retired::vim_unescape_ks(typed);
         return false;
     }
     entry_trace::record("nlua_execute_on_key", None);
+    ON_KEY_LUA_ROUNDTRIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     *(&raw mut crate::lua::converter::executor::retired::reovim_lua_key_recursive).cast::<bool>() = true;
     let mut buffer = [0u8; 67];
     let length = retired::special_to_buf(key, *(&raw const crate::startup::globals_retired::mod_mask).cast::<i32>(), false, buffer.as_mut_ptr()) as usize;
     retired::vim_unescape_ks(typed);
     let state = ensure_global_lstate();
     // Look `_G.vim` up on every key, as upstream: a plugin may replace `_G.vim`.
-    // Upstream raises a lookup error straight through the key loop to the nearest
-    // Lua caller; the Rust key loop cannot unwind, so report it and leave on_key
-    // disabled for the session, as upstream does after that error.
-    lua_pushcclosure(state, on_key_lookup, 0);
+    // Cache the static lookup closure in the registry to avoid a GC closure alloc per key.
+    push_cached_cfunc(
+        state,
+        &ON_KEY_LOOKUP_STATE,
+        &ON_KEY_LOOKUP_REF,
+        on_key_lookup,
+    );
     if lua_pcall(state, 0, 1, 0) != 0 {
         report(state, c"E5108: Lua: %.*s".as_ptr().cast());
         return false;
