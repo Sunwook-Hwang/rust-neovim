@@ -403,4 +403,40 @@ mod tests {
             "subsequent compile after failed cold restore must still fail loudly"
         );
     }
+
+    #[test]
+    fn prelude_binders_resolve_without_loading_cold_startup_image() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let mut engine = create_engine().expect("create_engine");
+        let cold_loads = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&cold_loads);
+        let counting_loader: steel::steel_vm::engine::PendingColdLoader = Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Err(steel::rerrs::SteelErr::new(
+                steel::rerrs::ErrorKind::Generic,
+                "cold loader must not be invoked for prelude binders".to_owned(),
+            ))
+        });
+        engine.drop_compiler_state_with_loader(counting_loader);
+        assert!(engine.has_pending_cold_startup());
+
+        let method_binder = engine
+            .extract_value(super::super::config_cache::BINDER_METHOD_GLOBAL)
+            .expect("rvim/%bind-method must exist in prelude globals");
+        let foreign_binder = engine
+            .extract_value(super::super::config_cache::BINDER_FOREIGN_GLOBAL)
+            .expect("rvim/%foreign-factory must exist in prelude globals");
+        assert!(method_binder.is_function());
+        assert!(foreign_binder.is_function());
+        assert_eq!(
+            cold_loads.load(Ordering::SeqCst),
+            0,
+            "extracting prelude binders must not trigger cold startup restoration"
+        );
+        assert!(engine.has_pending_cold_startup());
+    }
 }

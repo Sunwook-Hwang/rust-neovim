@@ -263,12 +263,20 @@ fn append_compiler_env(inputs: &mut Vec<u8>) {
     }
 }
 
+pub(crate) const BINDER_METHOD_GLOBAL: &str = "rvim/%bind-method";
+pub(crate) const BINDER_FOREIGN_GLOBAL: &str = "rvim/%foreign-factory";
+
+const RVIM_PRELUDE_BINDERS: &str = "\n\
+(define rvim/%bind-method (lambda (invoke method value) (lambda args (invoke method value args))))\n\
+(define rvim/%foreign-factory (lambda (handle invoke) (lambda args (invoke handle args))))\n";
+
 fn prelude_cache_key() -> [u8; 16] {
     let mut inputs = Vec::new();
     for item in [
         env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
         b"steel::PRELUDE".as_slice(),
         steel::PRELUDE.as_bytes(),
+        RVIM_PRELUDE_BINDERS.as_bytes(),
     ] {
         inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
         inputs.extend_from_slice(item);
@@ -668,9 +676,21 @@ fn with_builtin_plugins(mut source: String) -> String {
     source
 }
 
+fn prelude_source() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| {
+        let mut s = String::with_capacity(steel::PRELUDE.len() + RVIM_PRELUDE_BINDERS.len());
+        s.push_str(steel::PRELUDE);
+        s.push_str(RVIM_PRELUDE_BINDERS);
+        s
+    })
+}
+
 pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Result<(), SteelErr> {
     let Some(cache) = prelude_cache_path() else {
-        return engine.compile_and_run_raw_program(steel::PRELUDE).map(drop);
+        return engine
+            .compile_and_run_raw_program(prelude_source())
+            .map(drop);
     };
     let key = prelude_cache_key();
     if let Some(SplitHotRead {
@@ -690,7 +710,7 @@ pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Resu
             .map(drop);
     }
     crate::startup::trace_steel_startup(c"Steel prelude compile");
-    let program = engine.compile_startup_source(steel::PRELUDE)?;
+    let program = engine.compile_startup_source(prelude_source())?;
     let encoded = engine.encode_prelude_program_split(&program);
     engine.run_compiled_startup(program)?;
     if let Ok((hot, cold)) = encoded

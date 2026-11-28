@@ -42,10 +42,14 @@ fn wrap_foreign_callback(callback: &ScriptFn) -> Result<SteelVal, SteelErr> {
     let factory = match FOREIGN_FACTORY.get() {
         Some(id) => id,
         None => {
-            let compiled = super::runtime::eval(
-                "(lambda (handle invoke) (lambda args (invoke handle args)))",
-                None,
-            )?;
+            let compiled = match super::runtime::global(super::config_cache::BINDER_FOREIGN_GLOBAL)
+            {
+                Ok(compiled) => compiled,
+                Err(_) => super::runtime::eval(
+                    "(lambda (handle invoke) (lambda args (invoke handle args)))",
+                    None,
+                )?,
+            };
             let id = super::register_ref(compiled)?;
             FOREIGN_FACTORY.set(Some(id));
             id

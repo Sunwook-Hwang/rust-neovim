@@ -33,10 +33,13 @@ pub(super) fn bound_value(value: SteelVal, method: SteelVal) -> Result<SteelVal>
     let factory = match BIND_METHOD.get() {
         Some(id) => id,
         None => {
-            let bind = crate::steel::eval(
-                "(lambda (invoke method value) (lambda args (invoke method value args)))",
-                None,
-            )?;
+            let bind = match crate::steel::global(crate::steel::BINDER_METHOD_GLOBAL) {
+                Ok(bind) => bind,
+                Err(_) => crate::steel::eval(
+                    "(lambda (invoke method value) (lambda args (invoke method value args)))",
+                    None,
+                )?,
+            };
             let id = crate::steel::register_ref(bind)?;
             BIND_METHOD.set(Some(id));
             id
