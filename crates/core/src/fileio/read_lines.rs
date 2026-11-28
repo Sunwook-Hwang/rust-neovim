@@ -14,6 +14,7 @@ pub(super) const UNKNOWN: i32 = -1;
 use crate::ffi::libc_ext::memchr;
 
 /// The enabled formats are counts while guessing, and boolean options thereafter.
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub(super) struct Formats {
     pub unix: i32,

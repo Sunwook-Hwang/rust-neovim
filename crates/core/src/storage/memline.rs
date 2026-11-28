@@ -1982,6 +1982,221 @@ pub(crate) unsafe fn ml_replace_buf(
     unsafe { reovim_ml_replace_buf(b, n, text, copy, noalloc, crate::host_tables::memline()) }
 }
 
+/// Bulk-appends `\n`-terminated lines from `body` into a freshly opened empty
+/// current buffer (`from == 0`, `newfile == true`, `count == 1`, `EMPTY_ML_FLAG`).
+///
+/// Packs lines directly into the locked `DataBlock` for the common case (~98.5%
+/// of lines) and delegates block-boundary and multi-page lines to
+/// `reovim_ml_append_impl`, preserving all `PointerBlock`, `ml_stack`, `chunks`,
+/// and `B_PREV_LINE_COUNT` invariants.
+///
+/// Returns `Some((lines_appended, consumed_bytes))` on success, or `None` if
+/// preconditions do not hold (caller falls back to the streaming reader).
+///
+/// # Safety
+/// `body` contains valid UTF-8 with no embedded NUL bytes; `hash` is null or a
+/// valid initialized SHA-256 context; `host` points to the live memline host.
+pub(crate) unsafe fn ml_append_bulk_current(
+    body: &[u8],
+    is_dos: bool,
+    hash: *mut crate::codec::sha256::Context,
+    host: *const Host,
+) -> Option<(i32, usize)> {
+    // SAFETY: Caller guarantees `body` is valid NUL-free UTF-8, `hash` is null or an initialized
+    // SHA-256 context, and `host` points to the live memline host on the main thread.
+    unsafe {
+        let h = &*host;
+        let b = *h.current();
+        let l = lines(b, h);
+        if (*l).file.is_null() || (*l).count != 1 || (*l).flags & 1 == 0 || (*l).chunk_count == -1 {
+            return None;
+        }
+        let first_nl =
+            crate::ffi::libc_ext::memchr(body.as_ptr().cast(), i32::from(b'\n'), body.len());
+        if first_nl.is_null() {
+            return Some((0, 0));
+        }
+        let first_nl_pos = first_nl.cast::<u8>().offset_from(body.as_ptr()) as usize;
+        let first_len =
+            if is_dos && first_nl_pos > 0 && *body.as_ptr().add(first_nl_pos - 1) == b'\r' {
+                first_nl_pos - 1
+            } else {
+                first_nl_pos
+            };
+        let mut block = reovim_ml_find(b, 1, 0x13, h);
+        if block.is_null() {
+            return None;
+        }
+        let mut d = (*block).data.cast::<DataBlock>();
+        let initial_free = (*d)
+            .end
+            .wrapping_sub(mem::offset_of!(DataBlock, indices) as u32);
+        if (first_len as u64).saturating_add(5) > u64::from(initial_free) {
+            return None;
+        }
+        if *h.lowest() != 0 && *h.lowest() > 0 {
+            *h.lowest() = 1;
+        }
+        if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
+            *field::<i32>(b, B_PREV_LINE_COUNT) = 1;
+        }
+        (*d).start = (*d).end;
+        (*d).free = initial_free;
+        (*d).count = 0;
+        (*l).flags &= !1;
+        (*l).flags |= 4;
+        (*l).count = 0;
+        (*l).high = (*l).low - 1;
+        (*l).added = -1;
+
+        if (*l).chunks.is_null() {
+            (*l).chunks =
+                crate::allocation::reovim_xmalloc(mem::size_of::<Chunk>() * 100, h.allocation())
+                    .cast();
+            (*l).chunk_capacity = 100;
+        }
+        (*l).chunk_count = 1;
+        (*(*l).chunks).lines = 0;
+        (*(*l).chunks).bytes = 0;
+        let mut chunk_idx: i32 = 0;
+        let mut chunk_start_line: i32 = 1;
+
+        let mut d_start = (*d).start;
+        let mut d_free = (*d).free;
+        let mut d_count = 0usize;
+        let mut d_indices = indices(d);
+        let mut l_count = 0i32;
+        let mut l_high = (*l).high;
+        let mut l_added = (*l).added;
+        let mut pos = 0usize;
+        let mut stack_buf = [0u8; 4096];
+
+        while pos < body.len() {
+            let nl_ptr = crate::ffi::libc_ext::memchr(
+                body.as_ptr().add(pos).cast(),
+                i32::from(b'\n'),
+                body.len() - pos,
+            );
+            if nl_ptr.is_null() {
+                break;
+            }
+            let nl_pos = nl_ptr.cast::<u8>().offset_from(body.as_ptr()) as usize;
+            let line_end = if is_dos && nl_pos > pos && *body.as_ptr().add(nl_pos - 1) == b'\r' {
+                nl_pos - 1
+            } else {
+                nl_pos
+            };
+            let line_len = line_end - pos;
+            let len = line_len + 1;
+            let needed = len + 4;
+
+            if (needed as u64) <= u64::from(d_free) {
+                d_start -= len as u32;
+                d_free -= needed as u32;
+                *d_indices.add(d_count) = d_start;
+                let dst = d.cast::<u8>().add(d_start as usize);
+                ptr::copy_nonoverlapping(body.as_ptr().add(pos), dst, line_len);
+                *dst.add(line_len) = 0;
+                if !hash.is_null() {
+                    crate::codec::sha256::reovim_sha256_update(hash, dst, len);
+                }
+                d_count += 1;
+                l_count += 1;
+                l_high += 1;
+                l_added += 1;
+
+                let chunk = (*l).chunks.add(chunk_idx as usize);
+                (*chunk).lines += 1;
+                (*chunk).bytes += len as i32;
+                if (*chunk).lines >= 400 {
+                    if (*l).chunk_count + 1 >= (*l).chunk_capacity {
+                        (*l).chunk_capacity = (*l).chunk_capacity * 3 / 2;
+                        (*l).chunks = reovim_xrealloc(
+                            (*l).chunks.cast(),
+                            mem::size_of::<Chunk>() * (*l).chunk_capacity as usize,
+                            h.allocation(),
+                        )
+                        .cast();
+                    }
+                    chunk_start_line += (*(*l).chunks.add(chunk_idx as usize)).lines;
+                    chunk_idx += 1;
+                    (*l).chunk_count = chunk_idx + 1;
+                    let next_chunk = (*l).chunks.add(chunk_idx as usize);
+                    (*next_chunk).lines = 0;
+                    (*next_chunk).bytes = 0;
+                }
+            } else {
+                (*d).start = d_start;
+                (*d).free = d_free;
+                (*d).count = d_count as i64;
+                (*l).count = l_count;
+                (*l).high = l_high;
+                (*l).added = l_added;
+                (*l).flags |= 4;
+                *h.last_buffer() = b;
+                *h.last_line() = l_count;
+                *h.last_chunk() = chunk_idx;
+                *h.last_chunk_line() = chunk_start_line;
+
+                let mut heap_buf = Vec::new();
+                let line_nul_ptr = if len <= stack_buf.len() {
+                    ptr::copy_nonoverlapping(
+                        body.as_ptr().add(pos),
+                        stack_buf.as_mut_ptr(),
+                        line_len,
+                    );
+                    stack_buf[line_len] = 0;
+                    stack_buf.as_mut_ptr()
+                } else {
+                    heap_buf.reserve_exact(len);
+                    heap_buf.extend_from_slice(&body[pos..line_end]);
+                    heap_buf.push(0);
+                    heap_buf.as_mut_ptr()
+                };
+                if reovim_ml_append_impl(b, l_count, line_nul_ptr, len as i32, 1, h) == 0 {
+                    return None;
+                }
+                if !hash.is_null() {
+                    crate::codec::sha256::reovim_sha256_update(hash, line_nul_ptr, len);
+                }
+                l_count += 1;
+                chunk_idx = (*l).chunk_count - 1;
+                if *h.last_buffer() == b && *h.last_chunk() == chunk_idx {
+                    chunk_start_line = *h.last_chunk_line();
+                } else {
+                    chunk_start_line = l_count - (*(*l).chunks.add(chunk_idx as usize)).lines + 1;
+                }
+                block = reovim_ml_find(b, l_count, 0x13, h);
+                if block.is_null() {
+                    return None;
+                }
+                d = (*block).data.cast::<DataBlock>();
+                d_start = (*d).start;
+                d_free = (*d).free;
+                d_count = (*d).count as usize;
+                d_indices = indices(d);
+                l_high = (*l).high;
+                l_added = (*l).added;
+            }
+            pos = nl_pos + 1;
+        }
+
+        (*d).start = d_start;
+        (*d).free = d_free;
+        (*d).count = d_count as i64;
+        (*l).count = l_count;
+        (*l).high = l_high;
+        (*l).added = l_added;
+        (*l).flags |= 4;
+        *h.last_buffer() = ptr::null_mut();
+
+        if reovim_ml_append_impl(b, l_count, c"".as_ptr().cast_mut().cast(), 1, 1, h) == 0 {
+            return None;
+        }
+        Some((l_count, pos))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{

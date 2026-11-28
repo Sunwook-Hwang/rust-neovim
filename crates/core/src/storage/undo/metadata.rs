@@ -100,6 +100,23 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
         result
     }
 }
+/// Returns whether a readable undofile already exists on disk for `filename`.
+///
+/// # Safety
+/// `filename` is nullable or NUL-terminated.
+pub(crate) unsafe fn has_undofile(filename: *const u8) -> bool {
+    // SAFETY: Caller guarantees `filename` is null or NUL-terminated; `file_name` returns a
+    // Native-owned allocation which we free immediately via `reovim_xfree`.
+    unsafe {
+        let path = file_name(filename, true);
+        if path.is_null() {
+            false
+        } else {
+            allocation::reovim_xfree(path.cast(), retired::reovim_storage_undo_host.allocation());
+            true
+        }
+    }
+}
 unsafe fn number(d: *mut Dict, key: &[u8], n: i64) {
     unsafe {
         let vh: *const ValueHost = (&raw const retired::reovim_value_host).cast();

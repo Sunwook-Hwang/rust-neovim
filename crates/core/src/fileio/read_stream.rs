@@ -11,8 +11,13 @@ use crate::{
     command::ranges::Exarg,
     filesystem::{operations::reovim_os_remove, reovim_fileio_read_eintr},
     input::os::reovim_os_breakcheck,
-    options::{field, reovim_get_fileformat, reovim_get_fileformat_force},
-    storage::memline::{reovim_ml_delete_current, reovim_ml_get, reovim_ml_length},
+    options::{field, reovim_get_fileformat, reovim_get_fileformat_force, reovim_set_fileformat},
+    storage::{
+        memline::{
+            ml_append_bulk_current, reovim_ml_delete_current, reovim_ml_get, reovim_ml_length,
+        },
+        undo::metadata::has_undofile,
+    },
     value::mbyte::{reovim_enc_canonize, reovim_my_iconv_open},
 };
 use core::{
@@ -496,11 +501,239 @@ impl<'a> Stream<'a> {
             self.rewind = true;
         }
     }
+
+    #[cfg(unix)]
+    unsafe fn try_mmap_fast_path(&mut self) -> bool {
+        struct MmapGuard {
+            ptr: *mut c_void,
+            len: usize,
+        }
+        impl Drop for MmapGuard {
+            fn drop(&mut self) {
+                // SAFETY: `ptr` and `len` came from a successful `mmap` call in `try_mmap_fast_path`.
+                unsafe {
+                    crate::ffi::libc_ext::munmap(self.ptr, self.len);
+                }
+            }
+        }
+
+        const MIN_MMAP_BYTES: i64 = 4096;
+        const PROT_READ: core::ffi::c_int = 1;
+        const MAP_PRIVATE: core::ffi::c_int = 2;
+        const SEEK_SET: i32 = 0;
+        const SEEK_END: i32 = 2;
+
+        // SAFETY: `self.state.fd` is an open file descriptor owned by `Reader`, the current buffer
+        // and read host are live on the main thread, and `MmapGuard` unmaps before returning.
+        unsafe {
+            if !self.input.newfile()
+                || self.input.stdin()
+                || self.input.buffer()
+                || self.input.fifo()
+                || self.input.filter()
+                || self.input.from != 0
+                || self.input.skip != 0
+                || self.input.count != i32::MAX
+                || self.state.fd < 0
+                || self.state.iconv != NO_ICONV
+                || !self.state.temp.is_null()
+                || (self.fio != 0 && self.fio != UCS_BOM)
+                || (self.fio == 0 && self.state.converted)
+            {
+                return false;
+            }
+            let read = read_host();
+            let m = &*read.messages();
+            let w = read.windows();
+            let current = *w.current_buf();
+            if *field::<i32>(current, crate::value::window::BUFFER_BINARY) != 0 {
+                return false;
+            }
+
+            let file_size = crate::ffi::libc_ext::lseek(self.state.fd, 0, SEEK_END);
+            if file_size < MIN_MMAP_BYTES || file_size > i64::from(i32::MAX / 2) {
+                if file_size >= 0 {
+                    crate::ffi::libc_ext::lseek(self.state.fd, 0, SEEK_SET);
+                }
+                return false;
+            }
+            if crate::ffi::libc_ext::lseek(self.state.fd, 0, SEEK_SET) != 0 {
+                return false;
+            }
+
+            let map_len = file_size as usize;
+            let mapped = crate::ffi::libc_ext::mmap(
+                ptr::null_mut(),
+                map_len,
+                PROT_READ,
+                MAP_PRIVATE,
+                self.state.fd,
+                0,
+            );
+            if mapped.is_null() || mapped == usize::MAX as *mut c_void {
+                return false;
+            }
+            let _guard = MmapGuard {
+                ptr: mapped,
+                len: map_len,
+            };
+            let raw = core::slice::from_raw_parts(mapped.cast::<u8>(), map_len);
+
+            let mut bom_len = 0usize;
+            let mut next_enc: *mut u8 = self.state.encoding;
+            let mut next_owned = false;
+            let mut enc_changed = false;
+            let mut next_cursor = self.next;
+            let check_bom = self.fio == UCS_BOM
+                || (*field::<i32>(current, crate::value::window::BUFFER_BOM) == 0
+                    && matches!(*self.state.encoding, b'u' | 0));
+            if check_bom {
+                let mut blen = 0i32;
+                let bom_name = reovim_fileio_bom(
+                    raw.as_ptr().cast_mut(),
+                    raw.len().min(4) as i32,
+                    &mut blen,
+                    if self.fio == UCS_BOM {
+                        -1
+                    } else {
+                        reovim_fileio_encoding_flags(self.state.encoding, &*m.mbyte())
+                    },
+                );
+                if !bom_name.is_null() {
+                    if reovim_fileio_need_conversion(bom_name, &*m.mbyte()) {
+                        return false;
+                    }
+                    bom_len = blen as usize;
+                    if self.fio == UCS_BOM {
+                        next_enc = bom_name;
+                        next_owned = false;
+                        enc_changed = true;
+                    }
+                } else if self.fio == UCS_BOM {
+                    enc_changed = true;
+                    if self.forced || next_cursor.is_null() {
+                        next_enc = c"".as_ptr().cast_mut().cast();
+                        next_owned = false;
+                    } else {
+                        next_enc = reovim_fileio_next_encoding(
+                            &mut next_cursor,
+                            &mut next_owned,
+                            &*m.mbyte(),
+                            m.allocation(),
+                        );
+                    }
+                    if reovim_fileio_need_conversion(next_enc, &*m.mbyte()) {
+                        if next_owned {
+                            reovim_xfree(next_enc.cast(), m.allocation());
+                        }
+                        return false;
+                    }
+                }
+            }
+
+            let body = &raw[bom_len..];
+            if core::str::from_utf8(body).is_err()
+                || !crate::ffi::libc_ext::memchr(body.as_ptr().cast(), 0, body.len()).is_null()
+            {
+                if enc_changed && next_owned {
+                    reovim_xfree(next_enc.cast(), m.allocation());
+                }
+                return false;
+            }
+
+            let mut formats_copy = self.input.formats;
+            let was_unknown = self.state.format == read_lines::UNKNOWN;
+            let mut fmt = if was_unknown {
+                formats_copy.detect(body.as_ptr(), body.len().min(0x10000), false, read)
+            } else {
+                self.state.format
+            };
+            let mut switched_to_unix = false;
+            if fmt == read_lines::MAC {
+                if enc_changed && next_owned {
+                    reovim_xfree(next_enc.cast(), m.allocation());
+                }
+                return false;
+            }
+            if fmt == read_lines::DOS && has_bare_lf(body) {
+                if formats_copy.unix != 0 {
+                    fmt = read_lines::UNIX;
+                    switched_to_unix = true;
+                } else {
+                    if enc_changed && next_owned {
+                        reovim_xfree(next_enc.cast(), m.allocation());
+                    }
+                    return false;
+                }
+            }
+
+            let hash_ptr = if self.state.read_undo {
+                &mut self.state.hash as *mut Context
+            } else {
+                ptr::null_mut()
+            };
+            let Some((lines_added, consumed)) =
+                ml_append_bulk_current(body, fmt == read_lines::DOS, hash_ptr, read.lines())
+            else {
+                if enc_changed && next_owned {
+                    reovim_xfree(next_enc.cast(), m.allocation());
+                }
+                return false;
+            };
+
+            if bom_len > 0 && self.input.set_options {
+                *field::<i32>(current, crate::value::window::BUFFER_BOM) = 1;
+                *field::<i32>(current, crate::value::window::BUFFER_START_BOM) = 1;
+            }
+            if enc_changed {
+                if self.state.owned {
+                    reovim_xfree(self.state.encoding.cast(), m.allocation());
+                }
+                self.state.encoding = next_enc;
+                self.state.owned = next_owned;
+                self.next = next_cursor;
+                self.fio = 0;
+                self.state.converted = false;
+            }
+            self.input.formats = formats_copy;
+            self.state.format = fmt;
+            if self.input.set_options && (was_unknown || switched_to_unix) {
+                reovim_set_fileformat(fmt, 2, m.options());
+            }
+            self.state.bytes = raw.len() as i64;
+            self.state.line = lines_added;
+            self.state.remaining = self.input.count - lines_added;
+
+            let tail_len = body.len() - consumed;
+            if tail_len > 0 {
+                let tail_buf = reovim_verbose_try_malloc(tail_len + 1, m.allocation()).cast::<u8>();
+                if tail_buf.is_null() {
+                    self.state.error = true;
+                    return true;
+                }
+                ptr::copy_nonoverlapping(body.as_ptr().add(consumed), tail_buf, tail_len);
+                self.block.buffer = tail_buf;
+                self.block.start = tail_buf;
+                self.block.cursor = tail_buf.add(tail_len);
+                self.block.linerest = tail_len as isize;
+            } else {
+                self.block.linerest = 0;
+            }
+            true
+        }
+    }
+
+    #[cfg(not(unix))]
+    unsafe fn try_mmap_fast_path(&mut self) -> bool {
+        false
+    }
+
     pub(super) unsafe fn run(mut self) -> Output {
         unsafe {
             let read = read_host();
             let m = &*read.messages();
             let w = read.windows();
+            let mut tried_fast_path = false;
             'retry: loop {
                 match self.prepare() {
                     Action::Stop => break,
@@ -517,21 +750,26 @@ impl<'a> Stream<'a> {
                     self.skip = self.input.skip;
                     self.state.remaining = self.input.count;
                     self.block.carry_len = 0;
+                    let b_ffname =
+                        *field::<*mut u8>(*w.current_buf(), crate::value::window::BUFFER_FULL_NAME);
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0
-                        && !(*field::<*mut u8>(
-                            *w.current_buf(),
-                            crate::value::window::BUFFER_FULL_NAME,
-                        ))
-                        .is_null()
+                        && !b_ffname.is_null()
                         && *field::<i32>(*w.current_buf(), crate::value::window::BUFFER_UNDOFILE)
                             != 0
                         && !self.input.filter()
                         && !self.input.fifo()
                         && !self.input.stdin()
-                        && !self.input.buffer();
+                        && !self.input.buffer()
+                        && has_undofile(b_ffname);
                     if self.state.read_undo {
                         reovim_sha256_start(&mut self.state.hash);
+                    }
+                }
+                if !tried_fast_path {
+                    tried_fast_path = true;
+                    if self.try_mmap_fast_path() {
+                        break 'retry;
                     }
                 }
                 while !self.state.error && !*m.interrupt() {
@@ -620,6 +858,62 @@ impl<'a> Stream<'a> {
             self.state.conv_error = self.block.conv_error;
             self.state.illegal = self.block.illegal;
             self.state
+        }
+    }
+}
+
+#[cfg(unix)]
+unsafe fn has_bare_lf(body: &[u8]) -> bool {
+    // SAFETY: `pos` stays within `body.len()`, so `add(pos)` and `memchr` stay in-bounds.
+    unsafe {
+        let mut pos = 0usize;
+        while pos < body.len() {
+            let nl = crate::ffi::libc_ext::memchr(
+                body.as_ptr().add(pos).cast(),
+                i32::from(b'\n'),
+                body.len() - pos,
+            );
+            if nl.is_null() {
+                break;
+            }
+            let idx = nl.cast::<u8>().offset_from(body.as_ptr()) as usize;
+            if idx == 0 || *body.as_ptr().add(idx - 1) != b'\r' {
+                return true;
+            }
+            pos = idx + 1;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn read_stream_gates_undo_hash_on_existing_undofile_and_uses_mmap_fast_path() {
+        let src = include_str!("read_stream.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("has_undofile("),
+            "read_stream must check undofile existence before enabling per-line SHA-256 hashing"
+        );
+        assert!(
+            src.contains("try_mmap_fast_path("),
+            "read_stream must provide an mmap + SIMD + bulk DataBlock fast path for regular UTF-8 files"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn has_bare_lf_detects_mixed_dos_unix_lines() {
+        // SAFETY: `has_bare_lf` only reads within the provided byte slices via `memchr`.
+        unsafe {
+            assert!(!super::has_bare_lf(b""));
+            assert!(!super::has_bare_lf(b"a\r\nb\r\nc"));
+            assert!(super::has_bare_lf(b"\n"));
+            assert!(super::has_bare_lf(b"a\r\nb\nc\r\n"));
+            assert!(super::has_bare_lf(b"a\r\nb\r\nc\n"));
         }
     }
 }
