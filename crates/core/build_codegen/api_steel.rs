@@ -56,7 +56,77 @@ pub fn render_steel_api_bindings_rs_with_resolver(
     model: &ApiDispatchModel,
     resolver: &DirectSymbolIndex,
 ) -> String {
-    let mut code = String::new();
+    let mut code = String::from(
+        "#[cold]\n\
+         #[inline(never)]\n\
+         fn steel_api_arity_err(nargs: usize) -> SteelErr {\n\
+         \x20   let plural = if nargs == 1 { \"\" } else { \"s\" };\n\
+         \x20   SteelErr::new(ErrorKind::ArityMismatch, format!(\"Expected {nargs} argument{plural}\"))\n\
+         }\n\
+         #[cold]\n\
+         #[inline(never)]\n\
+         fn steel_api_fast_err(api_name: &'static str) -> SteelErr {\n\
+         \x20   SteelErr::new(\n\
+         \x20       ErrorKind::Generic,\n\
+         \x20       format!(\"E5560: {api_name} must not be called in a fast event context\"),\n\
+         \x20   )\n\
+         }\n\
+         #[cold]\n\
+         #[inline(never)]\n\
+         fn steel_api_panic_err(api_name: &'static str) -> SteelErr {\n\
+         \x20   SteelErr::new(ErrorKind::Generic, format!(\"internal panic in {api_name}\"))\n\
+         }\n\
+         #[inline(never)]\n\
+         fn run_steel_api_ref(\n\
+         \x20   api_name: &'static str,\n\
+         \x20   args: &[SteelVal],\n\
+         \x20   nargs: usize,\n\
+         \x20   fast: bool,\n\
+         \x20   textlock_mode: u8,\n\
+         \x20   body: &mut dyn FnMut(&mut ApiError, &mut *const u8) -> Result<SteelVal, SteelErr>,\n\
+         ) -> Result<SteelVal, SteelErr> {\n\
+         \x20   std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n\
+         \x20       if args.len() != nargs {\n\
+         \x20           return Err(steel_api_arity_err(nargs));\n\
+         \x20       }\n\
+         \x20       if !fast && !crate::steel::is_deferred_safe() {\n\
+         \x20           return Err(steel_api_fast_err(api_name));\n\
+         \x20       }\n\
+         \x20       // SAFETY: Generated Neovim API wrapper runs on the main editor thread.\n\
+         \x20       unsafe {\n\
+         \x20           let mut err = ApiError {\n\
+         \x20               kind: -1,\n\
+         \x20               message: core::ptr::null_mut(),\n\
+         \x20           };\n\
+         \x20           let mut err_param: *const u8 = core::ptr::null();\n\
+         \x20           if textlock_mode == 1 && text_locked() {\n\
+         \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), get_text_locked_msg());\n\
+         \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+         \x20           } else if textlock_mode == 2\n\
+         \x20               && (*(&raw const textlock).cast::<i32>() != 0 || expr_map_locked())\n\
+         \x20           {\n\
+         \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
+         \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+         \x20           }\n\
+         \x20           body(&mut err, &mut err_param)\n\
+         \x20       }\n\
+         \x20   }))\n\
+         \x20   .unwrap_or_else(|_| Err(steel_api_panic_err(api_name)))\n\
+         }\n\
+         #[inline(never)]\n\
+         fn run_steel_api_ctx(\n\
+         \x20   ctx: &mut VmCore<'_>,\n\
+         \x20   api_name: &'static str,\n\
+         \x20   args: &[SteelVal],\n\
+         \x20   nargs: usize,\n\
+         \x20   fast: bool,\n\
+         \x20   textlock_mode: u8,\n\
+         \x20   body: &mut dyn FnMut(&mut ApiError, &mut *const u8) -> Result<SteelVal, SteelErr>,\n\
+         ) -> Option<Result<SteelVal, SteelErr>> {\n\
+         \x20   let _vm_guard = crate::steel::push_vm_core(ctx);\n\
+         \x20   Some(run_steel_api_ref(api_name, args, nargs, fast, textlock_mode, body))\n\
+         }\n",
+    );
     let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
     let mut registered: Vec<(String, String, usize, bool)> = Vec::new();
 
@@ -73,26 +143,34 @@ pub fn render_steel_api_bindings_rs_with_resolver(
     writeln!(
         code,
         "pub(crate) fn build_api_module() -> BuiltInModule {{\n\
-         \x20   let mut module = BuiltInModule::new(\"rvim/api\");"
+         \x20   const DEFS: &[(&str, BuiltInFunctionType, usize)] = &["
     )
     .unwrap();
     for (binding, api, nargs, is_ref) in &registered {
         let fn_kind = if *is_ref { "Reference" } else { "Context" };
         writeln!(
             code,
-            "    module.register_native_fn_definition(NativeFunctionDefinition {{\n\
-             \x20       name: \"{api}\",\n\
-             \x20       aliases: &[],\n\
-             \x20       func: BuiltInFunctionType::{fn_kind}({binding}),\n\
-             \x20       arity: Arity::Exact({nargs}),\n\
-             \x20       doc: None,\n\
-             \x20       is_const: false,\n\
-             \x20       signature: None,\n\
-             \x20   }});"
+            "        (\"{api}\", BuiltInFunctionType::{fn_kind}({binding}), {nargs}),"
         )
         .unwrap();
     }
-    code.push_str("    module\n}\n");
+    code.push_str(
+        "    ];\n\
+         \x20   let mut module = BuiltInModule::new(\"rvim/api\");\n\
+         \x20   for &(name, func, nargs) in DEFS {\n\
+         \x20       module.register_native_fn_definition(NativeFunctionDefinition {\n\
+         \x20           name,\n\
+         \x20           aliases: &[],\n\
+         \x20           func,\n\
+         \x20           arity: Arity::Exact(nargs),\n\
+         \x20           doc: None,\n\
+         \x20           is_const: false,\n\
+         \x20           signature: None,\n\
+         \x20       });\n\
+         \x20   }\n\
+         \x20   module\n\
+         }\n",
+    );
 
     let header = render_extern_header_with_resolver(&extern_fns, resolver);
     format!("{header}{code}")
@@ -110,7 +188,6 @@ fn emit_steel_api_fn(
     let borrowed_buffer_lines = api_name == "nvim_buf_set_lines";
     let direct_context_call = matches!(api_name.as_str(), "nvim_buf_call" | "nvim_win_call");
     let nargs = f.parameters.len();
-    let plural = if nargs == 1 { "" } else { "s" };
 
     enum ArgKind {
         KeyDict {
@@ -195,7 +272,7 @@ fn emit_steel_api_fn(
     }
     if f.can_fail {
         extern_params.push("*mut ApiError".to_owned());
-        rust_call_args.push("&mut err".to_owned());
+        rust_call_args.push("err".to_owned());
     }
 
     let ret_rust_ty = c_api_type_to_rust(&f.return_type);
@@ -205,23 +282,23 @@ fn emit_steel_api_fn(
             .or_insert((extern_params, ret_rust_ty.clone()));
     }
 
-    let arity_cond = if nargs == 0 {
-        "!args.is_empty()".to_owned()
+    let textlock_mode: u8 = if f.textlock {
+        1
+    } else if f.textlock_allow_cmdwin {
+        2
     } else {
-        format!("args.len() != {nargs}")
+        0
     };
+    let fast = f.fast;
     if is_ref {
         writeln!(
             code,
             "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
              fn {fn_name}(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {{\n\
-             \x20   std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{\n\
-             \x20       if {arity_cond} {{\n\
-             \x20           return Err(SteelErr::new(\n\
-             \x20               ErrorKind::ArityMismatch,\n\
-             \x20               \"Expected {nargs} argument{plural}\".into(),\n\
-             \x20           ));\n\
-             \x20       }}"
+             \x20   run_steel_api_ref(\"{api_name}\", args, {nargs}, {fast}, {textlock_mode}, &mut |err, err_param| {{\n\
+             \x20       // SAFETY: Generated Neovim API wrapper obeys the C/Rust API ABI, owns its\n\
+             \x20       // per-call `ArenaGuard`, and runs on the main editor thread.\n\
+             \x20       unsafe {{"
         )
         .unwrap();
     } else {
@@ -229,62 +306,16 @@ fn emit_steel_api_fn(
             code,
             "#[allow(unused_variables, unused_mut, unused_assignments)]\n\
              fn {fn_name}(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {{\n\
-             \x20   let _vm_guard = crate::steel::push_vm_core(ctx);\n\
-             \x20   Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{\n\
-             \x20       if {arity_cond} {{\n\
-             \x20           return Err(SteelErr::new(\n\
-             \x20               ErrorKind::ArityMismatch,\n\
-             \x20               \"Expected {nargs} argument{plural}\".into(),\n\
-             \x20           ));\n\
-             \x20       }}"
+             \x20   run_steel_api_ctx(ctx, \"{api_name}\", args, {nargs}, {fast}, {textlock_mode}, &mut |err, err_param| {{\n\
+             \x20       // SAFETY: Generated Neovim API wrapper obeys the C/Rust API ABI, owns its\n\
+             \x20       // per-call `ArenaGuard`, and runs on the main editor thread.\n\
+             \x20       unsafe {{"
         )
         .unwrap();
     }
-
-    if !f.fast {
-        writeln!(
-            code,
-            "        if !crate::steel::is_deferred_safe() {{\n\
-             \x20           return Err(SteelErr::new(\n\
-             \x20               ErrorKind::Generic,\n\
-             \x20               \"E5560: {api_name} must not be called in a fast event context\".into(),\n\
-             \x20           ));\n\
-             \x20       }}"
-        )
-        .unwrap();
-    }
-
-    writeln!(
-        code,
-        "        // SAFETY: Generated Neovim API wrapper obeys the C/Rust API ABI, owns its\n\
-         \x20       // per-call `ArenaGuard` and `ApiError`, and runs on the main editor thread.\n\
-         \x20       unsafe {{\n\
-         \x20           let mut err = ApiError {{\n\
-         \x20               kind: -1,\n\
-         \x20               message: core::ptr::null_mut(),\n\
-         \x20           }};\n\
-         \x20           let mut err_param: *const u8 = core::ptr::null();"
-    )
-    .unwrap();
 
     if !direct_buffer_lines && !direct_context_call {
         code.push_str("            let mut arena = ArenaGuard::new();\n");
-    }
-
-    if f.textlock {
-        code.push_str(
-            "            if text_locked() {\n\
-             \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), get_text_locked_msg());\n\
-             \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
-             \x20           }\n",
-        );
-    } else if f.textlock_allow_cmdwin {
-        code.push_str(
-            "            if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {\n\
-             \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
-             \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
-             \x20           }\n",
-        );
     }
 
     for kind in &arg_kinds {
@@ -302,12 +333,12 @@ fn emit_steel_api_fn(
                      \x20               &args[{idx}],\n\
                      \x20               (&raw mut arg{idx}).cast(),\n\
                      \x20               {kty}_get_field,\n\
-                     \x20               (&raw mut err_param).cast(),\n\
+                     \x20               (err_param as *mut *const u8).cast(),\n\
                      \x20               arena.as_mut_ptr(),\n\
-                     \x20               &mut err,\n\
+                     \x20               err,\n\
                      \x20           );\n\
                      \x20           if err.kind != -1 {{\n\
-                     \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                     \x20               return Err(api_error_to_steel(err, *err_param));\n\
                      \x20           }}"
                 )
                 .unwrap();
@@ -329,10 +360,10 @@ fn emit_steel_api_fn(
                 };
                 writeln!(
                     code,
-                    "            let arg{idx}: {rust_ty} = {conv_fn}(&args[{idx}], {arena_arg}&mut err);\n\
+                    "            let arg{idx}: {rust_ty} = {conv_fn}(&args[{idx}], {arena_arg}err);\n\
                      \x20           if err.kind != -1 {{\n\
-                     \x20               err_param = c\"{}\".as_ptr().cast();\n\
-                     \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                     \x20               *err_param = c\"{}\".as_ptr().cast();\n\
+                     \x20               return Err(api_error_to_steel(err, *err_param));\n\
                      \x20           }}",
                     escape_rust_cstr(err_param)
                 )
@@ -368,9 +399,9 @@ fn emit_steel_api_fn(
         writeln!(code, "            {helper}(arg0, &args[1])").unwrap();
     } else if direct_buffer_lines {
         code.push_str(
-            "            let ret = crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, &mut err);\n\
+            "            let ret = crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, err);\n\
              \x20           if err.kind != -1 {\n\
-             \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+             \x20               return Err(api_error_to_steel(err, *err_param));\n\
              \x20           }\n\
              \x20           Ok(ret)\n",
         );
@@ -379,7 +410,7 @@ fn emit_steel_api_fn(
             code,
             "            {call_expr};\n\
              \x20           if err.kind != -1 {{\n\
-             \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+             \x20               return Err(api_error_to_steel(err, *err_param));\n\
              \x20           }}\n\
              \x20           Ok(SteelVal::Void)"
         )
@@ -412,7 +443,7 @@ fn emit_steel_api_fn(
                 code,
                 "            if err.kind != -1 {{\n\
                  \x20               api_free_{}(ret);\n\
-                 \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                 \x20               return Err(api_error_to_steel(err, *err_param));\n\
                  \x20           }}\n\
                  \x20           let out = {convert_expr};\n\
                  \x20           api_free_{}(ret);\n\
@@ -432,7 +463,7 @@ fn emit_steel_api_fn(
             writeln!(
                 code,
                 "            if err.kind != -1 {{\n\
-                 \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                 \x20               return Err(api_error_to_steel(err, *err_param));\n\
                  \x20           }}\n\
                  \x20           let out = {convert_expr};\n\
                  \x20           crate::api::helpers::entry_api_luarefs_free_{}(ret);\n\
@@ -444,7 +475,7 @@ fn emit_steel_api_fn(
             writeln!(
                 code,
                 "            if err.kind != -1 {{\n\
-                 \x20               return Err(api_error_to_steel(&mut err, err_param));\n\
+                 \x20               return Err(api_error_to_steel(err, *err_param));\n\
                  \x20           }}\n\
                  \x20           Ok({convert_expr})"
             )
@@ -452,21 +483,5 @@ fn emit_steel_api_fn(
         }
     }
 
-    let closing = if is_ref {
-        "    })\n}\n"
-    } else {
-        "    }))\n}\n"
-    };
-    writeln!(
-        code,
-        "        }}\n\
-         \x20   }}))\n\
-         \x20   .unwrap_or_else(|_| {{\n\
-         \x20       Err(SteelErr::new(\n\
-         \x20           ErrorKind::Generic,\n\
-         \x20           \"internal panic in {api_name}\".into(),\n\
-         \x20       ))\n\
-         {closing}"
-    )
-    .unwrap();
+    code.push_str("        }\n    })\n}\n");
 }
