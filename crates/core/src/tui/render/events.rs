@@ -13,6 +13,39 @@ use crate::{
     ui_client::reovim_ui_client_set_size,
 };
 
+use core::cell::RefCell;
+
+const LINE_FLAG_WRAP: i32 = 1;
+
+thread_local! {
+    static PENDING_WRAPS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+}
+
+fn mark_pending_wrap(row: i32) {
+    PENDING_WRAPS.with(|w| {
+        let mut w = w.borrow_mut();
+        if !w.contains(&row) {
+            w.push(row);
+        }
+    });
+}
+
+fn take_pending_wrap(row: i32) -> bool {
+    PENDING_WRAPS.with(|w| {
+        let mut w = w.borrow_mut();
+        if let Some(pos) = w.iter().position(|&r| r == row) {
+            w.swap_remove(pos);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+fn clear_pending_wraps() {
+    PENDING_WRAPS.with(|w| w.borrow_mut().clear());
+}
+
 #[repr(C)]
 pub(in crate::tui) struct Layout {
     pub(in crate::tui) row: usize,
@@ -63,10 +96,30 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
     right: i32,
 ) {
     unsafe {
+        if top >= bot || left >= right {
+            return;
+        }
         let v = regions(tui);
         for i in 0..(*v).size {
             let r = &mut *(*v).items.add(i);
-            if top <= r.bot && bot >= r.top && left <= r.right && right >= r.left {
+            // Already fully covered by an existing dirty rectangle.
+            if r.top <= top && bot <= r.bot && r.left <= left && right <= r.right {
+                return;
+            }
+            // New rectangle fully covers an existing one: replace in place.
+            if top <= r.top && r.bot <= bot && left <= r.left && r.right <= right {
+                *r = Rect {
+                    top,
+                    bot,
+                    left,
+                    right,
+                };
+                return;
+            }
+            // Exact-width vertical strip merge or exact-height horizontal strip merge.
+            if (r.left == left && r.right == right && top <= r.bot && bot >= r.top)
+                || (r.top == top && r.bot == bot && left <= r.right && right >= r.left)
+            {
                 r.top = top.min(r.top);
                 r.bot = bot.max(r.bot);
                 r.left = left.min(r.left);
@@ -97,6 +150,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, hei
     unsafe {
         let h = super::super::retired::grid_events_host();
         let g = grid(tui);
+        clear_pending_wraps();
         ugrid_resize(g, width as i32, height as i32);
         let v = regions(tui);
         for i in 0..(*v).size {
@@ -126,6 +180,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
         ugrid_clear(grid(tui));
         reovim_grid_schar_cache_clear_if_full(unpacker::unpacker_hf::grid());
         (*regions(tui)).size = 0;
+        clear_pending_wraps();
         reovim_tui_clear_region(tui, 0, read(tui, h.height), 0, read(tui, h.width), 0);
     }
 }
@@ -169,6 +224,13 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_scroll(
         );
         let fullwidth = left == 0 && right == read::<i32>(tui, r.width) - 1;
         let full = fullwidth && top == 0 && bot == read::<i32>(tui, r.height) - 1;
+        if (*regions(tui)).size > 0 {
+            if region_covered_by_invalid(tui, top, bot + 1, left, right + 1) {
+                ugrid_scroll(grid(tui), top, bot, left, right, rows as i32);
+                return;
+            }
+            flush_invalid_regions(tui);
+        }
         ugrid_scroll(grid(tui), top, bot, left, right, rows as i32);
         let lr = read::<bool>(tui, super::super::retired::modes().margins)
             && read::<bool>(tui, h.can_set_lr_margin);
@@ -287,6 +349,68 @@ unsafe fn print_cells(tui: Tui, row: i32, left: i32, right: i32) {
         }
     }
 }
+unsafe fn region_covered_by_invalid(tui: Tui, top: i32, bot: i32, left: i32, right: i32) -> bool {
+    unsafe {
+        let v = regions(tui);
+        for i in 0..(*v).size {
+            let r = &*(*v).items.add(i);
+            if r.top <= top && bot <= r.bot && r.left <= left && right <= r.right {
+                return true;
+            }
+        }
+        false
+    }
+}
+unsafe fn flush_invalid_regions(tui: Tui) {
+    unsafe {
+        let v = regions(tui);
+        let g = grid(tui);
+        let tui_width = read::<i32>(tui, super::super::retired::render_host().width);
+        let count = (*v).size;
+        for idx in 0..count {
+            let r = *(*v).items.add(idx);
+            let top = r.top.max(0);
+            let bot = r.bot.min((*g).height);
+            let left = r.left.max(0);
+            let right = r.right.min((*g).width);
+            if top >= bot || left >= right {
+                continue;
+            }
+            for row in top..bot {
+                let line = *(*g).cells.add(row as usize);
+                let attr = (*line.add((right - 1) as usize)).attr;
+                let mut col = right;
+                while col > left {
+                    let cell = *line.add((col - 1) as usize);
+                    if cell.data != u32::from_ne_bytes([b' ', 0, 0, 0]) || cell.attr != attr {
+                        break;
+                    }
+                    col -= 1;
+                }
+                print_cells(tui, row, left, col);
+                if col < right {
+                    reovim_tui_clear_region(tui, row, row + 1, col, right, attr);
+                }
+                if take_pending_wrap(row) && tui_width == (*g).width && row + 1 < (*g).height {
+                    if col != (*g).width {
+                        let last = (*g).width - 1;
+                        let double = (*line.add(last as usize)).data == 0;
+                        let wrap_col = last - i32::from(double);
+                        reovim_tui_print_cell_at_pos(
+                            tui,
+                            row,
+                            wrap_col,
+                            line.add(wrap_col as usize),
+                            double,
+                        );
+                    }
+                    reovim_tui_final_column_wrap(tui);
+                }
+            }
+        }
+        (*v).size = 0;
+    }
+}
 pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
     tui: Tui,
     row: i64,
@@ -309,22 +433,15 @@ pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
                 attr: *attrs.add(off),
             });
         }
-        print_cells(tui, row, start as i32, end as i32);
         if clear > end {
             ugrid_clear_chunk(g, row, end as i32, clear as i32, attr as i32);
-            reovim_tui_clear_region(tui, row, row + 1, end as i32, clear as i32, attr as i32);
         }
-        if flags & 1 != 0
-            && read::<i32>(tui, super::super::retired::render_host().width) == (*g).width
-            && row + 1 < (*g).height
-        {
-            if end != i64::from((*g).width) {
-                let last = (*g).width - 1;
-                let double = (*line.add(last as usize)).data == 0;
-                let col = last - i32::from(double);
-                reovim_tui_print_cell_at_pos(tui, row, col, line.add(col as usize), double);
-            }
-            reovim_tui_final_column_wrap(tui);
+        let span_right = clear.max(end) as i32;
+        reovim_tui_invalidate(tui, row, row + 1, start as i32, span_right);
+        if flags & LINE_FLAG_WRAP != 0 {
+            mark_pending_wrap(row);
+        } else if clear >= i64::from((*g).width) {
+            let _ = take_pending_wrap(row);
         }
     }
 }
@@ -346,27 +463,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
             loop_state::reovim_event_loop_loop_purge(loop_, ev);
             output::reovim_tui_busy_stop(tui);
         }
-        let v = regions(tui);
-        while (*v).size > 0 {
-            (*v).size -= 1;
-            let r = *(*v).items.add((*v).size);
-            for row in r.top..r.bot {
-                let line = *(*grid(tui)).cells.add(row as usize);
-                let attr = (*line.add((r.right - 1) as usize)).attr;
-                let mut col = r.right;
-                while col > 0 {
-                    let cell = *line.add((col - 1) as usize);
-                    if cell.data != u32::from_ne_bytes([b' ', 0, 0, 0]) || cell.attr != attr {
-                        break;
-                    }
-                    col -= 1;
-                }
-                print_cells(tui, row, r.left, col);
-                if col < r.right {
-                    reovim_tui_clear_region(tui, row, row + 1, col, r.right, attr);
-                }
-            }
-        }
+        flush_invalid_regions(tui);
         reovim_tui_cursor_goto(tui, read(tui, h.row), read(tui, h.col));
         output::reovim_tui_flush_buf(tui);
     }
