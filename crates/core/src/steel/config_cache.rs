@@ -423,6 +423,10 @@ struct SplitHotRead {
 }
 
 fn read_split_hot(path: &Path, key: [u8; 16]) -> Option<SplitHotRead> {
+    read_split_hot_inner(path, key, true)
+}
+
+fn read_split_hot_inner(path: &Path, key: [u8; 16], lazy_spans: bool) -> Option<SplitHotRead> {
     let mut file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     let file_len = meta.len();
@@ -449,6 +453,47 @@ fn read_split_hot(path: &Path, key: [u8; 16]) -> Option<SplitHotRead> {
     let cold_offset = HEADER_LEN + hot_len;
     let cold_len = payload_len - hot_len;
 
+    fn make_lazy_spans_loader<'a>(
+        spans_file: File,
+        hot_bytes: &'a [u8],
+    ) -> impl FnMut(Vec<u32>, usize, usize) -> steel::steel_vm::engine::LazySpansLoader + 'a {
+        let spans_file = Arc::new(spans_file);
+        move |chunk_lens: Vec<u32>,
+              spans_rel: usize,
+              spans_len: usize|
+              -> steel::steel_vm::engine::LazySpansLoader {
+            let spans_abs = HEADER_LEN + spans_rel as u64;
+            let expected_xxh3 = hot_bytes
+                .get(spans_rel..spans_rel + spans_len)
+                .map(|s| xxh3_128(s).to_le_bytes());
+            let spans_file = Arc::clone(&spans_file);
+            Arc::new(move || {
+                let expected = expected_xxh3.ok_or_else(|| {
+                    SteelErr::new(
+                        steel::rerrs::ErrorKind::Generic,
+                        "startup lazy spans: range out of bounds".to_owned(),
+                    )
+                })?;
+                let mut rle = vec![0u8; spans_len];
+                spans_file
+                    .read_exact_at(&mut rle, spans_abs)
+                    .map_err(|err| {
+                        SteelErr::new(
+                            steel::rerrs::ErrorKind::Generic,
+                            format!("startup lazy spans: {err}"),
+                        )
+                    })?;
+                if xxh3_128(&rle).to_le_bytes() != expected {
+                    return Err(SteelErr::new(
+                        steel::rerrs::ErrorKind::Generic,
+                        "startup lazy spans: checksum mismatch".to_owned(),
+                    ));
+                }
+                steel::steel_vm::engine::unpack_spans_rle(&chunk_lens, &rle)
+            })
+        }
+    }
+
     // Map ONLY [0, cold_offset) so cold pages are never mapped or faulted, and the
     // hot mapping is unmapped automatically as soon as `StartupHotImage` is dropped
     // after `run_prepared_startup_hot_image`. Fall back to `pread` if `mmap` fails.
@@ -457,15 +502,32 @@ fn read_split_hot(path: &Path, key: [u8; 16]) -> Option<SplitHotRead> {
         if xxh3_128(hot_slice).to_le_bytes() != hot_xxh3 {
             return None;
         }
-        let backing: Arc<dyn AsRef<[u8]> + Send + Sync> = mapped;
-        StartupHotImage::from_mapped_bytes(backing, HEADER_LEN as usize, hot_len as usize).ok()?
+        let backing: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::clone(&mapped) as _;
+        if lazy_spans && let Ok(spans_file) = file.try_clone() {
+            let mut mk = make_lazy_spans_loader(spans_file, hot_slice);
+            StartupHotImage::from_mapped_bytes_lazy_spans(
+                backing,
+                HEADER_LEN as usize,
+                hot_len as usize,
+                Some(&mut mk),
+            )
+            .ok()?
+        } else {
+            StartupHotImage::from_mapped_bytes(backing, HEADER_LEN as usize, hot_len as usize)
+                .ok()?
+        }
     } else {
         let mut hot_buf = vec![0u8; hot_len as usize];
         file.read_exact_at(&mut hot_buf, HEADER_LEN).ok()?;
         if xxh3_128(&hot_buf).to_le_bytes() != hot_xxh3 {
             return None;
         }
-        StartupHotImage::from_bytes(&hot_buf).ok()?
+        if lazy_spans && let Ok(spans_file) = file.try_clone() {
+            let mk = make_lazy_spans_loader(spans_file, &hot_buf);
+            StartupHotImage::from_bytes_lazy_spans(&hot_buf, mk).ok()?
+        } else {
+            StartupHotImage::from_bytes(&hot_buf).ok()?
+        }
     };
     Some(SplitHotRead {
         file,
@@ -478,6 +540,14 @@ fn read_split_hot(path: &Path, key: [u8; 16]) -> Option<SplitHotRead> {
 }
 
 fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingColdLoader)> {
+    read_image_inner(path, key, true)
+}
+
+fn read_image_inner(
+    path: &Path,
+    key: [u8; 16],
+    lazy_spans: bool,
+) -> Option<(StartupHotImage, PendingColdLoader)> {
     let SplitHotRead {
         file,
         image_mtime,
@@ -485,7 +555,7 @@ fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingCol
         cold_offset,
         cold_len,
         cold_xxh3,
-    } = read_split_hot(path, key)?;
+    } = read_split_hot_inner(path, key, lazy_spans)?;
     // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
     let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
     let mut runtime_paths = HashMap::new();
@@ -987,7 +1057,8 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     ACTIVE_INIT_KEY.set(Some(key));
     let image = read_image(&cache, key);
     let rt_image = if image.is_none() && uses_rvim_modules {
-        runtime_image_path().and_then(|rt_path| read_image(&rt_path, runtime_image_key()))
+        runtime_image_path()
+            .and_then(|rt_path| read_image_inner(&rt_path, runtime_image_key(), false))
     } else {
         None
     };
@@ -1717,6 +1788,132 @@ mod bytecode_dump_tests {
     }
 
     #[test]
+    fn lazy_spans_error_backtrace_and_file_replacement_parity() {
+        let dir =
+            std::env::temp_dir().join(format!("rvi-b5-lazy-spans-parity-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        let mod_path = dir.join("helper.scm");
+        let init_path = dir.join("init.scm");
+        let cache_file = dir.join("init.image");
+
+        fs::write(
+            &mod_path,
+            concat!(
+                "(provide mod-boom)\n",
+                "(define (mod-leaf x)\n",
+                "  (+ x \"not-a-num\"))\n",
+                "(define (mod-boom x)\n",
+                "  (mod-leaf x))\n",
+            ),
+        )
+        .expect("write helper.scm");
+
+        let src = concat!(
+            "(require \"helper.scm\")\n",
+            "(define-syntax boom-macro\n",
+            "  (syntax-rules ()\n",
+            "    ((boom-macro v) (+ v \"macro-bad\"))))\n",
+            "(define (deep-3 x) (mod-boom x))\n",
+            "(define (deep-2 x) (deep-3 x))\n",
+            "(define (deep-1 x) (deep-2 x))\n",
+            "(define (macro-caller x) (boom-macro x))\n",
+            "(define (redef-fn x) (+ x 1))\n",
+            "42\n",
+        );
+        fs::write(&init_path, src).expect("write init.scm");
+        let key = cache_key(&init_path, src).expect("cache key");
+
+        // 1) Reference eager engine (compiled directly from source)
+        let mut eager = super::super::snapshot::create_engine().expect("eager engine");
+        eager.register_source_module_resolver(RootsResolver(vec![dir.clone()]));
+        let program = eager
+            .compile_startup_program(src.to_owned(), init_path.clone())
+            .expect("compile");
+        let (hot_bytes, cold_bytes) = eager
+            .encode_startup_program_split(&program)
+            .expect("encode split");
+        let vals_eager = eager.run_compiled_startup(program).expect("run eager");
+        assert_eq!(
+            vals_eager.last().map(ToString::to_string).as_deref(),
+            Some("42")
+        );
+        write_image(&cache_file, key, &hot_bytes, &cold_bytes).expect("write image");
+
+        // 2) Warm lazy-spans engine loaded from init.image
+        let (hot, cold_loader) = read_image(&cache_file, key).expect("read_image");
+        let mut lazy = super::super::snapshot::create_engine().expect("lazy engine");
+        lazy.register_source_module_resolver(RootsResolver(vec![dir.clone()]));
+        assert!(lazy.prepare_startup_hot_image(&hot));
+        let vals_lazy = lazy
+            .run_prepared_startup_hot_image(hot, Some(cold_loader))
+            .expect("run lazy");
+        assert_eq!(
+            vals_lazy.last().map(ToString::to_string).as_deref(),
+            Some("42")
+        );
+
+        // 3) Replace init.image atomically on disk BEFORE triggering any error —
+        //    proves lazy span loader holds the original inode FD safely.
+        write_image(&cache_file, [0u8; 16], b"replaced-hot", b"replaced-cold")
+            .expect("replace image on disk");
+
+        // 4) Compare error message, primary span, and full stack-trace spans across all fixtures:
+        let fixtures = [
+            "(deep-1 10)",                                          // deep call + module boundary
+            "(macro-caller 10)",                                    // inside macro expansion
+            "(begin (define (redef-fn x) (car x)) (redef-fn 123))", // after redefinition
+            "(unbound-symbol-compile-err 1)",                       // compile error
+        ];
+        for expr in fixtures {
+            let e_eager = eager
+                .compile_and_run_raw_program(expr)
+                .expect_err("eager must error");
+            let e_lazy = lazy
+                .compile_and_run_raw_program(expr)
+                .expect_err("lazy must error");
+            assert_eq!(
+                e_lazy.to_string(),
+                e_eager.to_string(),
+                "error text mismatch for {expr}"
+            );
+            assert_eq!(
+                e_lazy.span().map(|s| (s.start(), s.end())),
+                e_eager.span().map(|s| (s.start(), s.end())),
+                "primary span mismatch for {expr}"
+            );
+            let st_eager: Vec<_> = e_eager
+                .stack_trace()
+                .as_ref()
+                .map(|st| {
+                    st.trace()
+                        .iter()
+                        .map(|f| f.span().map(|s| (s.start(), s.end())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let st_lazy: Vec<_> = e_lazy
+                .stack_trace()
+                .as_ref()
+                .map(|st| {
+                    st.trace()
+                        .iter()
+                        .map(|f| f.span().map(|s| (s.start(), s.end())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(st_lazy, st_eager, "stack trace spans mismatch for {expr}");
+            assert_eq!(
+                lazy.raise_error_to_string(e_lazy),
+                eager.raise_error_to_string(e_eager),
+                "formatted error report mismatch for {expr}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn parallel_pool_worker_panic_does_not_hang_wait_slot() {
         let shared = Arc::new(PoolShared {
             state: Mutex::new(PoolState {
@@ -1750,5 +1947,153 @@ mod bytecode_dump_tests {
         });
         assert!(pool.wait_slot(1).is_none());
         assert!(t2.join().is_err());
+    }
+
+    #[test]
+    fn lazy_spans_inplace_overwrite_and_truncate_do_not_panic_or_leak_corrupt_spans() {
+        let dir =
+            std::env::temp_dir().join(format!("rvi-b5-inplace-corrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        let init_path = dir.join("init.scm");
+        let cache_file = dir.join("init.image");
+
+        let src = "(define (boom x) (+ x \"bad\"))\n42\n";
+        fs::write(&init_path, src).expect("write init.scm");
+        let key = cache_key(&init_path, src).expect("cache key");
+
+        let mut build = super::super::snapshot::create_engine().expect("build engine");
+        let program = build
+            .compile_startup_program(src.to_owned(), init_path.clone())
+            .expect("compile");
+        let (hot_bytes, cold_bytes) = build
+            .encode_startup_program_split(&program)
+            .expect("encode split");
+        write_image(&cache_file, key, &hot_bytes, &cold_bytes).expect("write image");
+
+        // Locate the spans_rle bytes inside the hot section so we can overwrite them in-place
+        // on the same inode with syntactically valid RLE encoding out-of-range offsets.
+        let meta_len = u32::from_le_bytes(hot_bytes[0..4].try_into().expect("meta_len")) as usize;
+        let inst_off = 4 + meta_len;
+        let inst_len = u32::from_le_bytes(
+            hot_bytes[inst_off..inst_off + 4]
+                .try_into()
+                .expect("inst_len"),
+        ) as usize;
+        let spans_len_off = inst_off + 4 + inst_len;
+        let spans_len = u32::from_le_bytes(
+            hot_bytes[spans_len_off..spans_len_off + 4]
+                .try_into()
+                .expect("spans_len"),
+        ) as usize;
+        let spans_file_off = HEADER_LEN + (spans_len_off + 4) as u64;
+
+        // Case 1: in-place overwrite of spans_rle with valid RLE encoding huge out-of-range offsets.
+        let (hot1, cold1) = read_image(&cache_file, key).expect("read_image 1");
+        let mut eng1 = super::super::snapshot::create_engine().expect("eng1");
+        assert!(eng1.prepare_startup_hot_image(&hot1));
+        eng1.run_prepared_startup_hot_image(hot1, Some(cold1))
+            .expect("run eng1");
+
+        // Build a valid RLE entry: count=u16::MAX, start=0x0010_0000, delta=16, sid=0 (in-place!).
+        let mut bogus_rle = Vec::with_capacity(spans_len);
+        while bogus_rle.len() < spans_len {
+            bogus_rle.extend_from_slice(&u16::MAX.to_le_bytes());
+            bogus_rle.extend_from_slice(&0x0010_0000u32.to_le_bytes());
+            bogus_rle.extend_from_slice(&16u16.to_le_bytes());
+            bogus_rle.extend_from_slice(&0u16.to_le_bytes());
+        }
+        bogus_rle.truncate(spans_len);
+        {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .open(&cache_file)
+                .expect("open in-place");
+            f.seek(SeekFrom::Start(spans_file_off)).expect("seek");
+            f.write_all(&bogus_rle).expect("overwrite spans in-place");
+        }
+
+        let err1 = eng1
+            .compile_and_run_raw_program("(boom 1)")
+            .expect_err("boom must error");
+        let rendered1 = eng1.raise_error_to_string(err1.clone());
+        assert!(
+            err1.span()
+                .is_none_or(|s| s.start() == 0 && s.end() == 0 && s.source_id().is_none()),
+            "corrupted in-place span bytes must be rejected by checksum, got {:?} (rendered={:?})",
+            err1.span(),
+            rendered1
+        );
+        assert!(
+            rendered1.is_none(),
+            "corrupted spans must not render bogus source lines"
+        );
+
+        // Case 2: in-place truncate of the backing file on the same inode.
+        write_image(&cache_file, key, &hot_bytes, &cold_bytes).expect("rewrite image");
+        let (hot2, cold2) = read_image(&cache_file, key).expect("read_image 2");
+        let mut eng2 = super::super::snapshot::create_engine().expect("eng2");
+        assert!(eng2.prepare_startup_hot_image(&hot2));
+        eng2.run_prepared_startup_hot_image(hot2, Some(cold2))
+            .expect("run eng2");
+        {
+            let f = fs::OpenOptions::new()
+                .write(true)
+                .open(&cache_file)
+                .expect("open for truncate");
+            f.set_len(0).expect("truncate in-place");
+        }
+        let err2 = eng2
+            .compile_and_run_raw_program("(boom 1)")
+            .expect_err("boom must error after truncate");
+        let rendered2 = eng2.raise_error_to_string(err2.clone());
+        assert!(
+            err2.span()
+                .is_none_or(|s| s.start() == 0 && s.end() == 0 && s.source_id().is_none()),
+            "truncated span loader must degrade to empty span, got {:?}",
+            err2.span()
+        );
+        assert!(rendered2.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_hot_image_fallback_loader_releases_mmap_backing() {
+        let dir = std::env::temp_dir().join(format!("rvi-b5-fallback-mmap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        let init_path = dir.join("init.scm");
+
+        let src = "(define (f x) (+ x 1))\n(f 41)\n";
+        fs::write(&init_path, src).expect("write init.scm");
+
+        let mut build = super::super::snapshot::create_engine().expect("build engine");
+        let program = build
+            .compile_startup_program(src.to_owned(), init_path.clone())
+            .expect("compile");
+        let (hot_bytes, _cold_bytes) = build
+            .encode_startup_program_split(&program)
+            .expect("encode split");
+
+        let backing: Arc<Vec<u8>> = Arc::new(hot_bytes);
+        let dyn_backing: Arc<dyn AsRef<[u8]> + Send + Sync> = backing.clone();
+        let hot = StartupHotImage::from_mapped_bytes(dyn_backing, 0, backing.len())
+            .expect("from_mapped_bytes");
+        assert!(Arc::strong_count(&backing) > 1);
+
+        let mut eng = super::super::snapshot::create_engine().expect("eng");
+        assert!(eng.prepare_startup_hot_image(&hot));
+        eng.run_prepared_startup_hot_image(hot, None)
+            .expect("run fallback");
+
+        assert_eq!(
+            Arc::strong_count(&backing),
+            1,
+            "fallback lazy spans loader must not retain mapped backing after startup"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
