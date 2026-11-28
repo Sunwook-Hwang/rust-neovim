@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::time::Instant;
 
 use crate::api::autocmd::{AutocmdOptions, create_autocmd};
 use crate::script::native::{NativeEvent, NativeResult, register};
@@ -33,9 +34,57 @@ struct Buffer {
     clients: BTreeMap<ClientId, Vec<String>>,
 }
 
+const INITIAL_RTT_MS: f64 = 50.0;
+const RTT_AVG_WINDOW: usize = 10;
+const RTT_AVG_WARMUP: usize = 10;
+
+/// Exponential moving average matching `exp_avg(10, 10)` in upstream
+/// `runtime/lua/vim/lsp/completion.lua`.
+struct ExpAvg {
+    count: usize,
+    sum: f64,
+    value: f64,
+}
+
+impl Default for ExpAvg {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            sum: 0.0,
+            value: INITIAL_RTT_MS,
+        }
+    }
+}
+
+impl ExpAvg {
+    fn update(&mut self, sample_ms: f64) -> f64 {
+        if self.count < RTT_AVG_WARMUP {
+            self.count += 1;
+            self.sum += sample_ms;
+            self.value = self.sum / self.count as f64;
+        } else {
+            let factor = 2.0 / (RTT_AVG_WINDOW as f64 + 1.0);
+            self.value = self.value * (1.0 - factor) + sample_ms * factor;
+        }
+        self.value
+    }
+}
+
+/// Adaptive debounce matching `adaptive_debounce(last_request_time, rtt_ms)` in
+/// upstream `runtime/lua/vim/lsp/completion.lua`.
+fn adaptive_debounce_ms(last_request: Option<Instant>, rtt_ms: f64, now: Instant) -> u64 {
+    let Some(last) = last_request else {
+        return rtt_ms.max(0.0).floor() as u64;
+    };
+    let elapsed_ms = now.saturating_duration_since(last).as_secs_f64() * 1000.0;
+    (rtt_ms - elapsed_ms).max(0.0).floor() as u64
+}
+
 #[derive(Default)]
 struct Session {
     incomplete: bool,
+    last_request_time: Option<Instant>,
+    rtt_avg: ExpAvg,
     pending: BTreeMap<ClientId, i64>,
     timer: Option<CancelTimer>,
     generation: u64,
@@ -165,6 +214,7 @@ fn reset(insert_leave: bool) {
     let (timer, pending) = SESSION.with_borrow_mut(|session| {
         if insert_leave {
             session.incomplete = false;
+            session.last_request_time = None;
         }
         session.generation += 1;
         (session.timer.take(), std::mem::take(&mut session.pending))
@@ -189,47 +239,73 @@ fn clients(buf: Bufnr) -> Vec<ClientId> {
 }
 
 fn on_insert_char_pre(buf: Bufnr) {
-    let incomplete = SESSION.with_borrow(|session| session.incomplete);
-    let (ids, context, delay) = if pum_visible() {
+    let (incomplete, debounce_ms) = SESSION.with_borrow(|session| {
+        (
+            session.incomplete,
+            adaptive_debounce_ms(
+                session.last_request_time,
+                session.rtt_avg.value,
+                Instant::now(),
+            ),
+        )
+    });
+    if pum_visible() {
         if !incomplete {
             return;
         }
-        (
-            clients(buf),
-            Json::Object(vec![("triggerKind".into(), Json::Int(3))]),
-            0,
-        )
-    } else {
-        let Ok(character) = api::str_of("nvim_get_vvar", &[Object::Str("char".into())]) else {
+        if let Some(cancel) = SESSION.with_borrow_mut(|session| session.timer.take()) {
+            cancel();
+        }
+        let ids = clients(buf);
+        if ids.is_empty() {
             return;
-        };
-        let ids = BUFFERS.with_borrow(|buffers| {
-            buffers
-                .get(&buf)
-                .map(|buffer| {
-                    buffer
-                        .clients
-                        .iter()
-                        .filter_map(|(&id, triggers)| triggers.contains(&character).then_some(id))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        });
-        (
-            ids,
-            Json::Object(vec![
-                ("triggerKind".into(), Json::Int(2)),
-                ("triggerCharacter".into(), Json::Str(character)),
-            ]),
-            25,
-        )
+        }
+        let context = Json::Object(vec![("triggerKind".into(), Json::Int(3))]);
+        if debounce_ms == 0 {
+            state::editor().schedule(Box::new(move || {
+                if let Err(err) = trigger(buf, ids, context) {
+                    state::editor().echo_err(&err);
+                }
+            }));
+        } else {
+            let timer = state::editor().start_timer(
+                debounce_ms,
+                Box::new(move || {
+                    if let Err(err) = trigger(buf, ids, context) {
+                        state::editor().echo_err(&err);
+                    }
+                }),
+            );
+            SESSION.with_borrow_mut(|session| session.timer = Some(timer));
+        }
+        return;
+    }
+
+    let Ok(character) = api::str_of("nvim_get_vvar", &[Object::Str("char".into())]) else {
+        return;
     };
+    let ids = BUFFERS.with_borrow(|buffers| {
+        buffers
+            .get(&buf)
+            .map(|buffer| {
+                buffer
+                    .clients
+                    .iter()
+                    .filter_map(|(&id, triggers)| triggers.contains(&character).then_some(id))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
+    let context = Json::Object(vec![
+        ("triggerKind".into(), Json::Int(2)),
+        ("triggerCharacter".into(), Json::Str(character)),
+    ]);
     if let Some(cancel) = SESSION.with_borrow_mut(|session| session.timer.take()) {
         cancel();
     }
     if !ids.is_empty() {
         let timer = state::editor().start_timer(
-            delay,
+            25,
             Box::new(move || {
                 if let Err(err) = trigger(buf, ids, context) {
                     state::editor().echo_err(&err);
@@ -260,6 +336,8 @@ fn trigger(buf: Bufnr, ids: Vec<ClientId>, context: Json) -> Result<(), String> 
     let generation = SESSION.with_borrow(|session| session.generation);
     let win = api::current_win();
     let (row, _) = api::win_cursor(win)?;
+    let start_time = Instant::now();
+    SESSION.with_borrow_mut(|session| session.last_request_time = Some(start_time));
     let remaining = Rc::new(Cell::new(ids.len()));
     let responses = Rc::new(RefCell::new(Responses::new()));
     let callback: Handler = Rc::new(move |err, result, ctx: &HandlerContext| {
@@ -271,8 +349,10 @@ fn trigger(buf: Bufnr, ids: Vec<ClientId>, context: Json) -> Result<(), String> 
             .insert(ctx.client_id, (err.cloned(), result.cloned()));
         remaining.set(remaining.get() - 1);
         if remaining.get() == 0 {
+            let elapsed_ms = start_time.elapsed().as_secs_f64() * 1000.0;
             let responses = std::mem::take(&mut *responses.borrow_mut());
             SESSION.with_borrow_mut(|session| {
+                session.rtt_avg.update(elapsed_ms);
                 session.pending.clear();
                 session.incomplete = false;
             });
@@ -383,7 +463,12 @@ fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Re
                 "{name}: completion response has items=null, expected CompletionItem[]"
             ));
         }
-        if truthy(result.get("isIncomplete")) {
+        let has_items = result
+            .get("items")
+            .and_then(Json::as_array)
+            .or_else(|| result.as_array())
+            .is_some_and(|items| !items.is_empty());
+        if has_items && truthy(result.get("isIncomplete")) {
             SESSION.with_borrow_mut(|session| session.incomplete = true);
         }
         let (converted, start) = convert_results(
@@ -828,4 +913,39 @@ fn complete_item(item: CompleteItem) -> Object {
         fields.push(("kind_hlgroup".into(), Object::Str(group)));
     }
     Object::Dict(fields)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn exp_avg_matches_upstream_formula() {
+        let mut avg = ExpAvg::default();
+        assert_eq!(avg.value, 50.0);
+        for i in 1..=10 {
+            let v = avg.update(i as f64 * 10.0);
+            let expected = (1..=i).map(|x| x as f64 * 10.0).sum::<f64>() / i as f64;
+            assert!((v - expected).abs() < 1e-9);
+        }
+        assert!((avg.value - 55.0).abs() < 1e-9);
+        let factor = 2.0 / 11.0;
+        let expected_11 = 55.0 * (1.0 - factor) + 100.0 * factor;
+        assert!((avg.update(100.0) - expected_11).abs() < 1e-9);
+    }
+
+    #[test]
+    fn adaptive_debounce_matches_upstream_formula() {
+        let t0 = Instant::now();
+        assert_eq!(adaptive_debounce_ms(None, 50.7, t0), 50);
+        assert_eq!(
+            adaptive_debounce_ms(Some(t0), 60.0, t0 + Duration::from_millis(15)),
+            45
+        );
+        assert_eq!(
+            adaptive_debounce_ms(Some(t0), 60.0, t0 + Duration::from_millis(75)),
+            0
+        );
+    }
 }
