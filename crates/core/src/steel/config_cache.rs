@@ -19,7 +19,7 @@ use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
 use super::{SteelErr, runtime};
 
-const MAGIC: &[u8] = b"RVISCM8";
+const MAGIC: &[u8] = b"RVISCM9";
 // MAGIC (7) + key (16) + hot_len (8) + hot_xxh3 (16) + cold_xxh3 (16) = 63 bytes.
 const HEADER_LEN: u64 = 7 + 16 + 8 + 16 + 16;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -232,7 +232,13 @@ fn make_cold_loader(
 
 fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingColdLoader)> {
     let mut file = File::open(path).ok()?;
-    let file_len = file.metadata().ok()?.len();
+    let meta = file.metadata().ok()?;
+    let file_len = meta.len();
+    let image_mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs(), d.subsec_nanos()));
     if !(HEADER_LEN..=MAX_IMAGE_BYTES).contains(&file_len) {
         return None;
     }
@@ -266,7 +272,7 @@ fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingCol
     let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
     let mut runtime_paths = HashMap::new();
     let mut canonical_paths = HashMap::new();
-    let file_metadata = hot.dependencies_match(|require| {
+    let file_metadata = hot.dependencies_match(image_mtime, |require| {
         let resolved = runtime_paths
             .entry(require.spec.clone())
             .or_insert_with(|| {
@@ -453,10 +459,10 @@ mod bytecode_dump_tests {
         let (mut hot, cold) = writer
             .encode_startup_program_split(&program)
             .expect("encode split");
-        // Corrupt 1 bit of `symbol_map_base_hash` (first 16 bytes right after the hot symbol table)
+        // Corrupt 1 bit of `symbol_map_base_hash` (first 16 bytes right after meta_len + hot symbol table)
         // while keeping MAGIC, key, hot_xxh3, and cold_xxh3 completely valid.
-        let sym_len = u32::from_le_bytes(hot[0..4].try_into().unwrap()) as usize;
-        hot[4 + sym_len] ^= 0xff;
+        let sym_len = u32::from_le_bytes(hot[4..8].try_into().unwrap()) as usize;
+        hot[8 + sym_len] ^= 0xff;
         write_image(&cache_file, key, &hot, &cold).expect("write tampered image");
 
         // Reader sees a valid RVISCM8 image (magic/key/xxh3 all pass), detects base mismatch
