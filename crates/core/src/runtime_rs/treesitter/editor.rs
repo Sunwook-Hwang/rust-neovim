@@ -4426,6 +4426,26 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
     stop(bufnr)
 }
 
+/// Returns the active native Tree-sitter highlight language for `bufnr` (0 = current buffer),
+/// or `None` when native highlighting is not active on that buffer.
+pub(crate) fn active_highlight_lang(bufnr: i32) -> Option<String> {
+    #[cfg(test)]
+    {
+        let _ = bufnr;
+        None
+    }
+    #[cfg(not(test))]
+    // SAFETY: Invoked on the editor main thread when Lua queries `highlighter.active[buf]`.
+    unsafe {
+        let buf_handle = resolve_buf_handle(bufnr);
+        ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+            cell.borrow()
+                .get(&buf_handle)
+                .map(|entry| entry.lang.clone())
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

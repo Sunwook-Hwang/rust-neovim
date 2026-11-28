@@ -1510,6 +1510,124 @@ vim.on_key = function(...) local id = on_key(...) set(on_key()) return id end";
     }
 }
 
+/// Lua C callback returning the active native Tree-sitter highlight language for `bufnr`, or `nil`.
+///
+/// # Safety
+/// Invoked by LuaJIT with a live `State`.
+unsafe extern "C-unwind" fn native_ts_active_lang(state: *mut State) -> i32 {
+    // SAFETY: `state` is live; `lua_tointeger` reads arg 1 and `lua_pushlstring`/`lua_pushnil` push 1 value.
+    unsafe {
+        let bufnr = lua_tointeger(state, 1) as i32;
+        match crate::runtime_rs::treesitter::editor::active_highlight_lang(bufnr) {
+            Some(lang) => {
+                lua_pushlstring(state, lang.as_ptr(), lang.len());
+            }
+            None => {
+                lua_pushnil(state);
+            }
+        }
+        1
+    }
+}
+
+/// Lua C callback stopping the native Tree-sitter highlighter for `bufnr`.
+///
+/// # Safety
+/// Invoked by LuaJIT with a live `State`.
+unsafe extern "C-unwind" fn native_ts_stop(state: *mut State) -> i32 {
+    // SAFETY: `state` is live; `lua_tointeger` reads arg 1 on the main editor thread.
+    unsafe {
+        let bufnr = lua_tointeger(state, 1) as i32;
+        crate::runtime_rs::treesitter::editor::stop_in_editor(bufnr);
+        0
+    }
+}
+
+/// Lazily wraps `package.preload['vim.treesitter.highlighter']` so that when Lua code reads
+/// `vim.treesitter.highlighter.active[buf]`, buffers highlighted by the native Steel-mode
+/// Tree-sitter highlighter appear as `TSHighlighter`-compatible tables (matching Neovim 0.12.6)
+/// without eagerly booting LuaJIT or loading `vim.treesitter.highlighter`.
+///
+/// # Safety
+/// `state` is a live main Lua state with `package.preload` initialized.
+unsafe fn bridge_native_ts_highlighter_active(state: *mut State) {
+    const CHUNK: &[u8] = br#"local native_lang, native_stop = ...
+local loaders = package.loaders or package.searchers
+if type(loaders) ~= 'table' then return end
+package.preload['vim.treesitter.highlighter'] = function(modname)
+  package.preload[modname] = nil
+  local loader
+  for i = 2, #loaders do
+    local f = loaders[i](modname)
+    if type(f) == 'function' then
+      loader = f
+      break
+    end
+  end
+  local M = loader and loader(modname)
+  if type(M) == 'table' and type(M.active) == 'table' then
+    local proxies = {}
+    setmetatable(M.active, {
+      __index = function(_, bufnr)
+        if type(bufnr) ~= 'number' then return nil end
+        local lang = native_lang(bufnr)
+        if not lang then
+          proxies[bufnr] = nil
+          return nil
+        end
+        local entry = proxies[bufnr]
+        if entry and entry.lang == lang then
+          return entry.proxy
+        end
+        local proxy = setmetatable({
+          bufnr = bufnr,
+          parsing = false,
+          _queries = {},
+        }, {
+          __index = function(self, k)
+            if k == 'tree' then
+              local ok, parser = pcall(vim.treesitter.get_parser, bufnr, lang)
+              local tree = ok and parser or nil
+              rawset(self, 'tree', tree)
+              return tree
+            end
+            if k == 'destroy' then
+              return function()
+                native_stop(bufnr)
+                proxies[bufnr] = nil
+                rawset(self, 'tree', nil)
+              end
+            end
+            return M[k]
+          end,
+        })
+        proxies[bufnr] = { lang = lang, proxy = proxy }
+        return proxy
+      end,
+    })
+  end
+  return M
+end"#;
+    // SAFETY: `state` is live; the chunk only wraps `package.preload['vim.treesitter.highlighter']`.
+    unsafe {
+        if luaL_loadbuffer(
+            state,
+            CHUNK.as_ptr(),
+            CHUNK.len(),
+            c"=rvi.ts_hl_active".as_ptr().cast(),
+        ) != 0
+        {
+            pop(state, 1);
+            return;
+        }
+        lua_pushcclosure(state, native_ts_active_lang, 0);
+        lua_pushcclosure(state, native_ts_stop, 0);
+        if pcall(state, 2, 0) != 0 {
+            pop(state, 1);
+        }
+    }
+}
+
 /// Pushes `vim._on_key`; raises a Lua error if it is missing or not a function.
 ///
 /// # Safety
@@ -1787,6 +1905,7 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
         return false;
     }
     track_lua_on_key_callbacks(state);
+    bridge_native_ts_highlighter_active(state);
     true
 });
 runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
@@ -2507,3 +2626,18 @@ pub(crate) unsafe fn nlua_run_script(args: *mut *mut u8, count: i32, arg0: i32) 
 pub(crate) mod entry_trace;
 #[path = "executor_retired.rs"]
 pub(crate) mod retired;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ts_highlighter_active_bridge_wired_lazily() {
+        let src = include_str!("executor.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("bridge_native_ts_highlighter_active("),
+            "executor.rs must lazily bridge native ACTIVE_HIGHLIGHT_BUFS into vim.treesitter.highlighter.active"
+        );
+    }
+}
