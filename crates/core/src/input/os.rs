@@ -377,7 +377,7 @@ export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{*crate::input::buffe
 export!(reovim_input_blocking,()->bool,_h,{*os_hf::blocking()});
 export!(reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut(),h)==1});
 export!(reovim_os_isatty,(descriptor:i32)->bool,_h,{retired::reovim_os_is_terminal(descriptor)});
-export!(reovim_os_breakcheck,()->(),_h,{if *crate::input::state::state_hf::interrupted() {return;}os_hf::poll(os_hf::loop_state(),0);});
+export!(reovim_os_breakcheck,()->(),_h,{if *crate::input::state::state_hf::interrupted() || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return;}os_hf::poll(os_hf::loop_state(),0);});
 unsafe fn breakcheck(h: &OsHost, threshold: i32) {
     unsafe {
         *os_hf::breakcheck_count() += 1;
@@ -437,6 +437,7 @@ export!(reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column
 });
 export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events,h) {return 1;}
+    if milliseconds==0 && !*os_hf::eof() && crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return 0;}
     if *os_hf::profiling()==1 && milliseconds!=0 {os_hf::profile_start();}
     if (milliseconds== -1 || milliseconds>0) && events!= *crate::input::state::state_hf::events() && !*os_hf::eof() {*os_hf::blocking()=true;os_hf::process_events(*os_hf::blocking_events());}
     let mut remaining=milliseconds as i64;let mut before=if remaining>0 {os_hf::clock()} else {0};

@@ -93,6 +93,14 @@ pub(crate) unsafe fn write_stream(
     }
 }
 
+pub(crate) unsafe fn try_write_stream(stream: *mut c_void, data: *mut c_void, size: usize) -> i32 {
+    // SAFETY: The caller provides an initialized `uv_stream_t` and readable `data[..size]`.
+    unsafe {
+        let buf = Buffer::new(data, size);
+        crate::ffi::libuv::uv_try_write(stream, (&raw const buf).cast(), 1)
+    }
+}
+
 pub(crate) unsafe fn write_file(
     loop_: *mut c_void,
     fd: i32,

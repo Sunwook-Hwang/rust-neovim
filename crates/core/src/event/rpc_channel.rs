@@ -598,7 +598,7 @@ unsafe fn channel_write(ch: Channel, buffer: *mut wstream::Buffer, h: &Host) -> 
             }
             0
         } else {
-            wstream::reovim_event_wstream_wstream_write(instream(ch, h), buffer, h.wstream())
+            wstream::reovim_event_wstream_wstream_write_try(instream(ch, h), buffer, h.wstream())
         };
         if err != 0 {
             let mut msg = Message::new();

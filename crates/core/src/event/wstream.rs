@@ -95,6 +95,26 @@ unsafe fn release(buffer: *mut Buffer, _h: &Host) {
     }
 }
 unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
+    unsafe { write_buffer_inner(s, buffer, false, h) }
+}
+/// Fast-path `wstream_write` for RPC/UI channels that never register a `write_cb` after
+/// queuing a write. Standard `wstream_write` must keep the async `uv_write` path because
+/// callers such as `os_shell::process` register `wstream_set_write_cb(write_done)` right
+/// after `wstream_write` to close child stdin on completion.
+pub(crate) unsafe fn reovim_event_wstream_wstream_write_try(
+    s: *mut c_void,
+    buffer: *mut Buffer,
+    h: *const Host,
+) -> i32 {
+    // SAFETY: Caller provides initialized stream, buffer, and host matching `wstream_write`.
+    unsafe { write_buffer_inner(s, buffer, true, &*h) }
+}
+unsafe fn write_buffer_inner(
+    s: *mut c_void,
+    buffer: *mut Buffer,
+    allow_try_write: bool,
+    h: &Host,
+) -> i32 {
     unsafe {
         assert!(read::<usize>(s, stream_host::MAXMEM) != 0);
         assert!(!read::<bool>(s, stream_host::CLOSED));
@@ -126,6 +146,22 @@ unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
             release(buffer, h);
             return NO_MEMORY;
         }
+        let mut offset = 0usize;
+        if allow_try_write
+            && read::<usize>(s, stream_host::PENDING_REQS) == 0
+            && read::<Option<WriteCallback>>(s, stream_host::WRITE_CB).is_none()
+            && (*buffer).size > 0
+            && (*buffer).size <= i32::MAX as usize
+        {
+            let tried = legacy::try_write_stream(uv, (*buffer).data, (*buffer).size);
+            if tried == (*buffer).size as i32 {
+                release(buffer, h);
+                return 0;
+            }
+            if tried > 0 {
+                offset = tried as usize;
+            }
+        }
         write(
             s,
             stream_host::CURMEM,
@@ -139,8 +175,8 @@ unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
         let error = legacy::write_stream(
             uvreq,
             uv,
-            (*buffer).data,
-            (*buffer).size,
+            (*buffer).data.byte_add(offset),
+            (*buffer).size - offset,
             legacy::stream_write_complete,
         );
         if error != 0 {

@@ -77,6 +77,38 @@ unsafe fn init(loop_: *mut c_void, _data: *mut c_void, _h: &Host) {
         crate::runtime_rs::uv::attach_if_main(loop_);
     }
 }
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// Minimum interval between consecutive non-blocking (`ms == 0`) `os_breakcheck` / `inbuf_poll(0)`
+/// kernel `kevent`/`epoll` polls when no cross-thread wakeup is pending (250 µs = 4,000 Hz).
+const NOWAIT_POLL_COALESCE_NS: u64 = 250_000;
+
+/// Monotonic nanosecond timestamp (`reovim_os_hrtime`) of the last `poll_uv` call (`0` = never).
+static LAST_POLL_NS: AtomicU64 = AtomicU64::new(0);
+/// Set whenever `schedule_fast` / `schedule_deferred` posts a cross-thread event so the next
+/// non-blocking poll never gets coalesced.
+static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub(crate) fn should_skip_nowait_poll_at(now_ns: u64, last_ns: u64, wake_pending: bool) -> bool {
+    if wake_pending || last_ns == 0 {
+        return false;
+    }
+    now_ns.saturating_sub(last_ns) < NOWAIT_POLL_COALESCE_NS
+}
+
+/// Returns `true` if a non-blocking (`0 ms`) input/breakcheck poll can safely skip entering
+/// `uv_run(UV_RUN_NOWAIT)` because we already polled within `NOWAIT_POLL_COALESCE_NS` and no
+/// cross-thread wakeup has been scheduled since.
+#[inline]
+pub(crate) fn can_skip_nowait_poll(now_ns: u64) -> bool {
+    should_skip_nowait_poll_at(
+        now_ns,
+        LAST_POLL_NS.load(Ordering::Relaxed),
+        WAKE_PENDING.load(Ordering::Acquire),
+    )
+}
+
 unsafe fn poll_uv(loop_: *mut c_void, ms: i64, _h: &Host) -> bool {
     unsafe {
         let recursive = read::<i32>(loop_, runtime::RECURSIVE);
@@ -84,6 +116,7 @@ unsafe fn poll_uv(loop_: *mut c_void, ms: i64, _h: &Host) -> bool {
         if recursive != 0 {
             std::process::abort();
         }
+        WAKE_PENDING.store(false, Ordering::Relaxed);
         let timer = loop_.byte_add(runtime::POLL_TIMER);
         let expired = legacy::handle_data(timer).cast::<bool>();
         *expired = false;
@@ -94,6 +127,7 @@ unsafe fn poll_uv(loop_: *mut c_void, ms: i64, _h: &Host) -> bool {
             mode = runtime::RUN_NOWAIT;
         }
         legacy::run_loop(legacy::raw_loop(loop_), mode);
+        LAST_POLL_NS.store(reovim_os_hrtime(), Ordering::Relaxed);
         if ms > 0 {
             legacy::stop_timer(timer);
         }
@@ -125,6 +159,7 @@ unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event, _h: &Host) {
             runtime_hf::allocation(),
         );
         legacy::wake_loop(loop_.byte_add(runtime::ASYNC_HANDLE));
+        WAKE_PENDING.store(true, Ordering::Release);
         os::mutex_unlock(mutex);
     }
 }
@@ -302,3 +337,17 @@ export!(entry "loop_on_put", entry_loop_on_put, on_put, (queue: *mut q::Queue, d
 export!(entry "loop_close", entry_loop_close, reovim_event_loop_loop_close, close, (loop_: *mut c_void, wait: bool) -> bool);
 export!(entry "loop_purge", entry_loop_purge, reovim_event_loop_loop_purge, purge, (loop_: *mut c_void) -> ());
 export!(entry "loop_size", entry_loop_size, reovim_event_loop_loop_size, size, (loop_: *mut c_void) -> usize);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nowait_poll_coalesce_respects_interval_and_wakeup() {
+        assert!(!should_skip_nowait_poll_at(1_000_000, 0, false));
+        assert!(should_skip_nowait_poll_at(1_100_000, 1_000_000, false));
+        assert!(should_skip_nowait_poll_at(1_249_999, 1_000_000, false));
+        assert!(!should_skip_nowait_poll_at(1_250_000, 1_000_000, false));
+        assert!(!should_skip_nowait_poll_at(1_010_000, 1_000_000, true));
+    }
+}
