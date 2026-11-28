@@ -237,17 +237,43 @@ pub unsafe extern "C" fn reovim_setup_match_struct(
 ) {
     unsafe {
         let h = &*host;
-        let mut i = 0;
-        let mut p = needle;
-        while *p != 0 && i < MAX {
-            let character = character_at(p);
-            (*state).lower_needle[i] = lowercase_character(h, character);
-            i += 1;
-            p = advance_decoded(h, p, character);
+        // The same needle is scored against every candidate of a query; decode and
+        // lowercase it once and reuse the result while the needle bytes are unchanged.
+        let needle_bytes = core::slice::from_raw_parts(needle, crate::garray::string_len(needle));
+        let cached = NEEDLE_CACHE.with_borrow(|entries| {
+            let Some((_, lowered)) = entries
+                .iter()
+                .find(|(key, _)| key.as_slice() == needle_bytes)
+            else {
+                return false;
+            };
+            (&mut (*state).lower_needle)[..lowered.len()].copy_from_slice(lowered);
+            (*state).needle_length = lowered.len() as i32;
+            true
+        });
+        if !cached {
+            let mut i = 0;
+            let mut p = needle;
+            while *p != 0 && i < MAX {
+                let character = character_at(p);
+                (*state).lower_needle[i] = lowercase_character(h, character);
+                i += 1;
+                p = advance_decoded(h, p, character);
+            }
+            (*state).needle_length = i as i32;
+            NEEDLE_CACHE.with_borrow_mut(|entries| {
+                // A multi-word query alternates its words per candidate; keep a few.
+                if entries.len() >= NEEDLE_CACHE_ENTRIES {
+                    entries.clear();
+                }
+                entries.push((
+                    needle_bytes.to_vec(),
+                    (&(*state).lower_needle)[..i].to_vec(),
+                ));
+            });
         }
-        (*state).needle_length = i as i32;
-        i = 0;
-        p = haystack;
+        let mut i = 0;
+        let mut p = haystack;
         let mut previous = 47;
         while *p != 0 && i < MAX {
             let character = character_at(p);
@@ -402,6 +428,18 @@ pub unsafe extern "C" fn reovim_match_positions(
     }
 }
 
+static FUZZY_PER_CALL_ALLOCS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Dump fuzzy per-candidate allocation count if `RVI_FUZZY_STATS_PATH` is set.
+pub fn dump_fuzzy_stats() {
+    if let Ok(path) = std::env::var("RVI_FUZZY_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = FUZZY_PER_CALL_ALLOCS.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"per_call_allocs\":{count}}}\n"));
+    }
+}
+
 // Only position reconstruction needs prior rows. Specialize both storage and
 // row addressing so score-only consumers retain two rows without backtracking.
 unsafe fn match_rows<const POSITIONS: bool>(
@@ -413,8 +451,39 @@ unsafe fn match_rows<const POSITIONS: bool>(
 ) -> f64 {
     unsafe {
         let rows = if POSITIONS { n } else { n.min(2) };
-        let block =
-            crate::codec::allocate(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
+        let need = m * rows * 2;
+        // Reuse one growable DP block across candidates; the DP never calls back into
+        // the editor, so the thread-local is not re-entered while borrowed.
+        DP_SCRATCH.with_borrow_mut(|scratch| {
+            if scratch.len() < need {
+                FUZZY_PER_CALL_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                scratch.resize(need, 0.0);
+            }
+            match_rows_in::<POSITIONS>(state, n, m, rows, positions, scratch.as_mut_ptr(), h)
+        })
+    }
+}
+
+thread_local! {
+    static DP_SCRATCH: core::cell::RefCell<Vec<f64>> = const { core::cell::RefCell::new(Vec::new()) };
+    static PATTERN_SCRATCH: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
+    static NEEDLE_CACHE: core::cell::RefCell<Vec<(Vec<u8>, Vec<i32>)>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+const NEEDLE_CACHE_ENTRIES: usize = 16;
+
+unsafe fn match_rows_in<const POSITIONS: bool>(
+    state: *const MatchState,
+    n: usize,
+    m: usize,
+    rows: usize,
+    positions: *mut u32,
+    block: *mut f64,
+    h: &FuzzyHost,
+) -> f64 {
+    // SAFETY: `block` holds at least `m * rows * 2` f64 slots owned by the caller.
+    unsafe {
         let d = block;
         let scores = block.add(m * rows);
         reovim_match_row(state, 0, d, scores, d, scores, h);
@@ -451,9 +520,7 @@ unsafe fn match_rows<const POSITIONS: bool>(
             }
         }
         let last = if POSITIONS { n - 1 } else { (n - 1) & 1 };
-        let result = *scores.add(last * m + m - 1);
-        crate::codec::free(block.cast());
-        result
+        *scores.add(last * m + m - 1)
     }
 }
 /// # Safety
@@ -472,10 +539,23 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
         let mut complete = false;
         let mut matched = 0i32;
         *score = 0;
+        // Word splitting writes NULs into a private copy of the pattern. Reuse one
+        // buffer across candidates instead of an xstrdup/free per call.
+        let mut pattern_copy = if sequence {
+            Vec::new()
+        } else {
+            PATTERN_SCRATCH.with_borrow_mut(core::mem::take)
+        };
         let saved = if sequence {
             ptr::null_mut()
         } else {
-            crate::allocation::xstrdup(pattern)
+            let len = crate::garray::string_len(pattern);
+            pattern_copy.clear();
+            if pattern_copy.capacity() < len + 1 {
+                FUZZY_PER_CALL_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            pattern_copy.extend_from_slice(core::slice::from_raw_parts(pattern, len + 1));
+            pattern_copy.as_mut_ptr()
         };
         let mut word = pattern;
         let mut p = saved;
@@ -550,7 +630,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
             p = p.add(1);
         }
         if !sequence {
-            crate::codec::free(saved.cast());
+            PATTERN_SCRATCH.with_borrow_mut(|slot| *slot = pattern_copy);
         }
         matched != 0
     }
