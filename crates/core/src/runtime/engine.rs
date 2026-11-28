@@ -279,13 +279,23 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             }
             autocmd(h.source_pre, name);
         }
-        if !cookie.from_memory {
+        // Lua and Steel files are read again by their engine from `name`, so only Vim
+        // script needs the stream. A readability probe keeps the open-failure path.
+        let engine_reads_path = !cookie.from_memory
+            && (native_paths().path_with_extension(name, c"lua".as_ptr().cast())
+                || native_paths().path_with_extension(name, c"scm".as_ptr().cast()));
+        let mut opened = cookie.from_memory;
+        if engine_reads_path {
+            opened = crate::filesystem::reovim_os_file_is_readable(name);
+        } else if !opened {
             cookie.file = super::commands::reovim_fopen_noinh_readbin(name);
+            opened = !cookie.file.is_null();
         }
-        if cookie.file.is_null() && check_other && alternate_rc(name) {
+        if !opened && check_other && alternate_rc(name) {
             cookie.file = super::commands::reovim_fopen_noinh_readbin(name);
+            opened = !cookie.file.is_null();
         }
-        if cookie.file.is_null() && !cookie.from_memory {
+        if !opened {
             verbose(1, fname);
             free(name);
             return 0;
