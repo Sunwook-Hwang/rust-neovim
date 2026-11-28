@@ -14,8 +14,9 @@ use steel::SteelVal;
 use steel::parser::parser::StartupRequire;
 use steel::steel_vm::VmCore;
 use steel::steel_vm::engine::{
-    PendingColdLoader, RelocatableModuleImage, StartupColdImage, StartupHotImage, StartupProgram,
-    StartupProgramImage, StartupSourcedFile, TopLevelUnit, split_top_level_forms,
+    CachedSourcedFile, PendingColdLoader, RelocatableModuleImage, StartupColdImage,
+    StartupHotImage, StartupProgram, StartupProgramImage, StartupSourcedFile, TopLevelUnit,
+    split_top_level_forms,
 };
 use xxhash_rust::xxh3::xxh3_128;
 
@@ -29,14 +30,96 @@ const MOD_MAGIC: &[u8] = b"RVIMOD2";
 // MOD_MAGIC (7) + key (16) + payload_xxh3 (16) = 39 bytes.
 const MOD_HEADER_LEN: usize = 7 + 16 + 16;
 const MAX_MOD_BYTES: u64 = 16 * 1024 * 1024;
+const SOURCED_MAGIC: &[u8] = b"RVISRC1";
+// SOURCED_MAGIC (7) + init_key (16) + content_hash (16) + base_sym (8) + base_const (8) + payload_xxh3 (16) = 71 bytes.
+const SOURCED_HEADER_LEN: usize = 7 + 16 + 16 + 8 + 8 + 16;
+const MAX_SOURCED_BYTES: u64 = 4 * 1024 * 1024;
 
 type RecordedSourced = (Vec<StartupSourcedFile>, Vec<StartupRequire>);
 
 thread_local! {
     static CONFIG_STARTUP: Cell<bool> = const { Cell::new(false) };
+    static ACTIVE_INIT_KEY: Cell<Option<[u8; 16]>> = const { Cell::new(None) };
     static STARTUP_SOURCED_RECORD: RefCell<Option<RecordedSourced>> = const { RefCell::new(None) };
     static STARTUP_SOURCED_REPLAY: RefCell<Vec<StartupSourcedFile>> = const { RefCell::new(Vec::new()) };
     static PENDING_IMAGE_WRITE: RefCell<Option<std::thread::JoinHandle<()>>> = const { RefCell::new(None) };
+}
+
+fn sourced_cache_path(path: &Path) -> Option<PathBuf> {
+    let dir = cache_path()?.parent()?.join("sourced");
+    let path_hash = xxh3_128(path.as_os_str().as_encoded_bytes());
+    Some(dir.join(format!("{path_hash:032x}.img")))
+}
+
+/// Load a persisted post-startup sourced file image (`RVISRC1`) when `init_key`,
+/// `content_hash`, `base_sym_count`, `base_const_count`, and payload `xxh3` all match.
+pub(super) fn read_sourced_disk_cache(
+    path: &Path,
+    content_hash: [u8; 16],
+    base_sym_count: usize,
+    base_const_count: usize,
+) -> Option<CachedSourcedFile> {
+    let init_key = ACTIVE_INIT_KEY.get()?;
+    let cache_file = sourced_cache_path(path)?;
+    let bytes = std::fs::read(&cache_file).ok()?;
+    if bytes.len() < SOURCED_HEADER_LEN || bytes.len() as u64 > MAX_SOURCED_BYTES {
+        return None;
+    }
+    if &bytes[..7] != SOURCED_MAGIC
+        || bytes[7..23] != init_key
+        || bytes[23..39] != content_hash
+        || u64::from_le_bytes(bytes[39..47].try_into().ok()?) != base_sym_count as u64
+        || u64::from_le_bytes(bytes[47..55].try_into().ok()?) != base_const_count as u64
+    {
+        return None;
+    }
+    let payload = &bytes[SOURCED_HEADER_LEN..];
+    if xxh3_128(payload).to_le_bytes() != bytes[55..71] {
+        return None;
+    }
+    CachedSourcedFile::from_bytes(payload).ok()
+}
+
+/// Persist a compiled post-startup sourced file (`RVISRC1`) atomically to disk.
+#[cold]
+pub(super) fn write_sourced_disk_cache(
+    path: &Path,
+    content_hash: [u8; 16],
+    base_sym_count: usize,
+    base_const_count: usize,
+    entry: &CachedSourcedFile,
+) {
+    let Some(init_key) = ACTIVE_INIT_KEY.get() else {
+        return;
+    };
+    let Some(cache_file) = sourced_cache_path(path) else {
+        return;
+    };
+    let Ok(payload) = entry.to_bytes() else {
+        return;
+    };
+    let Some(parent) = cache_file.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let tmp = cache_file.with_extension(format!("tmp.{}", std::process::id()));
+    let mut out = Vec::with_capacity(SOURCED_HEADER_LEN + payload.len());
+    out.extend_from_slice(SOURCED_MAGIC);
+    out.extend_from_slice(&init_key);
+    out.extend_from_slice(&content_hash);
+    out.extend_from_slice(&(base_sym_count as u64).to_le_bytes());
+    out.extend_from_slice(&(base_const_count as u64).to_le_bytes());
+    out.extend_from_slice(&xxh3_128(&payload).to_le_bytes());
+    out.extend_from_slice(&payload);
+    if std::fs::write(&tmp, &out).is_ok() {
+        if std::fs::rename(&tmp, &cache_file).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 /// Wait for any in-flight background `init.image` write to finish before process exit.
@@ -891,6 +974,7 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     let (Some(cache), Some(key)) = (cache_path(), cache_key(path, &source)) else {
         return runtime::eval(&source, Some(path)).map(drop);
     };
+    ACTIVE_INIT_KEY.set(Some(key));
     let image = read_image(&cache, key);
     let rt_image = if image.is_none() && uses_rvim_modules {
         runtime_image_path().and_then(|rt_path| read_image(&rt_path, runtime_image_key()))

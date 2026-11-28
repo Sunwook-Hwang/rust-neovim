@@ -14,11 +14,17 @@ use std::path::{Path, PathBuf};
 use steel::compiler::program::Executable;
 use steel::rerrs::ErrorKind;
 use steel::steel_vm::VmCore;
-use steel::steel_vm::engine::Engine;
+use steel::steel_vm::engine::{CachedSourcedFile, Engine};
 use steel::{SteelErr, SteelVal};
 use xxhash_rust::xxh3::xxh3_128;
 
 const MAX_FILE_EXEC_CACHE_ENTRIES: usize = 64;
+
+#[derive(Clone)]
+enum CachedFileExec {
+    Executable(Executable),
+    Sourced(CachedSourcedFile),
+}
 
 // Neither the engine nor rooted values may be dropped by thread-local teardown:
 // dropping a root touches Steel's own thread-locals, which may already be gone
@@ -29,9 +35,9 @@ thread_local! {
     /// `VmCore` of each host builtin currently on the Rust stack, innermost last.
     static VM_STACK: RefCell<Vec<*mut VmCore<'static>>> = const { RefCell::new(Vec::new()) };
     static DISABLED: Cell<bool> = const { Cell::new(false) };
-    /// Compiled `Executable` cache for repeatedly sourced runtime `.scm` files
-    /// (such as `colors/*.scm`), keyed by `(path, xxh3_128(source))`.
-    static FILE_EXEC_CACHE: RefCell<HashMap<PathBuf, ([u8; 16], Executable)>> =
+    /// Compiled `Executable` / `CachedSourcedFile` cache for repeatedly sourced runtime
+    /// `.scm` files (such as `colors/*.scm`), keyed by `(path, xxh3_128(source))`.
+    static FILE_EXEC_CACHE: RefCell<HashMap<PathBuf, ([u8; 16], CachedFileExec)>> =
         RefCell::new(HashMap::new());
 }
 
@@ -222,6 +228,15 @@ pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal
     })
 }
 
+fn insert_file_exec_cache(path: PathBuf, hash: [u8; 16], entry: CachedFileExec) {
+    FILE_EXEC_CACHE.with_borrow_mut(|cache| {
+        if cache.len() >= MAX_FILE_EXEC_CACHE_ENTRIES && !cache.contains_key(&path) {
+            cache.clear();
+        }
+        cache.insert(path, (hash, entry));
+    });
+}
+
 /// Evaluate a file whose compiled `Executable` can be safely reused across repeated
 /// invocations when its content hash (`xxh3_128`) is unchanged (e.g. `colors/*.scm`).
 pub(crate) fn eval_cached_file(path: &Path, src: &str) -> Result<SteelVal, SteelErr> {
@@ -239,23 +254,49 @@ pub(crate) fn eval_cached_file(path: &Path, src: &str) -> Result<SteelVal, Steel
             return caught("Steel cached evaluation", || res);
         }
         return caught("Steel cached evaluation", || {
-            let exec = match cached {
-                Some(exec) => exec,
-                None => {
-                    // SAFETY: the top entry belongs to the suspended builtin on this thread.
-                    let exec = unsafe {
-                        (*vm).compile_file_executable(src.to_owned(), Some(path.to_path_buf()))?
-                    };
-                    FILE_EXEC_CACHE.with_borrow_mut(|cache| {
-                        if cache.len() >= MAX_FILE_EXEC_CACHE_ENTRIES && !cache.contains_key(path) {
-                            cache.clear();
-                        }
-                        cache.insert(path.to_path_buf(), (hash, exec.clone()));
-                    });
-                    exec
-                }
+            if let Some(entry) = cached {
+                return match entry {
+                    CachedFileExec::Executable(exec) => {
+                        // SAFETY: top VM_STACK entry is active on this thread.
+                        unsafe { (*vm).run_executable_reentrant(&exec) }
+                    }
+                    CachedFileExec::Sourced(sourced) => {
+                        // SAFETY: top VM_STACK entry is active on this thread.
+                        unsafe { (*vm).run_cached_sourced_file_reentrant(&sourced) }
+                    }
+                };
+            }
+            // SAFETY: top VM_STACK entry is active on this thread.
+            let (base_sym, base_const) = unsafe { (*vm).symbol_and_const_counts() };
+            if let Some(mut sourced) =
+                super::config_cache::read_sourced_disk_cache(path, hash, base_sym, base_const)
+            {
+                // SAFETY: top VM_STACK entry is active on this thread.
+                let val = unsafe { (*vm).run_cached_sourced_file_reentrant(&sourced) }?;
+                sourced.constant_adds.clear();
+                sourced.file.symbol_map_adds.clear();
+                insert_file_exec_cache(path.to_path_buf(), hash, CachedFileExec::Sourced(sourced));
+                return Ok(val);
+            }
+            // SAFETY: top VM_STACK entry is active on this thread.
+            let (exec, disk_entry) = unsafe {
+                (*vm).compile_file_reentrant_for_disk_cache(
+                    src.to_owned(),
+                    path.to_path_buf(),
+                    hash,
+                )?
             };
-            // SAFETY: the top entry belongs to the suspended builtin on this thread.
+            if let Some(ref entry) = disk_entry {
+                super::config_cache::write_sourced_disk_cache(
+                    path, hash, base_sym, base_const, entry,
+                );
+            }
+            insert_file_exec_cache(
+                path.to_path_buf(),
+                hash,
+                CachedFileExec::Executable(exec.clone()),
+            );
+            // SAFETY: top VM_STACK entry is active on this thread.
             unsafe { (*vm).run_executable_reentrant(&exec) }
         });
     }
@@ -268,24 +309,36 @@ pub(crate) fn eval_cached_file(path: &Path, src: &str) -> Result<SteelVal, Steel
     };
     with_engine(move |engine| {
         caught("Steel cached evaluation", || {
-            let exec = match cached {
-                Some(exec) => exec,
-                None => {
-                    let exec = engine.compile_file_executable(
-                        src_owned.expect("source present on cache miss"),
-                        Some(path_buf.clone()),
-                    )?;
-                    FILE_EXEC_CACHE.with_borrow_mut(|cache| {
-                        if cache.len() >= MAX_FILE_EXEC_CACHE_ENTRIES
-                            && !cache.contains_key(&path_buf)
-                        {
-                            cache.clear();
-                        }
-                        cache.insert(path_buf, (hash, exec.clone()));
-                    });
-                    exec
-                }
-            };
+            if let Some(entry) = cached {
+                return match entry {
+                    CachedFileExec::Executable(exec) => {
+                        let values = engine.run_compiled_executable(&exec)?;
+                        Ok(values.into_iter().last().unwrap_or(SteelVal::Void))
+                    }
+                    CachedFileExec::Sourced(sourced) => engine.run_cached_sourced_file(&sourced),
+                };
+            }
+            let (base_sym, base_const) = engine.symbol_and_const_counts();
+            if let Some(mut sourced) =
+                super::config_cache::read_sourced_disk_cache(&path_buf, hash, base_sym, base_const)
+            {
+                let val = engine.run_cached_sourced_file(&sourced)?;
+                sourced.constant_adds.clear();
+                sourced.file.symbol_map_adds.clear();
+                insert_file_exec_cache(path_buf, hash, CachedFileExec::Sourced(sourced));
+                return Ok(val);
+            }
+            let (exec, disk_entry) = engine.compile_file_for_disk_cache(
+                src_owned.expect("source present on cache miss"),
+                path_buf.clone(),
+                hash,
+            )?;
+            if let Some(ref entry) = disk_entry {
+                super::config_cache::write_sourced_disk_cache(
+                    &path_buf, hash, base_sym, base_const, entry,
+                );
+            }
+            insert_file_exec_cache(path_buf, hash, CachedFileExec::Executable(exec.clone()));
             let values = engine.run_compiled_executable(&exec)?;
             Ok(values.into_iter().last().unwrap_or(SteelVal::Void))
         })
