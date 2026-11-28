@@ -6,7 +6,7 @@ use super::{
     runtime::runtime_hf,
     stream, stream_host,
 };
-use crate::allocation::{reovim_alloc_block, reovim_free_block};
+use crate::allocation::{reovim_xfree, reovim_xmalloc};
 use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, ptr};
 type ReadCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
@@ -27,7 +27,7 @@ unsafe fn init(s: *mut c_void, _h: &Host) {
     unsafe {
         write(s, rstream_host::READ_CB, None::<ReadCallback>);
         write(s, rstream_host::NUM_BYTES, 0usize);
-        let p = reovim_alloc_block(runtime_hf::allocation()).cast::<u8>();
+        let p = reovim_xmalloc(rstream_host::BLOCK_SIZE, runtime_hf::allocation()).cast::<u8>();
         for offset in [
             rstream_host::BUFFER,
             rstream_host::READ_POS,
@@ -252,7 +252,7 @@ unsafe fn close(s: *mut c_void, data: *mut c_void, _h: &Host) {
         assert!(!data.is_null() && s == data);
         let buffer = read::<*mut c_void>(data, rstream_host::BUFFER);
         if !buffer.is_null() {
-            reovim_free_block(buffer, runtime_hf::allocation());
+            reovim_xfree(buffer, runtime_hf::allocation());
         }
     }
 }
@@ -328,3 +328,19 @@ export!(entry "rstream_may_close", entry_rstream_may_close, reovim_event_rstream
 export!(shim reovim_event_rstream_alloc_cb, alloc, (handle: *mut c_void, suggested: usize, buf: *mut c_void) -> ());
 export!(shim reovim_event_rstream_read_cb, read_callback, (uv: *mut c_void, count: isize, buf: *const c_void) -> ());
 export!(shim reovim_event_rstream_fread_idle_cb, idle, (handle: *mut c_void) -> ());
+
+#[cfg(test)]
+mod tests {
+    use super::rstream_host;
+
+    #[test]
+    // A runtime assert keeps this RED on main (`got 4096`) instead of a compile error.
+    #[allow(clippy::assertions_on_constants)]
+    fn rstream_read_buffer_is_at_least_64kib() {
+        assert!(
+            rstream_host::BLOCK_SIZE >= 65_536,
+            "RS-114 requires client rstream read buffer >= 64 KiB, got {}",
+            rstream_host::BLOCK_SIZE
+        );
+    }
+}

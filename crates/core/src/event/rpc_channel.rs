@@ -7,9 +7,8 @@ use super::{
 };
 use crate::{
     allocation::{
-        Arena, Block, reovim_alloc_block, reovim_arena_finish, reovim_arena_mem_free,
-        reovim_arena_strdup, reovim_free_block, reovim_xcalloc, reovim_xfree, reovim_xmalloc,
-        reovim_xrealloc,
+        Arena, Block, reovim_arena_finish, reovim_arena_mem_free, reovim_arena_strdup,
+        reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc,
     },
     api::helpers::{
         reovim_api_api_clear_error_native, reovim_api_api_free_dict_native,
@@ -775,6 +774,8 @@ unsafe fn close_error(ch: Channel, message: *const u8, level: i32, h: &Host) {
         h.log_error(level, message);
     }
 }
+const RPC_WRITE_BUF_SIZE: usize = 65_536;
+
 unsafe fn buffer_init(chans: *mut Channel, count: usize, buffer: *mut packer::Buffer, h: &Host) {
     unsafe {
         for i in 0..count {
@@ -784,11 +785,11 @@ unsafe fn buffer_init(chans: *mut Channel, count: usize, buffer: *mut packer::Bu
                 h.flush_ui(ui);
             }
         }
-        let block = reovim_alloc_block(h.allocation()).cast::<u8>();
+        let block = reovim_xmalloc(RPC_WRITE_BUF_SIZE, h.allocation()).cast::<u8>();
         buffer.write(packer::Buffer {
             start: block,
             cursor: block,
-            end: block.add(4096),
+            end: block.add(RPC_WRITE_BUF_SIZE),
             data: chans.cast(),
             integer: count as i64,
             flush: flush_native,
@@ -796,7 +797,7 @@ unsafe fn buffer_init(chans: *mut Channel, count: usize, buffer: *mut packer::Bu
     }
 }
 unsafe extern "C" fn free_block(data: *mut c_void) {
-    unsafe { reovim_free_block(data, native_host().allocation()) }
+    unsafe { reovim_xfree(data, native_host().allocation()) }
 }
 unsafe fn buffer_finish(buffer: *mut packer::Buffer, h: &Host) {
     unsafe {
@@ -816,7 +817,7 @@ unsafe fn buffer_finish(buffer: *mut packer::Buffer, h: &Host) {
                 i += 1;
             }
         } else {
-            reovim_free_block((*buffer).start.cast(), h.allocation());
+            reovim_xfree((*buffer).start.cast(), h.allocation());
         }
     }
 }
