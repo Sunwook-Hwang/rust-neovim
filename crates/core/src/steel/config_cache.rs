@@ -4,16 +4,21 @@ use std::ffi::{CStr, CString, OsStr};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
-use steel::steel_vm::engine::StartupProgramImage;
+use steel::steel_vm::engine::{
+    PendingColdLoader, StartupColdImage, StartupHotImage, StartupProgramImage,
+};
 use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
 use super::{SteelErr, runtime};
 
-const MAGIC: &[u8] = b"RVISCM7";
-const HEADER_LEN: u64 = 7 + 16 + 16;
+const MAGIC: &[u8] = b"RVISCM8";
+// MAGIC (7) + key (16) + hot_len (8) + hot_xxh3 (16) + cold_xxh3 (16) = 63 bytes.
+const HEADER_LEN: u64 = 7 + 16 + 8 + 16 + 16;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 thread_local! {
@@ -85,7 +90,73 @@ fn cache_key(path: &Path, source: &str) -> Option<[u8; 16]> {
     Some(StartupProgramImage::content_hash(&inputs))
 }
 
-fn read_image(path: &Path, key: [u8; 16]) -> Option<StartupProgramImage> {
+struct PreadReader<'a> {
+    file: &'a File,
+    pos: u64,
+    end: u64,
+}
+
+impl Read for PreadReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.end {
+            return Ok(0);
+        }
+        let max = ((self.end - self.pos) as usize).min(buf.len());
+        let n = self.file.read_at(&mut buf[..max], self.pos)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+fn verify_section_xxh3(file: &File, offset: u64, len: u64, expected: &[u8; 16]) -> bool {
+    let mut hasher = Xxh3::new();
+    let mut chunk = [0u8; 64 * 1024];
+    let mut pos = offset;
+    let end = offset + len;
+    while pos < end {
+        let to_read = ((end - pos) as usize).min(chunk.len());
+        let Ok(n) = file.read_at(&mut chunk[..to_read], pos) else {
+            return false;
+        };
+        if n == 0 {
+            return false;
+        }
+        hasher.update(&chunk[..n]);
+        pos += n as u64;
+    }
+    expected == &hasher.digest128().to_le_bytes()
+}
+
+fn make_cold_loader(
+    file: File,
+    cold_offset: u64,
+    cold_len: u64,
+    cold_xxh3: [u8; 16],
+    file_metadata: Vec<(PathBuf, SystemTime)>,
+) -> PendingColdLoader {
+    Arc::new(move || {
+        crate::startup::trace_steel_startup(c"Steel cold image load");
+        if !verify_section_xxh3(&file, cold_offset, cold_len, &cold_xxh3) {
+            return Err(SteelErr::new(
+                steel::rerrs::ErrorKind::Generic,
+                "startup cold image: checksum mismatch".to_owned(),
+            ));
+        }
+        let reader = BufReader::with_capacity(
+            64 * 1024,
+            PreadReader {
+                file: &file,
+                pos: cold_offset,
+                end: cold_offset + cold_len,
+            },
+        );
+        let mut cold = StartupColdImage::from_reader(reader, cold_len)?;
+        cold.set_file_metadata(file_metadata.iter().cloned());
+        Ok(cold)
+    })
+}
+
+fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingColdLoader)> {
     let mut file = File::open(path).ok()?;
     let file_len = file.metadata().ok()?.len();
     if !(HEADER_LEN..=MAX_IMAGE_BYTES).contains(&file_len) {
@@ -96,35 +167,32 @@ fn read_image(path: &Path, key: [u8; 16]) -> Option<StartupProgramImage> {
     if &header[..7] != MAGIC || header[7..23] != key {
         return None;
     }
-    let expected = &header[23..39];
+    let hot_len = u64::from_le_bytes(header[23..31].try_into().ok()?);
+    let hot_xxh3: [u8; 16] = header[31..47].try_into().ok()?;
+    let cold_xxh3: [u8; 16] = header[47..63].try_into().ok()?;
     let payload_len = file_len - HEADER_LEN;
-
-    // Stream payload in 64 KiB stack chunks to verify xxh3_128 without allocating
-    // a multi-megabyte buffer that lingers in macOS's Malloc Large cache.
-    let mut hasher = Xxh3::new();
-    let mut chunk = [0u8; 64 * 1024];
-    let mut remaining = payload_len;
-    while remaining > 0 {
-        let to_read = (remaining as usize).min(chunk.len());
-        let n = file.read(&mut chunk[..to_read]).ok()?;
-        if n == 0 {
-            return None;
-        }
-        hasher.update(&chunk[..n]);
-        remaining -= n as u64;
+    if hot_len == 0 || hot_len >= payload_len {
+        return None;
     }
-    if expected != hasher.digest128().to_le_bytes() {
+    let cold_offset = HEADER_LEN + hot_len;
+    let cold_len = payload_len - hot_len;
+
+    // Stream ONLY the hot section in 64 KiB stack chunks to verify hot_xxh3 without
+    // reading, hashing, or allocating the cold compiler state / sources section.
+    if !verify_section_xxh3(&file, HEADER_LEN, hot_len, &hot_xxh3) {
         return None;
     }
 
     file.seek(SeekFrom::Start(HEADER_LEN)).ok()?;
-    let reader = BufReader::with_capacity(64 * 1024, file);
-    let mut image = StartupProgramImage::from_reader(reader, payload_len).ok()?;
+    let hot = {
+        let reader = BufReader::with_capacity(64 * 1024, (&file).take(hot_len));
+        StartupHotImage::from_reader(reader, hot_len).ok()?
+    };
     // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
     let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
     let mut runtime_paths = HashMap::new();
     let mut canonical_paths = HashMap::new();
-    let matches = image.dependencies_match(|require| {
+    let file_metadata = hot.dependencies_match(|require| {
         let resolved = runtime_paths
             .entry(require.spec.clone())
             .or_insert_with(|| {
@@ -140,11 +208,12 @@ fn read_image(path: &Path, key: [u8; 16]) -> Option<StartupProgramImage> {
             .entry(candidate)
             .or_insert_with_key(|path| path.canonicalize().ok())
             .clone()
-    });
-    matches.then_some(image)
+    })?;
+    let cold_loader = make_cold_loader(file, cold_offset, cold_len, cold_xxh3, file_metadata);
+    Some((hot, cold_loader))
 }
 
-fn write_image(path: &Path, key: [u8; 16], payload: &[u8]) -> std::io::Result<()> {
+fn write_image(path: &Path, key: [u8; 16], hot: &[u8], cold: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -157,8 +226,11 @@ fn write_image(path: &Path, key: [u8; 16], payload: &[u8]) -> std::io::Result<()
     let result = (|| {
         file.write_all(MAGIC)?;
         file.write_all(&key)?;
-        file.write_all(&xxh3_128(payload).to_le_bytes())?;
-        file.write_all(payload)?;
+        file.write_all(&(hot.len() as u64).to_le_bytes())?;
+        file.write_all(&xxh3_128(hot).to_le_bytes())?;
+        file.write_all(&xxh3_128(cold).to_le_bytes())?;
+        file.write_all(hot)?;
+        file.write_all(cold)?;
         drop(file);
         fs::rename(&tmp, path)
     })();
@@ -219,23 +291,27 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     let image = read_image(&cache, key);
     runtime::with_engine(|engine| {
         runtime::caught("Steel startup evaluation", || {
-            if let Some(image) = image {
-                if engine.prepare_startup_image(&image) {
+            if let Some((hot, cold_loader)) = image {
+                if engine.prepare_startup_hot_image(&hot) {
                     crate::startup::trace_steel_startup(c"Steel init image hit");
-                    return engine.run_startup_program(image).map(drop);
+                    return engine
+                        .run_prepared_startup_hot_image(hot, Some(cold_loader))
+                        .map(drop);
                 }
                 trace_cache_skip("symbol map base mismatch");
             }
             crate::startup::trace_steel_startup(c"Steel init compile");
             let program = engine.compile_startup_program(source, path.to_path_buf())?;
-            let payload = engine.encode_startup_program(&program);
+            let encoded = engine.encode_startup_program_split(&program);
             engine.run_compiled_startup(program)?;
-            match payload {
-                Ok(payload) if (MAGIC.len() + 32 + payload.len()) as u64 > MAX_IMAGE_BYTES => {
-                    trace_cache_skip(format!("image is {} bytes", payload.len()));
+            match encoded {
+                Ok((hot, cold))
+                    if HEADER_LEN + (hot.len() as u64) + (cold.len() as u64) > MAX_IMAGE_BYTES =>
+                {
+                    trace_cache_skip(format!("image is {} bytes", hot.len() + cold.len()));
                 }
-                Ok(payload) => {
-                    if let Err(err) = write_image(&cache, key, &payload) {
+                Ok((hot, cold)) => {
+                    if let Err(err) = write_image(&cache, key, &hot, &cold) {
                         trace_cache_skip(err);
                     }
                 }
@@ -288,34 +364,40 @@ mod bytecode_dump_tests {
         let program = writer
             .compile_startup_program(src.to_owned(), init_path.clone())
             .expect("compile");
-        let mut payload = writer.encode_startup_program(&program).expect("encode");
-        // Corrupt 1 bit of `symbol_map_base_hash` (first 16 bytes right after the symbol table)
-        // while keeping MAGIC, key, and xxh3_128 completely valid.
-        let sym_len = u32::from_le_bytes(payload[0..4].try_into().unwrap()) as usize;
-        payload[4 + sym_len] ^= 0xff;
-        write_image(&cache_file, key, &payload).expect("write tampered image");
+        let (mut hot, cold) = writer
+            .encode_startup_program_split(&program)
+            .expect("encode split");
+        // Corrupt 1 bit of `symbol_map_base_hash` (first 16 bytes right after the hot symbol table)
+        // while keeping MAGIC, key, hot_xxh3, and cold_xxh3 completely valid.
+        let sym_len = u32::from_le_bytes(hot[0..4].try_into().unwrap()) as usize;
+        hot[4 + sym_len] ^= 0xff;
+        write_image(&cache_file, key, &hot, &cold).expect("write tampered image");
 
-        // Reader sees a valid RVISCM7 image (magic/key/xxh3 all pass), detects base mismatch
+        // Reader sees a valid RVISCM8 image (magic/key/xxh3 all pass), detects base mismatch
         // BEFORE mutating engine state, and falls back to fresh compile + overwrite.
-        let image = read_image(&cache_file, key).expect("tampered image passes xxh3");
+        let (tampered_hot, _) = read_image(&cache_file, key).expect("tampered image passes xxh3");
         let mut reader = super::super::snapshot::create_engine().expect("reader engine");
         assert!(
-            !reader.prepare_startup_image(&image),
-            "tampered base hash must be rejected before run_startup_program"
+            !reader.prepare_startup_hot_image(&tampered_hot),
+            "tampered base hash must be rejected before run_prepared_startup_hot_image"
         );
         let fresh = reader
             .compile_startup_program(src.to_owned(), init_path.clone())
             .expect("fresh compile after base mismatch");
-        let fresh_payload = reader.encode_startup_program(&fresh).expect("fresh encode");
+        let (fresh_hot, fresh_cold) = reader
+            .encode_startup_program_split(&fresh)
+            .expect("fresh encode split");
         let vals = reader.run_compiled_startup(fresh).expect("run fresh");
         assert_eq!(vals.last().map(ToString::to_string).as_deref(), Some("42"));
-        write_image(&cache_file, key, &fresh_payload).expect("overwrite image");
+        write_image(&cache_file, key, &fresh_hot, &fresh_cold).expect("overwrite image");
 
         // Rewritten image now matches a fresh engine cleanly.
-        let reloaded = read_image(&cache_file, key).expect("reloaded image");
+        let (reloaded_hot, reloaded_cold) = read_image(&cache_file, key).expect("reloaded image");
         let mut reader2 = super::super::snapshot::create_engine().expect("reader2 engine");
-        assert!(reader2.prepare_startup_image(&reloaded));
-        let vals2 = reader2.run_startup_program(reloaded).expect("run reloaded");
+        assert!(reader2.prepare_startup_hot_image(&reloaded_hot));
+        let vals2 = reader2
+            .run_prepared_startup_hot_image(reloaded_hot, Some(reloaded_cold))
+            .expect("run reloaded");
         assert_eq!(vals2.last().map(ToString::to_string).as_deref(), Some("42"));
 
         let _ = fs::remove_dir_all(&dir);
