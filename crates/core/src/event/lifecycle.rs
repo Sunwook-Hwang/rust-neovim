@@ -63,6 +63,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
     main_loop: *mut c_void,
     events: *mut c_void,
 ) -> bool {
+    crate::popupmenu::dump_pum_width_stats();
     unsafe {
         if events.is_null() {
             os_input::stop();

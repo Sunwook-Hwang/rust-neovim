@@ -164,7 +164,124 @@ unsafe fn string_width(text: *const u8) -> i32 {
         string_width_with_options(text, &widths)
     }
 }
+static PUM_WIDTH_SCAN_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Dump popup menu `compute_size` width scan count if `RVI_PUM_WIDTH_STATS_PATH` is set.
+pub fn dump_pum_width_stats() {
+    if let Ok(path) = std::env::var("RVI_PUM_WIDTH_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = PUM_WIDTH_SCAN_CALLS.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"width_scans\":{count}}}\n"));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct WidthOptsKey {
+    chartab: usize,
+    intervals: usize,
+    count: usize,
+    ambiguous: bool,
+    emoji: bool,
+    arabic: bool,
+}
+
+struct PumSizeCache {
+    last_array: usize,
+    last_size: i32,
+    opts: Option<WidthOptsKey>,
+    base_width: i32,
+    kind_width: i32,
+    extra_width: i32,
+    non_ascii: std::collections::HashMap<Box<[u8]>, i32>,
+}
+
+impl PumSizeCache {
+    fn new() -> Self {
+        Self {
+            last_array: 0,
+            last_size: 0,
+            opts: None,
+            base_width: 0,
+            kind_width: 0,
+            extra_width: 0,
+            non_ascii: std::collections::HashMap::new(),
+        }
+    }
+
+    fn clear_session(&mut self) {
+        self.last_array = 0;
+        self.last_size = 0;
+        self.non_ascii.clear();
+    }
+}
+
+thread_local! {
+    static PUM_SIZE_CACHE: std::cell::RefCell<PumSizeCache> =
+        std::cell::RefCell::new(PumSizeCache::new());
+}
+
+const PUM_WIDTH_CACHE_MAX_ENTRIES: usize = 4096;
+
+/// Fast printable-ASCII display width (`0x20..=0x7e` -> width == byte length).
+/// Returns `None` if any control char, DEL, or non-ASCII byte is present.
+#[inline]
+unsafe fn ascii_printable_width(text: *const u8) -> Option<i32> {
+    // SAFETY: caller guarantees `text` is a valid NUL-terminated C string.
+    unsafe {
+        let mut p = text;
+        let mut len = 0i32;
+        loop {
+            let b = *p;
+            if b == 0 {
+                return Some(len);
+            }
+            if !(0x20..=0x7e).contains(&b) {
+                return None;
+            }
+            len += 1;
+            p = p.add(1);
+        }
+    }
+}
+
+#[inline]
+unsafe fn cached_item_width(
+    text: *const u8,
+    widths: &crate::unicode::WidthOptions,
+    cache: &mut PumSizeCache,
+) -> i32 {
+    // SAFETY: caller guarantees `text` is a valid NUL-terminated C string.
+    unsafe {
+        if widths.count == 0
+            && let Some(w) = ascii_printable_width(text)
+        {
+            return w;
+        }
+        let len = crate::garray::string_len(text);
+        let bytes = core::slice::from_raw_parts(text, len);
+        if let Some(&w) = cache.non_ascii.get(bytes) {
+            return w;
+        }
+        PUM_WIDTH_SCAN_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let w = string_width_with_options(text, widths);
+        if cache.non_ascii.len() >= PUM_WIDTH_CACHE_MAX_ENTRIES {
+            cache.non_ascii.clear();
+        }
+        cache.non_ascii.insert(bytes.into(), w);
+        w
+    }
+}
+
 unsafe fn compute_size() {
+    // SAFETY: delegates to `compute_size_cached` on the editor main thread.
+    unsafe {
+        compute_size_cached(true);
+    }
+}
+
+unsafe fn compute_size_cached(changed: bool) {
+    // SAFETY: runs on the editor main thread with valid `pum_state()` and `grid_host()`.
     unsafe {
         let state = pum_state();
         (*state).base_width = 0;
@@ -176,19 +293,49 @@ unsafe fn compute_size() {
         // Width/property/grapheme callbacks only inspect tables; no editor callbacks
         // run in this scan, so options and item storage remain stable until it ends.
         let widths = crate::value::mbyte::retired::reovim_width_options();
-        let items = core::slice::from_raw_parts((*state).array, (*state).size as usize);
-        let (mut base, mut kind, mut extra) = (0, 0, 0);
-        for item in items {
-            if !item.text.is_null() {
-                base = base.max(string_width_with_options(item.text, &widths));
+        let grid = &*grid_host();
+        let arabic = *grid.arabic() != 0 && *grid.bidi() == 0;
+        let opts_key = WidthOptsKey {
+            chartab: widths.chartab as usize,
+            intervals: widths.intervals as usize,
+            count: widths.count,
+            ambiguous: widths.ambiguous,
+            emoji: widths.emoji,
+            arabic,
+        };
+        let array_addr = (*state).array as usize;
+        let size = (*state).size;
+
+        let (base, kind, extra) = PUM_SIZE_CACHE.with_borrow_mut(|cache| {
+            if cache.opts != Some(opts_key) {
+                cache.non_ascii.clear();
+                cache.last_array = 0;
+                cache.last_size = 0;
+                cache.opts = Some(opts_key);
             }
-            if !item.kind.is_null() {
-                kind = kind.max(string_width_with_options(item.kind, &widths) + 1);
+            if !changed && cache.last_array == array_addr && cache.last_size == size {
+                return (cache.base_width, cache.kind_width, cache.extra_width);
             }
-            if !item.extra.is_null() {
-                extra = extra.max(string_width_with_options(item.extra, &widths) + 1);
+            let items = core::slice::from_raw_parts((*state).array, size as usize);
+            let (mut base, mut kind, mut extra) = (0, 0, 0);
+            for item in items {
+                if !item.text.is_null() {
+                    base = base.max(cached_item_width(item.text, &widths, cache));
+                }
+                if !item.kind.is_null() {
+                    kind = kind.max(cached_item_width(item.kind, &widths, cache) + 1);
+                }
+                if !item.extra.is_null() {
+                    extra = extra.max(cached_item_width(item.extra, &widths, cache) + 1);
+                }
             }
-        }
+            cache.last_array = array_addr;
+            cache.last_size = size;
+            cache.base_width = base;
+            cache.kind_width = kind;
+            cache.extra_width = extra;
+            (base, kind, extra)
+        });
         (*state).base_width = base;
         (*state).kind_width = kind;
         (*state).extra_width = extra;
@@ -612,6 +759,7 @@ unsafe fn check_clear() {
 }
 unsafe fn undisplay(immediate: bool) {
     unsafe {
+        PUM_SIZE_CACHE.with_borrow_mut(|cache| cache.clear_session());
         (*pum_state()).visible = false;
         (*pum_state()).array = ptr::null_mut();
         *(&raw mut globals_retired::must_redraw_pum).cast::<bool>() = false;
@@ -1057,7 +1205,9 @@ unsafe fn display(
             if (*state).external {
                 return;
             }
-            compute_size();
+            if repeat == 0 {
+                compute_size_cached(changed);
+            }
             (*state).scrollbar = i32::from((*state).height < size);
             horizontal(target, col, border);
             if !set_selected(selected, repeat, scratch) {
