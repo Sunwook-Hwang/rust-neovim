@@ -189,11 +189,41 @@ unsafe extern "C" fn reovim_os_get_uname(uid: u32, out: *mut u8, size: usize) ->
     }
 }
 
+#[cfg(test)]
+static USER_LOOKUP_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+static CACHED_CURRENT_USER: std::sync::OnceLock<(u32, Vec<u8>, bool)> = std::sync::OnceLock::new();
+
 pub(crate) unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
+    if out.is_null() || size == 0 {
+        return 0;
+    }
     #[cfg(unix)]
+    // SAFETY: `getuid` is always safe to call on Unix.
     let uid = unsafe { getuid() };
     #[cfg(not(unix))]
     let uid = 0;
+
+    let (cached_uid, cached_bytes, found) = CACHED_CURRENT_USER.get_or_init(|| {
+        #[cfg(test)]
+        USER_LOOKUP_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let mut buf = [0u8; 256];
+        // SAFETY: `buf` is a valid writable stack buffer of 256 bytes.
+        let ok = unsafe { reovim_os_get_uname(uid, buf.as_mut_ptr(), buf.len()) } != 0;
+        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        (uid, buf[..len].to_vec(), ok)
+    });
+
+    if *cached_uid == uid {
+        let copy_len = cached_bytes.len().min(size - 1);
+        // SAFETY: Caller guarantees `out` is writable for `size` bytes (`size >= 1`).
+        unsafe {
+            ptr::copy_nonoverlapping(cached_bytes.as_ptr(), out, copy_len);
+            *out.add(copy_len) = 0;
+        }
+        return i32::from(*found);
+    }
+    // SAFETY: Fallback if process UID changed via `setuid`.
     unsafe { reovim_os_get_uname(uid, out, size) }
 }
 
@@ -300,4 +330,34 @@ pub unsafe extern "C" fn entry_get_users(_xp: *mut c_void, idx: i32) -> *mut u8 
 /// Retains Neovim's `match_user` C entry point contract.
 pub unsafe extern "C" fn entry_match_user(name: *const u8) -> i32 {
     unsafe { reovim_match_user(name) }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rs_176_username_is_cached_once() {
+        let src = include_str!("users.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("CACHED_CURRENT_USER"),
+            "RS-176: reovim_os_get_username must cache getpwuid per process"
+        );
+        let mut first = [0u8; 64];
+        let mut again = [0u8; 64];
+        // SAFETY: Stack buffers of 64 bytes are valid writable slices.
+        unsafe {
+            super::reovim_os_get_username(first.as_mut_ptr(), first.len());
+            for _ in 0..100 {
+                super::reovim_os_get_username(again.as_mut_ptr(), again.len());
+            }
+        }
+        assert_eq!(first, again);
+        assert_eq!(
+            super::USER_LOOKUP_COUNT.load(core::sync::atomic::Ordering::Relaxed),
+            1,
+            "100 calls to reovim_os_get_username must trigger at most 1 getpwuid lookup"
+        );
+    }
 }
