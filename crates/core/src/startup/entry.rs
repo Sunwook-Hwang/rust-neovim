@@ -43,6 +43,113 @@ const EDIT_STDIN: i32 = 2;
 const EDIT_QF: i32 = 4;
 const NO_BUFFERS: i32 = 1;
 
+/// Conservative argv pre-scan for RS-021: returns `true` only when the
+/// invocation is guaranteed to run as a builtin TUI client (so the server can
+/// be spawned before `early_init` and client-side Lua/Steel init skipped).
+/// Any non-TUI, remote, early-exit, or unrecognized flag returns `false` and
+/// falls back to the standard serial `command_line_scan` path.
+fn can_prespawn_tui_server(args: &[&[u8]]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == b"--" {
+            return true;
+        }
+        if !arg.starts_with(b"-") || arg.starts_with(b"+") || arg == b"-" {
+            i += 1;
+            continue;
+        }
+        if let Some(long) = arg.strip_prefix(b"--") {
+            if matches!(long, b"clean" | b"noplugin" | b"literal") {
+                i += 1;
+                continue;
+            }
+            if matches!(long, b"cmd" | b"listen" | b"startuptime") {
+                if i + 1 >= args.len() {
+                    return false;
+                }
+                i += 2;
+                continue;
+            }
+            if long.starts_with(b"cmd=")
+                || long.starts_with(b"listen=")
+                || long.starts_with(b"startuptime=")
+            {
+                i += 1;
+                continue;
+            }
+            return false;
+        }
+        // Short option cluster starting with single '-'.
+        let bytes = &arg[1..];
+        let mut j = 0;
+        let mut consumed_next = false;
+        while j < bytes.len() {
+            match bytes[j] {
+                b'u' | b'i' | b'c' | b'S' | b's' | b'w' | b'W' | b't' | b'q' | b'U' => {
+                    if j + 1 != bytes.len() || i + 1 >= args.len() {
+                        return false;
+                    }
+                    consumed_next = true;
+                    break;
+                }
+                b'n' | b'R' | b'M' | b'm' | b'b' | b'd' | b'Z' | b'A' | b'H' => {
+                    j += 1;
+                }
+                b'o' | b'O' | b'p' | b'V' => {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        i += if consumed_next { 2 } else { 1 };
+    }
+    true
+}
+
+unsafe fn prespawn_tui_server(params: *mut Params) -> bool {
+    unsafe {
+        if !host::entry_has_terminal() {
+            return false;
+        }
+        let argc = (*params).argc as usize;
+        if argc == 0 || (*params).argv.is_null() {
+            return false;
+        }
+        let mut arg_slices: Vec<&[u8]> = Vec::with_capacity(argc.saturating_sub(1));
+        for idx in 1..argc {
+            let p = *(*params).argv.add(idx);
+            if p.is_null() {
+                return false;
+            }
+            arg_slices.push(CStr::from_ptr(p).to_bytes());
+        }
+        if !can_prespawn_tui_server(&arg_slices) {
+            return false;
+        }
+        let argv0 = *(*params).argv;
+        let exename = if argv0.is_null() {
+            c"nvim".as_ptr()
+        } else {
+            argv0.cast_const()
+        };
+        let mut exepath = [0 as c_char; host::MAXPATHL];
+        early::resolve_exepath(exename, &mut exepath, true);
+        *(&raw mut globals_retired::ui_client_forward_stdin).cast::<bool>() =
+            !*(&raw const globals_retired::stdin_isatty).cast::<bool>();
+        let channel = ui_client_start_server(exepath.as_ptr().cast(), argc, (*params).argv.cast());
+        if channel == 0 {
+            return false;
+        }
+        *(&raw mut globals_retired::ui_client_channel_id).cast::<u64>() = channel;
+        host::startup_time_msg(c"ui client server spawned".as_ptr());
+        true
+    }
+}
+
 unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
     unsafe {
         if !appname_is_valid() {
@@ -65,32 +172,37 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
             }
         }
         host::event_init();
-        host::early_init(params);
-        #[cfg(feature = "steel")]
-        crate::steel::register_editor_hooks();
-        set_argv_var(argv.cast(), argc);
         super::check_and_set_isatty();
+        let prespawned = prespawn_tui_server(params);
+        host::early_init(params);
+        if !prespawned {
+            #[cfg(feature = "steel")]
+            crate::steel::register_editor_hooks();
+        }
+        set_argv_var(argv.cast(), argc);
         scan::command_line_scan(params);
         early::set_argf_var();
-        #[cfg(feature = "steel")]
-        {
-            let steel_mode = config::is_steel_startup(params);
-            crate::runtime::steel_loader::set_steel_startup_mode(steel_mode);
-            if steel_mode {
-                crate::lua::converter::executor::defer_lua_init(
-                    argv.cast(),
-                    argc,
-                    (*params).lua_arg0,
-                );
-            } else {
+        if !prespawned {
+            #[cfg(feature = "steel")]
+            {
+                let steel_mode = config::is_steel_startup(params);
+                crate::runtime::steel_loader::set_steel_startup_mode(steel_mode);
+                if steel_mode {
+                    crate::lua::converter::executor::defer_lua_init(
+                        argv.cast(),
+                        argc,
+                        (*params).lua_arg0,
+                    );
+                } else {
+                    nlua_init(argv.cast(), argc, (*params).lua_arg0);
+                    host::startup_time_msg(c"init lua interpreter".as_ptr());
+                }
+            }
+            #[cfg(not(feature = "steel"))]
+            {
                 nlua_init(argv.cast(), argc, (*params).lua_arg0);
                 host::startup_time_msg(c"init lua interpreter".as_ptr());
             }
-        }
-        #[cfg(not(feature = "steel"))]
-        {
-            nlua_init(argv.cast(), argc, (*params).lua_arg0);
-            host::startup_time_msg(c"init lua interpreter".as_ptr());
         }
     }
 }
@@ -361,5 +473,52 @@ pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: *mut Params) {
         configure(params, fname);
         open_buffers(params);
         enter(params, remote);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_prespawn_tui_server;
+
+    #[test]
+    fn prespawn_accepts_safe_tui_invocations() {
+        assert!(can_prespawn_tui_server(&[]));
+        assert!(can_prespawn_tui_server(&[b"--clean", b"+qa!"]));
+        assert!(can_prespawn_tui_server(&[
+            b"--clean",
+            b"--startuptime",
+            b"/tmp/st.log",
+            b"foo.rs",
+        ]));
+        assert!(can_prespawn_tui_server(&[
+            b"-u", b"NONE", b"-i", b"NONE", b"-nR", b"-o2", b"a.txt"
+        ]));
+        assert!(can_prespawn_tui_server(&[b"--", b"--headless"]));
+        assert!(can_prespawn_tui_server(&[b"-"]));
+    }
+
+    #[test]
+    fn prespawn_rejects_non_tui_remote_or_unknown_flags() {
+        for bad in [
+            &[b"--headless" as &[u8]][..],
+            &[b"--embed"],
+            &[b"--version"],
+            &[b"--help"],
+            &[b"--api-info"],
+            &[b"--server", b"/tmp/sock"],
+            &[b"--remote", b"foo.txt"],
+            &[b"--remote-ui"],
+            &[b"-es"],
+            &[b"-Es"],
+            &[b"-l", b"script.lua"],
+            &[b"-v"],
+            &[b"-h"],
+            &[b"-r"],
+            &[b"--unknown-flag"],
+            &[b"-u"],
+            &[b"--startuptime"],
+        ] {
+            assert!(!can_prespawn_tui_server(bad), "should reject {bad:?}");
+        }
     }
 }

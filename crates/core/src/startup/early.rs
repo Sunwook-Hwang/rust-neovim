@@ -75,9 +75,12 @@ pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
     }
 }
 
-unsafe fn init_path(exename: *const c_char) {
+pub(super) unsafe fn resolve_exepath(
+    exename: *const c_char,
+    exepath: &mut [c_char; host::MAXPATHL],
+    unset_launcher: bool,
+) {
     unsafe {
-        let mut exepath = [0 as c_char; host::MAXPATHL];
         let path = exepath.as_mut_ptr();
         let capacity = exepath.len();
         let key = c"REOVIM_PORTABLE_LAUNCHER";
@@ -85,12 +88,21 @@ unsafe fn init_path(exename: *const c_char) {
         let mut len = capacity;
         if !launcher.is_null() && *launcher != 0 {
             xstrlcpy(path.cast(), launcher, capacity);
-            os_unsetenv(key.as_ptr().cast());
+            if unset_launcher {
+                os_unsetenv(key.as_ptr().cast());
+            }
         } else if os_exepath(path.cast(), &mut len) != 0 {
             entry_path_guess_exepath(exename.cast(), path.cast(), capacity);
         }
         xfree(launcher.cast());
-        set_vim_var_string(host::VV_PROGPATH, path.cast(), -1);
+    }
+}
+
+unsafe fn init_path(exename: *const c_char) {
+    unsafe {
+        let mut exepath = [0 as c_char; host::MAXPATHL];
+        resolve_exepath(exename, &mut exepath, true);
+        set_vim_var_string(host::VV_PROGPATH, exepath.as_ptr().cast(), -1);
         set_vim_var_string(host::VV_PROGNAME, path_tail(exename.cast()), -1);
     }
 }
