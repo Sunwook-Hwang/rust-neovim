@@ -784,26 +784,61 @@ fn scan_file_requires(path: &Path) -> Vec<String> {
     out
 }
 
-struct WaveJob {
+struct PoolTask {
+    snap_gen: usize,
     snap: Arc<steel::steel_vm::engine::CompileWorkerSnapshot>,
-    tasks: Vec<String>,
-    order: Vec<usize>,
-    cursor: AtomicUsize,
-    compiled: AtomicUsize,
-    slots: Vec<Mutex<Option<RelocatableModuleImage>>>,
-    remaining_workers: AtomicUsize,
+    offset: usize,
+    src: String,
+}
+
+struct PoolState {
+    queue: std::collections::VecDeque<PoolTask>,
+    results: Vec<Option<Option<RelocatableModuleImage>>>,
+    alive_workers: usize,
+    shutdown: bool,
+}
+
+struct WorkerExitGuard {
+    shared: Arc<PoolShared>,
+}
+
+impl Drop for WorkerExitGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.shared.state.lock() {
+            guard.alive_workers = guard.alive_workers.saturating_sub(1);
+            self.shared.wake_main.notify_all();
+        }
+    }
+}
+
+fn run_pool_task_guarded(
+    shared: &PoolShared,
+    offset: usize,
+    f: impl FnOnce() -> Option<RelocatableModuleImage>,
+) {
+    let img = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .ok()
+        .flatten();
+    if img.is_some() {
+        shared.compiled.fetch_add(1, Ordering::Relaxed);
+    }
+    if let Ok(mut guard) = shared.state.lock() {
+        guard.results[offset] = Some(img);
+        shared.wake_main.notify_one();
+    }
 }
 
 struct PoolShared {
-    state: Mutex<(usize, Option<Arc<WaveJob>>, bool)>,
+    state: Mutex<PoolState>,
     wake_workers: Condvar,
     wake_main: Condvar,
+    compiled: AtomicUsize,
 }
 
-/// Reusable worker pool initialized ONCE per consecutive `(require "...")` run so multi-wave
-/// cold startups never re-run `create_compile_worker_engine()` between waves.
+/// Reusable DAG worker pool initialized once per consecutive `(require "...")` run.
+/// Workers pull ready tasks from a shared worklist while the main thread pipelines
+/// `apply + run` strictly in `init.scm` order as each slot completes.
 struct ParallelCompilePool {
-    workers: usize,
     shared: Arc<PoolShared>,
     handles: Vec<std::thread::JoinHandle<()>>,
 }
@@ -813,126 +848,101 @@ impl ParallelCompilePool {
     #[inline(never)]
     fn new(
         workers: usize,
+        run_len: usize,
         init_path: PathBuf,
         roots: Vec<PathBuf>,
-        initial_snap: steel::steel_vm::engine::CompileWorkerSnapshot,
+        initial_snap: Arc<steel::steel_vm::engine::CompileWorkerSnapshot>,
     ) -> Self {
         let shared = Arc::new(PoolShared {
-            state: Mutex::new((0, None, false)),
+            state: Mutex::new(PoolState {
+                queue: std::collections::VecDeque::new(),
+                results: (0..run_len).map(|_| None).collect(),
+                alive_workers: workers,
+                shutdown: false,
+            }),
             wake_workers: Condvar::new(),
             wake_main: Condvar::new(),
+            compiled: AtomicUsize::new(0),
         });
         let roots_arc = Arc::new(roots);
-        let init_snap_arc = Arc::new(initial_snap);
         let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
             let shared_w = Arc::clone(&shared);
             let roots_w = Arc::clone(&roots_arc);
-            let init_snap_w = Arc::clone(&init_snap_arc);
+            let init_snap_w = Arc::clone(&initial_snap);
             let init_path_w = init_path.clone();
             handles.push(std::thread::spawn(move || {
+                let _exit_guard = WorkerExitGuard {
+                    shared: Arc::clone(&shared_w),
+                };
                 let mut worker =
                     super::snapshot::create_compile_worker_engine(roots_w, &init_snap_w);
-                let mut seen_gen = 0usize;
+                let mut worker_gen = 1usize;
+                let mut cp = worker.capture_worker_checkpoint();
                 loop {
-                    let job = {
+                    let task = {
                         let mut guard = shared_w.state.lock().expect("pool lock");
-                        while guard.0 == seen_gen && !guard.2 {
+                        while guard.queue.is_empty() && !guard.shutdown {
                             guard = shared_w.wake_workers.wait(guard).expect("pool wait");
                         }
-                        if guard.2 {
+                        if guard.shutdown {
                             return;
                         }
-                        seen_gen = guard.0;
-                        guard.1.clone()
+                        guard.queue.pop_front()
                     };
-                    if let Some(job) = job {
-                        if seen_gen > 1 {
-                            worker.restore_compile_state(&job.snap);
-                        }
-                        let cp = worker.capture_worker_checkpoint();
-                        loop {
-                            let pos = job.cursor.fetch_add(1, Ordering::Relaxed);
-                            if pos >= job.order.len() {
-                                break;
+                    if let Some(task) = task {
+                        run_pool_task_guarded(&shared_w, task.offset, || {
+                            if task.snap_gen != worker_gen {
+                                worker.restore_compile_state(&task.snap);
+                                cp = worker.capture_worker_checkpoint();
+                                worker_gen = task.snap_gen;
+                            } else {
+                                worker.restore_worker_checkpoint(&cp);
                             }
-                            let task_idx = job.order[pos];
-                            worker.restore_worker_checkpoint(&cp);
-                            if let Ok((_, mod_img)) = worker.compile_and_capture_module_unit(
-                                job.tasks[task_idx].clone(),
-                                init_path_w.clone(),
-                            ) {
-                                job.compiled.fetch_add(1, Ordering::Relaxed);
-                                if let Ok(mut slot) = job.slots[task_idx].lock() {
-                                    *slot = Some(mod_img);
-                                }
-                            }
-                        }
-                        worker.restore_worker_checkpoint(&cp);
-                        if job.remaining_workers.fetch_sub(1, Ordering::AcqRel) == 1 {
-                            let _guard = shared_w.state.lock().expect("pool lock");
-                            shared_w.wake_main.notify_one();
-                        }
+                            worker
+                                .compile_and_capture_module_unit(task.src, init_path_w.clone())
+                                .ok()
+                                .map(|(_, mod_img)| mod_img)
+                        });
                     }
                 }
             }));
         }
-        Self {
-            workers,
-            shared,
-            handles,
-        }
+        Self { shared, handles }
     }
 
     #[cold]
     #[inline(never)]
-    fn run_wave(
+    fn submit(
         &self,
-        snap: steel::steel_vm::engine::CompileWorkerSnapshot,
-        tasks: &[(usize, String, Option<PathBuf>)],
-    ) -> (usize, Vec<Option<RelocatableModuleImage>>) {
-        let sizes: Vec<u64> = tasks
-            .iter()
-            .map(|(_, _, p)| {
-                p.as_ref()
-                    .and_then(|p| fs::metadata(p).ok())
-                    .map_or(0, |m| m.len())
-            })
-            .collect();
-        let mut order: Vec<usize> = (0..tasks.len()).collect();
-        for i in 1..order.len() {
-            let mut j = i;
-            while j > 0 && sizes[order[j]] > sizes[order[j - 1]] {
-                order.swap(j, j - 1);
-                j -= 1;
-            }
+        snap_gen: usize,
+        snap: Arc<steel::steel_vm::engine::CompileWorkerSnapshot>,
+        tasks: Vec<(usize, String)>,
+    ) {
+        let mut guard = self.shared.state.lock().expect("pool lock");
+        for (offset, src) in tasks {
+            guard.queue.push_back(PoolTask {
+                snap_gen,
+                snap: Arc::clone(&snap),
+                offset,
+                src,
+            });
         }
-        let job = Arc::new(WaveJob {
-            snap: Arc::new(snap),
-            tasks: tasks.iter().map(|(_, s, _)| s.clone()).collect(),
-            order,
-            cursor: AtomicUsize::new(0),
-            compiled: AtomicUsize::new(0),
-            slots: (0..tasks.len()).map(|_| Mutex::new(None)).collect(),
-            remaining_workers: AtomicUsize::new(self.workers),
-        });
-        {
-            let mut guard = self.shared.state.lock().expect("pool lock");
-            guard.0 += 1;
-            guard.1 = Some(Arc::clone(&job));
-            self.shared.wake_workers.notify_all();
-            while job.remaining_workers.load(Ordering::Acquire) > 0 {
-                guard = self.shared.wake_main.wait(guard).expect("pool wait");
-            }
-            guard.1 = None;
+        self.shared.wake_workers.notify_all();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn wait_slot(&self, offset: usize) -> Option<RelocatableModuleImage> {
+        let mut guard = self.shared.state.lock().expect("pool lock");
+        while guard.results[offset].is_none() && guard.alive_workers > 0 {
+            guard = self.shared.wake_main.wait(guard).expect("pool wait");
         }
-        let compiled = job.compiled.load(Ordering::Relaxed);
-        let results = job
-            .slots
-            .iter()
-            .map(|m| m.lock().ok().and_then(|mut g| g.take()))
-            .collect();
-        (compiled, results)
+        guard.results[offset].take().flatten()
+    }
+
+    fn compiled_count(&self) -> usize {
+        self.shared.compiled.load(Ordering::Relaxed)
     }
 }
 
@@ -942,7 +952,7 @@ impl Drop for ParallelCompilePool {
     fn drop(&mut self) {
         {
             let mut guard = self.shared.state.lock().expect("pool lock");
-            guard.2 = true;
+            guard.shutdown = true;
             self.shared.wake_workers.notify_all();
         }
         for h in self.handles.drain(..) {
@@ -1105,15 +1115,30 @@ fn eval_cold_miss(
                 resolved.push(res);
             }
 
-            // Before parallel compilation, scan lightweight `(require "...")` edges so:
+            // Before parallel compilation, scan transitive `(require "...")` edges so:
             // 1) Pure helper submodules required by >=2 batch files (and not themselves in
-            //    the batch) are pre-loaded into the snapshot once so workers don't
-            //    duplicate them and fail `is_valid()`.
-            // 2) In-batch modules required by >=2 later batch modules split the run into
-            //    order-preserving waves so later waves see them in the snapshot.
-            let mut wave_ends: Vec<usize> = Vec::new();
+            //    the batch) are pre-loaded into the snapshot once so workers don't duplicate them.
+            // 2) Each module records its latest in-batch dependency `max_dep[idx]` and
+            //    `dep_fanout[provider_idx]` so the DAG worklist dispatches all independent
+            //    modules immediately without rigid wave barriers while guaranteeing every
+            //    dependency is applied before dependent modules are dispatched or applied.
+            let mut has_mod: Vec<bool> = Vec::with_capacity(run_len);
+            let mut file_sizes: Vec<u64> = Vec::with_capacity(run_len);
+            for res in &resolved {
+                has_mod.push(
+                    res.as_ref()
+                        .is_some_and(|c| mod_cache_path(&mods_dir, mod_cache_key(c)).is_file()),
+                );
+                file_sizes.push(
+                    res.as_ref()
+                        .and_then(|p| fs::metadata(p).ok())
+                        .map_or(0, |m| m.len()),
+                );
+            }
+            let mut max_dep: Vec<Option<usize>> = vec![None; run_len];
+            let mut dep_fanout: Vec<usize> = vec![0; run_len];
             if parallel_enabled
-                && uncached_count >= 4
+                && uncached_count >= 3
                 && let Some(roots_slice) = roots.as_deref()
             {
                 let batch_paths: HashMap<PathBuf, usize> = resolved
@@ -1122,26 +1147,41 @@ fn eval_cold_miss(
                     .filter_map(|(idx, p)| p.clone().map(|pb| (pb, idx)))
                     .collect();
                 let mut ext_counts: HashMap<PathBuf, (String, usize)> = HashMap::new();
-                let mut in_batch_later_refs: HashMap<usize, usize> = HashMap::new();
+                let mut scanned_requires: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
                 for (idx, maybe_path) in resolved.iter().enumerate() {
                     let Some(mod_file) = maybe_path else {
                         continue;
                     };
-                    for dep_spec in scan_file_requires(mod_file) {
-                        let Some(dep_path) =
-                            resolve_require_in_roots(Some(roots_slice), mod_file, &dep_spec)
-                        else {
-                            continue;
-                        };
-                        if let Some(&provider_idx) = batch_paths.get(&dep_path) {
-                            if provider_idx < idx {
-                                *in_batch_later_refs.entry(provider_idx).or_insert(0) += 1;
+                    let mut seen_local = std::collections::HashSet::new();
+                    let mut stack = vec![mod_file.clone()];
+                    let mut seen_providers = std::collections::HashSet::new();
+                    while let Some(cur) = stack.pop() {
+                        let edges = scanned_requires.entry(cur.clone()).or_insert_with(|| {
+                            scan_file_requires(&cur)
+                                .into_iter()
+                                .filter_map(|spec| {
+                                    resolve_require_in_roots(Some(roots_slice), &cur, &spec)
+                                        .map(|p| (spec, p))
+                                })
+                                .collect()
+                        });
+                        for (dep_spec, dep_path) in edges.iter() {
+                            if let Some(&provider_idx) = batch_paths.get(dep_path) {
+                                if provider_idx < idx && seen_providers.insert(provider_idx) {
+                                    dep_fanout[provider_idx] += 1;
+                                    max_dep[idx] = Some(
+                                        max_dep[idx].map_or(provider_idx, |m| m.max(provider_idx)),
+                                    );
+                                }
+                            } else if seen_local.insert(dep_path.clone()) {
+                                if cur == *mod_file {
+                                    ext_counts
+                                        .entry(dep_path.clone())
+                                        .and_modify(|e| e.1 += 1)
+                                        .or_insert((dep_spec.clone(), 1));
+                                }
+                                stack.push(dep_path.clone());
                             }
-                        } else {
-                            ext_counts
-                                .entry(dep_path)
-                                .and_modify(|e| e.1 += 1)
-                                .or_insert((dep_spec, 1));
                         }
                     }
                 }
@@ -1172,89 +1212,134 @@ fn eval_cold_miss(
                         }
                     }
                 }
-                let mut split_points: Vec<usize> = in_batch_later_refs
-                    .into_iter()
-                    .filter(|&(_, cnt)| cnt >= 2)
-                    .map(|(idx, _)| idx + 1)
-                    .collect();
-                for i in 1..split_points.len() {
-                    let mut j = i;
-                    while j > 0 && split_points[j] < split_points[j - 1] {
-                        split_points.swap(j, j - 1);
-                        j -= 1;
-                    }
-                }
-                split_points.dedup();
-                wave_ends = split_points;
-            }
-            if wave_ends.last().copied() != Some(run_len) {
-                wave_ends.push(run_len);
             }
 
             let mut pool: Option<ParallelCompilePool> = None;
-            let mut wave_start = 0usize;
-            for wave_end in wave_ends {
-                let wave_len = wave_end - wave_start;
-                let mut uncached_tasks: Vec<(usize, String, Option<PathBuf>)> = Vec::new();
-                for local_off in 0..wave_len {
-                    let offset = wave_start + local_off;
-                    let TopLevelUnit::Require { src, .. } = &units[run_start + offset] else {
-                        unreachable!();
-                    };
-                    let has_mod_file = resolved[offset]
-                        .as_ref()
-                        .is_some_and(|c| mod_cache_path(&mods_dir, mod_cache_key(c)).is_file());
-                    if !has_mod_file {
-                        uncached_tasks.push((local_off, src.clone(), resolved[offset].clone()));
-                    }
-                }
-
-                let mut par_by_local: Vec<Option<RelocatableModuleImage>> =
-                    (0..wave_len).map(|_| None).collect();
+            let mut submitted: Vec<bool> = vec![false; run_len];
+            let mut snap_gen = 0usize;
+            for offset in 0..run_len {
+                // Dispatch all uncached modules whose in-batch dependencies have already been
+                // applied (`max_dep < offset`), prioritizing providers & heavy modules (LPT)
+                // while keeping early modules fed for main-thread pipelined apply+run.
                 if parallel_enabled
-                    && uncached_tasks.len() >= 3
+                    && uncached_count >= 3
                     && let Some(roots_slice) = roots.as_deref()
                 {
-                    let wave_snap = engine.snapshot_compile_state();
-                    if pool.is_none() {
-                        let w = uncached_count.min(
-                            std::thread::available_parallelism()
-                                .map_or(4, |n| n.get())
-                                .clamp(2, 5),
-                        );
-                        par_workers = par_workers.max(w);
-                        par_pool_inits += w;
-                        pool = Some(ParallelCompilePool::new(
-                            w,
-                            path.to_path_buf(),
-                            roots_slice.to_vec(),
-                            wave_snap.clone(),
-                        ));
-                    }
-                    let (compiled, results) = pool
-                        .as_ref()
-                        .expect("pool initialized")
-                        .run_wave(wave_snap, &uncached_tasks);
-                    par_compiled += compiled;
-                    for ((local_off, _, _), img) in uncached_tasks.iter().zip(results) {
-                        par_by_local[*local_off] = img;
+                    let mut ready: Vec<usize> = (offset..run_len)
+                        .filter(|&idx| {
+                            !submitted[idx]
+                                && !has_mod[idx]
+                                && max_dep[idx].is_none_or(|d| d < offset)
+                        })
+                        .collect();
+                    let worth_parallel = ready.len() >= 2
+                        || (pool.is_some() && ready.len() == 1 && ready[0] > offset);
+                    if worth_parallel {
+                        // Sort ready queue: (is_provider || >=20KB) first by size DESC,
+                        // then smaller non-provider modules by original offset ASC so the
+                        // main thread can pipeline apply+run immediately while heavy modules compile.
+                        let prio = |idx: usize| -> (bool, u64, usize) {
+                            let heavy_or_prov = dep_fanout[idx] > 0 || file_sizes[idx] >= 20_480;
+                            (
+                                heavy_or_prov,
+                                if heavy_or_prov { file_sizes[idx] } else { 0 },
+                                usize::MAX - idx,
+                            )
+                        };
+                        for i in 1..ready.len() {
+                            let mut j = i;
+                            while j > 0 && prio(ready[j]) > prio(ready[j - 1]) {
+                                ready.swap(j, j - 1);
+                                j -= 1;
+                            }
+                        }
+                        let snap = Arc::new(engine.snapshot_compile_state());
+                        snap_gen += 1;
+                        if pool.is_none() {
+                            // Internal test-only hook (not a user knob) for 2/4-core determinism tests.
+                            let max_w = std::env::var("RVI_STEEL_COLD_WORKERS")
+                                .ok()
+                                .and_then(|s| s.parse::<usize>().ok())
+                                .map(|n| n.clamp(1, 8))
+                                .unwrap_or_else(|| {
+                                    std::thread::available_parallelism()
+                                        .map_or(4, |n| n.get())
+                                        .saturating_sub(2)
+                                        .clamp(2, 8)
+                                });
+                            let w = uncached_count.min(max_w);
+                            par_workers = par_workers.max(w);
+                            par_pool_inits += w;
+                            pool = Some(ParallelCompilePool::new(
+                                w,
+                                run_len,
+                                path.to_path_buf(),
+                                roots_slice.to_vec(),
+                                Arc::clone(&snap),
+                            ));
+                        }
+                        let tasks: Vec<(usize, String)> = ready
+                            .iter()
+                            .map(|&idx| {
+                                submitted[idx] = true;
+                                let TopLevelUnit::Require { src, .. } = &units[run_start + idx]
+                                else {
+                                    unreachable!();
+                                };
+                                (idx, src.clone())
+                            })
+                            .collect();
+                        pool.as_ref()
+                            .expect("pool initialized")
+                            .submit(snap_gen, snap, tasks);
                     }
                 }
 
-                for (local_off, par_slot) in par_by_local.iter_mut().enumerate().take(wave_len) {
-                    let offset = wave_start + local_off;
-                    let TopLevelUnit::Require { src, .. } = &units[run_start + offset] else {
-                        unreachable!();
-                    };
-                    let resolved_mod = &resolved[offset];
-                    let unit_prog = if let Some(mod_img) = par_slot.take()
-                        && mod_img.is_valid(engine, None, &mut |req| {
+                let TopLevelUnit::Require { src, .. } = &units[run_start + offset] else {
+                    unreachable!();
+                };
+                let resolved_mod = &resolved[offset];
+                let par_img = if submitted[offset] {
+                    pool.as_ref().expect("pool initialized").wait_slot(offset)
+                } else {
+                    None
+                };
+                let unit_prog = if let Some(mod_img) = par_img
+                    && mod_img.is_valid(engine, None, &mut |req| {
+                        resolve_require_in_roots(roots.as_deref(), &req.requester, &req.spec)
+                    })
+                    && let Ok(prog) = engine.apply_relocatable_module_image(&mod_img)
+                {
+                    misses += 1;
+                    par_applied += 1;
+                    engine.run_compiled_startup_ref(&prog)?;
+                    if let Some(canonical) = resolved_mod {
+                        let mkey = mod_cache_key(canonical);
+                        let mpath = mod_cache_path(&mods_dir, mkey);
+                        pending_mods.push((mpath, mkey, mod_img));
+                    }
+                    prog
+                } else {
+                    let cached_prog = resolved_mod.as_ref().and_then(|canonical| {
+                        let mkey = mod_cache_key(canonical);
+                        let mpath = mod_cache_path(&mods_dir, mkey);
+                        let (img, mtime) = read_mod_image(&mpath, mkey)?;
+                        let valid = img.is_valid(engine, mtime, &mut |req| {
                             resolve_require_in_roots(roots.as_deref(), &req.requester, &req.spec)
-                        })
-                        && let Ok(prog) = engine.apply_relocatable_module_image(&mod_img)
-                    {
+                        });
+                        if !valid {
+                            return None;
+                        }
+                        engine.apply_relocatable_module_image(&img).ok()
+                    });
+                    if let Some(prog) = cached_prog {
+                        hits += 1;
+                        engine.run_compiled_startup_ref(&prog)?;
+                        prog
+                    } else {
                         misses += 1;
-                        par_applied += 1;
+                        let (prog, mod_img) = engine
+                            .compile_and_capture_module_unit(src.clone(), path.to_path_buf())?;
                         engine.run_compiled_startup_ref(&prog)?;
                         if let Some(canonical) = resolved_mod {
                             let mkey = mod_cache_key(canonical);
@@ -1262,46 +1347,15 @@ fn eval_cold_miss(
                             pending_mods.push((mpath, mkey, mod_img));
                         }
                         prog
-                    } else {
-                        let cached_prog = resolved_mod.as_ref().and_then(|canonical| {
-                            let mkey = mod_cache_key(canonical);
-                            let mpath = mod_cache_path(&mods_dir, mkey);
-                            let (img, mtime) = read_mod_image(&mpath, mkey)?;
-                            let valid = img.is_valid(engine, mtime, &mut |req| {
-                                resolve_require_in_roots(
-                                    roots.as_deref(),
-                                    &req.requester,
-                                    &req.spec,
-                                )
-                            });
-                            if !valid {
-                                return None;
-                            }
-                            engine.apply_relocatable_module_image(&img).ok()
-                        });
-                        if let Some(prog) = cached_prog {
-                            hits += 1;
-                            engine.run_compiled_startup_ref(&prog)?;
-                            prog
-                        } else {
-                            misses += 1;
-                            let (prog, mod_img) = engine
-                                .compile_and_capture_module_unit(src.clone(), path.to_path_buf())?;
-                            engine.run_compiled_startup_ref(&prog)?;
-                            if let Some(canonical) = resolved_mod {
-                                let mkey = mod_cache_key(canonical);
-                                let mpath = mod_cache_path(&mods_dir, mkey);
-                                pending_mods.push((mpath, mkey, mod_img));
-                            }
-                            prog
-                        }
-                    };
-                    match &mut combined {
-                        Some(acc) => acc.append(unit_prog),
-                        None => combined = Some(unit_prog),
                     }
+                };
+                match &mut combined {
+                    Some(acc) => acc.append(unit_prog),
+                    None => combined = Some(unit_prog),
                 }
-                wave_start = wave_end;
+            }
+            if let Some(pool) = pool {
+                par_compiled += pool.compiled_count();
             }
         }
         if par_workers > 0
@@ -1660,5 +1714,41 @@ mod bytecode_dump_tests {
             .is_none()
         );
         assert!(RelocatableModuleImage::from_bytes(b"not-a-valid-module-image").is_err());
+    }
+
+    #[test]
+    fn parallel_pool_worker_panic_does_not_hang_wait_slot() {
+        let shared = Arc::new(PoolShared {
+            state: Mutex::new(PoolState {
+                queue: std::collections::VecDeque::new(),
+                results: vec![None, None],
+                alive_workers: 1,
+                shutdown: false,
+            }),
+            wake_workers: Condvar::new(),
+            wake_main: Condvar::new(),
+            compiled: AtomicUsize::new(0),
+        });
+        let pool = ParallelCompilePool {
+            shared: Arc::clone(&shared),
+            handles: Vec::new(),
+        };
+
+        // Case 1: task closure panics -> run_pool_task_guarded catches it and wakes wait_slot(0).
+        let s1 = Arc::clone(&shared);
+        let t1 = std::thread::spawn(move || {
+            run_pool_task_guarded(&s1, 0, || panic!("simulated worker compile panic"));
+        });
+        assert!(pool.wait_slot(0).is_none());
+        t1.join().expect("guarded worker thread should not unwind");
+
+        // Case 2: worker exits abnormally during init -> WorkerExitGuard wakes wait_slot(1).
+        let s2 = Arc::clone(&shared);
+        let t2 = std::thread::spawn(move || {
+            let _guard = WorkerExitGuard { shared: s2 };
+            panic!("simulated worker init panic");
+        });
+        assert!(pool.wait_slot(1).is_none());
+        assert!(t2.join().is_err());
     }
 }
