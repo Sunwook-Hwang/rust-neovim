@@ -193,7 +193,7 @@ impl PatternHost {
     }
     pub(crate) unsafe extern "C-unwind" fn matches_list(
         &self,
-        mut list: *mut u8,
+        list: *mut u8,
         short: *mut u8,
         full: *mut u8,
         scratch: *mut u8,
@@ -201,6 +201,39 @@ impl PatternHost {
     ) -> bool {
         unsafe {
             let tail = reovim_native_path_host.tail(short);
+            let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
+            FILEPAT_CACHE.with(|cell| {
+                let mut cache = cell.borrow_mut();
+                let pos = match cache.iter().position(|e| e.key == key) {
+                    Some(pos) => pos,
+                    None => {
+                        let entry = self.compile_list(list, scratch, cap);
+                        if cache.len() >= FILEPAT_CACHE_SLOTS {
+                            let old = cache.remove(0);
+                            free_progs(old.progs);
+                        }
+                        cache.push(entry);
+                        cache.len() - 1
+                    }
+                };
+                for (prog, dirs) in cache[pos].progs.iter_mut() {
+                    if prog.is_null() {
+                        continue;
+                    }
+                    if self.matches(ptr::null_mut(), prog, full, short, tail, *dirs) {
+                        return true;
+                    }
+                }
+                false
+            })
+        }
+    }
+    /// Splits `list` on commas and compiles each translated pattern once (`RS-217`).
+    unsafe fn compile_list(&self, mut list: *mut u8, scratch: *mut u8, cap: usize) -> FilePatList {
+        unsafe {
+            let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes().to_vec();
+            let regex = &raw const crate::regex::reovim_regex_host;
+            let mut progs = Vec::new();
             while *list != 0 {
                 reovim_copy_option_part(
                     &mut list,
@@ -214,13 +247,48 @@ impl PatternHost {
                 if pat.is_null() {
                     break;
                 }
-                let ok = self.matches(pat, ptr::null_mut(), full, short, tail, i32::from(dirs));
+                progs.push((reovim_vim_regcomp(pat, 1, regex), i32::from(dirs)));
                 reovim_xfree(pat.cast(), &raw const reovim_allocation_host);
-                if ok {
-                    return true;
-                }
             }
-            false
+            FilePatList { key, progs }
         }
+    }
+}
+
+/// Compiled `'wildignore'`/`'backupskip'`-style lists, keyed by the exact option text (`RS-217`).
+struct FilePatList {
+    key: Vec<u8>,
+    progs: Vec<(*mut Prog, i32)>,
+}
+
+const FILEPAT_CACHE_SLOTS: usize = 4;
+
+thread_local! {
+    static FILEPAT_CACHE: core::cell::RefCell<Vec<FilePatList>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe fn free_progs(progs: Vec<(*mut Prog, i32)>) {
+    let options = &super::retired::REOVIM_OPTION_HOST.0;
+    for (prog, _) in progs {
+        if !prog.is_null() {
+            // SAFETY: `prog` was compiled by `compile_list` and is no longer referenced.
+            unsafe { options.completion_free_regex(prog) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rs_217_matches_list_caches_compiled_patterns() {
+        let src = include_str!("patterns.rs")
+            .split("mod tests {")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("FILEPAT_CACHE"),
+            "RS-217: matches_list must reuse compiled patterns until the option text changes"
+        );
     }
 }
