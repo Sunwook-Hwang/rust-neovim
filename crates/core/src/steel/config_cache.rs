@@ -1353,7 +1353,7 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 }
                 trace_cache_skip(&"symbol map base mismatch");
             }
-            eval_cold_miss(
+            let result = eval_cold_miss(
                 engine,
                 path,
                 source,
@@ -1362,9 +1362,20 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 rt_image,
                 mods_dir,
                 mod_cache_enabled,
-            )
+            );
+            dump_cold_shadow_stats();
+            result
         })
     })
+}
+
+fn dump_cold_shadow_stats() {
+    if let Some(path) = std::env::var_os("RVI_STEEL_SHADOW_STATS_PATH")
+        && !path.is_empty()
+    {
+        let copied = steel::compiler::compiler::lifted_shadow_names_copied();
+        let _ = std::fs::write(path, format!("{{\"shadow_names_copied\":{copied}}}\n"));
+    }
 }
 
 #[cold]
