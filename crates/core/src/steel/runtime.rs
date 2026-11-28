@@ -311,6 +311,7 @@ pub(crate) fn error_text(err: &SteelErr) -> String {
 /// Orderly teardown: refs first, then the engine. Idempotent.
 pub(crate) fn shutdown() {
     FILE_EXEC_CACHE.with_borrow_mut(HashMap::clear);
+    super::config_cache::flush_pending_write();
     super::commands::clear_exports();
     super::callbacks::clear_foreign_factory();
     super::refs::clear();

@@ -30,6 +30,15 @@ thread_local! {
     static CONFIG_STARTUP: Cell<bool> = const { Cell::new(false) };
     static STARTUP_SOURCED_RECORD: RefCell<Option<RecordedSourced>> = const { RefCell::new(None) };
     static STARTUP_SOURCED_REPLAY: RefCell<Vec<StartupSourcedFile>> = const { RefCell::new(Vec::new()) };
+    static PENDING_IMAGE_WRITE: RefCell<Option<std::thread::JoinHandle<()>>> = const { RefCell::new(None) };
+}
+
+/// Wait for any in-flight background `init.image` write to finish before process exit.
+pub(super) fn flush_pending_write() {
+    let handle = PENDING_IMAGE_WRITE.with(|cell| cell.borrow_mut().take());
+    if let Some(handle) = handle {
+        let _ = handle.join();
+    }
 }
 
 struct ReplayGuard;
@@ -403,8 +412,20 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                     trace_cache_skip(format!("image is {} bytes", hot.len() + cold.len()));
                 }
                 Ok((hot, cold)) => {
-                    if let Err(err) = write_image(&cache, key, &hot, &cold) {
-                        trace_cache_skip(err);
+                    // Offload xxh3 hashing, disk write, and atomic rename to a background thread
+                    // so startup reaches first frame immediately; `flush_pending_write()` joins
+                    // cleanly during `steel::shutdown()`.
+                    flush_pending_write();
+                    let cache_bg = cache.clone();
+                    match std::thread::Builder::new()
+                        .name("rvi-image-write".to_owned())
+                        .spawn(move || {
+                            let _ = write_image(&cache_bg, key, &hot, &cold);
+                        }) {
+                        Ok(handle) => {
+                            PENDING_IMAGE_WRITE.with(|cell| *cell.borrow_mut() = Some(handle));
+                        }
+                        Err(err) => trace_cache_skip(err),
                     }
                 }
                 Err(err) => trace_cache_skip(err),
