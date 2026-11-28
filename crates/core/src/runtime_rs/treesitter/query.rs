@@ -392,6 +392,17 @@ fn parse_query_header(content: &str) -> QueryHeader {
     header
 }
 
+static QUERY_SOURCE_GEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic generation bumped whenever explicit Tree-sitter query overrides are set or invalidated.
+pub(crate) fn query_source_gen() -> u64 {
+    QUERY_SOURCE_GEN.load(core::sync::atomic::Ordering::Acquire)
+}
+
+pub(crate) fn bump_query_source_gen() -> u64 {
+    QUERY_SOURCE_GEN.fetch_add(1, core::sync::atomic::Ordering::Release) + 1
+}
+
 /// In-memory cache for resolved and explicitly overridden query texts.
 #[derive(Debug, Default)]
 pub struct QueryCache {
@@ -410,6 +421,7 @@ impl QueryCache {
         let key = (lang.to_string(), query_name.to_string());
         self.cached.remove(&key);
         self.explicit.insert(key, text.into());
+        bump_query_source_gen();
     }
 
     /// Returns the resolved query source for `(lang, query_name)`, populating the cache.
@@ -487,6 +499,7 @@ pub struct Predicate {
     pub kind: PredicateKind,
     pub negated: bool,
     pub args: Vec<Arg>,
+    compiled_patterns: Vec<CompiledLuaPattern>,
 }
 
 /// Parsed query directive (`#set!`, `#offset!`, `#trim!`, `#gsub!`).
@@ -543,10 +556,17 @@ pub fn parse_predicate(raw_name: &str, args: Vec<Arg>) -> Result<Predicate, Quer
         _ => return Err(QueryError::UnknownPredicate(raw_name.to_string())),
     };
 
+    let compiled_patterns = match (kind, args.get(1)) {
+        (PredicateKind::LuaMatch, Some(Arg::Literal(pat))) => vec![compile_lua_pattern(pat)],
+        (PredicateKind::Match, Some(Arg::Literal(pat))) => compile_basic_regex(pat),
+        _ => Vec::new(),
+    };
+
     Ok(Predicate {
         kind,
         negated,
         args,
+        compiled_patterns,
     })
 }
 
@@ -666,8 +686,7 @@ pub fn evaluate_predicate(predicate: &Predicate, query_match: &QueryMatch) -> bo
         PredicateKind::AnyOf => eval_any_of(&predicate.args, query_match),
         PredicateKind::Contains => eval_contains(&predicate.args, query_match, false),
         PredicateKind::AnyContains => eval_contains(&predicate.args, query_match, true),
-        PredicateKind::Match => eval_match(&predicate.args, query_match, false),
-        PredicateKind::LuaMatch => eval_match(&predicate.args, query_match, true),
+        PredicateKind::Match | PredicateKind::LuaMatch => eval_match(predicate, query_match),
         PredicateKind::HasAncestor => eval_has_ancestor(&predicate.args, query_match),
         PredicateKind::HasParent => eval_has_parent(&predicate.args, query_match),
     };
@@ -760,21 +779,23 @@ fn eval_contains(args: &[Arg], m: &QueryMatch, any_needle: bool) -> bool {
     })
 }
 
-fn eval_match(args: &[Arg], m: &QueryMatch, lua_mode: bool) -> bool {
-    let (Some(Arg::Capture(cid)), Some(Arg::Literal(pattern))) = (args.first(), args.get(1)) else {
+fn eval_match(predicate: &Predicate, m: &QueryMatch) -> bool {
+    let Some(Arg::Capture(cid)) = predicate.args.first() else {
         return false;
     };
-    let nodes: Vec<&CapturedNode> = m.nodes_for_capture(*cid).collect();
-    if nodes.is_empty() {
+    if predicate.compiled_patterns.is_empty() {
+        return false;
+    }
+    let mut nodes = m.nodes_for_capture(*cid).peekable();
+    if nodes.peek().is_none() {
         return true;
     }
-    nodes.iter().all(|node| {
+    nodes.all(|node| {
         let text = m.node_text(node);
-        if lua_mode {
-            lua_pattern_match(text, pattern)
-        } else {
-            basic_regex_match(text, pattern)
-        }
+        predicate
+            .compiled_patterns
+            .iter()
+            .any(|pat| lua_pattern_match_compiled(text, pat))
     })
 }
 
@@ -1024,7 +1045,7 @@ fn compute_trimmed_range(
 // Pure-Rust Lua pattern matcher & gsub (zero external dependencies)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum LuaAtom {
     Any,
     Literal(char),
@@ -1032,14 +1053,14 @@ enum LuaAtom {
     Set { negated: bool, items: Vec<SetItem> },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum SetItem {
     Literal(char),
     Range(char, char),
     Class(char),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Quantifier {
     One,
     ZeroOrMoreGreedy,
@@ -1048,7 +1069,7 @@ enum Quantifier {
     Optional,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum LuaToken {
     Item(LuaAtom, Quantifier),
     OpenCapture(usize),
@@ -1056,13 +1077,24 @@ enum LuaToken {
     EndAnchor,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CompiledLuaPattern {
     anchored_start: bool,
     tokens: Vec<LuaToken>,
     capture_count: usize,
 }
 
+static PATTERN_COMPILE_COUNT: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+
+/// Returns the cumulative number of Lua/regex predicate pattern compilations (for RS-035 telemetry).
+#[cfg(test)]
+pub fn pattern_compile_count() -> usize {
+    PATTERN_COMPILE_COUNT.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 fn compile_lua_pattern(pattern: &str) -> CompiledLuaPattern {
+    PATTERN_COMPILE_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let chars: Vec<char> = pattern.chars().collect();
     let mut i = 0;
     let mut anchored_start = false;
@@ -1333,14 +1365,29 @@ fn match_tokens(
     }
 }
 
+fn lua_pattern_match_compiled(text: &str, compiled: &CompiledLuaPattern) -> bool {
+    if text.is_ascii() && text.len() <= 128 {
+        let mut stack = ['\0'; 128];
+        for (dst, &b) in stack.iter_mut().zip(text.as_bytes()) {
+            *dst = b as char;
+        }
+        let chars = &stack[..text.len()];
+        if compiled.anchored_start {
+            return lua_find_at(compiled, chars, 0).is_some();
+        }
+        return (0..=chars.len()).any(|start| lua_find_at(compiled, chars, start).is_some());
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if compiled.anchored_start {
+        return lua_find_at(compiled, &chars, 0).is_some();
+    }
+    (0..=chars.len()).any(|start| lua_find_at(compiled, &chars, start).is_some())
+}
+
 /// Returns true if `text` matches Lua `pattern` (used by `#lua-match?`).
 pub fn lua_pattern_match(text: &str, pattern: &str) -> bool {
     let compiled = compile_lua_pattern(pattern);
-    let chars: Vec<char> = text.chars().collect();
-    if compiled.anchored_start {
-        return lua_find_at(&compiled, &chars, 0).is_some();
-    }
-    (0..=chars.len()).any(|start| lua_find_at(&compiled, &chars, start).is_some())
+    lua_pattern_match_compiled(text, &compiled)
 }
 
 /// Performs Lua-style pattern replacement on `text` (used by `#gsub!`).
@@ -1418,16 +1465,24 @@ fn expand_lua_replacement(out: &mut String, replacement: &str, chars: &[char], m
 // Pure-Rust basic regex matcher (used by `#match?` / `#not-match?`)
 // ---------------------------------------------------------------------------
 
+fn compile_basic_regex(pattern: &str) -> Vec<CompiledLuaPattern> {
+    let mut compiled = Vec::new();
+    for alt in split_top_level_alternatives(pattern) {
+        for expanded in expand_optional_groups(&alt) {
+            let lua_equiv = translate_basic_regex_to_lua(&expanded);
+            compiled.push(compile_lua_pattern(&lua_equiv));
+        }
+    }
+    compiled
+}
+
 /// Matches `text` against a basic regex pattern supporting `^`, `$`, `.`,
 /// `[...]`, `[^...]`, `*`, `+`, `?`, `|`, `(...)`, `(...)?`, and `\d`/`\w`/`\s` escapes.
 pub fn basic_regex_match(text: &str, pattern: &str) -> bool {
-    let alternatives = split_top_level_alternatives(pattern);
-    alternatives.into_iter().any(|alt| {
-        expand_optional_groups(&alt).into_iter().any(|expanded| {
-            let lua_equiv = translate_basic_regex_to_lua(&expanded);
-            lua_pattern_match(text, &lua_equiv)
-        })
-    })
+    let compiled = compile_basic_regex(pattern);
+    compiled
+        .iter()
+        .any(|pat| lua_pattern_match_compiled(text, pat))
 }
 
 /// Expands optional parenthesized groups `(...)?` into concrete alternatives
@@ -1895,5 +1950,71 @@ mod tests {
 
         let node2 = m.captures[1].clone();
         assert_eq!(m.effective_range(&node2), CaptureRange::new(6, 2, 7, 13));
+    }
+
+    #[test]
+    fn rs_035_zero_pattern_compiles_per_predicate_evaluation() {
+        let lua_pred = parse_predicate(
+            "#lua-match?",
+            vec![Arg::Capture(1), Arg::Literal("^[A-Z][A-Z0-9_]*$".into())],
+        )
+        .unwrap();
+        let regex_pred = parse_predicate(
+            "#match?",
+            vec![
+                Arg::Capture(1),
+                Arg::Literal("^foo(_baz)?$|^bar(_baz)?$".into()),
+            ],
+        )
+        .unwrap();
+        let m_const = QueryMatch::new(
+            0,
+            vec![CapturedNode {
+                capture_id: 1,
+                capture_name: "constant".into(),
+                range: CaptureRange::new(0, 0, 0, 7),
+                text: "MAX_LEN".into(),
+                node_type: "identifier".into(),
+                parent_type: None,
+                ancestor_types: Vec::new(),
+            }],
+        );
+        let m_foo = QueryMatch::new(
+            0,
+            vec![CapturedNode {
+                capture_id: 1,
+                capture_name: "variable".into(),
+                range: CaptureRange::new(0, 0, 0, 7),
+                text: "foo_baz".into(),
+                node_type: "identifier".into(),
+                parent_type: None,
+                ancestor_types: Vec::new(),
+            }],
+        );
+        let before = pattern_compile_count();
+        for _ in 0..50 {
+            assert!(evaluate_predicate(&lua_pred, &m_const));
+            assert!(!evaluate_predicate(&lua_pred, &m_foo));
+            assert!(evaluate_predicate(&regex_pred, &m_foo));
+            assert!(!evaluate_predicate(&regex_pred, &m_const));
+        }
+        assert_eq!(
+            pattern_compile_count() - before,
+            0,
+            "RS-035: predicate evaluation must perform 0 pattern compiles after query load"
+        );
+    }
+
+    #[test]
+    fn rs_192_captures_at_source_pos_caches_compiled_query() {
+        let src = include_str!("steel_nodes.rs");
+        assert!(
+            src.contains("CACHED_HIGHLIGHT_QUERIES"),
+            "RS-192: live_ts::query_captures_at must cache compiled TSQuery per language"
+        );
+        assert!(
+            src.contains("rtp_generation()") && src.contains("query_source_gen()"),
+            "RS-192: CACHED_HIGHLIGHT_QUERIES must invalidate on rtp and query.set generation changes"
+        );
     }
 }

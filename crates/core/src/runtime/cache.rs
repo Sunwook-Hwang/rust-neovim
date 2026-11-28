@@ -84,6 +84,14 @@ pub(super) unsafe extern "C" fn reovim_update_runtime_search_path_thread(force: 
     }
 }
 
+static RTP_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic generation bumped whenever `&runtimepath` is revalidated/rebuilt.
+#[cfg_attr(any(test, not(feature = "steel")), allow(dead_code))]
+pub(crate) fn rtp_generation() -> u64 {
+    RTP_GENERATION.load(core::sync::atomic::Ordering::Acquire)
+}
+
 pub(crate) unsafe extern "C" fn reovim_runtime_search_path_validate() {
     unsafe {
         let c = super::retired::cache_host();
@@ -97,6 +105,7 @@ pub(crate) unsafe extern "C" fn reovim_runtime_search_path_validate() {
         *c.main = super::build::reovim_runtime_search_path_build();
         *c.valid = true;
         *c.reference = ptr::null_mut();
+        RTP_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
         reovim_update_runtime_search_path_thread(true);
     }
 }

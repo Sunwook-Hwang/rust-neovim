@@ -424,13 +424,35 @@ mod live_ts {
         }
     }
 
-    pub(super) fn query_captures_at(
-        lang: &str,
-        source: &str,
-        row: usize,
-        col: usize,
-    ) -> Result<Vec<String>, String> {
-        let ts_lang = load_lang(lang)?;
+    #[derive(Clone, Copy)]
+    struct CachedHighlightQuery {
+        rtp_gen: u64,
+        query_gen: u64,
+        query_ptr: usize,
+    }
+
+    thread_local! {
+        /// Cached compiled `TSQuery *` per resolved language, keyed with `(rtp_gen, query_gen)`
+        /// so `&runtimepath` changes and `query.set` overrides invalidate and free stale queries.
+        static CACHED_HIGHLIGHT_QUERIES: std::cell::RefCell<HashMap<String, CachedHighlightQuery>> =
+            std::cell::RefCell::new(HashMap::new());
+    }
+
+    unsafe fn get_or_compile_highlight_query(lang: &str, ts_lang: *const c_void) -> *mut c_void {
+        // SAFETY: Ensures `RTP_GENERATION` reflects any recent `&runtimepath` update.
+        unsafe { crate::runtime::reovim_runtime_search_path_validate() };
+        let rtp_gen = crate::runtime::cache::rtp_generation();
+        let query_gen = super::super::query::query_source_gen();
+        let existing = CACHED_HIGHLIGHT_QUERIES.with(|cell| cell.borrow().get(lang).copied());
+        if let Some(entry) = existing {
+            if entry.rtp_gen == rtp_gen && entry.query_gen == query_gen {
+                return entry.query_ptr as *mut c_void;
+            }
+            if entry.query_ptr != 0 {
+                // SAFETY: Superseded `TSQuery *` owned by this thread-local cache.
+                unsafe { ts_query_delete(entry.query_ptr as *mut c_void) };
+            }
+        }
         let qfiles = find_rtp_files(&format!("queries/{lang}/highlights.scm"), true);
         let mut qsrc = String::new();
         for p in qfiles {
@@ -439,11 +461,48 @@ mod live_ts {
                 qsrc.push('\n');
             }
         }
-        if qsrc.is_empty() {
-            return Ok(Vec::new());
-        }
-        // SAFETY: `ts_lang` is resident; all C tree-sitter resources are freed before returning.
+        let query = if qsrc.is_empty() {
+            core::ptr::null_mut()
+        } else {
+            let mut err_off = 0u32;
+            let mut err_type = 0i32;
+            // SAFETY: `ts_lang` is a resident `TSLanguage *`; `qsrc` is valid UTF-8.
+            unsafe {
+                ts_query_new(
+                    ts_lang,
+                    qsrc.as_ptr(),
+                    qsrc.len() as u32,
+                    &mut err_off,
+                    &mut err_type,
+                )
+            }
+        };
+        CACHED_HIGHLIGHT_QUERIES.with(|cell| {
+            cell.borrow_mut().insert(
+                lang.to_string(),
+                CachedHighlightQuery {
+                    rtp_gen,
+                    query_gen,
+                    query_ptr: query.addr(),
+                },
+            );
+        });
+        query
+    }
+
+    pub(super) fn query_captures_at(
+        lang: &str,
+        source: &str,
+        row: usize,
+        col: usize,
+    ) -> Result<Vec<String>, String> {
+        let ts_lang = load_lang(lang)?;
+        // SAFETY: `ts_lang` is resident; cached `TSQuery *` stays resident while `parser`/`tree`/`cursor` are freed before returning.
         unsafe {
+            let query = get_or_compile_highlight_query(lang, ts_lang);
+            if query.is_null() {
+                return Ok(Vec::new());
+            }
             let parser = ts_parser_new();
             if parser.is_null() || !ts_parser_set_language(parser, ts_lang) {
                 if !parser.is_null() {
@@ -459,19 +518,6 @@ mod live_ts {
             );
             ts_parser_delete(parser);
             if tree.is_null() {
-                return Ok(Vec::new());
-            }
-            let mut err_off = 0u32;
-            let mut err_type = 0i32;
-            let query = ts_query_new(
-                ts_lang,
-                qsrc.as_ptr(),
-                qsrc.len() as u32,
-                &mut err_off,
-                &mut err_type,
-            );
-            if query.is_null() {
-                ts_tree_delete(tree);
                 return Ok(Vec::new());
             }
             let cursor = ts_query_cursor_new();
@@ -502,7 +548,6 @@ mod live_ts {
                 }
             }
             ts_query_cursor_delete(cursor);
-            ts_query_delete(query);
             ts_tree_delete(tree);
             Ok(out)
         }
