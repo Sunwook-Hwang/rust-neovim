@@ -98,28 +98,15 @@ pub(super) fn write_sourced_disk_cache(
     let Ok(payload) = entry.to_bytes() else {
         return;
     };
-    let Some(parent) = cache_file.parent() else {
-        return;
-    };
-    if std::fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    let tmp = cache_file.with_extension(format!("tmp.{}", std::process::id()));
-    let mut out = Vec::with_capacity(SOURCED_HEADER_LEN + payload.len());
-    out.extend_from_slice(SOURCED_MAGIC);
-    out.extend_from_slice(&init_key);
-    out.extend_from_slice(&content_hash);
-    out.extend_from_slice(&(base_sym_count as u64).to_le_bytes());
-    out.extend_from_slice(&(base_const_count as u64).to_le_bytes());
-    out.extend_from_slice(&xxh3_128(&payload).to_le_bytes());
-    out.extend_from_slice(&payload);
-    if std::fs::write(&tmp, &out).is_ok() {
-        if std::fs::rename(&tmp, &cache_file).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-    } else {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = write_atomic(&cache_file, &mut |file| {
+        file.write_all(SOURCED_MAGIC)?;
+        file.write_all(&init_key)?;
+        file.write_all(&content_hash)?;
+        file.write_all(&(base_sym_count as u64).to_le_bytes())?;
+        file.write_all(&(base_const_count as u64).to_le_bytes())?;
+        file.write_all(&xxh3_128(&payload).to_le_bytes())?;
+        file.write_all(&payload)
+    });
 }
 
 /// Wait for any in-flight background `init.image` write to finish before process exit.
@@ -219,23 +206,37 @@ pub(super) fn should_cache() -> bool {
     CONFIG_STARTUP.get() && !runtime::is_initialized()
 }
 
+fn absolute_or_none(path: PathBuf) -> Option<PathBuf> {
+    path.is_absolute().then_some(path)
+}
+
 fn cache_subpath(subpath: &CStr) -> Option<PathBuf> {
-    // SAFETY: Steel startup runs on the main editor thread. The helper returns
-    // an owned NUL-terminated path that is freed with xfree.
-    let raw = unsafe {
-        crate::environment::stdpaths::entry_stdpaths_user_cache_subpath(subpath.as_ptr().cast())
-    };
-    if raw.is_null() {
-        return None;
+    // Unit tests must never read or write the user's real `~/.cache/rvim` (or create a literal
+    // `~/` directory when `init_homedir()` has not run).
+    #[cfg(test)]
+    {
+        let _ = subpath;
+        None
     }
-    // SAFETY: raw was null-checked and the path is copied before it is freed.
-    let path = unsafe {
-        let bytes = CStr::from_ptr(raw.cast()).to_bytes();
-        let path = PathBuf::from(OsStr::from_bytes(bytes));
-        crate::allocation::xfree(raw.cast());
-        path
-    };
-    Some(path)
+    #[cfg(not(test))]
+    {
+        // SAFETY: Steel startup runs on the main editor thread. The helper returns
+        // an owned NUL-terminated path that is freed with xfree.
+        let raw = unsafe {
+            crate::environment::stdpaths::entry_stdpaths_user_cache_subpath(subpath.as_ptr().cast())
+        };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: raw was null-checked and the path is copied before it is freed.
+        let path = unsafe {
+            let bytes = CStr::from_ptr(raw.cast()).to_bytes();
+            let path = PathBuf::from(OsStr::from_bytes(bytes));
+            crate::allocation::xfree(raw.cast());
+            path
+        };
+        absolute_or_none(path)
+    }
 }
 
 fn cache_path() -> Option<PathBuf> {
@@ -581,6 +582,8 @@ fn read_image_inner(
     Some((hot, cold_loader))
 }
 
+static ATOMIC_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
 #[cold]
 #[inline(never)]
 fn write_atomic(
@@ -590,7 +593,8 @@ fn write_atomic(
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp-{}-{seq}", std::process::id()));
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -1580,6 +1584,20 @@ mod bytecode_dump_tests {
     }
 
     #[test]
+    fn cache_subpath_never_returns_unexpanded_tilde() {
+        assert_eq!(absolute_or_none(PathBuf::from("~/x")), None);
+        assert_eq!(
+            absolute_or_none(PathBuf::from("~/.cache/rvim/steel/prelude.image")),
+            None
+        );
+        assert_eq!(absolute_or_none(PathBuf::from("relative/path")), None);
+        assert_eq!(
+            absolute_or_none(PathBuf::from("/x")),
+            Some(PathBuf::from("/x"))
+        );
+    }
+
+    #[test]
     fn mmap_split_image_cold_loader_is_idempotent_and_survives_file_unlink() {
         let dir =
             std::env::temp_dir().join(format!("rvi-b3-mmap-idempotent-{}", std::process::id()));
@@ -1664,6 +1682,59 @@ mod bytecode_dump_tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_atomic_concurrent_same_path_never_corrupts_or_fails() {
+        let dir =
+            std::env::temp_dir().join(format!("rvi-atomic-concurrent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let target = dir.join("prelude.image");
+        let threads = 8usize;
+        let barrier = Arc::new(std::sync::Barrier::new(threads));
+
+        std::thread::scope(|s| {
+            for tid in 0..threads {
+                let target = target.clone();
+                let barrier = Arc::clone(&barrier);
+                s.spawn(move || {
+                    let payload = vec![(tid as u8) + 1; 64 * 1024];
+                    let checksum = xxh3_128(&payload).to_le_bytes();
+                    barrier.wait();
+                    for iter in 0..20 {
+                        write_atomic(&target, &mut |file| {
+                            file.write_all(&checksum)?;
+                            file.write_all(&payload)
+                        })
+                        .unwrap_or_else(|e| {
+                            panic!("tid={tid} iter={iter} write_atomic failed: {e}")
+                        });
+                        let bytes = fs::read(&target).expect("read written target");
+                        assert_eq!(
+                            bytes.len(),
+                            16 + payload.len(),
+                            "tid={tid} iter={iter} truncated file: {} B",
+                            bytes.len()
+                        );
+                        let expected = xxh3_128(&bytes[16..]).to_le_bytes();
+                        assert_eq!(
+                            &bytes[..16],
+                            &expected,
+                            "tid={tid} iter={iter} checksum mismatch from concurrent tmp collision"
+                        );
+                    }
+                });
+            }
+        });
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unit_tests_never_use_user_cache_dir() {
+        assert!(cache_path().is_none());
+        assert!(prelude_cache_path().is_none());
     }
 
     /// Dump compiled VM instructions for `runtime/scm/rvim/*.scm` and (optionally)
