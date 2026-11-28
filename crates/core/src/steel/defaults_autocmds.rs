@@ -370,19 +370,8 @@ fn install_terminal_open(spec: &AutocmdSpec, _: TtyInfo) {
             ("[[", -1, "Jump [count] shell prompts backward"),
             ("]]", 1, "Jump [count] shell prompts forward"),
         ] {
-            let rhs =
-                super::defaults::steel_keys(&format!("(defaults/terminal-jump-prompt {dir})"));
             for mode in ["n", "x", "o"] {
-                let _ = api::call(
-                    "nvim_buf_set_keymap",
-                    &[
-                        buf.clone(),
-                        s(mode),
-                        s(lhs),
-                        s(&rhs),
-                        dict(&[("noremap", Object::Bool(true)), ("desc", s(desc))]),
-                    ],
-                );
+                super::defaults::set_terminal_prompt_keymap(ev.buf, mode, lhs, desc, dir);
             }
         }
         // A reused terminal buffer drops the previous exit message.

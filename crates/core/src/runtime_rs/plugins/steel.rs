@@ -719,6 +719,10 @@ fn snippet_expand(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
+pub(crate) fn snippet_is_active(direction: Option<i32>) -> bool {
+    SNIPPET_SESSION.with(|cell| cell.borrow().active(direction))
+}
+
 fn snippet_active(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let direction = match args.first() {
@@ -751,6 +755,11 @@ fn snippet_active(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         let active = SNIPPET_SESSION.with(|cell| cell.borrow().active(direction));
         Ok(SteelVal::BoolV(active))
     })
+}
+
+/// Jumps to the next/previous snippet tabstop directly from Rust (used by `<Tab>`/`<S-Tab>`).
+pub(crate) fn snippet_jump_in_editor(direction: i32) {
+    let _ = snippet_jump(&[SteelVal::IntV(direction as isize)]);
 }
 
 fn snippet_jump(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {

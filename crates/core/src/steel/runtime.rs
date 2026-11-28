@@ -200,7 +200,17 @@ pub(crate) fn global(name: &str) -> Result<SteelVal, SteelErr> {
 }
 
 /// Evaluate source and return the last value (`Void` when empty).
+use core::sync::atomic::{AtomicU64, Ordering};
+
+static STEEL_EVAL_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Total number of source-string `steel::eval` calls (compile + run) in this process.
+pub(crate) fn eval_count() -> u64 {
+    STEEL_EVAL_COUNT.load(Ordering::Relaxed)
+}
+
 pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal, SteelErr> {
+    STEEL_EVAL_COUNT.fetch_add(1, Ordering::Relaxed);
     if let Some(vm) = VM_STACK.with_borrow(|stack| stack.last().copied()) {
         if let Some(path) = path
             // SAFETY: the top VM_STACK entry belongs to the suspended builtin on this thread.

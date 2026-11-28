@@ -4,10 +4,11 @@ use super::stack::Stack;
 use crate::allocation::{self, AllocationHost, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::ffi::luajit::{
-    lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_next, lua_pushboolean,
-    lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushstring, lua_pushvalue,
-    lua_rawequal, lua_rawgeti, lua_rawset, lua_rawseti, lua_setmetatable, lua_settop,
-    lua_toboolean, lua_tolstring, lua_tonumber, lua_type,
+    lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_newuserdata, lua_next,
+    lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil,
+    lua_pushnumber, lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawgeti, lua_rawset,
+    lua_rawseti, lua_setmetatable, lua_settop, lua_toboolean, lua_tolstring, lua_tonumber,
+    lua_touserdata, lua_type,
 };
 use crate::value::decode::{self, DecodeHost};
 use crate::value::expression::evaluator::userfunc::{self, UserFunctionHost};
@@ -493,22 +494,87 @@ unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32, hos
                 }
             }
             8..=10 => lua_pushnumber(state, f64::from((*object).data.integer as i32)),
-            // Steel/native callables have no Lua value; consumed ones are released.
             crate::script::api_object::SCRIPT_REF => {
-                lua_pushnil(state);
-                if flags & 2 != 0 {
-                    if let Some((engine, id)) =
-                        crate::script::api_object::script_ref_parts(&*object)
-                    {
-                        crate::script::free_ref(engine, id);
-                    }
-                    (*object).kind = 0;
+                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&*object) {
+                    let owned_id = if flags & 2 != 0 {
+                        (*object).kind = 0;
+                        id
+                    } else {
+                        crate::script::copy_ref(engine, id)
+                    };
+                    push_script_ref_closure(state, engine, owned_id);
+                } else {
+                    lua_pushnil(state);
                 }
             }
             _ => {}
         }
     }
 }
+#[repr(C)]
+struct LuaScriptRef {
+    engine: u8,
+    id: i32,
+}
+
+const LUA_UPVALUEINDEX_1: i32 = -10003;
+
+fn script_engine_from_u8(raw: u8) -> Option<crate::script::ScriptEngine> {
+    match raw {
+        0 => Some(crate::script::ScriptEngine::Lua),
+        1 => Some(crate::script::ScriptEngine::Steel),
+        2 => Some(crate::script::ScriptEngine::Native),
+        _ => None,
+    }
+}
+
+unsafe extern "C-unwind" fn lua_gc_script_ref(state: *mut State) -> i32 {
+    unsafe {
+        let ud = lua_touserdata(state, 1).cast::<LuaScriptRef>();
+        if !ud.is_null() && (*ud).id >= 0 {
+            if let Some(engine) = script_engine_from_u8((*ud).engine) {
+                crate::script::free_ref(engine, (*ud).id);
+            }
+            (*ud).id = -1;
+        }
+        0
+    }
+}
+
+unsafe extern "C-unwind" fn lua_call_script_ref(state: *mut State) -> i32 {
+    unsafe {
+        let ud = lua_touserdata(state, LUA_UPVALUEINDEX_1).cast::<LuaScriptRef>();
+        if ud.is_null() || (*ud).id < 0 {
+            lua_pushnil(state);
+            return 1;
+        }
+        let Some(engine) = script_engine_from_u8((*ud).engine) else {
+            lua_pushnil(state);
+            return 1;
+        };
+        let _ = crate::script::call_reported(engine, (*ud).id, &[]);
+        lua_pushnil(state);
+        1
+    }
+}
+
+unsafe fn push_script_ref_closure(state: *mut State, engine: crate::script::ScriptEngine, id: i32) {
+    unsafe {
+        let ud =
+            lua_newuserdata(state, core::mem::size_of::<LuaScriptRef>()).cast::<LuaScriptRef>();
+        ud.write(LuaScriptRef {
+            engine: engine as u8,
+            id,
+        });
+        lua_createtable(state, 0, 1);
+        lua_pushstring(state, c"__gc".as_ptr().cast());
+        lua_pushcclosure(state, lua_gc_script_ref, 0);
+        lua_rawset(state, -3);
+        lua_setmetatable(state, -2);
+        lua_pushcclosure(state, lua_call_script_ref, 1);
+    }
+}
+
 convert!(reovim_lua_push_array,(state,array:ApiArray,flags:i32;host)->(),{
     unsafe { push_array(state, array, flags, &*host) }
 });
