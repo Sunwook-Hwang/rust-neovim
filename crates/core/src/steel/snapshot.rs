@@ -341,7 +341,14 @@ mod tests {
             .run_compiled_startup_ref(&prog)
             .expect("run_compiled_startup_ref");
         let (_hot, cold) = engine
-            .encode_startup_program_hot_and_cold(&prog, Vec::new(), &[], None)
+            .encode_startup_program_hot_and_cold(
+                &prog,
+                Vec::new(),
+                &[],
+                None,
+                &Default::default(),
+                &Default::default(),
+            )
             .expect("encode_startup_program_hot_and_cold");
         let cold_bytes = cold.encode_bytes().expect("encode cold");
 

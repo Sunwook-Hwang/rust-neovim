@@ -14,9 +14,9 @@ use steel::SteelVal;
 use steel::parser::parser::StartupRequire;
 use steel::steel_vm::VmCore;
 use steel::steel_vm::engine::{
-    CachedSourcedFile, PendingColdLoader, RelocatableModuleImage, StartupColdImage,
-    StartupHotImage, StartupProgram, StartupProgramImage, StartupSourcedFile, TopLevelUnit,
-    split_top_level_forms,
+    CachedSourcedFile, DeferredHashMap, PendingColdLoader, RelocatableModuleCold,
+    RelocatableModuleHot, RelocatableModuleImage, StartupColdImage, StartupHotImage,
+    StartupProgram, StartupProgramImage, StartupSourcedFile, TopLevelUnit, split_top_level_forms,
 };
 use xxhash_rust::xxh3::xxh3_128;
 
@@ -26,9 +26,9 @@ const MAGIC: &[u8] = b"RVISCMA";
 // MAGIC (7) + key (16) + hot_len (8) + hot_xxh3 (16) + cold_xxh3 (16) = 63 bytes.
 const HEADER_LEN: u64 = 7 + 16 + 8 + 16 + 16;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
-const MOD_MAGIC: &[u8] = b"RVIMOD2";
-// MOD_MAGIC (7) + key (16) + payload_xxh3 (16) = 39 bytes.
-const MOD_HEADER_LEN: usize = 7 + 16 + 16;
+const MOD_MAGIC: &[u8] = b"RVIMOD3";
+// MOD_MAGIC (7) + key (16) + hot_len (8) + hot_xxh3 (16) + cold_xxh3 (16) = 63 bytes.
+const MOD_HEADER_LEN: usize = 7 + 16 + 8 + 16 + 16;
 const MAX_MOD_BYTES: u64 = 16 * 1024 * 1024;
 const SOURCED_MAGIC: &[u8] = b"RVISRC1";
 // SOURCED_MAGIC (7) + init_key (16) + content_hash (16) + base_sym (8) + base_const (8) + payload_xxh3 (16) = 71 bytes.
@@ -621,9 +621,15 @@ fn write_atomic(
 
 #[cold]
 #[inline(never)]
-fn write_image(path: &Path, key: [u8; 16], hot: &[u8], cold: &[u8]) -> std::io::Result<()> {
+fn write_split_file(
+    path: &Path,
+    magic: &[u8],
+    key: [u8; 16],
+    hot: &[u8],
+    cold: &[u8],
+) -> std::io::Result<()> {
     write_atomic(path, &mut |file| {
-        file.write_all(MAGIC)?;
+        file.write_all(magic)?;
         file.write_all(&key)?;
         file.write_all(&(hot.len() as u64).to_le_bytes())?;
         file.write_all(&xxh3_128(hot).to_le_bytes())?;
@@ -631,6 +637,12 @@ fn write_image(path: &Path, key: [u8; 16], hot: &[u8], cold: &[u8]) -> std::io::
         file.write_all(hot)?;
         file.write_all(cold)
     })
+}
+
+#[cold]
+#[inline(never)]
+fn write_image(path: &Path, key: [u8; 16], hot: &[u8], cold: &[u8]) -> std::io::Result<()> {
+    write_split_file(path, MAGIC, key, hot, cold)
 }
 
 /// Appends the built-in plugin module to the startup compile unit, after the user's forms so
@@ -794,12 +806,23 @@ fn mod_cache_path(mods_dir: &Path, mod_key: [u8; 16]) -> PathBuf {
     mods_dir.join(format!("{:032x}.mod", u128::from_le_bytes(mod_key)))
 }
 
+#[derive(Clone)]
+struct ModColdRef {
+    path: PathBuf,
+    offset: u64,
+    len: u64,
+    xxh3: [u8; 16],
+}
+
+struct ModHotRead {
+    hot: RelocatableModuleHot,
+    mtime: Option<(u64, u32)>,
+    cold_ref: ModColdRef,
+}
+
 #[cold]
 #[inline(never)]
-fn read_mod_image(
-    path: &Path,
-    key: [u8; 16],
-) -> Option<(RelocatableModuleImage, Option<(u64, u32)>)> {
+fn read_mod_hot(path: &Path, key: [u8; 16]) -> Option<ModHotRead> {
     let mut file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     let file_len = meta.len();
@@ -811,29 +834,228 @@ fn read_mod_image(
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| (d.as_secs(), d.subsec_nanos()));
-    let mut bytes = Vec::with_capacity(file_len as usize);
-    file.read_to_end(&mut bytes).ok()?;
-    if bytes.len() < MOD_HEADER_LEN || &bytes[..7] != MOD_MAGIC || bytes[7..23] != key {
+    let mut header = [0u8; MOD_HEADER_LEN];
+    file.read_exact(&mut header).ok()?;
+    if &header[..7] != MOD_MAGIC || header[7..23] != key {
         return None;
     }
-    let expected_xxh3: [u8; 16] = bytes[23..39].try_into().ok()?;
-    let payload = &bytes[MOD_HEADER_LEN..];
-    if xxh3_128(payload).to_le_bytes() != expected_xxh3 {
+    let hot_len = u64::from_le_bytes(header[23..31].try_into().ok()?);
+    let cold_offset = (MOD_HEADER_LEN as u64).checked_add(hot_len)?;
+    if cold_offset > file_len {
         return None;
     }
-    let img = RelocatableModuleImage::from_bytes(payload).ok()?;
-    Some((img, mtime))
+    let hot_xxh3: [u8; 16] = header[31..47].try_into().ok()?;
+    let cold_xxh3: [u8; 16] = header[47..63].try_into().ok()?;
+    let mut hot_bytes = vec![0u8; hot_len as usize];
+    file.read_exact(&mut hot_bytes).ok()?;
+    if xxh3_128(&hot_bytes).to_le_bytes() != hot_xxh3 {
+        return None;
+    }
+    let hot = RelocatableModuleHot::from_bytes(&hot_bytes).ok()?;
+    Some(ModHotRead {
+        hot,
+        mtime,
+        cold_ref: ModColdRef {
+            path: path.to_path_buf(),
+            offset: cold_offset,
+            len: file_len - cold_offset,
+            xxh3: cold_xxh3,
+        },
+    })
 }
 
 #[cold]
 #[inline(never)]
-fn write_mod_image(path: &Path, key: [u8; 16], payload: &[u8]) -> std::io::Result<()> {
-    write_atomic(path, &mut |file| {
-        file.write_all(MOD_MAGIC)?;
-        file.write_all(&key)?;
-        file.write_all(&xxh3_128(payload).to_le_bytes())?;
-        file.write_all(payload)
-    })
+fn read_mod_cold(cold_ref: &ModColdRef) -> Option<RelocatableModuleCold> {
+    let file = File::open(&cold_ref.path).ok()?;
+    let mut buf = vec![0u8; cold_ref.len as usize];
+    file.read_exact_at(&mut buf, cold_ref.offset).ok()?;
+    if xxh3_128(&buf).to_le_bytes() != cold_ref.xxh3 {
+        return None;
+    }
+    RelocatableModuleCold::from_bytes(&buf).ok()
+}
+
+#[cold]
+#[inline(never)]
+fn write_mod_image(path: &Path, key: [u8; 16], hot: &[u8], cold: &[u8]) -> std::io::Result<()> {
+    write_split_file(path, MOD_MAGIC, key, hot, cold)
+}
+
+#[cold]
+#[inline(never)]
+fn decode_mod_hots_parallel(
+    items: &[(usize, PathBuf, [u8; 16])],
+    run_len: usize,
+) -> Vec<Option<ModHotRead>> {
+    let mut out: Vec<Option<ModHotRead>> = (0..run_len).map(|_| None).collect();
+    if items.len() <= 1 {
+        for (idx, mpath, mkey) in items {
+            out[*idx] = read_mod_hot(mpath, *mkey);
+        }
+        return out;
+    }
+    let workers = items.len().min(4);
+    let next = AtomicUsize::new(0);
+    let mut chunks: Vec<Vec<(usize, Option<ModHotRead>)>> =
+        (0..workers).map(|_| Vec::new()).collect();
+    std::thread::scope(|s| {
+        for chunk in &mut chunks {
+            let next_ref = &next;
+            s.spawn(move || {
+                loop {
+                    let i = next_ref.fetch_add(1, Ordering::Relaxed);
+                    if i >= items.len() {
+                        break;
+                    }
+                    let (idx, ref mpath, mkey) = items[i];
+                    chunk.push((idx, read_mod_hot(mpath, mkey)));
+                }
+            });
+        }
+    });
+    for chunk in chunks {
+        for (idx, read) in chunk {
+            out[idx] = read;
+        }
+    }
+    out
+}
+
+struct DeferredColdEntry {
+    cold_ref: ModColdRef,
+    defined_modules: Vec<PathBuf>,
+    has_macros: bool,
+}
+
+#[derive(Default)]
+struct DeferredColdState {
+    providers: DeferredHashMap<[u8; 16]>,
+    dep_hashes: DeferredHashMap<[u8; 16]>,
+    dep_stats: DeferredHashMap<(u64, u64, u32)>,
+    entries: Vec<Option<DeferredColdEntry>>,
+    by_path: HashMap<PathBuf, usize>,
+}
+
+impl DeferredColdState {
+    #[cold]
+    #[inline(never)]
+    fn record(&mut self, canonical: &Path, hot: &RelocatableModuleHot, cold_ref: ModColdRef) {
+        let entry_idx = self.entries.len();
+        let mut defined_modules = Vec::with_capacity(hot.defined_modules().len());
+        for (p, hash) in hot.defined_modules() {
+            self.providers.insert(p.clone(), *hash);
+            self.by_path.insert(p.clone(), entry_idx);
+            defined_modules.push(p.clone());
+        }
+        self.by_path.insert(canonical.to_path_buf(), entry_idx);
+        for &(ref p, md5, stat) in hot.deps() {
+            self.dep_hashes.entry(p.clone()).or_insert(md5);
+            self.dep_stats.entry(p.clone()).or_insert(stat);
+        }
+        self.entries.push(Some(DeferredColdEntry {
+            cold_ref,
+            defined_modules,
+            has_macros: hot.has_macros(),
+        }));
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flush_entry(&mut self, idx: usize, engine: &mut steel::steel_vm::engine::Engine) -> bool {
+        let Some(entry) = self.entries[idx].take() else {
+            return false;
+        };
+        for p in &entry.defined_modules {
+            self.providers.remove(p);
+        }
+        if let Some(cold) = read_mod_cold(&entry.cold_ref) {
+            engine.apply_relocatable_module_cold(&cold);
+        }
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flush_transitive_deps(
+        &mut self,
+        start_file: &Path,
+        roots: Option<&[PathBuf]>,
+        engine: &mut steel::steel_vm::engine::Engine,
+    ) {
+        let Some(roots_slice) = roots else {
+            return;
+        };
+        if self.by_path.is_empty() {
+            return;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![start_file.to_path_buf()];
+        while let Some(cur) = stack.pop() {
+            for spec in scan_file_requires(&cur) {
+                if let Some(dep_path) = resolve_require_in_roots(Some(roots_slice), &cur, &spec) {
+                    if let Some(&idx) = self.by_path.get(&dep_path) {
+                        self.flush_entry(idx, engine);
+                    }
+                    if seen.insert(dep_path.clone()) {
+                        stack.push(dep_path);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flush_for_inline(
+        &mut self,
+        src: &str,
+        requester: &Path,
+        roots: Option<&[PathBuf]>,
+        engine: &mut steel::steel_vm::engine::Engine,
+    ) {
+        if self.entries.is_empty() {
+            return;
+        }
+        for idx in 0..self.entries.len() {
+            if self.entries[idx].as_ref().is_some_and(|e| e.has_macros) {
+                self.flush_entry(idx, engine);
+            }
+        }
+        if let Some(roots_slice) = roots {
+            for spec in scan_str_requires(src) {
+                if let Some(dep_path) =
+                    resolve_require_in_roots(Some(roots_slice), requester, &spec)
+                {
+                    if let Some(&idx) = self.by_path.get(&dep_path) {
+                        self.flush_entry(idx, engine);
+                    }
+                    self.flush_transitive_deps(&dep_path, Some(roots_slice), engine);
+                }
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flush_all(&mut self, engine: &mut steel::steel_vm::engine::Engine) -> bool {
+        let mut any = false;
+        for idx in 0..self.entries.len() {
+            if self.flush_entry(idx, engine) {
+                any = true;
+            }
+        }
+        any
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn remaining_refs(&self) -> Vec<ModColdRef> {
+        self.entries
+            .iter()
+            .filter_map(|e| e.as_ref().map(|entry| entry.cold_ref.clone()))
+            .collect()
+    }
 }
 
 fn resolve_require_in_roots(
@@ -850,14 +1072,11 @@ fn resolve_require_in_roots(
     candidate.canonicalize().ok()
 }
 
-/// Extract literal `(require "spec")` strings from a `.scm` file for lightweight
-/// dependency-wave planning (purely an optimization hint; correctness is enforced by `is_valid`).
+/// Extract literal `(require "spec")` strings for dependency-wave planning and
+/// deferred cold-section flushing (correctness is enforced by `is_valid`).
 #[cold]
 #[inline(never)]
-fn scan_file_requires(path: &Path) -> Vec<String> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
+fn scan_str_requires(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
     let needle = b"(require \"";
@@ -876,6 +1095,15 @@ fn scan_file_requires(path: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+#[cold]
+#[inline(never)]
+fn scan_file_requires(path: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    scan_str_requires(&text)
 }
 
 struct PoolTask {
@@ -1184,6 +1412,7 @@ fn eval_cold_miss(
     let parallel_enabled =
         std::env::var_os("REOVIM_STEEL_COLD_PARALLEL").as_deref() != Some(OsStr::new("0"));
     let mut pending_mods: Vec<(PathBuf, [u8; 16], RelocatableModuleImage)> = Vec::new();
+    let mut deferred = DeferredColdState::default();
     let program = if let (Some(units), Some(mods_dir)) = (split_units, mods_dir) {
         let mut combined: Option<StartupProgram> = None;
         let mut hits = 0usize;
@@ -1197,7 +1426,17 @@ fn eval_cold_miss(
         let mut ui = 0usize;
         while ui < units.len() {
             if let TopLevelUnit::Inline(src) = &units[ui] {
-                let prog = engine.compile_startup_program(src.clone(), path.to_path_buf())?;
+                deferred.flush_for_inline(src, path, roots.as_deref(), engine);
+                let prog = match engine.compile_startup_program(src.clone(), path.to_path_buf()) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        if deferred.flush_all(engine) {
+                            engine.compile_startup_program(src.clone(), path.to_path_buf())?
+                        } else {
+                            return Err(err);
+                        }
+                    }
+                };
                 engine.run_compiled_startup_ref(&prog)?;
                 // Inline expressions may update `runtimepath` (e.g. `opt-prepend`).
                 // SAFETY: Editor thread with initialized runtimepath.
@@ -1218,40 +1457,39 @@ fn eval_cold_miss(
             let run_len = ui - run_start;
             let mut resolved: Vec<Option<PathBuf>> = Vec::with_capacity(run_len);
             let mut uncached_count = 0usize;
+            let mut has_mod: Vec<bool> = Vec::with_capacity(run_len);
+            let mut file_sizes: Vec<u64> = Vec::with_capacity(run_len);
+            let mut cached_to_decode: Vec<(usize, PathBuf, [u8; 16])> = Vec::new();
             for offset in 0..run_len {
                 let TopLevelUnit::Require { spec, .. } = &units[run_start + offset] else {
                     unreachable!();
                 };
                 let res = resolve_require_in_roots(roots.as_deref(), path, spec);
-                let has_mod_file = res
-                    .as_ref()
-                    .is_some_and(|c| mod_cache_path(&mods_dir, mod_cache_key(c)).is_file());
-                if !has_mod_file {
+                let mut found_mod = false;
+                if let Some(c) = res.as_ref() {
+                    let mkey = mod_cache_key(c);
+                    let mpath = mod_cache_path(&mods_dir, mkey);
+                    if mpath.is_file() {
+                        found_mod = true;
+                        cached_to_decode.push((offset, mpath, mkey));
+                    }
+                }
+                if !found_mod {
                     uncached_count += 1;
                 }
-                resolved.push(res);
-            }
-
-            // Before parallel compilation, scan transitive `(require "...")` edges so:
-            // 1) Pure helper submodules required by >=2 batch files (and not themselves in
-            //    the batch) are pre-loaded into the snapshot once so workers don't duplicate them.
-            // 2) Each module records its latest in-batch dependency `max_dep[idx]` and
-            //    `dep_fanout[provider_idx]` so the DAG worklist dispatches all independent
-            //    modules immediately without rigid wave barriers while guaranteeing every
-            //    dependency is applied before dependent modules are dispatched or applied.
-            let mut has_mod: Vec<bool> = Vec::with_capacity(run_len);
-            let mut file_sizes: Vec<u64> = Vec::with_capacity(run_len);
-            for res in &resolved {
-                has_mod.push(
-                    res.as_ref()
-                        .is_some_and(|c| mod_cache_path(&mods_dir, mod_cache_key(c)).is_file()),
-                );
+                has_mod.push(found_mod);
                 file_sizes.push(
                     res.as_ref()
                         .and_then(|p| fs::metadata(p).ok())
                         .map_or(0, |m| m.len()),
                 );
+                resolved.push(res);
             }
+            let mut predecoded_hots = if !cached_to_decode.is_empty() {
+                decode_mod_hots_parallel(&cached_to_decode, run_len)
+            } else {
+                (0..run_len).map(|_| None).collect()
+            };
             let mut max_dep: Vec<Option<usize>> = vec![None; run_len];
             let mut dep_fanout: Vec<usize> = vec![0; run_len];
             if parallel_enabled
@@ -1370,6 +1608,7 @@ fn eval_cold_miss(
                                 j -= 1;
                             }
                         }
+                        deferred.flush_all(engine);
                         let snap = Arc::new(engine.snapshot_compile_state());
                         snap_gen += 1;
                         if pool.is_none() {
@@ -1422,10 +1661,11 @@ fn eval_cold_miss(
                     None
                 };
                 let unit_prog = if let Some(mod_img) = par_img
-                    && mod_img.is_valid(engine, None, &mut |req| {
+                    && mod_img.is_valid(engine, None, &deferred.providers, &mut |req| {
                         resolve_require_in_roots(roots.as_deref(), &req.requester, &req.spec)
                     })
-                    && let Ok(prog) = engine.apply_relocatable_module_image(&mod_img)
+                    && let Ok(prog) =
+                        engine.apply_relocatable_module_image(&mod_img, combined.is_none())
                 {
                     misses += 1;
                     par_applied += 1;
@@ -1437,26 +1677,48 @@ fn eval_cold_miss(
                     }
                     prog
                 } else {
-                    let cached_prog = resolved_mod.as_ref().and_then(|canonical| {
-                        let mkey = mod_cache_key(canonical);
-                        let mpath = mod_cache_path(&mods_dir, mkey);
-                        let (img, mtime) = read_mod_image(&mpath, mkey)?;
-                        let valid = img.is_valid(engine, mtime, &mut |req| {
+                    let cached_hit = resolved_mod.as_ref().and_then(|canonical| {
+                        let ModHotRead {
+                            hot,
+                            mtime,
+                            cold_ref,
+                        } = predecoded_hots[offset].take()?;
+                        let valid = hot.is_valid(engine, mtime, &deferred.providers, &mut |req| {
                             resolve_require_in_roots(roots.as_deref(), &req.requester, &req.spec)
                         });
                         if !valid {
                             return None;
                         }
-                        engine.apply_relocatable_module_image(&img).ok()
+                        let prog = engine
+                            .apply_relocatable_module_hot(&hot, combined.is_none())
+                            .ok()?;
+                        Some((canonical, hot, cold_ref, prog))
                     });
-                    if let Some(prog) = cached_prog {
+                    if let Some((canonical, hot, cold_ref, prog)) = cached_hit {
                         hits += 1;
                         engine.run_compiled_startup_ref(&prog)?;
+                        deferred.record(canonical, &hot, cold_ref);
                         prog
                     } else {
                         misses += 1;
-                        let (prog, mod_img) = engine
-                            .compile_and_capture_module_unit(src.clone(), path.to_path_buf())?;
+                        if let Some(canonical) = resolved_mod {
+                            deferred.flush_transitive_deps(canonical, roots.as_deref(), engine);
+                        }
+                        let (prog, mod_img) = match engine
+                            .compile_and_capture_module_unit(src.clone(), path.to_path_buf())
+                        {
+                            Ok(res) => res,
+                            Err(err) => {
+                                if deferred.flush_all(engine) {
+                                    engine.compile_and_capture_module_unit(
+                                        src.clone(),
+                                        path.to_path_buf(),
+                                    )?
+                                } else {
+                                    return Err(err);
+                                }
+                            }
+                        };
                         engine.run_compiled_startup_ref(&prog)?;
                         if let Some(canonical) = resolved_mod {
                             let mkey = mod_cache_key(canonical);
@@ -1504,9 +1766,22 @@ fn eval_cold_miss(
         sourced_files,
         &extra_requires,
         rt_base.as_ref(),
+        &deferred.dep_hashes,
+        &deferred.dep_stats,
     );
+    let remaining_cold_refs = deferred.remaining_refs();
+    let bg_cold_refs = remaining_cold_refs.clone();
+    if !remaining_cold_refs.is_empty() {
+        engine.set_pending_cold_mods(Some(Arc::new(move |compiler| {
+            for r in &remaining_cold_refs {
+                if let Some(mc) = read_mod_cold(r) {
+                    compiler.apply_module_cold(&mc);
+                }
+            }
+        })));
+    }
     match encoded {
-        Ok((hot, cold)) => {
+        Ok((hot, mut cold)) => {
             // Offload StartupColdImage bincode serialization (~40 ms), xxh3 hashing,
             // disk write, atomic rename, and per-module `.mod` writes to a background
             // thread so startup reaches `--- NVIM STARTED ---` immediately;
@@ -1517,6 +1792,11 @@ fn eval_cold_miss(
             match std::thread::Builder::new()
                 .name("rvi-image-write".to_owned())
                 .spawn(move || {
+                    for r in &bg_cold_refs {
+                        if let Some(mc) = read_mod_cold(r) {
+                            cold.merge_module_cold(mc);
+                        }
+                    }
                     if let Ok(cold_bytes) = cold.encode_bytes()
                         && HEADER_LEN + (hot.len() as u64) + (cold_bytes.len() as u64)
                             <= MAX_IMAGE_BYTES
@@ -1524,10 +1804,10 @@ fn eval_cold_miss(
                         let _ = write_image(&cache_bg, key, &hot, &cold_bytes);
                     }
                     for (mpath, mkey, mod_img) in pending_mods {
-                        if let Ok(bytes) = mod_img.to_bytes()
-                            && (MOD_HEADER_LEN + bytes.len()) as u64 <= MAX_MOD_BYTES
+                        if let Ok((mhot, mcold)) = mod_img.to_split_bytes()
+                            && (MOD_HEADER_LEN + mhot.len() + mcold.len()) as u64 <= MAX_MOD_BYTES
                         {
-                            let _ = write_mod_image(&mpath, mkey, &bytes);
+                            let _ = write_mod_image(&mpath, mkey, &mhot, &mcold);
                         }
                     }
                 }) {
@@ -1840,7 +2120,7 @@ mod bytecode_dump_tests {
     #[test]
     fn split_top_level_forms_preserves_byte_offsets_and_falls_back_safely() {
         use steel::steel_vm::engine::{
-            RelocatableModuleImage, TopLevelUnit, split_top_level_forms,
+            RelocatableModuleCold, RelocatableModuleHot, TopLevelUnit, split_top_level_forms,
         };
 
         let src = concat!(
@@ -1897,7 +2177,23 @@ mod bytecode_dump_tests {
             )
             .is_none()
         );
-        assert!(RelocatableModuleImage::from_bytes(b"not-a-valid-module-image").is_err());
+        assert!(RelocatableModuleHot::from_bytes(b"not-a-valid-module-image").is_err());
+        assert!(RelocatableModuleCold::from_bytes(b"not-a-valid-module-image").is_err());
+    }
+
+    #[test]
+    fn read_mod_hot_rejects_legacy_rvimod2_magic() {
+        let dir = std::env::temp_dir().join(format!("rvi-rvimod2-reject-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("legacy.mod");
+        let key = [0x42u8; 16];
+        let mut legacy = Vec::new();
+        legacy.extend_from_slice(b"RVIMOD2");
+        legacy.extend_from_slice(&key);
+        legacy.extend_from_slice(&[0u8; 48]);
+        fs::write(&path, &legacy).expect("write legacy RVIMOD2 fixture");
+        assert!(read_mod_hot(&path, key).is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
