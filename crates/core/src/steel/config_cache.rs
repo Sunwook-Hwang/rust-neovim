@@ -673,4 +673,67 @@ mod bytecode_dump_tests {
 
         fs::write(&out_path, dump).expect("write bytecode dump");
     }
+
+    #[test]
+    fn split_top_level_forms_preserves_byte_offsets_and_falls_back_safely() {
+        use steel::steel_vm::engine::{
+            RelocatableModuleImage, TopLevelUnit, split_top_level_forms,
+        };
+
+        let src = concat!(
+            ";; header comment\n",
+            "(define x 1)\n",
+            "(require \"a.scm\")\n",
+            "#| nested #| block |# comment |#\n",
+            "(require \"b.scm\")\n",
+            "(define y (+ x 2))\n",
+        );
+        let units = split_top_level_forms(src).expect("expected split units");
+        assert_eq!(units.len(), 4);
+        assert!(matches!(units[0], TopLevelUnit::Inline(_)));
+        match &units[1] {
+            TopLevelUnit::Require { spec, src: padded } => {
+                assert_eq!(spec, "a.scm");
+                assert_eq!(
+                    padded.find("(require \"a.scm\")"),
+                    src.find("(require \"a.scm\")")
+                );
+            }
+            _ => panic!("expected require a.scm"),
+        }
+        match &units[2] {
+            TopLevelUnit::Require { spec, src: padded } => {
+                assert_eq!(spec, "b.scm");
+                assert_eq!(
+                    padded.find("(require \"b.scm\")"),
+                    src.find("(require \"b.scm\")")
+                );
+            }
+            _ => panic!("expected require b.scm"),
+        }
+        match &units[3] {
+            TopLevelUnit::Inline(padded) => {
+                assert_eq!(
+                    padded.find("(define y (+ x 2))"),
+                    src.find("(define y (+ x 2))")
+                );
+            }
+            _ => panic!("expected trailing inline unit"),
+        }
+
+        assert_eq!(
+            split_top_level_forms("(require \"only-one.scm\")\n(define x 1)\n")
+                .expect("single require splits")
+                .len(),
+            2
+        );
+        assert!(split_top_level_forms("42\n").is_none());
+        assert!(
+            split_top_level_forms(
+                "(define-syntax m (syntax-rules () ((m x) x)))\n(require \"a.scm\")\n(require \"b.scm\")\n"
+            )
+            .is_none()
+        );
+        assert!(RelocatableModuleImage::from_bytes(b"not-a-valid-module-image").is_err());
+    }
 }
