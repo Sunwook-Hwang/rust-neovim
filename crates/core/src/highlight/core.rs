@@ -479,7 +479,15 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
                 position: 0,
                 size: 0,
             };
-            let inspect = hl_inspect(index as i32, &mut arena, h);
+            let inspect = if crate::ui::retired::any_ui_has_hlstate() {
+                hl_inspect(index as i32, &mut arena, h)
+            } else {
+                ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                }
+            };
             crate::highlight::core::retired::reovim_hl_define(
                 index as i32,
                 value.attr,
@@ -503,7 +511,15 @@ pub unsafe fn ui_send_all_hls(ui: *mut c_void, h: &Host) {
                 position: 0,
                 size: 0,
             };
-            let inspect = hl_inspect(index as i32, &mut arena, h);
+            let inspect = if (*ui.cast::<crate::ui::RemoteUi>()).extensions[7] {
+                hl_inspect(index as i32, &mut arena, h)
+            } else {
+                ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                }
+            };
             let attrs = read_entry(h, index as i32).attr;
             crate::highlight::core::retired::hl_remote_define(
                 ui,
@@ -854,10 +870,23 @@ pub unsafe fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena, 
         (*array).size += 1;
     }
 }
+static HL_INSPECT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Dump the `hl_inspect` array count if `RVI_HL_INSPECT_STATS_PATH` is set.
+pub fn dump_hl_inspect_stats() {
+    if let Ok(path) = std::env::var("RVI_HL_INSPECT_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = HL_INSPECT_CALLS.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"inspect_calls\":{count}}}\n"));
+    }
+}
+
 /// # Safety
 /// Arena outlives all returned inspection dictionary storage.
 pub unsafe fn hl_inspect(id: i32, arena: *mut Arena, h: &Host) -> ApiArray {
     unsafe {
+        HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut array = alloc_array(arena, hl_inspect_size(id, h), h);
         hl_inspect_impl(&mut array, id, arena, h);
         array

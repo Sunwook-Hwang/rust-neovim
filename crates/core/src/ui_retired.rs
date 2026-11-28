@@ -715,6 +715,17 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
     }
 }
 
+/// Whether any attached UI asked for `ext_hlstate`, the only consumer of `hl_attr_define` info.
+pub(crate) fn any_ui_has_hlstate() -> bool {
+    // SAFETY: `uis[..ui_count]` are live attached UIs, read on the main thread.
+    unsafe {
+        (0..ui_count).any(|i| {
+            let ui = uis[i];
+            !ui.is_null() && (*ui).extensions[7]
+        })
+    }
+}
+
 pub unsafe extern "C" fn ui_call_hl_attr_define(
     id: i64,
     rgb_attrs: HlAttrs,
