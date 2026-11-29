@@ -12,7 +12,89 @@ use crate::{
         },
     },
 };
-use core::{ffi::c_void, mem::size_of, ptr};
+use core::{
+    ffi::c_void,
+    mem::size_of,
+    ptr,
+    sync::atomic::{AtomicU64, Ordering},
+};
+use std::cell::RefCell;
+use std::sync::OnceLock;
+
+pub(super) static REGEX_COMPILES: AtomicU64 = AtomicU64::new(0);
+pub(super) static REGEX_EXECS: AtomicU64 = AtomicU64::new(0);
+
+type InternedRegex = (Box<[u8]>, *mut c_void, i8);
+
+thread_local! {
+    static INTERNED_REGEX: RefCell<Vec<InternedRegex>> = const { RefCell::new(Vec::new()) };
+}
+
+#[inline(never)]
+unsafe fn intern_or_compile_regex(text: *const u8, length: usize) -> Option<(*mut c_void, i8)> {
+    let pat_slice = unsafe { core::slice::from_raw_parts(text, length) };
+    if let Some(hit) = INTERNED_REGEX.with(|c| {
+        let cache = c.borrow();
+        cache
+            .binary_search_by(|e| e.0.as_ref().cmp(pat_slice))
+            .ok()
+            .map(|i| (cache[i].1, cache[i].2))
+    }) {
+        return Some(hit);
+    }
+    let mut allow_dirs: i8 = 0;
+    // SAFETY: `text..text+length` is the caller's valid pattern slice and `allow_dirs` is a live local.
+    let regex = unsafe {
+        super::retired::file_pat_to_reg_pat(
+            text,
+            text.add(length),
+            ptr::addr_of_mut!(allow_dirs).cast(),
+            1,
+        )
+    };
+    let prog = if !regex.is_null() {
+        // SAFETY: `regex` is a non-null NUL-terminated string just returned by `file_pat_to_reg_pat`.
+        unsafe { super::retired::vim_regcomp(regex, 1).cast::<c_void>() }
+    } else {
+        ptr::null_mut()
+    };
+    // SAFETY: `ARRAYS` is initialised before any autocmd registration; `regex` is null or owned here and freed once.
+    unsafe { (*crate::autocmd::registry::ARRAYS).free(regex.cast()) };
+    if regex.is_null() || prog.is_null() {
+        return None;
+    }
+    REGEX_COMPILES.fetch_add(1, Ordering::Relaxed);
+    INTERNED_REGEX.with(|c| {
+        let mut cache = c.borrow_mut();
+        if let Err(idx) = cache.binary_search_by(|e| e.0.as_ref().cmp(pat_slice)) {
+            cache.insert(idx, (pat_slice.into(), prog, allow_dirs));
+        }
+    });
+    Some((prog, allow_dirs))
+}
+
+pub(super) unsafe fn free_interned_regexes() {
+    INTERNED_REGEX.with(|c| {
+        for (_, prog, _) in c.borrow_mut().drain(..) {
+            if !prog.is_null() {
+                unsafe { super::retired::vim_regfree(prog.cast()) };
+            }
+        }
+    });
+}
+
+pub(super) fn maybe_dump_stats() {
+    static STATS_PATH: OnceLock<Option<String>> = OnceLock::new();
+    let path = STATS_PATH.get_or_init(|| std::env::var("RVI_AU_PAT_STATS").ok());
+    if let Some(p) = path {
+        let s = format!(
+            "{} {}\n",
+            REGEX_COMPILES.load(Ordering::Relaxed),
+            REGEX_EXECS.load(Ordering::Relaxed)
+        );
+        let _ = std::fs::write(p, s);
+    }
+}
 #[repr(C)]
 pub struct ActiveCommand {
     pub last_pattern: *mut Pattern,
@@ -39,6 +121,39 @@ unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
         p
     }
 }
+pub(super) const FAST_PAT_ANY: i8 = -1;
+pub(super) const FAST_PAT_SUFFIX: i8 = -2;
+pub(super) const FAST_PAT_LITERAL: i8 = -3;
+pub(super) const FAST_PAT_PREFIX: i8 = -4;
+
+#[inline]
+fn is_plain_ascii_pat_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'.' | b':')
+}
+
+#[inline]
+fn classify_fast_pattern(pat: &[u8]) -> Option<i8> {
+    if !pat.is_empty() && pat.iter().all(|&b| b == b'*') {
+        Some(FAST_PAT_ANY)
+    } else if pat.is_empty() || pat.iter().all(|&b| is_plain_ascii_pat_byte(b)) {
+        Some(FAST_PAT_LITERAL)
+    } else if pat.len() >= 2
+        && pat[0] == b'*'
+        && pat[1..].iter().all(|&b| is_plain_ascii_pat_byte(b))
+    {
+        Some(FAST_PAT_SUFFIX)
+    } else if pat.len() >= 2
+        && pat[pat.len() - 1] == b'*'
+        && pat[..pat.len() - 1]
+            .iter()
+            .all(|&b| is_plain_ascii_pat_byte(b))
+    {
+        Some(FAST_PAT_PREFIX)
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn register(
     id: i64,
@@ -99,19 +214,19 @@ unsafe fn register(
             if local {
                 (*pat).buffer = number;
                 (*pat).regex = ptr::null_mut();
+                (*pat).allow_dirs = 0;
             } else {
                 (*pat).buffer = 0;
-                let regex = super::retired::file_pat_to_reg_pat(
-                    text,
-                    text.add(length as usize),
-                    ptr::addr_of_mut!((*pat).allow_dirs).cast(),
-                    1,
-                );
-                if !regex.is_null() {
-                    (*pat).regex = super::retired::vim_regcomp(regex, 1).cast();
-                }
-                (*crate::autocmd::registry::ARRAYS).free(regex.cast());
-                if regex.is_null() || (*pat).regex.is_null() {
+                let pat_slice = core::slice::from_raw_parts(text, length as usize);
+                if let Some(fast_kind) = classify_fast_pattern(pat_slice) {
+                    (*pat).regex = ptr::null_mut();
+                    (*pat).allow_dirs = fast_kind;
+                } else if let Some((prog, allow_dirs)) =
+                    intern_or_compile_regex(text, length as usize)
+                {
+                    (*pat).regex = prog;
+                    (*pat).allow_dirs = allow_dirs;
+                } else {
                     (*crate::autocmd::registry::ARRAYS).free(pat.cast());
                     return 0;
                 }

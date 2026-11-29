@@ -15,7 +15,8 @@ pub(super) unsafe fn release(ac: *mut Command) {
             if (*pat).refs == 0 {
                 (*ARRAYS).free((*pat).pattern.cast());
                 (*pat).pattern = ptr::null_mut();
-                super::retired::vim_regfree((*pat).regex.cast());
+                // Non-null `(*pat).regex` pointers are interned in `registration::INTERNED_REGEX`.
+                (*pat).regex = ptr::null_mut();
                 (*ARRAYS).free(pat.cast());
             }
         }
@@ -89,6 +90,7 @@ export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (),|| {
         i+=1;
     }
     cleanup();
+    super::registration::maybe_dump_stats();
 });
 export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {
     debug_assert!(id>0);
@@ -132,6 +134,7 @@ export!(reovim_autocmd_free_all, () -> (),|| {
         (*ARRAYS).free((*name).data.cast());
     }
     maps::reovim_map_destroy(IDS,ARRAYS);
+    super::registration::free_interned_regexes();
 });
 /// # Safety
 /// Output has room for `capacity` layout values.

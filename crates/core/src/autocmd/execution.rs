@@ -1,7 +1,7 @@
 //! Active iterator and callback payloads preserve vector reallocation and oneshot ordering.
 use super::{field, registration::ActiveCommand, registry, snprintf};
 use crate::{
-    api::autocmd::Command,
+    api::autocmd::{Command, Pattern},
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     garray::string_len,
     value::{Callback, Payload, Value, expression::evaluator::parser::ScriptContext},
@@ -84,6 +84,61 @@ pub(super) unsafe fn stack_entry() -> *mut u8 {
             .add((stack.len as usize - 1) * crate::autocmd::registration::STACK_ITEM)
     }
 }
+#[inline]
+unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail: *mut u8) -> bool {
+    unsafe {
+        let kind = (*pat).allow_dirs;
+        if kind < 0 {
+            if tail.is_null() {
+                return false;
+            }
+            if kind == super::registration::FAST_PAT_ANY {
+                return true;
+            }
+            let tail_bytes = core::slice::from_raw_parts(tail, string_len(tail));
+            let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+            let ic = *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() != 0;
+            return match kind {
+                super::registration::FAST_PAT_LITERAL => {
+                    if ic {
+                        tail_bytes.eq_ignore_ascii_case(pat_bytes)
+                    } else {
+                        tail_bytes == pat_bytes
+                    }
+                }
+                super::registration::FAST_PAT_SUFFIX => {
+                    let s = &pat_bytes[1..];
+                    tail_bytes.len() >= s.len()
+                        && if ic {
+                            tail_bytes[tail_bytes.len() - s.len()..].eq_ignore_ascii_case(s)
+                        } else {
+                            &tail_bytes[tail_bytes.len() - s.len()..] == s
+                        }
+                }
+                super::registration::FAST_PAT_PREFIX => {
+                    let p = &pat_bytes[..pat_bytes.len() - 1];
+                    tail_bytes.len() >= p.len()
+                        && if ic {
+                            tail_bytes[..p.len()].eq_ignore_ascii_case(p)
+                        } else {
+                            &tail_bytes[..p.len()] == p
+                        }
+                }
+                _ => false,
+            };
+        }
+        super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        super::retired::match_file_pat(
+            ptr::null_mut(),
+            ptr::addr_of_mut!((*pat).regex),
+            fname,
+            short,
+            tail,
+            kind as i32,
+        )
+    }
+}
+
 pub(super) unsafe fn next(apc: *mut ActiveCommand) {
     unsafe {
         let entry = stack_entry();
@@ -103,14 +158,7 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
                     continue;
                 }
                 let matches = if (*pat).buffer == 0 {
-                    super::retired::match_file_pat(
-                        ptr::null_mut(),
-                        ptr::addr_of_mut!((*pat).regex),
-                        (*apc).filename,
-                        (*apc).shortname,
-                        (*apc).tail,
-                        (*pat).allow_dirs as i32,
-                    )
+                    match_pattern(pat, (*apc).filename, (*apc).shortname, (*apc).tail)
                 } else {
                     (*pat).buffer == (*apc).buffer
                 };
@@ -341,14 +389,7 @@ unsafe fn has(event: i32, short: *mut u8, buf: *mut c_void) -> bool {
             let pat = (*(*commands).items.add(i)).pattern;
             if !pat.is_null()
                 && (if (*pat).buffer == 0 {
-                    super::retired::match_file_pat(
-                        ptr::null_mut(),
-                        ptr::addr_of_mut!((*pat).regex),
-                        fname,
-                        short,
-                        tail,
-                        (*pat).allow_dirs as i32,
-                    )
+                    match_pattern(pat, fname, short, tail)
                 } else {
                     !buf.is_null() && (*pat).buffer == *field::<i32>(buf, super::BUFFER_NUMBER)
                 })
