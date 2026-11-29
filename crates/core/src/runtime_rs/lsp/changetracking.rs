@@ -13,7 +13,7 @@ use std::time::Instant;
 use super::client::uri_from_bufname;
 use super::json::Json;
 use super::state::{self, Bufnr, CancelTimer, ClientFilter};
-use super::sync::{ContentChange, compute_diff};
+use super::sync::{ContentChange, SplicedLines, compute_diff_seq};
 use super::{ClientId, OffsetEncoding};
 
 /// `protocol.TextDocumentSyncKind`.
@@ -351,59 +351,44 @@ fn change_to_json(change: ContentChange) -> Json {
     ])
 }
 
-/// `incremental_changes(state, encoding, bufnr, firstline, lastline, new_lastline)`
-/// on lines read outside the `CT` borrow.
-fn incremental_change(
-    prev: &[String],
-    changed: Vec<String>,
-    encoding: OffsetEncoding,
-    line_ending: &str,
-    (first, last, new_last): (usize, usize, usize),
-) -> (Vec<String>, Option<Json>) {
-    let mut curr: Vec<String> = prev[..first.min(prev.len())].to_vec();
-    curr.extend(changed);
-    if last < prev.len() {
-        curr.extend_from_slice(&prev[last..]);
-    }
-    if curr.is_empty() {
-        curr.push(String::new());
-    }
-    let change = compute_diff(
-        prev,
-        &curr,
-        first,
-        last,
-        new_last,
-        encoding,
-        line_ending.as_bytes(),
-    );
-    (curr, change.map(change_to_json))
-}
-
 /// `send_changes_for_group(bufnr, firstline, lastline, new_lastline, group)`.
 fn send_changes_for_group(buf: Bufnr, range: (usize, usize, usize), group: Group) {
     let ed = state::editor();
-    let Some((debounce, prev)) = CT.with_borrow_mut(|ct| {
+    let Some(debounce) = CT.with_borrow_mut(|ct| {
         let state = ct.get_mut(&group)?;
         let debounce = state.debounce;
         let b = state.buffers.get_mut(&buf)?;
         b.needs_flush = true;
         reset_timer(b);
-        let debounce = next_debounce(debounce, b);
-        let prev = (group.sync_kind == SyncKind::Incremental).then(|| std::mem::take(&mut b.lines));
-        Some((debounce, prev))
+        Some(next_debounce(debounce, b))
     }) else {
         return;
     };
-    if let (Some(prev), Some(encoding)) = (prev, group.encoding) {
+    if let Some(encoding) = group.encoding {
         // This must be done immediately: later edits would shift the range.
-        let all = ed.buf_lines(buf);
-        let changed = all[range.0.min(all.len())..range.2.min(all.len())].to_vec();
+        let changed = ed.buf_lines_range(buf, range.0, range.2);
         let ending = state::buf_line_ending(buf);
-        let (curr, change) = incremental_change(&prev, changed, encoding, ending, range);
         CT.with_borrow_mut(|ct| {
             if let Some(b) = ct.get_mut(&group).and_then(|s| s.buffers.get_mut(&buf)) {
-                b.lines = curr;
+                let change = {
+                    let curr = SplicedLines::new(&b.lines, range.0, range.1, &changed);
+                    compute_diff_seq(
+                        b.lines.as_slice(),
+                        &curr,
+                        range.0,
+                        range.1,
+                        range.2,
+                        encoding,
+                        ending.as_bytes(),
+                    )
+                    .map(change_to_json)
+                };
+                let first = range.0.min(b.lines.len());
+                let last = range.1.clamp(first, b.lines.len());
+                b.lines.splice(first..last, changed);
+                if b.lines.is_empty() {
+                    b.lines.push(String::new());
+                }
                 // Upstream inserts the diff (nil when `compute_diff` asserts).
                 if let Some(change) = change {
                     b.pending_changes.push(change);

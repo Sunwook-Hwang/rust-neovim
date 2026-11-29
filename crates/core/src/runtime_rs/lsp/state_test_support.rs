@@ -1,6 +1,6 @@
 //! A fake editor for driving the client in `cargo test`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -44,6 +44,7 @@ pub(crate) struct FakeEditor {
     pub(crate) deferred: RefCell<Deferred>,
     pub(crate) enable_autocmd: RefCell<bool>,
     pub(crate) choices: RefCell<Vec<Choose>>,
+    pub(crate) lines_fetched: Cell<usize>,
 }
 
 impl FakeEditor {
@@ -80,7 +81,35 @@ impl EditorPort for FakeEditor {
         self.buf(buf).map(|b| b.name).unwrap_or_default()
     }
     fn buf_lines(&self, buf: Bufnr) -> Vec<String> {
-        self.buf(buf).map(|b| b.lines).unwrap_or_default()
+        let lines = self.buf(buf).map(|b| b.lines).unwrap_or_default();
+        self.lines_fetched
+            .set(self.lines_fetched.get() + lines.len());
+        lines
+    }
+    fn buf_lines_range(&self, buf: Bufnr, start: usize, end: usize) -> Vec<String> {
+        let out = self
+            .buf(buf)
+            .map(|b| {
+                let lo = start.min(b.lines.len());
+                let hi = end.min(b.lines.len());
+                if lo >= hi {
+                    Vec::new()
+                } else {
+                    b.lines[lo..hi].to_vec()
+                }
+            })
+            .unwrap_or_default();
+        self.lines_fetched.set(self.lines_fetched.get() + out.len());
+        out
+    }
+    fn buf_line(&self, buf: Bufnr, line_0based: usize) -> Option<String> {
+        let line = self
+            .buf(buf)
+            .and_then(|b| b.lines.get(line_0based).cloned());
+        if line.is_some() {
+            self.lines_fetched.set(self.lines_fetched.get() + 1);
+        }
+        line
     }
     fn filetype(&self, buf: Bufnr) -> String {
         self.buf(buf).map(|b| b.filetype).unwrap_or_default()

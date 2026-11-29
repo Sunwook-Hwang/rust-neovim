@@ -52,6 +52,22 @@ pub(crate) trait EditorPort {
     /// `nvim_buf_get_name`: absolute path, a `scheme:` name, or "".
     fn buf_name(&self, buf: Bufnr) -> String;
     fn buf_lines(&self, buf: Bufnr) -> Vec<String>;
+    /// Reads 0-based `[start, end)` lines without copying the rest of the buffer.
+    fn buf_lines_range(&self, buf: Bufnr, start: usize, end: usize) -> Vec<String> {
+        let all = self.buf_lines(buf);
+        let lo = start.min(all.len());
+        let hi = end.min(all.len());
+        if lo >= hi {
+            Vec::new()
+        } else {
+            all[lo..hi].to_vec()
+        }
+    }
+    /// Reads a single 0-based line without copying the rest of the buffer.
+    fn buf_line(&self, buf: Bufnr, line_0based: usize) -> Option<String> {
+        self.buf_lines_range(buf, line_0based, line_0based.saturating_add(1))
+            .pop()
+    }
     fn filetype(&self, buf: Bufnr) -> String;
     fn buftype(&self, buf: Bufnr) -> String;
     /// `'fileformat'`: "unix", "dos" or "mac".

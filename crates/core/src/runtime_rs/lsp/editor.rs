@@ -48,6 +48,79 @@ fn string(v: Object) -> String {
     }
 }
 
+/// Reads 0-based `[start, end)` lines directly from `memline`, bypassing
+/// `reovim_api_dispatch_native` and `ApiArena`/`Object::Array` boxing.
+#[cfg(not(test))]
+pub(super) fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option<Vec<String>> {
+    use core::ffi::c_void;
+    use core::ptr;
+
+    if start >= end {
+        return Some(Vec::new());
+    }
+    let mut err = crate::decoration::ApiError {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: `reovim_api_helpers_host` and `reovim_memline_host` are process-lifetime
+    // editor hosts and we run on the editor main thread.
+    unsafe {
+        let b = crate::api::helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf.0,
+            (&raw mut err).cast(),
+        );
+        if b.is_null() {
+            return None;
+        }
+        let memfile = b
+            .byte_add(crate::value::window::BUFFER_MEMFILE)
+            .cast::<*mut c_void>()
+            .read();
+        if memfile.is_null() {
+            return None;
+        }
+        let line_count = b
+            .byte_add(crate::api::helpers::BUFFER_LINES)
+            .cast::<i32>()
+            .read()
+            .max(0) as usize;
+        let lo = start.min(line_count);
+        let hi = end.min(line_count);
+        let mut out = Vec::with_capacity(hi.saturating_sub(lo));
+        let ml_host = crate::api::helpers::helpers_hf::storage();
+        for idx in lo..hi {
+            let lnum = idx as i32 + 1;
+            let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum, ml_host);
+            let len =
+                crate::storage::memline::reovim_ml_get_length(b, lnum, ml_host).max(0) as usize;
+            if ptr.is_null() || len == 0 {
+                out.push(String::new());
+                continue;
+            }
+            let raw = core::slice::from_raw_parts(ptr, len);
+            if raw.contains(&b'\n') {
+                let mut owned = Vec::with_capacity(len);
+                let mut seen_nul = false;
+                for &byte in raw {
+                    if byte == 0 {
+                        seen_nul = true;
+                        owned.push(0);
+                    } else if !seen_nul && byte == b'\n' {
+                        owned.push(0);
+                    } else {
+                        owned.push(byte);
+                    }
+                }
+                out.push(String::from_utf8_lossy(&owned).into_owned());
+            } else {
+                out.push(String::from_utf8_lossy(raw).into_owned());
+            }
+        }
+        Some(out)
+    }
+}
+
 fn augroup(name: &str, clear: bool) -> Result<Object, String> {
     api::call(
         "nvim_create_augroup",
@@ -86,7 +159,41 @@ impl EditorPort for RealEditor {
     }
 
     fn buf_lines(&self, buf: Bufnr) -> Vec<String> {
-        api::buf_lines(buf.0.into(), 0, -1).unwrap_or_default()
+        #[cfg(not(test))]
+        {
+            read_memline_range(buf, 0, usize::MAX).unwrap_or_default()
+        }
+        #[cfg(test)]
+        {
+            api::buf_lines(buf.0.into(), 0, -1).unwrap_or_default()
+        }
+    }
+
+    fn buf_lines_range(&self, buf: Bufnr, start: usize, end: usize) -> Vec<String> {
+        if start >= end {
+            return Vec::new();
+        }
+        #[cfg(not(test))]
+        {
+            read_memline_range(buf, start, end).unwrap_or_default()
+        }
+        #[cfg(test)]
+        {
+            api::buf_lines(buf.0.into(), start as i64, end as i64).unwrap_or_default()
+        }
+    }
+
+    fn buf_line(&self, buf: Bufnr, line_0based: usize) -> Option<String> {
+        #[cfg(not(test))]
+        {
+            read_memline_range(buf, line_0based, line_0based.saturating_add(1))?.pop()
+        }
+        #[cfg(test)]
+        {
+            api::buf_lines(buf.0.into(), line_0based as i64, line_0based as i64 + 1)
+                .ok()
+                .and_then(|mut v| v.pop())
+        }
     }
 
     fn filetype(&self, buf: Bufnr) -> String {

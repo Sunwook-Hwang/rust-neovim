@@ -614,3 +614,43 @@ fn server_message_action_replies_after_asynchronous_selection() {
         )]
     );
 }
+
+#[test]
+fn rs027_incremental_sync_fetches_only_changed_range() {
+    let (ed, wire, mut cfg) = memory_setup();
+    let lines: Vec<String> = (0..1000).map(|i| format!("local v_{i} = {i}")).collect();
+    ed.bufs.borrow_mut().get_mut(&1).unwrap().lines = lines;
+    cfg.flags = Some(crate::runtime_rs::lsp::client::ClientFlags {
+        debounce_text_changes: Some(0),
+        ..Default::default()
+    });
+    let id = start(&cfg, &StartOpts::default()).unwrap();
+    let init_id = wire.borrow_mut().take_messages()[0]
+        .get("id")
+        .unwrap()
+        .as_i64()
+        .unwrap();
+    server_says(
+        id,
+        &format!(
+            r#"{{"id":{init_id},"result":{{"capabilities":{{"textDocumentSync":{{"openClose":true,"change":2}}}}}}}}"#
+        ),
+    );
+    wire.borrow_mut().take_messages();
+    ed.lines_fetched.set(0);
+
+    ed.bufs.borrow_mut().get_mut(&1).unwrap().lines[500] = "local v_500 = 9999".into();
+    assert!(!on_lines(Bufnr(1), 2, 500, 501, 501));
+
+    let fetched = ed.lines_fetched.get();
+    assert!(
+        fetched <= 1,
+        "RS-027: expected incremental didChange to fetch only the 1 changed line, got {fetched}"
+    );
+    let messages = wire.borrow_mut().take_messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        messages[0].get("method").and_then(Json::as_str),
+        Some("textDocument/didChange")
+    );
+}

@@ -26,11 +26,83 @@ struct Range {
     char_idx: i64,
 }
 
-fn line<L: AsRef<[u8]>>(lines: &[L], idx: i64) -> Option<&[u8]> {
-    usize::try_from(idx - 1)
-        .ok()
-        .and_then(|i| lines.get(i))
-        .map(AsRef::as_ref)
+/// Read-only view over a buffer's lines, allowing incremental diffing against
+/// a spliced `[first..last -> changed]` view without cloning unchanged lines.
+pub(crate) trait LineSeq {
+    fn line_count(&self) -> usize;
+    fn line_at(&self, idx_0based: usize) -> Option<&[u8]>;
+}
+
+impl<L: AsRef<[u8]>> LineSeq for [L] {
+    fn line_count(&self) -> usize {
+        self.len()
+    }
+    fn line_at(&self, idx_0based: usize) -> Option<&[u8]> {
+        self.get(idx_0based).map(AsRef::as_ref)
+    }
+}
+
+impl<L: AsRef<[u8]>> LineSeq for Vec<L> {
+    fn line_count(&self) -> usize {
+        self.len()
+    }
+    fn line_at(&self, idx_0based: usize) -> Option<&[u8]> {
+        self.get(idx_0based).map(AsRef::as_ref)
+    }
+}
+
+/// Zero-allocation virtual view of `prev` with `prev[first..last]` replaced by `changed`.
+pub(crate) struct SplicedLines<'a> {
+    prev: &'a [String],
+    first: usize,
+    last: usize,
+    changed: &'a [String],
+}
+
+impl<'a> SplicedLines<'a> {
+    pub(crate) fn new(
+        prev: &'a [String],
+        first: usize,
+        last: usize,
+        changed: &'a [String],
+    ) -> Self {
+        let first = first.min(prev.len());
+        let last = last.clamp(first, prev.len());
+        Self {
+            prev,
+            first,
+            last,
+            changed,
+        }
+    }
+}
+
+impl LineSeq for SplicedLines<'_> {
+    fn line_count(&self) -> usize {
+        let n = self.prev.len() - (self.last - self.first) + self.changed.len();
+        n.max(1)
+    }
+
+    fn line_at(&self, idx_0based: usize) -> Option<&[u8]> {
+        let raw_len = self.prev.len() - (self.last - self.first) + self.changed.len();
+        if raw_len == 0 {
+            return (idx_0based == 0).then_some(&[][..]);
+        }
+        if idx_0based < self.first {
+            self.prev.get(idx_0based).map(String::as_bytes)
+        } else if idx_0based < self.first + self.changed.len() {
+            self.changed
+                .get(idx_0based - self.first)
+                .map(String::as_bytes)
+        } else {
+            let tail = idx_0based - self.first - self.changed.len();
+            self.prev.get(self.last + tail).map(String::as_bytes)
+        }
+    }
+}
+
+fn line<S: LineSeq + ?Sized>(lines: &S, idx: i64) -> Option<&[u8]> {
+    usize::try_from(idx - 1).ok().and_then(|i| lines.line_at(i))
 }
 
 fn len(s: &[u8]) -> i64 {
@@ -83,9 +155,9 @@ fn align_end_position(line: &[u8], mut byte: i64, enc: OffsetEncoding) -> (i64, 
     (byte, char)
 }
 
-fn compute_start_range<L: AsRef<[u8]>>(
-    prev_lines: &[L],
-    curr_lines: &[L],
+fn compute_start_range<P: LineSeq + ?Sized, C: LineSeq + ?Sized>(
+    prev_lines: &P,
+    curr_lines: &C,
     firstline: i64,
     lastline: i64,
     new_lastline: i64,
@@ -143,16 +215,16 @@ fn start_of(line_idx: i64) -> Range {
     }
 }
 
-fn compute_end_range<L: AsRef<[u8]>>(
-    prev_lines: &[L],
-    curr_lines: &[L],
+fn compute_end_range<P: LineSeq + ?Sized, C: LineSeq + ?Sized>(
+    prev_lines: &P,
+    curr_lines: &C,
     start_range: Range,
     firstline: i64,
     lastline: i64,
     new_lastline: i64,
     enc: OffsetEncoding,
 ) -> Option<(Range, Range)> {
-    if curr_lines.len() == 1 && curr_lines[0].as_ref().is_empty() {
+    if curr_lines.line_count() == 1 && curr_lines.line_at(0).is_some_and(<[u8]>::is_empty) {
         let prev_line = line(prev_lines, lastline - 1)?;
         return Some((
             Range {
@@ -229,8 +301,8 @@ fn compute_end_range<L: AsRef<[u8]>>(
     Some((prev_end_range, curr_end_range))
 }
 
-fn extract_text<L: AsRef<[u8]>>(
-    lines: &[L],
+fn extract_text<C: LineSeq + ?Sized>(
+    lines: &C,
     start: Range,
     end: Range,
     line_ending: &[u8],
@@ -249,8 +321,8 @@ fn extract_text<L: AsRef<[u8]>>(
     parts.join(line_ending)
 }
 
-fn compute_range_length<L: AsRef<[u8]>>(
-    lines: &[L],
+fn compute_range_length<P: LineSeq + ?Sized>(
+    lines: &P,
     start: Range,
     end: Range,
     enc: OffsetEncoding,
@@ -281,6 +353,28 @@ fn compute_range_length<L: AsRef<[u8]>>(
 pub(crate) fn compute_diff<L: AsRef<[u8]>>(
     prev_lines: &[L],
     curr_lines: &[L],
+    firstline: usize,
+    lastline: usize,
+    new_lastline: usize,
+    enc: OffsetEncoding,
+    line_ending: &[u8],
+) -> Option<ContentChange> {
+    compute_diff_seq(
+        prev_lines,
+        curr_lines,
+        firstline,
+        lastline,
+        new_lastline,
+        enc,
+        line_ending,
+    )
+}
+
+/// Generic version of [`compute_diff`] operating over any [`LineSeq`] without
+/// requiring a cloned full-buffer `Vec<String>`.
+pub(crate) fn compute_diff_seq<P: LineSeq + ?Sized, C: LineSeq + ?Sized>(
+    prev_lines: &P,
+    curr_lines: &C,
     firstline: usize,
     lastline: usize,
     new_lastline: usize,
