@@ -1543,11 +1543,16 @@ fn eval_cold_miss(
                         });
                         for (dep_spec, dep_path) in edges.iter() {
                             if let Some(&provider_idx) = batch_paths.get(dep_path) {
-                                if provider_idx < idx && seen_providers.insert(provider_idx) {
-                                    dep_fanout[provider_idx] += 1;
-                                    max_dep[idx] = Some(
-                                        max_dep[idx].map_or(provider_idx, |m| m.max(provider_idx)),
-                                    );
+                                // A module an earlier unit already loads is in the engine once
+                                // that unit is applied; its own later line adds nothing to wait for.
+                                let provider = first_forward_loader
+                                    .get(&provider_idx)
+                                    .copied()
+                                    .unwrap_or(provider_idx);
+                                if provider_idx < idx && seen_providers.insert(provider) {
+                                    dep_fanout[provider] += 1;
+                                    max_dep[idx] =
+                                        Some(max_dep[idx].map_or(provider, |m| m.max(provider)));
                                 } else if provider_idx > idx {
                                     // This unit loads a later unit's module itself. Compiling
                                     // the later unit before this one is applied would build
