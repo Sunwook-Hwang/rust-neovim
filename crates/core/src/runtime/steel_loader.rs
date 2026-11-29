@@ -450,6 +450,7 @@ pub(crate) fn is_queries_path_bytes(raw: &[u8]) -> bool {
 ///
 /// Rejects empty specs, NUL bytes, path traversal (`..`), absolute paths, backslashes,
 /// and any `queries` segment.
+#[cfg(any(feature = "steel", test))]
 pub(crate) fn validate_module_spec(spec: &str) -> Option<&str> {
     if spec.is_empty()
         || spec.starts_with('/')
@@ -467,8 +468,30 @@ pub(crate) fn validate_module_spec(spec: &str) -> Option<&str> {
     Some(spec)
 }
 
+#[cfg(any(feature = "steel", test))]
+static RTP_SPLITS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(any(feature = "steel", test))]
+static MODULE_PROBES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Dump Steel `require` resolution counters if `RVI_STEEL_REQUIRE_STATS_PATH` is set.
+#[cfg(feature = "steel")]
+pub(crate) fn dump_require_stats() {
+    if let Some(path) = std::env::var_os("RVI_STEEL_REQUIRE_STATS_PATH")
+        && !path.is_empty()
+    {
+        let splits = RTP_SPLITS.load(Ordering::Relaxed);
+        let probes = MODULE_PROBES.load(Ordering::Relaxed);
+        let _ = std::fs::write(
+            path,
+            format!("{{\"rtp_splits\":{splits},\"module_probes\":{probes}}}\n"),
+        );
+    }
+}
+
 /// Parse Vim's comma-separated `&runtimepath` string (respecting `\,` escapes).
+#[cfg(any(feature = "steel", test))]
 pub(crate) fn split_rtp_entries(rtp: &str) -> Vec<PathBuf> {
+    RTP_SPLITS.fetch_add(1, Ordering::Relaxed);
     let mut entries = Vec::new();
     let mut cur = String::new();
     let mut chars = rtp.chars();
@@ -500,6 +523,7 @@ pub(crate) fn split_rtp_entries(rtp: &str) -> Vec<PathBuf> {
 
 /// Resolve `(require "<spec>")` against `roots` (`<root>/scm/<spec>.scm`, then
 /// `<root>/scm/<spec>/init.scm`), never consulting `STEEL_HOME` and excluding `queries/`.
+#[cfg(any(feature = "steel", test))]
 pub(crate) fn resolve_module_in_roots(roots: &[PathBuf], spec: &str) -> Option<PathBuf> {
     let spec = validate_module_spec(spec)?;
     for root in roots {
@@ -508,10 +532,12 @@ pub(crate) fn resolve_module_in_roots(roots: &[PathBuf], spec: &str) -> Option<P
             continue;
         }
         let direct = scm_root.join(format!("{spec}.scm"));
+        MODULE_PROBES.fetch_add(1, Ordering::Relaxed);
         if !is_queries_path(&direct) && direct.is_file() {
             return Some(direct);
         }
         let nested = scm_root.join(spec).join("init.scm");
+        MODULE_PROBES.fetch_add(1, Ordering::Relaxed);
         if !is_queries_path(&nested) && nested.is_file() {
             return Some(nested);
         }
@@ -539,13 +565,22 @@ fn collect_scm_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    let mut entries: Vec<(PathBuf, bool)> = rd
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let ty = e.file_type().ok()?;
+            let path = e.path();
+            // `file_type` does not follow symlinks; only a link needs the extra stat.
+            let is_dir = ty.is_dir() || (ty.is_symlink() && path.is_dir());
+            Some((path, is_dir))
+        })
+        .collect();
     entries.sort_unstable();
-    for path in entries {
+    for (path, is_dir) in entries {
         if is_queries_path(&path) {
             continue;
         }
-        if path.is_dir() {
+        if is_dir {
             collect_scm_recursive(&path, out);
         } else if path
             .extension()
@@ -571,31 +606,80 @@ pub(crate) fn collect_plugin_scm_files(roots: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// Read the editor's live `&runtimepath` roots.
+/// `&runtimepath` roots and resolved `require` paths, kept until the option text changes.
+#[cfg(feature = "steel")]
+struct RequireCache {
+    rtp: Box<[u8]>,
+    roots: std::sync::Arc<[PathBuf]>,
+    /// `spec -> canonical path` for modules that were found. Misses are not stored, so a
+    /// module file created later is still found; like Lua's `package.loaded`, a hit is
+    /// kept until `&runtimepath` changes.
+    hits: std::collections::HashMap<Box<str>, PathBuf>,
+}
+
+#[cfg(feature = "steel")]
+thread_local! {
+    static REQUIRE_CACHE: core::cell::RefCell<Option<RequireCache>> =
+        const { core::cell::RefCell::new(None) };
+}
+
+/// Run `f` on the cache for the current `&runtimepath`, rebuilding it if the option changed.
 ///
 /// # Safety
 /// Must be called on the main editor thread while `p_rtp` is initialized.
-#[allow(dead_code)]
-pub(crate) unsafe fn runtimepath_roots() -> Option<Vec<PathBuf>> {
+#[cfg(feature = "steel")]
+unsafe fn with_require_cache<R>(f: impl FnOnce(&mut RequireCache) -> R) -> Option<R> {
     // SAFETY: `p_rtp` is a NUL-terminated global string pointer maintained on the main thread.
     let raw = unsafe { *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>() };
     if raw.is_null() {
         return None;
     }
     // SAFETY: `raw` is non-null and NUL-terminated by the option subsystem.
-    let rtp = unsafe { CStr::from_ptr(raw.cast()) }.to_str().ok()?;
-    Some(split_rtp_entries(rtp))
+    let rtp = unsafe { CStr::from_ptr(raw.cast()) }.to_bytes();
+    REQUIRE_CACHE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.as_ref().is_none_or(|c| *c.rtp != *rtp) {
+            let text = core::str::from_utf8(rtp).ok()?;
+            *slot = Some(RequireCache {
+                rtp: rtp.into(),
+                roots: split_rtp_entries(text).into(),
+                hits: std::collections::HashMap::new(),
+            });
+        }
+        slot.as_mut().map(f)
+    })
 }
 
-/// Resolve a Steel module against the editor's live `&runtimepath`.
+/// Read the editor's live `&runtimepath` roots.
 ///
 /// # Safety
 /// Must be called on the main editor thread while `p_rtp` is initialized.
-#[allow(dead_code)]
+#[cfg(feature = "steel")]
+pub(crate) unsafe fn runtimepath_roots() -> Option<std::sync::Arc<[PathBuf]>> {
+    // SAFETY: The caller guarantees live runtimepath access on the main thread.
+    unsafe { with_require_cache(|c| c.roots.clone()) }
+}
+
+/// Resolve a Steel module against the editor's live `&runtimepath`. The result is
+/// canonical, so the Steel compiler does not need to `realpath` it again.
+///
+/// # Safety
+/// Must be called on the main editor thread while `p_rtp` is initialized.
+#[cfg(feature = "steel")]
 pub(crate) unsafe fn resolve_rtp_module(spec: &str) -> Option<PathBuf> {
     // SAFETY: The caller guarantees live runtimepath access on the main thread.
-    let roots = unsafe { runtimepath_roots()? };
-    resolve_module_in_roots(&roots, spec)
+    unsafe {
+        with_require_cache(|c| {
+            if let Some(hit) = c.hits.get(spec) {
+                return Some(hit.clone());
+            }
+            let found = resolve_module_in_roots(&c.roots, spec)?;
+            let canonical = std::fs::canonicalize(&found).unwrap_or(found);
+            c.hits.insert(spec.into(), canonical.clone());
+            Some(canonical)
+        })
+    }
+    .flatten()
 }
 
 /// Execute a `.scm` file through the registered Steel runtime hook, or report a clear

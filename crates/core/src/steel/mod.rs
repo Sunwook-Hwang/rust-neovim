@@ -19,7 +19,6 @@ mod defaults_autocmds;
 mod error_format;
 pub(crate) mod ffi_bindings;
 pub(crate) mod filetype;
-mod loader;
 pub(crate) mod provider;
 mod refs;
 mod runtime;

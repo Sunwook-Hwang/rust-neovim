@@ -69,6 +69,8 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::popupmenu::dump_pum_width_stats();
     crate::lua::converter::executor::dump_lua_hotpath_stats();
     crate::fuzzy::dump_fuzzy_stats();
+    #[cfg(feature = "steel")]
+    crate::runtime::steel_loader::dump_require_stats();
     crate::value::expression::evaluator::userfunc::dump_userfunc_stats();
     crate::value::window::frame::dump_write_copy_stats();
     crate::runtime::script_bytes::dump_source_stats();

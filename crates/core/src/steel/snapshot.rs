@@ -34,6 +34,10 @@ impl SourceModuleResolver for RuntimepathResolver {
         // SAFETY: startup registered the editor thread after initializing its options.
         unsafe { crate::runtime::steel_loader::resolve_rtp_module(name) }
     }
+
+    fn resolves_canonical_paths(&self) -> bool {
+        true
+    }
 }
 
 struct RvimLazyModuleResolver;
