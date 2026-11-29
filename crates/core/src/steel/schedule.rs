@@ -139,7 +139,12 @@ pub(crate) unsafe fn execute_on_key(key: i32, typed: *mut u8) -> bool {
 
 pub(super) fn module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/schedule-native");
-    module.register_native_fn("schedule", schedule, Arity::Exact(1));
-    module.register_native_fn("on-key", on_key, Arity::Range(1, 3));
+    crate::steel::api::register_reference_fns(
+        &mut module,
+        &[
+            ("schedule", schedule, Arity::Exact(1)),
+            ("on-key", on_key, Arity::Range(1, 3)),
+        ],
+    );
     module
 }

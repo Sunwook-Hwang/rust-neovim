@@ -886,49 +886,40 @@ fn picker_parse_vimgrep(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 pub(crate) fn build_picker_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/picker");
 
-    macro_rules! reg {
-        ($name:literal, $func:ident, $arity:expr) => {
-            module.register_native_fn_definition(NativeFunctionDefinition {
-                name: $name,
-                aliases: &[],
-                func: BuiltInFunctionType::Reference($func),
-                arity: $arity,
-                doc: None,
-                is_const: false,
-                signature: None,
-            });
-        };
-    }
-
-    reg!("picker-new", picker_new, Arity::Exact(0));
-    reg!("picker-close", picker_close, Arity::Exact(1));
-    reg!("picker-set-items", picker_set_items, Arity::Range(2, 3));
-    reg!("picker-query", picker_query, Arity::Range(2, 3));
-    reg!("picker-get", picker_get, Arity::Exact(2));
-    reg!("picker-matches", picker_matches, Arity::Exact(1));
-    reg!("picker-filter", picker_filter, Arity::Range(2, 3));
-    reg!(
-        "picker-sort-diagnostics",
-        picker_sort_diagnostics,
-        Arity::Exact(1)
-    );
-    reg!("picker-records", picker_records, Arity::Range(2, 4));
-    reg!(
-        "picker-sanitize-labels",
-        picker_sanitize_labels,
-        Arity::Range(1, 2)
-    );
-    reg!("picker-strip-prefix", picker_strip_prefix, Arity::Exact(2));
-    reg!("picker-parse-osc51", picker_parse_osc51, Arity::Exact(1));
-    reg!(
-        "picker-parse-vimgrep",
-        picker_parse_vimgrep,
-        Arity::Range(2, 5)
-    );
-    reg!(
-        "picker-read-preview",
-        picker_read_preview,
-        Arity::Range(3, 5)
+    crate::steel::api::register_reference_fns(
+        &mut module,
+        &[
+            ("picker-new", picker_new, Arity::Exact(0)),
+            ("picker-close", picker_close, Arity::Exact(1)),
+            ("picker-set-items", picker_set_items, Arity::Range(2, 3)),
+            ("picker-query", picker_query, Arity::Range(2, 3)),
+            ("picker-get", picker_get, Arity::Exact(2)),
+            ("picker-matches", picker_matches, Arity::Exact(1)),
+            ("picker-filter", picker_filter, Arity::Range(2, 3)),
+            (
+                "picker-sort-diagnostics",
+                picker_sort_diagnostics,
+                Arity::Exact(1),
+            ),
+            ("picker-records", picker_records, Arity::Range(2, 4)),
+            (
+                "picker-sanitize-labels",
+                picker_sanitize_labels,
+                Arity::Range(1, 2),
+            ),
+            ("picker-strip-prefix", picker_strip_prefix, Arity::Exact(2)),
+            ("picker-parse-osc51", picker_parse_osc51, Arity::Exact(1)),
+            (
+                "picker-parse-vimgrep",
+                picker_parse_vimgrep,
+                Arity::Range(2, 5),
+            ),
+            (
+                "picker-read-preview",
+                picker_read_preview,
+                Arity::Range(3, 5),
+            ),
+        ],
     );
 
     module

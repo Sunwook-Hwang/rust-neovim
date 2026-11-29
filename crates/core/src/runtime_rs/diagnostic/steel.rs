@@ -1228,90 +1228,95 @@ pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/diagnostic");
     m.register_fn("diagnostic-severity", diagnostic_severity);
     m.register_fn("diagnostic-status", diagnostic_status);
-    m.register_native_fn("diagnostic-config", diagnostic_config, Arity::Range(0, 2));
-    m.register_native_fn("diagnostic-count", diagnostic_count, Arity::Range(0, 2));
-    m.register_native_fn("diagnostic-enable", diagnostic_enable, Arity::Range(0, 2));
-    m.register_native_fn("diagnostic-get", diagnostic_get, Arity::Range(0, 2));
-    m.register_native_fn(
-        "diagnostic-is-enabled",
-        diagnostic_is_enabled,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-is-enabled?",
-        diagnostic_is_enabled,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-open-float",
-        diagnostic_open_float,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn("diagnostic-jump", diagnostic_jump, Arity::Range(0, 1));
-    m.register_native_fn(
-        "diagnostic-setqflist",
-        diagnostic_setqflist,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-setloclist",
-        diagnostic_setloclist,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn("diagnostic-toqflist", diagnostic_toqflist, Arity::Exact(1));
-    m.register_native_fn(
-        "diagnostic-fromqflist",
-        diagnostic_fromqflist,
-        Arity::Exact(1),
-    );
-    m.register_native_fn("diagnostic-reset", diagnostic_reset, Arity::Range(0, 2));
-    m.register_native_fn("diagnostic-set", diagnostic_set, Arity::Range(3, 4));
-    m.register_native_fn("diagnostic-show", diagnostic_show, Arity::Range(0, 4));
-    m.register_native_fn("diagnostic-hide", diagnostic_hide, Arity::Range(0, 2));
-    m.register_native_fn(
-        "diagnostic-get-next",
-        diagnostic_get_next,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-get-prev",
-        diagnostic_get_prev,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-get-next-pos",
-        diagnostic_get_next_pos,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-get-prev-pos",
-        diagnostic_get_prev_pos,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-goto-next",
-        diagnostic_goto_next,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-goto-prev",
-        diagnostic_goto_prev,
-        Arity::Range(0, 1),
-    );
-    m.register_native_fn(
-        "diagnostic-get-namespace",
-        diagnostic_get_namespace,
-        Arity::Exact(1),
-    );
-    m.register_native_fn(
-        "diagnostic-get-namespaces",
-        diagnostic_get_namespaces,
-        Arity::Exact(0),
-    );
-    m.register_native_fn(
-        "diagnostic-match-line",
-        diagnostic_match_line,
-        Arity::Range(1, 3),
+    crate::steel::api::register_reference_fns(
+        &mut m,
+        &[
+            ("diagnostic-config", diagnostic_config, Arity::Range(0, 2)),
+            ("diagnostic-count", diagnostic_count, Arity::Range(0, 2)),
+            ("diagnostic-enable", diagnostic_enable, Arity::Range(0, 2)),
+            ("diagnostic-get", diagnostic_get, Arity::Range(0, 2)),
+            (
+                "diagnostic-is-enabled",
+                diagnostic_is_enabled,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-is-enabled?",
+                diagnostic_is_enabled,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-open-float",
+                diagnostic_open_float,
+                Arity::Range(0, 1),
+            ),
+            ("diagnostic-jump", diagnostic_jump, Arity::Range(0, 1)),
+            (
+                "diagnostic-setqflist",
+                diagnostic_setqflist,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-setloclist",
+                diagnostic_setloclist,
+                Arity::Range(0, 1),
+            ),
+            ("diagnostic-toqflist", diagnostic_toqflist, Arity::Exact(1)),
+            (
+                "diagnostic-fromqflist",
+                diagnostic_fromqflist,
+                Arity::Exact(1),
+            ),
+            ("diagnostic-reset", diagnostic_reset, Arity::Range(0, 2)),
+            ("diagnostic-set", diagnostic_set, Arity::Range(3, 4)),
+            ("diagnostic-show", diagnostic_show, Arity::Range(0, 4)),
+            ("diagnostic-hide", diagnostic_hide, Arity::Range(0, 2)),
+            (
+                "diagnostic-get-next",
+                diagnostic_get_next,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-get-prev",
+                diagnostic_get_prev,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-get-next-pos",
+                diagnostic_get_next_pos,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-get-prev-pos",
+                diagnostic_get_prev_pos,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-goto-next",
+                diagnostic_goto_next,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-goto-prev",
+                diagnostic_goto_prev,
+                Arity::Range(0, 1),
+            ),
+            (
+                "diagnostic-get-namespace",
+                diagnostic_get_namespace,
+                Arity::Exact(1),
+            ),
+            (
+                "diagnostic-get-namespaces",
+                diagnostic_get_namespaces,
+                Arity::Exact(0),
+            ),
+            (
+                "diagnostic-match-line",
+                diagnostic_match_line,
+                Arity::Range(1, 3),
+            ),
+        ],
     );
     m
 }

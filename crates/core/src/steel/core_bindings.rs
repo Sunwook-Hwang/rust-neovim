@@ -668,32 +668,25 @@ fn steel_rpcrequest(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<St
 
 pub(crate) fn build_core_native_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/core-native");
-    for &(name, func, arity) in &[
-        (
-            "in-fast-event?",
-            steel_in_fast_event as fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
-            Arity::Exact(0),
-        ),
-        ("stricmp", steel_stricmp, Arity::Exact(2)),
-        ("str-utf-pos", steel_str_utf_pos, Arity::Exact(1)),
-        ("str-utf-start", steel_str_utf_start, Arity::Exact(2)),
-        ("str-utf-end", steel_str_utf_end, Arity::Exact(2)),
-        ("str-byteindex", steel_str_byteindex, Arity::Range(3, 4)),
-        ("str-utfindex", steel_str_utfindex, Arity::Range(2, 4)),
-        ("rpcnotify", steel_rpcnotify, Arity::AtLeast(2)),
-        ("ui-attach", steel_ui_attach, Arity::Exact(3)),
-        ("ui-detach", steel_ui_detach, Arity::Exact(1)),
-    ] {
-        module.register_native_fn_definition(NativeFunctionDefinition {
-            name,
-            aliases: &[],
-            func: BuiltInFunctionType::Reference(func),
-            arity,
-            doc: None,
-            is_const: false,
-            signature: None,
-        });
-    }
+    crate::steel::api::register_reference_fns(
+        &mut module,
+        &[
+            (
+                "in-fast-event?",
+                steel_in_fast_event as fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
+                Arity::Exact(0),
+            ),
+            ("stricmp", steel_stricmp, Arity::Exact(2)),
+            ("str-utf-pos", steel_str_utf_pos, Arity::Exact(1)),
+            ("str-utf-start", steel_str_utf_start, Arity::Exact(2)),
+            ("str-utf-end", steel_str_utf_end, Arity::Exact(2)),
+            ("str-byteindex", steel_str_byteindex, Arity::Range(3, 4)),
+            ("str-utfindex", steel_str_utfindex, Arity::Range(2, 4)),
+            ("rpcnotify", steel_rpcnotify, Arity::AtLeast(2)),
+            ("ui-attach", steel_ui_attach, Arity::Exact(3)),
+            ("ui-detach", steel_ui_detach, Arity::Exact(1)),
+        ],
+    );
     module.register_native_fn_definition(NativeFunctionDefinition {
         name: "rpcrequest",
         aliases: &[],

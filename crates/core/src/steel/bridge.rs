@@ -10,9 +10,7 @@
 use core::ptr;
 
 use steel::rerrs::ErrorKind;
-use steel::steel_vm::builtin::{
-    Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
-};
+use steel::steel_vm::builtin::{Arity, BuiltInFunctionType, BuiltInModule};
 use steel::{SteelErr, SteelVal};
 
 use crate::decoration::{ApiError, ApiString};
@@ -140,32 +138,28 @@ fn bridge_lua_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 /// Builds the transitional `"rvim/bridge"` Steel module.
 pub(crate) fn build_bridge_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/bridge");
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "lua/eval",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(bridge_lua_eval),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "lua/call",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(bridge_lua_call),
-        arity: Arity::Range(2, 3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "lua/get",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(bridge_lua_get),
-        arity: Arity::Range(1, 2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
+    crate::steel::api::register_native_rows(
+        &mut module,
+        &[
+            (
+                "lua/eval",
+                &[],
+                BuiltInFunctionType::Reference(bridge_lua_eval),
+                Arity::Exact(2),
+            ),
+            (
+                "lua/call",
+                &[],
+                BuiltInFunctionType::Reference(bridge_lua_call),
+                Arity::Range(2, 3),
+            ),
+            (
+                "lua/get",
+                &[],
+                BuiltInFunctionType::Reference(bridge_lua_get),
+                Arity::Range(1, 2),
+            ),
+        ],
+    );
     module
 }

@@ -1162,9 +1162,7 @@ pub(crate) fn module() -> BuiltInModule {
         ("version-gt", version_gt, Arity::Exact(2)),
     ];
     let mut m = BuiltInModule::new("rvim/stdlib-native");
-    for &(name, func, arity) in FUNCS {
-        m.register_native_fn(name, func, arity);
-    }
+    crate::steel::api::register_reference_fns(&mut m, FUNCS);
     m
 }
 

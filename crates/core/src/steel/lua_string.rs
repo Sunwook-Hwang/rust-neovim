@@ -1524,96 +1524,71 @@ fn lua_string_format(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 /// Builds the `"rvim/string"` Steel built-in module.
 pub(crate) fn build_string_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/string");
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/find",
-        aliases: &["lua-find"],
-        func: BuiltInFunctionType::Reference(lua_string_find),
-        arity: Arity::Range(2, 4),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/match",
-        aliases: &["lua-match"],
-        func: BuiltInFunctionType::Reference(lua_string_match),
-        arity: Arity::Range(2, 3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/gmatch",
-        aliases: &["lua-gmatch"],
-        func: BuiltInFunctionType::Reference(lua_string_gmatch),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/gsub",
-        aliases: &["lua-gsub"],
-        func: BuiltInFunctionType::Context(lua_string_gsub_ctx),
-        arity: Arity::Range(3, 4),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/format",
-        aliases: &["lua-format"],
-        func: BuiltInFunctionType::Reference(lua_string_format),
-        arity: Arity::AtLeast(1),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/byte-len",
-        aliases: &["lua-byte-len"],
-        func: BuiltInFunctionType::Reference(lua_string_byte_len),
-        arity: Arity::Exact(1),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/sub",
-        aliases: &["lua-sub"],
-        func: BuiltInFunctionType::Reference(lua_string_sub),
-        arity: Arity::Range(2, 3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/byte",
-        aliases: &["lua-byte"],
-        func: BuiltInFunctionType::Reference(lua_string_byte),
-        arity: Arity::Range(1, 3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/char",
-        aliases: &["lua-char"],
-        func: BuiltInFunctionType::Reference(lua_string_char),
-        arity: Arity::AtLeast(0),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "string/rep",
-        aliases: &["lua-rep"],
-        func: BuiltInFunctionType::Reference(lua_string_rep),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
+    crate::steel::api::register_native_rows(
+        &mut module,
+        &[
+            (
+                "string/find",
+                &["lua-find"],
+                BuiltInFunctionType::Reference(lua_string_find),
+                Arity::Range(2, 4),
+            ),
+            (
+                "string/match",
+                &["lua-match"],
+                BuiltInFunctionType::Reference(lua_string_match),
+                Arity::Range(2, 3),
+            ),
+            (
+                "string/gmatch",
+                &["lua-gmatch"],
+                BuiltInFunctionType::Reference(lua_string_gmatch),
+                Arity::Exact(2),
+            ),
+            (
+                "string/gsub",
+                &["lua-gsub"],
+                BuiltInFunctionType::Context(lua_string_gsub_ctx),
+                Arity::Range(3, 4),
+            ),
+            (
+                "string/format",
+                &["lua-format"],
+                BuiltInFunctionType::Reference(lua_string_format),
+                Arity::AtLeast(1),
+            ),
+            (
+                "string/byte-len",
+                &["lua-byte-len"],
+                BuiltInFunctionType::Reference(lua_string_byte_len),
+                Arity::Exact(1),
+            ),
+            (
+                "string/sub",
+                &["lua-sub"],
+                BuiltInFunctionType::Reference(lua_string_sub),
+                Arity::Range(2, 3),
+            ),
+            (
+                "string/byte",
+                &["lua-byte"],
+                BuiltInFunctionType::Reference(lua_string_byte),
+                Arity::Range(1, 3),
+            ),
+            (
+                "string/char",
+                &["lua-char"],
+                BuiltInFunctionType::Reference(lua_string_char),
+                Arity::AtLeast(0),
+            ),
+            (
+                "string/rep",
+                &["lua-rep"],
+                BuiltInFunctionType::Reference(lua_string_rep),
+                Arity::Exact(2),
+            ),
+        ],
+    );
     module
 }
 

@@ -374,24 +374,23 @@ fn builtin_module(
         is_const: false,
         signature: None,
     });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "steel-notify-handler!",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(set_notify_handler),
-        arity: Arity::Exact(1),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "steel-notify-call",
-        aliases: &[],
-        func: BuiltInFunctionType::Context(notify_call),
-        arity: Arity::Exact(3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
+    crate::steel::api::register_native_rows(
+        &mut module,
+        &[
+            (
+                "steel-notify-handler!",
+                &[],
+                BuiltInFunctionType::Reference(set_notify_handler),
+                Arity::Exact(1),
+            ),
+            (
+                "steel-notify-call",
+                &[],
+                BuiltInFunctionType::Context(notify_call),
+                Arity::Exact(3),
+            ),
+        ],
+    );
     module
 }
 

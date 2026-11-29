@@ -14,9 +14,7 @@ use steel::HashMap as SteelMap;
 use steel::gc::Gc;
 use steel::rerrs::ErrorKind;
 use steel::rvals::SteelHashMap;
-use steel::steel_vm::builtin::{
-    Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
-};
+use steel::steel_vm::builtin::{Arity, BuiltInModule};
 use steel::{SteelErr, SteelVal};
 
 use crate::decoration::ApiError;
@@ -430,61 +428,54 @@ fn ffi_xfree(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 
 pub(crate) fn build_ffi_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/ffi");
-    for &(name, func, arity) in &[
-        (
-            "ffi/cancel-redo",
-            ffi_cancel_redo as fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
-            Arity::Exact(0),
-        ),
-        ("ffi/columns", ffi_columns, Arity::Exact(0)),
-        ("ffi/rows", ffi_rows, Arity::Exact(0)),
-        ("ffi/state", ffi_state, Arity::Exact(0)),
-        ("ffi/block-autocmds", ffi_block_autocmds, Arity::Exact(0)),
-        (
-            "ffi/unblock-autocmds",
-            ffi_unblock_autocmds,
-            Arity::Exact(0),
-        ),
-        (
-            "ffi/build-stl-str-hl",
-            ffi_build_stl_str_hl,
-            Arity::Range(2, 4),
-        ),
-        ("ffi/channel-close", ffi_channel_close, Arity::Range(1, 2)),
-        ("ffi/curbuf", ffi_curbuf, Arity::Exact(0)),
-        ("ffi/curwin", ffi_curwin, Arity::Exact(0)),
-        ("ffi/display-tick", ffi_display_tick, Arity::Exact(0)),
-        (
-            "ffi/find-buffer-by-handle",
-            ffi_find_buffer_by_handle,
-            Arity::Exact(1),
-        ),
-        (
-            "ffi/find-window-by-handle",
-            ffi_find_window_by_handle,
-            Arity::Exact(1),
-        ),
-        ("ffi/fold-info", ffi_fold_info, Arity::Exact(2)),
-        ("ffi/ml-get-buf", ffi_ml_get_buf, Arity::Exact(2)),
-        (
-            "ffi/next-namespace-id",
-            ffi_next_namespace_id,
-            Arity::Exact(0),
-        ),
-        ("ffi/utf-ptr2len", ffi_utf_ptr2len, Arity::Exact(1)),
-        ("ffi/win-col-off", ffi_win_col_off, Arity::Exact(1)),
-        ("ffi/xmalloc", ffi_xmalloc, Arity::Exact(1)),
-        ("ffi/xfree", ffi_xfree, Arity::Exact(1)),
-    ] {
-        module.register_native_fn_definition(NativeFunctionDefinition {
-            name,
-            aliases: &[],
-            func: BuiltInFunctionType::Reference(func),
-            arity,
-            doc: None,
-            is_const: false,
-            signature: None,
-        });
-    }
+    crate::steel::api::register_reference_fns(
+        &mut module,
+        &[
+            (
+                "ffi/cancel-redo",
+                ffi_cancel_redo as fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
+                Arity::Exact(0),
+            ),
+            ("ffi/columns", ffi_columns, Arity::Exact(0)),
+            ("ffi/rows", ffi_rows, Arity::Exact(0)),
+            ("ffi/state", ffi_state, Arity::Exact(0)),
+            ("ffi/block-autocmds", ffi_block_autocmds, Arity::Exact(0)),
+            (
+                "ffi/unblock-autocmds",
+                ffi_unblock_autocmds,
+                Arity::Exact(0),
+            ),
+            (
+                "ffi/build-stl-str-hl",
+                ffi_build_stl_str_hl,
+                Arity::Range(2, 4),
+            ),
+            ("ffi/channel-close", ffi_channel_close, Arity::Range(1, 2)),
+            ("ffi/curbuf", ffi_curbuf, Arity::Exact(0)),
+            ("ffi/curwin", ffi_curwin, Arity::Exact(0)),
+            ("ffi/display-tick", ffi_display_tick, Arity::Exact(0)),
+            (
+                "ffi/find-buffer-by-handle",
+                ffi_find_buffer_by_handle,
+                Arity::Exact(1),
+            ),
+            (
+                "ffi/find-window-by-handle",
+                ffi_find_window_by_handle,
+                Arity::Exact(1),
+            ),
+            ("ffi/fold-info", ffi_fold_info, Arity::Exact(2)),
+            ("ffi/ml-get-buf", ffi_ml_get_buf, Arity::Exact(2)),
+            (
+                "ffi/next-namespace-id",
+                ffi_next_namespace_id,
+                Arity::Exact(0),
+            ),
+            ("ffi/utf-ptr2len", ffi_utf_ptr2len, Arity::Exact(1)),
+            ("ffi/win-col-off", ffi_win_col_off, Arity::Exact(1)),
+            ("ffi/xmalloc", ffi_xmalloc, Arity::Exact(1)),
+            ("ffi/xfree", ffi_xfree, Arity::Exact(1)),
+        ],
+    );
     module
 }

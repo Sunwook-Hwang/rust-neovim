@@ -285,21 +285,26 @@ fn ts_query_parse_check(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 pub(super) fn register(m: &mut BuiltInModule) {
-    m.register_native_fn("ts-language-version", ts_language_version, Arity::Exact(0));
-    m.register_native_fn(
-        "ts-minimum-language-version",
-        ts_minimum_language_version,
-        Arity::Exact(0),
-    );
-    m.register_native_fn("ts-language-inspect", ts_language_inspect, Arity::Exact(1));
-    m.register_native_fn(
-        "ts-language-require",
-        ts_language_require,
-        Arity::Range(1, 4),
-    );
-    m.register_native_fn(
-        "ts-query-parse-check",
-        ts_query_parse_check,
-        Arity::Exact(2),
+    crate::steel::api::register_reference_fns(
+        m,
+        &[
+            ("ts-language-version", ts_language_version, Arity::Exact(0)),
+            (
+                "ts-minimum-language-version",
+                ts_minimum_language_version,
+                Arity::Exact(0),
+            ),
+            ("ts-language-inspect", ts_language_inspect, Arity::Exact(1)),
+            (
+                "ts-language-require",
+                ts_language_require,
+                Arity::Range(1, 4),
+            ),
+            (
+                "ts-query-parse-check",
+                ts_query_parse_check,
+                Arity::Exact(2),
+            ),
+        ],
     );
 }

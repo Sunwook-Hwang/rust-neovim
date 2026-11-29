@@ -142,6 +142,10 @@ pub(crate) fn create_engine() -> Result<Engine, SteelErr> {
 }
 
 #[cfg(test)]
+#[path = "lazy_module_set_tests.rs"]
+mod lazy_module_set_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

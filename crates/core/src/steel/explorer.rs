@@ -896,17 +896,7 @@ pub(crate) fn build_explorer_module() -> BuiltInModule {
         ),
         ("explorer-wipeout", explorer_wipeout, Arity::Exact(1)),
     ];
-    for &(name, func, arity) in defs {
-        module.register_native_fn_definition(NativeFunctionDefinition {
-            name,
-            aliases: &[],
-            func: BuiltInFunctionType::Reference(func),
-            arity,
-            doc: None,
-            is_const: false,
-            signature: None,
-        });
-    }
+    crate::steel::api::register_reference_fns(&mut module, defs);
     module
 }
 

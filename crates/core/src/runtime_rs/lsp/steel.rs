@@ -29,6 +29,8 @@ use super::{
 
 type Method = fn(&mut VmCore<'_>, &[SteelVal]) -> Option<Result<SteelVal>>;
 
+// Out of line: `bind!` expands to one call per function, so an inlined body repeats it 78 times.
+#[inline(never)]
 fn register_builtin(
     module: &mut BuiltInModule,
     name: &'static str,

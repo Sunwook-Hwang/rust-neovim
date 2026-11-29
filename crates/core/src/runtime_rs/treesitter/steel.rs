@@ -250,22 +250,32 @@ fn ts_foldexpr(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/treesitter");
     m.register_fn("ts-get-lang", ts_get_lang);
-    m.register_native_fn("ts-language-add", ts_language_add, Arity::Range(1, 2));
-    m.register_native_fn(
-        "ts-language-register",
-        ts_language_register,
-        Arity::Exact(2),
+    crate::steel::api::register_reference_fns(
+        &mut m,
+        &[
+            ("ts-language-add", ts_language_add, Arity::Range(1, 2)),
+            (
+                "ts-language-register",
+                ts_language_register,
+                Arity::Exact(2),
+            ),
+        ],
     );
     m.register_fn("ts-language-get-filetypes", ts_language_get_filetypes);
-    m.register_native_fn("ts-start", ts_start, Arity::Range(0, 2));
-    m.register_native_fn("ts-stop", ts_stop, Arity::Range(0, 1));
-    m.register_native_fn("ts-active?", ts_active, Arity::Range(0, 1));
-    m.register_native_fn(
-        "ts-highlights-in-range",
-        ts_highlights_in_range,
-        Arity::Exact(3),
+    crate::steel::api::register_reference_fns(
+        &mut m,
+        &[
+            ("ts-start", ts_start, Arity::Range(0, 2)),
+            ("ts-stop", ts_stop, Arity::Range(0, 1)),
+            ("ts-active?", ts_active, Arity::Range(0, 1)),
+            (
+                "ts-highlights-in-range",
+                ts_highlights_in_range,
+                Arity::Exact(3),
+            ),
+            ("ts-foldexpr", ts_foldexpr, Arity::Range(1, 4)),
+        ],
     );
-    m.register_native_fn("ts-foldexpr", ts_foldexpr, Arity::Range(1, 4));
     steel_ql::register(&mut m);
     m
 }

@@ -251,24 +251,23 @@ fn theme_apply_json_file(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 /// Builds the `"rvim/theme"` Steel module backed by `highlight::theme_json`.
 pub(crate) fn build_theme_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/theme");
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "apply-theme-json",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(theme_apply_json),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "apply-theme-json-file",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(theme_apply_json_file),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
+    register_native_rows(
+        &mut module,
+        &[
+            (
+                "apply-theme-json",
+                &[],
+                BuiltInFunctionType::Reference(theme_apply_json),
+                Arity::Exact(2),
+            ),
+            (
+                "apply-theme-json-file",
+                &[],
+                BuiltInFunctionType::Reference(theme_apply_json_file),
+                Arity::Exact(2),
+            ),
+        ],
+    );
     module
 }
 
@@ -331,5 +330,45 @@ pub(crate) fn resolve_lazy_builtin_module(name: &str) -> Option<BuiltInModule> {
         "rvim/ffi" => Some(super::ffi_bindings::build_ffi_module()),
         "rvim/lsp" => Some(crate::runtime_rs::lsp::steel::module()),
         _ => None,
+    }
+}
+
+/// One plain native function row: name, implementation, arity.
+pub(crate) type ReferenceFnRow = (
+    &'static str,
+    fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
+    Arity,
+);
+
+/// Registers `(name, function, arity)` rows with one shared loop (see `register_native_rows`).
+#[inline(never)]
+pub(crate) fn register_reference_fns(module: &mut BuiltInModule, fns: &[ReferenceFnRow]) {
+    for &(name, func, arity) in fns {
+        module.register_native_fn(name, func, arity);
+    }
+}
+
+/// One native function row: name, aliases, implementation, arity (no doc, not const).
+pub(crate) type NativeFnRow = (
+    &'static str,
+    &'static [&'static str],
+    BuiltInFunctionType,
+    Arity,
+);
+
+/// Registers a builder's function table with one shared loop, so each module keeps its
+/// functions as data instead of an unrolled registration call per function.
+#[inline(never)]
+pub(crate) fn register_native_rows(module: &mut BuiltInModule, rows: &[NativeFnRow]) {
+    for &(name, aliases, func, arity) in rows {
+        module.register_native_fn_definition(NativeFunctionDefinition {
+            name,
+            aliases,
+            func,
+            arity,
+            doc: None,
+            is_const: false,
+            signature: None,
+        });
     }
 }

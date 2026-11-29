@@ -1238,56 +1238,39 @@ fn lpeg_match_ctx(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<Stee
     Some(lpeg_match_impl(args))
 }
 
-fn reg_ref(
-    module: &mut BuiltInModule,
-    name: &'static str,
-    func: fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
-    arity: Arity,
-) {
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name,
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(func),
-        arity,
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-}
-
 pub(crate) fn build_lpeg_module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/lpeg");
-    reg_ref(&mut m, "lpeg/P", lpeg_p, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/B", lpeg_b, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/R", lpeg_r, Arity::AtLeast(0));
-    reg_ref(&mut m, "lpeg/S", lpeg_s, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/V", lpeg_v, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/locale", lpeg_locale, Arity::Range(0, 1));
-    reg_ref(&mut m, "lpeg/C", lpeg_c, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/Carg", lpeg_carg, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/Cb", lpeg_cb, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/Cc", lpeg_cc, Arity::AtLeast(0));
-    reg_ref(&mut m, "lpeg/Cf", lpeg_cf, Arity::Exact(2));
-    reg_ref(&mut m, "lpeg/Cg", lpeg_cg, Arity::Range(1, 2));
-    reg_ref(&mut m, "lpeg/Cmt", lpeg_cmt, Arity::Exact(2));
-    reg_ref(&mut m, "lpeg/Cp", lpeg_cp, Arity::Exact(0));
-    reg_ref(&mut m, "lpeg/Cs", lpeg_cs, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/Ct", lpeg_ct, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/type", lpeg_type, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/version", lpeg_version, Arity::Exact(0));
-    reg_ref(
+    crate::steel::api::register_reference_fns(
         &mut m,
-        "lpeg/setmaxstack",
-        lpeg_setmaxstack,
-        Arity::Exact(1),
+        &[
+            ("lpeg/P", lpeg_p, Arity::Exact(1)),
+            ("lpeg/B", lpeg_b, Arity::Exact(1)),
+            ("lpeg/R", lpeg_r, Arity::AtLeast(0)),
+            ("lpeg/S", lpeg_s, Arity::Exact(1)),
+            ("lpeg/V", lpeg_v, Arity::Exact(1)),
+            ("lpeg/locale", lpeg_locale, Arity::Range(0, 1)),
+            ("lpeg/C", lpeg_c, Arity::Exact(1)),
+            ("lpeg/Carg", lpeg_carg, Arity::Exact(1)),
+            ("lpeg/Cb", lpeg_cb, Arity::Exact(1)),
+            ("lpeg/Cc", lpeg_cc, Arity::AtLeast(0)),
+            ("lpeg/Cf", lpeg_cf, Arity::Exact(2)),
+            ("lpeg/Cg", lpeg_cg, Arity::Range(1, 2)),
+            ("lpeg/Cmt", lpeg_cmt, Arity::Exact(2)),
+            ("lpeg/Cp", lpeg_cp, Arity::Exact(0)),
+            ("lpeg/Cs", lpeg_cs, Arity::Exact(1)),
+            ("lpeg/Ct", lpeg_ct, Arity::Exact(1)),
+            ("lpeg/type", lpeg_type, Arity::Exact(1)),
+            ("lpeg/version", lpeg_version, Arity::Exact(0)),
+            ("lpeg/setmaxstack", lpeg_setmaxstack, Arity::Exact(1)),
+            ("lpeg/seq", lpeg_seq, Arity::AtLeast(0)),
+            ("lpeg/choice", lpeg_choice, Arity::AtLeast(0)),
+            ("lpeg/diff", lpeg_diff, Arity::Exact(2)),
+            ("lpeg/not", lpeg_not, Arity::Exact(1)),
+            ("lpeg/and", lpeg_and, Arity::Exact(1)),
+            ("lpeg/rep", lpeg_rep, Arity::Exact(2)),
+            ("lpeg/div", lpeg_div, Arity::Exact(2)),
+        ],
     );
-    reg_ref(&mut m, "lpeg/seq", lpeg_seq, Arity::AtLeast(0));
-    reg_ref(&mut m, "lpeg/choice", lpeg_choice, Arity::AtLeast(0));
-    reg_ref(&mut m, "lpeg/diff", lpeg_diff, Arity::Exact(2));
-    reg_ref(&mut m, "lpeg/not", lpeg_not, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/and", lpeg_and, Arity::Exact(1));
-    reg_ref(&mut m, "lpeg/rep", lpeg_rep, Arity::Exact(2));
-    reg_ref(&mut m, "lpeg/div", lpeg_div, Arity::Exact(2));
     m.register_native_fn_definition(NativeFunctionDefinition {
         name: "lpeg/match",
         aliases: &[],

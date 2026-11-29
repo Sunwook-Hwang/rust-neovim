@@ -1503,131 +1503,96 @@ fn fast_buf_has_overlong_line(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 
 pub(crate) fn build_fast_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/fast");
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-o-get",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(fast_o_get),
-        arity: Arity::Exact(1),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-o-set",
-        aliases: &[],
-        func: BuiltInFunctionType::Context(fast_o_set),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-bo-get",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(fast_bo_get),
-        arity: Arity::Range(1, 2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-bo-set",
-        aliases: &[],
-        func: BuiltInFunctionType::Context(fast_bo_set),
-        arity: Arity::Range(2, 3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-wo-get",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(fast_wo_get),
-        arity: Arity::Range(1, 2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-wo-set",
-        aliases: &[],
-        func: BuiltInFunctionType::Context(fast_wo_set),
-        arity: Arity::Range(2, 3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-opt-get",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(fast_opt_get),
-        arity: Arity::Range(1, 2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-opt-set",
-        aliases: &[],
-        func: BuiltInFunctionType::Context(fast_opt_set),
-        arity: Arity::Range(2, 3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-keymap-set",
-        aliases: &[],
-        func: BuiltInFunctionType::Context(fast_keymap_set),
-        arity: Arity::Range(3, 4),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-keymap-del",
-        aliases: &[],
-        func: BuiltInFunctionType::Context(fast_keymap_del),
-        arity: Arity::Range(2, 3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fast-fn-call",
-        aliases: &[],
-        func: BuiltInFunctionType::Context(fast_fn_call),
-        arity: Arity::AtLeast(1),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    for &(name, func, arity) in &[
-        (
-            "fast-g-try-get",
-            fast_g_try_get as fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
-            Arity::Exact(1),
-        ),
-        ("fast-g-try-del", fast_g_try_del, Arity::Exact(1)),
-        ("fast-b-try-get", fast_b_try_get, Arity::Range(1, 2)),
-        ("fast-b-try-del", fast_b_try_del, Arity::Range(1, 2)),
-        ("fast-w-try-get", fast_w_try_get, Arity::Range(1, 2)),
-        ("fast-w-try-del", fast_w_try_del, Arity::Range(1, 2)),
-        (
-            "fast-buf-has-overlong-line?",
-            fast_buf_has_overlong_line,
-            Arity::Exact(4),
-        ),
-    ] {
-        module.register_native_fn_definition(NativeFunctionDefinition {
-            name,
-            aliases: &[],
-            func: BuiltInFunctionType::Reference(func),
-            arity,
-            doc: None,
-            is_const: false,
-            signature: None,
-        });
-    }
+    crate::steel::api::register_native_rows(
+        &mut module,
+        &[
+            (
+                "fast-o-get",
+                &[],
+                BuiltInFunctionType::Reference(fast_o_get),
+                Arity::Exact(1),
+            ),
+            (
+                "fast-o-set",
+                &[],
+                BuiltInFunctionType::Context(fast_o_set),
+                Arity::Exact(2),
+            ),
+            (
+                "fast-bo-get",
+                &[],
+                BuiltInFunctionType::Reference(fast_bo_get),
+                Arity::Range(1, 2),
+            ),
+            (
+                "fast-bo-set",
+                &[],
+                BuiltInFunctionType::Context(fast_bo_set),
+                Arity::Range(2, 3),
+            ),
+            (
+                "fast-wo-get",
+                &[],
+                BuiltInFunctionType::Reference(fast_wo_get),
+                Arity::Range(1, 2),
+            ),
+            (
+                "fast-wo-set",
+                &[],
+                BuiltInFunctionType::Context(fast_wo_set),
+                Arity::Range(2, 3),
+            ),
+            (
+                "fast-opt-get",
+                &[],
+                BuiltInFunctionType::Reference(fast_opt_get),
+                Arity::Range(1, 2),
+            ),
+            (
+                "fast-opt-set",
+                &[],
+                BuiltInFunctionType::Context(fast_opt_set),
+                Arity::Range(2, 3),
+            ),
+            (
+                "fast-keymap-set",
+                &[],
+                BuiltInFunctionType::Context(fast_keymap_set),
+                Arity::Range(3, 4),
+            ),
+            (
+                "fast-keymap-del",
+                &[],
+                BuiltInFunctionType::Context(fast_keymap_del),
+                Arity::Range(2, 3),
+            ),
+            (
+                "fast-fn-call",
+                &[],
+                BuiltInFunctionType::Context(fast_fn_call),
+                Arity::AtLeast(1),
+            ),
+        ],
+    );
+    crate::steel::api::register_reference_fns(
+        &mut module,
+        &[
+            (
+                "fast-g-try-get",
+                fast_g_try_get as fn(&[SteelVal]) -> Result<SteelVal, SteelErr>,
+                Arity::Exact(1),
+            ),
+            ("fast-g-try-del", fast_g_try_del, Arity::Exact(1)),
+            ("fast-b-try-get", fast_b_try_get, Arity::Range(1, 2)),
+            ("fast-b-try-del", fast_b_try_del, Arity::Range(1, 2)),
+            ("fast-w-try-get", fast_w_try_get, Arity::Range(1, 2)),
+            ("fast-w-try-del", fast_w_try_del, Arity::Range(1, 2)),
+            (
+                "fast-buf-has-overlong-line?",
+                fast_buf_has_overlong_line,
+                Arity::Exact(4),
+            ),
+        ],
+    );
     module
 }

@@ -522,9 +522,7 @@ pub(crate) fn open_and_wait(uri: &str, opt: UiOpenOpts, timeout_ms: u64) -> Resu
 mod steel_bindings {
     use steel::rerrs::ErrorKind;
     use steel::steel_vm::VmCore;
-    use steel::steel_vm::builtin::{
-        Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
-    };
+    use steel::steel_vm::builtin::{Arity, BuiltInFunctionType, BuiltInModule};
     use steel::{SteelErr, SteelVal};
 
     use super::{
@@ -661,42 +659,35 @@ mod steel_bindings {
 
     pub(crate) fn build_ui_module() -> BuiltInModule {
         let mut module = BuiltInModule::new("rvim/ui");
-        module.register_native_fn_definition(NativeFunctionDefinition {
-            name: "ui-select",
-            aliases: &["ui/select"],
-            func: BuiltInFunctionType::Context(steel_ui_select),
-            arity: Arity::Exact(3),
-            doc: None,
-            is_const: false,
-            signature: None,
-        });
-        module.register_native_fn_definition(NativeFunctionDefinition {
-            name: "ui-select-set!",
-            aliases: &["ui/set-select-handler!"],
-            func: BuiltInFunctionType::Reference(steel_ui_select_set),
-            arity: Arity::Exact(1),
-            doc: None,
-            is_const: false,
-            signature: None,
-        });
-        module.register_native_fn_definition(NativeFunctionDefinition {
-            name: "ui-open",
-            aliases: &["ui/open"],
-            func: BuiltInFunctionType::Context(steel_ui_open),
-            arity: Arity::Range(1, 2),
-            doc: None,
-            is_const: false,
-            signature: None,
-        });
-        module.register_native_fn_definition(NativeFunctionDefinition {
-            name: "ui-open-set!",
-            aliases: &["ui/set-open-handler!"],
-            func: BuiltInFunctionType::Reference(steel_ui_open_set),
-            arity: Arity::Exact(1),
-            doc: None,
-            is_const: false,
-            signature: None,
-        });
+        crate::steel::api::register_native_rows(
+            &mut module,
+            &[
+                (
+                    "ui-select",
+                    &["ui/select"],
+                    BuiltInFunctionType::Context(steel_ui_select),
+                    Arity::Exact(3),
+                ),
+                (
+                    "ui-select-set!",
+                    &["ui/set-select-handler!"],
+                    BuiltInFunctionType::Reference(steel_ui_select_set),
+                    Arity::Exact(1),
+                ),
+                (
+                    "ui-open",
+                    &["ui/open"],
+                    BuiltInFunctionType::Context(steel_ui_open),
+                    Arity::Range(1, 2),
+                ),
+                (
+                    "ui-open-set!",
+                    &["ui/set-open-handler!"],
+                    BuiltInFunctionType::Reference(steel_ui_open_set),
+                    Arity::Exact(1),
+                ),
+            ],
+        );
         module
     }
 }

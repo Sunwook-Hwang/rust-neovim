@@ -960,21 +960,31 @@ fn ts_select(op: String, count: isize) -> Result<SteelVal, SteelErr> {
 pub(crate) fn module() -> BuiltInModule {
     let mut m = BuiltInModule::new("rvim/treesitter-nodes");
     m.register_fn("ts-get-node-range", ts_get_node_range);
-    m.register_native_fn("ts-get-range", ts_get_range, Arity::Range(1, 3));
-    m.register_native_fn("ts-get-node-text", ts_get_node_text, Arity::Range(1, 3));
+    crate::steel::api::register_reference_fns(
+        &mut m,
+        &[
+            ("ts-get-range", ts_get_range, Arity::Range(1, 3)),
+            ("ts-get-node-text", ts_get_node_text, Arity::Range(1, 3)),
+        ],
+    );
     m.register_fn("ts-is-in-node-range", ts_is_in_node_range);
     m.register_fn("ts-node-contains", ts_node_contains);
     m.register_fn("ts-is-ancestor", ts_is_ancestor);
-    m.register_native_fn(
-        "ts-get-string-parser",
-        ts_parse_string_doc,
-        Arity::Range(2, 3),
-    );
-    m.register_native_fn("ts-node-at-pos", ts_node_at_pos, Arity::Exact(4));
-    m.register_native_fn(
-        "ts-captures-at-source-pos",
-        ts_captures_at_source_pos,
-        Arity::Exact(4),
+    crate::steel::api::register_reference_fns(
+        &mut m,
+        &[
+            (
+                "ts-get-string-parser",
+                ts_parse_string_doc,
+                Arity::Range(2, 3),
+            ),
+            ("ts-node-at-pos", ts_node_at_pos, Arity::Exact(4)),
+            (
+                "ts-captures-at-source-pos",
+                ts_captures_at_source_pos,
+                Arity::Exact(4),
+            ),
+        ],
     );
     m.register_fn("ts-format-tree", ts_format_tree);
     m.register_fn("ts-fold-level-for-source", ts_fold_level_for_source);

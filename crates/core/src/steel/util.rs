@@ -764,87 +764,65 @@ fn steel_fs_find_upward_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 
 pub(crate) fn build_util_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/util");
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "glob-match",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(steel_glob_match),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "inspect",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(steel_inspect),
-        arity: Arity::Range(1, 2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "buf-call",
-        aliases: &["buf_call"],
-        func: BuiltInFunctionType::Context(steel_buf_call),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "win-call",
-        aliases: &["win_call"],
-        func: BuiltInFunctionType::Context(steel_win_call),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fs-write-file-raw",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(steel_fs_write_file_raw),
-        arity: Arity::Exact(2),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fs-read-file-raw",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(steel_fs_read_file_raw),
-        arity: Arity::Exact(1),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fs-read-bytes-raw",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(steel_fs_read_bytes_raw),
-        arity: Arity::Exact(1),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fs-find-upward-raw",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(steel_fs_find_upward_raw),
-        arity: Arity::Exact(5),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
-    module.register_native_fn_definition(NativeFunctionDefinition {
-        name: "fs-rm-raw",
-        aliases: &[],
-        func: BuiltInFunctionType::Reference(steel_fs_rm_raw),
-        arity: Arity::Exact(3),
-        doc: None,
-        is_const: false,
-        signature: None,
-    });
+    crate::steel::api::register_native_rows(
+        &mut module,
+        &[
+            (
+                "glob-match",
+                &[],
+                BuiltInFunctionType::Reference(steel_glob_match),
+                Arity::Exact(2),
+            ),
+            (
+                "inspect",
+                &[],
+                BuiltInFunctionType::Reference(steel_inspect),
+                Arity::Range(1, 2),
+            ),
+            (
+                "buf-call",
+                &["buf_call"],
+                BuiltInFunctionType::Context(steel_buf_call),
+                Arity::Exact(2),
+            ),
+            (
+                "win-call",
+                &["win_call"],
+                BuiltInFunctionType::Context(steel_win_call),
+                Arity::Exact(2),
+            ),
+            (
+                "fs-write-file-raw",
+                &[],
+                BuiltInFunctionType::Reference(steel_fs_write_file_raw),
+                Arity::Exact(2),
+            ),
+            (
+                "fs-read-file-raw",
+                &[],
+                BuiltInFunctionType::Reference(steel_fs_read_file_raw),
+                Arity::Exact(1),
+            ),
+            (
+                "fs-read-bytes-raw",
+                &[],
+                BuiltInFunctionType::Reference(steel_fs_read_bytes_raw),
+                Arity::Exact(1),
+            ),
+            (
+                "fs-find-upward-raw",
+                &[],
+                BuiltInFunctionType::Reference(steel_fs_find_upward_raw),
+                Arity::Exact(5),
+            ),
+            (
+                "fs-rm-raw",
+                &[],
+                BuiltInFunctionType::Reference(steel_fs_rm_raw),
+                Arity::Exact(3),
+            ),
+        ],
+    );
     module
 }
 
