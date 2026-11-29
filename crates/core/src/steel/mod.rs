@@ -325,22 +325,6 @@ fn global_var_truthy(name: &str) -> bool {
 
 #[cold]
 #[inline(never)]
-fn has_editorconfig_for_path(file: &str) -> bool {
-    if file.is_empty() {
-        return false;
-    }
-    let mut cur = Path::new(file).parent();
-    while let Some(dir) = cur {
-        if dir.join(".editorconfig").is_file() {
-            return true;
-        }
-        cur = dir.parent();
-    }
-    false
-}
-
-#[cold]
-#[inline(never)]
 fn retrigger_lazy_group(group: &str, ev: &crate::script::AutocmdEvent) {
     ensure_builtin_plugins_loaded();
     let mut opts = vec![(
@@ -379,9 +363,6 @@ fn register_lazy_group(group_name: &'static str, specs: &[(&[&str], &[&str], &st
     };
     let cb = native::register(move |event| {
         if let NativeEvent::Autocmd(ev) = event {
-            if group_name == "nvim.editorconfig" && !has_editorconfig_for_path(&ev.file) {
-                return NativeResult::Keep;
-            }
             retrigger_lazy_group(group_name, ev);
         }
         NativeResult::Keep
@@ -443,6 +424,10 @@ fn register_lazy_builtin_plugin_stubs() {
     // 2. plugin/osc52.lua (native Rust so UIEnter in `--clean` never boots Steel)
     crate::runtime_rs::plugins::osc52::register_live_autocmds();
 
+    // 3. plugin/editorconfig.lua (native Rust so the first file under `.editorconfig`
+    //    or a `:terminal` never boots Steel)
+    crate::runtime_rs::plugins::editorconfig::register_native();
+
     type LazyAutocmdSpec = (
         &'static [&'static str],
         &'static [&'static str],
@@ -499,13 +484,6 @@ fn register_lazy_builtin_plugin_stubs() {
                 &[],
                 "Download missing spell files when setting spelllang",
             )],
-        ),
-        (
-            "nvim.editorconfig",
-            0,
-            "",
-            false,
-            &[(&["BufNewFile", "BufRead", "BufFilePost"], &[], "")],
         ),
     ];
 
