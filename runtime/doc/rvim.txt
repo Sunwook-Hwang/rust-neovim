@@ -106,7 +106,8 @@ must accept the arguments its caller passes (see |rvim-limitations|).
 4. Modules					*rvim-modules*
 
 Each module is loaded with `(require "rvim/<name>")`.  Every export with its
-arguments is listed in |rvim-modules.txt|.  The source in
+arguments is listed in |rvim-modules.txt|; |rvim-guide.txt| walks through the
+ten core modules with tested examples.  The source in
 `$VIMRUNTIME/scm/rvim/<name>.scm` lists every export in its `provide` form.
 
 *rvim-autocmd*		Autocommands, augroups and user commands
