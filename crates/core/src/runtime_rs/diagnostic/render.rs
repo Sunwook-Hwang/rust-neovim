@@ -130,7 +130,7 @@ pub fn build_render_plan(
     let mut ordered: Vec<&Diagnostic> = diagnostics.iter().collect();
     if cfg.severity_sort != SeveritySort::Disabled {
         let ascending = cfg.severity_sort == SeveritySort::Ascending;
-        ordered.sort_by(|a, b| {
+        super::sort_diagnostic_refs(&mut ordered, &mut |a, b| {
             let ord = (a.severity, a.lnum, a.col, a.end_lnum, a.end_col)
                 .cmp(&(b.severity, b.lnum, b.col, b.end_lnum, b.end_col));
             if ascending { ord.reverse() } else { ord }

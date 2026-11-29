@@ -789,7 +789,7 @@ fn diagnostic_toqflist(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                     .collect();
                 // Match upstream `vim.diagnostic.toqflist` (`vim/diagnostic.lua` L2937-2947):
                 // sort stably by `(bufnr, lnum, col)`.
-                keyed.sort_by_key(|(sort_key, _)| *sort_key);
+                sort_qf_keyed(&mut keyed);
                 SteelVal::VectorV(SteelVector::from_iter(keyed.into_iter().map(|(_, v)| v)))
             });
             if let Some(key) = cache_key {
@@ -818,7 +818,7 @@ fn diagnostic_toqflist(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                     .collect(),
                 _ => Vec::new(),
             };
-            keyed.sort_by_key(|(sort_key, _)| *sort_key);
+            sort_qf_keyed(&mut keyed);
             Ok(SteelVal::VectorV(SteelVector::from_iter(
                 keyed.into_iter().map(|(_, v)| v),
             )))
@@ -1314,6 +1314,12 @@ pub(crate) fn module() -> BuiltInModule {
         Arity::Range(1, 3),
     );
     m
+}
+
+/// Stable sort of `toqflist` entries by `(bufnr, lnum, col)`; one function so both callers share
+/// one sort instance.
+fn sort_qf_keyed(keyed: &mut [((isize, isize, isize), SteelVal)]) {
+    keyed.sort_by_key(|(sort_key, _)| *sort_key);
 }
 
 #[cfg(test)]

@@ -562,7 +562,14 @@ pub(crate) fn activate_snippet_editor_session(
     )?;
 
     let mut ordered_spans = spans;
-    ordered_spans.sort_by_key(|s| (s.start_row, s.start_col, s.end_row, s.end_col));
+    super::snippet::sort_snippet_spans(&mut ordered_spans, &mut |a, b| {
+        (a.start_row, a.start_col, a.end_row, a.end_col).cmp(&(
+            b.start_row,
+            b.start_col,
+            b.end_row,
+            b.end_col,
+        ))
+    });
     let current_tabstop_pos = ordered_spans
         .iter()
         .position(|s| s.index == active_index)

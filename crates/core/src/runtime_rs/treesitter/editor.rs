@@ -1041,8 +1041,13 @@ fn is_spell_capture(capture: &str) -> bool {
 /// at the same `(row, col)`. Preserves `conceal` and `url` metadata across merged spans, and
 /// keeps `@spell` / `@nospell` separate so they never overwrite highlight captures like
 /// `(comment) @comment @spell` or `(code_span) @markup.raw @nospell`.
+/// Stable sort of spans by a key; a plain `fn` key keeps it to one sort instance.
+fn sort_spans_by_key(spans: &mut [AppliedSpan], key: fn(&AppliedSpan) -> u64) {
+    spans.sort_by_key(key);
+}
+
 pub(crate) fn finalize_query_spans(mut spans: Vec<AppliedSpan>) -> Vec<AppliedSpan> {
-    spans.sort_by_key(|s| s.pattern_index);
+    sort_spans_by_key(&mut spans, |s| u64::from(s.pattern_index));
     let mut index_by_key: HashMap<(u32, u32, u32, u32, u16), usize> =
         HashMap::with_capacity(spans.len());
     let mut out: Vec<AppliedSpan> = Vec::with_capacity(spans.len());
@@ -4041,7 +4046,7 @@ unsafe fn resolve_root_spans_for_range<'a>(
                     }
                 }
             }
-            c.spans.sort_by_key(|s| s.start_row);
+            sort_spans_by_key(&mut c.spans, |s| u64::from(s.start_row));
             return &c.spans;
         }
         cached.pending_dirty_rows.clear();

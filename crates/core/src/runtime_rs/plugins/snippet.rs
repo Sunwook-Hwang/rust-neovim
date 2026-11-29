@@ -565,13 +565,16 @@ pub fn render_snippet(ast: &SnippetAst, vars: &dyn SnippetVars) -> RenderedSnipp
         span.end_col = ec;
     }
 
-    tabstops.sort_by_key(|s| {
-        (
-            tabstop_sort_key(s.index),
-            s.start_byte,
-            s.end_byte,
-            s.placement,
-        )
+    sort_snippet_spans(&mut tabstops, &mut |a, b| {
+        let key = |s: &SnippetSpan| {
+            (
+                tabstop_sort_key(s.index),
+                s.start_byte,
+                s.end_byte,
+                s.placement,
+            )
+        };
+        key(a).cmp(&key(b))
     });
 
     RenderedSnippet { text, tabstops }
@@ -1083,6 +1086,15 @@ fn recompute_positions(state: &mut ActiveState) {
         span.end_row = er;
         span.end_col = ec;
     }
+}
+
+/// Stable sort of snippet spans. Every caller's comparator goes through one `dyn` type, so the
+/// sort is instantiated once instead of once per closure.
+pub(crate) fn sort_snippet_spans(
+    spans: &mut [SnippetSpan],
+    cmp: &mut dyn FnMut(&SnippetSpan, &SnippetSpan) -> std::cmp::Ordering,
+) {
+    spans.sort_by(|a, b| cmp(a, b));
 }
 
 #[cfg(test)]

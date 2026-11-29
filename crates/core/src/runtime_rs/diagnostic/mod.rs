@@ -590,6 +590,15 @@ pub fn match_pattern(line: &str, bufnr: BufHandle, source: Option<&str>) -> Opti
     Some(d)
 }
 
+/// Stable sort of diagnostic references. Every caller's comparator goes through one `dyn`
+/// type, so the sort is instantiated once instead of once per closure.
+pub(crate) fn sort_diagnostic_refs(
+    diagnostics: &mut [&Diagnostic],
+    cmp: &mut dyn FnMut(&Diagnostic, &Diagnostic) -> std::cmp::Ordering,
+) {
+    diagnostics.sort_by(|a, b| cmp(a, b));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

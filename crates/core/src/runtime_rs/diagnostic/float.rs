@@ -123,7 +123,7 @@ pub fn build_float_content(
         return None;
     }
 
-    matched.sort_by(|a, b| match opts.severity_sort {
+    super::sort_diagnostic_refs(&mut matched, &mut |a, b| match opts.severity_sort {
         SeveritySort::Disabled => {
             (a.lnum, a.col, a.end_lnum, a.end_col).cmp(&(b.lnum, b.col, b.end_lnum, b.end_col))
         }
