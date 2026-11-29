@@ -4,7 +4,7 @@
 //!
 //! Pure-Rust codegen (no Lua build-time generator required when `upstream/neovim`
 //! is present):
-//! - `lua_modules.rs` + `lua_module_*.bin` <- `upstream/neovim/runtime/lua/vim/`
+//! - `lua_modules.rs` + `lua_module_*.bin` <- `runtime/lua/vim/` (vendored, third_party/neovim/UPSTREAM.toml)
 //!   (replaces `gen_char_blob.lua` / `REOVIM_LUA_MODULES`)
 //! - `ex_cmds_defs.rs` <- `upstream/neovim/src/nvim/ex_cmds.lua`
 //!   (replaces `gen_ex_cmds.lua` / `REOVIM_EX_CMDS_DEFS`)
@@ -219,10 +219,10 @@ fn api_metadata(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::
 /// the trailing NUL byte counted by `sizeof`), and `BUILTIN_MODULES`, the `{name, data, size}`
 /// table.
 ///
-/// Generates directly from `upstream/neovim/runtime/lua/vim/` in pure Rust (replacing
-/// `gen_char_blob.lua`), with fallback to `REOVIM_LUA_MODULES` when `upstream/neovim` is absent.
+/// Generates directly from the vendored `runtime/lua/vim/` in pure Rust (replacing
+/// `gen_char_blob.lua`), with fallback to `REOVIM_LUA_MODULES` when that directory is absent.
 fn lua_modules(out_dir: &Path) {
-    let runtime_lua_vim = upstream_neovim_dir().join("runtime/lua/vim");
+    let runtime_lua_vim = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/lua/vim");
     let entries = if runtime_lua_vim.is_dir() {
         let (entries, watched) =
             build_codegen::lua_modules::load_builtin_lua_modules(&runtime_lua_vim);

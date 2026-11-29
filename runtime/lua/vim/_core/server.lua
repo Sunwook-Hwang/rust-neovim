@@ -14,7 +14,9 @@ local M = {}
 function M.serverlist(listed)
   local root = vim.fs.normalize(vim.fn.stdpath('run') .. '/..')
   local socket_paths = vim.fs.find(function(name, _)
-    return name:match('nvim.*')
+    -- rust-neovim: changed from upstream; the Rust port also generates
+    -- rvim.<pid>.<sequence> socket names.
+    return name:match('nvim.*') or vim.startswith(name, 'rvim.')
   end, { path = root, type = 'socket', limit = math.huge })
 
   local found = {} ---@type string[]
