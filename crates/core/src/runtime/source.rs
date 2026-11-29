@@ -88,6 +88,17 @@ unsafe fn source_matching(
         for i in 0..count {
             let name = *files.add(i as usize);
             let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
+            if ext == Some(c"vim")
+                && super::steel_loader::is_steel_startup_mode()
+                && super::steel_loader::is_steel_replaced_matchparen_bytes(name_bytes)
+            {
+                crate::runtime_rs::plugins::matchparen::load_native();
+                sourced = true;
+                if !all {
+                    break;
+                }
+                continue;
+            }
             if ext == Some(c"lua")
                 && super::steel_loader::is_steel_startup_mode()
                 && super::search::native_paths().path_with_extension(name, c"lua".as_ptr().cast())

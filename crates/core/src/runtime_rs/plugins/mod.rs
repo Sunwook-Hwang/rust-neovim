@@ -9,6 +9,7 @@
 pub(crate) mod comment;
 pub(crate) mod editorconfig;
 pub(crate) mod man;
+pub(crate) mod matchparen;
 pub(crate) mod net;
 pub(crate) mod osc52;
 pub(crate) mod shada;
@@ -226,8 +227,8 @@ pub(crate) const RUNTIME_VIM_LUA_HOOKS: [RuntimeVimLuaHook; 13] = [
     RuntimeVimLuaHook {
         runtime_path: "plugin/matchparen.vim",
         lua_hook: "v:lua.vim.treesitter / extmark highlight",
-        target: "runtime_rs::treesitter",
-        status: HookMigrationStatus::PendingRustReplacement,
+        target: "runtime_rs::plugins::matchparen",
+        status: HookMigrationStatus::ReplacedByRust,
     },
     RuntimeVimLuaHook {
         runtime_path: "pack/dist/opt/matchit/autoload/matchit.vim",

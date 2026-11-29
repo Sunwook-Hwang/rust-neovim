@@ -181,6 +181,26 @@ pub(crate) fn is_steel_replaced_runtime_plugin_bytes(raw: &[u8]) -> bool {
     false
 }
 
+/// Returns `true` if `raw` points to upstream `$VIMRUNTIME/plugin/matchparen.vim`,
+/// which is replaced by `runtime_rs::plugins::matchparen` in Steel mode (RS-154).
+pub(crate) fn is_steel_replaced_matchparen_bytes(raw: &[u8]) -> bool {
+    if let Some(vimruntime) = std::env::var_os("VIMRUNTIME")
+        && !vimruntime.is_empty()
+    {
+        #[cfg(unix)]
+        let root_bytes = {
+            use std::os::unix::ffi::OsStrExt as _;
+            vimruntime.as_bytes()
+        };
+        #[cfg(not(unix))]
+        let root_bytes = vimruntime.to_string_lossy().into_owned();
+        #[cfg(not(unix))]
+        let root_bytes = root_bytes.as_bytes();
+        return matches_subdir_under_root(raw, root_bytes, b"plugin") == Some(b"matchparen.vim");
+    }
+    raw.ends_with(b"/runtime/plugin/matchparen.vim")
+}
+
 /// Returns `Some(ft)` if `raw` points to an upstream `$VIMRUNTIME/ftplugin/<ft>.lua`
 /// file replaced by native Rust/Vimscript handling in Steel mode.
 pub(crate) fn steel_replaced_runtime_ftplugin_name(raw: &[u8]) -> Option<&'static str> {
