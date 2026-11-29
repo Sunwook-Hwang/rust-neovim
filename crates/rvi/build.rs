@@ -123,7 +123,7 @@ fn link_external_c_libraries(target_os: &str) {
             // while hiding Rust-mangled (`_R*` / Mach-O `__R*`) symbols so `-dead_strip`
             // can reclaim unused Rust code and shrink __LINKEDIT.
             let macos_unexported = out_dir.join("reovim_unexported_macos.txt");
-            std::fs::write(&macos_unexported, "__R*\n")
+            std::fs::write(&macos_unexported, "__R*\n_reovim_*\n")
                 .expect("failed to write macOS unexported symbol list");
             println!("cargo:rustc-link-arg=-Wl,-export_dynamic");
             println!(
@@ -146,7 +146,7 @@ fn link_external_c_libraries(target_os: &str) {
             let linux_version_script = out_dir.join("reovim_exports_linux.ver");
             std::fs::write(
                 &linux_version_script,
-                "{\n  global: *;\n  local: _R*;\n};\n",
+                "{\n  global: *;\n  local: _R*; reovim_*;\n};\n",
             )
             .expect("failed to write Linux version script");
             println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
