@@ -34,12 +34,40 @@ fn upstream_neovim_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream/neovim")
 }
 
+/// rvi version for the intro screen: `RELEASE_TAG` (release workflow), else `git describe`,
+/// else `dev`. Display only; `v:version`, `has('nvim')` and the API version stay Neovim's.
+fn emit_rvi_version() {
+    println!("cargo:rerun-if-env-changed=RELEASE_TAG");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
+        println!("cargo:rerun-if-changed={dir}/HEAD");
+        println!("cargo:rerun-if-changed={dir}/refs/tags");
+    }
+    let version = env::var("RELEASE_TAG")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .or_else(|| git(&["describe", "--tags", "--match", "v[0-9]*", "--always"]))
+        .unwrap_or_else(|| "dev".to_owned());
+    println!("cargo:rustc-env=RVI_VERSION={version}");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // The symbol resolver scans `src/` to decide whether a generated table
     // `use`s a callback or declares it `extern "C"`. Rerun on any source change
     // so a dropped `no_mangle` never meets a stale table (#506 -> #510).
     println!("cargo:rerun-if-changed=src");
+    emit_rvi_version();
     for sub in [
         "build_codegen/mod.rs",
         "build_codegen/api_dispatch.rs",

@@ -53,26 +53,32 @@ struct IntroLines([*const u8; 18]);
 // SAFETY: points only to immutable static C string literals.
 unsafe impl Sync for IntroLines {}
 
+/// `rvi <version>` (from build.rs). Display only: `v:version`, `has('nvim')` and the API
+/// version stay Neovim's for plugin compatibility.
+static RVI_INTRO_VERSION: &[u8] = concat!("rvi ", env!("RVI_VERSION"), "\0").as_bytes();
+
+// rvi intro (`:intro`, empty start): rvi name/version and Steel help entry points; the first
+// three entries are the logo rows (left empty: no Neovim logo).
 static INTRO_LINES: IntroLines = IntroLines([
-    c"│ ╲ ││".as_ptr().cast(),
-    c"││╲╲││".as_ptr().cast(),
-    c"││ ╲ │".as_ptr().cast(),
     c"".as_ptr().cast(),
-    c"NVIM v0.12.5".as_ptr().cast(),
+    c"".as_ptr().cast(),
+    c"".as_ptr().cast(),
+    c"".as_ptr().cast(),
+    RVI_INTRO_VERSION.as_ptr(),
     c"────────────────────────────────────────────"
         .as_ptr()
         .cast(),
-    c"Nvim is open source and freely distributable"
+    c"Neovim 0.12 compatible, with a Rust core".as_ptr().cast(),
+    c"Config: init.lua (Lua) or init.scm (Steel)"
         .as_ptr()
         .cast(),
-    c"https://neovim.io/#chat".as_ptr().cast(),
     c"────────────────────────────────────────────"
         .as_ptr()
         .cast(),
-    c"type  :help nvim<Enter>     if you are new! "
+    c"type  :help rvim<Enter>     for rvi, Steel  "
         .as_ptr()
         .cast(),
-    c"type  :checkhealth<Enter>   to optimize Nvim"
+    c"type  :help init.scm<Enter> to set up Steel "
         .as_ptr()
         .cast(),
     c"type  :q<Enter>             to exit         "

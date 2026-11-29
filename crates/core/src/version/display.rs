@@ -340,7 +340,7 @@ pub unsafe extern "C" fn reovim_do_intro_line(
         let string = attr(c"String");
         let mut p = msg;
         let separated = utfc_ptr2len(p) == 3 && utf_ptr2char(p) == 0x2500;
-        let version = CStr::from_ptr(p.cast()).to_bytes().starts_with(b"NVIM");
+        let version = CStr::from_ptr(p.cast()).to_bytes().starts_with(b"rvi ");
         let mut seen_diagonal = false;
         while *p != 0 {
             let len;
