@@ -26,6 +26,7 @@ export!(reovim_regex_bt_free,(prog:*mut Prog)->(),r,{r.free(prog.cast());});
 export!(reovim_regex_lower,(dest:*mut i32,character:i32)->(),r,{*dest=r.case_lower(character);});
 export!(reovim_regex_upper,(dest:*mut i32,character:i32)->(),r,{*dest=r.case_upper(character);});
 export!(reovim_regex_free_scratch,()->(),r,{
+    super::cache::drain_unreferenced();
     let arrays=(*r.values()).array();
     crate::garray::clear(arrays,r.regstack());crate::garray::clear(arrays,r.backpos());
     r.free((*r.reg_tofree()).cast());r.free((*r.previous_sub()).cast());
@@ -59,8 +60,5 @@ export!(reovim_regex_exec_program,(prog:*mut *mut Prog,ignore_case:bool,line:*co
     *prog=matched.prog;result
 });
 export!(reovim_regex_free_program,(prog:*mut Prog)->(),_r,{
-    if !prog.is_null(){
-        let service= *((*prog).engine.cast::<u8>().add(8).cast::<unsafe extern "C" fn(*mut Prog)>());
-        service(prog);
-    }
+    super::cache::release_or_free(prog);
 });

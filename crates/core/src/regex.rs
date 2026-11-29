@@ -6,6 +6,7 @@ use crate::{
     value::{StaticList10, Value},
 };
 mod bt;
+mod cache;
 mod equivalence;
 mod nfa;
 mod substitute;
@@ -13,7 +14,17 @@ use core::{
     ffi::c_void,
     mem::{offset_of, size_of},
     ptr,
+    sync::atomic::{AtomicU64, Ordering},
 };
+
+pub(super) static REGCOMP_COUNT: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn dump_regcomp_stats_if_requested() {
+    if let Ok(path) = std::env::var("RVI_REGCOMP_STATS_PATH") {
+        let count = REGCOMP_COUNT.load(Ordering::Relaxed);
+        let _ = std::fs::write(path, count.to_string());
+    }
+}
 pub(crate) use substitute::{reovim_vim_regsub, reovim_vim_regsub_multi};
 
 use crate::cursor::retired::reovim_cursor_host;
@@ -5026,7 +5037,24 @@ unsafe fn report_re_switch(h: &RegexHost, pattern: *const u8) {
 unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Prog {
     unsafe {
         let mut expr = expr_arg;
-        *h.compiler_engine() = *option_engine_ptr(h) as i32;
+        let opt_engine = *option_engine_ptr(h) as i32;
+        let extmatch = *h.extmatch_flags();
+        let can_cache = !expr_arg.is_null() && extmatch == 0;
+        let mut pat_bytes: &[u8] = &[];
+        let mut cpo_lit = false;
+        if can_cache {
+            let pat_len = garray::string_len(expr_arg);
+            pat_bytes = core::slice::from_raw_parts(expr_arg, pat_len);
+            let cpo: *mut u8 = *(&raw const globals_retired::p_cpo).cast::<*mut u8>();
+            cpo_lit = !cpo.is_null() && !strchr(cpo, i32::from(b'l')).is_null();
+            if let Some((cached_prog, had_eol)) =
+                cache::lookup(pat_bytes, flags, opt_engine, cpo_lit)
+            {
+                *h.had_eol() = had_eol;
+                return cached_prog;
+            }
+        }
+        *h.compiler_engine() = opt_engine;
         if compare_bytes(expr, c"\\%#=".as_ptr().cast(), 4) == 0 {
             let engine = i32::from(*expr.add(4)) - 48;
             if (0..=2).contains(&engine) {
@@ -5039,6 +5067,7 @@ unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Pr
         }
         (*h.rex()).buf = *h.current_buf();
         let errors = *h.called_emsg();
+        REGCOMP_COUNT.fetch_add(1, Ordering::Relaxed);
         let mut prog = if *h.compiler_engine() != 1 {
             nfa::nfa_regcomp(
                 h,
@@ -5056,6 +5085,9 @@ unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Pr
         if !prog.is_null() {
             (*prog).engine_number = *h.compiler_engine() as u32;
             (*prog).re_flags = flags as u32;
+            if can_cache && *h.re_has_z() == 0 {
+                cache::insert(pat_bytes, flags, opt_engine, cpo_lit, prog, *h.had_eol());
+            }
         }
         prog
     }
