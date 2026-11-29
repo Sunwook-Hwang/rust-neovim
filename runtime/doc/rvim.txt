@@ -1,0 +1,215 @@
+*rvim.txt*	rvi: Steel (Scheme) configuration
+
+				RVI REFERENCE
+
+rvi is a Neovim 0.12 compatible editor with a Rust core.  It reads the same
+`init.lua`, Lua plugins and LuaJIT `ffi` code as Neovim.  It can also be
+configured in Steel, a Scheme dialect, through `init.scm`.  This file
+describes the Steel path.  Everything else in these help files applies to
+both.
+
+Plugin-facing identity is unchanged: `has('nvim')` is 1, and |vim.version()|,
+|api-metadata| and |v:version| report Neovim 0.12.
+
+                                      Type |gO| to see the table of contents.
+
+==============================================================================
+1. Steel configuration				*rvim* *rvim-steel* *steel*
+
+Steel is a Scheme dialect embedded in rvi.  A Steel config calls the editor
+through the `rvim/*` modules listed in |rvim-modules|.  Each module mirrors
+a Neovim Lua API: `rvim/opt` covers `vim.opt`/`vim.o`/`vim.g`, `rvim/keymap`
+covers `vim.keymap`, and so on.  Steel code does not go through Lua: every
+module is implemented natively, so a Steel-only config never starts LuaJIT
+unless a feature listed in |rvim-limitations| needs it.
+
+Lua and Steel can be used side by side: Lua plugins on 'runtimepath' keep
+working when the config file is `init.scm`.
+
+==============================================================================
+2. The config file				*init.scm* *rvim-config*
+
+rvi looks for its config in the "rvim" config directory, not "nvim": by
+default `~/.config/rvim/` (see |base-directories|; |$NVIM_APPNAME| changes
+the name as in Neovim).  When `~/.config/rvim` does not exist but
+`~/.config/nvim` has a config file, rvi prints a hint at startup: >
+	ln -s ~/.config/nvim ~/.config/rvim
+<
+In the config directory rvi uses the first file that exists, in this order:
+
+	1. `init.lua`
+	2. `init.scm`
+	3. `init.vim`
+
+If more than one exists, the first one is loaded and |E5422| reports the
+conflict, as Neovim does for `init.lua` and `init.vim`.
+
+A minimal `init.scm`: >scheme
+	(require "rvim/opt")
+	(require "rvim/keymap")
+
+	(opt/set "number" #t)
+	(opt/set "expandtab" #t (hash "scope" "local"))
+	(g/set "mapleader" " ")
+	(keymap/set "n" "<leader>w" ":write<CR>" (hash "silent" #t))
+<
+`(require "rvim/<name>")` loads one module.  Other Steel files in the
+config directory are loaded with `(require "<name>")` relative to the
+`scm/` directory of each 'runtimepath' entry, like Lua's `lua/` directory:
+`(require "my/util")` finds `scm/my/util.scm` or `scm/my/util/init.scm`.
+
+Startup cache ~
+The first start after a config change compiles `init.scm` and its modules
+and stores the result in the cache directory (|stdpath()| "cache").  Later
+starts read the cached image.  Editing one file recompiles that file and the
+modules that depend on it.  The cache is checked automatically; there is
+nothing to configure.
+
+==============================================================================
+3. Lua equivalents				*rvim-lua-equiv*
+
+Option and variable access ~
+
+	Lua				Steel (`rvim/opt`)
+	`vim.opt.number = true`		`(opt/set "number" #t)`
+	`vim.opt_local.sw = 2`		`(opt-local/set "sw" 2)`
+	`vim.o.tw`			`(o/get "tw")`
+	`vim.bo.ft = "lua"`		`(bo/set "ft" "lua")`
+	`vim.wo.wrap = false`		`(wo/set "wrap" #f)`
+	`vim.g.foo = 1`			`(g/set "foo" 1)`
+	`vim.b.foo`			`(b/get "foo")`
+	`vim.env.HOME`			`(env/get "HOME")`
+
+API, functions and commands ~
+
+	Lua				Steel
+	`vim.api.nvim_*`		the same names via `(require-builtin rvim/api)`
+	`vim.fn.expand("%")`		`(fn/expand "%")` (`rvim/fn`)
+	`vim.fn.foo(a, b)`		`(fn/call "foo" a b)` (`rvim/fn`)
+	`vim.cmd("vsplit")`		`(cmd/exec "vsplit")` (`rvim/cmd`)
+	`vim.keymap.set(...)`		`(keymap/set ...)` (`rvim/keymap`)
+	`vim.api.nvim_create_autocmd`	`(autocmd/create ...)` (`rvim/autocmd`)
+	`vim.schedule(f)`		`(schedule f)` (`rvim/schedule`)
+	`vim.notify(msg)`		`rvim/notify`
+
+Values ~
+
+	Lua			Steel
+	`true` / `false`	`#t` / `#f`
+	table (list)		list `(list 1 2)`
+	table (dict)		hash `(hash "key" value)`
+
+Callbacks are Steel procedures.  Steel checks arity strictly: a callback
+must accept the arguments its caller passes (see |rvim-limitations|).
+
+==============================================================================
+4. Modules					*rvim-modules*
+
+Each module is loaded with `(require "rvim/<name>")`.  The source in
+`$VIMRUNTIME/scm/rvim/<name>.scm` lists every export in its `provide` form.
+
+*rvim-autocmd*		Autocommands, augroups and user commands
+			(`nvim_create_autocmd`, |nvim_create_user_command()|).
+*rvim-base64*		|vim.base64| encode and decode.
+*rvim-clipboard*	OSC 52 clipboard provider (|clipboard-osc52|).
+*rvim-cmd*		Ex command execution (|vim.cmd()|).
+*rvim-core*		Core `vim.*` functions: `vim.print`, `vim.keycode`,
+			`vim.iconv`, `vim.region`, `vim.str_*`, `vim.rpc*`,
+			`vim.ui_attach`.
+*rvim-diagnostic*	|vim.diagnostic|.
+*rvim-diff*		|vim.text.diff()| through the built-in xdiff engine.
+*rvim-explorer*		Directory scanning, sorting and tree parsing for file
+			explorers.  rvi only, no Lua equivalent.
+*rvim-f*		`vim.F` helpers.
+*rvim-ffi*		Steel equivalents of the LuaJIT `ffi.C` symbols used by
+			plugins.
+*rvim-filetype*		|vim.filetype|: registration, matching, option lookup.
+*rvim-fn*		Vimscript functions (|vim.fn|).
+*rvim-fs*		|vim.fs|.
+*rvim-health*		|vim.health|.
+*rvim-hl*		|vim.hl| and highlight groups.
+*rvim-init*		Re-exports the most used functions of `rvim/keymap`,
+			`rvim/opt`, `rvim/autocmd` and others.
+*rvim-inspector*	|vim.inspect_pos()| and |vim.show_pos()|.
+*rvim-iter*		|vim.iter|.
+*rvim-json*		|vim.json|.
+*rvim-keymap*		|vim.keymap|.
+*rvim-loader*		|vim.loader|.
+*rvim-lpeg*		|vim.lpeg| (LPeg 1.1 implemented in Rust).
+*rvim-lsp*		|vim.lsp|.
+*rvim-mpack*		|vim.mpack|.
+*rvim-net*		|vim.net|.
+*rvim-notify*		|vim.notify()|.
+*rvim-opt*		Options, scoped variables and environment (|vim.opt|,
+			|vim.o|, |vim.g|, |vim.b|, |vim.w|, |vim.t|, |vim.v|,
+			|vim.env|).
+*rvim-pack*		|vim.pack|.
+*rvim-picker*		Fuzzy filtering, sorting and grep output parsing for
+			pickers.  rvi only, no Lua equivalent.
+*rvim-pos*		`vim.pos`.
+*rvim-range*		`vim.range`.
+*rvim-re*		|vim.re|.
+*rvim-regex*		|vim.regex|.
+*rvim-schedule*		|vim.schedule()|, |vim.defer_fn()|, |vim.wait()|,
+			|vim.on_key()|.
+*rvim-secure*		|vim.secure|.
+*rvim-shared*		`vim.shared` helpers and |vim.ringbuf()|.
+*rvim-snippet*		|vim.snippet|.
+*rvim-spell*		|vim.spell|.
+*rvim-string*		Lua 5.1 string patterns and byte-string helpers
+			(`string.find`, `string.gsub`, ...).
+*rvim-system*		|vim.system()|.
+*rvim-text*		|vim.text|.
+*rvim-theme*		Applies a whole colorscheme from JSON in one call.
+			rvi only.
+*rvim-treesitter*	|lua-treesitter-core|.
+*rvim-treesitter-language*  |treesitter-language|.
+*rvim-treesitter-nodes*	Tree-sitter parsers, nodes, |LanguageTree| and the
+			highlighter.
+*rvim-treesitter-query*	|lua-treesitter-query|: query files, predicates and
+			directives.
+*rvim-tty*		`vim.tty`.
+*rvim-ui*		|vim.ui|: `select`, `input`, `open`.
+*rvim-uri*		|vim.uri_from_fname()| and the other `vim.uri_*`
+			functions.
+*rvim-uv*		|vim.uv| (all areas; re-exports the `rvim/uv_*` modules).
+*rvim-uv_fs*		|vim.uv| filesystem functions.
+*rvim-uv_handles*	|vim.uv| handles, streams, timers, processes.
+*rvim-uv_loop*		|vim.uv| loop, metrics and poll handles.
+*rvim-uv_misc*		|vim.uv| time, OS, process and DNS functions.
+*rvim-uv_thread*	|vim.uv| threads, async handles and semaphores.
+*rvim-version*		|vim.version|.
+*rvim-wait*		|vim.wait()|.
+*rvim-watch*		`vim._watch` file watching.
+
+==============================================================================
+5. Known limitations				*rvim-limitations*
+
+These features still run the upstream Lua runtime in Steel mode.  They
+behave as in Lua mode; the first use starts LuaJIT:
+
+- |:restart|, `serverlist({'peer': v:true})`, |--remote| clients,
+  `has('wsl')`, |nvim_get_proc()| and |nvim_get_proc_children()|.
+- Range |:source| without a file, 'exrc' (`.nvim.lua`) and |:trust|.
+- Spell file downloads at startup, |:Tutor|, netrw `gx` and notifications.
+- |:packadd| of the optional packages `nvim.tohtml`, `nvim.undotree`,
+  `nvim.difftool` and `termdebug`.
+- Python, Node.js, Ruby and Perl provider probes (|provider|).
+
+Built-in ftplugins and Tree-sitter folds:
+- `ftplugin/query` does not register the `g:query_lint_on` autocmd.
+- In help buffers, `g==` code block execution is not available, and help
+  highlight colorization and OSC 8 URL marks are not shown.
+- `vim.treesitter.foldexpr()` folds the primary parser tree only.
+
+Callbacks:
+- `on-key` in `rvim/schedule` passes two arguments, `(key typed)`.  Steel
+  checks arity strictly, so the callback must accept two arguments or a
+  rest argument.
+
+Removed Steel library modules: `steel/time`, `steel/http`, `steel/polling`,
+`steel/tcp`, `steel/random`, `steel/git`, `steel/process` and
+`steel/hashes` are not built in.  Use `rvim/uv`, `rvim/net` or
+`rvim/system` instead.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
