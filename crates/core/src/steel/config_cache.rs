@@ -1334,7 +1334,11 @@ impl ParallelCompilePool {
                                 return None;
                             }
                             worker
-                                .compile_and_capture_module_unit(task.src, init_path_w.clone())
+                                .compile_and_capture_module_unit(
+                                    task.src,
+                                    init_path_w.clone(),
+                                    false,
+                                )
                                 .ok()
                                 .map(|(_, mod_img)| mod_img)
                         });
@@ -1492,10 +1496,11 @@ fn dump_cold_stats() {
         let checks = steel::steel_vm::engine::module_image_file_checks();
         let rejected = PAR_IMAGES_REJECTED.load(std::sync::atomic::Ordering::Relaxed);
         let tree_copies = steel::parser::expander::expansion_tree_copies();
+        let hashes = steel::steel_vm::engine::symbol_map_hashes();
         let _ = std::fs::write(
             path,
             format!(
-                "{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected},\"expansion_tree_copies\":{tree_copies}}}\n"
+                "{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected},\"expansion_tree_copies\":{tree_copies},\"symbol_map_hashes\":{hashes}}}\n"
             ),
         );
     }
@@ -1564,11 +1569,13 @@ fn eval_cold_miss(
         while ui < units.len() {
             if let TopLevelUnit::Inline(src) = &units[ui] {
                 deferred.flush_for_inline(src, path, roots.as_deref(), engine);
-                let prog = match engine.compile_startup_program(src.clone(), path.to_path_buf()) {
+                let first = combined.is_none();
+                let prog = match engine.compile_startup_unit(src.clone(), path.to_path_buf(), first)
+                {
                     Ok(p) => p,
                     Err(err) => {
                         if deferred.flush_all(engine) {
-                            engine.compile_startup_program(src.clone(), path.to_path_buf())?
+                            engine.compile_startup_unit(src.clone(), path.to_path_buf(), first)?
                         } else {
                             return Err(err);
                         }
@@ -1749,9 +1756,11 @@ fn eval_cold_miss(
                     let helper_src = format!("(require \"{helper_spec}\")");
                     let mkey = helper_cache_key(&helper_path);
                     let mpath = mod_cache_path(&mods_dir, mkey);
-                    if let Ok((prog, mod_img)) =
-                        engine.compile_and_capture_module_unit(helper_src, path.to_path_buf())
-                    {
+                    if let Ok((prog, mod_img)) = engine.compile_and_capture_module_unit(
+                        helper_src,
+                        path.to_path_buf(),
+                        combined.is_none(),
+                    ) {
                         deferred.run_unit(engine, &prog)?;
                         pending_mods.push((mpath, mkey, mod_img));
                         match &mut combined {
@@ -1944,15 +1953,18 @@ fn eval_cold_miss(
                         if let Some(canonical) = resolved_mod {
                             deferred.flush_transitive_deps(canonical, roots.as_deref(), engine);
                         }
-                        let (prog, mod_img) = match engine
-                            .compile_and_capture_module_unit(src.clone(), path.to_path_buf())
-                        {
+                        let (prog, mod_img) = match engine.compile_and_capture_module_unit(
+                            src.clone(),
+                            path.to_path_buf(),
+                            combined.is_none(),
+                        ) {
                             Ok(res) => res,
                             Err(err) => {
                                 if deferred.flush_all(engine) {
                                     engine.compile_and_capture_module_unit(
                                         src.clone(),
                                         path.to_path_buf(),
+                                        combined.is_none(),
                                     )?
                                 } else {
                                     return Err(err);
