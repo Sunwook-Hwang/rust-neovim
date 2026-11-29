@@ -64,7 +64,22 @@ pub(super) fn run_steel(call: &str) {
     run_ex(&format!("steel {call}"));
 }
 
+/// Options set through formatted Ex text at startup; RS-026 keeps this at 0.
+static OPTIONS_VIA_EX: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn dump_defaults_stats() {
+    if let Ok(path) = std::env::var("RVI_DEFAULTS_STATS_PATH")
+        && !path.is_empty()
+    {
+        let n = OPTIONS_VIA_EX.load(core::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"options_via_ex\":{n}}}\n"));
+    }
+}
+
 fn run_ex(cmd: &str) {
+    if cmd.starts_with("let &") {
+        OPTIONS_VIA_EX.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     if let Ok(cstr) = CString::new(cmd) {
         // SAFETY: `cstr` is NUL-terminated and executed on the main editor thread.
         unsafe { do_cmdline_cmd(cstr.as_ptr().cast()) };
@@ -719,8 +734,24 @@ impl DefaultsHost for SteelDefaultsHost {
     }
 
     fn set_string_option(&mut self, name: &str, value: &str) {
-        let escaped = value.replace('\'', "''");
-        run_ex(&format!("let &{name} = '{escaped}'"));
+        // Same as `:let &{name} = value` (global and local, current script context), without
+        // formatting and re-parsing the value as Vimscript text (RS-026).
+        let index = crate::options::lookup::find(name.as_bytes());
+        if index < 0 {
+            return;
+        }
+        let value = crate::options::OptionValue {
+            kind: 2,
+            data: crate::options::OptionData {
+                string: crate::options::OptionString {
+                    data: value.as_ptr().cast_mut(),
+                    size: value.len(),
+                },
+            },
+        };
+        // SAFETY: main editor thread during startup; `set_option_value` copies the borrowed
+        // string before it returns.
+        unsafe { crate::options::set_option_value(index, value, 0) };
     }
 
     fn has_stdout_tty(&self) -> bool {
