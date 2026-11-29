@@ -19,6 +19,7 @@ use crate::{
         ApiPair, ApiString as String,
     },
     grid::controller::schar_from_buf,
+    ui_client,
 };
 use core::{
     ffi::c_void,
@@ -776,6 +777,22 @@ unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
                         (*g).clear = 0;
                         if (*g).cell == (*g).count - 1 && len == 1 && *cell == b' ' && repeat > 1 {
                             (*g).clear = repeat;
+                        } else if repeat == 0 && len >= 2 && ui_client::ascii_runs_negotiated() {
+                            // rvi `[text, attr, 0]` run: one printable ASCII cell per byte.
+                            let column = (*g).column as usize;
+                            if column + len > grid_line_buf_size() {
+                                return Err(2);
+                            }
+                            let bytes = core::slice::from_raw_parts(cell, len);
+                            for (offset, &byte) in bytes.iter().enumerate() {
+                                if !(0x20..0x7f).contains(&byte) {
+                                    return Err(2);
+                                }
+                                let sc = u32::from_ne_bytes([byte, 0, 0, 0]);
+                                grid_line_buf_char().add(column + offset).write(sc);
+                                grid_line_buf_attr().add(column + offset).write((*g).attr);
+                            }
+                            (*g).column += len as i32;
                         } else {
                             let sc = schar_from_buf(cell, len, &reovim_grid_host);
                             for _ in 0..repeat {

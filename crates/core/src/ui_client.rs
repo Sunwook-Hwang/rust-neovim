@@ -9,7 +9,19 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
     highlight::{HlAttrs, core::dictionary::KeyHighlight},
 };
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{ffi::c_void, ptr};
+
+/// The server is this binary (`start_server` spawned it with `--embed`), so it
+/// understands rvi-only UI options. Cleared when `:connect` switches servers.
+static OWN_SERVER: AtomicBool = AtomicBool::new(false);
+/// The last `nvim_ui_attach` asked for `rvi_ascii_runs`, so `grid_line` cells may
+/// carry `[text, attr, 0]` runs that the unpacker expands byte by byte.
+static ASCII_RUNS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn ascii_runs_negotiated() -> bool {
+    ASCII_RUNS.load(Relaxed)
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Handler {
@@ -89,6 +101,11 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
         put(&mut opts, &mut size, c"rgb", boolean(rgb));
         put(&mut opts, &mut size, c"ext_linegrid", boolean(true));
         put(&mut opts, &mut size, c"ext_termcolors", boolean(true));
+        let ascii_runs = OWN_SERVER.load(Relaxed);
+        ASCII_RUNS.store(ascii_runs, Relaxed);
+        if ascii_runs {
+            put(&mut opts, &mut size, c"rvi_ascii_runs", boolean(true));
+        }
         if !term.is_null() {
             put(&mut opts, &mut size, c"term_name", text(term));
         }
@@ -242,6 +259,7 @@ unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8) 
         if channel == 0 {
             return 0;
         }
+        OWN_SERVER.store(true, Relaxed);
         if *(&raw mut crate::startup::globals_retired::ui_client_forward_stdin).cast::<bool>() {
             retired::reovim_ui_client_replace_stdin(
                 if *(&raw const crate::startup::globals_retired::stderr_isatty).cast::<bool>() {
@@ -492,7 +510,7 @@ export!(reovim_ui_client_dict2hlattrs,(d:ApiDict,rgb:bool)->HlAttrs,_h,{attribut
 export!(reovim_ui_client_event_grid_resize,(args:ApiArray)->(),_h,{resize(args)});
 internal!(reovim_ui_client_event_grid_line,(args:ApiArray)->!,h,{let _=(args,h);std::process::abort();});
 export!(reovim_ui_client_event_raw_line,(line:*mut GridLine)->(),_h,{let g=&*line;let end=i64::from(g.args[2].wrapping_add(g.column));let clear=end+i64::from(g.clear);crate::tui::reovim_tui_raw_line(*(&raw mut crate::ui_client::retired::tui).cast::<*mut core::ffi::c_void>(),i64::from(g.args[1]),i64::from(g.args[2]),end,clear,i64::from(g.attribute),i32::from(g.wrap),*(&raw mut crate::startup::globals_retired::grid_line_buf_char).cast::<*mut u32>(),*(&raw mut crate::startup::globals_retired::grid_line_buf_attr).cast::<*mut i32>());});
-internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),h,{if args.size<1 || (*args.items).kind!=4 {retired::reovim_ui_client_log(6,c"connect".as_ptr().cast(),ptr::null(),0);return;}let text=(*args.items).data.string;let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size,(&raw const crate::ui_client::retired::reovim_allocation_host).cast::<crate::allocation::AllocationHost>()).cast();retired::reovim_ui_client_enqueue_connect(reovim_channel_connect_callback,address,h);*(&raw mut crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()=u64::MAX;});
+internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),h,{if args.size<1 || (*args.items).kind!=4 {retired::reovim_ui_client_log(6,c"connect".as_ptr().cast(),ptr::null(),0);return;}let text=(*args.items).data.string;let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size,(&raw const crate::ui_client::retired::reovim_allocation_host).cast::<crate::allocation::AllocationHost>()).cast();OWN_SERVER.store(false,Relaxed);retired::reovim_ui_client_enqueue_connect(reovim_channel_connect_callback,address,h);*(&raw mut crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()=u64::MAX;});
 internal!(reovim_channel_connect_event,(args:*mut *mut c_void)->(),_h,{connect_event(args)});
 export!(reovim_ui_client_event_restart,(args:ApiArray)->(),_h,{crate::api::incoming::reovim_api_direct_api_free_array(*(&raw mut crate::ui_client::retired::restart_args).cast::<crate::decoration::ApiArray>());*(&raw mut crate::ui_client::retired::restart_args).cast::<crate::decoration::ApiArray>()=crate::api::incoming::reovim_api_direct_copy_array(args,ptr::null_mut());*(&raw mut crate::ui_client::retired::restart_pending).cast::<bool>()=true;});
 export!(reovim_ui_client_attach_to_restarted_server,()->(),_h,{restart()});

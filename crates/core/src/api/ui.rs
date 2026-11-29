@@ -54,6 +54,9 @@ pub struct RemoteUi {
     pub client_row: i64,
     pub client_col: i64,
     pub wildmenu_active: bool,
+    /// rvi client option `rvi_ascii_runs`: send ASCII runs as one `grid_line` element.
+    /// Appended last so `crate::ui::RemoteUi` stays a layout prefix.
+    pub ascii_runs: bool,
 }
 pub type Host = u8;
 /// Retired `api/ui.c` file-scope `static PMap(uint64_t) connected_uis = MAP_INIT;`.
@@ -600,6 +603,133 @@ unsafe fn clear_chunk(h: &Host, ui: *mut RemoteUi, buf: *mut *mut u8, attr: i64,
         uint(buf, repeat);
     }
 }
+/// Longest ASCII run sent as one `grid_line` element; fits a msgpack fixstr.
+const ASCII_RUN_MAX: usize = 31;
+const SPACE_SCHAR: u32 = u32::from_ne_bytes([b' ', 0, 0, 0]);
+
+/// The byte of a printable single-byte ASCII schar, the only cells a run may carry.
+fn run_byte(cell: u32) -> Option<u8> {
+    let [byte, rest @ ..] = cell.to_ne_bytes();
+    (rest == [0; 3] && (0x20..0x7f).contains(&byte)).then_some(byte)
+}
+
+/// Adjacent distinct printable ASCII cells sharing one attr (`rvi_ascii_runs`).
+#[derive(Default)]
+struct AsciiRun {
+    first: usize,
+    attr: i32,
+    len: usize,
+    bytes: [u8; ASCII_RUN_MAX],
+}
+
+enum Element<'a> {
+    /// Upstream `[text, attr?, repeat?]` cell.
+    Cell {
+        first: usize,
+        cell: u32,
+        attr: i32,
+        repeat: u32,
+    },
+    /// rvi-only `[text, attr, 0]`: every byte of `text` is one cell.
+    Run(&'a AsciiRun),
+}
+
+/// One `grid_line` event in progress; restarts the event when the buffer fills.
+struct LineEncoder {
+    grid: u32,
+    row: u32,
+    start: u32,
+    clear_attr: i64,
+    lenpos: *mut u8,
+    nelem: u32,
+    last_hl: i32,
+    was_space: bool,
+}
+
+unsafe fn grid_line_header(h: &Host, buf: *mut *mut u8, grid: u32, row: u32, col: u32) -> *mut u8 {
+    unsafe {
+        array(buf, 5);
+        uint(buf, grid);
+        uint(buf, row);
+        uint(buf, col);
+        dynamic(h, buf)
+    }
+}
+
+impl LineEncoder {
+    unsafe fn put(&mut self, h: &Host, ui: *mut RemoteUi, buf: *mut *mut u8, element: Element) {
+        unsafe {
+            // A lone byte goes out as an upstream cell: `[c, attr, 0]` means "no cell".
+            let element = match element {
+                Element::Run(run) if run.len == 1 => Element::Cell {
+                    first: run.first,
+                    cell: u32::from_ne_bytes([run.bytes[0], 0, 0, 0]),
+                    attr: run.attr,
+                    repeat: 1,
+                },
+                element => element,
+            };
+            let (first, payload) = match element {
+                Element::Cell { first, .. } => (first, MAX_SCHAR_SIZE),
+                Element::Run(run) => (run.first, run.len),
+            };
+            if UI_BUF_SIZE - position(ui) < 2 * (1 + 2 + payload + 5 + 5) + 1
+                || (*ui).pending_cells >= 500
+            {
+                if self.was_space {
+                    self.nelem += 1;
+                    clear_chunk(h, ui, buf, self.clear_attr, 0);
+                }
+                word(&mut self.lenpos, self.nelem);
+                boolean(buf, false);
+                flush_buffer(h, ui, false);
+                prepare(h, ui, c"grid_line".as_ptr().cast());
+                let col = self.start.wrapping_add(first as u32);
+                self.lenpos = grid_line_header(h, buf, self.grid, self.row, col);
+                self.nelem = 0;
+                self.last_hl = -1;
+            }
+            self.nelem += 1;
+            match element {
+                Element::Cell {
+                    cell, attr, repeat, ..
+                } => {
+                    let size = if repeat > 1 {
+                        3
+                    } else if attr != self.last_hl {
+                        2
+                    } else {
+                        1
+                    };
+                    array(buf, size);
+                    let size_byte = *buf;
+                    *buf = (*buf).add(1);
+                    let len = grid::schar_get_adv(buf, cell, &reovim_grid_host);
+                    *size_byte = 0xa0 | len as u8;
+                    if size >= 2 {
+                        uint(buf, attr as u32);
+                        if size >= 3 {
+                            uint(buf, repeat);
+                        }
+                    }
+                    (*ui).pending_cells += repeat.min(2) as usize;
+                    self.last_hl = attr;
+                    self.was_space = cell == SPACE_SCHAR;
+                }
+                Element::Run(run) => {
+                    array(buf, 3);
+                    small(h, buf, run.bytes.as_ptr(), run.len);
+                    uint(buf, run.attr as u32);
+                    uint(buf, 0);
+                    (*ui).pending_cells += run.len;
+                    self.last_hl = run.attr;
+                    self.was_space = run.bytes[run.len - 1] == b' ';
+                }
+            }
+        }
+    }
+}
+
 unsafe fn raw_line(
     h: &Host,
     ui: *mut RemoteUi,
@@ -618,77 +748,71 @@ unsafe fn raw_line(
         if (*ui).extensions[5] {
             prepare(h, ui, c"grid_line".as_ptr().cast());
             let buf = ptr::addr_of_mut!((*ui).packer.cursor);
-            array(buf, 5);
-            uint(buf, grid as u32);
-            uint(buf, row as u32);
-            uint(buf, start as u32);
-            let mut lenpos = dynamic(h, buf);
-            let mut repeat = 0u32;
+            let mut line = LineEncoder {
+                grid: grid as u32,
+                row: row as u32,
+                start: start as u32,
+                clear_attr,
+                lenpos: grid_line_header(h, buf, grid as u32, row as u32, start as u32),
+                nelem: 0,
+                last_hl: -1,
+                was_space: false,
+            };
             let ncells = (end - start) as usize;
-            let mut last_hl = -1;
-            let mut nelem = 0;
-            let mut was_space = false;
+            let ascii_runs = (*ui).ascii_runs;
+            let mut run = AsciiRun::default();
+            let mut repeat = 0u32;
             for i in 0..ncells {
                 repeat += 1;
                 if i == ncells - 1
                     || *attrs.add(i) != *attrs.add(i + 1)
                     || *chunk.add(i) != *chunk.add(i + 1)
                 {
-                    if UI_BUF_SIZE - position(ui) < 2 * (1 + 2 + MAX_SCHAR_SIZE + 5 + 5) + 1
-                        || (*ui).pending_cells >= 500
+                    let cell = *chunk.add(i);
+                    let attr = *attrs.add(i);
+                    if ascii_runs
+                        && repeat == 1
+                        && let Some(byte) = run_byte(cell)
                     {
-                        if was_space {
-                            nelem += 1;
-                            clear_chunk(h, ui, buf, clear_attr, 0);
+                        if run.len > 0 && (run.attr != attr || run.len == ASCII_RUN_MAX) {
+                            line.put(h, ui, buf, Element::Run(&run));
+                            run.len = 0;
                         }
-                        word(&mut lenpos, nelem);
-                        boolean(buf, false);
-                        flush_buffer(h, ui, false);
-                        prepare(h, ui, c"grid_line".as_ptr().cast());
-                        array(buf, 5);
-                        uint(buf, grid as u32);
-                        uint(buf, row as u32);
-                        uint(
-                            buf,
-                            (start as u32)
-                                .wrapping_add(i as u32)
-                                .wrapping_sub(repeat)
-                                .wrapping_add(1),
-                        );
-                        lenpos = dynamic(h, buf);
-                        nelem = 0;
-                        last_hl = -1;
-                    }
-                    let size = if repeat > 1 {
-                        3
-                    } else if *attrs.add(i) != last_hl {
-                        2
+                        if run.len == 0 {
+                            run.first = i;
+                            run.attr = attr;
+                        }
+                        run.bytes[run.len] = byte;
+                        run.len += 1;
                     } else {
-                        1
-                    };
-                    nelem += 1;
-                    array(buf, size);
-                    let size_byte = *buf;
-                    *buf = (*buf).add(1);
-                    let len = grid::schar_get_adv(buf, *chunk.add(i), &reovim_grid_host);
-                    *size_byte = 0xa0 | len as u8;
-                    if size >= 2 {
-                        uint(buf, *attrs.add(i) as u32);
-                        if size >= 3 {
-                            uint(buf, repeat);
+                        if run.len > 0 {
+                            line.put(h, ui, buf, Element::Run(&run));
+                            run.len = 0;
                         }
+                        let first = i + 1 - repeat as usize;
+                        line.put(
+                            h,
+                            ui,
+                            buf,
+                            Element::Cell {
+                                first,
+                                cell,
+                                attr,
+                                repeat,
+                            },
+                        );
                     }
-                    (*ui).pending_cells += repeat.min(2) as usize;
-                    last_hl = *attrs.add(i);
                     repeat = 0;
-                    was_space = *chunk.add(i) == u32::from_ne_bytes([b' ', 0, 0, 0]);
                 }
             }
-            if end < clear || was_space {
-                nelem += 1;
+            if run.len > 0 {
+                line.put(h, ui, buf, Element::Run(&run));
+            }
+            if end < clear || line.was_space {
+                line.nelem += 1;
                 clear_chunk(h, ui, buf, clear_attr, (clear - end) as u32);
             }
-            word(&mut lenpos, nelem);
+            word(&mut line.lenpos, line.nelem);
             boolean(buf, flags & 1 != 0);
         } else {
             for i in 0..(end - start) as i32 {
@@ -1044,7 +1168,7 @@ unsafe fn set_option(
     unsafe {
         let key = CStr::from_ptr(name.data.cast()).to_bytes();
         let want = match key {
-            b"override" | b"rgb" | b"stdin_tty" | b"stdout_tty" => Some(1),
+            b"override" | b"rgb" | b"stdin_tty" | b"stdout_tty" | b"rvi_ascii_runs" => Some(1),
             b"term_name" => Some(4),
             b"term_colors" | b"stdin_fd" => Some(2),
             _ => None,
@@ -1064,6 +1188,10 @@ unsafe fn set_option(
         match key {
             b"override" => {
                 (*ui).override_capabilities = value.data.boolean;
+                return;
+            }
+            b"rvi_ascii_runs" => {
+                (*ui).ascii_runs = value.data.boolean;
                 return;
             }
             b"rgb" => {
