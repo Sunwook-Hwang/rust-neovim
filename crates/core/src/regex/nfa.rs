@@ -1468,6 +1468,16 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
             nfa_postprocess(prog);
             (*prog).anchored = nfa_get_reganch(h, (*prog).start, 0);
             (*prog).first = nfa_get_regstart(h, (*prog).start, 0);
+            (*prog).first_bytes = if (*prog).first == 0 && (*prog).anchored == 0 {
+                let mut mask = 0u128;
+                if collect_first_bytes(h, (*prog).start, 0, &mut mask) && mask != 0 {
+                    super::FirstByteSet::from_exact_mask(mask)
+                } else {
+                    super::FirstByteSet::default()
+                }
+            } else {
+                super::FirstByteSet::default()
+            };
             (*prog).text = nfa_get_match_text(h, (*prog).start);
             (*prog).zgroups = *h.re_has_z();
             let len = garray::string_len(expr);
@@ -1482,6 +1492,70 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
         prog.cast()
     }
 }
+/// Collect the exact ASCII first-byte bitmask required by every non-empty path
+/// from `start`. Returns `false` if any branch can match empty, newline, non-ASCII,
+/// negated/special classes, or exceeds recursion depth.
+unsafe fn collect_first_bytes(
+    h: &RegexHost,
+    start: *mut State,
+    depth: i32,
+    mask: &mut u128,
+) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    // SAFETY: `start` and its reachable `out`/`out1` pointers belong to the live `NfaProg`.
+    unsafe {
+        let mut p = start;
+        while !p.is_null() {
+            let c = (*p).c;
+            if super::zero_width(h, c, false) {
+                p = (*p).out;
+            } else if c == NFA_SPLIT {
+                return collect_first_bytes(h, (*p).out, depth + 1, mask)
+                    && collect_first_bytes(h, (*p).out1, depth + 1, mask);
+            } else if c > 0 && c < 128 && c != i32::from(b'\n') {
+                *mask |= 1u128 << (c as u32);
+                return true;
+            } else if c == NFA_START_COLL {
+                let mut item = (*p).out;
+                let mut any = false;
+                while !item.is_null() && (*item).c != NFA_END_COLL {
+                    let ic = (*item).c;
+                    if ic == NFA_RANGE_MIN {
+                        let low = (*item).val;
+                        item = (*item).out;
+                        if item.is_null() {
+                            return false;
+                        }
+                        let high = (*item).val;
+                        if low <= 0 || high >= 128 || low > high {
+                            return false;
+                        }
+                        if (low..=high).contains(&i32::from(b'\n')) {
+                            return false;
+                        }
+                        for ch in low..=high {
+                            *mask |= 1u128 << (ch as u32);
+                        }
+                        any = true;
+                    } else if ic > 0 && ic < 128 && ic != i32::from(b'\n') {
+                        *mask |= 1u128 << (ic as u32);
+                        any = true;
+                    } else {
+                        return false;
+                    }
+                    item = (*item).out;
+                }
+                return any && !item.is_null();
+            } else {
+                return false;
+            }
+        }
+        false
+    }
+}
+
 export!(reovim_nfa_regcomp,nfa_regcomp,(expr:*mut u8,flags:i32)->*mut Prog);
 
 unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut State {

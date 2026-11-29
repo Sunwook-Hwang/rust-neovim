@@ -64,6 +64,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
     events: *mut c_void,
 ) -> bool {
     crate::regex::dump_regex_ic_stats();
+    crate::regex::dump_nfa_prefilter_stats();
     crate::popupmenu::dump_pum_width_stats();
     crate::lua::converter::executor::dump_lua_hotpath_stats();
     crate::fuzzy::dump_fuzzy_stats();

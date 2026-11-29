@@ -450,6 +450,164 @@ pub struct StateList {
     pub has_pim: i32,
 }
 #[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct FirstByteSet {
+    pub exact_mask: u128,
+    pub ic_mask: u128,
+    pub exact_bytes: [u8; 3],
+    pub ic_bytes: [u8; 3],
+    pub exact_len: u8,
+    pub ic_len: u8,
+    pub ic_stop_non_ascii: bool,
+}
+
+impl FirstByteSet {
+    pub(crate) fn from_exact_mask(exact_mask: u128) -> Self {
+        if exact_mask == 0 {
+            return Self::default();
+        }
+        let mut ic_mask = exact_mask;
+        for b in b'A'..=b'Z' {
+            if (exact_mask & (1u128 << b)) != 0 {
+                ic_mask |= 1u128 << (b + 32);
+            }
+        }
+        for b in b'a'..=b'z' {
+            if (exact_mask & (1u128 << b)) != 0 {
+                ic_mask |= 1u128 << (b - 32);
+            }
+        }
+        let ic_stop_non_ascii = (ic_mask & ((1u128 << b'k') | (1u128 << b's'))) != 0;
+
+        let extract = |mask: u128| -> ([u8; 3], u8) {
+            let pop = mask.count_ones();
+            if pop == 0 {
+                return ([0; 3], 0);
+            }
+            if pop > 3 {
+                return ([0; 3], 4);
+            }
+            let mut bytes = [0u8; 3];
+            let mut m = mask;
+            for slot in bytes.iter_mut().take(pop as usize) {
+                let tz = m.trailing_zeros() as u8;
+                *slot = tz;
+                m &= m - 1;
+            }
+            (bytes, pop as u8)
+        };
+        let (exact_bytes, exact_len) = extract(exact_mask);
+        let (ic_bytes, ic_len) = extract(ic_mask);
+        Self {
+            exact_mask,
+            ic_mask,
+            exact_bytes,
+            ic_bytes,
+            exact_len,
+            ic_len,
+            ic_stop_non_ascii,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_enabled(&self, ic: bool) -> bool {
+        if ic {
+            self.ic_len != 0
+        } else {
+            self.exact_len != 0
+        }
+    }
+
+    #[inline]
+    pub(crate) fn find_in_slice(&self, slice: &[u8], ic: bool) -> Option<usize> {
+        let (mask, bytes, len, stop_non_ascii) = if ic {
+            (
+                self.ic_mask,
+                self.ic_bytes,
+                self.ic_len,
+                self.ic_stop_non_ascii,
+            )
+        } else {
+            (self.exact_mask, self.exact_bytes, self.exact_len, false)
+        };
+        if !stop_non_ascii && len == 1 {
+            // SAFETY: `slice.as_ptr()` is valid for `slice.len()` bytes.
+            let hit = unsafe {
+                crate::ffi::libc_ext::memchr(
+                    slice.as_ptr().cast(),
+                    i32::from(bytes[0]),
+                    slice.len(),
+                )
+            };
+            return if hit.is_null() {
+                None
+            } else {
+                // SAFETY: `hit` lies within `slice`.
+                Some(unsafe { hit.cast::<u8>().offset_from(slice.as_ptr()) as usize })
+            };
+        }
+        if !stop_non_ascii && (len == 2 || len == 3) {
+            return find_two_or_three(
+                slice,
+                bytes[0],
+                bytes[1],
+                if len == 3 { bytes[2] } else { bytes[1] },
+            );
+        }
+        for (i, &b) in slice.iter().enumerate() {
+            if b < 128 {
+                if (mask & (1u128 << b)) != 0 {
+                    return Some(i);
+                }
+            } else if stop_non_ascii {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
+#[inline]
+fn find_two_or_three(haystack: &[u8], b0: u8, b1: u8, b2: u8) -> Option<usize> {
+    let len = haystack.len();
+    let ptr = haystack.as_ptr();
+    let mut i = 0usize;
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{
+            vceqq_u8, vdupq_n_u8, vget_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8,
+            vreinterpret_u64_u8, vreinterpretq_u16_u8, vshrn_n_u16,
+        };
+        // SAFETY: NEON is mandatory on aarch64; `i + 16 <= len` guarantees 16 readable bytes.
+        unsafe {
+            let v0 = vdupq_n_u8(b0);
+            let v1 = vdupq_n_u8(b1);
+            let v2 = vdupq_n_u8(b2);
+            while i + 16 <= len {
+                let v = vld1q_u8(ptr.add(i));
+                let eq = vorrq_u8(vorrq_u8(vceqq_u8(v, v0), vceqq_u8(v, v1)), vceqq_u8(v, v2));
+                if vmaxvq_u8(eq) != 0 {
+                    let nibbles = vshrn_n_u16(vreinterpretq_u16_u8(eq), 4);
+                    let mask = vget_lane_u64(vreinterpret_u64_u8(nibbles), 0);
+                    return Some(i + (mask.trailing_zeros() as usize >> 2));
+                }
+                i += 16;
+            }
+        }
+    }
+
+    while i < len {
+        let b = haystack[i];
+        if b == b0 || b == b1 || b == b2 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[repr(C)]
 pub struct NfaProg {
     pub engine: *mut c_void,
     pub flags: u32,
@@ -466,6 +624,7 @@ pub struct NfaProg {
     pub pattern: *mut u8,
     pub groups: i32,
     pub states: i32,
+    pub first_bytes: FirstByteSet,
     pub state: [State; 0],
 }
 #[repr(C)]
@@ -4476,6 +4635,20 @@ kernel!(find_match_text,(h,start:*mut i32,first:i32,text:*mut u8)->i32, {
     *start = col;
     0
 });
+static NFA_REGTRY_NO_FIRST_COUNT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Dump NFA `nfa_regtry` call count (for patterns without a single `first` char)
+/// if `RVI_NFA_PREFILTER_STATS_PATH` is set.
+pub fn dump_nfa_prefilter_stats() {
+    if let Ok(path) = std::env::var("RVI_NFA_PREFILTER_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = NFA_REGTRY_NO_FIRST_COUNT.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"regtry_calls\":{count}}}\n"));
+    }
+}
+
 kernel!(nfa_regexec_both,(h,input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i32)->i32, {
     let r = h.rex();
     let mut col = start;
@@ -4528,6 +4701,23 @@ kernel!(nfa_regexec_both,(h,input:*mut u8,start:i32,time:*mut u64,timed_out:*mut
             }
             return result;
         }
+    } else if !(*r).icombine && (*p).anchored == 0 && (*p).first_bytes.is_enabled((*r).ic) {
+        let total_len = if (*r).single.is_null() {
+            line_len(h, (*r).line_number) as usize
+        } else {
+            garray::string_len((*r).line)
+        };
+        if col < 0 || (col as usize) >= total_len {
+            return 0;
+        }
+        let slice = core::slice::from_raw_parts(
+            (*r).line.offset(col as isize),
+            total_len - col as usize,
+        );
+        match (*p).first_bytes.find_in_slice(slice, (*r).ic) {
+            Some(off) => col += off as i32,
+            None => return 0,
+        }
     }
     if (*r).maxcol > 0 && col >= (*r).maxcol {
         return 0;
@@ -4538,6 +4728,9 @@ kernel!(nfa_regexec_both,(h,input:*mut u8,start:i32,time:*mut u64,timed_out:*mut
         let s = states.offset(i as isize);
         (*s).id = i;
         (*s).last = [0, 0];
+    }
+    if (*p).first == 0 {
+        NFA_REGTRY_NO_FIRST_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let result = nfa::nfa_regtry(h, p, col, time, timed_out);
     if result > 0 {
