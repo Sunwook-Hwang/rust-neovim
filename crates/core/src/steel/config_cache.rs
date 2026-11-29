@@ -1810,6 +1810,56 @@ fn eval_cold_miss(
                 }
             }
 
+            // A cached unit whose files changed (the edited one on an edit start) is compiled
+            // again. Found by its stat check before any unit is applied, it compiles on a worker
+            // while the units before it are applied and run. Its old image names the modules it
+            // imports; the earlier unit defining each is stubbed or, with macros, waited for.
+            let mut stale: Vec<usize> = Vec::new();
+            for (offset, read) in predecoded_hots.iter().enumerate() {
+                if let Some(read) = read
+                    && !read.hot.files_unchanged(read.mtime, &mut |req| {
+                        resolve_memo.resolve(roots.as_deref(), &req.requester, &req.spec)
+                    })
+                {
+                    stale.push(offset);
+                }
+            }
+            let stale_early =
+                parallel_enabled && uncached_count < 3 && !stale.is_empty() && roots.is_some();
+            if stale_early {
+                let defines: Vec<Vec<PathBuf>> = predecoded_hots
+                    .iter()
+                    .map(|read| {
+                        read.as_ref().map_or_else(Vec::new, |r| {
+                            r.hot
+                                .defined_modules()
+                                .iter()
+                                .map(|(p, _)| p.clone())
+                                .collect()
+                        })
+                    })
+                    .collect();
+                for &idx in &stale {
+                    let Some(read) = predecoded_hots[idx].as_ref() else {
+                        continue;
+                    };
+                    for (module, _) in read.hot.imported_providers() {
+                        let Some(provider) = (0..idx).find(|&j| defines[j].contains(module)) else {
+                            continue;
+                        };
+                        if !stale.contains(&provider) && stub_eligible(module) {
+                            stub_deps[idx].push((provider, module.clone()));
+                        } else {
+                            max_dep[idx] = Some(max_dep[idx].map_or(provider, |m| m.max(provider)));
+                        }
+                    }
+                    has_mod[idx] = false;
+                }
+            }
+            for &idx in &stale {
+                predecoded_hots[idx] = None;
+            }
+
             let mut pool: Option<ParallelCompilePool> = None;
             let mut submitted: Vec<bool> = vec![false; run_len];
             let mut snap_gen = 0usize;
@@ -1817,8 +1867,7 @@ fn eval_cold_miss(
                 // Dispatch all uncached modules whose in-batch dependencies have already been
                 // applied (`max_dep < offset`), prioritizing providers & heavy modules (LPT)
                 // while keeping early modules fed for main-thread pipelined apply+run.
-                if parallel_enabled
-                    && uncached_count >= 3
+                if (stale_early || parallel_enabled && uncached_count >= 3)
                     && let Some(roots_slice) = roots.as_deref()
                 {
                     let mut ready: Vec<usize> = (offset..run_len)
@@ -1829,7 +1878,8 @@ fn eval_cold_miss(
                         })
                         .collect();
                     let worth_parallel = ready.len() >= 2
-                        || (pool.is_some() && ready.len() == 1 && ready[0] > offset);
+                        || (pool.is_some() && ready.len() == 1 && ready[0] > offset)
+                        || (stale_early && ready.iter().any(|&idx| idx > offset));
                     if worth_parallel {
                         // Sort ready queue: (is_provider || >=20KB) first by size DESC,
                         // then smaller non-provider modules by original offset ASC so the
@@ -1865,7 +1915,12 @@ fn eval_cold_miss(
                                         .saturating_sub(2)
                                         .clamp(2, 8)
                                 });
-                            let w = uncached_count.min(max_w);
+                            let w = if stale_early {
+                                stale.len()
+                            } else {
+                                uncached_count
+                            }
+                            .min(max_w);
                             par_workers = par_workers.max(w);
                             par_pool_inits += w;
                             pool = Some(ParallelCompilePool::new(
@@ -1929,13 +1984,11 @@ fn eval_cold_miss(
                     let cached_hit = resolved_mod.as_ref().and_then(|canonical| {
                         let ModHotRead {
                             hot,
-                            mtime,
+                            mtime: _,
                             cold_ref,
                         } = predecoded_hots[offset].take()?;
-                        let valid = hot.is_valid(engine, mtime, &deferred.providers, &mut |req| {
-                            resolve_memo.resolve(roots.as_deref(), &req.requester, &req.spec)
-                        });
-                        if !valid {
+                        // Its files were checked above; a stale unit's image was dropped there.
+                        if !hot.fits_engine(engine, &deferred.providers) {
                             return None;
                         }
                         let prog = engine
