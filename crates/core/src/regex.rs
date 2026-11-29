@@ -1624,44 +1624,162 @@ kernel!(cstrncmp,(h,a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
     }
     result
 });
+static CSTRCHR_IC_SCALAR_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Dump ignorecase scalar-byte scan count if `RVI_REGEX_IC_STATS_PATH` is set.
+pub fn dump_regex_ic_stats() {
+    if let Ok(path) = std::env::var("RVI_REGEX_IC_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = CSTRCHR_IC_SCALAR_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"scalar_bytes\":{count}}}\n"));
+    }
+}
+
+/// Find the first byte in `haystack` matching ASCII letter `lower` (`b'a'..=b'z'`)
+/// case-insensitively (`(b | 0x20) == lower`). When `stop_non_ascii` is true (needed
+/// for `b'k'`/`b's'` whose Unicode case-folding has non-ASCII preimages U+212A/U+017F),
+/// also stops at the first byte `>= 0x80` so the caller can decode UTF-8.
+#[inline]
+fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> Option<usize> {
+    debug_assert!(lower.is_ascii_lowercase());
+    let len = haystack.len();
+    let ptr = haystack.as_ptr();
+    let mut i = 0usize;
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{
+            vceqq_u8, vcgeq_u8, vdupq_n_u8, vget_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8,
+            vreinterpret_u64_u8, vreinterpretq_u16_u8, vshrn_n_u16,
+        };
+        // SAFETY: NEON is mandatory on aarch64; `i + 16 <= len` guarantees 16 readable bytes.
+        unsafe {
+            let v_case = vdupq_n_u8(0x20);
+            let v_lower = vdupq_n_u8(lower);
+            let v_hi = vdupq_n_u8(0x80);
+            while i + 16 <= len {
+                let v = vld1q_u8(ptr.add(i));
+                let mut eq = vceqq_u8(vorrq_u8(v, v_case), v_lower);
+                if stop_non_ascii {
+                    eq = vorrq_u8(eq, vcgeq_u8(v, v_hi));
+                }
+                if vmaxvq_u8(eq) != 0 {
+                    let nibbles = vshrn_n_u16(vreinterpretq_u16_u8(eq), 4);
+                    let mask = vget_lane_u64(vreinterpret_u64_u8(nibbles), 0);
+                    return Some(i + (mask.trailing_zeros() as usize >> 2));
+                }
+                i += 16;
+            }
+        }
+    }
+
+    // Portable 8-byte SWAR loop (handles non-aarch64 and 8..15-byte NEON tails).
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const CASE: u64 = 0x2020_2020_2020_2020;
+    let target = LO * u64::from(lower);
+    while i + 8 <= len {
+        // SAFETY: `i + 8 <= len` guarantees 8 readable bytes.
+        let word = unsafe { ptr.add(i).cast::<u64>().read_unaligned() };
+        let diff = (word | CASE) ^ target;
+        let mut hit = diff.wrapping_sub(LO) & !diff & HI;
+        if stop_non_ascii {
+            hit |= word & HI;
+        }
+        if hit != 0 {
+            #[cfg(target_endian = "little")]
+            let lane = (hit.trailing_zeros() >> 3) as usize;
+            #[cfg(target_endian = "big")]
+            let lane = (hit.leading_zeros() >> 3) as usize;
+            return Some(i + lane);
+        }
+        i += 8;
+    }
+
+    while i < len {
+        let b = haystack[i];
+        if (b | 0x20) == lower || (stop_non_ascii && b >= 0x80) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+unsafe fn cstrchr_known_len(h: &RegexHost, s: *const u8, len: usize, c: i32) -> *mut u8 {
+    // SAFETY: caller guarantees `s` points to a NUL-terminated string of at least `len` bytes
+    // and `h` is a valid process-lifetime `RegexHost`.
+    unsafe {
+        if !(*h.rex()).ic {
+            if c <= 0 {
+                return ptr::null_mut();
+            }
+            if c < 128 {
+                return crate::ffi::libc_ext::memchr(s.cast(), c, len).cast::<u8>();
+            }
+            return find_char(h, s, c);
+        }
+        if (65..=90).contains(&c) || (97..=122).contains(&c) {
+            let lower = (c as u8) | 0x20;
+            let stop_non_ascii = matches!(lower, b'k' | b's');
+            let slice = core::slice::from_raw_parts(s, len);
+            let mut pos = 0usize;
+            while pos < len {
+                let Some(off) = memchr_ic_ascii_letter(&slice[pos..], lower, stop_non_ascii) else {
+                    return ptr::null_mut();
+                };
+                let idx = pos + off;
+                let b = slice[idx];
+                if b < 128 {
+                    return s.add(idx).cast_mut();
+                }
+                let p = s.add(idx);
+                let decoded = utf8::reovim_utf_ptr2char(p);
+                if (decoded < 128 || decoded != i32::from(b)) && h.fold(decoded) == i32::from(lower)
+                {
+                    return p.cast_mut();
+                }
+                pos = idx + cluster(h, p);
+            }
+            return ptr::null_mut();
+        }
+        if c <= 128 {
+            if c <= 0 {
+                return ptr::null_mut();
+            }
+            return crate::ffi::libc_ext::memchr(s.cast(), c, len).cast::<u8>();
+        }
+        let lower = h.fold(c);
+        let mut p = s;
+        while *p != 0 {
+            while *p != 0 && *p < 128 {
+                CSTRCHR_IC_SCALAR_BYTES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let byte = i32::from(*p);
+                if literal_fold(h, byte) == lower {
+                    return p.cast_mut();
+                }
+                p = p.add(if *p.add(1) < 128 { 1 } else { cluster(h, p) });
+            }
+            if *p == 0 {
+                break;
+            }
+            let decoded = utf8::reovim_utf_ptr2char(p);
+            if (decoded < 128 || decoded != i32::from(*p)) && h.fold(decoded) == lower {
+                return p.cast_mut();
+            }
+            p = p.add(cluster(h, p));
+        }
+        ptr::null_mut()
+    }
+}
+
 kernel!(cstrchr,(h,s:*const u8,c:i32)->*mut u8, {
     if !(*h.rex()).ic {
         return find_char(h, s, c);
     }
-    let (other, lower) = if c > 128 {
-        let folded = h.fold(c);
-        (folded, folded)
-    } else if (65..=90).contains(&c) {
-        (c + 32, c + 32)
-    } else if (97..=122).contains(&c) {
-        (c - 32, c)
-    } else {
-        return find_char(h, s, c);
-    };
-    let mut p = s;
-    while *p != 0 {
-        // Scan ASCII without decoding or crossing the ABI for each byte.
-        // A following non-ASCII byte may compose with this base character.
-        while *p != 0 && *p < 128 {
-            let byte = i32::from(*p);
-            if (c > 128 && literal_fold(h, byte) == lower)
-                || (c <= 128 && (byte | 32) == lower) {
-                return p.cast_mut();
-            }
-            p = p.add(if *p.add(1) < 128 { 1 } else { cluster(h, p) });
-        }
-        if *p == 0 { break; }
-        let decoded = utf8::reovim_utf_ptr2char(p);
-        if c > 128 || decoded > 128 {
-            if (decoded < 128 || decoded != i32::from(*p)) && h.fold(decoded) == lower {
-                return p.cast_mut();
-            }
-        } else if i32::from(*p) == c || i32::from(*p) == other {
-            return p.cast_mut();
-        }
-        p = p.add(cluster(h, p))
-    }
-    ptr::null_mut()
+    let len = garray::string_len(s);
+    cstrchr_known_len(h, s, len, c)
 });
 kernel!(fill_submatch_list,(h,argc:i32,argv:*mut Value,skip:i32,function:*mut c_void)->i32, {
     let (mut count, mut varargs) = (0, false);
@@ -4152,11 +4270,26 @@ mod layout_tests {
     }
 }
 kernel!(skip_to_start,(h,c:i32,col:*mut i32)->i32, {
-    let p = cstrchr(h, (*h.rex()).line.offset(*col as isize), c);
+    let r = h.rex();
+    let p = if (*r).single.is_null() {
+        let total_len = line_len(h, (*r).line_number);
+        if *col >= total_len {
+            ptr::null_mut()
+        } else {
+            cstrchr_known_len(
+                h,
+                (*r).line.offset(*col as isize),
+                (total_len - *col) as usize,
+                c,
+            )
+        }
+    } else {
+        cstrchr(h, (*r).line.offset(*col as isize), c)
+    };
     if p.is_null() {
         0
     } else {
-        *col = p.offset_from((*h.rex()).line) as i32;
+        *col = p.offset_from((*r).line) as i32;
         1
     }
 });
@@ -4240,7 +4373,9 @@ kernel!(find_match_text,(h,start:*mut i32,first:i32,text:*mut u8)->i32, {
     let mut col = *start;
     let first_len = char_bytes(first);
     let len = garray::string_len(text);
-    let ascii = !(*r).ic && core::slice::from_raw_parts(text, len).is_ascii();
+    let text_is_ascii = core::slice::from_raw_parts(text, len).is_ascii();
+    let ascii = !(*r).ic && text_is_ascii;
+    let ascii_ic = (*r).ic && text_is_ascii;
     let exact = !(*r).ic && (ascii || complete_literal_tail(text, len));
     loop {
         let mut first_bytes = first_len;
@@ -4255,6 +4390,46 @@ kernel!(find_match_text,(h,start:*mut i32,first:i32,text:*mut u8)->i32, {
             matched = compare_bytes(text, b, len) == 0;
             if matched {
                 b = b.add(len)
+            }
+        } else if ascii_ic {
+            let mut i = 0usize;
+            let mut non_ascii = false;
+            let mut same = true;
+            while i < len {
+                let bb = *b.add(i);
+                if bb == 0 {
+                    same = false;
+                    break;
+                }
+                if bb >= 128 {
+                    non_ascii = true;
+                    break;
+                }
+                if !bb.eq_ignore_ascii_case(&*text.add(i)) {
+                    same = false;
+                    break;
+                }
+                i += 1;
+            }
+            if !non_ascii {
+                matched = same;
+                if matched {
+                    b = b.add(len);
+                }
+            } else {
+                let mut a = text;
+                let mut u_same = true;
+                while *a != 0 {
+                    let (n, c) = utf8::decode_with_length(a);
+                    let (m, d) = utf8::decode_with_length(b);
+                    if c != d && literal_fold(h, c) != literal_fold(h, d) {
+                        u_same = false;
+                        break;
+                    }
+                    a = a.add(n);
+                    b = b.add(m);
+                }
+                matched = u_same;
             }
         } else if exact && compare_bytes(text, b, len) == 0 {
             // Byte-identical complete sequences need no Unicode decoding.
@@ -6068,5 +6243,241 @@ pub(crate) mod direct {
 
     pub(crate) unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
         unsafe { reovim_regtilde(source, magic, preview, crate::host_tables::regex()) }
+    }
+}
+
+/// SIMD-accelerated per-line pre-filter extracted from a compiled `NfaProg`.
+///
+/// When `SearchFastFilter::from_multi_match` returns `Some`, a buffer line slice `&line[col..len]`
+/// cannot match the regex unless `line_may_match` returns `true`. Returning `true` still delegates
+/// to `reovim_vim_regexec_multi`, preserving every Vim match semantic bit-for-bit.
+#[derive(Copy, Clone)]
+pub(crate) struct SearchFastFilter {
+    prog: *mut Prog,
+    first: u8,
+    tail: *const u8,
+    tail_len: usize,
+    ic: bool,
+    stop_non_ascii: bool,
+}
+
+impl SearchFastFilter {
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn from_nfa_fields(
+        prog: *mut Prog,
+        anchored: i32,
+        first: i32,
+        flags: u32,
+        caller_ic: bool,
+        text: *const u8,
+        text_len: usize,
+        text_is_ascii: bool,
+    ) -> Option<Self> {
+        if anchored != 0
+            || flags & 8 != 0
+            || !(1..128).contains(&first)
+            || first == i32::from(b'\n')
+        {
+            return None;
+        }
+        let ic = if flags & 1 != 0 {
+            true
+        } else if flags & 2 != 0 {
+            false
+        } else {
+            caller_ic
+        };
+        let first_byte = first as u8;
+        if ic && first_byte.is_ascii_alphabetic() {
+            let lower = first_byte | 0x20;
+            let stop_non_ascii = matches!(lower, b'k' | b's');
+            let (tail, tail_len) = if !text.is_null() && text_len > 0 && text_is_ascii {
+                (text, text_len)
+            } else {
+                (ptr::null(), 0)
+            };
+            return Some(Self {
+                prog,
+                first: lower,
+                tail,
+                tail_len,
+                ic: true,
+                stop_non_ascii,
+            });
+        }
+        let (tail, tail_len) = if !ic && !text.is_null() && text_len > 0 && text_is_ascii {
+            (text, text_len)
+        } else {
+            (ptr::null(), 0)
+        };
+        Some(Self {
+            prog,
+            first: first_byte,
+            tail,
+            tail_len,
+            ic: false,
+            stop_non_ascii: false,
+        })
+    }
+
+    /// Extract a fast pre-filter from `matched` if `matched.prog` is a compatible `NfaProg`.
+    ///
+    /// # Safety
+    /// `h` and `matched` must be valid for the current regex execution, and `matched.prog`
+    /// must remain alive while the returned filter is used.
+    #[inline]
+    pub(crate) unsafe fn from_multi_match(h: &RegexHost, matched: &MultiMatch) -> Option<Self> {
+        // SAFETY: caller guarantees `h` and `matched` are valid and `matched.prog` is live.
+        unsafe {
+            let prog = matched.prog;
+            if prog.is_null() || (*prog).engine.cast_const() != h.nfa_engine() {
+                return None;
+            }
+            let nfa = prog.cast::<NfaProg>();
+            let text = (*nfa).text.cast_const();
+            let (text_len, text_is_ascii) = if !text.is_null() && *text != 0 {
+                let len = garray::string_len(text);
+                let ascii = core::slice::from_raw_parts(text, len).is_ascii();
+                (len, ascii)
+            } else {
+                (0, false)
+            };
+            Self::from_nfa_fields(
+                prog,
+                (*nfa).anchored,
+                (*nfa).first,
+                (*nfa).flags,
+                matched.ic != 0,
+                text,
+                text_len,
+                text_is_ascii,
+            )
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn matches_prog(&self, prog: *mut Prog) -> bool {
+        self.prog == prog
+    }
+
+    /// Returns `false` if `line[col..len]` provably cannot contain a match for `self.prog`.
+    ///
+    /// # Safety
+    /// `line` must point to at least `len` readable bytes.
+    #[inline]
+    pub(crate) unsafe fn line_may_match(&self, line: *const u8, len: usize, col: usize) -> bool {
+        // SAFETY: caller guarantees `line` has at least `len` readable bytes and `self.tail`
+        // points to `self.tail_len` live bytes from the compiled `NfaProg`.
+        unsafe {
+            if col >= len {
+                return false;
+            }
+            let slice = core::slice::from_raw_parts(line.add(col), len - col);
+            if self.ic {
+                let mut pos = 0usize;
+                while pos < slice.len() {
+                    let Some(off) =
+                        memchr_ic_ascii_letter(&slice[pos..], self.first, self.stop_non_ascii)
+                    else {
+                        return false;
+                    };
+                    let idx = pos + off;
+                    if slice[idx] >= 128 {
+                        return true;
+                    }
+                    if self.tail_len == 0 {
+                        return true;
+                    }
+                    let rest = &slice[idx + 1..];
+                    if rest.len() < self.tail_len {
+                        return false;
+                    }
+                    let tail = core::slice::from_raw_parts(self.tail, self.tail_len);
+                    let cand = &rest[..self.tail_len];
+                    if cand.iter().any(|&b| b >= 128) || cand.eq_ignore_ascii_case(tail) {
+                        return true;
+                    }
+                    pos = idx + 1;
+                }
+                return false;
+            }
+            if self.tail_len == 0 {
+                return !crate::ffi::libc_ext::memchr(
+                    slice.as_ptr().cast(),
+                    i32::from(self.first),
+                    slice.len(),
+                )
+                .is_null();
+            }
+            let need = self.tail_len + 1;
+            let tail = core::slice::from_raw_parts(self.tail, self.tail_len);
+            let mut cur = slice.as_ptr();
+            let end = cur.add(slice.len());
+            loop {
+                let rem = end.offset_from(cur) as usize;
+                if rem < need {
+                    return false;
+                }
+                let hit = crate::ffi::libc_ext::memchr(
+                    cur.cast(),
+                    i32::from(self.first),
+                    rem - self.tail_len,
+                )
+                .cast::<u8>();
+                if hit.is_null() {
+                    return false;
+                }
+                if core::slice::from_raw_parts(hit.add(1), self.tail_len) == tail {
+                    return true;
+                }
+                cur = hit.add(1);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod rs071_simd_ic_tests {
+    use super::*;
+
+    #[test]
+    fn memchr_ic_ascii_letter_matches_across_lengths_and_alignments() {
+        let mut buf = vec![b'x'; 73];
+        assert_eq!(memchr_ic_ascii_letter(&buf, b'f', false), None);
+        for pos in [0, 1, 7, 8, 15, 16, 17, 31, 32, 63, 72] {
+            buf.fill(b'x');
+            buf[pos] = if pos % 2 == 0 { b'f' } else { b'F' };
+            assert_eq!(memchr_ic_ascii_letter(&buf, b'f', false), Some(pos));
+        }
+        let boundary = b"@`[{\x7f\x80\xff";
+        for ch in b'a'..=b'z' {
+            assert_eq!(memchr_ic_ascii_letter(boundary, ch, false), None);
+        }
+        let utf8_line = "pre \u{212A}elvin".as_bytes();
+        assert_eq!(memchr_ic_ascii_letter(utf8_line, b'k', true), Some(4));
+        assert_eq!(memchr_ic_ascii_letter(utf8_line, b'f', false), None);
+    }
+
+    #[test]
+    fn search_fast_filter_ic_and_exact() {
+        let tail = b"oobar";
+        let f = SearchFastFilter::from_nfa_fields(
+            ptr::null_mut(),
+            0,
+            i32::from(b'f'),
+            0,
+            true,
+            tail.as_ptr(),
+            tail.len(),
+            true,
+        )
+        .expect("ic filter");
+        // SAFETY: all slices are valid stack literals.
+        unsafe {
+            assert!(f.line_may_match(b"prefix FoObAr suffix".as_ptr(), 20, 0));
+            assert!(!f.line_may_match(b"prefix foobaz suffix".as_ptr(), 20, 0));
+            assert!(!f.line_may_match(b"no match at all".as_ptr(), 15, 0));
+        }
     }
 }

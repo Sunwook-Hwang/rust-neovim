@@ -1614,6 +1614,8 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         let mut break_loop = false;
         let mut found;
         let mut line_number;
+        let mut fast_filter = crate::regex::SearchFastFilter::from_multi_match(regex, matched);
+        let mut skipped_fast: u32 = 0;
         loop {
             let char_len = if (*pos).col == i32::MAX {
                 0
@@ -1674,6 +1676,27 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                     } else {
                         0
                     };
+                    if let Some(ref filter) = fast_filter {
+                        if filter.matches_prog(matched.prog) {
+                            let raw_line =
+                                crate::storage::memline::native::ml_get_buf(buf, line_number);
+                            let raw_len =
+                                crate::regex::reovim_regex_line_len(buf, line_number) as usize;
+                            if !filter.line_may_match(raw_line, raw_len, col.max(0) as usize) {
+                                skipped_fast = skipped_fast.wrapping_add(1);
+                                if skipped_fast & 0xfff == 0 {
+                                    crate::input::os::reovim_os_breakcheck(ptr::null());
+                                    if *regex.got_int() {
+                                        break;
+                                    }
+                                }
+                                next_line!();
+                            }
+                        } else {
+                            fast_filter =
+                                crate::regex::SearchFastFilter::from_multi_match(regex, matched);
+                        }
+                    }
                     let mut nmatched = reovim_vim_regexec_multi(
                         matched,
                         win,
