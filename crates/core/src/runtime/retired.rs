@@ -6,7 +6,6 @@ use super::{
     commands::{self, Commands},
     complete, defaults,
     engine::Layout as EngineLayout,
-    fdopen, fgets,
     lines::{self, Layout as CookieLayout},
     named, pack,
     reader::{self, Reader},
@@ -430,20 +429,6 @@ unsafe extern "C-unwind" fn source_time_message(name: *const u8, start: *mut u64
 
 unsafe extern "C" fn source_check_stack(_before: i32) {}
 
-unsafe extern "C" fn source_fgets(fp: *mut c_void, buf: *mut u8, capacity: i32) -> i32 {
-    unsafe {
-        if !fgets(buf, capacity, fp).is_null() {
-            return 1;
-        }
-        let err = std::io::Error::last_os_error();
-        if err.kind() == std::io::ErrorKind::Interrupted {
-            -1
-        } else {
-            0
-        }
-    }
-}
-
 unsafe extern "C-unwind" fn source_separator_warning() {}
 
 unsafe impl Send for CookieLayout {}
@@ -524,7 +509,7 @@ static READER: Reader = Reader {
     conversion: offset_of!(SourceCookie, conv),
     format: READER_FORMAT_OFF,
     error: READER_ERROR_OFF,
-    read: source_fgets,
+    read: super::script_bytes::script_read_line,
     warn_separator: source_separator_warning,
 };
 
@@ -551,8 +536,6 @@ pub(super) fn commands_host() -> &'static Commands {
         modifiers: CMDMOD.cast(),
         options_script: c"$VIMRUNTIME/scripts/optwin.lua".as_ptr().cast_mut().cast(),
         open_flags: OPEN_FLAGS,
-        read_mode: c"rb".as_ptr().cast(),
-        open_stream: fdopen,
         add_modifiers: add_win_cmd_modifiers_wrap,
         error: source_command_error,
     })

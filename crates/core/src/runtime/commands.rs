@@ -26,8 +26,6 @@ pub(super) struct Commands {
     pub(super) modifiers: *const c_void,
     pub(super) options_script: *mut u8,
     pub(super) open_flags: i32,
-    pub(super) read_mode: *const u8,
-    pub(super) open_stream: unsafe extern "C" fn(i32, *const u8) -> *mut c_void,
     pub(super) add_modifiers: unsafe extern "C" fn(*mut u8, *const c_void, *mut bool) -> usize,
     pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
@@ -157,7 +155,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_options() {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_fopen_noinh_readbin(filename: *const u8) -> *mut c_void {
+/// Opens `filename` for `:source` (RS-018); it is read whole on the first line request.
+/// Null if it cannot be opened.
+pub(super) unsafe extern "C" fn reovim_open_script(filename: *const u8) -> *mut c_void {
     unsafe {
         let h = super::retired::commands_host();
         let fd = crate::filesystem::reovim_os_open(filename, h.open_flags, 0);
@@ -165,7 +165,7 @@ pub(super) unsafe extern "C" fn reovim_fopen_noinh_readbin(filename: *const u8) 
             return ptr::null_mut();
         }
         crate::filesystem::descriptors::os_set_cloexec(fd);
-        (h.open_stream)(fd, h.read_mode)
+        Box::into_raw(Box::new(super::script_bytes::ScriptBytes::from_fd(fd))).cast()
     }
 }
 

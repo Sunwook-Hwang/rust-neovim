@@ -77,7 +77,6 @@ pub(super) struct Layout {
 
 use crate::{
     autocmd::retired::has_autocmd,
-    ffi::libc_ext::fclose,
     profile_retired::{profile_end, profile_start, profile_sub_wait, time_pop},
     shada::{verbose_enter, verbose_leave},
     value::expression::evaluator::debugger::retired::{
@@ -288,11 +287,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         if engine_reads_path {
             opened = crate::filesystem::reovim_os_file_is_readable(name);
         } else if !opened {
-            cookie.file = super::commands::reovim_fopen_noinh_readbin(name);
+            cookie.file = super::commands::reovim_open_script(name);
             opened = !cookie.file.is_null();
         }
         if !opened && check_other && alternate_rc(name) {
-            cookie.file = super::commands::reovim_fopen_noinh_readbin(name);
+            cookie.file = super::commands::reovim_open_script(name);
             opened = !cookie.file.is_null();
         }
         if !opened {
@@ -444,7 +443,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             prof_child_exit(&mut wait);
         }
         if !cookie.file.is_null() {
-            fclose(cookie.file);
+            super::script_bytes::close_script(cookie.file);
         }
         if cookie.from_memory {
             ga_clear_strings(&mut cookie.lines);
