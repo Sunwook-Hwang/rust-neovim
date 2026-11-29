@@ -1369,15 +1369,18 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     })
 }
 
+static PAR_IMAGES_REJECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn dump_cold_stats() {
     if let Some(path) = std::env::var_os("RVI_STEEL_COLD_STATS_PATH")
         && !path.is_empty()
     {
         let copied = steel::compiler::compiler::lifted_shadow_names_copied();
         let checks = steel::steel_vm::engine::module_image_file_checks();
+        let rejected = PAR_IMAGES_REJECTED.load(std::sync::atomic::Ordering::Relaxed);
         let _ = std::fs::write(
             path,
-            format!("{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks}}}\n"),
+            format!("{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected}}}\n"),
         );
     }
 }
@@ -1542,14 +1545,28 @@ fn eval_cold_miss(
                                     max_dep[idx] = Some(
                                         max_dep[idx].map_or(provider_idx, |m| m.max(provider_idx)),
                                     );
+                                } else if provider_idx > idx {
+                                    // This unit loads a later unit's module itself. Compiling
+                                    // the later unit before this one is applied would build
+                                    // that module twice and reject the second image.
+                                    max_dep[provider_idx] =
+                                        Some(max_dep[provider_idx].map_or(idx, |m| m.max(idx)));
                                 }
                             } else if seen_local.insert(dep_path.clone()) {
-                                if cur == *mod_file {
-                                    ext_counts
-                                        .entry(dep_path.clone())
-                                        .and_modify(|e| e.1 += 1)
-                                        .or_insert((dep_spec.clone(), 1));
-                                }
+                                // Count every module a unit reaches, not only its direct
+                                // requires: one shared through other modules would otherwise
+                                // be built into several worker images, and all but the first
+                                // would be rejected and recompiled on this thread. A transitive
+                                // spec is relative to its requester, so it is required by path.
+                                let spec = if cur == *mod_file {
+                                    dep_spec.clone()
+                                } else {
+                                    dep_path.to_string_lossy().into_owned()
+                                };
+                                ext_counts
+                                    .entry(dep_path.clone())
+                                    .and_modify(|e| e.1 += 1)
+                                    .or_insert((spec, 1));
                                 stack.push(dep_path.clone());
                             }
                         }
@@ -1675,6 +1692,7 @@ fn eval_cold_miss(
                 } else {
                     None
                 };
+                let had_par_img = par_img.is_some();
                 let unit_prog = if let Some(mod_img) = par_img
                     && mod_img.fits_engine(engine, &deferred.providers)
                     && let Ok(prog) =
@@ -1690,6 +1708,9 @@ fn eval_cold_miss(
                     }
                     prog
                 } else {
+                    if had_par_img {
+                        PAR_IMAGES_REJECTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     let cached_hit = resolved_mod.as_ref().and_then(|canonical| {
                         let ModHotRead {
                             hot,
