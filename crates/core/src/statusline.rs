@@ -1574,7 +1574,7 @@ pub struct ItemValue {
 pub unsafe extern "C" fn reovim_stl_output_item(
     output: *mut *mut u8,
     output_end: *mut u8,
-    items: *mut StatusItem,
+    _items: *mut StatusItem,
     current: *mut i32,
     previous_flag: *mut bool,
     previous_item: *mut bool,
@@ -1585,7 +1585,8 @@ pub unsafe extern "C" fn reovim_stl_output_item(
     unsafe {
         let h = &*host;
         let v = &*value;
-        let item = items.add(*current as usize);
+        let item = item_at_current(h, current);
+        let items = (*h.builder()).items;
         (*item).start = *output;
         (*item).kind = 0;
         let mut minimum = v.minimum;
@@ -1741,7 +1742,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
         }
         *current += 1;
         if v.left_number {
-            let item = items.add(*current as usize);
+            let item = item_at_current(h, current);
             (*item).kind = 3;
             (*item).start = *output;
             *current += 1;
@@ -2238,7 +2239,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
     output: *mut u8,
     temporary: *mut u8,
     column: *mut StatusColumn,
-    items: *mut StatusItem,
+    _items: *mut StatusItem,
     current: *mut i32,
     line_number: *mut i32,
     value: *mut ItemValue,
@@ -2280,7 +2281,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                     };
                     v.left_number = relative_number && number && relative == 0;
                     if !v.left_number {
-                        let item = items.add(*current as usize);
+                        let item = item_at_current(h, current);
                         (*item).kind = 3;
                         (*item).start = output;
                         *current += 1;
@@ -2337,7 +2338,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 (*column).fold_columns.as_mut_ptr(),
                 folds.as_mut_ptr(),
             );
-            (*items.add(*current as usize)).minimum =
+            (*item_at_current(h, current)).minimum =
                 -if crate::drawline::reovim_use_cursor_line_highlight(win, *line_number, h.lines())
                 {
                     crate::drawline::CURSOR_FOLD_HIGHLIGHT
@@ -2351,7 +2352,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
         }
         let mut length = 0;
         for index in 0..width {
-            let item = items.add(*current as usize);
+            let item = item_at_current(h, current);
             (*item).start = output.add(length);
             if fold_width == 0 {
                 let sign = (*column).signs.add(index as usize);
@@ -2398,6 +2399,26 @@ pub struct BuilderState {
     pub separators: *mut i32,
     pub current: i32,
 }
+/// The builder item at `*current`, growing the builder arrays first when `*current` has
+/// reached their capacity. `%s`, `%C` and a left-aligned `%l` add items mid-format, after
+/// the per-format-byte growth check in `reovim_build_stl_str_hl` (Neovim 04197decd6).
+/// Growth moves the arrays, so callers must not keep an older `items` pointer.
+///
+/// # Safety
+/// `current` is the builder's own `current` and the builder arrays are allocated.
+unsafe fn item_at_current(h: &StatusHost, current: *mut i32) -> *mut StatusItem {
+    // SAFETY: the builder is the module's single static state and its arrays are live
+    // (callers run inside `reovim_build_stl_str_hl`); growth keeps `current < capacity`.
+    unsafe {
+        let state = h.builder();
+        debug_assert!(ptr::eq(current, &raw mut (*state).current));
+        if (*state).current >= (*state).capacity as i32 {
+            allocate_builder(h, true);
+        }
+        (*state).items.add((*state).current as usize)
+    }
+}
+
 unsafe fn allocate_builder(h: &StatusHost, grow: bool) {
     unsafe {
         let state = h.builder();
