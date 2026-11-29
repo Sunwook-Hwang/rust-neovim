@@ -3,7 +3,6 @@ use super::{
     Pointers,
     stream::{MatchArgs, SearchInfo, State},
 };
-use crate::ffi::libc_ext::fclose;
 use crate::ffi::libc_ext::snprintf;
 use core::{ffi::c_void, mem, ptr};
 unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut u8) {
@@ -293,7 +292,7 @@ pub(crate) unsafe fn reovim_tag_in_file(
         {
             return;
         }
-        (*s).file = crate::filesystem::reovim_os_fopen((*s).filename, c"r".as_ptr().cast());
+        (*s).file = super::stream::open_tag_reader((*s).filename);
         if (*s).file.is_null() {
             return;
         }
@@ -304,7 +303,7 @@ pub(crate) unsafe fn reovim_tag_in_file(
         (*s).state = 0;
         all(s, args.as_mut_ptr(), buffer_file, frame);
         if !(*s).file.is_null() {
-            fclose((*s).file);
+            super::stream::close_tag_reader((*s).file);
             (*s).file = ptr::null_mut();
         }
         if (*s).conversion.kind != 0 {

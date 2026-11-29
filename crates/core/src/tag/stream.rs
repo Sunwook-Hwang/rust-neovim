@@ -2,6 +2,17 @@
 use super::Pattern;
 use crate::{garray::GArray, hashtab::HashTable};
 use core::{ffi::c_void, mem, ptr};
+
+static TAG_FILE_READS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Counts tag-file reads from disk; with `RVI_TAG_STATS` set, writes the running total there.
+pub(super) fn note_tag_file_read() {
+    static STATS_PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let total = TAG_FILE_READS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
+    if let Some(path) = STATS_PATH.get_or_init(|| std::env::var("RVI_TAG_STATS").ok()) {
+        let _ = std::fs::write(path, format!("{total}\n"));
+    }
+}
 #[repr(C)]
 pub struct Conversion {
     pub kind: i32,
@@ -56,40 +67,163 @@ pub struct State {
 pub(super) const BUFFER_NAME: usize = 176;
 const MAX_PATH: usize = 4096;
 const LINE_SIZE: i32 = 512;
-#[cfg(windows)]
-use crate::ffi::libc_ext::{_fseeki64, _ftelli64};
-use crate::ffi::libc_ext::{fseek, strncmp};
-#[cfg(unix)]
-use crate::ffi::libc_ext::{fseeko, ftello};
+use crate::ffi::libc_ext::strncmp;
+use std::cell::RefCell;
+use std::ffi::CStr;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+const MAX_CACHED_TAG_FILES: usize = 128;
+const MAX_CACHED_FILE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CACHED_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+
+struct CachedTagFile {
+    path: Vec<u8>,
+    len: u64,
+    mtime: Option<SystemTime>,
+    data: Arc<[u8]>,
+}
+
+struct TagReader {
+    data: Arc<[u8]>,
+    pos: usize,
+}
+
+thread_local! {
+    static TAG_CACHE: RefCell<Vec<CachedTagFile>> = const { RefCell::new(Vec::new()) };
+}
+
+fn load_cached_tag_bytes(path_bytes: &[u8]) -> Option<Arc<[u8]>> {
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::path::Path::new(std::ffi::OsStr::from_bytes(path_bytes))
+    };
+    #[cfg(not(unix))]
+    let path = std::path::Path::new(core::str::from_utf8(path_bytes).ok()?);
+
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+
+    let hit = TAG_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(pos) = cache.iter().position(|e| e.path.as_slice() == path_bytes) {
+            if cache[pos].len == len && cache[pos].mtime == mtime {
+                let data = Arc::clone(&cache[pos].data);
+                if pos + 1 != cache.len() {
+                    let entry = cache.remove(pos);
+                    cache.push(entry);
+                }
+                return Some(data);
+            }
+            cache.remove(pos);
+        }
+        None
+    });
+    if hit.is_some() {
+        return hit;
+    }
+
+    let data: Arc<[u8]> = Arc::from(std::fs::read(path).ok()?);
+    note_tag_file_read();
+    if data.len() <= MAX_CACHED_FILE_BYTES {
+        TAG_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let mut total: usize = cache.iter().map(|e| e.data.len()).sum();
+            while !cache.is_empty()
+                && (cache.len() >= MAX_CACHED_TAG_FILES
+                    || total + data.len() > MAX_CACHED_TOTAL_BYTES)
+            {
+                let evicted = cache.remove(0);
+                total = total.saturating_sub(evicted.data.len());
+            }
+            cache.push(CachedTagFile {
+                path: path_bytes.to_vec(),
+                len,
+                mtime,
+                data: Arc::clone(&data),
+            });
+        });
+    }
+    Some(data)
+}
+
+pub(super) unsafe fn open_tag_reader(filename: *const u8) -> *mut c_void {
+    if filename.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Caller passes a NUL-terminated path string.
+    let path_bytes = unsafe { CStr::from_ptr(filename.cast()).to_bytes() };
+    if path_bytes.is_empty() {
+        return ptr::null_mut();
+    }
+    let Some(data) = load_cached_tag_bytes(path_bytes) else {
+        return ptr::null_mut();
+    };
+    Box::into_raw(Box::new(TagReader { data, pos: 0 })).cast()
+}
+
+pub(super) unsafe fn close_tag_reader(fp: *mut c_void) {
+    if !fp.is_null() {
+        // SAFETY: `fp` was created by `open_tag_reader`.
+        unsafe { drop(Box::from_raw(fp.cast::<TagReader>())) };
+    }
+}
+
 #[inline]
 pub(super) unsafe fn seek_file(fp: *mut c_void, offset: i64, origin: i32) -> i32 {
-    #[cfg(unix)]
-    unsafe {
-        fseeko(fp, offset, origin)
-    }
-    #[cfg(windows)]
-    unsafe {
-        _fseeki64(fp, offset, origin)
-    }
+    // SAFETY: `fp` is a live `TagReader` from `open_tag_reader`.
+    let r = unsafe { &mut *fp.cast::<TagReader>() };
+    let target = match origin {
+        0 => offset,
+        2 => r.data.len() as i64 + offset,
+        _ => r.pos as i64 + offset,
+    };
+    r.pos = target.clamp(0, r.data.len() as i64) as usize;
+    0
 }
+
 #[inline]
 pub(super) unsafe fn tell_file(fp: *mut c_void) -> i64 {
-    #[cfg(unix)]
-    unsafe {
-        ftello(fp)
-    }
-    #[cfg(windows)]
-    unsafe {
-        _ftelli64(fp)
-    }
+    // SAFETY: `fp` is a live `TagReader` from `open_tag_reader`.
+    unsafe { (*fp.cast::<TagReader>()).pos as i64 }
 }
+
 #[inline]
 unsafe fn reset_file(fp: *mut c_void) -> i32 {
-    unsafe { fseek(fp, 0, 0) }
+    // SAFETY: `fp` is a live `TagReader` from `open_tag_reader`.
+    unsafe { (*fp.cast::<TagReader>()).pos = 0 };
+    0
 }
+
 #[inline]
-unsafe fn read_line(buf: *mut u8, size: i32, stream: *mut c_void) -> bool {
-    unsafe { crate::fileio::vim_fgets(buf, size, stream) }
+unsafe fn read_line(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
+    debug_assert!(size > 0);
+    // SAFETY: `fp` is a live `TagReader` and `buf` is writable for `size` bytes.
+    unsafe {
+        let r = &mut *fp.cast::<TagReader>();
+        if r.pos >= r.data.len() {
+            return true;
+        }
+        if size > 1 {
+            *buf.add(size as usize - 2) = 0;
+        }
+        let avail = &r.data[r.pos..];
+        let line_end = match avail.iter().position(|&b| b == b'\n') {
+            Some(p) => p + 1,
+            None => avail.len(),
+        };
+        let max_copy = (size as usize).saturating_sub(1);
+        let copy_len = line_end.min(max_copy);
+        ptr::copy_nonoverlapping(avail.as_ptr(), buf, copy_len);
+        *buf.add(copy_len) = 0;
+        r.pos += line_end;
+        false
+    }
 }
 #[inline]
 unsafe fn compare(a: *const u8, b: *const u8, n: usize) -> i32 {

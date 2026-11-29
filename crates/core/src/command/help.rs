@@ -592,12 +592,25 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
             if !target.is_null() && field::<i32>(field(target, 0, h), 3, h) > 0 {
                 crate::command::ex_docmd_retired::win_enter(target, true);
             } else {
-                let fd = retired::os_fopen(*h.helpfile(), c"rb".as_ptr().cast());
-                if fd.is_null() {
+                let helpfile_exists = !(*h.helpfile()).is_null() && {
+                    let bytes = core::ffi::CStr::from_ptr((*h.helpfile()).cast()).to_bytes();
+                    #[cfg(unix)]
+                    let exists = {
+                        use std::os::unix::ffi::OsStrExt as _;
+                        std::fs::metadata(std::ffi::OsStr::from_bytes(bytes))
+                            .is_ok_and(|m| m.is_file())
+                    };
+                    #[cfg(not(unix))]
+                    let exists = core::str::from_utf8(bytes)
+                        .ok()
+                        .and_then(|s| std::fs::metadata(s).ok())
+                        .is_some_and(|m| m.is_file());
+                    exists
+                };
+                if !helpfile_exists {
                     help_error(4, *h.helpfile(), ptr::null());
                     proceed = false;
                 } else {
-                    retired::fclose(fd);
                     n = id(h, 7);
                     if *h.modifier_split() == 0
                         && field::<i32>(window(h), 4, h) != *h.columns()
