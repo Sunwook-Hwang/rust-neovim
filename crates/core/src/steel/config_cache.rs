@@ -1380,7 +1380,9 @@ fn dump_cold_stats() {
         let rejected = PAR_IMAGES_REJECTED.load(std::sync::atomic::Ordering::Relaxed);
         let _ = std::fs::write(
             path,
-            format!("{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected}}}\n"),
+            format!(
+                "{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected}}}\n"
+            ),
         );
     }
 }
@@ -1521,6 +1523,7 @@ fn eval_cold_miss(
                     .collect();
                 let mut ext_counts: HashMap<PathBuf, (String, usize)> = HashMap::new();
                 let mut scanned_requires: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
+                let mut first_forward_loader: HashMap<usize, usize> = HashMap::new();
                 for (idx, maybe_path) in resolved.iter().enumerate() {
                     let Some(mod_file) = maybe_path else {
                         continue;
@@ -1551,6 +1554,16 @@ fn eval_cold_miss(
                                     // that module twice and reject the second image.
                                     max_dep[provider_idx] =
                                         Some(max_dep[provider_idx].map_or(idx, |m| m.max(idx)));
+                                    // Only the first unit that loads it builds it: every later
+                                    // one waits for that unit, or its worker image would define
+                                    // the module again and be rejected.
+                                    let first =
+                                        *first_forward_loader.entry(provider_idx).or_insert(idx);
+                                    if first < idx && seen_providers.insert(first) {
+                                        dep_fanout[first] += 1;
+                                        max_dep[idx] =
+                                            Some(max_dep[idx].map_or(first, |m| m.max(first)));
+                                    }
                                 }
                             } else if seen_local.insert(dep_path.clone()) {
                                 // Count every module a unit reaches, not only its direct
