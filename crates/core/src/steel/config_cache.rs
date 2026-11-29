@@ -1392,10 +1392,11 @@ fn dump_cold_stats() {
         let copied = steel::compiler::compiler::lifted_shadow_names_copied();
         let checks = steel::steel_vm::engine::module_image_file_checks();
         let rejected = PAR_IMAGES_REJECTED.load(std::sync::atomic::Ordering::Relaxed);
+        let tree_copies = steel::parser::expander::expansion_tree_copies();
         let _ = std::fs::write(
             path,
             format!(
-                "{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected}}}\n"
+                "{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected},\"expansion_tree_copies\":{tree_copies}}}\n"
             ),
         );
     }
