@@ -10,8 +10,8 @@ use crate::script::Object;
 use super::client::{HandlerContext, HandlerOutcome, RequestKind};
 use super::json::Json;
 use super::rpc::ResponseError;
-use super::state::{self, Bufnr, ClientFilter};
-use super::{ClientId, api, convert, log, position, util};
+use super::state::{self, Bufnr, ClientFilter, EditorPort};
+use super::{ClientId, OffsetEncoding, api, convert, log, position, util};
 
 #[derive(Default)]
 struct Diagnostics {
@@ -142,38 +142,87 @@ pub(crate) fn diagnostic_reset(id: ClientId, buf: Bufnr) {
     }
 }
 
-fn handle(
-    uri: &str,
-    id: ClientId,
-    items: &[Json],
-    pull: bool,
-    identifier: Option<&str>,
-) -> Result<(), String> {
-    let path = super::client::uri_to_fname(uri);
-    if items.is_empty()
-        && api::call_function("bufexists", vec![Object::Str(path.clone())])
-            .is_ok_and(|v| api::int(&v) == 0)
-    {
-        return Ok(());
+/// Extracts only the requested sorted 0-based lines from raw file bytes without
+/// splitting the entire file into `Vec<String>`.
+fn visit_sparse_bytes(bytes: &[u8], needed: &[u32], visit: &mut dyn FnMut(u32, &[u8])) {
+    let Some(&max_line) = needed.last() else {
+        return;
+    };
+    let mut need_idx = 0usize;
+    for (cur_line, line_bytes) in bytes.split(|&b| b == b'\n').enumerate() {
+        let cur_line = cur_line as u32;
+        if cur_line == needed[need_idx] {
+            visit(cur_line, line_bytes);
+            need_idx += 1;
+            if need_idx >= needed.len() {
+                break;
+            }
+        }
+        if cur_line >= max_line {
+            break;
+        }
     }
-    let buf = api::int(&api::call_function("bufadd", vec![Object::Str(path)])?) as i32;
-    let ed = state::editor();
-    let lines = if ed.buf_is_loaded(Bufnr(buf)) {
-        ed.buf_lines(Bufnr(buf))
-    } else {
-        std::fs::read_to_string(ed.buf_name(Bufnr(buf)))
-            .ok()
-            .map(|text| text.split('\n').map(str::to_owned).collect())
-            .unwrap_or_default()
-    };
-    let enc = state::with_client_ref(id, |c| c.offset_encoding).unwrap_or_default();
+}
+
+fn convert_diagnostics(
+    ed: &dyn EditorPort,
+    buf: i32,
+    id: ClientId,
+    enc: OffsetEncoding,
+    items: &[Json],
+) -> Result<Vec<Diagnostic>, String> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
     let num = |v: &Json, key: &str| v.get(key).and_then(Json::as_i64).unwrap_or(0) as u32;
-    let pos = |line: u32, character: u32| {
-        let text = lines.get(line as usize).map_or("", String::as_str);
-        position::byte_index_lax(text.as_bytes(), enc, character as usize) as u32
-    };
-    let mut out = Vec::with_capacity(items.len());
+    let mut needed = Vec::with_capacity(items.len() * 2);
+    let mut queries: Vec<(u32, u32)> = Vec::with_capacity(items.len() * 2);
     for item in items {
+        let range = item.get("range").ok_or("missing diagnostic range")?;
+        let start = range.get("start").ok_or("missing diagnostic range start")?;
+        let end = range.get("end").ok_or("missing diagnostic range end")?;
+        let lnum = num(start, "line");
+        let end_lnum = num(end, "line");
+        let end_line = lnum.max(end_lnum);
+        needed.push(lnum);
+        needed.push(end_line);
+        queries.push((lnum, num(start, "character")));
+        queries.push((end_line, num(end, "character")));
+    }
+    needed.sort_unstable();
+    needed.dedup();
+
+    // Map each `(lnum, char)` query to its byte column in one zero-copy pass over `needed`.
+    let mut resolved_cols = vec![0u32; queries.len()];
+    // Build a small index from `needed` position to query indices (for O(1) lookup per visited line).
+    let mut by_line: Vec<(u32, usize)> = queries
+        .iter()
+        .enumerate()
+        .map(|(qi, &(lnum, _))| (lnum, qi))
+        .collect();
+    by_line.sort_unstable_by_key(|&(lnum, _)| lnum);
+
+    let mut q_cursor = 0usize;
+    let mut resolve_line = |lnum: u32, line_bytes: &[u8]| {
+        while q_cursor < by_line.len() && by_line[q_cursor].0 < lnum {
+            q_cursor += 1;
+        }
+        while q_cursor < by_line.len() && by_line[q_cursor].0 == lnum {
+            let qi = by_line[q_cursor].1;
+            let character = queries[qi].1 as usize;
+            resolved_cols[qi] = position::byte_index_lax(line_bytes, enc, character) as u32;
+            q_cursor += 1;
+        }
+    };
+
+    if ed.buf_is_loaded(Bufnr(buf)) {
+        ed.visit_buf_lines(Bufnr(buf), &needed, &mut resolve_line);
+    } else if let Ok(bytes) = std::fs::read(ed.buf_name(Bufnr(buf))) {
+        visit_sparse_bytes(&bytes, &needed, &mut resolve_line);
+    }
+
+    let mut out = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
         let range = item.get("range").ok_or("missing diagnostic range")?;
         let start = range.get("start").ok_or("missing diagnostic range start")?;
         let end = range.get("end").ok_or("missing diagnostic range end")?;
@@ -204,15 +253,9 @@ fn handle(
             }
             None => return Err("missing diagnostic message".into()),
         };
-        let mut entry = Diagnostic::new(
-            buf,
-            lnum,
-            pos(lnum, num(start, "character")),
-            severity,
-            message,
-        );
+        let mut entry = Diagnostic::new(buf, lnum, resolved_cols[idx * 2], severity, message);
         entry.end_lnum = end_lnum;
-        entry.end_col = pos(lnum.max(end_lnum), num(end, "character"));
+        entry.end_col = resolved_cols[idx * 2 + 1];
         entry.source = item.get("source").and_then(Json::as_str).map(str::to_owned);
         entry.code = match item.get("code") {
             Some(Json::Int(i)) => Some(DiagnosticCode::Int(*i)),
@@ -243,6 +286,27 @@ fn handle(
         )]));
         out.push(entry);
     }
+    Ok(out)
+}
+
+fn handle(
+    uri: &str,
+    id: ClientId,
+    items: &[Json],
+    pull: bool,
+    identifier: Option<&str>,
+) -> Result<(), String> {
+    let path = super::client::uri_to_fname(uri);
+    if items.is_empty()
+        && api::call_function("bufexists", vec![Object::Str(path.clone())])
+            .is_ok_and(|v| api::int(&v) == 0)
+    {
+        return Ok(());
+    }
+    let buf = api::int(&api::call_function("bufadd", vec![Object::Str(path)])?) as i32;
+    let ed = state::editor();
+    let enc = state::with_client_ref(id, |c| c.offset_encoding).unwrap_or_default();
+    let out = convert_diagnostics(ed.as_ref(), buf, id, enc, items)?;
     diagnostic::set_in_editor(
         diagnostic_namespace(id, pull, identifier) as u32,
         buf,
@@ -566,4 +630,63 @@ pub(crate) fn on_refresh(err: Option<&ResponseError>, ctx: &HandlerContext) -> H
         }
     }
     HandlerOutcome::Result(Json::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime_rs::lsp::state::test_support::{FakeBuf, FakeEditor};
+
+    #[test]
+    fn rs028_publish_diagnostics_fetches_only_referenced_lines() {
+        let ed = FakeEditor::default();
+        let mut lines: Vec<String> = (0..1000).map(|i| format!("local x_{i} = {i}")).collect();
+        lines[42] = "local 😀 = 1".into();
+        ed.add_buf(
+            1,
+            FakeBuf {
+                name: "/w/big.lua".into(),
+                lines,
+                filetype: "lua".into(),
+            },
+        );
+        ed.lines_fetched.set(0);
+
+        let items = Json::parse(
+            br#"[
+                {"range":{"start":{"line":0,"character":6},"end":{"line":0,"character":9}},"severity":1,"message":"e1"},
+                {"range":{"start":{"line":42,"character":8},"end":{"line":42,"character":12}},"severity":2,"message":"e2"},
+                {"range":{"start":{"line":42,"character":6},"end":{"line":42,"character":8}},"severity":3,"message":"e3"},
+                {"range":{"start":{"line":500,"character":0},"end":{"line":501,"character":5}},"severity":4,"message":"e4"}
+            ]"#,
+        )
+        .unwrap();
+        let arr = items.as_array().unwrap();
+        let diags = convert_diagnostics(&ed, 1, ClientId(1), OffsetEncoding::Utf16, arr).unwrap();
+
+        assert_eq!(diags.len(), 4);
+        // Distinct referenced lines are {0, 42, 500, 501} = 4 lines (out of 1000).
+        let fetched = ed.lines_fetched.get();
+        assert!(
+            fetched <= 4,
+            "RS-028: expected <= 4 distinct lines fetched, got {fetched}"
+        );
+        // UTF-16 surrogate pair 😀 is 2 UTF-16 units and 4 UTF-8 bytes, so char 8 -> byte 10.
+        assert_eq!(diags[1].col, 10);
+        assert_eq!(diags[3].lnum, 500);
+        assert_eq!(diags[3].end_lnum, 501);
+    }
+
+    #[test]
+    fn rs028_extract_sparse_lines_stops_at_max_needed() {
+        let text = b"line0\nline1\nline2\nline3\nline4";
+        let mut got = BTreeMap::new();
+        visit_sparse_bytes(text, &[0, 2, 4], &mut |lnum, bytes| {
+            got.insert(lnum, String::from_utf8_lossy(bytes).into_owned());
+        });
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[&0], "line0");
+        assert_eq!(got[&2], "line2");
+        assert_eq!(got[&4], "line4");
+    }
 }

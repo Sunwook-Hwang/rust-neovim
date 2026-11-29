@@ -196,6 +196,71 @@ impl EditorPort for RealEditor {
         }
     }
 
+    fn visit_buf_lines(&self, buf: Bufnr, lines_0based: &[u32], visit: &mut dyn FnMut(u32, &[u8])) {
+        if lines_0based.is_empty() {
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            use core::ffi::c_void;
+            use core::ptr;
+
+            let mut err = crate::decoration::ApiError {
+                kind: -1,
+                message: ptr::null_mut(),
+            };
+            // SAFETY: process-lifetime API/memline hosts on the editor main thread;
+            // `b` and `memfile` are verified non-null and `idx < line_count`.
+            unsafe {
+                let b = crate::api::helpers::reovim_api_find_buffer_by_handle(
+                    &raw const crate::api::helpers::reovim_api_helpers_host,
+                    buf.0,
+                    (&raw mut err).cast(),
+                );
+                if b.is_null() {
+                    return;
+                }
+                let memfile = b
+                    .byte_add(crate::value::window::BUFFER_MEMFILE)
+                    .cast::<*mut c_void>()
+                    .read();
+                if memfile.is_null() {
+                    return;
+                }
+                let line_count = b
+                    .byte_add(crate::api::helpers::BUFFER_LINES)
+                    .cast::<i32>()
+                    .read()
+                    .max(0) as usize;
+                let ml_host = crate::api::helpers::helpers_hf::storage();
+                for &lnum0 in lines_0based {
+                    let idx = lnum0 as usize;
+                    if idx >= line_count {
+                        break;
+                    }
+                    let lnum = idx as i32 + 1;
+                    let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum, ml_host);
+                    let len = crate::storage::memline::reovim_ml_get_length(b, lnum, ml_host).max(0)
+                        as usize;
+                    let slice = if ptr.is_null() || len == 0 {
+                        &[][..]
+                    } else {
+                        core::slice::from_raw_parts(ptr, len)
+                    };
+                    visit(lnum0, slice);
+                }
+            }
+        }
+        #[cfg(test)]
+        {
+            for &lnum in lines_0based {
+                if let Some(line) = self.buf_line(buf, lnum as usize) {
+                    visit(lnum, line.as_bytes());
+                }
+            }
+        }
+    }
+
     fn filetype(&self, buf: Bufnr) -> String {
         string(option(buf, "filetype"))
     }

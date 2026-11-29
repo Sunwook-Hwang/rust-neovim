@@ -68,6 +68,15 @@ pub(crate) trait EditorPort {
         self.buf_lines_range(buf, line_0based, line_0based.saturating_add(1))
             .pop()
     }
+    /// Borrows a sorted, deduplicated set of 0-based lines without allocating
+    /// per-line `String`s on the native `memline` fast path.
+    fn visit_buf_lines(&self, buf: Bufnr, lines_0based: &[u32], visit: &mut dyn FnMut(u32, &[u8])) {
+        for &lnum in lines_0based {
+            if let Some(line) = self.buf_line(buf, lnum as usize) {
+                visit(lnum, line.as_bytes());
+            }
+        }
+    }
     fn filetype(&self, buf: Bufnr) -> String;
     fn buftype(&self, buf: Bufnr) -> String;
     /// `'fileformat'`: "unix", "dos" or "mac".
