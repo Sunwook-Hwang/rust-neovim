@@ -95,6 +95,9 @@ not both at the same time. This should be placed in your |config| directory
 (run `:echo stdpath('config')` to see where it is). Note that you can also use
 Lua in `init.vim` and Vimscript in `init.lua`, which will be covered below.
 
+rvi also accepts `init.scm`, a Steel (Scheme) config, in the same directory;
+|rvim-lua-equiv| maps the Lua calls in this guide to Steel.  (rust-neovim: changed from upstream (Steel notes added).)
+
 If you'd like to run any other Lua script on |startup| automatically, then you
 can simply put it in `plugin/` in your 'runtimepath'.
 
