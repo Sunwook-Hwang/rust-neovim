@@ -438,7 +438,7 @@ unsafe fn regular_impl<const DECODED: bool>(
                 max += adj;
                 let n = max + crate::cursor::viewport::reovim_win_col_off2(w, viewport_host());
                 if n > 0 {
-                    max += ((vcol - max) / n + 1) * n - adj;
+                    max += ((vcol + adj - max) / n + 1) * n - adj;
                 }
             }
             let mut col = vcol;
