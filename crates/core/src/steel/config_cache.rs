@@ -1106,11 +1106,21 @@ fn scan_file_requires(path: &Path) -> Vec<String> {
     scan_str_requires(&text)
 }
 
+/// A worker can compile a dependent of this module against its `provide` forms alone
+/// ([`steel::steel_vm::engine::Engine::add_compile_stub`]); a module with macros must be applied
+/// first.
+fn stub_eligible(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .is_ok_and(|text| !steel::steel_vm::engine::source_mentions_syntax(&text))
+}
+
 struct PoolTask {
     snap_gen: usize,
     snap: Arc<steel::steel_vm::engine::CompileWorkerSnapshot>,
     offset: usize,
     src: String,
+    /// Unapplied in-batch modules the unit requires, compiled against as stubs.
+    stubs: Vec<PathBuf>,
 }
 
 struct PoolState {
@@ -1221,6 +1231,9 @@ impl ParallelCompilePool {
                             } else {
                                 worker.restore_worker_checkpoint(&cp);
                             }
+                            if !task.stubs.iter().all(|p| worker.add_compile_stub(p)) {
+                                return None;
+                            }
                             worker
                                 .compile_and_capture_module_unit(task.src, init_path_w.clone())
                                 .ok()
@@ -1239,15 +1252,16 @@ impl ParallelCompilePool {
         &self,
         snap_gen: usize,
         snap: Arc<steel::steel_vm::engine::CompileWorkerSnapshot>,
-        tasks: Vec<(usize, String)>,
+        tasks: Vec<(usize, String, Vec<PathBuf>)>,
     ) {
         let mut guard = self.shared.state.lock().expect("pool lock");
-        for (offset, src) in tasks {
+        for (offset, src, stubs) in tasks {
             guard.queue.push_back(PoolTask {
                 snap_gen,
                 snap: Arc::clone(&snap),
                 offset,
                 src,
+                stubs,
             });
         }
         self.shared.wake_workers.notify_all();
@@ -1439,6 +1453,7 @@ fn eval_cold_miss(
         let mut misses = 0usize;
         let mut par_workers = 0usize;
         let mut par_pool_inits = 0usize;
+        let mut par_waves = 0usize;
         let mut par_compiled = 0usize;
         let mut par_applied = 0usize;
         // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
@@ -1512,6 +1527,9 @@ fn eval_cold_miss(
             };
             let mut max_dep: Vec<Option<usize>> = vec![None; run_len];
             let mut dep_fanout: Vec<usize> = vec![0; run_len];
+            // `(provider unit, module)`: a module required from an earlier unit that is not
+            // waited for; until that unit is applied, a worker compiles against a stub of it.
+            let mut stub_deps: Vec<Vec<(usize, PathBuf)>> = vec![Vec::new(); run_len];
             if parallel_enabled
                 && uncached_count >= 3
                 && let Some(roots_slice) = roots.as_deref()
@@ -1524,6 +1542,7 @@ fn eval_cold_miss(
                 let mut ext_counts: HashMap<PathBuf, (String, usize)> = HashMap::new();
                 let mut scanned_requires: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
                 let mut first_forward_loader: HashMap<usize, usize> = HashMap::new();
+                let mut stub_ok: HashMap<PathBuf, bool> = HashMap::new();
                 for (idx, maybe_path) in resolved.iter().enumerate() {
                     let Some(mod_file) = maybe_path else {
                         continue;
@@ -1531,6 +1550,7 @@ fn eval_cold_miss(
                     let mut seen_local = std::collections::HashSet::new();
                     let mut stack = vec![mod_file.clone()];
                     let mut seen_providers = std::collections::HashSet::new();
+                    let mut seen_stub_providers = std::collections::HashSet::new();
                     while let Some(cur) = stack.pop() {
                         let edges = scanned_requires.entry(cur.clone()).or_insert_with(|| {
                             scan_file_requires(&cur)
@@ -1549,7 +1569,17 @@ fn eval_cold_miss(
                                     .get(&provider_idx)
                                     .copied()
                                     .unwrap_or(provider_idx);
-                                if provider_idx < idx && seen_providers.insert(provider) {
+                                let mut stubbed = || {
+                                    *stub_ok
+                                        .entry(dep_path.clone())
+                                        .or_insert_with(|| stub_eligible(dep_path))
+                                };
+                                if provider_idx < idx && stubbed() {
+                                    if seen_stub_providers.insert(provider) {
+                                        dep_fanout[provider] += 1;
+                                    }
+                                    stub_deps[idx].push((provider, dep_path.clone()));
+                                } else if provider_idx < idx && seen_providers.insert(provider) {
                                     dep_fanout[provider] += 1;
                                     max_dep[idx] =
                                         Some(max_dep[idx].map_or(provider, |m| m.max(provider)));
@@ -1564,7 +1594,12 @@ fn eval_cold_miss(
                                     // the module again and be rejected.
                                     let first =
                                         *first_forward_loader.entry(provider_idx).or_insert(idx);
-                                    if first < idx && seen_providers.insert(first) {
+                                    if first < idx && stubbed() {
+                                        if seen_stub_providers.insert(first) {
+                                            dep_fanout[first] += 1;
+                                        }
+                                        stub_deps[idx].push((first, dep_path.clone()));
+                                    } else if first < idx && seen_providers.insert(first) {
                                         dep_fanout[first] += 1;
                                         max_dep[idx] =
                                             Some(max_dep[idx].map_or(first, |m| m.max(first)));
@@ -1661,6 +1696,7 @@ fn eval_cold_miss(
                         deferred.flush_all(engine);
                         let snap = Arc::new(engine.snapshot_compile_state());
                         snap_gen += 1;
+                        par_waves += 1;
                         if pool.is_none() {
                             // Internal test-only hook (not a user knob) for 2/4-core determinism tests.
                             let max_w = std::env::var("RVI_STEEL_COLD_WORKERS")
@@ -1684,7 +1720,7 @@ fn eval_cold_miss(
                                 Arc::clone(&snap),
                             ));
                         }
-                        let tasks: Vec<(usize, String)> = ready
+                        let tasks: Vec<(usize, String, Vec<PathBuf>)> = ready
                             .iter()
                             .map(|&idx| {
                                 submitted[idx] = true;
@@ -1692,7 +1728,12 @@ fn eval_cold_miss(
                                 else {
                                     unreachable!();
                                 };
-                                (idx, src.clone())
+                                let stubs = stub_deps[idx]
+                                    .iter()
+                                    .filter(|(provider, _)| *provider >= offset)
+                                    .map(|(_, module)| module.clone())
+                                    .collect();
+                                (idx, src.clone(), stubs)
                             })
                             .collect();
                         pool.as_ref()
@@ -1793,6 +1834,11 @@ fn eval_cold_miss(
             && let Ok(msg) = CString::new(format!(
                 "Steel init parallel (workers={par_workers}, pool_inits={par_pool_inits}, compiled={par_compiled}, applied={par_applied})"
             ))
+        {
+            crate::startup::trace_steel_startup(&msg);
+        }
+        if par_workers > 0
+            && let Ok(msg) = CString::new(format!("Steel init dispatch (waves={par_waves})"))
         {
             crate::startup::trace_steel_startup(&msg);
         }
