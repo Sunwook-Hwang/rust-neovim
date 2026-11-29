@@ -2690,6 +2690,19 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
     }
     result
 });
+/// Old/new option values `set_option` copied for OptionSet and UI `option_set`.
+static SET_OPTION_SAVED_COPIES: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+
+/// Writes the saved-copy total to `RVI_SET_OPTION_COPY_STATS` at exit (test hook).
+pub fn dump_set_option_copy_stats() {
+    if let Ok(path) = std::env::var("RVI_SET_OPTION_COPY_STATS")
+        && !path.is_empty()
+    {
+        let count = SET_OPTION_SAVED_COPIES.load(core::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"saved_copies\":{count}}}\n"));
+    }
+}
 export!(reovim_set_option, (index:i32, value:OptionValue, flags:i32, script_id:i32, direct:bool, replaced:bool, error:*mut u8, capacity:usize) -> *const u8, h, {
     debug_assert_ne!(index,-1);
     let mut value = value;
@@ -2707,27 +2720,31 @@ export!(reovim_set_option, (index:i32, value:OptionValue, flags:i32, script_id:i
     let old_global = reovim_optval_from_varp(index,global,h);
     let old_local = if unset { old_global } else { reovim_optval_from_varp(index,local,h) };
     let used = if flags & 2 != 0 && unset { reovim_optval_from_varp(index,reovim_get_varp_from(option,*(*h.windows()).current_buf(),*(*h.windows()).current_win(),h),h) } else { old };
-    let saved_used = reovim_optval_copy(used,h);
-    let saved_global = reovim_optval_copy(old_global,h);
-    let saved_local = reovim_optval_copy(old_local,h);
-    let saved_new = reovim_optval_copy(value,h);
+    // OptionSet (not while starting) reads the old values and the new one; a UI
+    // option's `option_set` reads the new one. Copy only what one of them can read:
+    // did_set_option frees the old values and may change the new one.
+    let fires_optionset = !direct && *STARTUP == 0;
+    let ui_option = load::<u32>(option,OPTION_FLAGS) & (1<<5) != 0;
+    let saved_old = fires_optionset.then(|| [used,old_global,old_local].map(|v| reovim_optval_copy(v,h)));
+    let saved_new = (fires_optionset || (!direct && ui_option)).then(|| reovim_optval_copy(value,h));
+    SET_OPTION_SAVED_COPIES.fetch_add(
+        if saved_old.is_some() { 3 } else { 0 } + u64::from(saved_new.is_some()),
+        core::sync::atomic::Ordering::Relaxed,
+    );
     let insecure = reovim_insecure_flag(*(*h.windows()).current_win(),index,flags,h);
     let saved_secure = *SECURE;
     if flags & 4 != 0 || *SANDBOX != 0 || (!replaced && *insecure & (1<<18) != 0) { *SECURE.cast_mut() = 1; }
     reovim_set_option_varp(index,variable,value,false,h);
     let result = reovim_did_set_option(index,variable,old,value,flags,script_id,direct,replaced,error,capacity,h);
     *SECURE.cast_mut() = saved_secure;
-    if result.is_null() && !direct {
-        if *STARTUP == 0 { reovim_apply_optionset_autocmd(index,flags,saved_used,saved_global,saved_local,saved_new,result,h); }
-        if load::<u32>(option,OPTION_FLAGS) & (1<<5) != 0 {
+    if result.is_null() && let Some(new) = saved_new {
+        if let Some([used,global,local]) = saved_old { reovim_apply_optionset_autocmd(index,flags,used,global,local,new,result,h); }
+        if ui_option {
             let name = load::<*mut u8>(option,OPTION_NAME);
-            h.ui_option_set(OptionString{data:name,size:bytes(name).len()},reovim_optval_as_object(saved_new,h));
+            h.ui_option_set(OptionString{data:name,size:bytes(name).len()},reovim_optval_as_object(new,h));
         }
     }
-    reovim_optval_free(saved_used,h);
-    reovim_optval_free(saved_local,h);
-    reovim_optval_free(saved_global,h);
-    reovim_optval_free(saved_new,h);
+    for v in saved_old.into_iter().flatten().chain(saved_new) { reovim_optval_free(v,h); }
     result
 });
 export!(reovim_set_option_value, (index:i32, value:OptionValue, flags:i32) -> *const u8, h, {
