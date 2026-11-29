@@ -806,6 +806,48 @@ fn mod_cache_path(mods_dir: &Path, mod_key: [u8; 16]) -> PathBuf {
     mods_dir.join(format!("{:032x}.mod", u128::from_le_bytes(mod_key)))
 }
 
+/// A shared helper's image: its own key, so it never replaces the image of a unit that
+/// requires the same module.
+fn helper_cache_key(helper: &Path) -> [u8; 16] {
+    mod_cache_key(&helper.join("#helper"))
+}
+
+/// Shared helpers a cold start compiled ahead of the run of top-level requires that starts at
+/// unit `run_start` of `init`, one canonical path per line, in the order they ran.
+fn helper_list_path(mods_dir: &Path, init: &Path, run_start: usize) -> PathBuf {
+    let key = mod_cache_key(&init.join(format!("#helpers-{run_start}")));
+    mods_dir.join(format!("{:032x}.helpers", u128::from_le_bytes(key)))
+}
+
+#[cold]
+#[inline(never)]
+fn write_helper_list(list_path: &Path, helpers: &[PathBuf]) {
+    if helpers.is_empty() {
+        let _ = fs::remove_file(list_path);
+        return;
+    }
+    let mut body = Vec::new();
+    for helper in helpers {
+        body.extend_from_slice(helper.as_os_str().as_bytes());
+        body.push(b'\n');
+    }
+    let _ = write_atomic(list_path, &mut |file| file.write_all(&body));
+}
+
+#[cold]
+#[inline(never)]
+fn read_helper_list(list_path: &Path) -> Vec<PathBuf> {
+    fs::read(list_path)
+        .map(|bytes| {
+            bytes
+                .split(|&b| b == b'\n')
+                .filter(|line| !line.is_empty())
+                .map(|line| PathBuf::from(OsStr::from_bytes(line)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[derive(Clone)]
 struct ModColdRef {
     path: PathBuf,
@@ -923,7 +965,6 @@ fn decode_mod_hots_parallel(
 }
 
 struct DeferredColdEntry {
-    cold_ref: ModColdRef,
     defined_modules: Vec<PathBuf>,
     has_macros: bool,
 }
@@ -934,6 +975,9 @@ struct DeferredColdState {
     dep_hashes: DeferredHashMap<[u8; 16]>,
     dep_stats: DeferredHashMap<(u64, u64, u32)>,
     entries: Vec<Option<DeferredColdEntry>>,
+    /// Cold sections not applied yet, by entry index. Shared with the loader armed while a unit
+    /// runs, which takes them when a compile during the run needs the full compiler state.
+    colds: Arc<Mutex<Vec<Option<ModColdRef>>>>,
     by_path: HashMap<PathBuf, usize>,
 }
 
@@ -954,10 +998,13 @@ impl DeferredColdState {
             self.dep_stats.entry(p.clone()).or_insert(stat);
         }
         self.entries.push(Some(DeferredColdEntry {
-            cold_ref,
             defined_modules,
             has_macros: hot.has_macros(),
         }));
+        self.colds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Some(cold_ref));
     }
 
     #[cold]
@@ -969,7 +1016,8 @@ impl DeferredColdState {
         for p in &entry.defined_modules {
             self.providers.remove(p);
         }
-        if let Some(cold) = read_mod_cold(&entry.cold_ref) {
+        let cold_ref = self.colds.lock().unwrap_or_else(|e| e.into_inner())[idx].take();
+        if let Some(cold) = cold_ref.as_ref().and_then(read_mod_cold) {
             engine.apply_relocatable_module_cold(&cold);
         }
         true
@@ -1051,10 +1099,40 @@ impl DeferredColdState {
     #[cold]
     #[inline(never)]
     fn remaining_refs(&self) -> Vec<ModColdRef> {
-        self.entries
+        self.colds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .filter_map(|e| e.as_ref().map(|entry| entry.cold_ref.clone()))
+            .flatten()
+            .cloned()
             .collect()
+    }
+
+    /// Run a unit with the cold sections recorded so far armed: a file the unit compiles while it
+    /// runs (`:colorscheme` sourcing `colors/*.scm`) needs the modules it requires in full, and
+    /// would otherwise compile them again from source.
+    fn run_unit(
+        &self,
+        engine: &mut steel::steel_vm::engine::Engine,
+        prog: &StartupProgram,
+    ) -> Result<Vec<SteelVal>, SteelErr> {
+        let colds = Arc::clone(&self.colds);
+        engine.set_pending_cold_mods(Some(Arc::new(move |compiler| {
+            let refs: Vec<ModColdRef> = colds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter_mut()
+                .filter_map(Option::take)
+                .collect();
+            for r in &refs {
+                if let Some(mc) = read_mod_cold(r) {
+                    compiler.apply_module_cold(&mc);
+                }
+            }
+        })));
+        let result = engine.run_compiled_startup_ref(prog);
+        engine.set_pending_cold_mods(None);
+        result
     }
 }
 
@@ -1070,6 +1148,27 @@ fn resolve_require_in_roots(
             requester.parent().map(|parent| parent.join(p))
         })?;
     candidate.canonicalize().ok()
+}
+
+/// Require resolutions made while validating cached images during one run of requires. A spec
+/// from the same directory resolves the same way for every unit, and each resolution
+/// canonicalizes the path (`realpath`), so 33 FLASH units repeated it about 300 times.
+#[derive(Default)]
+struct ResolveMemo(HashMap<(PathBuf, String), Option<PathBuf>>);
+
+impl ResolveMemo {
+    fn resolve(
+        &mut self,
+        roots: Option<&[PathBuf]>,
+        requester: &Path,
+        spec: &str,
+    ) -> Option<PathBuf> {
+        let dir = requester.parent().unwrap_or(requester).to_path_buf();
+        self.0
+            .entry((dir, spec.to_owned()))
+            .or_insert_with(|| resolve_require_in_roots(roots, requester, spec))
+            .clone()
+    }
 }
 
 /// Extract literal `(require "spec")` strings for dependency-wave planning and
@@ -1459,6 +1558,8 @@ fn eval_cold_miss(
         let mut par_applied = 0usize;
         // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
         let mut roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
+        // Cleared whenever an inline form may have changed `runtimepath`.
+        let mut resolve_memo = ResolveMemo::default();
         let mut ui = 0usize;
         while ui < units.len() {
             if let TopLevelUnit::Inline(src) = &units[ui] {
@@ -1473,10 +1574,11 @@ fn eval_cold_miss(
                         }
                     }
                 };
-                engine.run_compiled_startup_ref(&prog)?;
+                deferred.run_unit(engine, &prog)?;
                 // Inline expressions may update `runtimepath` (e.g. `opt-prepend`).
                 // SAFETY: Editor thread with initialized runtimepath.
                 roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
+                resolve_memo = ResolveMemo::default();
                 match &mut combined {
                     Some(acc) => acc.append(prog),
                     None => combined = Some(prog),
@@ -1628,7 +1730,11 @@ fn eval_cold_miss(
                 }
                 let mut shared_helpers: Vec<(PathBuf, String)> = ext_counts
                     .into_iter()
-                    .filter(|(_, (_, cnt))| *cnt >= 2)
+                    .filter(|(p, (_, cnt))| {
+                        *cnt >= 2
+                            && !engine.module_is_loaded(p)
+                            && !deferred.providers.contains_key(p)
+                    })
                     .map(|(p, (spec, _))| (p, spec))
                     .collect();
                 for i in 1..shared_helpers.len() {
@@ -1638,19 +1744,59 @@ fn eval_cold_miss(
                         j -= 1;
                     }
                 }
+                let mut compiled_helpers = Vec::with_capacity(shared_helpers.len());
                 for (helper_path, helper_spec) in shared_helpers {
                     let helper_src = format!("(require \"{helper_spec}\")");
-                    let mkey = mod_cache_key(&helper_path);
+                    let mkey = helper_cache_key(&helper_path);
                     let mpath = mod_cache_path(&mods_dir, mkey);
                     if let Ok((prog, mod_img)) =
                         engine.compile_and_capture_module_unit(helper_src, path.to_path_buf())
                     {
-                        engine.run_compiled_startup_ref(&prog)?;
+                        deferred.run_unit(engine, &prog)?;
                         pending_mods.push((mpath, mkey, mod_img));
                         match &mut combined {
                             Some(acc) => acc.append(prog),
                             None => combined = Some(prog),
                         }
+                        compiled_helpers.push(helper_path);
+                    }
+                }
+                write_helper_list(
+                    &helper_list_path(&mods_dir, path, run_start),
+                    &compiled_helpers,
+                );
+            } else if !parallel_enabled {
+                // Units compiled on this thread define the helpers they load themselves.
+                let _ = fs::remove_file(helper_list_path(&mods_dir, path, run_start));
+            } else {
+                // The units' cached images were compiled with the shared helpers loaded, and no
+                // unit image defines them. Apply the helpers' own images at the point the cold
+                // start ran them, or the first unit importing one finds it missing and recompiles.
+                for helper_path in read_helper_list(&helper_list_path(&mods_dir, path, run_start)) {
+                    let mkey = helper_cache_key(&helper_path);
+                    let Some(ModHotRead {
+                        hot,
+                        mtime,
+                        cold_ref,
+                    }) = read_mod_hot(&mod_cache_path(&mods_dir, mkey), mkey)
+                    else {
+                        continue;
+                    };
+                    let valid = hot.is_valid(engine, mtime, &deferred.providers, &mut |req| {
+                        resolve_memo.resolve(roots.as_deref(), &req.requester, &req.spec)
+                    });
+                    if !valid {
+                        continue;
+                    }
+                    let Ok(prog) = engine.apply_relocatable_module_hot(&hot, combined.is_none())
+                    else {
+                        continue;
+                    };
+                    deferred.run_unit(engine, &prog)?;
+                    deferred.record(&helper_path, &hot, cold_ref);
+                    match &mut combined {
+                        Some(acc) => acc.append(prog),
+                        None => combined = Some(prog),
                     }
                 }
             }
@@ -1760,7 +1906,7 @@ fn eval_cold_miss(
                 {
                     misses += 1;
                     par_applied += 1;
-                    engine.run_compiled_startup_ref(&prog)?;
+                    deferred.run_unit(engine, &prog)?;
                     if let Some(canonical) = resolved_mod {
                         let mkey = mod_cache_key(canonical);
                         let mpath = mod_cache_path(&mods_dir, mkey);
@@ -1778,7 +1924,7 @@ fn eval_cold_miss(
                             cold_ref,
                         } = predecoded_hots[offset].take()?;
                         let valid = hot.is_valid(engine, mtime, &deferred.providers, &mut |req| {
-                            resolve_require_in_roots(roots.as_deref(), &req.requester, &req.spec)
+                            resolve_memo.resolve(roots.as_deref(), &req.requester, &req.spec)
                         });
                         if !valid {
                             return None;
@@ -1790,7 +1936,7 @@ fn eval_cold_miss(
                     });
                     if let Some((canonical, hot, cold_ref, prog)) = cached_hit {
                         hits += 1;
-                        engine.run_compiled_startup_ref(&prog)?;
+                        deferred.run_unit(engine, &prog)?;
                         deferred.record(canonical, &hot, cold_ref);
                         prog
                     } else {
@@ -1813,7 +1959,7 @@ fn eval_cold_miss(
                                 }
                             }
                         };
-                        engine.run_compiled_startup_ref(&prog)?;
+                        deferred.run_unit(engine, &prog)?;
                         if let Some(canonical) = resolved_mod {
                             let mkey = mod_cache_key(canonical);
                             let mpath = mod_cache_path(&mods_dir, mkey);
