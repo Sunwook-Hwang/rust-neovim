@@ -5,7 +5,199 @@ use crate::{
     decoration::ApiString,
     value::{Callback, Dict, List, Value},
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    cmp::Reverse,
+    ffi::c_void,
+    hash::{BuildHasher, Hash, Hasher},
+    ptr,
+};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+};
+
+#[derive(Default)]
+struct FnvHasher(u64);
+
+impl Hasher for FnvHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 {
+            0xcbf2_9ce4_8422_2325
+        } else {
+            self.0
+        };
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct FnvBuildHasher;
+
+impl BuildHasher for FnvBuildHasher {
+    type Hasher = FnvHasher;
+    #[inline]
+    fn build_hasher(&self) -> FnvHasher {
+        FnvHasher(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MatchTextKey {
+    ptr: *const u8,
+    len: usize,
+}
+
+impl MatchTextKey {
+    #[inline]
+    unsafe fn from_raw(ptr: *const u8, max_len: usize) -> Self {
+        if ptr.is_null() || max_len == 0 {
+            return Self {
+                ptr: ptr::null(),
+                len: 0,
+            };
+        }
+        // SAFETY: caller guarantees `ptr` is readable for `max_len` bytes.
+        let slice = unsafe { core::slice::from_raw_parts(ptr, max_len) };
+        let len = slice.iter().position(|&b| b == 0).unwrap_or(max_len);
+        Self { ptr, len }
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        if self.ptr.is_null() || self.len == 0 {
+            &[]
+        } else {
+            // SAFETY: stored keys borrow live `Match::text.data` allocations and are
+            // cleared/rebuilt before any `Match` is freed.
+            unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
+        }
+    }
+}
+
+impl PartialEq for MatchTextKey {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_bytes() == other.as_bytes()
+    }
+}
+
+impl Eq for MatchTextKey {}
+
+impl Hash for MatchTextKey {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_bytes().hash(state);
+    }
+}
+
+#[derive(Default)]
+struct ComplIndex {
+    by_text: HashMap<MatchTextKey, *mut Match, FnvBuildHasher>,
+    fuzzy_tails: BTreeMap<Reverse<i32>, *mut Match>,
+    fuzzy_valid: bool,
+}
+
+thread_local! {
+    static COMPL_INDEX: RefCell<ComplIndex> = const {
+        RefCell::new(ComplIndex {
+            by_text: HashMap::with_hasher(FnvBuildHasher),
+            fuzzy_tails: BTreeMap::new(),
+            fuzzy_valid: true,
+        })
+    };
+}
+
+fn compl_index_clear() {
+    COMPL_INDEX.with_borrow_mut(|idx| {
+        idx.by_text.clear();
+        idx.fuzzy_tails.clear();
+        idx.fuzzy_valid = true;
+    });
+}
+
+fn compl_index_invalidate_fuzzy() {
+    COMPL_INDEX.with_borrow_mut(|idx| {
+        if idx.fuzzy_valid {
+            idx.fuzzy_tails.clear();
+            idx.fuzzy_valid = false;
+        }
+    });
+}
+
+unsafe fn compl_index_rebuild(first: *mut Match) {
+    COMPL_INDEX.with_borrow_mut(|idx| {
+        idx.by_text.clear();
+        idx.fuzzy_tails.clear();
+        idx.fuzzy_valid = false;
+        let mut cur = first;
+        while !cur.is_null() {
+            // SAFETY: `cur` is a live node in the completion list.
+            unsafe {
+                if (*cur).flags & 1 == 0 {
+                    let key = MatchTextKey::from_raw((*cur).text.data, (*cur).text.size);
+                    idx.by_text.entry(key).or_insert(cur);
+                }
+                cur = (*cur).next;
+            }
+            if cur == first {
+                break;
+            }
+        }
+    });
+}
+
+#[inline]
+unsafe fn compl_index_find(text: *const u8, length: usize) -> Option<*mut Match> {
+    let key = unsafe { MatchTextKey::from_raw(text, length) };
+    COMPL_INDEX.with_borrow(|idx| idx.by_text.get(&key).copied())
+}
+
+#[inline]
+unsafe fn compl_index_insert_text(entry: *mut Match) {
+    let key = unsafe { MatchTextKey::from_raw((*entry).text.data, (*entry).text.size) };
+    COMPL_INDEX.with_borrow_mut(|idx| {
+        idx.by_text.entry(key).or_insert(entry);
+    });
+}
+
+/// Returns the node after which `entry` (with `score`) should be inserted to keep
+/// the list after `first` sorted in descending `score` order (ties in insertion order),
+/// and records `entry` as the new tail for `score`.
+unsafe fn compl_index_fuzzy_insert_after(
+    first: *mut Match,
+    score: i32,
+    entry: *mut Match,
+) -> *mut Match {
+    COMPL_INDEX.with_borrow_mut(|idx| {
+        if !idx.fuzzy_valid {
+            idx.fuzzy_tails.clear();
+            let mut cur = unsafe { (*first).next };
+            while !cur.is_null() && cur != first {
+                // SAFETY: `cur` is a live node in the completion list.
+                let s = unsafe { (*cur).score };
+                idx.fuzzy_tails.insert(Reverse(s), cur);
+                cur = unsafe { (*cur).next };
+            }
+            idx.fuzzy_valid = true;
+        }
+        let after = idx
+            .fuzzy_tails
+            .range(..=Reverse(score))
+            .next_back()
+            .map_or(first, |(_, &node)| node);
+        idx.fuzzy_tails.insert(Reverse(score), entry);
+        after
+    })
+}
 #[repr(C)]
 pub struct Match {
     pub next: *mut Match,
@@ -1082,6 +1274,7 @@ unsafe fn clear_string(h: &CompleteHost, string: *mut ApiString) {
 }
 export!(reovim_ins_compl_free,()->(),h,{
     clear_string(h,h.pattern());clear_string(h,h.leader());
+    compl_index_clear();
     if (*h.first()).is_null() {return;}
     reovim_ins_compl_del_pum(h);h.clear_popup();*h.current()= *h.first();
     loop {
@@ -1458,15 +1651,22 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
     if flags & 32!=0 {super::os::reovim_fast_breakcheck(super::reader::rh_hf::os());} else {super::os::reovim_os_breakcheck(super::reader::rh_hf::os());}
     if *h.interrupted() {if display_allocated {reovim_free_cptext(display,h);}return 0;}
     let length=if length<0 {crate::garray::string_len(text) as i32} else {length};
-    if !(*h.first()).is_null() && !allow_duplicate {
-        let mut entry= *h.first();
-        loop {
-            if (*entry).flags & 1==0 && strncmp((*entry).text.data.cast(),text.cast(),length as usize)==0 && ((*entry).text.size as i32<=length || *(*entry).text.data.add(length as usize)==0) {
-                if (*h.autocomplete() || completion_flags(h) & h.nearest()!=0) && !fuzzy(h) && score>0 && score<(*entry).score {(*entry).score=score;}
-                if display_allocated {reovim_free_cptext(display,h);}return 2;
-            }
-            entry=(*entry).next;if entry.is_null() || entry== *h.first() {break;}
+    if (*h.first()).is_null() {
+        compl_index_clear();
+    } else if !allow_duplicate
+        && let Some(entry) = compl_index_find(text, length as usize)
+    {
+        if (*h.autocomplete() || completion_flags(h) & h.nearest() != 0)
+            && !fuzzy(h)
+            && score > 0
+            && score < (*entry).score
+        {
+            (*entry).score = score;
         }
+        if display_allocated {
+            reovim_free_cptext(display, h);
+        }
+        return 2;
     }
     reovim_ins_compl_del_pum(h);
     let entry=crate::allocation::xcalloc(1,core::mem::size_of::<Match>()).cast::<Match>();
@@ -1487,20 +1687,23 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
         }
     }
     if !user_data.is_null() {(*entry).user_data= *user_data;}
+    if flags & 1 == 0 {
+        compl_index_insert_text(entry);
+    }
     if (*h.first()).is_null() {(*entry).next=ptr::null_mut();(*entry).previous=ptr::null_mut();}
     else if fuzzy(h) && score!=i32::MIN && *h.longest() {
-        let mut current=(**h.first()).next;let mut previous= *h.first();let mut inserted=false;
-        while !current.is_null() && current!= *h.first() {
-            if (*current).score<score {
-                (*entry).next=current;(*entry).previous=(*current).previous;
-                if !(*current).previous.is_null() {(*(*current).previous).next=entry;}
-                (*current).previous=entry;inserted=true;break;
-            }
-            previous=current;current=(*current).next;
+        let first = *h.first();
+        let after = compl_index_fuzzy_insert_after(first, score, entry);
+        let next = (*after).next;
+        (*entry).previous = after;
+        (*entry).next = if next.is_null() { first } else { next };
+    } else {
+        if flags & 1 == 0 {
+            compl_index_invalidate_fuzzy();
         }
-        if !inserted {(*previous).next=entry;(*entry).previous=previous;(*entry).next= *h.first();(**h.first()).previous=entry;}
-    } else if direction==1 {(*entry).next=(*current).next;(*entry).previous=current;}
-    else {(*entry).next=current;(*entry).previous=(*current).previous;}
+        if direction==1 {(*entry).next=(*current).next;(*entry).previous=current;}
+        else {(*entry).next=current;(*entry).previous=(*current).previous;}
+    }
     if !(*entry).next.is_null() {(*(*entry).next).previous=entry;}
     if !(*entry).previous.is_null() {(*(*entry).previous).next=entry;} else {*h.first()=entry;}
     *h.current()=entry;
@@ -1881,6 +2084,7 @@ export!(reovim_sort_compl_match_list,(compare:Compare)->(),h,{
         let mut tail= *h.first();while !(*tail).next.is_null() {tail=(*tail).next;}(*tail).next=last;(*last).previous=tail;
     }
     reovim_ins_compl_make_cyclic(h);
+    compl_index_invalidate_fuzzy();
 });
 export!(reovim_ins_compl_del_pum,()->(),h,{
     if (*h.popup_array()).is_null() {return;}
@@ -2036,6 +2240,7 @@ export!(reovim_remove_old_matches,()->(),h,{
     while !current.is_null() {
         if if forward {(*current).source_index<source} else {(*current).source_index>source} {*h.current()=if forward {current} else {(*current).next};current=(*current).next;} else {break;}
     }
+    compl_index_rebuild(*h.first());
 });
 /// Upstream `find_common_prefix` `memcmp()`s and counts `size` bytes (`MB_BYTE2LEN` of
 /// the lead byte). `a` and `b` run to their NUL; stop there so a truncated lead byte at
