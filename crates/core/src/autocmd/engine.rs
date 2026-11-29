@@ -232,7 +232,8 @@ pub(super) unsafe fn apply(
             *BUSY = true;
             *SHELL_BUSY = flags & SHELL != 0;
             *NESTING += 1;
-            if flags & FILETYPE != 0 {
+            // FileType counts for did_filetype() / :setf only if 'filetype' is set (Neovim #41711).
+            if flags & FILETYPE != 0 && **field::<*mut u8>(*super::CURRENT_BUFFER, BUFFER[8]) != 0 {
                 *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = true;
             }
             let mut apc = ActiveCommand {
