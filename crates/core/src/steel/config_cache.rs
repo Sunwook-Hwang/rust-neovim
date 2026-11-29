@@ -1363,18 +1363,22 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 mods_dir,
                 mod_cache_enabled,
             );
-            dump_cold_shadow_stats();
+            dump_cold_stats();
             result
         })
     })
 }
 
-fn dump_cold_shadow_stats() {
-    if let Some(path) = std::env::var_os("RVI_STEEL_SHADOW_STATS_PATH")
+fn dump_cold_stats() {
+    if let Some(path) = std::env::var_os("RVI_STEEL_COLD_STATS_PATH")
         && !path.is_empty()
     {
         let copied = steel::compiler::compiler::lifted_shadow_names_copied();
-        let _ = std::fs::write(path, format!("{{\"shadow_names_copied\":{copied}}}\n"));
+        let checks = steel::steel_vm::engine::module_image_file_checks();
+        let _ = std::fs::write(
+            path,
+            format!("{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks}}}\n"),
+        );
     }
 }
 
@@ -1672,9 +1676,7 @@ fn eval_cold_miss(
                     None
                 };
                 let unit_prog = if let Some(mod_img) = par_img
-                    && mod_img.is_valid(engine, None, &deferred.providers, &mut |req| {
-                        resolve_require_in_roots(roots.as_deref(), &req.requester, &req.spec)
-                    })
+                    && mod_img.fits_engine(engine, &deferred.providers)
                     && let Ok(prog) =
                         engine.apply_relocatable_module_image(&mod_img, combined.is_none())
                 {
