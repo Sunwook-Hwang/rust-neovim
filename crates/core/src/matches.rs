@@ -418,7 +418,24 @@ pub unsafe fn next_search_hl(
                 (*s).regexp.end[0].col
             };
             (*s).line = n;
-            if !(*s).regexp.prog.is_null() {
+            if s == global
+                && item.is_null()
+                && !(*s).regexp.prog.is_null()
+                && let Some(hit) =
+                    crate::search::patterns::lookup_hl_match((*s).buffer, n, col, (*s).regexp.ic)
+            {
+                match hit {
+                    Some((sc, ec)) => {
+                        (*s).regexp.start[0] = regex::Pos { line: 0, col: sc };
+                        (*s).regexp.end[0] = regex::Pos { line: 0, col: ec };
+                        matched = 1;
+                    }
+                    None => {
+                        (*s).line = 0;
+                        break;
+                    }
+                }
+            } else if !(*s).regexp.prog.is_null() {
                 let copy = s != global
                     && !item.is_null()
                     && s == ptr::addr_of_mut!((*item).search)

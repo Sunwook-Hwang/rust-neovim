@@ -1301,6 +1301,165 @@ unsafe fn f_searchcount(
 }
 export!(reovim_f_searchcount,f_searchcount,(args:*mut crate::value::Value,ret:*mut crate::value::Value)->());
 
+use std::cell::RefCell;
+
+/// Everything besides the pattern bytes that decides where a pattern matches: the buffer
+/// text and the inputs `search_regcomp` hands to the regex compiler (effective ignore-case
+/// after 'smartcase', effective magic).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct IndexKey {
+    buf: *mut c_void,
+    changedtick: i64,
+    ic: i32,
+    magic: bool,
+    /// `'cpoptions'` contains `c` (forward search resumes at the end of a match).
+    cpo_c: bool,
+}
+
+struct MatchIndex {
+    key: IndexKey,
+    pattern: Box<[u8]>,
+    /// Sorted single-line match spans `(start, end)`, in the order searchit finds them.
+    positions: Vec<(crate::value::mbyte::Position, crate::value::mbyte::Position)>,
+}
+
+impl MatchIndex {
+    fn matches_key(&self, key: IndexKey, pattern: &[u8]) -> bool {
+        self.key == key && self.pattern.as_ref() == pattern
+    }
+}
+
+/// `ignorecase_opt` without its `no_smartcase` reset: the ignore-case value
+/// `search_regcomp(NULL, RE_LAST)` would compile the last pattern with.
+unsafe fn last_pattern_ic(h: &SearchHost, slot: *const Pattern) -> i32 {
+    // SAFETY: `slot` is a live search pattern slot with a NUL-terminated pattern.
+    unsafe {
+        let ic = *h.ignorecase();
+        if ic != 0 && !(*slot).no_scs && *h.smartcase() != 0 && !retired::reovim_search_infercase()
+        {
+            i32::from(!pat_has_uppercase(h, (*slot).pattern))
+        } else {
+            ic
+        }
+    }
+}
+
+thread_local! {
+    static MATCH_INDEX: RefCell<Option<MatchIndex>> = const { RefCell::new(None) };
+}
+
+/// `'cpoptions'` contains `c`: `n` resumes at the end of a match at the cursor.
+unsafe fn cpo_has_c(h: &SearchHost) -> bool {
+    // SAFETY: `'cpoptions'` is a live NUL-terminated option string on the main thread.
+    unsafe {
+        core::ffi::CStr::from_ptr((*h.cpo()).cast())
+            .to_bytes()
+            .contains(&b'c')
+    }
+}
+
+/// Returns `true` if every match of `pat` is fixed by the buffer text, the key
+/// options and nothing else: no anchors, lookaround, `\zs`, multi-line atoms,
+/// cursor/window/line atoms (`\%`), capture groups (submatch return), back references, `~` (last substitute),
+/// very-magic mode, or `'iskeyword'`/`'isident'`/`'isfname'`/`'isprint'` classes.
+fn is_indexable_pattern(pat: &[u8]) -> bool {
+    if pat.is_empty() || pat.windows(2).any(|w| w == b"[:") {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < pat.len() {
+        match pat[i] {
+            b'^' | b'$' | b'~' => return false,
+            b'\\' => {
+                let Some(&next) = pat.get(i + 1) else {
+                    return false;
+                };
+                if matches!(
+                    next,
+                    b'%' | b'n'
+                        | b'_'
+                        | b'z'
+                        | b'='
+                        | b'@'
+                        | b'v'
+                        | b'~'
+                        | b'<'
+                        | b'>'
+                        | b'k'
+                        | b'K'
+                        | b'i'
+                        | b'I'
+                        | b'f'
+                        | b'F'
+                        | b'p'
+                        | b'P'
+                        | b'('
+                        | b'1'..=b'9'
+                ) {
+                    return false;
+                }
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    true
+}
+
+/// Look up the next hlsearch match on 1-based line `lnum` starting at or after
+/// `min_col` in the shared `MatchIndex`.
+///
+/// Returns:
+/// - `None` if no valid complete index exists for the active search pattern/buffer.
+/// - `Some(Some((start_col, end_col)))` if a match exists on `lnum` at/after `min_col`.
+/// - `Some(None)` if `lnum` has no matches at/after `min_col`.
+///
+/// # Safety
+/// Must be called on the editor main thread with a valid buffer pointer.
+pub(crate) unsafe fn lookup_hl_match(
+    buf: *mut c_void,
+    lnum: i32,
+    min_col: i32,
+    ic: i32,
+) -> Option<Option<(i32, i32)>> {
+    // SAFETY: process-lifetime `reovim_search_host` on the editor main thread.
+    unsafe {
+        let h = &retired::reovim_search_host;
+        if buf != *h.current_buf() {
+            return None;
+        }
+        let pat_slot = h.patterns().add(*h.last_index() as usize);
+        if (*pat_slot).pattern.is_null() || (*pat_slot).len == 0 {
+            return None;
+        }
+        let pat_bytes = core::slice::from_raw_parts((*pat_slot).pattern, (*pat_slot).len);
+        let tick = retired::reovim_search_changedtick();
+        let magic = (*pat_slot).magic;
+        MATCH_INDEX.with_borrow(|slot| {
+            let idx = slot.as_ref()?;
+            let key = IndexKey {
+                buf,
+                changedtick: tick,
+                ic,
+                magic,
+                cpo_c: cpo_has_c(h),
+            };
+            if !idx.matches_key(key, pat_bytes) {
+                return None;
+            }
+            let pos = idx
+                .positions
+                .partition_point(|&(s, _)| (s.line, s.col) < (lnum, min_col));
+            if let Some(&(s, e)) = idx.positions.get(pos)
+                && s.line == lnum
+            {
+                return Some(Some((s.col, e.col)));
+            }
+            Some(None)
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn update_search_stat(
     h: &SearchHost,
@@ -1327,7 +1486,64 @@ unsafe fn update_search_stat(
         let wrapped = (dir == 63 && order((*cache).last) < order(p))
             || (dir == 47 && order(p) < order((*cache).last));
         let pattern = h.patterns().add(*h.last_index() as usize);
-        if !(i64::from((*cache).changedtick) == retired::reovim_search_changedtick()
+        let cur_buf = *h.current_buf();
+        let cur_tick = retired::reovim_search_changedtick();
+        let pat_bytes: &[u8] = if !(*pattern).pattern.is_null() && (*pattern).len > 0 {
+            core::slice::from_raw_parts((*pattern).pattern, (*pattern).len)
+        } else {
+            &[]
+        };
+        let cur_key = IndexKey {
+            buf: cur_buf,
+            changedtick: cur_tick,
+            ic: if pat_bytes.is_empty() {
+                0
+            } else {
+                last_pattern_ic(h, pattern)
+            },
+            magic: (*pattern).magic,
+            cpo_c: cpo_has_c(h),
+        };
+
+        // Fast path: serve search count directly from the shared MatchIndex in O(log M).
+        let index_hit = MATCH_INDEX.with_borrow(|slot| {
+            let idx = slot.as_ref()?;
+            if !idx.matches_key(cur_key, pat_bytes) {
+                return None;
+            }
+            let total = idx.positions.len() as i32;
+            let pos_idx = idx
+                .positions
+                .partition_point(|&(s, _)| order(s) <= order(p));
+            let (count, incomplete) = if maxcount > 0 && total > maxcount {
+                (maxcount + 1, 2)
+            } else {
+                (total, 0)
+            };
+            let current = if maxcount > 0 && (pos_idx as i32) > maxcount {
+                maxcount + 1
+            } else {
+                pos_idx as i32
+            };
+            let exact = idx.positions[..pos_idx]
+                .iter()
+                .any(|&(_, e)| order(p) < order(e));
+            Some((current, count, exact, incomplete))
+        });
+        if let Some((current, count, exact, incomplete)) = index_hit {
+            (*cache).stat.current = current;
+            (*cache).stat.count = count;
+            (*cache).stat.exact = exact;
+            (*cache).stat.incomplete = incomplete;
+            (*cache).last = p;
+            (*cache).buffer = cur_buf;
+            (*cache).changedtick = cur_tick as i32;
+            *stat = (*cache).stat;
+            *h.wrapscan().cast_mut() = saved_wrap;
+            return;
+        }
+
+        if !(i64::from((*cache).changedtick) == cur_tick
             && !(*cache).pattern.is_null()
             && h.compare_prefix(
                 false,
@@ -1383,6 +1599,9 @@ unsafe fn update_search_stat(
                 0
             };
             let mut reusable = core::mem::zeroed::<crate::regex::MultiMatch>();
+            let mut indexable =
+                is_indexable_pattern(pat_bytes) && order((*cache).last) == (0, 0, 0);
+            let mut collected: Vec<(Position, Position)> = Vec::new();
             while !*(*h.regex()).got_int()
                 && searchit_impl::<true>(
                     h,
@@ -1405,6 +1624,15 @@ unsafe fn update_search_stat(
                     (*cache).stat.incomplete = 1;
                     break;
                 }
+                if indexable {
+                    let s = (*cache).last;
+                    if s.line == end.line && s.col < end.col {
+                        collected.push((s, end));
+                    } else {
+                        indexable = false;
+                        collected.clear();
+                    }
+                }
                 (*cache).stat.count += 1;
                 if order((*cache).last) <= order(p) {
                     (*cache).stat.current = (*cache).stat.count;
@@ -1421,6 +1649,24 @@ unsafe fn update_search_stat(
             crate::regex::entry_vim_regfree(reusable.prog);
             if *(*h.regex()).got_int() {
                 (*cache).stat.current = -1;
+            }
+            if indexable
+                && !collected.is_empty()
+                && !*(*h.regex()).got_int()
+                && (*cache).stat.incomplete == 0
+            {
+                // Key on the ignore-case value the count loop actually compiled with.
+                let key = IndexKey {
+                    ic: reusable.ic,
+                    ..cur_key
+                };
+                MATCH_INDEX.with_borrow_mut(|slot| {
+                    *slot = Some(MatchIndex {
+                        key,
+                        pattern: pat_bytes.into(),
+                        positions: collected,
+                    });
+                });
             }
             if done {
                 crate::allocation::xfree((*cache).pattern.cast());
@@ -1530,6 +1776,18 @@ unsafe fn searchit(
         )
     }
 }
+static SEARCH_REGEXEC_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Dump `searchit` regex execution count if `RVI_SEARCH_INDEX_STATS_PATH` is set.
+pub fn dump_search_index_stats() {
+    if let Ok(path) = std::env::var("RVI_SEARCH_INDEX_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = SEARCH_REGEXEC_COUNT.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"search_execs\":{count}}}\n"));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn searchit_impl<const COUNT_ONLY: bool>(
     h: &SearchHost,
@@ -1579,6 +1837,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                 ptr::addr_of_mut!((*extra).timed_out),
             )
         };
+
         if matched.prog.is_null()
             && search_regcomp(
                 h,
@@ -1599,6 +1858,165 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             }
             return 0;
         }
+        // Fast path (RS-167): serve `n`/`N`/search directly from the shared MatchIndex
+        // in O(log M) with 0 regex executions when the index covers this buffer & pattern.
+        if !COUNT_ONLY
+            && buf == *h.current_buf()
+            && stop == 0
+            && reusable.is_null()
+            && (options & (0x40 | 0x20 | 0x1000)) == 0
+            && (pat_use == 0 || pat_use == 2)
+            && (*pos).line >= 1
+        {
+            let pat_slot = h.patterns().add(*h.last_index() as usize);
+            // Same magic `search_regcomp` used above; `matched.ic` is its ignore-case result.
+            // `search_regcomp` reads an empty pattern (`n` passes "") as the last pattern too.
+            let (pat_bytes, magic) = if pat.is_null() || *pat == 0 {
+                if !(*pat_slot).pattern.is_null() && (*pat_slot).len > 0 {
+                    (
+                        core::slice::from_raw_parts((*pat_slot).pattern, (*pat_slot).len),
+                        (*pat_slot).magic,
+                    )
+                } else {
+                    (&[][..], false)
+                }
+            } else {
+                let len = if patlen > 0 {
+                    patlen
+                } else {
+                    crate::garray::string_len(pat)
+                };
+                (core::slice::from_raw_parts(pat, len), h.magic_set())
+            };
+            let cur_tick = retired::reovim_search_changedtick();
+            let cur_ic = matched.ic;
+            let cpo_c = cpo_has_c(h);
+            let wrap = *h.wrapscan() != 0;
+            let include_start = (options & 0x100) != 0;
+            let start_pos = *pos;
+            let order = |p: crate::value::mbyte::Position| (p.line, p.col, p.extra);
+
+            enum IndexLookup {
+                Miss,
+                NotFound,
+                Found {
+                    start: crate::value::mbyte::Position,
+                    end: crate::value::mbyte::Position,
+                    wrapped: bool,
+                },
+            }
+
+            let lookup = MATCH_INDEX.with_borrow(|slot| {
+                let Some(idx) = slot.as_ref() else {
+                    return IndexLookup::Miss;
+                };
+                let key = IndexKey {
+                    buf,
+                    changedtick: cur_tick,
+                    ic: cur_ic,
+                    magic,
+                    cpo_c,
+                };
+                if !idx.matches_key(key, pat_bytes) {
+                    return IndexLookup::Miss;
+                }
+                let n = idx.positions.len();
+                if n == 0 {
+                    return IndexLookup::Miss;
+                }
+                let mut cur = start_pos;
+                let mut wrapped = false;
+                let mut found_idx: usize = 0;
+                for _ in 0..count.max(1) {
+                    let allow_eq = include_start;
+                    if dir == 1 {
+                        let i = if allow_eq {
+                            idx.positions
+                                .partition_point(|&(s, _)| order(s) < order(cur))
+                        } else {
+                            idx.positions
+                                .partition_point(|&(s, _)| order(s) <= order(cur))
+                        };
+                        if i < n {
+                            found_idx = i;
+                        } else if wrap {
+                            found_idx = 0;
+                            wrapped = true;
+                        } else {
+                            return IndexLookup::NotFound;
+                        }
+                    } else {
+                        let i = if allow_eq {
+                            idx.positions
+                                .partition_point(|&(s, _)| order(s) <= order(cur))
+                        } else {
+                            idx.positions
+                                .partition_point(|&(s, _)| order(s) < order(cur))
+                        };
+                        if i > 0 {
+                            found_idx = i - 1;
+                        } else if wrap {
+                            found_idx = n - 1;
+                            wrapped = true;
+                        } else {
+                            return IndexLookup::NotFound;
+                        }
+                    }
+                    cur = idx.positions[found_idx].0;
+                }
+                let (s, e) = idx.positions[found_idx];
+                IndexLookup::Found {
+                    start: s,
+                    end: e,
+                    wrapped,
+                }
+            });
+
+            match lookup {
+                IndexLookup::Miss => {}
+                IndexLookup::NotFound => {
+                    if options & 0x0c == 0x0c {
+                        h.search_error(
+                            if wrap {
+                                2
+                            } else if dir == -1 {
+                                3
+                            } else {
+                                4
+                            },
+                            *h.pattern(),
+                        );
+                    }
+                    crate::regex::entry_vim_regfree(matched.prog);
+                    return 0;
+                }
+                IndexLookup::Found {
+                    start: ms,
+                    end: me,
+                    wrapped,
+                } => {
+                    if wrapped {
+                        if !h.short_message(b's') && h.short_message(b'S') && options & 0x0c != 0 {
+                            h.wrap_warning(dir == -1);
+                        }
+                        if !extra.is_null() {
+                            (*extra).wrapped = 1;
+                        }
+                    }
+                    *pos = ms;
+                    (*pos).extra = 0;
+                    if !end_pos.is_null() {
+                        *end_pos = me;
+                        (*end_pos).extra = 0;
+                    }
+                    *h.match_lines() = 0;
+                    *h.match_endcol() = me.col;
+                    crate::regex::entry_vim_regfree(matched.prog);
+                    return 1;
+                }
+            }
+        }
+
         let mut cpo = *h.cpo();
         while *cpo != 0 && *cpo != b'c' {
             cpo = cpo.add(1);
@@ -1697,6 +2115,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 crate::regex::SearchFastFilter::from_multi_match(regex, matched);
                         }
                     }
+                    SEARCH_REGEXEC_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let mut nmatched = reovim_vim_regexec_multi(
                         matched,
                         win,
