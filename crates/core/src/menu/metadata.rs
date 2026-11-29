@@ -117,12 +117,12 @@ pub(crate) unsafe fn reovim_menu_get_recursive(menu: *const Menu, modes: i32) ->
                     number(
                         implementation,
                         c"noremap",
-                        i64::from((*menu).noremap[bit] != 0),
+                        i64::from((*menu).noremap[bit] == -1),
                     );
                     number(
                         implementation,
                         c"sid",
-                        i64::from((*menu).noremap[bit] & -2 != 0),
+                        i64::from((*menu).noremap[bit] == -2),
                     );
                     let key = *(&raw const retired::menu_mode_chars)
                         .cast::<*const u8>()
