@@ -1651,9 +1651,31 @@ package.preload['vim.treesitter.highlighter'] = function(modname)
   local M = loader and loader(modname)
   if type(M) == 'table' and type(M.active) == 'table' then
     local proxies = {}
+    -- The stock provider must not draw through a proxy: native buffers read as unhighlighted
+    -- while its window/range callbacks run. `on_start` still sees the proxy, so its parse keeps
+    -- `proxy.tree` current for `get_captures_at_pos` and friends.
+    local in_stock_provider = false
+    local function leave(ok, ...)
+      in_stock_provider = false
+      if not ok then error((...), 0) end
+      return ...
+    end
+    local function stock(f)
+      return function(...)
+        in_stock_provider = true
+        return leave(pcall(f, ...))
+      end
+    end
+    vim.api.nvim_set_decoration_provider(vim.api.nvim_create_namespace('nvim.treesitter.highlighter'), {
+      on_win = stock(M._on_win),
+      on_start = M._on_start,
+      on_range = stock(M._on_range),
+      _on_spell_nav = stock(M._on_spell_nav),
+      _on_conceal_line = stock(M._on_conceal_line),
+    })
     setmetatable(M.active, {
       __index = function(_, bufnr)
-        if type(bufnr) ~= 'number' then return nil end
+        if in_stock_provider or type(bufnr) ~= 'number' then return nil end
         local lang = native_lang(bufnr)
         if not lang then
           proxies[bufnr] = nil
