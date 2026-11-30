@@ -1931,9 +1931,19 @@ unsafe fn read_buffer_points_text(
     const MEMLINE_HOST: crate::storage::memline::Host = crate::storage::memline::Host(0);
     let rows = end_row.saturating_sub(start_row) as usize + 1;
     let mut out = String::with_capacity(rows.saturating_mul(64));
+    // SAFETY: `buf_ptr` is a live `buf_T` on the main thread; the field offset matches `buf_T`.
+    let line_count = unsafe {
+        *buf_ptr
+            .byte_add(crate::value::window::BUF_LINES)
+            .cast::<i32>()
+    };
     for row in start_row..=end_row {
         if row > start_row {
             out.push('\n');
+        }
+        // A node that ends at end of file ends at (line_count, 0): that row has no text.
+        if i64::from(row) >= i64::from(line_count) {
+            continue;
         }
         // SAFETY: `buf_ptr` is a live `buf_T`; `row + 1` is a 1-based line number; `MEMLINE_HOST` is ZST.
         let (line_ptr, line_len) = unsafe {
