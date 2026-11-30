@@ -1,20 +1,6 @@
-//! Indentation scans and wrapped-line indentation share the editor's options and cache.
+//! Indentation scans and wrapped-line indentation share the editor's options.
 use super::*;
 use crate::value::mbyte::Position;
-#[repr(C)]
-pub struct BreakCache {
-    indent: i32,
-    ts: i64,
-    vts: *mut i32,
-    number: i32,
-    line: *mut u8,
-    tick: i64,
-    list: i32,
-    listopt: i32,
-    no_ts: bool,
-    uhex: u32,
-    flp: *mut u8,
-}
 pub type IndentEditHost = u8;
 trait IndentEditOps {
     fn values(&self) -> *const ValueHost;
@@ -23,8 +9,6 @@ trait IndentEditOps {
     fn current_buf(&self) -> *mut *mut c_void;
     fn current_win(&self) -> *mut *mut c_void;
     fn state(&self) -> *mut i32;
-    fn display(&self) -> *const u32;
-    fn cache(&self) -> *mut BreakCache;
     fn paste(&self) -> *const i32;
     fn did_ai(&self) -> *mut bool;
     fn lispwords(&self) -> *const *mut u8;
@@ -77,14 +61,6 @@ impl IndentEditOps for IndentEditHost {
     #[inline(always)]
     fn state(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::State).cast()
-    }
-    #[inline(always)]
-    fn display(&self) -> *const u32 {
-        (&raw const crate::startup::globals_retired::dy_flags).cast()
-    }
-    #[inline(always)]
-    fn cache(&self) -> *mut BreakCache {
-        &raw mut retired::reovim_break_cache
     }
     #[inline(always)]
     fn paste(&self) -> *const i32 {
@@ -226,11 +202,6 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
 }
 unsafe fn cursor(h: &IndentEditHost) -> *mut Position {
     unsafe { field(*h.current_win(), retired::W_CURSOR) }
-}
-use crate::ffi::libc_ext::strcmp;
-// The breakindent cache compares the whole line on every wrapped row, as the C strcmp() did.
-unsafe fn equal(a: *const u8, b: *const u8) -> bool {
-    unsafe { strcmp(a, b) == 0 }
 }
 unsafe fn prefix(p: *const u8, word: &[u8]) -> bool {
     unsafe { word.iter().enumerate().all(|(i, c)| *p.add(i) == *c) }
@@ -392,61 +363,75 @@ unsafe fn briopt_check(h: &IndentEditHost, briopt: *mut u8, w: *mut c_void) -> b
     }
 }
 export!(reovim_briopt_check,briopt_check,(briopt:*mut u8,w:*mut c_void) -> bool);
+static BRI_FLP_COMPILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Dump the breakindent 'formatlistpattern' compile count if `RVI_BRI_STATS_PATH` is set.
+pub fn dump_breakindent_stats() {
+    if let Ok(path) = std::env::var("RVI_BRI_STATS_PATH")
+        && !path.is_empty()
+    {
+        let count = BRI_FLP_COMPILES.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"flp_compiles\":{count}}}\n"));
+    }
+}
+
+thread_local! {
+    /// 'formatlistpattern' value and its compiled program, reused until the value changes.
+    static BRI_FLP_PROG: std::cell::RefCell<(Vec<u8>, *mut crate::regex::Prog)> =
+        const { std::cell::RefCell::new((Vec::new(), core::ptr::null_mut())) };
+}
+
+/// Compiled 'formatlistpattern' for `flp`, compiled only when the value differs from the last one.
+unsafe fn breakindent_flp_prog(flp: *mut u8) -> *mut crate::regex::Prog {
+    // SAFETY: `flp` is a live NUL-terminated option value; the cached program is owned here.
+    unsafe {
+        let key = core::ffi::CStr::from_ptr(flp.cast()).to_bytes();
+        BRI_FLP_PROG.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.1.is_null() || c.0 != key {
+                if !c.1.is_null() {
+                    retired::vim_regfree(c.1);
+                }
+                c.1 = retired::vim_regcomp(flp, 15);
+                BRI_FLP_COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                c.0 = key.to_vec();
+            }
+            c.1
+        })
+    }
+}
+
 unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8) -> i32 {
     unsafe {
-        let cache = h.cache();
         let b = load::<*mut c_void>(w, retired::W_BUFFER);
         let effective = load::<i32>(w, retired::W_VIEW_WIDTH) - h.col_off(w) + h.col_off2(w);
-        let no_ts =
-            load::<i32>(w, retired::W_P_LIST) != 0 && load::<u32>(w, retired::W_LCS_TAB) == 0;
-        if (*cache).number != load::<i32>(b, retired::B_FNUM)
-            || (*cache).ts != load::<i64>(b, retired::B_P_TS)
-            || (*cache).vts != load::<*mut i32>(b, retired::B_P_VTS_ARRAY)
-            || (*cache).tick != retired::native_edit_tick(b)
-            || (*cache).listopt != load::<i32>(w, retired::W_BRIOPT_LIST)
-            || (*cache).no_ts != no_ts
-            || (*cache).uhex != *h.display() & 4
-            || (*cache).flp.is_null()
-            || !equal((*cache).flp, retired::native_edit_flp(b))
-            || (*cache).line.is_null()
-            || !equal((*cache).line, line)
-        {
-            (*cache).number = load(b, retired::B_FNUM);
-            crate::allocation::xfree((*cache).line.cast());
-            (*cache).line = duplicate(&*h.values(), line, garray::string_len(line));
-            (*cache).ts = load(b, retired::B_P_TS);
-            (*cache).vts = load(b, retired::B_P_VTS_ARRAY);
-            if load::<i32>(w, retired::W_BRIOPT_VCOL) == 0 {
-                (*cache).indent = if no_ts {
-                    indent_size_no_ts(h, line)
-                } else {
-                    indent_size_ts(
-                        h,
-                        line,
-                        load(b, retired::B_P_TS),
-                        load(b, retired::B_P_VTS_ARRAY),
-                    )
-                };
-            }
-            (*cache).tick = retired::native_edit_tick(b);
-            (*cache).listopt = load(w, retired::W_BRIOPT_LIST);
-            (*cache).list = 0;
-            (*cache).no_ts = no_ts;
-            (*cache).uhex = *h.display() & 4;
-            crate::allocation::xfree((*cache).flp.cast());
-            let flp = retired::native_edit_flp(b);
-            (*cache).flp = duplicate(&*h.values(), flp, garray::string_len(flp));
-            if load::<i32>(w, retired::W_BRIOPT_LIST) != 0
-                && load::<i32>(w, retired::W_BRIOPT_VCOL) == 0
-            {
-                let prog = retired::vim_regcomp((*cache).flp, 15);
+        let column = load::<i32>(w, retired::W_BRIOPT_VCOL);
+        let listopt = load::<i32>(w, retired::W_BRIOPT_LIST);
+        let mut bri = if column != 0 {
+            column
+        } else {
+            let no_ts =
+                load::<i32>(w, retired::W_P_LIST) != 0 && load::<u32>(w, retired::W_LCS_TAB) == 0;
+            let mut indent = if no_ts {
+                indent_size_no_ts(h, line)
+            } else {
+                indent_size_ts(
+                    h,
+                    line,
+                    load(b, retired::B_P_TS),
+                    load(b, retired::B_P_VTS_ARRAY),
+                )
+            };
+            let mut list = 0;
+            if listopt != 0 {
+                let prog = breakindent_flp_prog(retired::native_edit_flp(b));
                 if !prog.is_null() {
                     let mut reg: crate::regex::Match = core::mem::zeroed();
                     reg.prog = prog;
                     reg.ic = false;
                     if retired::vim_regexec(&mut reg, line, 0) {
-                        if load::<i32>(w, retired::W_BRIOPT_LIST) > 0 {
-                            (*cache).list += load::<i32>(w, retired::W_BRIOPT_LIST);
+                        if listopt > 0 {
+                            list = listopt;
                         } else {
                             let mut p = reg.start[0];
                             let mut width = 0;
@@ -457,23 +442,16 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
                                     crate::value::mbyte::retired::utf_composinglike,
                                 ) as usize);
                             }
-                            (*cache).indent = width;
+                            indent = width;
                         }
                     }
-                    retired::vim_regfree(reg.prog);
+                    // `vim_regexec` may swap the program for another engine; keep that one.
+                    BRI_FLP_PROG.with(|c| c.borrow_mut().1 = reg.prog);
                 }
             }
-        }
-        let mut bri = if load::<i32>(w, retired::W_BRIOPT_VCOL) != 0 {
-            (*cache).list = 0;
-            load(w, retired::W_BRIOPT_VCOL)
-        } else {
-            (*cache).indent + load::<i32>(w, retired::W_BRIOPT_SHIFT)
+            indent + load::<i32>(w, retired::W_BRIOPT_SHIFT) + list
         };
         bri += h.col_off2(w);
-        if load::<i32>(w, retired::W_BRIOPT_LIST) > 0 {
-            bri += (*cache).list;
-        }
         if load::<bool>(w, retired::W_BRIOPT_SBR) {
             bri -= retired::vim_strsize(retired::native_edit_showbreak(w));
         }
@@ -589,31 +567,6 @@ unsafe fn f_lispindent(h: &IndentEditHost, args: *mut Value, ret: *mut Value, _d
 }
 export!(reovim_f_lispindent,f_lispindent,(args:*mut Value,ret:*mut Value,data:*mut c_void) -> ());
 
-/// # Safety
-/// Output is writable for capacity usize values, or null for a size query.
-pub unsafe extern "C" fn reovim_indent_edit_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<BreakCache>(),
-        core::mem::align_of::<BreakCache>(),
-        core::mem::offset_of!(BreakCache, indent),
-        core::mem::offset_of!(BreakCache, ts),
-        core::mem::offset_of!(BreakCache, vts),
-        core::mem::offset_of!(BreakCache, number),
-        core::mem::offset_of!(BreakCache, line),
-        core::mem::offset_of!(BreakCache, tick),
-        core::mem::offset_of!(BreakCache, list),
-        core::mem::offset_of!(BreakCache, listopt),
-        core::mem::offset_of!(BreakCache, no_ts),
-        core::mem::offset_of!(BreakCache, uhex),
-        core::mem::offset_of!(BreakCache, flp),
-    ];
-    if !out.is_null() && capacity >= DATA.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-        }
-    }
-    DATA.len()
-}
 unsafe fn get_expr_indent(h: &IndentEditHost) -> i32 {
     unsafe {
         let sandbox = retired::native_edit_insecure();

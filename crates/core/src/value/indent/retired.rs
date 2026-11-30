@@ -3,7 +3,7 @@
 //! the tables named live here. Every scalar host field is the value of the original C
 //! initializer on the build target (checked by `tests/text_retired_indent_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{BreakCache, IndentEditHost};
+use super::IndentEditHost;
 use crate::{
     input::edit::text::CharacterSizeContext,
     regex::IndentHost,
@@ -99,7 +99,6 @@ pub(super) const W_BRIOPT_SHIFT: usize = 4104;
 pub(super) const W_BRIOPT_SBR: usize = 4108;
 pub(super) const W_BRIOPT_LIST: usize = 4112;
 pub(super) const W_BRIOPT_VCOL: usize = 4116;
-pub(super) const B_FNUM: usize = 0;
 pub(crate) const B_ML_LINE_COUNT: usize = 8;
 pub(super) const B_ML_LINE_PTR: usize = 56;
 /// `changedtick_di.di_tv.vval.v_number`, read by the inline `buf_get_changedtick()`.
@@ -136,9 +135,6 @@ pub(super) const EX_LINE2: usize = 88;
 /// `CharsizeArg` scratch the C entry points kept on their stack.
 const _: () =
     assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
-
-// File-scope state of the retired C file.
-pub(super) static mut reovim_break_cache: BreakCache = unsafe { core::mem::zeroed() };
 
 unsafe fn curbuf() -> *mut c_void {
     unsafe { *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>() }
