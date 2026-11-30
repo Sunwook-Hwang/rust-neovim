@@ -73,6 +73,9 @@ pub struct Pattern {
     pub len: i32,
     pub buffer: i32,
     pub allow_dirs: i8,
+    /// `<event> Autocommands for "<pattern>"`, built when the pattern first
+    /// fires; the execution stack borrows it while holding a reference.
+    pub name: *mut u8,
 }
 #[repr(C)]
 pub struct Command {

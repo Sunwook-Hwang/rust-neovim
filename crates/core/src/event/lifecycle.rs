@@ -82,6 +82,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::highlight::core::dump_hl_inspect_stats();
     crate::options::dump_set_option_copy_stats();
     crate::runtime_rs::lsp::api::dump_dispatch_stats();
+    crate::autocmd::engine::dump_fire_stats();
     unsafe {
         if events.is_null() {
             os_input::stop();

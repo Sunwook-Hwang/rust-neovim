@@ -43,7 +43,6 @@ pub(super) unsafe fn apply(
     data: *mut ApiObject,
 ) -> bool {
     unsafe {
-        let mut short = ptr::null_mut();
         let mut result = false;
         let key = *KEY_TYPED;
         let flags = if event == super::COUNT {
@@ -158,11 +157,14 @@ pub(super) unsafe fn apply(
             } else {
                 ptr::null_mut()
             };
-            let mut original = ptr::null_mut();
+            // `<afile>` keeps its own copy: expanding it may replace and free it.
+            let original_src = *FILENAME;
             if !(*FILENAME).is_null() {
-                original = execution::duplicate(*FILENAME);
                 *FILENAME = crate::allocation::reovim_xstrnsave(*FILENAME, MAX_PATH, ALLOCATION);
+                FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             }
+            let mut short_src = ptr::null_mut();
+            let mut full = ptr::null_mut();
             *FILENAME_FULL = false;
             *crate::autocmd::execution::NUMBER.cast_mut() = if buf.is_null() {
                 0
@@ -178,26 +180,40 @@ pub(super) unsafe fn apply(
                     *field::<*mut u8>(buf, BUFFER[8])
                 } else {
                     if !(*field::<*mut u8>(buf, BUFFER[6])).is_null() {
-                        short = execution::duplicate(*field::<*mut u8>(buf, BUFFER[6]));
+                        short_src = *field::<*mut u8>(buf, BUFFER[6]);
                     }
                     *field::<*mut u8>(buf, BUFFER[5])
                 };
                 if fname.is_null() {
                     fname = c"".as_ptr().cast_mut().cast();
                 }
-                fname = execution::duplicate(fname);
             } else {
-                short = execution::duplicate(fname);
+                short_src = fname;
                 if flags & NO_EXPAND != 0 {
-                    fname = execution::duplicate(fname);
                     *FILENAME_FULL = true;
                 } else {
-                    fname = super::retired::FullName_save(fname, false);
+                    full = super::retired::FullName_save(fname, false);
+                    FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                    if full.is_null() {
+                        break 'run;
+                    }
+                    fname = full;
                 }
             }
-            if fname.is_null() {
-                (*crate::autocmd::registry::ARRAYS).free(short.cast());
-                break 'run;
+            // One allocation holds the names that live exactly as long as this fire.
+            let (pack, [original, packed_short, packed_fname]) = execution::pack_names([
+                original_src,
+                short_src,
+                if full.is_null() {
+                    fname
+                } else {
+                    ptr::null_mut()
+                },
+            ]);
+            FIRE_COPIES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            let short = packed_short;
+            if full.is_null() {
+                fname = packed_fname;
             }
             // BACKSLASH_IN_FILENAME: forward_slash() on the short name and on fname.
             #[cfg(windows)]
@@ -208,6 +224,7 @@ pub(super) unsafe fn apply(
                 super::retired::forward_slash(fname);
             }
             *crate::autocmd::execution::MATCHED.cast_mut() = fname;
+            FIRES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             *REDRAW_DISABLED += 1;
             super::retired::estack_push(STACK_TYPE, ptr::null_mut(), 0);
             let stack_length = (*crate::autocmd::registration::STACK).len;
@@ -296,13 +313,9 @@ pub(super) unsafe fn apply(
             *BUSY = saved_busy;
             *SHELL_BUSY = false;
             *crate::autocmd::execution::NESTED = saved_nested;
-            let entry = execution::stack_entry();
-            (*crate::autocmd::registry::ARRAYS).free(
-                (*field::<*mut u8>(entry.cast(), crate::autocmd::execution::STACK_NAME)).cast(),
-            );
+            execution::release_stack_name(&apc);
             super::retired::reovim_autocmd_stack_check(stack_length);
             super::retired::estack_pop();
-            (*crate::autocmd::registry::ARRAYS).free(original.cast());
             (*crate::autocmd::registry::ARRAYS).free((*FILENAME).cast());
             *FILENAME = saved_fname;
             *FILENAME_FULL = saved_full;
@@ -314,8 +327,8 @@ pub(super) unsafe fn apply(
                 super::retired::prof_child_exit(wait.as_mut_ptr());
             }
             *KEY_TYPED = key;
-            (*crate::autocmd::registry::ARRAYS).free(fname.cast());
-            (*crate::autocmd::registry::ARRAYS).free(short.cast());
+            (*crate::autocmd::registry::ARRAYS).free(pack.cast());
+            (*crate::autocmd::registry::ARRAYS).free(full.cast());
             *NESTING -= 1;
             if !*BUSY {
                 super::retired::restore_search_patterns();
@@ -461,3 +474,27 @@ pub(crate) const STACK_TYPE: i32 = 3;
 pub(crate) const CMD_FLAGS: i32 = 7;
 /// `offsetof(exarg_T, forceit)`
 pub(crate) const FORCE_OFFSET: usize = 76;
+
+/// Owned copies of file names made per autocmd fire (RS-127 test hook).
+pub(crate) static FIRE_COPIES: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+/// Fires of `apply` that reached the command loop (RS-127 test hook).
+pub(crate) static FIRES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Writes the RS-127 counters to `RVI_AUTOCMD_FIRE_STATS` at exit (test hook).
+pub fn dump_fire_stats() {
+    use core::sync::atomic::Ordering::Relaxed;
+    if let Ok(path) = std::env::var("RVI_AUTOCMD_FIRE_STATS")
+        && !path.is_empty()
+    {
+        let _ = std::fs::write(
+            &path,
+            format!(
+                "{{\"fires\":{},\"copies\":{},\"names\":{}}}\n",
+                FIRES.load(Relaxed),
+                FIRE_COPIES.load(Relaxed),
+                super::execution::NAME_BUILDS.load(Relaxed)
+            ),
+        );
+    }
+}

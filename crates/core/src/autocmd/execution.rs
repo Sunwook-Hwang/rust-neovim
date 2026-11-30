@@ -139,6 +139,43 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
     }
 }
 
+/// Copies the non-null NUL-terminated `names` into one allocation. Returns
+/// the allocation (free it once) and each copy, null where the input was null.
+pub(super) unsafe fn pack_names<const N: usize>(names: [*mut u8; N]) -> (*mut u8, [*mut u8; N]) {
+    unsafe {
+        let lens = names.map(|n| if n.is_null() { 0 } else { string_len(n) + 1 });
+        let base = (*crate::autocmd::registry::ARRAYS)
+            .alloc(lens.iter().sum::<usize>().max(1))
+            .cast::<u8>();
+        let mut out = [ptr::null_mut(); N];
+        let mut at = base;
+        for i in 0..N {
+            if !names[i].is_null() {
+                ptr::copy_nonoverlapping(names[i], at, lens[i]);
+                out[i] = at;
+                at = at.add(lens[i]);
+            }
+        }
+        (base, out)
+    }
+}
+
+/// Clears the current entry's borrowed name and drops the reference it held
+/// on `(*apc).last_pattern`.
+pub(super) unsafe fn release_stack_name(apc: *const ActiveCommand) {
+    unsafe {
+        let name = field::<*mut u8>(stack_entry().cast(), STACK_NAME);
+        if !(*name).is_null() {
+            *name = ptr::null_mut();
+            crate::autocmd::registry::unref_pattern((*apc).last_pattern);
+        }
+    }
+}
+
+/// Estack names formatted for matched patterns (RS-127 test hook).
+pub(crate) static NAME_BUILDS: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+
 pub(super) unsafe fn next(apc: *mut ActiveCommand) {
     unsafe {
         let entry = stack_entry();
@@ -166,20 +203,30 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
                     i += 1;
                     continue;
                 }
-                let name = event_string((*apc).event);
-                let format = super::retired::reovim_autocmd_translate(
-                    c"%s Autocommands for \"%s\"".as_ptr().cast(),
-                );
-                let size = string_len(format) + name.size + (*pat).len as usize + 1;
-                let text = (*crate::autocmd::registry::ARRAYS).alloc(size).cast::<u8>();
-                snprintf(text, size, format, name.data, (*pat).pattern);
+                if (*pat).name.is_null() {
+                    let name = event_string((*apc).event);
+                    let format = super::retired::reovim_autocmd_translate(
+                        c"%s Autocommands for \"%s\"".as_ptr().cast(),
+                    );
+                    let size = string_len(format) + name.size + (*pat).len as usize + 1;
+                    let text = (*crate::autocmd::registry::ARRAYS).alloc(size).cast::<u8>();
+                    snprintf(text, size, format, name.data, (*pat).pattern);
+                    NAME_BUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                    (*pat).name = text;
+                }
+                let text = (*pat).name;
                 if *crate::autocmd::registration::VERBOSE >= 8 {
                     super::retired::reovim_autocmd_execution_verbose(0, ptr::null());
                     super::retired::reovim_autocmd_execution_verbose(1, text);
                     super::retired::reovim_autocmd_execution_verbose(2, ptr::null());
                 }
+                // The entry borrows the pattern's name and holds a reference
+                // on it, so deleting the autocmd mid-fire cannot free it.
                 let old = field::<*mut u8>(entry.cast(), STACK_NAME);
-                (*crate::autocmd::registry::ARRAYS).free((*old).cast());
+                (*pat).refs += 1;
+                if !(*old).is_null() {
+                    crate::autocmd::registry::unref_pattern((*apc).last_pattern);
+                }
                 *old = text;
                 *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = apc;
             }
@@ -188,9 +235,7 @@ pub(super) unsafe fn next(apc: *mut ActiveCommand) {
             super::retired::line_breakcheck();
             return;
         }
-        let name = field::<*mut u8>(entry.cast(), STACK_NAME);
-        (*crate::autocmd::registry::ARRAYS).free((*name).cast());
-        *name = ptr::null_mut();
+        release_stack_name(apc);
         *field::<*mut ActiveCommand>(entry.cast(), STACK_INFO) = ptr::null_mut();
         (*apc).last_pattern = ptr::null_mut();
         (*apc).index = usize::MAX;

@@ -7,18 +7,28 @@ use crate::{
     value::expression::{self, ExpressionHost},
 };
 use core::ptr;
+/// Drops one reference to `pat` and frees it with its text and cached name
+/// when none remain.
+pub(super) unsafe fn unref_pattern(pat: *mut crate::api::autocmd::Pattern) {
+    unsafe {
+        (*pat).refs -= 1;
+        if (*pat).refs == 0 {
+            (*ARRAYS).free((*pat).pattern.cast());
+            (*pat).pattern = ptr::null_mut();
+            (*ARRAYS).free((*pat).name.cast());
+            (*pat).name = ptr::null_mut();
+            // Non-null `(*pat).regex` pointers are interned in `registration::INTERNED_REGEX`.
+            (*pat).regex = ptr::null_mut();
+            (*ARRAYS).free(pat.cast());
+        }
+    }
+}
+
 pub(super) unsafe fn release(ac: *mut Command) {
     unsafe {
         let pat = (*ac).pattern;
         if !pat.is_null() {
-            (*pat).refs -= 1;
-            if (*pat).refs == 0 {
-                (*ARRAYS).free((*pat).pattern.cast());
-                (*pat).pattern = ptr::null_mut();
-                // Non-null `(*pat).regex` pointers are interned in `registration::INTERNED_REGEX`.
-                (*pat).regex = ptr::null_mut();
-                (*ARRAYS).free(pat.cast());
-            }
+            unref_pattern(pat);
         }
         (*ac).pattern = ptr::null_mut();
         if !(*ac).command.is_null() {

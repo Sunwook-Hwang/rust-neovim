@@ -211,6 +211,7 @@ unsafe fn register(
             pat = (*crate::autocmd::registry::ARRAYS)
                 .alloc(size_of::<Pattern>())
                 .cast();
+            (*pat).name = ptr::null_mut();
             if local {
                 (*pat).buffer = number;
                 (*pat).regex = ptr::null_mut();
@@ -449,7 +450,8 @@ crate::foundations::layout!(
         group,
         len,
         buffer,
-        allow_dirs
+        allow_dirs,
+        name
     }
 );
 
