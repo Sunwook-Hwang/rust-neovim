@@ -3,7 +3,7 @@ use super::characters::OFF_B_LANGP;
 use super::models::Slang;
 use super::retired::{curwin_ptr, reovim_spell_sugtable_append};
 use super::sugtable;
-use core::{ffi::c_void, ptr};
+use core::ptr;
 
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
@@ -13,31 +13,32 @@ const M_NEWER: i32 = 3;
 const M_MISMATCH: i32 = 4;
 const M_READ_ERROR: i32 = 5;
 
-use crate::ffi::libc_ext::{fclose, getc, strrchr};
+use super::file_read::Reader;
+use crate::ffi::libc_ext::{fclose, strrchr};
 /// Read one .sug file into `slang`; returns the message kind of the failure, if any.
-unsafe fn read(slang: *mut Slang, fd: *mut c_void) -> Option<i32> {
+unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
     unsafe {
         // <SUGHEADER>: <fileID> <versionnr> <timestamp>
         let mut magic = [0u8; 6];
         for b in &mut magic {
-            *b = getc(fd) as u8;
+            *b = r.byte() as u8;
         }
         if magic != *VIMSUGMAGIC {
             return Some(M_NOT_SUG);
         }
-        let c = getc(fd);
+        let c = r.byte();
         if c < VIMSUGVERSION {
             return Some(M_OLD);
         } else if c > VIMSUGVERSION {
             return Some(M_NEWER);
         }
         // The timestamp must match the one in the .spl file.
-        if super::file_read::get8ctime(fd) != (*slang).sl_sugtime {
+        if r.get8ctime() != (*slang).sl_sugtime {
             return Some(M_MISMATCH);
         }
         // <SUGWORDTREE>: <wordtree>
-        if super::file_read::reovim_spell_file_tree(
-            fd,
+        if super::file_read::tree(
+            r,
             &mut (*slang).sl_sbyts,
             &mut (*slang).sl_sbyts_len,
             &mut (*slang).sl_sidxs,
@@ -50,24 +51,18 @@ unsafe fn read(slang: *mut Slang, fd: *mut c_void) -> Option<i32> {
         // <SUGTABLE>: <sugwcount> <sugline> ...
         // The table is kept in a buffer without a swap file: it is rarely used and large.
         (*slang).sl_sugbuf = super::dictionary::reovim_spell_dictionary_open();
-        let wcount = super::file_read::get4c(fd);
+        let wcount = r.get4c();
         if wcount < 0 {
             return Some(M_READ_ERROR);
         }
         // Read all the wordnr lists into the buffer, one NUL-terminated list per line.
         let mut line: Vec<u8> = Vec::with_capacity(100);
         for wordnr in 0..wcount {
+            let Some(list) = r.nul_terminated() else {
+                return Some(M_READ_ERROR);
+            };
             line.clear();
-            loop {
-                let c = getc(fd);
-                if c < 0 {
-                    return Some(M_READ_ERROR);
-                }
-                line.push(c as u8);
-                if c == 0 {
-                    break;
-                }
-            }
+            line.extend_from_slice(list);
             if reovim_spell_sugtable_append(
                 (*slang).sl_sugbuf,
                 wordnr,
@@ -112,7 +107,7 @@ unsafe fn load() {
             ptr::copy_nonoverlapping(c".sug".as_ptr().cast(), dotp, 5);
             let fd = crate::filesystem::reovim_os_fopen((*slang).sl_fname, c"r".as_ptr().cast());
             if !fd.is_null() {
-                if let Some(kind) = read(slang, fd) {
+                if let Some(kind) = read(slang, &mut Reader::read_all(fd)) {
                     let fmt = match kind {
                         M_NOT_SUG => c"E778: This does not look like a .sug file: %s",
                         M_OLD => c"E779: Old .sug file, needs to be updated: %s",
