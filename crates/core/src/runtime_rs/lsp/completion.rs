@@ -101,39 +101,39 @@ fn set(map: &mut JsonMap, key: &str, value: Option<Json>) {
     }
 }
 
-/// `a or b` on two optional fields.
-fn or(a: Option<&Json>, b: Option<&Json>) -> Option<Json> {
-    if truthy(a) { a } else { b }.cloned()
-}
-
 fn apply_defaults(item: &mut Json, defaults: Option<&Json>) {
+    fn field<'a>(m: &'a JsonMap, k: &str) -> Option<&'a Json> {
+        m.iter().find(|(key, _)| key == k).map(|(_, v)| v)
+    }
     let Some(defaults) = defaults else { return };
-    let snapshot = item.clone();
     let Json::Object(map) = item else { return };
+    let has = |m: &JsonMap, k: &str| m.iter().any(|(key, v)| key == k && truthy(Some(v)));
     for key in ["insertTextFormat", "insertTextMode", "data"] {
-        set(map, key, or(get(&snapshot, key), get(defaults, key)));
+        if !truthy(field(map, key).filter(|v| !v.is_null())) {
+            set(map, key, get(defaults, key).cloned());
+        }
     }
     let Some(edit_range) = get(defaults, "editRange").filter(|v| truthy(Some(v))) else {
         return;
     };
-    let mut text_edit = match get(&snapshot, "textEdit") {
-        Some(Json::Object(m)) => m.clone(),
+    let mut text_edit = match map
+        .iter_mut()
+        .find(|(key, _)| key == "textEdit")
+        .map(|(_, v)| std::mem::replace(v, Json::Null))
+    {
+        Some(Json::Object(m)) => m,
         _ => JsonMap::new(),
     };
-    let field = |m: &JsonMap, k: &str| {
-        m.iter()
-            .find(|(key, v)| key == k && truthy(Some(v)))
-            .map(|(_, v)| v.clone())
-    };
-    let new_text = field(&text_edit, "newText").or_else(|| {
-        ["textEditText", "insertText", "label"]
+    if !has(&text_edit, "newText") {
+        let new_text = ["textEditText", "insertText", "label"]
             .iter()
-            .find_map(|k| get(&snapshot, k).filter(|v| truthy(Some(v))).cloned())
-    });
-    set(&mut text_edit, "newText", new_text);
+            .find_map(|k| field(map, k).filter(|v| !v.is_null() && truthy(Some(v))));
+        set(&mut text_edit, "newText", new_text.cloned());
+    }
     if truthy(get(edit_range, "start")) {
-        let range = field(&text_edit, "range").unwrap_or_else(|| edit_range.clone());
-        set(&mut text_edit, "range", Some(range));
+        if !has(&text_edit, "range") {
+            set(&mut text_edit, "range", Some(edit_range.clone()));
+        }
     } else if truthy(get(edit_range, "insert")) {
         set(&mut text_edit, "insert", get(edit_range, "insert").cloned());
         set(
@@ -145,22 +145,29 @@ fn apply_defaults(item: &mut Json, defaults: Option<&Json>) {
     set(map, "textEdit", Some(Json::Object(text_edit)));
 }
 
-/// `get_items`: list items with defaults applied, or the bare item array.
-fn get_items(result: &Json) -> Vec<Json> {
-    if let Some(items) = get(result, "items").filter(|v| truthy(Some(v))) {
-        let defaults = get(result, "itemDefaults");
-        return items
-            .as_array()
-            .unwrap_or(&[])
-            .iter()
-            .map(|item| {
-                let mut item = item.clone();
-                apply_defaults(&mut item, defaults);
-                item
-            })
-            .collect();
+/// `get_items`: list items with defaults applied in place, or the bare item array.
+fn get_items(result: Json) -> Vec<Json> {
+    let mut map = match result {
+        Json::Array(items) => return items,
+        Json::Object(map) => map,
+        _ => return Vec::new(),
+    };
+    let items = map
+        .iter_mut()
+        .find(|(key, _)| key == "items")
+        .map(|(_, v)| std::mem::replace(v, Json::Null));
+    let Some(Json::Array(mut items)) = items else {
+        return Vec::new();
+    };
+    let defaults = map
+        .iter()
+        .find(|(key, _)| key == "itemDefaults")
+        .map(|(_, v)| v)
+        .filter(|v| !v.is_null());
+    for item in &mut items {
+        apply_defaults(item, defaults);
     }
-    result.as_array().map(<[Json]>::to_vec).unwrap_or_default()
+    items
 }
 
 fn get_doc(item: &Json) -> String {
@@ -182,8 +189,8 @@ fn match_item_by_value(value: &[u8], prefix: &[u8], opts: MatchOptions) -> (bool
     let matches =
         if opts.ignorecase && (!opts.smartcase || !prefix.iter().any(u8::is_ascii_uppercase)) {
             value
-                .to_ascii_lowercase()
-                .starts_with(&prefix.to_ascii_lowercase())
+                .get(..prefix.len())
+                .is_some_and(|v| v.eq_ignore_ascii_case(prefix))
         } else {
             value.starts_with(prefix)
         };
@@ -526,10 +533,11 @@ pub(crate) fn convert_results(
     client_id: Option<i64>,
     client_start_boundary: usize,
     server_start_boundary: Option<usize>,
-    result: &Json,
+    result: Json,
     encoding: OffsetEncoding,
     opts: MatchOptions,
 ) -> (Vec<CompleteItem>, Option<usize>) {
+    let is_incomplete = truthy(get(&result, "isIncomplete"));
     let items = get_items(result);
     let min_start_char = items
         .iter()
@@ -550,14 +558,7 @@ pub(crate) fn convert_results(
         lnum,
         encoding,
     });
-    let matches = lsp_to_complete_items(
-        items,
-        truthy(get(result, "isIncomplete")),
-        prefix,
-        client_id,
-        context,
-        opts,
-    );
+    let matches = lsp_to_complete_items(items, is_incomplete, prefix, client_id, context, opts);
     (matches, server_start_boundary)
 }
 
@@ -965,7 +966,7 @@ mod tests {
                 opt_int("client_id"),
                 int(field(case, "client_start_boundary")) as usize,
                 opt_int("server_start_boundary").map(|n| n as usize),
-                field(case, "result"),
+                field(case, "result").clone(),
                 encoding(field(case, "encoding")),
                 MatchOptions {
                     ignorecase: flag("ignorecase"),

@@ -381,26 +381,6 @@ fn trigger(buf: Bufnr, ids: Vec<ClientId>, context: Json) -> Result<(), String> 
     Ok(())
 }
 
-fn fuzzy_score(word: &[u8], prefix: &[u8]) -> Option<i64> {
-    let word = std::str::from_utf8(word).ok()?;
-    let prefix = std::str::from_utf8(prefix).ok()?;
-    let Object::Array(result) = api::call_function(
-        "matchfuzzypos",
-        vec![
-            Object::Array(vec![Object::Str(word.to_owned())]),
-            Object::Str(prefix.to_owned()),
-        ],
-    )
-    .ok()?
-    else {
-        return None;
-    };
-    match result.get(2)? {
-        Object::Array(scores) => scores.first().map(api::int),
-        _ => None,
-    }
-}
-
 fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Result<(), String> {
     let (row, col) = api::win_cursor(win)?;
     let mode = api::current_mode();
@@ -430,7 +410,7 @@ fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Re
     let options = MatchOptions {
         ignorecase: api::global_option("ignorecase")?.is_truthy(),
         smartcase: api::global_option("smartcase")?.is_truthy(),
-        fuzzy_score: option("fuzzy").then_some(fuzzy_score),
+        fuzzy_score: option("fuzzy").then_some(crate::fuzzy::match_score),
         nosort: option("nosort"),
         custom_comparator: user_options.compare.is_some(),
     };
@@ -472,7 +452,7 @@ fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Re
             Some(i64::from(id.0)),
             boundary,
             None,
-            &result,
+            result,
             enc,
             options,
         );
