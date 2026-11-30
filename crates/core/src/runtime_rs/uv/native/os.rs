@@ -506,32 +506,34 @@ pub(crate) unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
     }
     #[cfg(target_os = "macos")]
     {
-        const MACH_TASK_BASIC_INFO: c_uint = 20;
+        // libuv 1.53 reports `phys_footprint`: `resident_size` keeps counting pages freed
+        // with MADV_FREE_REUSABLE, so it never comes down after large frees.
+        const TASK_VM_INFO: c_uint = 22;
         #[repr(C)]
-        struct MachTaskBasicInfo {
+        struct TaskVmInfoRev1 {
             virtual_size: u64,
-            resident_size: u64,
-            resident_size_max: u64,
-            user_time: [u32; 2],
-            system_time: [u32; 2],
-            policy: i32,
-            suspend_count: i32,
+            region_count: i32,
+            page_size: i32,
+            counters: [u64; 16],
+            phys_footprint: u64,
         }
-        let mut info = MaybeUninit::<MachTaskBasicInfo>::zeroed();
+        const _: () = assert!(core::mem::offset_of!(TaskVmInfoRev1, phys_footprint) == 144);
+        let mut info = MaybeUninit::<TaskVmInfoRev1>::zeroed();
         let mut count =
-            (core::mem::size_of::<MachTaskBasicInfo>() / core::mem::size_of::<u32>()) as c_uint;
-        // SAFETY: `info` matches `mach_task_basic_info_data_t`.
+            (core::mem::size_of::<TaskVmInfoRev1>() / core::mem::size_of::<u32>()) as c_uint;
+        // SAFETY: `info` is the TASK_VM_INFO_REV1 prefix of `task_vm_info_data_t` (38 words,
+        // `phys_footprint` at byte 144) and `count` is that length in words.
         unsafe {
             if task_info(
                 task_self_trap(),
-                MACH_TASK_BASIC_INFO,
+                TASK_VM_INFO,
                 info.as_mut_ptr().cast(),
                 &mut count,
             ) != 0
             {
                 return -EINVAL;
             }
-            *rss = info.assume_init().resident_size as usize;
+            *rss = info.assume_init().phys_footprint as usize;
         }
         0
     }
