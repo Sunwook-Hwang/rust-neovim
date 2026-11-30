@@ -785,7 +785,7 @@ pub(crate) const WRITE_EX_FORCE_ENCODING: usize = 148;
 /// `offsetof(exarg_T,force_bin)`
 pub(crate) const WRITE_EX_FORCE_BINARY: usize = 132;
 /// `WRITEBUFSIZE`
-pub(crate) const WRITE_BUFFER_SIZE: i32 = 8192;
+pub(crate) const WRITE_BUFFER_SIZE: i32 = 256 * 1024;
 /// `FORCE_BIN`
 pub(crate) const WRITE_FORCE_BINARY: i32 = 1;
 /// `ICONV_MULT`

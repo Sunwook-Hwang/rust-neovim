@@ -519,8 +519,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
         *mf(h).interrupt() = false;
         reovim_ml_flush(b, false, h.lines());
         reovim_ml_find(b, 0, 2, h.lines());
-        let sync_flags = 1 | if fsync { 4 } else { 0 };
-        let mut status = memfile::reovim_mf_sync(m, sync_flags, mf(h));
+        let barrier = if message { 0 } else { memfile::MFS_BARRIER };
+        let need_second_pass = (*m).negative != 0;
+        let pass1_flags = 1 | barrier | if fsync && !need_second_pass { 4 } else { 0 };
+        let pass2_flags = 1 | barrier | if fsync { 4 } else { 0 };
+        let mut status = memfile::reovim_mf_sync(m, pass1_flags, mf(h));
         (*line_state(b, h)).top = 0;
         if memfile::reovim_mf_need_translation(m) && !*mf(h).interrupt() {
             let mut n = 1;
@@ -535,7 +538,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
             }
             if !failed {
                 reovim_ml_find(b, 0, 2, h.lines());
-                if memfile::reovim_mf_sync(m, sync_flags, mf(h)) == 0 {
+                if memfile::reovim_mf_sync(m, pass2_flags, mf(h)) == 0 {
                     status = 0;
                 }
                 (*line_state(b, h)).top = 0;

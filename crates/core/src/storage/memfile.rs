@@ -9,6 +9,24 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 const DIRTY: u32 = 1;
 const LOCKED: u32 = 2;
+/// With `4` (fsync): order the swap writes before later writes instead of flushing the device
+/// (`RS-180`). `:w` uses it because the target file's own full fsync follows and makes both durable.
+pub(crate) const MFS_BARRIER: i32 = 0x20;
+
+/// Orders `fd`'s writes before any later write without a full device flush (APFS
+/// `F_BARRIERFSYNC`). Falls back to `os_fsync` where the barrier is missing or refused.
+unsafe fn barrier_fsync(fd: i32) -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        const F_BARRIERFSYNC: i32 = 85;
+        // SAFETY: `fd` is the memfile's open descriptor; F_BARRIERFSYNC takes no argument.
+        if unsafe { crate::ffi::libc_ext::fcntl(fd, F_BARRIERFSYNC) } != -1 {
+            return 0;
+        }
+    }
+    // SAFETY: `fd` is the memfile's open descriptor.
+    unsafe { os_fsync(fd) }
+}
 #[repr(C)]
 pub struct Block {
     pub number: i64,
@@ -434,7 +452,13 @@ pub unsafe extern "C-unwind" fn reovim_mf_sync(
         if b.is_null() || status == 0 {
             (*m).dirty = 0;
         }
-        if flags & 4 != 0 && os_fsync((*m).fd) != 0 {
+        if flags & 4 != 0
+            && (if flags & MFS_BARRIER != 0 {
+                barrier_fsync((*m).fd)
+            } else {
+                os_fsync((*m).fd)
+            }) != 0
+        {
             status = 0;
         }
         *h.interrupt() |= saved;
