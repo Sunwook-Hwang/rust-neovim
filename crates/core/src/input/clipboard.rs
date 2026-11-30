@@ -206,6 +206,9 @@ pub(crate) unsafe fn reovim_clipboard_get(
             (*reg).width = 0;
             (*reg).additional = ptr::null_mut();
             (*reg).timestamp = 0;
+            // A list only this call holds (not the provider's cache) gives its
+            // strings to the register instead of being copied line by line.
+            let owned = !lines.is_null() && (*list).refs == 1 && (*lines).refs == 1;
             let mut item = if lines.is_null() {
                 ptr::null_mut()
             } else {
@@ -223,10 +226,12 @@ pub(crate) unsafe fn reovim_clipboard_get(
                     text
                 };
                 let len = CStr::from_ptr(text.cast()).to_bytes().len();
-                *(*reg).lines.add(index) = ApiString {
-                    data: (*register::reg_hf::input()).save_string(text, len),
-                    size: len,
+                let data = if owned && !(*item).value.data.string.is_null() {
+                    core::mem::replace(&mut (*item).value.data.string, ptr::null_mut())
+                } else {
+                    (*register::reg_hf::input()).save_string(text, len)
                 };
+                *(*reg).lines.add(index) = ApiString { data, size: len };
                 index += 1;
                 item = (*item).next;
             }

@@ -1968,13 +1968,17 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
             return;
         }
         let list = data.cast::<List>();
+        let scan_for = |byte: u8, from: usize| {
+            let at = source.add(from);
+            crate::text::reovim_text_memscan(at, byte as _, len - from).offset_from(at) as usize
+        };
+        let scan = |from: usize| scan_for(b'\n', from);
+        // Command output rarely holds NUL: scan once instead of once per line.
+        let has_nul = scan_for(0, 0) < len;
         let mut offset = 0usize;
         let last = (*list).last;
         if !last.is_null() {
-            let n = core::slice::from_raw_parts(source, len)
-                .iter()
-                .position(|&b| b == 10)
-                .unwrap_or(len);
+            let n = scan(0);
             if n > 0 {
                 let old = (*last).value.data.string;
                 let old_len = if old.is_null() {
@@ -1987,29 +1991,22 @@ parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(
                 let tail = out.add(old_len);
                 ptr::copy_nonoverlapping(source, tail, n);
                 *tail.add(n) = 0;
-                for b in core::slice::from_raw_parts_mut(tail, n) {
-                    if *b == 0 {
-                        *b = 10;
-                    }
+                if has_nul {
+                    crate::text::reovim_text_memsub(tail, 0, b'\n' as _, n);
                 }
             }
             offset = n + 1;
         }
         while offset < len {
             let start = offset;
-            let n = core::slice::from_raw_parts(source.add(start), len - start)
-                .iter()
-                .position(|&b| b == 10)
-                .unwrap_or(len - start);
+            let n = scan(start);
             offset = start + n;
             let out = if n == 0 {
                 ptr::null_mut()
             } else {
                 let out = duplicate(e.values(), source.add(start), n);
-                for b in core::slice::from_raw_parts_mut(out, n) {
-                    if *b == 0 {
-                        *b = 10;
-                    }
+                if has_nul {
+                    crate::text::reovim_text_memsub(out, 0, b'\n' as _, n);
                 }
                 out
             };
