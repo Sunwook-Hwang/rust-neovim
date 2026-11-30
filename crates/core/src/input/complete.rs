@@ -1669,6 +1669,7 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
         return 2;
     }
     reovim_ins_compl_del_pum(h);
+    LAST_PUM_FILTER.with_borrow_mut(|last| *last=None);
     let entry=crate::allocation::xcalloc(1,core::mem::size_of::<Match>()).cast::<Match>();
     (*entry).number=if flags & 1!=0 {0} else {-1};
     (*entry).text=ApiString{data:duplicate(h,text,length as usize),size:length as usize};
@@ -2092,8 +2093,25 @@ export!(reovim_ins_compl_del_pum,()->(),h,{
 });
 export!(reovim_pum_wanted,()->bool,h,{completion_flags(h) & (h.popup_flags()[3]|h.menu_one())!=0 || *h.autocomplete()});
 export!(reovim_ins_compl_need_restart,()->bool,h,{*h.was_interrupted() || reovim_ins_compl_refresh_always(h)});
+/// The leader and settings of the last popup build. With the same settings a longer
+/// leader can only drop matches, so the next build re-tests only the entries that were
+/// in the popup. Adding a match, a fuzzy build or a per-source cap forgets it.
+struct PumFilter {
+    leader: Vec<u8>,
+    mode: i32,
+    flags: u32,
+    ignore_case: bool,
+}
+thread_local! {
+    static LAST_PUM_FILTER: core::cell::RefCell<Option<PumFilter>> = const { core::cell::RefCell::new(None) };
+}
 export!(reovim_ins_compl_build_pum,()->i32,h,{
     *h.popup_count()=0;if reovim_ins_compl_need_restart(h) {clear_string(h,h.leader());}
+    let leader_text=if (*h.leader()).data.is_null() {None} else {Some(core::slice::from_raw_parts((*h.leader()).data,(*h.leader()).size))};
+    let ignore_case=leader_text.is_some() && h.case_insensitive((*h.leader()).data)!=0;
+    let (mode,flags)=(*h.mode(),completion_flags(h));
+    let narrow= !fuzzy(h) && LAST_PUM_FILTER.with_borrow(|last| last.as_ref().is_some_and(|last| last.mode==mode && last.flags==flags && (last.ignore_case || !ignore_case) && leader_text.is_some_and(|text| text.starts_with(&last.leader))));
+    let mut truncated=false;
     let no_select=completion_flags(h) & h.popup_flags()[0]!=0 || (*h.autocomplete() && !reovim_ins_compl_has_preinsert(h));
     let mut head: *mut Match=ptr::null_mut();let mut tail: *mut Match=ptr::null_mut();
     let forward= *h.shown_direction()==1;let sources= *h.sources() as *mut Source;let source_completion= !sources.is_null();
@@ -2106,13 +2124,14 @@ export!(reovim_ins_compl_build_pum,()->i32,h,{
     reovim_get_leader_for_startcol(ptr::null_mut(),true,h);
     let mut entry= *h.first();
     loop {
-        (*entry).in_array=false;let leader=reovim_get_leader_for_startcol(entry,true,h);
+        let was_shown=(*entry).in_array;(*entry).in_array=false;let leader=reovim_get_leader_for_startcol(entry,true,h);
         if *h.mode()==0 && *h.infer_case()==0 && !(*leader).data.is_null() && h.case_insensitive((*leader).data)==0 && !fuzzy(h) {(*entry).flags &= !16;}
-        if (*entry).flags & 1==0 && ((*leader).data.is_null() || reovim_ins_compl_equal(entry,(*leader).data,(*leader).size,h) || (fuzzy(h) && (*entry).score!=i32::MIN)) {
+        if (*entry).flags & 1==0 && ((*leader).data.is_null() || ((!narrow || was_shown) && reovim_ins_compl_equal(entry,(*leader).data,(*leader).size,h)) || (fuzzy(h) && (*entry).score!=i32::MIN)) {
             let source=(*entry).source_index;let mut exceeded=false;
             if forward && source!= -1 && source_completion {
                 *counts.add(source as usize)+=1;let maximum=(*sources.add(source as usize)).maximum_matches;
                 exceeded=maximum>0 && *counts.add(source as usize)>maximum;
+                truncated|=exceeded;
             }
             if !exceeded {
                 *h.popup_count()+=1;(*entry).in_array=true;
@@ -2133,6 +2152,8 @@ export!(reovim_ins_compl_build_pum,()->i32,h,{
         }
         entry=(*entry).next;if entry.is_null() || entry== *h.first() {break;}
     }
+    let filter=(!fuzzy(h) && !truncated).then(|| PumFilter{leader:leader_text.unwrap_or_default().to_vec(),mode,flags,ignore_case});
+    LAST_PUM_FILTER.with_borrow_mut(|last| *last=filter);
     (*h.input()).free(counts.cast());if *h.popup_count()==0 {return -1;}
     if fuzzy(h) && !no_select && !shown_ok {*h.shown()=shown;shown_ok=true;current=0;}
     let count= *h.popup_count() as usize;let array=(*h.input()).allocate(count*core::mem::size_of::<PopupItem>()).cast::<PopupItem>();ptr::write_bytes(array,0,count);*h.popup_array()=array;
