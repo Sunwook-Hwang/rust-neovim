@@ -476,7 +476,7 @@ fn read_split_hot_inner(path: &Path, key: [u8; 16], lazy_spans: bool) -> Option<
                 .get(spans_rel..spans_rel + spans_len)
                 .map(|s| xxh3_128(s).to_le_bytes());
             let spans_file = Arc::clone(&spans_file);
-            Arc::new(move || {
+            Arc::new(move |only| {
                 let expected = expected_xxh3.ok_or_else(|| {
                     SteelErr::new(
                         steel::rerrs::ErrorKind::Generic,
@@ -498,7 +498,7 @@ fn read_split_hot_inner(path: &Path, key: [u8; 16], lazy_spans: bool) -> Option<
                         "startup lazy spans: checksum mismatch".to_owned(),
                     ));
                 }
-                steel::steel_vm::engine::unpack_spans_rle(&chunk_lens, &rle)
+                steel::steel_vm::engine::unpack_spans_rle_select(&chunk_lens, &rle, only)
             })
         }
     }
