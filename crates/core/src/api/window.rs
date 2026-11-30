@@ -178,6 +178,37 @@ unsafe fn get_cursor(id: i32, a: *mut Arena, e: *mut Error) -> Array {
         }
     }
 }
+/// `nvim_win_get_cursor` for Rust callers: (1-based line, byte column).
+#[cfg(not(test))]
+pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
+    let mut e = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: main-thread lookup; `e` is local and cleared below.
+    unsafe {
+        let p = win(id, &mut e);
+        if p.is_null() {
+            let message = if e.message.is_null() {
+                std::string::String::from("Invalid window id")
+            } else {
+                core::ffi::CStr::from_ptr(e.message.cast())
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            helpers::reovim_api_api_clear_error(
+                &raw const helpers::reovim_api_helpers_host,
+                &mut e,
+            );
+            return Err(message);
+        }
+        let pos = read::<Position>(
+            p,
+            (*(&raw const reovim_window_host).cast::<WindowHost>()).win_cursor(),
+        );
+        Ok((pos.line as i64, pos.col as i64))
+    }
+}
 unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
     unsafe {
         let p = win(id, e);

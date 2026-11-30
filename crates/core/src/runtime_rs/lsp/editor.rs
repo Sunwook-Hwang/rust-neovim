@@ -147,15 +147,15 @@ impl EditorPort for RealEditor {
     }
 
     fn buf_is_valid(&self, buf: Bufnr) -> bool {
-        api::call("nvim_buf_is_valid", &[Object::Int(buf.0.into())]).is_ok_and(|v| v.is_truthy())
+        api::buf::is_valid(buf.0.into())
     }
 
     fn buf_is_loaded(&self, buf: Bufnr) -> bool {
-        api::call("nvim_buf_is_loaded", &[Object::Int(buf.0.into())]).is_ok_and(|v| v.is_truthy())
+        api::buf::is_loaded(buf.0.into())
     }
 
     fn buf_name(&self, buf: Bufnr) -> String {
-        api::str_of("nvim_buf_get_name", &[Object::Int(buf.0.into())]).unwrap_or_default()
+        api::buf::name(buf.0.into())
     }
 
     fn buf_lines(&self, buf: Bufnr) -> Vec<String> {
@@ -269,12 +269,12 @@ impl EditorPort for RealEditor {
         string(option(buf, "buftype"))
     }
 
-    fn fileformat(&self, buf: Bufnr) -> String {
-        string(option(buf, "fileformat"))
+    fn line_ending(&self, buf: Bufnr) -> &'static str {
+        api::buf::line_ending(buf.0.into())
     }
 
     fn eol(&self, buf: Bufnr) -> bool {
-        option(buf, "eol").is_truthy()
+        api::buf::eol(buf.0.into())
     }
 
     fn buf_option_is_empty_or_default(&self, buf: Bufnr, name: &str) -> bool {

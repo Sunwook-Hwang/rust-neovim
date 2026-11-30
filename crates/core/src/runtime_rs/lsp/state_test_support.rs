@@ -117,8 +117,8 @@ impl EditorPort for FakeEditor {
     fn buftype(&self, _buf: Bufnr) -> String {
         String::new()
     }
-    fn fileformat(&self, _buf: Bufnr) -> String {
-        "unix".into()
+    fn line_ending(&self, _buf: Bufnr) -> &'static str {
+        "\n"
     }
     fn eol(&self, _buf: Bufnr) -> bool {
         true

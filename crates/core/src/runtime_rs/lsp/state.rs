@@ -79,8 +79,8 @@ pub(crate) trait EditorPort {
     }
     fn filetype(&self, buf: Bufnr) -> String;
     fn buftype(&self, buf: Bufnr) -> String;
-    /// `'fileformat'`: "unix", "dos" or "mac".
-    fn fileformat(&self, buf: Bufnr) -> String;
+    /// Line ending of `'fileformat'`: "\n", "\r\n" or "\r".
+    fn line_ending(&self, buf: Bufnr) -> &'static str;
     /// `'eol'`.
     fn eol(&self, buf: Bufnr) -> bool;
     /// `is_empty_or_default(bufnr, option)` from `lsp.lua`.

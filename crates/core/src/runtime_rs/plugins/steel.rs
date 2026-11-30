@@ -188,39 +188,9 @@ pub(crate) fn select_snippet_span(span: &snippet::SnippetSpan) -> Result<(), Str
 }
 
 fn get_extmark_range(buf: i64, ns: i64, id: i64) -> Option<(usize, usize, usize, usize)> {
-    use crate::runtime_rs::lsp::{api, convert};
-    use crate::script::Object;
-
-    let res = api::call(
-        "nvim_buf_get_extmark_by_id",
-        &[
-            Object::Int(buf),
-            Object::Int(ns),
-            Object::Int(id),
-            Object::Dict(vec![("details".into(), Object::Bool(true))]),
-        ],
-    )
-    .ok()?;
-    let Object::Array(arr) = res else {
-        return None;
-    };
-    if arr.len() < 2 {
-        return None;
-    }
-    let start_row = api::int(&arr[0]).max(0) as usize;
-    let start_col = api::int(&arr[1]).max(0) as usize;
-    let (end_row, end_col) = if let Some(details) = arr.get(2) {
-        let er = convert::field(details, "end_row")
-            .map(|v| api::int(v).max(0) as usize)
-            .unwrap_or(start_row);
-        let ec = convert::field(details, "end_col")
-            .map(|v| api::int(v).max(0) as usize)
-            .unwrap_or(start_col);
-        (er, ec)
-    } else {
-        (start_row, start_col)
-    };
-    Some((start_row, start_col, end_row, end_col))
+    let (r, c, er, ec) = crate::api::extmark::range_by_id(buf as i32, ns, id)?;
+    let u = |v: i32| v.max(0) as usize;
+    Some((u(r), u(c), u(er), u(ec)))
 }
 
 fn set_range_extmark(
@@ -295,12 +265,8 @@ fn pos_in_range(row: usize, col: usize, r: (usize, usize, usize, usize)) -> bool
 
 fn check_snippet_cursor_bounds() {
     use crate::runtime_rs::lsp::api;
-    use crate::script::Object;
 
-    let mode = match api::call_function("mode", vec![]) {
-        Ok(Object::Str(s)) => s,
-        _ => String::new(),
-    };
+    let mode = api::current_mode();
     if !(mode.starts_with('i') || mode.starts_with('s') || mode.starts_with('S')) {
         return;
     }
@@ -382,9 +348,7 @@ fn sync_snippet_text_change() {
         None => return,
     };
 
-    let line_count = api::int_of("nvim_buf_line_count", &[Object::Int(buf)])
-        .unwrap_or(0)
-        .max(0) as usize;
+    let line_count = api::buf::line_count(buf).unwrap_or(0).max(0) as usize;
     let Some(srange) = get_extmark_range(buf, ns, snippet_id) else {
         clear_snippet_editor_session();
         return;
@@ -419,7 +383,7 @@ fn sync_snippet_text_change() {
             .collect::<Vec<_>>(),
         _ => return,
     };
-    let line_objs: Vec<Object> = text_lines.iter().cloned().map(Object::Str).collect();
+    let line_refs: Vec<&str> = text_lines.iter().map(String::as_str).collect();
     let added_rows = text_lines.len().saturating_sub(1);
     let last_len = text_lines.last().map_or(0, String::len);
 
@@ -432,16 +396,11 @@ fn sync_snippet_text_change() {
         let Some(mr) = get_extmark_range(buf, ns, mid) else {
             continue;
         };
-        let _ = api::call(
-            "nvim_buf_set_text",
-            &[
-                Object::Int(buf),
-                Object::Int(mr.0 as i64),
-                Object::Int(mr.1 as i64),
-                Object::Int(mr.2 as i64),
-                Object::Int(mr.3 as i64),
-                Object::Array(line_objs.clone()),
-            ],
+        let _ = api::buf::set_text(
+            buf,
+            (mr.0 as i64, mr.1 as i64),
+            (mr.2 as i64, mr.3 as i64),
+            &line_refs,
         );
         let new_er = mr.0 + added_rows;
         let new_ec = if added_rows == 0 {

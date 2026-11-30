@@ -403,25 +403,19 @@ fn fuzzy_score(word: &[u8], prefix: &[u8]) -> Option<i64> {
 
 fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Result<(), String> {
     let (row, col) = api::win_cursor(win)?;
-    let mode = api::call("nvim_get_mode", &[])?;
-    let mode = convert::field(&mode, "mode");
+    let mode = api::current_mode();
     if row != original_row
-        || !matches!(mode, Some(Object::Str(mode)) if mode == "i" || mode == "ic")
+        || !(mode == "i" || mode == "ic")
         || api::current_buf() != i64::from(buf.0)
     {
         return Ok(());
     }
-    let line = api::str_of("nvim_get_current_line", &[])?;
+    // `nvim_get_current_line`: the current window's cursor line.
+    let line = api::buf::line(0, api::win_cursor(api::current_win())?.0 - 1);
     let prefix = line
         .get(..col as usize)
         .ok_or("invalid completion cursor column")?;
-    let boundary = api::int(&api::call_function(
-        "match",
-        vec![
-            Object::Str(prefix.to_owned()),
-            Object::Str(r"\k*$".to_owned()),
-        ],
-    )?) as usize;
+    let boundary = api::keyword_start(prefix);
     let completeopt = match api::buf_option(buf.0.into(), "completeopt")? {
         Object::Str(value) if !value.is_empty() => Object::Str(value),
         _ => api::global_option("completeopt")?,

@@ -171,22 +171,18 @@ fn get_lines(buf: i64, rows: &[i64]) -> Result<BTreeMap<i64, String>, String> {
     let from_buffer = |buf| -> Result<BTreeMap<i64, String>, String> {
         let mut out = BTreeMap::new();
         for &row in rows {
-            let line = api::buf_lines(buf, row, row + 1)?
-                .into_iter()
-                .next()
-                .unwrap_or_default();
-            out.insert(row, line);
+            out.insert(row, api::buf::line(buf, row));
         }
         Ok(out)
     };
-    if int(&api::call_function("bufloaded", vec![Object::Int(buf)])?) == 1 {
+    if api::buf::is_loaded(buf) {
         return from_buffer(buf);
     }
     if !uri_from_bufnr(buf).starts_with("file") {
         api::call_function("bufload", vec![Object::Int(buf)])?;
         return from_buffer(buf);
     }
-    let filename = api::str_of("nvim_buf_get_name", &[Object::Int(buf)])?;
+    let filename = api::buf::name(buf);
     if std::path::Path::new(&filename).is_dir() {
         return Ok(BTreeMap::new());
     }

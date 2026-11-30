@@ -23,11 +23,7 @@ pub(crate) fn buf_doc(id: ClientId, buf: Bufnr) -> BufDoc {
 
 /// `lsp._buf_get_line_ending`.
 pub(crate) fn buf_line_ending(buf: Bufnr) -> &'static str {
-    match editor().fileformat(buf).as_str() {
-        "dos" => "\r\n",
-        "mac" => "\r",
-        _ => "\n",
-    }
+    editor().line_ending(buf)
 }
 
 /// `lsp._buf_get_full_text`.

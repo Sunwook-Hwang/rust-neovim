@@ -738,6 +738,15 @@ unsafe fn get_mode(h: &Host, arena: *mut Arena) -> Dict {
         out
     }
 }
+/// The `mode` field of `nvim_get_mode()` for Rust callers.
+#[cfg(not(test))]
+pub(crate) fn current_mode() -> std::string::String {
+    let mut text = [0u8; MODE_CAPACITY];
+    // SAFETY: `text` holds MODE_CAPACITY bytes, the size `get_mode` gives it.
+    unsafe { state::reovim_get_mode(text.as_mut_ptr(), vim_hf::state()) };
+    let len = text.iter().position(|&b| b == 0).unwrap_or(MODE_CAPACITY);
+    std::string::String::from_utf8_lossy(&text[..len]).into_owned()
+}
 unsafe fn api_info(h: &Host, id: u64, arena: *mut Arena) -> Array {
     unsafe {
         let mut out = helpers::reovim_api_arena_array(vim_hf::helpers(), arena, 2);

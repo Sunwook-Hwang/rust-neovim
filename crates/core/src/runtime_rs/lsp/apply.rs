@@ -14,17 +14,6 @@ use super::state::{self, Bufnr};
 use super::util::{line_byte_from_position, notify_once, uri_to_bufnr};
 use crate::script::Object;
 
-fn line(buf: i64, row: i64) -> Result<String, String> {
-    Ok(api::buf_lines(buf, row, row + 1)?
-        .into_iter()
-        .next()
-        .unwrap_or_default())
-}
-
-fn line_count(buf: i64) -> Result<i64, String> {
-    api::int_of("nvim_buf_line_count", &[Object::Int(buf)])
-}
-
 fn strs(lines: &[&str]) -> Object {
     Object::Array(lines.iter().map(|l| Object::Str((*l).to_owned())).collect())
 }
@@ -96,7 +85,7 @@ pub(crate) fn apply_text_edits(
     if buf == 0 {
         return Err("Explicit buffer number is required".into());
     }
-    if !api::call("nvim_buf_is_loaded", &[Object::Int(buf)])?.is_truthy() {
+    if !api::buf::is_loaded(buf) {
         api::call_function("bufload", vec![Object::Int(buf)])?;
     }
     let mut edits: Vec<Edit> = text_edits
@@ -167,7 +156,7 @@ pub(crate) fn apply_text_edits(
             let mut end_row = end_row0;
             let mut end_col = line_byte_from_position(buf, &position(edit.end.0, edit.end.1), enc)?;
             let mut text: Vec<&str> = new_text.split('\n').collect();
-            let max = line_count(buf)?;
+            let max = api::buf::line_count(buf)?;
             if max <= start_row {
                 api::call(
                     "nvim_buf_set_lines",
@@ -182,7 +171,7 @@ pub(crate) fn apply_text_edits(
                 has_eol_text_edit = true;
                 continue;
             }
-            let last_line_len = line(buf, end_row.min(max - 1))?.len() as i64;
+            let last_line_len = api::buf::line(buf, end_row.min(max - 1)).len() as i64;
             if max <= end_row {
                 end_row = max - 1;
                 end_col = last_line_len;
@@ -191,17 +180,7 @@ pub(crate) fn apply_text_edits(
                 text.pop();
             }
             end_col = end_col.min(last_line_len);
-            api::call(
-                "nvim_buf_set_text",
-                &[
-                    Object::Int(buf),
-                    Object::Int(start_row),
-                    Object::Int(start_col),
-                    Object::Int(end_row),
-                    Object::Int(end_col),
-                    strs(&text),
-                ],
-            )?;
+            api::buf::set_text(buf, (start_row, start_col), (end_row, end_col), &text)?;
         }
         Ok(())
     };
@@ -239,14 +218,14 @@ pub(crate) fn apply_text_edits(
         api::notify(&message.join("\n"), api::LOG_INFO);
     }
 
-    let max = line_count(buf)?;
+    let max = api::buf::line_count(buf)?;
     for (name, _, _) in mark_list(buf)? {
         let short = name.get(1..).unwrap_or_default().to_owned();
         marks.retain(|(n, _)| *n != short);
     }
     for (mark, (row, col)) in marks {
         let row = row.min(max);
-        let col = col.min(line(buf, row - 1)?.len() as i64);
+        let col = col.min(api::buf::line(buf, row - 1).len() as i64);
         api::call(
             "nvim_buf_set_mark",
             &[
@@ -262,7 +241,7 @@ pub(crate) fn apply_text_edits(
     let bo = |name: &str| api::buf_option(buf, name).map(|v| v.is_truthy());
     let fix_eol = has_eol_text_edit
         && (bo("eol")? || (bo("fixeol")? && !bo("binary")?))
-        && line(buf, max - 1)?.is_empty();
+        && api::buf::line(buf, max - 1).is_empty();
     if fix_eol {
         api::call(
             "nvim_buf_set_lines",
