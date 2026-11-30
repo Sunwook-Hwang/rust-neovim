@@ -187,7 +187,6 @@ use crate::value::indent::retired::entry_preprocs_left as preprocs_left;
 use crate::value::indent::retired::entry_set_indent as set_indent;
 use crate::value::indent::retired::entry_tabstop_fromto as tabstop_fromto;
 use crate::value::indent::retired::entry_use_indentexpr_for_lisp as use_indentexpr_for_lisp;
-use crate::value::marks::retired::entry_mark_col_adjust as mark_col_adjust;
 use crate::value::mbyte::retired::bomb_size;
 use crate::value::mbyte::retired::mb_islower;
 use crate::value::mbyte::retired::mb_isupper;
@@ -2615,10 +2614,6 @@ impl OpsHost {
     #[inline(always)]
     pub(super) unsafe fn line_breakcheck(&self) {
         unsafe { line_breakcheck() }
-    }
-    #[inline(always)]
-    pub(super) unsafe fn mark_col_adjust(&self, a0: i32, a1: i32, a2: i32, a3: i32, a4: i32) {
-        unsafe { mark_col_adjust(a0, a1, a2, a3, a4) }
     }
     #[inline(always)]
     pub(super) unsafe fn ml_replace_len(&self, a0: i32, a1: *mut u8, a2: usize) {

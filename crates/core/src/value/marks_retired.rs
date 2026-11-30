@@ -283,6 +283,15 @@ c_entry!("mark_adjust", entry_mark_adjust, reovim_mark_adjust, (line1: i32, line
 c_entry!("mark_adjust_nofold", entry_mark_adjust_nofold, reovim_mark_adjust_nofold, (line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32) -> ());
 c_entry!("mark_adjust_buf", entry_mark_adjust_buf, reovim_mark_adjust_buf, (buf: *mut c_void, line1: i32, line2: i32, amount: i32, amount_after: i32, adjust_folds: bool, mode: i32, op: i32) -> ());
 c_entry!("mark_col_adjust", entry_mark_col_adjust, reovim_mark_col_adjust, (lnum: i32, mincol: i32, lnum_amount: i32, col_amount: i32, spaces_removed: i32) -> ());
+
+/// RS-041: `do_join` moves the marks of every joined line in one walk of the mark tables.
+///
+/// # Safety
+/// Same contract as `mark_col_adjust`: the current buffer and windows are live.
+pub(crate) unsafe fn mark_join_adjust(first: i32, shifts: &[(i32, i32)]) {
+    // SAFETY: `reovim_mark_host` is the static host table; the caller upholds the mark contract.
+    unsafe { super::mark_join_adjust(&reovim_mark_host, first, shifts) }
+}
 c_entry!("cleanup_jumplist", entry_cleanup_jumplist, reovim_cleanup_jumplist, (wp: *mut c_void, loadfiles: bool) -> ());
 c_entry!("copy_jumplist", entry_copy_jumplist, reovim_copy_jumplist, (from: *mut c_void, to: *mut c_void) -> ());
 c_entry!("mark_jumplist_iter", entry_mark_jumplist_iter, reovim_mark_jumplist_iter, (iter: *const c_void, win: *mut c_void, fm: *mut ExtendedMark) -> *const c_void);

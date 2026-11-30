@@ -2474,6 +2474,7 @@ unsafe fn do_join(
 
         *h.splice_pending_count() += 1;
 
+        let mut shifts = vec![(0i32, 0i32); count];
         let mut t = count as i32 - 1;
         loop {
             let ti = t as usize;
@@ -2488,10 +2489,9 @@ unsafe fn do_join(
             // If deleting more spaces than adding, the cursor moves no more than
             // what is added if it is inside these spaces.
             let spaces_removed = curr.offset_from(curr_start) as i32 - spaces[ti];
-            let lnum = (*cur).line + t;
             let col_amount = cend.offset_from(newp) as i32 - spaces_removed;
 
-            h.mark_col_adjust(lnum, 0, -t, col_amount, spaces_removed);
+            shifts[ti] = (col_amount, spaces_removed);
 
             if t == 0 {
                 break;
@@ -2508,6 +2508,8 @@ unsafe fn do_join(
             currsize = strlen(curr) as i32;
             t -= 1;
         }
+        // One walk of the mark tables for the whole join (RS-041).
+        crate::value::marks::retired::mark_join_adjust((*cur).line, &shifts);
 
         h.ml_replace_len((*cur).line, newp, newp_len);
 

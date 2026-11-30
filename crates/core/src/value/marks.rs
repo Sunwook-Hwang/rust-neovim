@@ -2023,8 +2023,6 @@ unsafe fn mark_col_adjust(
     spaces: i32,
 ) {
     unsafe {
-        let b = *h.current_buf();
-        let num = load::<i32>(b, 0_usize);
         if col_amount == 0 && line_amount == 0 || *h.command_flags() & 0x800 != 0 {
             return;
         }
@@ -2035,41 +2033,87 @@ unsafe fn mark_col_adjust(
             col_amount,
             spaces,
         };
+        for_each_col_mark(h, |p| shift.adjust(p));
+    }
+}
+export!(reovim_mark_col_adjust,mark_col_adjust,(line:i32,mincol:i32,line_amount:i32,col_amount:i32,spaces:i32) -> ());
+/// One join of `shifts.len()` lines starting at `first`: moves the marks of line `first + k`
+/// to `first` with `shifts[k] = (col_amount, spaces_removed)`, in one walk of the mark tables.
+/// Same result as `mark_col_adjust(first + k, 0, -k, ..)` for every k, because each mark is
+/// matched on its original line only.
+///
+/// # Safety
+/// The current buffer and window list are live, as for `mark_col_adjust`.
+pub(crate) unsafe fn mark_join_adjust(h: &MarkHost, first: i32, shifts: &[(i32, i32)]) {
+    // SAFETY: the caller guarantees live editor state; `p` comes from `for_each_col_mark`.
+    unsafe {
+        if *h.command_flags() & 0x800 != 0 {
+            return;
+        }
+        for_each_col_mark(h, |p| {
+            let k = (*p).line.wrapping_sub(first);
+            if k < 0 || k as usize >= shifts.len() {
+                return;
+            }
+            let (col_amount, spaces) = shifts[k as usize];
+            if col_amount == 0 && k == 0 {
+                return;
+            }
+            ColumnShift {
+                line: (*p).line,
+                mincol: 0,
+                line_amount: -k,
+                col_amount,
+                spaces,
+            }
+            .adjust(p);
+        });
+    }
+}
+/// Every column-sensitive mark position of the current buffer, in `mark_col_adjust` order.
+///
+/// # Safety
+/// The current buffer and window list are live; `f` gets valid `Position` pointers into them.
+unsafe fn for_each_col_mark(h: &MarkHost, mut f: impl FnMut(*mut Position)) {
+    // SAFETY: field offsets are the pinned buffer/window layouts used by `mark_col_adjust`.
+    unsafe {
+        let b = *h.current_buf();
+        let num = load::<i32>(b, 0_usize);
         for i in 0..26 {
-            shift.adjust(&raw mut (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position);
+            f(&raw mut (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position);
             let m = h.global_marks().add(i);
             if (*m).mark.number == num {
-                shift.adjust(&raw mut (*m).mark.position);
+                f(&raw mut (*m).mark.position);
             }
         }
         for i in 26..36 {
             let m = h.global_marks().add(i);
             if (*m).mark.number == num {
-                shift.adjust(&raw mut (*m).mark.position);
+                f(&raw mut (*m).mark.position);
             }
         }
         for off in [MARKHOST_BUF_LAST_INSERT, 1544_usize] {
-            shift.adjust(&raw mut (*field::<Mark>(b, off)).position);
+            f(&raw mut (*field::<Mark>(b, off)).position);
         }
         if is_prompt_buf(b) {
-            shift.adjust(&raw mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position);
+            f(&raw mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position);
         }
         for i in 0..load::<i32>(b, 5584_usize) {
-            shift.adjust(&raw mut (*field::<Mark>(b, 1584_usize).add(i as usize)).position);
+            f(&raw mut (*field::<Mark>(b, 1584_usize).add(i as usize)).position);
         }
         for off in [MARKHOST_BUF_VISUAL_START, MARKHOST_BUF_VISUAL_END] {
-            shift.adjust(field(b, off));
+            f(field(b, off));
         }
         for off in [MARKHOST_WIN_PCMARK, MARKHOST_WIN_PREVMARK] {
-            shift.adjust(field(*h.current_win(), off));
+            f(field(*h.current_win(), off));
         }
-        shift.adjust(h.saved_cursor());
+        f(h.saved_cursor());
         let mut w = *h.first_win();
         while !w.is_null() {
             for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
                 let m = field::<ExtendedMark>(w, WIN_JUMP).add(i as usize);
                 if (*m).mark.number == num {
-                    shift.adjust(&raw mut (*m).mark.position);
+                    f(&raw mut (*m).mark.position);
                 }
             }
             if load::<*mut c_void>(w, 8_usize) == *h.current_buf() {
@@ -2077,18 +2121,17 @@ unsafe fn mark_col_adjust(
                 for i in 0..load::<i32>(w, MARKHOST_WIN_TAG_LEN) {
                     let t = tags.add(i as usize * MARKHOST_TAG_SIZE).cast();
                     if load::<i32>(t, MARKHOST_TAG_FNUM) == num {
-                        shift.adjust(field(t, MARKHOST_TAG_POS));
+                        f(field(t, MARKHOST_TAG_POS));
                     }
                 }
                 if w != *h.current_win() {
-                    shift.adjust(field(w, 136_usize));
+                    f(field(w, 136_usize));
                 }
             }
             w = load(w, 112_usize);
         }
     }
 }
-export!(reovim_mark_col_adjust,mark_col_adjust,(line:i32,mincol:i32,line_amount:i32,col_amount:i32,spaces:i32) -> ());
 unsafe fn mark_view_make(_h: &MarkHost, w: *const c_void, p: Position) -> View {
     unsafe {
         let w = w.cast_mut();
