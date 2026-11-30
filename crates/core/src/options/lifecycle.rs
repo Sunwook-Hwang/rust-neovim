@@ -82,8 +82,29 @@ lifecycle!(reovim_did_set_foldminlines,(args:*mut OptionSet)->*const u8,h,{h.fol
 lifecycle!(reovim_did_set_lisp,(args:*mut OptionSet)->*const u8,h,{h.buffer_chartab((*args).buffer,false);ptr::null()});
 lifecycle!(reovim_did_set_showtabline,(args:*mut OptionSet)->*const u8,h,{let _=args;crate::value::window::reovim_win_new_screen_rows(h.windows());ptr::null()});
 lifecycle!(reovim_unset_option_local_value,(index:i32)->*const u8,h,{debug_assert!(global_local_option(h,index));reovim_set_option_value(index,reovim_get_option_unset_value(index,h),2,h)});
-lifecycle!(reovim_alloc_options_default,()->(),h,{for index in 0..super::OPTION_COUNT {let value=field::<OptionValue>(reovim_get_option(index as i32),super::OPTION_DEFAULT);value.write(reovim_optval_copy(value.read(),h));}});
-lifecycle!(reovim_change_option_default,(index:i32,value:OptionValue)->(),h,{let slot=field::<OptionValue>(reovim_get_option(index),super::OPTION_DEFAULT);reovim_optval_free(slot.read(),h);slot.write(value)});
+/// One bit per option: its default owns an allocated string, set through
+/// `reovim_change_option_default` or copied by `reovim_own_hidden_defaults`. Other table
+/// defaults stay in static storage and are never freed.
+static mut OWNED_DEFAULTS: [u64; super::OPTION_COUNT.div_ceil(64)] =
+    [0; super::OPTION_COUNT.div_ceil(64)];
+fn owned_default_bit(index: i32) -> (*mut u64, u64) {
+    let index = index as usize;
+    (
+        (&raw mut OWNED_DEFAULTS)
+            .cast::<u64>()
+            .wrapping_add(index / 64),
+        1 << (index % 64),
+    )
+}
+pub(super) fn default_is_owned(index: i32) -> bool {
+    let (word, bit) = owned_default_bit(index);
+    // SAFETY: `word` is inside `OWNED_DEFAULTS` for every option index; options run on the main thread.
+    unsafe { *word & bit != 0 }
+}
+// A hidden option's variable is its default slot, so `:set` frees and replaces that value
+// like any live one: only those defaults are copied into allocated strings at startup.
+lifecycle!(reovim_own_hidden_defaults,()->(),h,{for index in 0..super::OPTION_COUNT as i32 {if reovim_is_option_hidden(index) {let value=field::<OptionValue>(reovim_get_option(index),super::OPTION_DEFAULT);if value.read().kind==2 {value.write(reovim_optval_copy(value.read(),h));let (word,bit)=owned_default_bit(index);*word|=bit;}}}});
+lifecycle!(reovim_change_option_default,(index:i32,value:OptionValue)->(),h,{let slot=field::<OptionValue>(reovim_get_option(index),super::OPTION_DEFAULT);if default_is_owned(index) {reovim_optval_free(slot.read(),h);}let (word,bit)=owned_default_bit(index);if value.kind==2 {*word|=bit;} else {*word&=!bit;}slot.write(value)});
 lifecycle!(reovim_set_string_default,(index:i32,value:*mut u8,allocated:bool)->(),h,{debug_assert_ne!(index,-1);let source=bytes(value);let len=source.len();let text=if allocated {value} else {duplicate_option_text(h,source)};reovim_change_option_default(index,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:len}}})});
 lifecycle!(reovim_set_init_tablocal,()->(),h,{*(&raw mut crate::startup::globals_retired::p_ch).cast::<i64>()=(*field::<OptionValue>(reovim_get_option(COMMAND_HEIGHT_INDEX),super::OPTION_DEFAULT)).data.number});
 lifecycle!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),h,{*h.insert_mode_global()=load(buffer,super::BUFFER_INSERT_MODE)});

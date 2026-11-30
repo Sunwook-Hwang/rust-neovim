@@ -14,7 +14,7 @@ macro_rules! startup {
 }
 startup!(reovim_set_init_1,(clean:bool),h,{
     super::option_retired::langmap_init();
-    lifecycle::reovim_alloc_options_default();
+    lifecycle::reovim_own_hidden_defaults();
     initial::reovim_set_init_default_shell();
     initial::reovim_set_init_default_backupskip();
     initial::reovim_set_init_default_cdpath();
@@ -134,7 +134,9 @@ startup!(reovim_free_all_options, (), h, {
             let variable = load::<*mut c_void>(option_ptr(h, index), super::OPTION_VAR);
             reovim_optval_free(reovim_optval_from_varp(index, variable, h), h);
         }
-        reovim_optval_free(load(option_ptr(h, index), super::OPTION_DEFAULT), h);
+        if lifecycle::default_is_owned(index) {
+            reovim_optval_free(load(option_ptr(h, index), super::OPTION_DEFAULT), h);
+        }
     }
     // Only `free_all_options` (EXITFREE) calls this; the host entries were NULL otherwise.
     #[cfg(feature = "exitfree")]
