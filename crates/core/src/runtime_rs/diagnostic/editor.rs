@@ -374,17 +374,7 @@ pub fn set_in_editor(
 
 /// Clears diagnostic extmarks for `(namespace, bufnr)` without deleting stored diagnostics.
 pub fn hide_in_editor(namespace: Option<NamespaceId>, bufnr: Option<BufHandle>) {
-    let existing = get(
-        bufnr,
-        &GetOpts {
-            namespace,
-            ..GetOpts::default()
-        },
-    );
-    let mut affected_pairs: BTreeSet<(NamespaceId, BufHandle)> = BTreeSet::new();
-    for d in &existing {
-        affected_pairs.insert((d.namespace, d.bufnr));
-    }
+    let mut affected_pairs = super::occupied_pairs(namespace, bufnr);
     if let (Some(ns), Some(buf)) = (namespace, bufnr) {
         affected_pairs.insert((ns, buf));
     }
@@ -418,19 +408,9 @@ pub fn reset_in_editor(
     namespace: Option<NamespaceId>,
     bufnr: Option<BufHandle>,
 ) -> Vec<DiagnosticChangedEvent> {
-    let existing = get(
-        bufnr,
-        &GetOpts {
-            namespace,
-            ..GetOpts::default()
-        },
-    );
-    let mut affected_pairs: BTreeSet<(NamespaceId, BufHandle)> = BTreeSet::new();
-    let mut affected_bufs: BTreeSet<BufHandle> = BTreeSet::new();
-    for d in &existing {
-        affected_pairs.insert((d.namespace, d.bufnr));
-        affected_bufs.insert(d.bufnr);
-    }
+    let mut affected_pairs = super::occupied_pairs(namespace, bufnr);
+    let mut affected_bufs: BTreeSet<BufHandle> =
+        affected_pairs.iter().map(|&(_, buf)| buf).collect();
     if let (Some(ns), Some(buf)) = (namespace, bufnr) {
         affected_pairs.insert((ns, buf));
         affected_bufs.insert(buf);

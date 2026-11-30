@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
 use super::types::{
-    BufHandle, Diagnostic, DiagnosticConfig, EnableFilter, GetOpts, NamespaceId, Severity,
-    SeveritySort, clamp_line,
+    BufHandle, Diagnostic, DiagnosticConfig, EnableFilter, NamespaceId, Severity, SeveritySort,
+    clamp_line,
 };
 
 /// Single gutter sign to place on a clamped 0-based buffer line.
@@ -297,19 +297,17 @@ pub fn show(
     }) {
         return RenderPlan::default();
     }
-    let cfg = opts
-        .cloned()
-        .unwrap_or_else(|| super::config(None, Some(namespace)));
-    let diags = super::get(
-        Some(bufnr),
-        &GetOpts {
-            namespace: Some(namespace),
-            lnum: None,
-            line_range: None,
-            severity: None,
-        },
-    );
-    build_render_plan(&diags, line_count, &cfg)
+    let default;
+    let cfg = match opts {
+        Some(cfg) => cfg,
+        None => {
+            default = super::config(None, Some(namespace));
+            &default
+        }
+    };
+    super::with_entries(namespace, bufnr, |diags| {
+        build_render_plan(diags, line_count, cfg)
+    })
 }
 
 /// Marks diagnostics for `(namespace, bufnr)` as hidden without removing them from the store.

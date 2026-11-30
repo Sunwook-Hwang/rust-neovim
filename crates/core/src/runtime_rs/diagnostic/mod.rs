@@ -262,6 +262,41 @@ pub(crate) fn for_each_matching(
     });
 }
 
+/// Calls `f` with the stored diagnostics of `(namespace, bufnr)`, borrowed (empty when
+/// none). `f` must not write to the store.
+pub(crate) fn with_entries<R>(
+    namespace: NamespaceId,
+    bufnr: BufHandle,
+    f: impl FnOnce(&[Diagnostic]) -> R,
+) -> R {
+    STORE.with(|cell| {
+        let store = cell.borrow();
+        f(store
+            .entries
+            .get(&(namespace, bufnr))
+            .map_or(&[][..], Vec::as_slice))
+    })
+}
+
+/// The `(namespace, bufnr)` pairs matching the filters that hold at least one diagnostic.
+pub(crate) fn occupied_pairs(
+    namespace: Option<NamespaceId>,
+    bufnr: Option<BufHandle>,
+) -> std::collections::BTreeSet<(NamespaceId, BufHandle)> {
+    STORE.with(|cell| {
+        cell.borrow()
+            .entries
+            .iter()
+            .filter(|((ns, buf), list)| {
+                !list.is_empty()
+                    && namespace.is_none_or(|n| n == *ns)
+                    && bufnr.is_none_or(|b| b == *buf)
+            })
+            .flat_map(|(_, list)| list.iter().map(|d| (d.namespace, d.bufnr)))
+            .collect()
+    })
+}
+
 /// Returns diagnostics matching `bufnr` and `opts`, preserving `user_data` intact (F3).
 pub fn get(bufnr: Option<BufHandle>, opts: &GetOpts) -> Vec<Diagnostic> {
     STORE.with(|cell| {
