@@ -2290,6 +2290,28 @@ unsafe fn redraw_col(
         attr
     }
 }
+/// `decor_redraw_col` (inline in `decoration.h`): the state from the last
+/// recompute holds up to `col_last`, so only later columns walk the marks.
+/// # Safety
+/// Window and state reference live native editor marktree and decoration ranges.
+#[inline(always)]
+pub(crate) unsafe fn decor_redraw_col(
+    window: *mut c_void,
+    col: i32,
+    win_col: i32,
+    hidden: bool,
+    state: *mut DecorState,
+    max_col_last: i32,
+    host: *const DecorationHost,
+) -> i32 {
+    // SAFETY: the caller passes a live window, decoration state and host.
+    unsafe {
+        if col <= (*state).col_last {
+            return (*state).current;
+        }
+        redraw_col(&*host, window, col, win_col, hidden, state, max_col_last)
+    }
+}
 /// # Safety
 /// Window and state reference live native editor marktree and decoration ranges.
 pub unsafe extern "C" fn reovim_decor_redraw_col_impl(

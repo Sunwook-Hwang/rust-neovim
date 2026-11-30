@@ -72,7 +72,7 @@ pub(super) unsafe fn kernel_paint(
                 crate::drawline::reovim_get_lcs_ext(w, WINDOW_WRAP_FLAGS, LIST_EXT, INSECURE_WRAP);
             if ext != 0 {
                 if has_decor && *position == 0 && eol == 0 && eol_pending {
-                    crate::decoration::reovim_decor_redraw_col_impl(
+                    crate::decoration::decor_redraw_col(
                         w,
                         byte_column as i32,
                         -1,
@@ -248,7 +248,7 @@ pub(super) unsafe fn kernel_paint(
         }
         if has_decor && line.filler_todo <= 0 && line.column >= width {
             if wrapped && line.extra_count == 0 {
-                crate::decoration::reovim_decor_redraw_col_impl(
+                crate::decoration::decor_redraw_col(
                     w,
                     byte_column as i32,
                     -3,
@@ -265,7 +265,7 @@ pub(super) unsafe fn kernel_paint(
                     decoration_state(),
                     decor,
                 );
-                crate::decoration::reovim_decor_redraw_col_impl(
+                crate::decoration::decor_redraw_col(
                     w,
                     i32::MAX,
                     -1,

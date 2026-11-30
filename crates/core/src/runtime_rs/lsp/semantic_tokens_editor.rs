@@ -43,6 +43,8 @@ struct ClientTokens {
     pending: Pending,
     pending_range: Pending,
     cache: ResultCache,
+    legend: Legend,
+    hl: HlIds,
 }
 
 impl ClientTokens {
@@ -182,6 +184,8 @@ pub(super) fn attach(id: ClientId, buf: Bufnr) -> Result<(), String> {
         pending: Pending::default(),
         pending_range: Pending::default(),
         cache: ResultCache::default(),
+        legend: Legend::default(),
+        hl: HlIds::default(),
     };
     HIGHLIGHTER.with_borrow_mut(|state| {
         state
@@ -461,6 +465,10 @@ fn receive(
     };
     let lines = state::editor().buf_lines(buf);
     if let Some(result) = with_client(id, buf, |client| {
+        if client.legend != legend {
+            client.hl = HlIds::default();
+            client.legend = legend;
+        }
         let cache = &mut client.cache;
         let data = token_data(result, &cache.data).ok_or("invalid semantic token response")?;
         let version_changed = cache.version != Some(version);
@@ -469,7 +477,7 @@ fn receive(
         } else {
             cache.tokens.clone()
         };
-        tokens_to_ranges(&data, &lines, &legend, enc, &mut tokens)
+        tokens_to_ranges(&data, &lines, &client.legend, enc, &mut tokens)
             .map_err(|_| "invalid semantic token data")?;
         cache.tokens = tokens;
         cache.version = Some(version);
@@ -549,49 +557,100 @@ fn clear(buf: Bufnr, namespace: u32) -> Result<(), String> {
     .map(drop)
 }
 
-fn mark(
-    buf: Bufnr,
-    namespace: u32,
-    token: &TokenRange,
-    group: String,
-    priority: i64,
-) -> Result<(), String> {
-    api::call(
-        "nvim_buf_set_extmark",
-        &[
-            Object::Int(buf.0.into()),
-            Object::Int(namespace.into()),
-            Object::Int(token.line),
-            Object::Int(token.start_col as i64),
-            Object::Dict(vec![
-                ("end_line".into(), Object::Int(token.end_line)),
-                ("end_col".into(), Object::Int(token.end_col as i64)),
-                ("hl_group".into(), Object::Str(group)),
-                ("priority".into(), Object::Int(priority)),
-                ("strict".into(), Object::Bool(false)),
-            ]),
-        ],
-    )
-    .map(drop)
+/// Highlight ids for one legend and filetype, resolved on first use as
+/// `nvim_buf_set_extmark` resolves `hl_group` names (0 = not resolved yet).
+#[derive(Default)]
+struct HlIds {
+    filetype: String,
+    ids: Vec<i32>,
 }
 
+impl HlIds {
+    /// Slot layout: types, then modifiers, then type x modifier.
+    fn id(&mut self, legend: &Legend, slot: usize) -> i32 {
+        let types = legend.token_types.len();
+        let mods = legend.token_modifiers.len();
+        if self.ids.len() != types * (mods + 1) + mods {
+            self.ids = vec![0; types * (mods + 1) + mods];
+        }
+        if self.ids[slot] == 0 {
+            let ft = &self.filetype;
+            let name = if slot < types {
+                format!("@lsp.type.{}.{ft}", legend.token_types[slot])
+            } else if slot < types + mods {
+                format!("@lsp.mod.{}.{ft}", legend.token_modifiers[slot - types])
+            } else {
+                let (kind, modifier) = ((slot - types - mods) / mods, (slot - types - mods) % mods);
+                let (kind, modifier) =
+                    (&legend.token_types[kind], &legend.token_modifiers[modifier]);
+                format!("@lsp.typemod.{kind}.{modifier}.{ft}")
+            };
+            self.ids[slot] = host::hl_id(&name);
+        }
+        self.ids[slot]
+    }
+}
+
+/// `vim.list.bisect` over `tokens` (1-based `lo`/`hi`, as upstream); `right`
+/// says whether the probed token lies before the searched position.
+fn bisect(tokens: &[TokenRange], mut lo: usize, right: impl Fn(&TokenRange) -> bool) -> usize {
+    let mut hi = tokens.len() + 1;
+    while lo < hi {
+        let mid = (lo + hi) >> 1;
+        if right(&tokens[mid - 1]) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+fn token_update(id: ClientId, token: &TokenRange, legend: &Legend) -> Json {
+    let names = |bits: u64| {
+        (0..64)
+            .filter(|bit| bits >> bit & 1 == 1)
+            .filter_map(|bit| legend.token_modifiers.get(bit))
+            .map(|name| (name.clone(), Json::Bool(true)))
+            .collect()
+    };
+    let kind = legend.token_types.get(token.token_type as usize);
+    Json::Object(vec![
+        ("client_id".into(), Json::Int(id.0.into())),
+        (
+            "token".into(),
+            Json::Object(vec![
+                ("line".into(), Json::Int(token.line)),
+                ("start_col".into(), Json::Int(token.start_col as i64)),
+                ("end_line".into(), Json::Int(token.end_line)),
+                ("end_col".into(), Json::Int(token.end_col as i64)),
+                ("type".into(), Json::Str(kind.cloned().unwrap_or_default())),
+                ("marked".into(), Json::Bool(true)),
+                ("modifiers".into(), Json::Object(names(token.modifiers))),
+            ]),
+        ),
+    ])
+}
+
+/// `STHighlighter:on_win`: marks every visible, unfolded, unmarked token of
+/// the current result with persistent extmarks, in upstream's order.
 fn draw(buf: Bufnr, top: i64, bottom: i64) -> Result<(), String> {
     let version = state::buf_version(buf);
+    let buffer = host::buffer(buf);
+    if buffer.is_null() {
+        return Ok(());
+    }
+    let fire = host::has_token_update();
     for id in clients(buf) {
-        let Some((namespace, clear_first, candidates)) = with_client(id, buf, |client| {
+        let Some((namespace, clear_first, first, last)) = with_client(id, buf, |client| {
             let cache = &mut client.cache;
             if cache.version != Some(version) {
                 return None;
             }
             let clear_first = !std::mem::replace(&mut cache.namespace_cleared, true);
-            let end = cache.tokens.partition_point(|token| token.line <= bottom);
-            let candidates = cache.tokens[..end]
-                .iter()
-                .enumerate()
-                .filter(|(_, token)| token.end_line >= top && !token.marked)
-                .map(|(index, token)| (index, token.clone()))
-                .collect::<Vec<_>>();
-            Some((client.namespace, clear_first, candidates))
+            let first = bisect(&cache.tokens, 1, |t| t.end_line < top);
+            let last = bisect(&cache.tokens, first, |t| t.line <= bottom) - 1;
+            Some((client.namespace, clear_first, first, last))
         })
         .flatten() else {
             continue;
@@ -599,83 +658,193 @@ fn draw(buf: Bufnr, top: i64, bottom: i64) -> Result<(), String> {
         if clear_first {
             clear(buf, namespace)?;
         }
-        if candidates.is_empty() {
-            continue;
-        }
-        let ft = state::editor().filetype(buf);
-        for (index, token) in candidates {
-            if !with_client(id, buf, |client| client.cache.version == Some(version))
-                .unwrap_or(false)
-            {
-                break;
-            }
-            let line = token.line + 1;
-            let folded = api::call_function("foldclosed", vec![Object::Int(line)])
-                .map(|value| api::int(&value))
-                .unwrap_or(-1);
-            if folded != -1 && folded != line {
-                continue;
-            }
-            let kind = &token.token_type;
-            mark(
-                buf,
-                namespace,
-                &token,
-                format!("@lsp.type.{kind}.{ft}"),
-                125,
-            )?;
-            for modifier in &token.modifiers {
-                mark(
-                    buf,
-                    namespace,
-                    &token,
-                    format!("@lsp.mod.{modifier}.{ft}"),
-                    126,
-                )?;
-                mark(
-                    buf,
-                    namespace,
-                    &token,
-                    format!("@lsp.typemod.{kind}.{modifier}.{ft}"),
-                    127,
-                )?;
-            }
-            with_client(id, buf, |client| {
-                if let Some(token) = client.cache.tokens.get_mut(index) {
-                    token.marked = true;
+        let mut next = first;
+        let mut foldend = None;
+        let mut ft = None;
+        while next <= last {
+            // One borrow until a token needs `LspTokenUpdate`; the autocmd
+            // runs outside it, between this token and the next, as upstream.
+            let step = with_client(id, buf, |client| {
+                if client.cache.version != Some(version) {
+                    return Ok(None);
                 }
+                while next <= last.min(client.cache.tokens.len()) {
+                    let token = &mut client.cache.tokens[next - 1];
+                    next += 1;
+                    let lnum = token.line as i32 + 1;
+                    // `check_fold`: a fold's first line counts once, later tokens
+                    // up to `foldclosedend` count as folded.
+                    let folded = match foldend {
+                        Some(end) if lnum <= end => true,
+                        _ => match host::closed_fold(lnum) {
+                            None => {
+                                foldend = None;
+                                false
+                            }
+                            Some((start, end)) => {
+                                foldend = Some(end);
+                                start != lnum
+                            }
+                        },
+                    };
+                    if folded || token.marked {
+                        continue;
+                    }
+                    if token.line < 0 || token.end_line < 0 {
+                        return Err("Invalid 'line': out of range".to_owned());
+                    }
+                    let ft: &String = ft.get_or_insert_with(|| state::editor().filetype(buf));
+                    if client.hl.filetype != *ft {
+                        client.hl = HlIds {
+                            filetype: ft.clone(),
+                            ids: Vec::new(),
+                        };
+                    }
+                    let legend = &client.legend;
+                    let types = legend.token_types.len();
+                    let mods = legend.token_modifiers.len();
+                    let kind = token.token_type as usize;
+                    let hl = client.hl.id(legend, kind);
+                    host::set_mark(buffer, namespace, token, hl, 125);
+                    for bit in (0..mods.min(64)).filter(|bit| token.modifiers >> bit & 1 == 1) {
+                        let hl = client.hl.id(legend, types + bit);
+                        host::set_mark(buffer, namespace, token, hl, 126);
+                        let hl = client.hl.id(legend, types + mods + kind * mods + bit);
+                        host::set_mark(buffer, namespace, token, hl, 127);
+                    }
+                    token.marked = true;
+                    if fire {
+                        return Ok(Some(token_update(id, token, legend)));
+                    }
+                }
+                Ok(None)
             });
-            state::editor().exec_autocmds(
-                "LspTokenUpdate",
-                Some(buf),
-                Json::Object(vec![
-                    ("client_id".into(), Json::Int(id.0.into())),
-                    (
-                        "token".into(),
-                        Json::Object(vec![
-                            ("line".into(), Json::Int(token.line)),
-                            ("start_col".into(), Json::Int(token.start_col as i64)),
-                            ("end_line".into(), Json::Int(token.end_line)),
-                            ("end_col".into(), Json::Int(token.end_col as i64)),
-                            ("type".into(), Json::Str(token.token_type)),
-                            ("marked".into(), Json::Bool(true)),
-                            (
-                                "modifiers".into(),
-                                Json::Object(
-                                    token
-                                        .modifiers
-                                        .into_iter()
-                                        .map(|name| (name, Json::Bool(true)))
-                                        .collect(),
-                                ),
-                            ),
-                        ]),
-                    ),
-                ]),
-            );
+            match step.transpose()?.flatten() {
+                Some(data) => state::editor().exec_autocmds("LspTokenUpdate", Some(buf), data),
+                None => break,
+            }
         }
     }
     Ok(())
+}
+
+#[cfg(not(test))]
+mod host {
+    use core::ffi::c_void;
+    use core::ptr;
+
+    use super::super::state::Bufnr;
+    use super::TokenRange;
+    use crate::decoration::{ApiError, InlineData, InlineDecoration, InlineHighlight};
+
+    /// Upstream `EVENT_LSPTOKENUPDATE`.
+    const LSP_TOKEN_UPDATE: i32 = 81;
+
+    pub(super) fn buffer(buf: Bufnr) -> *mut c_void {
+        let mut err = ApiError {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        // SAFETY: the API host lives for the process; `err` is local.
+        unsafe {
+            crate::api::helpers::reovim_api_find_buffer_by_handle(
+                &raw const crate::api::helpers::reovim_api_helpers_host,
+                buf.0,
+                (&raw mut err).cast(),
+            )
+        }
+    }
+
+    pub(super) fn has_token_update() -> bool {
+        // SAFETY: the autocmd tables live for the process (editor main thread).
+        unsafe { crate::autocmd::dispatch::direct::has_event(LSP_TOKEN_UPDATE) }
+    }
+
+    /// `foldclosed(lnum)`, `foldclosedend(lnum)`: upstream asks `vim.fn`,
+    /// which reads the current window.
+    pub(super) fn closed_fold(lnum: i32) -> Option<(i32, i32)> {
+        // SAFETY: fold hosts and the current window are live on the main thread.
+        unsafe { crate::fold::finish::closed_fold(lnum) }
+    }
+
+    /// The id `nvim_buf_set_extmark` gives `hl_group = name` (creates the group).
+    pub(super) fn hl_id(name: &str) -> i32 {
+        // SAFETY: `name` is `len` readable bytes.
+        unsafe { crate::highlight_group::retired::syn_check_group(name.as_ptr(), name.len()) }
+    }
+
+    /// `nvim_buf_set_extmark(buf, ns, line, start_col, { end_line, end_col,
+    /// hl_group, priority, strict = false })` with the clamping it applies.
+    pub(super) fn set_mark(b: *mut c_void, ns: u32, token: &TokenRange, hl: i32, priority: u16) {
+        let storage = crate::api::helpers::helpers_hf::storage();
+        // SAFETY: `b` is a live buffer (looked up this redraw); rows passed to
+        // the memline are within its line count.
+        unsafe {
+            let count = *b.byte_add(crate::api::helpers::BUFFER_LINES).cast::<i32>() as i64;
+            let len = |row: i64| {
+                if row < count {
+                    crate::storage::memline::reovim_ml_get_length(b, row as i32 + 1, storage) as i64
+                } else {
+                    0
+                }
+            };
+            let line = token.line.min(count);
+            let col = (token.start_col as i64).min(len(line));
+            let mut end_line = token.end_line;
+            if end_line > count {
+                end_line = line;
+            }
+            let end_col = (token.end_col as i64).min(len(end_line));
+            let decor = InlineDecoration {
+                ext: false,
+                data: InlineData {
+                    highlight: InlineHighlight {
+                        flags: 0,
+                        priority,
+                        highlight: hl,
+                        conceal_char: 0,
+                    },
+                },
+            };
+            crate::extmark::extmark_set(
+                b,
+                ns,
+                ptr::null_mut(),
+                line as i32,
+                col as i32,
+                end_line as i32,
+                end_col as i32,
+                decor,
+                if hl > 0 { 1 << 8 } else { 0 },
+                true,
+                false,
+                false,
+                false,
+                ptr::null_mut(),
+            );
+        }
+    }
+}
+
+// The Rust unit-test binary has no editor runtime.
+#[cfg(test)]
+mod host {
+    use super::super::state::Bufnr;
+    use super::TokenRange;
+
+    pub(super) fn buffer(_: Bufnr) -> *mut core::ffi::c_void {
+        core::ptr::null_mut()
+    }
+    pub(super) fn has_token_update() -> bool {
+        false
+    }
+    pub(super) fn closed_fold(_: i32) -> Option<(i32, i32)> {
+        None
+    }
+    pub(super) fn hl_id(_: &str) -> i32 {
+        0
+    }
+    pub(super) fn set_mark(_: *mut core::ffi::c_void, _: u32, _: &TokenRange, _: i32, _: u16) {}
 }
 
 #[cfg(test)]

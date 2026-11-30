@@ -254,6 +254,9 @@ pub(crate) unsafe fn reovim_win_line(
             n - 1,
             screen.decorations(),
         );
+        // `extra` without the decoration share: the ASCII run below may still
+        // apply on a decorated line where no decoration covers the run.
+        let mut plain_extra = preparation.extra;
         if has_decor {
             preparation.extra = true;
         }
@@ -288,6 +291,7 @@ pub(crate) unsafe fn reovim_win_line(
             let mut buf = WinlineTerminalScratch::acquire();
             retired::terminal_get_line_attributes(terminal, w, n, buf.as_mut_ptr());
             preparation.extra = true;
+            plain_extra = true;
             Some(buf)
         } else {
             None
@@ -393,9 +397,19 @@ pub(crate) unsafe fn reovim_win_line(
                     _ => {}
                 }
             }
+            // On a decorated line, only while the state of the last decoration
+            // column holds (`decor_redraw_col` would return it unchanged): the
+            // run then repeats that column's attribute.
+            let decor = decoration_state();
+            let decor_idle = !has_decor
+                || (!inline
+                    && !area.recheck
+                    && (*decor).conceal == 0
+                    && position.offset_from(text) as i32 <= (*decor).col_last);
             if !end_check
                 && !draw_columns
-                && !preparation.extra
+                && !plain_extra
+                && decor_idle
                 && !preparation.providers
                 && !visual.area
                 && !visual.in_visual
@@ -432,6 +446,9 @@ pub(crate) unsafe fn reovim_win_line(
                 let linebuf_vcol = retired::linebuf_vcol();
                 let fast_limit = width - 1;
                 while col < fast_limit {
+                    if has_decor && position.offset_from(text) as i32 > (*decor).col_last {
+                        break;
+                    }
                     let b = *position;
                     if !(0x20..=0x7e).contains(&b) {
                         break;

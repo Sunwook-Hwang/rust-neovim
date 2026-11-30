@@ -78,9 +78,7 @@ unsafe fn decor_column(w: *mut c_void, n: i32, previous: *mut i32, col: i32) -> 
             decoration::reovim_decor_redraw_line(w, n - 1, state, dh);
             *previous = n;
         }
-        if col > (*state).col_last {
-            decoration::reovim_decor_redraw_col_impl(w, col, 0, false, state, i32::MAX, dh);
-        }
+        decoration::decor_redraw_col(w, col, 0, false, state, i32::MAX, dh);
         (*state).spell
     }
 }

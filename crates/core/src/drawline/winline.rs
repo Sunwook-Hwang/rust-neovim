@@ -978,7 +978,7 @@ pub(super) unsafe fn reovim_winline_margins(
             (*out).left_width = (*line).offset;
         }
         if has_decor && (*line).row == start_row + (*line).filler_lines {
-            crate::decoration::reovim_decor_redraw_col_impl(
+            crate::decoration::decor_redraw_col(
                 w,
                 (*out).position.offset_from((*out).text) as i32 - 1,
                 (*line).offset,
@@ -1292,7 +1292,7 @@ pub(super) unsafe fn kernel_area(
                 }
                 out.recheck = false;
             }
-            out.extmark = crate::decoration::reovim_decor_redraw_col_impl(
+            out.extmark = crate::decoration::decor_redraw_col(
                 w,
                 position.offset_from(text) as i32,
                 if inline { -3 } else { line.offset },

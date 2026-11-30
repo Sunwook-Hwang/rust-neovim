@@ -3,27 +3,26 @@
 //! The editor glue owns requests, debouncing, delta (`edits`) merging into
 //! the raw token array, and extmark highlighting of the ranges returned here.
 
-use std::collections::BTreeSet;
-
 use super::OffsetEncoding;
 use super::position::{byte_index_lax, utf_len};
 
 /// `legend` from `semanticTokensProvider`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Legend {
     pub(crate) token_types: Vec<String>,
     pub(crate) token_modifiers: Vec<String>,
 }
 
-/// `STTokenRange`: 0-based lines, byte columns.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `STTokenRange`: 0-based lines, byte columns. `token_type` indexes
+/// `Legend::token_types`; bit `i` of `modifiers` is `Legend::token_modifiers[i]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TokenRange {
     pub(crate) line: i64,
     pub(crate) start_col: usize,
     pub(crate) end_line: i64,
     pub(crate) end_col: usize,
-    pub(crate) token_type: String,
-    pub(crate) modifiers: BTreeSet<String>,
+    pub(crate) token_type: u32,
+    pub(crate) modifiers: u64,
     pub(crate) marked: bool,
 }
 
@@ -32,17 +31,12 @@ pub(crate) struct TokenRange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DecodeError;
 
-fn modifiers_from_number(mut x: i64, table: &[String]) -> Result<BTreeSet<String>, DecodeError> {
-    let mut modifiers = BTreeSet::new();
-    let mut idx = 0;
-    while x > 0 {
-        if x & 1 == 1 {
-            modifiers.insert(table.get(idx).ok_or(DecodeError)?.clone());
-        }
-        x >>= 1;
-        idx += 1;
+fn modifiers_from_number(x: i64, table: &[String]) -> Result<u64, DecodeError> {
+    let bits = x.max(0) as u64;
+    if bits >> table.len().min(63) != 0 {
+        return Err(DecodeError);
     }
-    Ok(modifiers)
+    Ok(bits)
 }
 
 /// Lua `vim.list.bisect(ranges, {line}, {lo, key = line})`, 1-based.
@@ -104,9 +98,9 @@ pub(crate) fn tokens_to_ranges<L: AsRef<[u8]>>(
         } else {
             delta_start
         };
-        let Some(token_type) = usize::try_from(type_idx)
+        let Some(token_type) = u32::try_from(type_idx)
             .ok()
-            .and_then(|i| legend.token_types.get(i))
+            .filter(|&i| (i as usize) < legend.token_types.len())
         else {
             continue;
         };
@@ -128,7 +122,7 @@ pub(crate) fn tokens_to_ranges<L: AsRef<[u8]>>(
             start_col,
             end_line,
             end_col: byte_col(buf_line, enc, end_char),
-            token_type: token_type.clone(),
+            token_type,
             modifiers,
             marked: false,
         };
@@ -147,7 +141,8 @@ pub(crate) fn tokens_to_ranges<L: AsRef<[u8]>>(
                     && range.start_col == token.start_col
                     && range.end_line == token.end_line
                     && range.end_col == token.end_col
-                    && range.token_type == token.token_type
+                    && legend.token_types.get(range.token_type as usize)
+                        == legend.token_types.get(token.token_type as usize)
                 {
                     needs_insert = false;
                     break;
@@ -185,24 +180,36 @@ mod tests {
         value.as_array().unwrap_or(&[]).iter().map(int).collect()
     }
 
-    fn range(value: &Json) -> TokenRange {
+    fn index(names: &[String], name: &str) -> usize {
+        names.iter().position(|n| n == name).unwrap()
+    }
+
+    fn range(value: &Json, legend: &Legend) -> TokenRange {
         let modifiers = match field(value, "modifiers") {
-            Json::Object(map) => map.iter().map(|(k, _)| k.clone()).collect(),
-            _ => BTreeSet::new(),
+            Json::Object(map) => map
+                .iter()
+                .map(|(k, _)| 1 << index(&legend.token_modifiers, k))
+                .sum(),
+            _ => 0,
         };
         TokenRange {
             line: int(field(value, "line")),
             start_col: int(field(value, "start_col")) as usize,
             end_line: int(field(value, "end_line")),
             end_col: int(field(value, "end_col")) as usize,
-            token_type: field(value, "type").as_str().unwrap().to_owned(),
+            token_type: index(&legend.token_types, field(value, "type").as_str().unwrap()) as u32,
             modifiers,
             marked: matches!(field(value, "marked"), Json::Bool(true)),
         }
     }
 
-    fn ranges(value: &Json) -> Vec<TokenRange> {
-        value.as_array().unwrap_or(&[]).iter().map(range).collect()
+    fn ranges(value: &Json, legend: &Legend) -> Vec<TokenRange> {
+        value
+            .as_array()
+            .unwrap_or(&[])
+            .iter()
+            .map(|v| range(v, legend))
+            .collect()
     }
 
     #[test]
@@ -217,7 +224,7 @@ mod tests {
                 token_types: strings(field(legend, "tokenTypes")),
                 token_modifiers: strings(field(legend, "tokenModifiers")),
             };
-            let mut got = ranges(field(case, "ranges"));
+            let mut got = ranges(field(case, "ranges"), &legend);
             let result = tokens_to_ranges(
                 &ints(field(case, "data")),
                 &lines(field(case, "lines")),
@@ -232,7 +239,12 @@ mod tests {
                 "case {}",
                 case.encode()
             );
-            assert_eq!(got, ranges(field(want, "ranges")), "case {}", case.encode());
+            assert_eq!(
+                got,
+                ranges(field(want, "ranges"), &legend),
+                "case {}",
+                case.encode()
+            );
         }
         assert!(cases.len() >= 200, "only {} cases", cases.len());
     }

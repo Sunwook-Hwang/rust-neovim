@@ -59,18 +59,22 @@ unsafe fn closed(args: *mut c_void, result: *mut c_void, end: bool) {
             (&raw const retired::reovim_expression_host).cast(),
             args.cast(),
         );
+        let value = closed_fold(line).map_or(-1, |(first, last)| if end { last } else { first });
+        field::<i64>(result, retired::TV_NUMBER).write(value.into());
+    }
+}
+/// `foldclosed(line)` and `foldclosedend(line)` in the current window.
+/// # Safety
+/// The fold hosts and the current window are live (editor main thread).
+pub(crate) unsafe fn closed_fold(line: i32) -> Option<(i32, i32)> {
+    unsafe {
         let q = &retired::reovim_fold_query_host;
-        let c = &*q.control();
-        let _tree = &*c.tree();
-        let w = *c.current();
-        let mut value = -1i64;
-        if line >= 1 && line <= *field::<i32>(*field::<*mut c_void>(w, W_BUFFER), B_ML_LINE_COUNT) {
-            let (mut first, mut last) = (0, 0);
-            if has_fold(q, w, line, &mut first, &mut last, false, ptr::null_mut()) {
-                value = if end { last } else { first } as i64;
-            }
+        let w = *(*q.control()).current();
+        if line < 1 || line > *field::<i32>(*field::<*mut c_void>(w, W_BUFFER), B_ML_LINE_COUNT) {
+            return None;
         }
-        field::<i64>(result, retired::TV_NUMBER).write(value);
+        let (mut first, mut last) = (0, 0);
+        has_fold(q, w, line, &mut first, &mut last, false, ptr::null_mut()).then_some((first, last))
     }
 }
 unsafe fn script_level(args: *mut c_void, result: *mut c_void) {
