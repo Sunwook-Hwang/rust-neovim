@@ -85,6 +85,105 @@ pub fn captures(haystack: &str, pattern: &str) -> Option<Vec<String>> {
     }
 }
 
+/// Decides `find(haystack, pattern).is_some()` without the interpreter when `pattern` is literal
+/// runs joined by `.*`, with an optional leading `^` and trailing `$` (`/debian/control$`,
+/// `^%.profile`, `/etc/.*%.conf$`). Returns `None` for any other pattern. A literal is a
+/// non-magic byte or `%` plus a non-alphanumeric byte. Placing each run at its leftmost spot
+/// after the previous one gives the same answer as `find`, because `.*` accepts any gap.
+#[inline(never)]
+pub fn literal_find(haystack: &str, pattern: &str) -> Option<bool> {
+    let s = haystack.as_bytes();
+    let mut p = pattern.as_bytes();
+    let anchored = p.first() == Some(&b'^');
+    if anchored {
+        p = &p[1..];
+    }
+    // Validate, and drop a final `$` anchor.
+    let mut i = 0usize;
+    let mut end_anchored = false;
+    while i < p.len() {
+        match p[i] {
+            b'%' if p.get(i + 1).is_some_and(|c| !c.is_ascii_alphanumeric()) => i += 2,
+            b'.' if p.get(i + 1) == Some(&b'*') => i += 2,
+            b'$' if i + 1 == p.len() => {
+                end_anchored = true;
+                break;
+            }
+            c if is_magic(c as char) => return None,
+            _ => i += 1,
+        }
+    }
+
+    let mut rest = &p[..i];
+    let mut at = 0usize;
+    let mut first = true;
+    loop {
+        let (run, next) = split_run(rest);
+        let len = literal_len(run);
+        let start = if next.is_none() && end_anchored {
+            match s.len().checked_sub(len) {
+                Some(start) if start >= at && !(first && anchored && start != 0) => start,
+                _ => return Some(false),
+            }
+        } else if first && anchored {
+            0
+        } else {
+            match (at..=s.len().saturating_sub(len)).find(|&pos| literal_at(s, pos, run)) {
+                Some(pos) => pos,
+                None => return Some(false),
+            }
+        };
+        if !literal_at(s, start, run) {
+            return Some(false);
+        }
+        let Some(next) = next else {
+            return Some(true);
+        };
+        at = start + len;
+        rest = next;
+        first = false;
+    }
+}
+
+/// Splits a validated [`literal_find`] pattern at its first `.*`.
+fn split_run(p: &[u8]) -> (&[u8], Option<&[u8]>) {
+    let mut i = 0usize;
+    while i < p.len() {
+        match p[i] {
+            b'%' => i += 2,
+            b'.' => return (&p[..i], Some(&p[i + 2..])),
+            _ => i += 1,
+        }
+    }
+    (p, None)
+}
+
+/// Unescaped byte length of a literal run (`%.` counts as one byte).
+fn literal_len(run: &[u8]) -> usize {
+    let (mut i, mut len) = (0usize, 0usize);
+    while i < run.len() {
+        i += if run[i] == b'%' { 2 } else { 1 };
+        len += 1;
+    }
+    len
+}
+
+/// Whether the unescaped literal `run` occurs in `s` at byte `pos`.
+fn literal_at(s: &[u8], mut pos: usize, run: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < run.len() {
+        if run[i] == b'%' {
+            i += 1;
+        }
+        if s.get(pos) != Some(&run[i]) {
+            return false;
+        }
+        pos += 1;
+        i += 1;
+    }
+    true
+}
+
 /// Checks whether `haystack` matches any pattern in `patterns`.
 pub fn find_any(haystack: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|pat| find(haystack, pat).is_some())

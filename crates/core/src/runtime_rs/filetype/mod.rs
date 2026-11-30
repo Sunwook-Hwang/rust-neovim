@@ -11,8 +11,10 @@ pub mod options;
 pub(crate) mod steel;
 pub mod tables;
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use detect::{PatternRule, RuleAction, SeqStep};
 
@@ -580,7 +582,8 @@ impl FiletypeRegistry {
             if take_user {
                 let u = &user[ui];
                 ui += 1;
-                if let Some(caps) = match_single_pattern(
+                let mut caps = None;
+                if match_single_pattern(
                     name,
                     abs_path,
                     tail,
@@ -589,7 +592,12 @@ impl FiletypeRegistry {
                     u.has_slash,
                     false,
                     host,
-                ) && let Some(m) = dispatch_user_rule(&u.rule, abs_path, buf, &caps, host)
+                    &mut |hay, pat| {
+                        caps = lua_pat::captures(hay, pat);
+                        caps.is_some()
+                    },
+                ) && let Some(m) =
+                    dispatch_user_rule(&u.rule, abs_path, buf, caps.as_deref().unwrap_or(&[]), host)
                 {
                     return Some(m);
                 }
@@ -610,8 +618,8 @@ impl FiletypeRegistry {
                             parent.has_slash,
                             true,
                             host,
-                        )
-                        .is_some();
+                            &mut builtin_pattern_hits,
+                        );
                         parent_cache[pidx] = Some(matched);
                         matched
                     }
@@ -626,8 +634,8 @@ impl FiletypeRegistry {
                         b.has_slash,
                         false,
                         host,
+                        &mut builtin_pattern_hits,
                     )
-                    .is_some()
                     && let Some(m) = self.dispatch_action(b.action, abs_path, buf, host)
                 {
                     return Some(m);
@@ -762,6 +770,82 @@ fn expand_envvar_pattern(pat: &str, host: &dyn FiletypeHost) -> Option<String> {
     if missing { None } else { Some(expanded) }
 }
 
+/// A `${VAR}` pattern with the env values it was last expanded with (RS-032).
+struct EnvPattern {
+    pat: String,
+    vars: Vec<String>,
+    vals: Option<Vec<Option<String>>>,
+    expanded: Option<String>,
+}
+
+thread_local! {
+    static ENV_PATTERNS: RefCell<Vec<EnvPattern>> = const { RefCell::new(Vec::new()) };
+}
+
+/// [`expand_envvar_pattern`], redone only when the value of one of the pattern's variables
+/// changed since the last call for that pattern. `host.get_env` does not re-enter filetype
+/// detection, so the cache stays borrowed across it.
+fn expand_envvar_pattern_cached(pat: &str, host: &dyn FiletypeHost) -> Option<String> {
+    ENV_PATTERNS.with_borrow_mut(|cache| {
+        let idx = cache.iter().position(|e| e.pat == pat).unwrap_or_else(|| {
+            let mut vars = Vec::new();
+            lua_pat::gsub_with(pat, "%${(%S-)}", None, |_whole, caps| {
+                vars.push(caps.first().cloned().unwrap_or_default());
+                String::new()
+            });
+            cache.push(EnvPattern {
+                pat: pat.to_owned(),
+                vars,
+                vals: None,
+                expanded: None,
+            });
+            cache.len() - 1
+        });
+        let e = &mut cache[idx];
+        let vals: Vec<Option<String>> = e.vars.iter().map(|v| host.get_env(v)).collect();
+        if e.vals.as_ref() != Some(&vals) {
+            e.expanded = expand_envvar_pattern(pat, host);
+            e.vals = Some(vals);
+        }
+        e.expanded.clone()
+    })
+}
+
+static LITERAL_CHECKS: AtomicU64 = AtomicU64::new(0);
+static INTERPRETED_CHECKS: AtomicU64 = AtomicU64::new(0);
+
+/// Writes the RS-032 pattern-check counters to `RVI_FILETYPE_STATS_PATH`.
+#[cfg(feature = "steel")]
+pub fn dump_filetype_stats() {
+    if let Ok(path) = std::env::var("RVI_FILETYPE_STATS_PATH")
+        && !path.is_empty()
+    {
+        let literal = LITERAL_CHECKS.load(Ordering::Relaxed);
+        let interp = INTERPRETED_CHECKS.load(Ordering::Relaxed);
+        let _ = std::fs::write(
+            &path,
+            format!("{{\"literal_checks\":{literal},\"interpreted_checks\":{interp}}}\n"),
+        );
+    }
+}
+
+/// Whether a built-in rule pattern matches one candidate. Built-in rules never read captures,
+/// so literal patterns skip the interpreter and nothing is allocated.
+fn builtin_pattern_hits(hay: &str, pat: &str) -> bool {
+    match lua_pat::literal_find(hay, pat) {
+        Some(hit) => {
+            LITERAL_CHECKS.fetch_add(1, Ordering::Relaxed);
+            hit
+        }
+        None => {
+            INTERPRETED_CHECKS.fetch_add(1, Ordering::Relaxed);
+            lua_pat::find(hay, pat).is_some()
+        }
+    }
+}
+
+/// Runs `matcher` over the candidate strings in `filetype.lua` `match_pattern` order, after
+/// `${VAR}` expansion.
 #[allow(clippy::too_many_arguments)]
 fn match_single_pattern(
     name: &str,
@@ -772,10 +856,14 @@ fn match_single_pattern(
     mut has_slash: bool,
     try_all_candidates: bool,
     host: &dyn FiletypeHost,
-) -> Option<Vec<String>> {
+    matcher: &mut dyn FnMut(&str, &str) -> bool,
+) -> bool {
     let expanded_owned;
     let effective_pat = if has_env {
-        expanded_owned = expand_envvar_pattern(pat, host)?;
+        let Some(expanded) = expand_envvar_pattern_cached(pat, host) else {
+            return false;
+        };
+        expanded_owned = expanded;
         has_slash = has_slash || expanded_owned.contains('/');
         expanded_owned.as_str()
     } else {
@@ -783,17 +871,16 @@ fn match_single_pattern(
     };
 
     if try_all_candidates {
-        return lua_pat::captures(abs_path, effective_pat)
-            .or_else(|| lua_pat::captures(name, effective_pat))
-            .or_else(|| lua_pat::captures(tail, effective_pat));
+        return matcher(abs_path, effective_pat)
+            || matcher(name, effective_pat)
+            || matcher(tail, effective_pat);
     }
 
     if has_slash {
-        return lua_pat::captures(name, effective_pat)
-            .or_else(|| lua_pat::captures(abs_path, effective_pat));
+        return matcher(name, effective_pat) || matcher(abs_path, effective_pat);
     }
 
-    lua_pat::captures(tail, effective_pat)
+    matcher(tail, effective_pat)
 }
 
 #[cfg(test)]

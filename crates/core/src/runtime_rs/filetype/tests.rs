@@ -861,3 +861,127 @@ fn known_filetypes_collects_builtin_user_and_extra() {
     assert!(known.contains("mycustomft"));
     assert!(known.contains("extra_ft"));
 }
+
+/// Haystacks for one pattern: a string built to match it, plus near misses.
+fn literal_find_haystacks(pat: &str) -> Vec<String> {
+    let body = pat.strip_prefix('^').unwrap_or(pat);
+    let body = body.strip_suffix('$').unwrap_or(body);
+    let mut built = String::new();
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '%' => built.extend(chars.next()),
+            '.' => {
+                chars.next();
+                built.push_str("ab/c");
+            }
+            _ => built.push(c),
+        }
+    }
+    let mut out = vec![
+        String::new(),
+        built.clone(),
+        format!("/x{built}"),
+        format!("{built}y"),
+        format!("/x/{built}/y"),
+        built.repeat(2),
+    ];
+    if built.len() > 1 {
+        out.push(built[1..].to_owned());
+        out.push(built[..built.len() - 1].to_owned());
+    }
+    out
+}
+
+#[test]
+fn lua_pat_literal_find_agrees_with_find_on_builtin_patterns() {
+    let mut literal = 0usize;
+    let all = tables::PATTERN_POS
+        .iter()
+        .chain(tables::PATTERN_NEG)
+        .map(|r| r.pattern)
+        .chain(tables::PATTERN_PARENTS.iter().map(|p| p.pattern));
+    for pat in all {
+        let haystacks = literal_find_haystacks(pat);
+        for other in [
+            "/etc/x.conf",
+            "/home/u/.config/git/config",
+            "Makefile",
+            ".profile",
+        ] {
+            check_literal_find(other, pat, &mut literal);
+        }
+        for hay in &haystacks {
+            check_literal_find(hay, pat, &mut literal);
+        }
+    }
+    // 488 of the 698 built-in patterns are literal runs joined by `.*`.
+    assert!(literal > 8 * 450, "only {literal} literal checks");
+}
+
+fn check_literal_find(hay: &str, pat: &str, literal: &mut usize) {
+    if let Some(hit) = lua_pat::literal_find(hay, pat) {
+        *literal += 1;
+        assert_eq!(hit, lua_pat::find(hay, pat).is_some(), "{pat:?} on {hay:?}");
+    }
+}
+
+#[test]
+fn lua_pat_literal_find_edge_cases() {
+    for (pat, hay) in [
+        ("", ""),
+        ("", "abc"),
+        ("^", ""),
+        ("$", "abc"),
+        ("^$", ""),
+        ("^$", "a"),
+        ("^abc$", "abc"),
+        ("^abc$", "abcabc"),
+        ("^abc", "xabc"),
+        ("abc$", "abcx"),
+        ("%%$", "50%"),
+        ("%%$", "50"),
+        ("%$$", "a$"),
+        ("^a.*b.*c$", "abc"),
+        ("^a.*b.*c$", "acb"),
+        ("^a.*b.*c$", "axxbyyc"),
+        ("a.*a", "a"),
+        ("a.*a", "aa"),
+        ("^ab.*b$", "ab"),
+        ("^ab.*b$", "abb"),
+        ("x.*$", "x"),
+        ("^.*%.conf$", ".conf"),
+        ("%.git/", "a/.git/b"),
+    ] {
+        assert_eq!(
+            lua_pat::literal_find(hay, pat),
+            Some(lua_pat::find(hay, pat).is_some()),
+            "{pat:?} on {hay:?}"
+        );
+    }
+    // Anything but literal runs joined by `.*` goes to the interpreter.
+    for pat in [
+        "a*", "a+", "a-", "a?", ".", ".-", "%a", "[ab]", "(a)", "a$b", "a^", "%", "%1", "%bxy",
+    ] {
+        assert_eq!(lua_pat::literal_find("aab", pat), None, "{pat:?}");
+    }
+}
+
+#[test]
+fn env_pattern_cache_follows_env_value() {
+    let mut host = MockHost::default();
+    let pat = "^${RS032_DIR}/rs032%.conf$";
+    assert_eq!(super::expand_envvar_pattern_cached(pat, &host), None);
+    host.env.insert("RS032_DIR".to_owned(), "/a-b".to_owned());
+    assert_eq!(
+        super::expand_envvar_pattern_cached(pat, &host).as_deref(),
+        Some("^/a%-b/rs032%.conf$")
+    );
+    host.env.insert("RS032_DIR".to_owned(), "/c".to_owned());
+    assert_eq!(
+        super::expand_envvar_pattern_cached(pat, &host).as_deref(),
+        Some("^/c/rs032%.conf$")
+    );
+    host.env.remove("RS032_DIR");
+    assert_eq!(super::expand_envvar_pattern_cached(pat, &host), None);
+}
