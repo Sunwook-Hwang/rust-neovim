@@ -1276,7 +1276,7 @@ export!(reovim_ins_compl_free,()->(),h,{
     clear_string(h,h.pattern());clear_string(h,h.leader());
     compl_index_clear();
     if (*h.first()).is_null() {return;}
-    reovim_ins_compl_del_pum(h);h.clear_popup();*h.current()= *h.first();
+    reovim_ins_compl_del_pum(h);POPUP_ITEMS.with_borrow_mut(|items| *items=Vec::new());h.clear_popup();*h.current()= *h.first();
     loop {
         let entry= *h.current();*h.current()=(*entry).next;reovim_ins_compl_item_free(entry,h);
         if (*h.current()).is_null() || *h.current()== *h.first() {break;}
@@ -1552,13 +1552,22 @@ export!(reovim_set_fuzzy_score,()->(),h,{
         (*h.original()).data
     };
     if use_leader {reovim_get_leader_for_startcol(ptr::null_mut(),true,h);}
+    let leader=if use_leader {core::slice::from_raw_parts((*h.leader()).data,(*h.leader()).size)} else {&[]};
+    let skip_missed=use_leader && LAST_FUZZY_SCORE.with_borrow(|last| last.as_ref().is_some_and(|last| leader.starts_with(last)));
     let mut entry= *h.first();
     loop {
         if use_leader {pattern=(*reovim_get_leader_for_startcol(entry,true,h)).data;}
-        (*entry).score=(*h.options()).fuzzy_string_match((*entry).text.data,pattern);
+        if !(skip_missed && (*entry).score==i32::MIN) {(*entry).score=(*h.options()).fuzzy_string_match((*entry).text.data,pattern);}
         entry=(*entry).next;if entry.is_null() || entry== *h.first() {break;}
     }
+    LAST_FUZZY_SCORE.with_borrow_mut(|last| *last=use_leader.then(|| leader.to_vec()));
 });
+thread_local! {
+    /// The leader of the last fuzzy scoring. A fuzzy pattern matches as a subsequence,
+    /// so a leader that extends it cannot match an entry it missed: those keep
+    /// `i32::MIN` without a new match. Adding a match forgets it.
+    static LAST_FUZZY_SCORE: core::cell::RefCell<Option<Vec<u8>>> = const { core::cell::RefCell::new(None) };
+}
 export!(reovim_ins_compl_update_shown_match,()->(),h,{
     reovim_get_leader_for_startcol(ptr::null_mut(),true,h);
     let mut leader=reovim_get_leader_for_startcol(*h.shown(),true,h);
@@ -1680,6 +1689,7 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
     (*entry).abbreviation_highlight=if highlight.is_null() {-1} else {*highlight};
     (*entry).kind_highlight=if highlight.is_null() {-1} else {*highlight.add(1)};
     (*entry).score=score;(*entry).source_index= *h.source_index();
+    LAST_FUZZY_SCORE.with_borrow_mut(|last| *last=None);
     if !display.is_null() {
         for index in 0..4 {
             let text= *display.add(index);if text.is_null() {continue;}
@@ -2089,8 +2099,14 @@ export!(reovim_sort_compl_match_list,(compare:Compare)->(),h,{
 });
 export!(reovim_ins_compl_del_pum,()->(),h,{
     if (*h.popup_array()).is_null() {return;}
-    h.undisplay(false);(*h.input()).free((*h.popup_array()).cast());*h.popup_array()=ptr::null_mut();
+    h.undisplay(false);*h.popup_array()=ptr::null_mut();
 });
+thread_local! {
+    /// Backing store of the popup array. Each rebuild refills it in place instead of
+    /// allocating a fresh array per typed character; `popup_array` points into it while
+    /// the popup is shown.
+    static POPUP_ITEMS: core::cell::RefCell<Vec<PopupItem>> = const { core::cell::RefCell::new(Vec::new()) };
+}
 export!(reovim_pum_wanted,()->bool,h,{completion_flags(h) & (h.popup_flags()[3]|h.menu_one())!=0 || *h.autocomplete()});
 export!(reovim_ins_compl_need_restart,()->bool,h,{*h.was_interrupted() || reovim_ins_compl_refresh_always(h)});
 /// The leader and settings of the last popup build. With the same settings a longer
@@ -2156,16 +2172,22 @@ export!(reovim_ins_compl_build_pum,()->i32,h,{
     LAST_PUM_FILTER.with_borrow_mut(|last| *last=filter);
     (*h.input()).free(counts.cast());if *h.popup_count()==0 {return -1;}
     if fuzzy(h) && !no_select && !shown_ok {*h.shown()=shown;shown_ok=true;current=0;}
-    let count= *h.popup_count() as usize;let array=(*h.input()).allocate(count*core::mem::size_of::<PopupItem>()).cast::<PopupItem>();ptr::write_bytes(array,0,count);*h.popup_array()=array;
-    index=0;entry=head;
-    while !entry.is_null() {
-        let item=&mut *array.add(index as usize);
-        item.text=if !(*entry).display[0].is_null() {(*entry).display[0]} else {(*entry).text.data};
-        item.kind=(*entry).display[1];item.info=(*entry).display[3];item.source_index=(*entry).source_index;
-        item.abbreviation_highlight=(*entry).abbreviation_highlight;item.kind_highlight=(*entry).kind_highlight;
-        item.extra=if !(*entry).display[2].is_null() {(*entry).display[2]} else {(*entry).filename};
-        index+=1;let next=(*entry).matched_next;(*entry).matched_next=ptr::null_mut();entry=next;
-    }
+    POPUP_ITEMS.with_borrow_mut(|items| {
+        items.clear();items.reserve(*h.popup_count() as usize);entry=head;
+        while !entry.is_null() {
+            items.push(PopupItem{
+                text:if !(*entry).display[0].is_null() {(*entry).display[0]} else {(*entry).text.data},
+                kind:(*entry).display[1],
+                extra:if !(*entry).display[2].is_null() {(*entry).display[2]} else {(*entry).filename},
+                info:(*entry).display[3],
+                source_index:(*entry).source_index,
+                abbreviation_highlight:(*entry).abbreviation_highlight,
+                kind_highlight:(*entry).kind_highlight,
+            });
+            let next=(*entry).matched_next;(*entry).matched_next=ptr::null_mut();entry=next;
+        }
+        *h.popup_array()=items.as_mut_ptr();
+    });
     if shown_ok {current} else {-1}
 });
 export!(reovim_ins_compl_show_pum,()->(),h,{
