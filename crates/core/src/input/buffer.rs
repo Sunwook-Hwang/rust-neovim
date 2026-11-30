@@ -457,7 +457,7 @@ unsafe fn free(buffer: *mut Buffer, h: &BufferHost) {
         (*buffer).current = ptr::null_mut();
     }
 }
-export!(reovim_free_buff,(buffer:*mut Buffer)->(),h,{free(buffer,h);});
+export!(reovim_free_buff,(buffer:*mut Buffer)->(),h,{unshare_redo_if(buffer,h);free(buffer,h);});
 unsafe fn contents(buffer: *mut Buffer, zero: i32, length: *mut usize, h: &BufferHost) -> *mut u8 {
     unsafe {
         let mut count = 0usize;
@@ -511,6 +511,7 @@ unsafe fn append(buffer: *mut Buffer, string: *const u8, length: isize, h: &Buff
         if length == 0 {
             return;
         }
+        unshare_redo_if(buffer, h);
         if (*buffer).first.next.is_null() {
             (*buffer).current = ptr::addr_of_mut!((*buffer).first);
             (*buffer).create_block = true;
@@ -658,22 +659,72 @@ export!(reovim_readbuf1_empty,()->bool,h,{(*buffer_hf::read_one()).first.next.is
 export!(reovim_typeahead_noflush,(character:i32)->(),h,{*buffer_hf::noflush_character()=character;});
 export!(reovim_ResetRedobuff,()->(),h,{
     if *buffer_hf::blocked_redo() { return; }
+    unshare_redo_pending(h);
     free(buffer_hf::old_redo(),h);*buffer_hf::old_redo()= *buffer_hf::redo();(*buffer_hf::redo()).first.next=ptr::null_mut();
 });
 export!(reovim_CancelRedo,()->(),h,{
     if *buffer_hf::blocked_redo() { return; }
+    unshare_redo_pending(h);
     free(buffer_hf::redo(),h);*buffer_hf::redo()= *buffer_hf::old_redo();(*buffer_hf::old_redo()).first.next=ptr::null_mut();
     start(h);while read_buffers(true,h)!=0 {}
 });
-export!(reovim_saveRedobuff,(saved:*mut SavedRedo)->(),h,{
-    (*saved).redo= *buffer_hf::redo();(*buffer_hf::redo()).first.next=ptr::null_mut();
-    (*saved).old= *buffer_hf::old_redo();(*buffer_hf::old_redo()).first.next=ptr::null_mut();
-    let mut length=0;
-    let text=contents(ptr::addr_of_mut!((*saved).redo),0,&mut length,h);
-    if text.is_null() { return; }
-    append(buffer_hf::redo(),text,length as isize,h);(*buffer_hf::input()).free(text.cast());
+/// Innermost save taken while the live redo buffers stayed untouched. Saving is O(1): the
+/// snapshot is the live state itself, and `unshare_redo` copies it only before a write. Pending
+/// saves form a list through their own `old.current` field, which is unused until unshared.
+static mut SHARED_TOP: *mut SavedRedo = ptr::null_mut();
+#[inline(always)]
+unsafe fn unshare_redo_if(buffer: *mut Buffer, h: &BufferHost) {
+    // SAFETY: reads the pending-save pointer and compares addresses before unsharing.
+    unsafe {
+        if !SHARED_TOP.is_null() && (buffer == buffer_hf::redo() || buffer == buffer_hf::old_redo())
+        {
+            unshare_redo(h);
+        }
+    }
+}
+#[inline(always)]
+unsafe fn unshare_redo_pending(h: &BufferHost) {
+    // SAFETY: reads the pending-save pointer before unsharing.
+    unsafe {
+        if !SHARED_TOP.is_null() {
+            unshare_redo(h);
+        }
+    }
+}
+/// Gives every pending save its own snapshot, outermost first, exactly as an eager save would.
+#[inline(never)]
+unsafe fn unshare_redo(h: &BufferHost) {
+    // SAFETY: single-threaded editor state; the list is detached before the nested `append`
+    // below can re-enter, and each slot is a live stack slot awaiting its LIFO restore.
+    unsafe {
+        let (mut top, mut outer) = (SHARED_TOP, ptr::null_mut::<SavedRedo>());
+        SHARED_TOP = ptr::null_mut();
+        while !top.is_null() {
+            let next = (*top).old.current.cast::<SavedRedo>();
+            (*top).old.current = outer.cast();
+            (outer, top) = (top, next);
+        }
+        while !outer.is_null() {
+            let saved = outer;
+            outer = (*saved).old.current.cast();
+            (*saved).redo = *buffer_hf::redo();
+            (*buffer_hf::redo()).first.next = ptr::null_mut();
+            (*saved).old = *buffer_hf::old_redo();
+            (*buffer_hf::old_redo()).first.next = ptr::null_mut();
+            let mut length = 0;
+            let text = contents(ptr::addr_of_mut!((*saved).redo), 0, &mut length, h);
+            if !text.is_null() {
+                append(buffer_hf::redo(), text, length as isize, h);
+                (*buffer_hf::input()).free(text.cast());
+            }
+        }
+    }
+}
+export!(reovim_saveRedobuff,(saved:*mut SavedRedo)->(),_h,{
+    (*saved).old.current=SHARED_TOP.cast();SHARED_TOP=saved;
 });
 export!(reovim_restoreRedobuff,(saved:*mut SavedRedo)->(),h,{
+    if saved==SHARED_TOP { SHARED_TOP=(*saved).old.current.cast(); return; }
     free(buffer_hf::redo(),h);*buffer_hf::redo()=(*saved).redo;free(buffer_hf::old_redo(),h);*buffer_hf::old_redo()=(*saved).old;
 });
 export!(reovim_AppendToRedobuff,(text:*const u8)->(),h,{if !*buffer_hf::blocked_redo() { append(buffer_hf::redo(),text,-1,h); }});
@@ -740,6 +791,9 @@ export!(reovim_stuffescaped,(text:*const u8,literal:bool)->(),h,{
 });
 unsafe fn read_redo(initialize: bool, old: bool, h: &BufferHost) -> i32 {
     unsafe {
+        if initialize && old {
+            unshare_redo_pending(h);
+        }
         if initialize {
             *buffer_hf::redo_block() = (*if old {
                 buffer_hf::old_redo()
