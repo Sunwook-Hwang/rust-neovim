@@ -536,6 +536,33 @@ unsafe fn window_attribute(kind: i32) -> i32 {
 unsafe fn combine(low: i32, high: i32) -> i32 {
     unsafe { crate::highlight::core::hl_combine_attr(low, high, &*(*grid_host()).highlight()) }
 }
+thread_local! {
+    /// Per-cell attributes of the row segment being drawn. `text_attrs` refills it for
+    /// each segment instead of allocating an array per drawn row.
+    static ROW_ATTRS: core::cell::RefCell<Vec<i32>> = const { core::cell::RefCell::new(Vec::new()) };
+    /// Copy of a printable-ASCII segment, which `transstr` would return unchanged.
+    static ROW_TEXT: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
+}
+/// Returns a NUL-terminated copy of `text` in `ROW_TEXT` when every byte is printable
+/// ASCII (space to '~'), which displays as itself whatever 'isprint' says. Otherwise
+/// returns null and the caller translates with `transstr`.
+unsafe fn printable_ascii(text: *const u8) -> *mut u8 {
+    // SAFETY: the caller passes a NUL-terminated segment that stays live for the call.
+    unsafe {
+        let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        if !bytes.iter().all(|b| (b' '..=b'~').contains(b)) {
+            return ptr::null_mut();
+        }
+        ROW_TEXT.with_borrow_mut(|row| {
+            row.clear();
+            row.extend_from_slice(bytes);
+            row.push(0);
+            row.as_mut_ptr()
+        })
+    }
+}
+/// Fills `ROW_ATTRS` with the attribute of each cell of `text` and returns a pointer
+/// to it, valid until the next call; null when the row has no match highlight.
 unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
     unsafe {
         let [selected, normal, selected_match, normal_match] = TEXT_HIGHLIGHTS;
@@ -555,35 +582,36 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
         if leader.is_null() || *leader == 0 {
             return ptr::null_mut();
         }
-        let attrs = crate::allocation::reovim_xmalloc(
-            core::mem::size_of::<i32>() * string_width(text) as usize,
-            (*grid_host()).allocation(),
-        )
-        .cast::<i32>();
+        let attrs = ROW_ATTRS.with_borrow_mut(|row| {
+            row.clear();
+            row.resize(string_width(text) as usize, 0);
+            row.as_mut_ptr()
+        });
         let in_fuzzy = if *(&raw const globals_retired::State).cast::<i32>() & COMMAND_MODE != 0 {
             crate::completion::boundary::reovim_cmdline_compl_is_fuzzy(command_host())
         } else {
             crate::input::complete::tail::reovim_get_cot_flags(complete_host()) & FUZZY_FLAG != 0
         };
         let leader_length = crate::garray::string_len(leader);
-        let mut matches = ptr::null_mut();
         let mut matched_length = -1;
-        if in_fuzzy {
-            matches = crate::fuzzy::reovim_fuzzy_match_str_with_pos(text, leader, fuzzy_host());
-            if matches.is_null() {
-                crate::allocation::reovim_xfree(attrs.cast(), (*grid_host()).allocation());
-                return ptr::null_mut();
-            }
+        if in_fuzzy && !fuzzy_positions(text, leader) {
+            return ptr::null_mut();
         }
+        let positions = ROW_POSITIONS.with_borrow(|row| row.as_ptr());
+        let position_count = if in_fuzzy {
+            ROW_POSITIONS.with_borrow(Vec::len)
+        } else {
+            0
+        };
         let mut position = text.cast_const();
         let mut cell_index = 0;
         let mut character_position = 0u32;
         let is_selected = kind == selected;
         while *position != 0 {
             let mut attr = window_attribute(kind);
-            if !matches.is_null() {
-                for i in 0..(*matches).len {
-                    if character_position == *(*matches).data.cast::<u32>().add(i as usize) {
+            if in_fuzzy {
+                for i in 0..position_count {
+                    if character_position == *positions.add(i) {
                         attr = window_attribute(if is_selected {
                             selected_match
                         } else {
@@ -643,11 +671,68 @@ unsafe fn text_attrs(text: *mut u8, kind: i32, user: i32) -> *mut i32 {
             ) as usize);
             character_position = character_position.wrapping_add(1);
         }
-        if !matches.is_null() {
-            crate::garray::reovim_ga_clear((*fuzzy_host()).arrays(), matches);
-            crate::allocation::reovim_xfree(matches.cast(), (*grid_host()).allocation());
-        }
         attrs
+    }
+}
+/// Rows whose fuzzy match positions were computed for `leader`. Moving the selection
+/// redraws the same rows with the same leader, so each row is matched once per leader.
+struct FuzzyRows {
+    leader: Vec<u8>,
+    rows: Vec<(Vec<u8>, Option<Vec<u32>>)>,
+}
+thread_local! {
+    static FUZZY_ROWS: core::cell::RefCell<FuzzyRows> =
+        const { core::cell::RefCell::new(FuzzyRows { leader: Vec::new(), rows: Vec::new() }) };
+    /// Fuzzy match positions of the row `text_attrs` is filling.
+    static ROW_POSITIONS: core::cell::RefCell<Vec<u32>> = const { core::cell::RefCell::new(Vec::new()) };
+}
+/// Puts the fuzzy match positions of `text` against `leader` in `ROW_POSITIONS`;
+/// false when `text` does not match.
+unsafe fn fuzzy_positions(text: *const u8, leader: *const u8) -> bool {
+    // SAFETY: `text` and `leader` are NUL-terminated strings live for the call.
+    unsafe {
+        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        let leader_bytes = core::ffi::CStr::from_ptr(leader.cast()).to_bytes();
+        FUZZY_ROWS.with_borrow_mut(|cache| {
+            if cache.leader != leader_bytes || cache.rows.len() >= 256 {
+                cache.leader.clear();
+                cache.leader.extend_from_slice(leader_bytes);
+                cache.rows.clear();
+            }
+            let index = match cache.rows.iter().position(|(row, _)| row == text_bytes) {
+                Some(index) => index,
+                None => {
+                    let matches = crate::fuzzy::reovim_fuzzy_match_str_with_pos(
+                        text.cast_mut(),
+                        leader,
+                        fuzzy_host(),
+                    );
+                    let positions = (!matches.is_null()).then(|| {
+                        let found = core::slice::from_raw_parts(
+                            (*matches).data.cast::<u32>(),
+                            (*matches).len as usize,
+                        )
+                        .to_vec();
+                        crate::garray::reovim_ga_clear((*fuzzy_host()).arrays(), matches);
+                        crate::allocation::reovim_xfree(
+                            matches.cast(),
+                            (*grid_host()).allocation(),
+                        );
+                        found
+                    });
+                    cache.rows.push((text_bytes.to_vec(), positions));
+                    cache.rows.len() - 1
+                }
+            };
+            let Some(found) = &cache.rows[index].1 else {
+                return false;
+            };
+            ROW_POSITIONS.with_borrow_mut(|row| {
+                row.clear();
+                row.extend_from_slice(found);
+            });
+            true
+        })
     }
 }
 unsafe fn grid_puts_with_attrs(
@@ -2196,11 +2281,16 @@ unsafe fn redraw(config: *mut c_void) {
                         if saved != 0 {
                             *text = 0;
                         }
-                        let translated = crate::value::expression::text::reovim_transstr(
-                            w.text_host(),
-                            segment,
-                            true,
-                        );
+                        let ascii = printable_ascii(segment);
+                        let translated = if ascii.is_null() {
+                            crate::value::expression::text::reovim_transstr(
+                                w.text_host(),
+                                segment,
+                                true,
+                            )
+                        } else {
+                            ascii
+                        };
                         if saved != 0 {
                             *text = saved;
                         }
@@ -2252,7 +2342,9 @@ unsafe fn redraw(config: *mut c_void) {
                                 grid_puts_with_attrs(col - cells + 1, cells, start, -1, attrs);
                             }
                             (*g.allocation()).free(reversed.cast());
-                            (*g.allocation()).free(translated.cast());
+                            if ascii.is_null() {
+                                (*g.allocation()).free(translated.cast());
+                            }
                             col -= width;
                         } else {
                             let mut cells = utf_string_cells(translated);
@@ -2287,11 +2379,10 @@ unsafe fn redraw(config: *mut c_void) {
                             } else {
                                 grid_puts_with_attrs(col, cells, translated, -1, attrs);
                             }
-                            (*g.allocation()).free(translated.cast());
+                            if ascii.is_null() {
+                                (*g.allocation()).free(translated.cast());
+                            }
                             col += width;
-                        }
-                        if !attrs.is_null() {
-                            (*g.allocation()).free(attrs.cast());
                         }
                         if *text != b'\t' {
                             break;
@@ -2523,7 +2614,14 @@ export!(reovim_pum_grid_puts_with_attrs, (col:i32,cells:i32,text:*const u8,lengt
 
 export!(reovim_pum_set_event_info, (dictionary:*mut crate::value::Dict) -> (), {event_info(dictionary)});
 
-export!(reovim_pum_compute_text_attrs, (text:*mut u8,kind:i32,user:i32) -> *mut i32, {text_attrs(text,kind,user)});
+export!(reovim_pum_compute_text_attrs, (text:*mut u8,kind:i32,user:i32) -> *mut i32, {
+    // The export hands out an owned array; `text_attrs` returns a borrowed scratch row.
+    // SAFETY: `attrs` holds `string_width(text)` cells, the size of the new allocation.
+    let attrs=text_attrs(text,kind,user);if attrs.is_null() {return ptr::null_mut();}
+    let length=string_width(text) as usize;
+    let owned=crate::allocation::reovim_xmalloc(core::mem::size_of::<i32>()*length,(*grid_host()).allocation()).cast::<i32>();
+    ptr::copy_nonoverlapping(attrs,owned,length);owned
+});
 
 export!(reovim_pum_execute_menu, (menu:*mut crate::menu::ownership::Menu,mode:i32,eap:*mut c_void,saved:*mut c_void) -> (), {execute_menu(menu,mode,eap,saved)});
 
