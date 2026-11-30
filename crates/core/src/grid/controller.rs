@@ -1001,6 +1001,12 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
 }
 unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &Host) {
     unsafe {
+        // SAFETY: the caller passes `cols` linebuf cells starting at `buf`.
+        let cells = core::slice::from_raw_parts(buf, cols.max(0) as usize);
+        // Branch-free (vectorizable) prescan: an all-ASCII row has nothing to shape.
+        if cells.iter().fold(0, |acc, &c| acc | c) < 0x80 {
+            return;
+        }
         let mut i = 0;
         while i < cols {
             let c = *buf.offset(i as isize);

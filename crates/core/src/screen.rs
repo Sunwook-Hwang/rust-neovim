@@ -2308,6 +2308,65 @@ unsafe fn restart_statuscolumn(h: &ScreenHost, win: *mut c_void, state: &mut Upd
         crate::decoration::reovim_decor_providers_invoke_win(win, h.providers());
     }
 }
+/// RS-164: window-constant decoration facts for one `win_update`, so each drawn row skips
+/// the virt_lines, sign and conceal_lines queries the buffer has no marks for. A kind that
+/// has no marks when the update starts stays absent while rows draw, unless drawing a row can
+/// run code that adds marks: an `on_line`/`on_range` provider, 'statuscolumn',
+/// 'foldmethod=expr' or a closed fold's 'foldtext'. The plan stays off for those.
+#[derive(Clone, Copy)]
+pub(crate) struct RenderPlan {
+    win: *mut c_void,
+    pub(crate) virt_lines: bool,
+    pub(crate) signs: bool,
+    pub(crate) conceal_lines: bool,
+}
+
+static mut RENDER_PLAN: RenderPlan = RenderPlan::ANY;
+
+impl RenderPlan {
+    const ANY: Self = Self {
+        win: ptr::null_mut(),
+        virt_lines: true,
+        signs: true,
+        conceal_lines: true,
+    };
+
+    /// The kinds that may have marks in `win`'s buffer; all of them outside a planned update.
+    pub(crate) unsafe fn of(win: *mut c_void) -> Self {
+        // SAFETY: main-thread-only static, read by value.
+        let plan = unsafe { (&raw const RENDER_PLAN).read() };
+        if plan.win == win && !win.is_null() {
+            plan
+        } else {
+            Self::ANY
+        }
+    }
+
+    unsafe fn begin(win: *mut c_void, buffer: *mut c_void) {
+        unsafe {
+            let plan = if crate::decoration::has_active_line_or_range_provider()
+                || *load::<*const u8>(win, crate::value::window::WIN_STATUSCOLUMN) != 0
+                || crate::fold::reovim_fold_method_expr(win, &raw const reovim_fold_host)
+            {
+                Self::ANY
+            } else {
+                let meta = |kind| crate::decoration_retired::meta_total(buffer, kind) > 0;
+                Self {
+                    win,
+                    virt_lines: meta(1),
+                    signs: meta(2) || meta(3),
+                    conceal_lines: meta(4),
+                }
+            };
+            (&raw mut RENDER_PLAN).write(plan);
+        }
+    }
+
+    pub(crate) unsafe fn end() {
+        // SAFETY: main-thread-only static.
+        unsafe { (&raw mut RENDER_PLAN).write(Self::ANY) }
+    }
+}
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
@@ -2378,12 +2437,18 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                 } else {
                     fold_info_direct(win, state.line)
                 };
-                let concealed = crate::decoration::reovim_decor_conceal_line(
-                    win,
-                    state.line - 1,
-                    false,
-                    h.decorations(),
-                );
+                if fold.lines > 0 {
+                    // 'foldtext' runs code that may add marks.
+                    RenderPlan::end();
+                }
+                let plan = RenderPlan::of(win);
+                let concealed = plan.conceal_lines
+                    && crate::decoration::reovim_decor_conceal_line(
+                        win,
+                        state.line - 1,
+                        false,
+                        h.decorations(),
+                    );
                 if concealed && h.fill_lines(win, state.line) == 0 {
                     let count = if fold.lines != 0 { fold.lines } else { 1 };
                     if state.line == state.modified_top && state.line < state.modified_bottom {
@@ -2465,16 +2530,19 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                     (*cached).fold_end = last_line;
                     (*cached).last_line = last_line;
                     state.did_update = if fold.lines > 0 { 3 } else { 2 };
-                    let virtual_below = crate::decoration::reovim_decor_virt_lines(
-                        win,
-                        last_line,
-                        last_line + 1,
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        true,
-                        h.decorations(),
-                    ) > 0;
+                    let plan = RenderPlan::of(win);
+                    let virtual_below = plan.virt_lines
+                        && crate::decoration::reovim_decor_virt_lines(
+                            win,
+                            last_line,
+                            last_line + 1,
+                            ptr::null_mut(),
+                            ptr::null_mut(),
+                            true,
+                            h.decorations(),
+                        ) > 0;
                     while !virtual_below
+                        && plan.conceal_lines
                         && (*window_lines(h, win).add(state.index as usize)).last_line
                             < load::<i32>(buffer, crate::value::window::BUF_LINES)
                         && crate::decoration::reovim_decor_conceal_line(
@@ -2795,6 +2863,7 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void, host: *const Screen
         (*WINDOW_EXTMARKS).size = 0;
         crate::decoration::reovim_decor_redraw_reset(win, DECORATION_STATE, h.decorations());
         crate::decoration::reovim_decor_providers_invoke_win(win, h.providers());
+        RenderPlan::begin(win, buffer);
         let terminal = load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL);
         if !terminal.is_null() && retired::terminal_suspended(terminal) {
             let last = load::<i32>(buffer, crate::value::window::BUF_LINES) - 1;
@@ -2947,6 +3016,7 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void, host: *const Screen
         if !*h.interrupted() {
             *h.interrupted() = saved_interrupt;
         }
+        RenderPlan::end();
     }
 }
 

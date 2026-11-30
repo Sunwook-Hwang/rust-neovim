@@ -395,6 +395,12 @@ pub unsafe fn next_search_hl(
                 return;
             }
         }
+        // No program and no position list ('hlsearch' with an empty pattern) never
+        // matches: skip the per-row deadline clock read that starts the loop.
+        if (*s).regexp.prog.is_null() && item.is_null() {
+            (*s).line = 0;
+            return;
+        }
         loop {
             if profile::reovim_profile_passed_limit((*s).deadline, clock()) {
                 (*s).line = 0;

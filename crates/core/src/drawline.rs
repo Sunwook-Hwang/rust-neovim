@@ -853,13 +853,12 @@ pub(crate) unsafe fn reovim_win_line_start(win: *mut c_void, line: *mut LineVars
         (*line).column = 0;
         (*line).offset = 0;
         (*line).need_linebreak = false;
-        let mut i = 0;
-        while i < load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) {
-            *retired::linebuf_char().add(i as usize) = ascii_cell(b' ');
-            *retired::linebuf_attr().add(i as usize) = 0;
-            *retired::linebuf_vcol().add(i as usize) = -1;
-            i += 1;
-        }
+        let width = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH).max(0) as usize;
+        // SAFETY: the linebufs hold `linebuf_size` >= grid width >= view width cells and
+        // are three separate allocations, so none of them aliases `win` or another.
+        core::slice::from_raw_parts_mut(retired::linebuf_char(), width).fill(ascii_cell(b' '));
+        core::slice::from_raw_parts_mut(retired::linebuf_attr(), width).fill(0);
+        core::slice::from_raw_parts_mut(retired::linebuf_vcol(), width).fill(-1);
     }
 }
 pub(crate) unsafe fn reovim_invoke_range_next(

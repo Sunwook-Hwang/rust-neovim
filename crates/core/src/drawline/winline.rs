@@ -724,15 +724,18 @@ pub(super) unsafe fn reovim_winline_highlights(
         let windows = &*windows_host();
         let screen = &*screen_host();
         let n = (*line).line;
-        (*line).virtual_line_count = crate::decoration::reovim_decor_virt_lines(
-            w,
-            n - 1,
-            n,
-            &mut (*line).virtual_below,
-            virtual_lines,
-            true,
-            screen.decorations(),
-        );
+        let plan = crate::screen::RenderPlan::of(w);
+        if plan.virt_lines {
+            (*line).virtual_line_count = crate::decoration::reovim_decor_virt_lines(
+                w,
+                n - 1,
+                n,
+                &mut (*line).virtual_below,
+                virtual_lines,
+                true,
+                screen.decorations(),
+            );
+        }
         (*line).filler_lines += (*line).virtual_line_count;
         if n == *field::<i32>(w, crate::value::window::WIN_TOPLINE) {
             (*line).filler_lines = *field::<i32>(w, crate::value::window::WIN_TOPFILL);
@@ -756,16 +759,18 @@ pub(super) unsafe fn reovim_winline_highlights(
         }
         let mut sign_attr = 0;
         let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-        crate::decoration::reovim_decor_redraw_signs(
-            w,
-            buffer,
-            n - 1,
-            (*line).sign_attributes.as_mut_ptr(),
-            &mut sign_attr,
-            &mut (*line).sign_cursorline_attribute,
-            &mut (*line).sign_number_attribute,
-            screen.decorations(),
-        );
+        if plan.signs {
+            crate::decoration::reovim_decor_redraw_signs(
+                w,
+                buffer,
+                n - 1,
+                (*line).sign_attributes.as_mut_ptr(),
+                &mut sign_attr,
+                &mut (*line).sign_cursorline_attribute,
+                &mut (*line).sign_number_attribute,
+                screen.decorations(),
+            );
+        }
         let cursorline = || super::reovim_use_cursor_line_highlight(w, n, ptr::null());
         let group = |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id);
         if **field::<*mut u8>(w, crate::value::window::WIN_STATUSCOLUMN) != 0 {
