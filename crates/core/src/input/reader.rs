@@ -150,6 +150,50 @@ pub unsafe fn language(character: i32, condition: bool, _h: &MappingReaderHost) 
     }
 }
 
+/// Typed keys decoded once per mapping lookup (RS-059): the `K_SPECIAL` state machine, merged
+/// modifiers and 'langmap' give the same result for every candidate map.
+struct TypedKeys {
+    /// `decoded[i]` is the decoded key at typeahead position `i + 1`.
+    decoded: Vec<i32>,
+    special: i32,
+    modifiers: i32,
+}
+
+impl TypedKeys {
+    /// # Safety
+    /// `bytes` holds at least `index + 1` live typeahead bytes.
+    unsafe fn at(&mut self, index: usize, bytes: *const u8, h: &MappingReaderHost) -> i32 {
+        // SAFETY: the caller keeps `index` below the typeahead length.
+        unsafe {
+            while self.decoded.len() < index {
+                let mut character = *bytes.add(self.decoded.len() + 1) as i32;
+                if self.special > 0 {
+                    if self.special == 2 && character == 252 {
+                        self.modifiers = 1;
+                    } else if self.special == 1 && self.modifiers == 1 {
+                        self.modifiers = character;
+                    }
+                    self.special -= 1;
+                } else {
+                    if character == 128 {
+                        self.special = 2;
+                    } else if buffer::reovim_merge_modifiers(
+                        character,
+                        &mut self.modifiers,
+                        mr_hf::buffers(),
+                    ) == character
+                    {
+                        character = language(character, true, h);
+                    }
+                    self.modifiers = 0;
+                }
+                self.decoded.push(character);
+            }
+            self.decoded[index - 1]
+        }
+    }
+}
+
 /// # Safety
 /// Native callers provide live typeahead, key/depth pointers and mapping storage.
 pub unsafe extern "C" fn reovim_handle_mapping(
@@ -191,36 +235,21 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                 global = ptr::null_mut();
             }
             let mut best: *mut mapping::MapBlock = ptr::null_mut();
+            // RS-059: the typed keys decode the same way for every candidate map, so decode
+            // each position once, on first use, and compare candidates against the cache.
+            let mut typed = TypedKeys {
+                decoded: Vec::new(),
+                special: initial_special,
+                modifiers: 0,
+            };
             while !entry.is_null() {
                 if *(*entry).keys as i32 == first
                     && (*entry).mode & real_mode != 0
                     && ((*entry).mode & 32 == 0 || (*t).mapped == 0)
                 {
-                    let mut special = initial_special;
-                    let mut modifiers = 0;
                     let mut matched = 1;
                     while matched < (*t).length {
-                        let mut character = *bytes.add(matched as usize) as i32;
-                        if special > 0 {
-                            if special == 2 && character == 252 {
-                                modifiers = 1;
-                            } else if special == 1 && modifiers == 1 {
-                                modifiers = character;
-                            }
-                            special -= 1;
-                        } else {
-                            if character == 128 {
-                                special = 2;
-                            } else if buffer::reovim_merge_modifiers(
-                                character,
-                                &mut modifiers,
-                                mr_hf::buffers(),
-                            ) == character
-                            {
-                                character = language(character, true, h);
-                            }
-                            modifiers = 0;
-                        }
+                        let character = typed.at(matched as usize, bytes, h);
                         if *(*entry).keys.add(matched as usize) as i32 != character {
                             break;
                         }
