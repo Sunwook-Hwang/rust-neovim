@@ -12,9 +12,7 @@ use crate::text_unicode::reovim_text_strchr;
 use crate::value::mbyte::{MbyteHost, reovim_utf_head_off};
 use core::ptr;
 
-pub(super) extern "C" fn reovim_path_head_length(flags: u32) -> i32 {
-    if flags & WINDOWS != 0 { 3 } else { 1 }
-}
+pub(super) use super::reovim_path_head_length;
 
 pub(super) unsafe extern "C" fn reovim_path_previous_separator(
     base: *mut u8,

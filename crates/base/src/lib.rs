@@ -38,6 +38,7 @@ pub mod libc_ext;
 pub mod maps;
 pub mod memory_retired;
 pub mod mpack;
+pub mod paths;
 pub mod render;
 pub mod sha256;
 pub mod text;
@@ -48,5 +49,6 @@ pub mod utf8;
 pub mod utf8proc;
 #[allow(dead_code, unused_imports)]
 pub mod uv_native;
+pub mod uv_registry;
 pub mod vterm;
 pub mod win32;

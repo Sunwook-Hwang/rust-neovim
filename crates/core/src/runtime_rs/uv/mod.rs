@@ -14,7 +14,7 @@ pub(crate) mod fs_event;
 pub(crate) use reovim_base::uv_native as native;
 pub(crate) mod os;
 pub(crate) mod process;
-mod registry;
+use reovim_base::uv_registry as registry;
 pub(crate) mod signal;
 pub(crate) mod stream;
 pub(crate) mod timer;

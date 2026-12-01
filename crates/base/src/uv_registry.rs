@@ -1,7 +1,7 @@
 //! Main-loop handle slots. A released slot can never resurrect a stale ID.
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct HandleId(u32);
+pub struct HandleId(u32);
 
 impl HandleId {
     fn new(index: u16, generation: u16) -> Self {
@@ -16,11 +16,11 @@ impl HandleId {
         (self.0 >> 16) as u16
     }
 
-    pub(super) fn token(self) -> usize {
+    pub fn token(self) -> usize {
         self.0 as usize
     }
 
-    pub(super) fn from_token(token: usize) -> Option<Self> {
+    pub fn from_token(token: usize) -> Option<Self> {
         u32::try_from(token)
             .ok()
             .filter(|&token| token != 0)
@@ -34,20 +34,20 @@ struct Slot<T> {
     next_free: Option<u16>,
 }
 
-pub(super) struct UvRegistry<T> {
+pub struct UvRegistry<T> {
     slots: Vec<Slot<T>>,
     free: Option<u16>,
 }
 
 impl<T> UvRegistry<T> {
-    pub(super) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             slots: Vec::new(),
             free: None,
         }
     }
 
-    pub(super) fn insert(&mut self, entry: T) -> Option<HandleId> {
+    pub fn insert(&mut self, entry: T) -> Option<HandleId> {
         if let Some(index) = self.free {
             let slot = &mut self.slots[usize::from(index)];
             self.free = slot.next_free.take();
@@ -63,7 +63,7 @@ impl<T> UvRegistry<T> {
         Some(HandleId::new(index, 1))
     }
 
-    pub(super) fn get_mut(&mut self, id: HandleId) -> Option<&mut T> {
+    pub fn get_mut(&mut self, id: HandleId) -> Option<&mut T> {
         let slot = self.slots.get_mut(id.index())?;
         if slot.generation != id.generation() {
             return None;
@@ -71,7 +71,7 @@ impl<T> UvRegistry<T> {
         slot.entry.as_mut()
     }
 
-    pub(super) fn remove(&mut self, id: HandleId) -> Option<T> {
+    pub fn remove(&mut self, id: HandleId) -> Option<T> {
         let slot = self.slots.get_mut(id.index())?;
         if slot.generation != id.generation() {
             return None;
@@ -86,7 +86,7 @@ impl<T> UvRegistry<T> {
         Some(entry)
     }
 
-    pub(super) fn entries_mut(&mut self) -> impl Iterator<Item = &mut T> {
+    pub fn entries_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.slots.iter_mut().filter_map(|slot| slot.entry.as_mut())
     }
 }
