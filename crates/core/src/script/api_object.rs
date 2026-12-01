@@ -34,12 +34,7 @@ pub struct ApiError {
     pub kind: i32,
     pub message: *mut u8,
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiString {
-    pub data: *mut u8,
-    pub size: usize,
-}
+pub use reovim_base::api_string::ApiString;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ApiDict {

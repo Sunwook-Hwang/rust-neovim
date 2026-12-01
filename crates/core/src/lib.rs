@@ -39,7 +39,7 @@ pub mod keycodes;
 pub mod linematch;
 mod logging;
 pub mod lua;
-pub mod maps;
+pub use reovim_base::maps;
 pub mod marktree;
 pub mod matches;
 pub mod menu;

@@ -4,9 +4,9 @@
 //! (checked by `tests/core_retired_garray_memory_verify.py`).
 #![allow(non_upper_case_globals)]
 use crate::garray::{
-    ArrayHost, GArray, reovim_ga_append, reovim_ga_append_via_ptr, reovim_ga_clear,
-    reovim_ga_clear_strings, reovim_ga_concat, reovim_ga_concat_len, reovim_ga_concat_strings,
-    reovim_ga_grow, reovim_ga_init, reovim_ga_remove_duplicate_strings, reovim_ga_set_growsize,
+    GArray, reovim_ga_append, reovim_ga_append_via_ptr, reovim_ga_clear, reovim_ga_clear_strings,
+    reovim_ga_concat, reovim_ga_concat_len, reovim_ga_concat_strings, reovim_ga_grow,
+    reovim_ga_init, reovim_ga_remove_duplicate_strings, reovim_ga_set_growsize,
 };
 
 /// `LOGLVL_WRN` of `log.h`.
@@ -50,8 +50,7 @@ pub(crate) unsafe extern "C" fn reovim_array_warn(kind: i32, a: usize, b: usize)
     }
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_array_host: ArrayHost = ArrayHost(0);
+pub use reovim_base::array_host::reovim_array_host;
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {

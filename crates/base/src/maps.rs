@@ -596,7 +596,7 @@ pub unsafe extern "C" fn reovim_map_del(
 // Keep the native deletion parameters together to preserve alias and allocation contracts.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub(crate) unsafe fn map_delete(
+pub unsafe fn map_delete(
     map: *mut Map,
     key: *mut u8,
     key_size: usize,
@@ -867,7 +867,7 @@ pub unsafe extern "C" fn reovim_set_has(
 /// `map` is a live `PMap(int)`.
 // Kept out of line so handle 0 (the current buffer, window or tab page) stays inlined in callers.
 #[inline(never)]
-pub(crate) unsafe fn pmap_get_int(map: *mut Map, key: i32) -> *mut c_void {
+pub unsafe fn pmap_get_int(map: *mut Map, key: i32) -> *mut c_void {
     unsafe {
         let set = ptr::addr_of!((*map).set);
         if (*set).hash.buckets == 0 {
