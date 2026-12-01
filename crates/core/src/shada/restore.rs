@@ -6,6 +6,11 @@ use super::{
     snapshots::*,
     *,
 };
+use crate::upcalls_l5_edit::{
+    reovim_upcall_l5e_m_free_fmark as free_fmark, reovim_upcall_l5e_m_free_xfmark as free_xfmark,
+    reovim_upcall_l5e_m_set_global as mark_set_global,
+    reovim_upcall_l5e_m_set_local as mark_set_local,
+};
 use crate::{
     command::settings::set_no_hlsearch,
     garray::array_host,
@@ -19,12 +24,9 @@ use crate::{
     regex::direct::regtilde,
     value::{
         List,
+        abi_types::{ExtendedMark, Mark as EditorMark, MarkView as View},
         expression::evaluator::{
             parser::direct::var_set_global, reovim_set_vim_var_list, vars::get_vim_var_list,
-        },
-        marks::{
-            ExtendedMark, Mark as EditorMark, View,
-            direct::{free_fmark, free_xfmark, mark_set_global, mark_set_local},
         },
         mbyte::Position,
         reovim_tv_list_alloc, tv_list_append_allocated_string,

@@ -377,17 +377,23 @@ unsafe fn mark_dictionary(h: &BuiltinHost, list: *mut List, mark: *const c_void,
     }
 }
 builtin!(reovim_builtin_getmarklist, (h, args, ret), {
-    use crate::value::expression::evaluator::lifecycle;
     let list = reovim_tv_list_alloc_ret(h.values(), ret, -3);
     if (*args).kind == UNKNOWN {
-        crate::value::marks::reovim_get_global_marks(list, lifecycle::mark_host());
+        crate::value::marks::reovim_get_global_marks(
+            list,
+            (&raw const crate::value::marks::retired::reovim_mark_host),
+        );
         return;
     }
     let buffer = builtin_funcs_retired::reovim_builtin_find_buffer(args, false);
     if buffer.is_null() {
         return;
     }
-    crate::value::marks::reovim_get_buf_local_marks(buffer, list, lifecycle::mark_host());
+    crate::value::marks::reovim_get_buf_local_marks(
+        buffer,
+        list,
+        (&raw const crate::value::marks::retired::reovim_mark_host),
+    );
 });
 builtin!(reovim_builtin_getjumplist, (h, args, ret), {
     use crate::value::expression::evaluator::lifecycle;
@@ -397,7 +403,11 @@ builtin!(reovim_builtin_getjumplist, (h, args, ret), {
     if window.is_null() {
         return;
     }
-    crate::value::marks::reovim_cleanup_jumplist(window, true, lifecycle::mark_host());
+    crate::value::marks::reovim_cleanup_jumplist(
+        window,
+        true,
+        (&raw const crate::value::marks::retired::reovim_mark_host),
+    );
     let list = reovim_tv_list_alloc(h.values(), int_at(window, h.window_offsets()[1]) as isize);
     reovim_tv_list_append_list(h.values(), (*ret).data.list, list);
     reovim_tv_list_append_number(

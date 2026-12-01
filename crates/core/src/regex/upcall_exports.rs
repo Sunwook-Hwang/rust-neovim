@@ -55,7 +55,7 @@ upcall_export!(
 upcall_export!(
     reovim_upcall_l3_tabstop_set,
     (var: *mut u8, array: *mut *mut i32) -> bool,
-    super::reovim_tabstop_set(var, array, (&raw const crate::value::indent::retired::reovim_indent_host).cast())
+    super::reovim_tabstop_set(var, array, (&raw const REGEX_INDENT_HOST).cast())
 );
 
 // --- search::patterns ---
@@ -170,3 +170,4 @@ pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l3_dump_exit_stats() {
     super::dump_nfa_prefilter_stats();
     crate::fuzzy::dump_fuzzy_stats();
 }
+static REGEX_INDENT_HOST: u8 = 0;

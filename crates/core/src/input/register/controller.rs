@@ -27,7 +27,7 @@ pub(crate) unsafe fn block_prepare(
             bdp.cast(),
             lnum,
             is_del,
-            crate::host_tables::ops(),
+            (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
         )
     }
 }
@@ -46,7 +46,7 @@ pub(crate) unsafe fn character_prepare(
             bdp.cast(),
             lnum,
             inclusive,
-            crate::host_tables::ops(),
+            (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
         )
     }
 }
@@ -61,7 +61,12 @@ pub(crate) unsafe fn has_event() -> bool {
 }
 #[inline]
 pub(crate) unsafe fn operation_character(optype: i32) -> i32 {
-    unsafe { crate::value::operators::reovim_get_op_char(optype, crate::host_tables::ops()) }
+    unsafe {
+        crate::value::operators::reovim_get_op_char(
+            optype,
+            (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
+        )
+    }
 }
 #[inline]
 pub(crate) unsafe fn autocommands() {

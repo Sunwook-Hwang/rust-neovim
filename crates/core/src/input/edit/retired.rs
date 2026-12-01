@@ -61,7 +61,7 @@ const B_META_INLINE: usize = 12504 + 8;
 /// mark_view_make(curwin, curwin->w_cursor))`.
 pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
     unsafe {
-        let h = host_tables::mark();
+        let h = (&raw const crate::value::marks::retired::reovim_mark_host);
         let m = &*h;
         let window = *m.current_win();
         let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
@@ -87,7 +87,7 @@ pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
 /// `buf_meta_total(curbuf, kMTMetaInline) > 0`.
 pub(super) unsafe extern "C" fn reovim_insert_inline_text() -> bool {
     unsafe {
-        *(*(*host_tables::mark()).current_buf())
+        *(*crate::value::marks::retired::reovim_mark_host.current_buf())
             .cast::<u8>()
             .add(B_META_INLINE)
             .cast::<u32>()

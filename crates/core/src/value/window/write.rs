@@ -1191,7 +1191,7 @@ unsafe fn buf_write(
                     load::<*mut u8>(args, super::EX_COMMAND_NAME)
                         .add(load::<i32>(args, super::WRITE_EX_FORCE_ENCODING) as usize);
                 let canonical =
-                    crate::value::mbyte::reovim_enc_canonize(encoding, (*h.marks_host()).mbyte());
+                    crate::value::mbyte::reovim_enc_canonize(encoding, crate::host_tables::mbyte());
                 free_encoding = canonical;
                 canonical
             } else {
@@ -1218,7 +1218,7 @@ unsafe fn buf_write(
                 state.iconv = crate::value::mbyte::reovim_my_iconv_open(
                     encoding,
                     c"utf-8".as_ptr().cast_mut().cast(),
-                    (*h.marks_host()).mbyte(),
+                    crate::host_tables::mbyte(),
                 );
                 if state.iconv as usize != usize::MAX {
                     state.capacity = size as usize * super::WRITE_ICONV_MULTIPLIER;

@@ -437,11 +437,11 @@ pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
 pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *mut c_void) {
     unsafe {
         let mark: *mut c_void = at(i, super::INFO_MARK);
-        let view = crate::value::marks::retired::entry_mark_view_make(
+        let view = crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_make(
             w,
             *mark.cast::<crate::value::mbyte::Position>(),
         );
-        *at::<crate::value::marks::View>(mark, FMARK_VIEW) = view;
+        *at::<crate::value::abi_types::MarkView>(mark, FMARK_VIEW) = view;
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_didset_options(w: *mut c_void, valid: bool) {
@@ -991,7 +991,6 @@ use crate::startup::main_retired::getout;
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
 use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as bt_help;
 use crate::value::expression::text::retired::reovim_text_host;
-use crate::value::marks::retired::reovim_mark_host;
 use crate::value::typval_retired::reovim_value_host;
 unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void {
     unsafe { crate::foundations::map_retired::int_key::v_ptr::map_del(map.cast(), key, key_alloc) }
@@ -1585,10 +1584,6 @@ impl WindowHost {
     #[inline(always)]
     pub(crate) fn no_wait_return(&self) -> *mut i32 {
         (&raw mut no_wait_return).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn marks_host(&self) -> *const crate::value::marks::MarkHost {
-        (&raw const reovim_mark_host).cast()
     }
     #[inline(always)]
     pub(crate) fn buffer_no_enter(&self) -> *mut i32 {

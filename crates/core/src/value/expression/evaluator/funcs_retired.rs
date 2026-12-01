@@ -258,6 +258,11 @@ pub(crate) mod native {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native as reovim_api_object_to_vim_take_luaref_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_vim_to_object_native as reovim_api_vim_to_object_native;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value as get_sw_value;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value_col as get_sw_value_col;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_reset_lbr as reset_lbr;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_restore_lbr as restore_lbr;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_getchar as grid_getchar;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info as pum_set_event_info;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as pum_visible;
@@ -286,14 +291,9 @@ pub(crate) mod native {
     pub(crate) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
     pub(crate) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
     pub(crate) use crate::value::expression::text::retired::reovim_text_host;
-    pub(crate) use crate::value::indent::retired::entry_get_sw_value as get_sw_value;
-    pub(crate) use crate::value::indent::retired::entry_get_sw_value_col as get_sw_value_col;
-    pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
     pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
     pub(crate) use crate::value::mbyte::retired::reovim_mbyte_host;
     pub(crate) use crate::value::mbyte::retired::utfc_ptr2len;
-    pub(crate) use crate::value::operators::retired::reset_lbr;
-    pub(crate) use crate::value::operators::retired::restore_lbr;
     pub(crate) use crate::value::typval_retired::entry_tv_dict_get_string as tv_dict_get_string;
     pub(crate) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
     pub(crate) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
@@ -323,7 +323,12 @@ pub(crate) mod native {
         is_del: bool,
     ) {
         unsafe {
-            crate::value::operators::retired::block_prep(oap.cast(), bdp.cast(), lnum, is_del)
+            crate::upcalls_l5_edit::reovim_upcall_l5e_op_block_prep(
+                oap.cast(),
+                bdp.cast(),
+                lnum,
+                is_del,
+            )
         }
     }
     #[inline]
@@ -335,7 +340,7 @@ pub(crate) mod native {
         inclusive: bool,
     ) {
         unsafe {
-            crate::value::operators::retired::charwise_block_prep(
+            crate::upcalls_l5_edit::reovim_upcall_l5e_op_charwise_block_prep(
                 start,
                 end,
                 bdp.cast(),
@@ -571,7 +576,14 @@ pub(crate) mod native {
         fnum: i32,
         fpos: *mut c_void,
     ) -> i32 {
-        unsafe { crate::value::marks::retired::entry_setmark_pos(c, pos.cast(), fnum, fpos.cast()) }
+        unsafe {
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark_pos(
+                c,
+                pos.cast(),
+                fnum,
+                fpos.cast(),
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn win_col_off(wp: *mut u8) -> i32 {
@@ -579,7 +591,7 @@ pub(crate) mod native {
     }
     #[inline]
     pub(crate) unsafe fn cursor_pos_info(dict: *mut Dict) {
-        unsafe { crate::value::operators::retired::cursor_pos_info(dict.cast()) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_op_cursor_pos_info(dict.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn multiqueue_empty(queue: *mut c_void) -> bool {

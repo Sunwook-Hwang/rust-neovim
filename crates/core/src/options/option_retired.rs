@@ -99,11 +99,7 @@ use crate::startup::globals_retired::p_wm;
 use crate::startup::globals_retired::spo_flags;
 #[cfg(feature = "exitfree")]
 pub(super) unsafe extern "C" fn free_operatorfunc_option() {
-    unsafe {
-        crate::value::operators::reovim_free_operatorfunc_option(
-            &raw const crate::value::operators::retired::reovim_ops_host,
-        )
-    }
+    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_op_free_operatorfunc() }
 }
 #[cfg(feature = "exitfree")]
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_free_tagfunc_option as free_tagfunc_option;

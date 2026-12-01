@@ -56,11 +56,8 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
         for i in 0..len {
             let e = entries.add(i as usize);
             if !(*e).name.is_null() {
-                let name = crate::value::marks::reovim_fm_getname(
-                    &raw mut (*e).mark,
-                    30,
-                    &raw const super::retired::reovim_mark_host,
-                );
+                let name =
+                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_fm_getname(&raw mut (*e).mark, 30);
                 if name.is_null() {
                     continue;
                 }

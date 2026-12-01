@@ -9,7 +9,7 @@ use crate::{
     allocation::{self, AllocationHost},
     garray::string_len,
     value::{
-        marks::Mark,
+        abi_types::Mark,
         mbyte::Position,
         window::{self, WindowHost},
     },

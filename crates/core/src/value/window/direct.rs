@@ -1213,36 +1213,36 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn set_jumpmark(&self) {
         unsafe {
-            crate::value::marks::reovim_setmark(b'\'' as i32, self.marks_host());
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
         }
     }
     #[inline]
     pub(crate) unsafe fn copy_jumps(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::value::marks::reovim_copy_jumplist(old, new, self.marks_host()) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_copy_jumplist(old, new) }
     }
     #[inline]
     pub(crate) unsafe fn free_jumps(&self, w: *mut c_void) {
-        unsafe { crate::value::marks::reovim_free_jumplist(w, self.marks_host()) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_jumplist(w) }
     }
     #[inline]
     pub(crate) unsafe fn restore_mark_view(&self, m: *mut c_void) {
-        unsafe { crate::value::marks::reovim_mark_view_restore(m.cast(), self.marks_host()) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(m.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn check_mark_names(&self, b: *mut c_void) {
-        unsafe { crate::value::marks::reovim_fmarks_check_names(b, self.marks_host()) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_fmarks_check_names(b) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_mark(&self, m: *mut c_void) {
-        unsafe { crate::value::marks::reovim_clear_fmark(m.cast(), 0, self.marks_host()) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clear_fmark(m.cast(), 0) }
     }
     #[inline]
     pub(crate) unsafe fn clear_all_buffer_marks(&self, b: *mut c_void) {
-        unsafe { crate::value::marks::reovim_clrallmarks(b, 0, self.marks_host()) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clrallmarks(b, 0) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_set_last_cursor(&self, w: *mut c_void) {
-        unsafe { crate::value::marks::reovim_set_last_cursor(w, self.marks_host()) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor(w) }
     }
 
     // --- Diff ---
@@ -2066,16 +2066,8 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn adjust_cleared_marks(&self, buffer: *mut c_void, count: i32) {
         unsafe {
-            crate::value::marks::reovim_mark_adjust_buf(
-                buffer,
-                1,
-                count,
-                MAXLNUM,
-                -count,
-                false,
-                0,
-                2,
-                crate::host_tables::mark(),
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_buf(
+                buffer, 1, count, MAXLNUM, -count, false, 0, 2,
             );
         }
     }
@@ -2095,12 +2087,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn in_indent(&self, extra: i32) -> bool {
-        unsafe {
-            crate::value::indent::reovim_inindent(
-                extra,
-                &raw const crate::value::indent::retired::reovim_indent_edit_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_inindent(extra) }
     }
     #[inline]
     pub(crate) unsafe fn read_comparison_file(
@@ -2150,7 +2137,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn buffer_parse_cino(&self, buffer: *mut c_void) {
-        unsafe { crate::value::cindent::retired::native_parse_cino(buffer) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn title_redrawing(&self) -> bool {
@@ -2324,7 +2311,7 @@ impl WindowHost {
             },
             number: 0,
             timestamp: 0,
-            view: crate::value::marks::View {
+            view: crate::value::abi_types::MarkView {
                 top_offset: 0,
                 skipcol: 0,
             },

@@ -2500,7 +2500,7 @@ internal!(reovim_finish_incsearch_highlighting, (escaped:bool,state:*mut c_void,
         let start = load::<crate::value::mbyte::Position>(state,*offsets);
         if (saved.line,saved.col,saved.extra) != (start.line,start.col,start.extra) {
             *field::<crate::value::mbyte::Position>(*w.current_win(),w.win_cursor()) = saved;
-            crate::value::marks::reovim_setpcmark(w.marks_host());
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
         }
         *field::<crate::value::mbyte::Position>(*w.current_win(),w.win_cursor()) = load(state,*offsets);
     }

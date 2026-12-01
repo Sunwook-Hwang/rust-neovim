@@ -96,6 +96,8 @@ pub struct MarkHost(pub u8);
 const MAXCOL: i32 = 0x7fffffff;
 #[path = "marks_retired.rs"]
 pub(crate) mod retired;
+#[path = "edit_upcall_exports.rs"]
+pub(crate) mod upcall_exports;
 
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
@@ -2247,15 +2249,15 @@ pub(crate) mod direct {
     use super::*;
 
     pub(crate) unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
-        unsafe { reovim_cleanup_jumplist(w, loadfiles, crate::host_tables::mark()) }
+        unsafe { reovim_cleanup_jumplist(w, loadfiles, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn free_fmark(m: Mark) {
-        unsafe { reovim_free_fmark(m, crate::host_tables::mark()) }
+        unsafe { reovim_free_fmark(m, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn free_xfmark(m: ExtendedMark) {
-        unsafe { reovim_free_xfmark(m, crate::host_tables::mark()) }
+        unsafe { reovim_free_xfmark(m, &raw const retired::reovim_mark_host) }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2279,7 +2281,7 @@ pub(crate) mod direct {
                 adjust_folds,
                 mode,
                 op,
-                crate::host_tables::mark(),
+                &raw const retired::reovim_mark_host,
             )
         }
     }
@@ -2290,7 +2292,7 @@ pub(crate) mod direct {
         name: *mut i8,
         out: *mut Mark,
     ) -> *const c_void {
-        unsafe { reovim_mark_buffer_iter(iter, b, name, out, crate::host_tables::mark()) }
+        unsafe { reovim_mark_buffer_iter(iter, b, name, out, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn mark_get(
@@ -2300,7 +2302,7 @@ pub(crate) mod direct {
         flags: i32,
         name: i32,
     ) -> *mut Mark {
-        unsafe { reovim_mark_get(b, w, out, flags, name, crate::host_tables::mark()) }
+        unsafe { reovim_mark_get(b, w, out, flags, name, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn mark_global_iter(
@@ -2308,7 +2310,7 @@ pub(crate) mod direct {
         name: *mut i8,
         out: *mut ExtendedMark,
     ) -> *const c_void {
-        unsafe { reovim_mark_global_iter(iter, name, out, crate::host_tables::mark()) }
+        unsafe { reovim_mark_global_iter(iter, name, out, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn mark_jumplist_iter(
@@ -2316,22 +2318,22 @@ pub(crate) mod direct {
         w: *mut c_void,
         out: *mut ExtendedMark,
     ) -> *const c_void {
-        unsafe { reovim_mark_jumplist_iter(iter, w, out, crate::host_tables::mark()) }
+        unsafe { reovim_mark_jumplist_iter(iter, w, out, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
-        unsafe { reovim_mark_set_global(name, m, update, crate::host_tables::mark()) }
+        unsafe { reovim_mark_set_global(name, m, update, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
-        unsafe { reovim_mark_set_local(name, b, m, update, crate::host_tables::mark()) }
+        unsafe { reovim_mark_set_local(name, b, m, update, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn set_last_cursor(w: *mut c_void) {
-        unsafe { reovim_set_last_cursor(w, crate::host_tables::mark()) }
+        unsafe { reovim_set_last_cursor(w, &raw const retired::reovim_mark_host) }
     }
 
     pub(crate) unsafe fn setpcmark() {
-        unsafe { reovim_setpcmark(crate::host_tables::mark()) }
+        unsafe { reovim_setpcmark(&raw const retired::reovim_mark_host) }
     }
 }

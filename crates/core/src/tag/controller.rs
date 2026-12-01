@@ -1,7 +1,7 @@
 //! Tag stack, cached matches, selection and retries share one Rust controller.
 use super::{Pointers, stack::Entry};
 use crate::value::{
-    marks::{Mark, View},
+    abi_types::{Mark, MarkView as View},
     mbyte::Position,
 };
 use core::{
@@ -150,7 +150,6 @@ pub(crate) unsafe fn reovim_tag_control(
         let message = &raw const super::retired::reovim_message_core_host;
         let options = (*message).options();
         let _values = &super::retired::reovim_value_host;
-        let marks = &raw const super::retired::reovim_mark_host;
         let cache = &raw mut CACHE;
         let preview = &raw mut super::retired::ptag_entry;
         let io = super::retired::iobuff_ptr();
@@ -290,7 +289,7 @@ pub(crate) unsafe fn reovim_tag_control(
                             ))
                             .line = (*saved).position.line;
                         } else {
-                            crate::value::marks::reovim_setpcmark(marks);
+                            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
                             (*field::<Position>(
                                 *w.current_win(),
                                 super::function::WINDOW_CURSOR,
@@ -301,8 +300,11 @@ pub(crate) unsafe fn reovim_tag_control(
                             .col = (*saved).position.col;
                         *field::<bool>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) =
                             true;
-                        if *(*marks).jump_flags() & VIEW_FLAG != 0 {
-                            crate::value::marks::reovim_mark_view_restore(saved, marks);
+                        if *(&raw const crate::startup::globals_retired::jop_flags).cast::<u32>()
+                            & VIEW_FLAG
+                            != 0
+                        {
+                            crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(saved);
                         }
                         crate::cursor::reovim_check_cursor(
                             *w.current_win(),

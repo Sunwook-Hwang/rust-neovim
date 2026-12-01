@@ -98,14 +98,14 @@ use crate::paths::retired::entry_invocation_path_tail as dn_invocation_path_tail
 use crate::paths::retired::entry_vim_full_name as dn_vim_FullName;
 use crate::storage::buffer_retired::bt_dontwrite_msg as dn_bt_dontwrite_msg;
 pub(super) use crate::storage::undo::retired::entry_bufIsChanged as bufIsChanged;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_set_indent as set_indent;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust as dn_mark_adjust;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_nofold as dn_mark_adjust_nofold;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as dn_setpcmark;
 pub(super) use crate::value::expression::text::retired::entry_rem_backslash as rem_backslash;
 use crate::value::expression::text::retired::entry_transchar_nonprint as dn_transchar_nonprint;
 pub(super) use crate::value::expression::text::retired::entry_vim_is_idc as vim_isIDc;
 pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
-pub(super) use crate::value::indent::retired::entry_set_indent as set_indent;
-use crate::value::marks::retired::entry_mark_adjust as dn_mark_adjust;
-use crate::value::marks::retired::entry_mark_adjust_nofold as dn_mark_adjust_nofold;
-use crate::value::marks::retired::entry_setpcmark as dn_setpcmark;
 use crate::value::normal_mode::retired::entry_reset_VIsual as dn_reset_VIsual;
 // passb-adapter:setpcmark
 #[inline]
@@ -292,9 +292,9 @@ pub(super) use crate::storage::buffer_retired::buflist_findname;
 pub(super) use crate::storage::buffer_retired::fileinfo;
 pub(super) use crate::storage::buffer_retired::fname_expand;
 pub(super) use crate::storage::buffer_retired::otherfile;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_indent as get_indent;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_indent_lnum as get_indent_lnum;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_goto;
-pub(super) use crate::value::indent_options::get_indent;
-pub(super) use crate::value::indent_options::get_indent_lnum;
 #[inline]
 pub(super) unsafe fn add_win_cmd_modifiers(
     buf: *mut u8,

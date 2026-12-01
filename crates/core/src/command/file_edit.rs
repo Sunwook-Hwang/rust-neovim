@@ -375,10 +375,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
             }
             *field::<bool>(*r.buffer(), 10) = false;
             if !other && !old_buffer {
-                crate::value::marks::reovim_set_last_cursor(
-                    *r.window(),
-                    crate::host_tables::mark(),
-                );
+                crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor(*r.window());
                 if new_line == -1 || new_line == 0 {
                     let position = cursor(&*normal_native::operations());
                     new_line = (*position).line;

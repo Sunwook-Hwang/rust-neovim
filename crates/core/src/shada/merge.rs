@@ -6,8 +6,8 @@ use crate::{
     garray::array_host,
     input::register::op_reg_get,
     maps::{self, Map, Set},
+    upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get,
     value::abi_types::ExtendedMark,
-    value::marks::direct::mark_get,
 };
 use core::mem;
 

@@ -166,6 +166,7 @@ pub(crate) use crate::os_shell::process::entry_os_system as os_system;
 pub(crate) use crate::runtime::retired::c_get_scriptname as get_scriptname;
 pub(crate) use crate::runtime::retired::c_script_is_lua as script_is_lua;
 pub(crate) use crate::storage::buffer_retired::buflist_findnr;
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_set_ref_in_opfunc as set_ref_in_opfunc;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
 pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_list_write as encode_list_write;
@@ -179,11 +180,12 @@ pub(crate) use crate::value::expression::text::retired::reovim_chartab;
 pub(crate) use crate::value::mbyte::retired::mb_strnicmp;
 pub(crate) use crate::value::mbyte::retired::utf_composinglike;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
-pub(crate) use crate::value::operators::retired::set_ref_in_opfunc;
 
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
 use crate::input::register::retired::entry_op_global_reg_iter as op_global_reg_iter;
 pub(crate) use crate::storage::buffer_retired::bt_prompt;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
 pub(crate) use crate::value::expression::evaluator::vars::retired::entry_ex_let_vars as ex_let_vars;
 use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_tv as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::retired::entry_get_vimvar_dict as get_vimvar_dict;
@@ -191,8 +193,6 @@ use crate::value::expression::evaluator::vars::retired::entry_prepare_vimvar as 
 use crate::value::expression::evaluator::vars::retired::entry_restore_vimvar as restore_vimvar;
 use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_nr as set_vim_var_nr;
 use crate::value::expression::evaluator::vars::retired::entry_var_check_fixed as var_check_fixed;
-use crate::value::marks::retired::entry_mark_get as mark_get;
-use crate::value::marks::retired::entry_mark_global_iter as mark_global_iter;
 
 /// `aucmdwin_T`: `{ win_T *auc_win; bool auc_win_used; }`.
 #[repr(C)]

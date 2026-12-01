@@ -961,7 +961,7 @@ unsafe fn cursor_bind(s: &ScrollHost) {
                 crate::value::marks::reovim_mark_mb_adjustpos(
                     *wh.current_buf(),
                     position(h, current()),
-                    wh.marks_host(),
+                    (&raw const crate::value::marks::retired::reovim_mark_host),
                 );
                 redraw(h, current(), 10);
                 if load::<i32>(current(), crate::value::window::WIN_SCROLLBIND) == 0 {

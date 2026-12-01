@@ -2747,11 +2747,8 @@ unsafe fn close_buffer(
             while !tab.is_null() {
                 let mut other_window = first(h, tab);
                 while !other_window.is_null() {
-                    crate::value::marks::reovim_mark_forget_file(
-                        other_window,
-                        load(buffer, crate::value::window::BUF_NUMBER),
-                        h.marks_host(),
-                    );
+                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_forget_file(other_window,
+                        load(buffer, crate::value::window::BUF_NUMBER));
                     other_window = load(other_window, crate::value::window::WIN_NEXT);
                 }
                 tab = load(tab, crate::value::window::TAB_NEXT);
@@ -3575,11 +3572,7 @@ unsafe fn do_buffer_ext(
             }
             if buffer != *h.current_buf() {
                 if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
-                    crate::value::marks::reovim_mark_jumplist_forget_file(
-                        *h.current_win(),
-                        number,
-                        h.marks_host(),
-                    );
+                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(*h.current_win(), number);
                 }
                 close_windows(h, buffer, false);
                 if buffer != *h.current_buf()
@@ -3600,11 +3593,7 @@ unsafe fn do_buffer_ext(
                 buffer = (*preferred).buffer;
             } else if load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN) > 0 {
                 if *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG != 0 {
-                    crate::value::marks::reovim_mark_jumplist_forget_file(
-                        *h.current_win(),
-                        number,
-                        h.marks_host(),
-                    );
+                    crate::upcalls_l5_edit::reovim_upcall_l5e_m_jumplist_forget_file(*h.current_win(), number);
                 }
                 if load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_LEN) > 0 {
                     let mut index = load::<i32>(*h.current_win(), crate::value::window::WIN_JUMPLIST_IDX);

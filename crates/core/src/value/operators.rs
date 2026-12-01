@@ -4266,6 +4266,11 @@ pub(crate) mod direct {
     use super::{c_void, reovim_clear_oparg};
 
     pub(crate) unsafe fn clear_oparg(oap: *mut c_void) {
-        unsafe { reovim_clear_oparg(oap, crate::host_tables::ops()) }
+        unsafe {
+            reovim_clear_oparg(
+                oap,
+                (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
+            )
+        }
     }
 }

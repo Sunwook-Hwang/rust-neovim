@@ -6,6 +6,7 @@ use super::{
     Delete, Host, Stack, command, control, display, help, intake, jump, lifecycle, make,
     navigation, open, parser::Format, vimgrep, window_state,
 };
+use crate::upcalls_l5_edit::reovim_upcall_l5e_op_get_region_bytecount as operators_get_region_bytecount;
 use crate::{
     extmark::native::extmark_splice,
     filesystem::reovim_os_fileinfo_link,
@@ -22,7 +23,6 @@ use crate::{
     value::{
         Callback, Dict, List as Values, Value,
         expression::{EvalFuncData, ExpressionHost},
-        operators::retired::get_region_bytecount as operators_get_region_bytecount,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
         window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },

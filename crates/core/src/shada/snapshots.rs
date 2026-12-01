@@ -1,5 +1,10 @@
 //! Prepare marks, search patterns, registers and the list of persisted buffers.
 use super::{history::*, *};
+use crate::upcalls_l5_edit::{
+    reovim_upcall_l5e_m_cleanup_jumplist as cleanup_jumplist,
+    reovim_upcall_l5e_m_jumplist_iter as mark_jumplist_iter,
+    reovim_upcall_l5e_m_setpcmark as setpcmark,
+};
 use crate::{
     allocation::xmalloc,
     garray::array_host,
@@ -10,7 +15,6 @@ use crate::{
     value::{
         DictItem, Value,
         expression::evaluator::{parser::direct::var_flavour, vars::get_globvar_ht},
-        marks::direct::{cleanup_jumplist, mark_jumplist_iter, setpcmark},
         mbyte::Position,
         tv_copy,
         window::frame::direct::buflist_findnr,

@@ -37,7 +37,11 @@ pub(crate) unsafe fn preprocessor_left() -> bool {
 }
 #[inline]
 pub(crate) unsafe fn adjust_eol() {
-    unsafe { crate::value::operators::reovim_adjust_cursor_eol(crate::host_tables::ops()) }
+    unsafe {
+        crate::value::operators::reovim_adjust_cursor_eol(
+            (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
+        )
+    }
 }
 #[inline]
 pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {

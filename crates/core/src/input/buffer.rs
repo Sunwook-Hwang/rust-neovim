@@ -87,7 +87,10 @@ impl BufferHost {
     #[inline]
     pub(crate) unsafe fn clear_operator(&self, oap: *mut OperatorArguments) {
         unsafe {
-            crate::value::operators::reovim_clear_oparg(oap.cast(), crate::host_tables::ops())
+            crate::value::operators::reovim_clear_oparg(
+                oap.cast(),
+                (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
+            )
         }
     }
     #[inline]

@@ -6,12 +6,9 @@ use crate::command::{
     buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd, ranges::Exarg,
 };
 use crate::options::{field, load};
-use crate::value::{
-    marks::{reovim_setmark, reovim_setpcmark},
-    window::{
-        reovim_buf_hide, reovim_check_can_set_curbuf_forceit, reovim_curbuf_reusable,
-        reovim_maketitle, reovim_otherfile_buf, reovim_win_split,
-    },
+use crate::value::window::{
+    reovim_buf_hide, reovim_check_can_set_curbuf_forceit, reovim_curbuf_reusable, reovim_maketitle,
+    reovim_otherfile_buf, reovim_win_split,
 };
 use core::ptr;
 
@@ -52,7 +49,7 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
         {
             return;
         }
-        reovim_setpcmark(w.marks_host());
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
         if split || *w.tab_modifier() != 0 {
             if reovim_win_split(0, 0, w) == 0 {
                 return;
@@ -89,7 +86,7 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &Command
         if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win) == 0 {
             *index(h) = saved;
         } else if (*e).cmdidx != c.argdo() {
-            reovim_setmark(i32::from(b'\''), w.marks_host());
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(i32::from(b'\''));
         }
     }
 }

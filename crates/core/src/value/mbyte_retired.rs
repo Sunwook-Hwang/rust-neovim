@@ -27,12 +27,9 @@ use crate::{
     utf8::{
         reovim_utf_ptr2char, reovim_utf_ptr2char_info, reovim_utf_ptr2len, reovim_utf_ptr2len_len,
     },
-    value::{
-        expression::text::{
-            reovim_f_charclass,
-            retired::{reovim_chartab, reovim_text_host},
-        },
-        marks::reovim_mark_mb_adjustpos,
+    value::expression::text::{
+        reovim_f_charclass,
+        retired::{reovim_chartab, reovim_text_host},
     },
 };
 use core::{
@@ -58,7 +55,6 @@ use crate::message::retired::msg::emsg;
 use crate::message::retired::msg::msg;
 use crate::storage::memline::native::ml_get_buf;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
-use crate::value::marks::retired::reovim_mark_host;
 use crate::value::typval_retired::reovim_value_host;
 /// `check_chars_options()` against the option host.
 unsafe fn check_chars_options() -> *const u8 {
@@ -74,10 +70,10 @@ pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
 }
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
 use crate::value::expression::text::retired::entry_ptr2cells as ptr2cells;
 use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
 use crate::value::expression::text::retired::entry_vim_iswordc_tab as vim_iswordc_tab;
-pub(crate) use crate::value::marks::retired::entry_mark_mb_adjustpos as mark_mb_adjustpos;
 
 const WIN_W_BUFFER: usize = 8;
 const WIN_W_CURSOR: usize = 136;
@@ -1196,10 +1192,9 @@ pub unsafe extern "C" fn mb_adjust_cursor() {
         let cursor = (*(&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>())
             .add(WIN_W_CURSOR)
             .cast::<Position>();
-        reovim_mark_mb_adjustpos(
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos(
             (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>()).cast(),
             cursor,
-            &raw const reovim_mark_host,
         );
     }
 }

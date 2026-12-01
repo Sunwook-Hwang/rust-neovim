@@ -268,7 +268,7 @@ unsafe fn to_buffer(
             }
         }
         if *w.current_buf() == old {
-            crate::value::marks::reovim_setpcmark(w.marks_host());
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
         }
         goto_line((*e).line, (*e).column, (*e).visual, (*e).pattern);
         if *retired::fdo_flags_ptr() & FOLD_QUICKFIX != 0 && openfold != 0 {

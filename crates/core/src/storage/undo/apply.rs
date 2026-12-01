@@ -115,7 +115,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 allocation::reovim_xfree((*entry).lines.cast(), u.allocation());
             }
             if old_size != new_size {
-                crate::value::marks::retired::entry_mark_adjust(
+                crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust(
                     top + 1,
                     top + old_size,
                     i32::MAX,

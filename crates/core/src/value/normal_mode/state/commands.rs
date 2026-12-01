@@ -180,8 +180,6 @@ unsafe fn reset_register(h: &NormalHost) {
 unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let m = &*h.messages();
-        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<crate::value::window::WindowHost>();
         let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         let mut visual_op = false;
         if !(*s).command_finished {
@@ -232,7 +230,9 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         {
             showcmd::clear_showcmd(h);
         }
-        crate::value::marks::reovim_checkpcmark(w.marks_host());
+        crate::value::marks::reovim_checkpcmark(
+            (&raw const crate::value::marks::retired::reovim_mark_host),
+        );
         crate::allocation::reovim_xfree((*s).ca.search.cast(), m.allocation());
         crate::value::mbyte::reovim_mb_check_adjust_col(*h.current_win(), m.mbyte());
         if (*s).toplevel && load::<i32>(*h.current_win(), crate::value::window::WIN_SCROLLBIND) != 0

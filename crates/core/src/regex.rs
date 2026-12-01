@@ -38,7 +38,6 @@ use crate::value::{
     expression::{
         evaluator::vars::retired::reovim_evaluator_host, text::retired::reovim_text_host,
     },
-    marks::retired::reovim_mark_host,
     mbyte::retired::reovim_mbyte_host,
     typval_retired::reovim_value_host,
 };
@@ -243,13 +242,12 @@ impl RegexHost {
     #[inline]
     pub(crate) unsafe fn mark_position(&self, buf: *mut c_void, name: i32, pos: *mut Pos) -> bool {
         unsafe {
-            let fm = crate::value::marks::reovim_mark_get(
+            let fm = crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(
                 buf,
                 *self.current_win(),
                 ptr::null_mut(),
                 0,
                 name,
-                &raw const reovim_mark_host,
             );
             if fm.is_null() {
                 return false;
@@ -2765,16 +2763,16 @@ unsafe fn tabstop_set(_h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> bo
         tabstop_set_with(
             var,
             array,
-            crate::value::indent::retired::native_message,
-            crate::value::indent::retired::native_message_arg,
+            crate::upcalls_l5_edit::reovim_upcall_l5e_i_native_message,
+            crate::upcalls_l5_edit::reovim_upcall_l5e_i_native_message_arg,
         )
     }
 }
 unsafe fn tabstop_set_with(
     var: *mut u8,
     array: *mut *mut i32,
-    message: unsafe extern "C" fn(*const u8),
-    message_arg: unsafe extern "C" fn(*const u8, *const u8),
+    message: unsafe extern "C-unwind" fn(*const u8),
+    message_arg: unsafe extern "C-unwind" fn(*const u8, *const u8),
 ) -> bool {
     unsafe {
         if *var == 0 || (*var == b'0' && *var.add(1) == 0) {
@@ -2884,7 +2882,7 @@ unsafe fn tabstop_fromto(
     unsafe {
         let mut left = end - start;
         let ts = if ts == 0 {
-            crate::value::indent::retired::native_tabstop()
+            crate::upcalls_l5_edit::reovim_upcall_l5e_i_native_tabstop()
         } else {
             ts
         };
@@ -2995,13 +2993,13 @@ mod indent_host_tests {
 
     static ERRORS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
-    unsafe extern "C" fn test_msg(msg: *const u8) {
+    unsafe extern "C-unwind" fn test_msg(msg: *const u8) {
         let s = unsafe { std::ffi::CStr::from_ptr(msg.cast()) }
             .to_string_lossy()
             .into_owned();
         ERRORS.lock().unwrap().push(s);
     }
-    unsafe extern "C" fn test_msg_arg(msg: *const u8, arg: *const u8) {
+    unsafe extern "C-unwind" fn test_msg_arg(msg: *const u8, arg: *const u8) {
         let m = unsafe { std::ffi::CStr::from_ptr(msg.cast()) }.to_string_lossy();
         let a = unsafe { std::ffi::CStr::from_ptr(arg.cast()) }.to_string_lossy();
         ERRORS.lock().unwrap().push(m.replace("%s", &a));

@@ -17,10 +17,7 @@ use crate::{
     event::lifecycle::leave::getout,
     garray::string_len,
     message::emsg,
-    value::{
-        marks::direct::setpcmark,
-        window::{control::only_one_window, frame::direct::win_close},
-    },
+    value::window::{control::only_one_window, frame::direct::win_close},
 };
 use core::{ffi::c_void, mem, ptr};
 fn editing_error_text(kind: i32) -> *const u8 {
@@ -394,7 +391,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
             }
         }
         if matches_command((*e).cmdidx, &[13, 14, 15, 16]) && *(*e).arg == 0 {
-            setpcmark();
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
             super::ex_docmd_retired::do_ecmd(
                 0,
                 ptr::null_mut(),
@@ -419,7 +416,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                 *editing_native::readonly() = false;
             }
             if !matches_command((*e).cmdidx, &[24, 25]) {
-                setpcmark();
+                crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
             }
             let flags = if super::ex_cmds_retired::buf_hide(*r.buffer()) {
                 id(18)

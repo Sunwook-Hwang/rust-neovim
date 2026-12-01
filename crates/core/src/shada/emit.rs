@@ -1,5 +1,10 @@
 //! Gather editor state, merge on-disk records, and write ShaDa in its established record order.
 use super::{history::*, merge::*, pack::*, snapshots::*, *};
+use crate::upcalls_l5_edit::{
+    reovim_upcall_l5e_m_buffer_iter as mark_buffer_iter,
+    reovim_upcall_l5e_m_global_iter as mark_global_iter,
+    reovim_upcall_l5e_m_set_last_cursor as set_last_cursor,
+};
 use crate::{
     allocation::xcalloc,
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
@@ -10,14 +15,11 @@ use crate::{
     os_time::reovim_os_time as os_time,
     value::{
         Value,
+        abi_types::Mark as EditorMark,
         control::clear::tv_clear,
         expression::evaluator::{
             direct::get_copy_id,
             gc::direct::{set_ref_in_ht, set_ref_in_list_items},
-        },
-        marks::{
-            Mark as EditorMark,
-            direct::{mark_buffer_iter, mark_global_iter, set_last_cursor},
         },
         tv_copy,
         window::frame::direct::buflist_findnr,

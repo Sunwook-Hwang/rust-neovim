@@ -460,13 +460,7 @@ impl OptionHost {
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────
     #[inline]
     pub(crate) unsafe fn briopt(&self, s: *mut u8, w: *mut c_void) -> bool {
-        unsafe {
-            crate::value::indent::reovim_briopt_check(
-                s,
-                w,
-                (&raw const crate::value::indent::retired::reovim_indent_edit_host).cast(),
-            )
-        }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_briopt_check(s, w) }
     }
     #[inline]
     pub(crate) unsafe fn all_redraw(&self, kind: i32) {
@@ -1949,7 +1943,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn parse_cino(&self, buffer: *mut c_void) {
-        unsafe { crate::value::cindent::retired::native_parse_cino(buffer) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn close_swap(&self, buffer: *mut c_void, force: bool) {
@@ -1961,7 +1955,7 @@ impl OptionHost {
     pub(crate) unsafe fn free_filemark(&self, mark: *mut c_void) {
         unsafe {
             let value = ptr::read(mark.cast::<crate::value::abi_types::Mark>());
-            crate::value::marks::reovim_free_fmark(value, crate::host_tables::mark());
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_fmark(value);
         }
     }
     #[inline]

@@ -77,7 +77,7 @@ pub(crate) unsafe fn join(
             save_undo,
             use_formatoptions,
             setmark,
-            crate::host_tables::ops(),
+            (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
         )
     }
 }

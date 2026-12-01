@@ -11,7 +11,6 @@ use crate::{
     extmark,
     options::{field, load},
     storage::{buffer, change::views, memline, undo},
-    value::marks,
 };
 use core::ptr;
 
@@ -100,13 +99,12 @@ impl Region {
             let w = tabs.windows();
             let end = self.first + self.delete;
             if added != 0 {
-                marks::reovim_mark_adjust(
+                crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust(
                     self.first,
                     end - 1,
                     i32::MAX,
                     added,
                     0,
-                    &raw const crate::value::marks::retired::reovim_mark_host,
                 );
                 let cursor = field::<i32>(*w.current_win(), w.win_cursor());
                 if *cursor >= self.first {

@@ -9,7 +9,7 @@ use super::{
 pub(super) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 use core::{ffi::c_void, mem, ptr};
 
-pub(super) use crate::value::indent::retired::entry_get_lisp_indent as get_lisp_indent;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as get_lisp_indent;
 
 const MSG: *const crate::message::Host =
     &raw const crate::decoration_provider::reovim_message_core_host;
@@ -46,7 +46,6 @@ pub(super) use crate::startup::globals_retired::{
     vr_lines_changed,
 };
 pub(super) use crate::storage::updates::reovim_storage_update_host;
-pub(super) use crate::value::indent::retired::reovim_indent_edit_host;
 
 pub(super) use crate::cursor::plines::retired::{
     entry_getvcol as getvcol, entry_linetabsize_eol as linetabsize_eol,
@@ -79,6 +78,23 @@ pub(super) use crate::upcalls_l3::{
     reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
     reovim_upcall_l3_spell_check_window as spell_check_window,
 };
+pub(super) use crate::upcalls_l5_edit::{
+    reovim_upcall_l5e_ci_cin_is_cinword as cin_is_cinword,
+    reovim_upcall_l5e_ci_do_c_expr_indent as do_c_expr_indent,
+    reovim_upcall_l5e_ci_in_cinkeys as in_cinkeys,
+};
+pub(super) use crate::upcalls_l5_edit::{
+    reovim_upcall_l5e_i_fixthisline as fixthisline,
+    reovim_upcall_l5e_i_get_sw_value as get_sw_value, reovim_upcall_l5e_i_may_do_si as may_do_si,
+    reovim_upcall_l5e_i_use_indentexpr_for_lisp as use_indentexpr_for_lisp,
+};
+pub(super) use crate::upcalls_l5_edit::{
+    reovim_upcall_l5e_m_adjust as mark_adjust, reovim_upcall_l5e_m_col_adjust as mark_col_adjust,
+};
+pub(super) use crate::upcalls_l5_edit::{
+    reovim_upcall_l5e_tf_comp_textwidth as comp_textwidth,
+    reovim_upcall_l5e_tf_has_format_option as has_format_option,
+};
 pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_status_later as redraw_buf_status_later,
     reovim_upcall_l6s_redraw_later as redraw_later,
@@ -87,28 +103,14 @@ pub(super) use crate::upcalls_l6_screen::{
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_active as ui_active, reovim_upcall_l6u_has as ui_has,
 };
-pub(super) use crate::value::cindent::retired::{
-    native_cin_is_cinword as cin_is_cinword, native_do_c_expr_indent as do_c_expr_indent,
-    native_in_cinkeys as in_cinkeys,
-};
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::expression::text::retired::{
     entry_getwhitecols_curline as getwhitecols_curline, entry_ptr2cells as ptr2cells,
     entry_vim_strnsize as vim_strnsize,
 };
-pub(super) use crate::value::indent::retired::{
-    entry_fixthisline as fixthisline, entry_get_sw_value as get_sw_value,
-    entry_may_do_si as may_do_si, entry_use_indentexpr_for_lisp as use_indentexpr_for_lisp,
-};
-pub(super) use crate::value::marks::retired::{
-    entry_mark_adjust as mark_adjust, entry_mark_col_adjust as mark_col_adjust,
-};
 pub(super) use crate::value::mbyte::retired::{
     mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off, utf_iscomposing_first,
     utfc_ptr2len,
-};
-pub(super) use crate::value::textformat::retired::{
-    entry_comp_textwidth as comp_textwidth, entry_has_format_option as has_format_option,
 };
 
 // Values of the C enums/macros the ported callbacks used.
@@ -209,7 +211,12 @@ pub(super) unsafe extern "C" fn open_head(base: *const u8, p: *const u8) -> i32 
     unsafe { utf_head_off(base, p) }
 }
 pub(super) unsafe extern "C-unwind" fn open_lisp_indent() {
-    unsafe { fixthisline(get_lisp_indent) }
+    unsafe extern "C" fn lisp_indent_cb() -> i32 {
+        // SAFETY: Delegates to L5 get_lisp_indent link-time downcall.
+        unsafe { get_lisp_indent() }
+    }
+    // SAFETY: Passes C-ABI callback into L5 fixthisline link-time downcall.
+    unsafe { fixthisline(lisp_indent_cb) }
 }
 pub(super) unsafe extern "C" fn open_white() -> i32 {
     unsafe { getwhitecols_curline() as i32 }

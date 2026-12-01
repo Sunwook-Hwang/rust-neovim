@@ -180,7 +180,7 @@ pub(super) unsafe extern "C" fn reovim_search_changedtick() -> i64 {
 }
 
 pub(super) unsafe extern "C" fn reovim_search_in_string(line: *const u8, col: i32) -> i32 {
-    unsafe { crate::value::cindent::retired::native_is_pos_in_string(line, col) }
+    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_is_pos_in_string(line, col) }
 }
 
 pub(super) unsafe extern "C" fn save_incsearch_state() {

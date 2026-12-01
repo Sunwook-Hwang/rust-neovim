@@ -584,7 +584,7 @@ unsafe extern "C" fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) 
         if line == load::<Position>(*w.current_win(), w.win_cursor()).line {
             return false;
         }
-        crate::value::marks::reovim_setpcmark(w.marks_host());
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
         let cursor = field::<Position>(*w.current_win(), w.win_cursor());
         (*cursor).line = line;
         (*cursor).col = 0;

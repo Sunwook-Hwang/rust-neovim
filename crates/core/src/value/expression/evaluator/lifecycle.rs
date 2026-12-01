@@ -13,7 +13,6 @@ use crate::value::expression::evaluator::vars::retired::{
     reovim_evaluator_host, reovim_var_runtime_host,
 };
 use crate::value::expression::text::retired::reovim_text_host;
-use crate::value::marks::retired::reovim_mark_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::typval_retired::reovim_value_control_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
@@ -90,10 +89,6 @@ pub(crate) fn normal_mode_host() -> *const crate::value::normal_mode::NormalHost
 #[inline]
 pub(crate) fn window_host() -> *const crate::value::window::WindowHost {
     (&raw const REOVIM_WINDOW_HOST).cast()
-}
-#[inline]
-pub(crate) fn mark_host() -> *const crate::value::marks::MarkHost {
-    &raw const reovim_mark_host
 }
 #[inline]
 pub(crate) fn mbyte_host() -> *const crate::value::mbyte::MbyteHost {

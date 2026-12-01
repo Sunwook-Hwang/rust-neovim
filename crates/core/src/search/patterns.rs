@@ -4,7 +4,6 @@ use crate::fold::retired::reovim_fold_query_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::input::buffer::retired::reovim_input_buffer_host;
 use crate::input::os::retired::reovim_os_input_host;
-use crate::value::marks::retired::reovim_mark_host;
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
 pub(crate) mod path;
@@ -3822,7 +3821,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn previous_mark(&self) {
-        unsafe { crate::value::marks::reovim_setpcmark(&raw const reovim_mark_host) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark() }
     }
 }
 

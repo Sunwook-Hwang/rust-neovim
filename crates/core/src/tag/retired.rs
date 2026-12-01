@@ -20,8 +20,8 @@ use crate::{
     startup::globals_retired,
     value::{
         Callback, CallbackPayload, Dict, List,
+        abi_types::{Mark, MarkView as View},
         expression::ExpressionHost,
-        marks::{Mark, View},
         mbyte::Position,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
         window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
@@ -45,7 +45,6 @@ pub(super) use crate::paths::retired::{
 pub(super) use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
 pub(super) use crate::search::patterns::retired::reovim_search_host;
 pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
-pub(super) use crate::value::marks::retired::reovim_mark_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 pub(super) use crate::value::window::retired::reovim_window_control_host;

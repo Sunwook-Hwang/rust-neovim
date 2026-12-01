@@ -97,10 +97,10 @@ use crate::{
         updates::buf_free_callbacks,
     },
     tag::resources::reovim_tag_free_all as free_tag_stuff,
+    upcalls_l5_edit::reovim_upcall_l5e_m_free_all as free_all_marks,
     upcalls_l6_ui::{reovim_upcall_l6u_cl_free_all_mem, reovim_upcall_l6u_free_all_mem},
     value::{
         context::ctx_free_all, expression::evaluator::retired::eval_clear,
-        marks::retired::entry_free_all_marks as free_all_marks,
         window::eval_retired::REOVIM_WINDOW_HOST,
     },
 };

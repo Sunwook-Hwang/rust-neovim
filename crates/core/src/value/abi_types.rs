@@ -400,3 +400,8 @@ pub struct Commands {
     pub capacity: usize,
     pub items: *mut Command,
 }
+pub(crate) const B_P_AI: usize = 10108;
+pub(crate) const B_P_LISP: usize = 10544;
+pub(crate) const B_P_PI: usize = 10600;
+pub(crate) const B_P_TS: usize = 10696;
+pub(crate) const B_P_VTS_ARRAY: usize = 10784;

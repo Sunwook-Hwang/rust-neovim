@@ -2597,7 +2597,9 @@ unsafe extern "C" fn reovim_syntax_id_attr(hl_id: i32) -> i32 {
     unsafe { crate::highlight_group::boundary::syn_id2attr(hl_id) }
 }
 unsafe extern "C" fn reovim_syntax_find_comment(ind_maxcomment: i32) -> *mut c_void {
-    unsafe { crate::value::cindent::retired::native_find_start_comment(ind_maxcomment).cast() }
+    unsafe {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_ci_find_start_comment(ind_maxcomment).cast()
+    }
 }
 unsafe extern "C" fn reovim_syntax_group_name(id: i32) -> *mut u8 {
     unsafe { crate::highlight_group::boundary::reovim_group_highlight_group_name(id) }

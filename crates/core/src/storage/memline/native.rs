@@ -190,11 +190,11 @@ pub(super) use crate::paths::retired::{
 pub(super) use crate::startup::globals_retired::NameBuff;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_str as get_vim_var_str, entry_set_vim_var_string as set_vim_var_string,
 };
-pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 pub(super) unsafe fn os_ctime_r(

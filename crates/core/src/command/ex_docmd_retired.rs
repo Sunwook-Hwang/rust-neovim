@@ -484,10 +484,10 @@ unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 pub(crate) use crate::input::edit::retired::entry_beginline as beginline;
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
-pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(crate) use crate::value::normal_mode::retired::entry_set_cursor_for_append_to_line as set_cursor_for_append_to_line;
 #[inline]
 unsafe extern "C" fn check_cursor(wp: *mut c_void) {
@@ -586,7 +586,7 @@ pub(crate) unsafe extern "C-unwind" fn redirecting() -> i32 {
 }
 #[inline]
 unsafe extern "C" fn mark_check(fm: *mut c_void, errormsg: *mut *const u8) -> bool {
-    unsafe { crate::value::marks::retired::entry_mark_check(fm.cast(), errormsg) }
+    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_check(fm.cast(), errormsg) }
 }
 pub(super) use crate::search::patterns::retired::entry_restore_last_search_pattern as restore_last_search_pattern;
 pub(super) use crate::search::patterns::retired::entry_save_last_search_pattern as save_last_search_pattern;
@@ -657,7 +657,7 @@ pub(super) use crate::tag::retired::do_tag;
 pub(super) use crate::value::window::retired::do_window;
 pub(super) use crate::value::window::retired::win_close_othertab;
 
-pub(crate) use crate::value::operators::retired::do_join;
+pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_do_join as do_join;
 
 pub(crate) use crate::highlight_group::retired::do_highlight;
 pub(crate) use crate::highlight_group::retired::load_colors;
@@ -694,7 +694,7 @@ use crate::startup::main_retired::getout;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
 #[inline]
 pub(crate) unsafe extern "C-unwind" fn op_delete(oap: *mut Operator) -> i32 {
-    unsafe { crate::value::operators::retired::op_delete(oap.cast()) }
+    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_op_delete(oap.cast()) }
 }
 pub(crate) use crate::storage::undo::retired::entry_u_undo as u_undo;
 use crate::storage::undo::retired::entry_u_write_undo as u_write_undo;
@@ -863,7 +863,7 @@ unsafe extern "C-unwind" fn mark_get(
     name: i32,
 ) -> *mut c_void {
     unsafe {
-        crate::value::marks::retired::entry_mark_get(win, buf, fmp.cast(), flags, name).cast()
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(win, buf, fmp.cast(), flags, name).cast()
     }
 }
 pub(super) use crate::foundations::state_retired::entry_may_trigger_modechanged as may_trigger_modechanged;
@@ -2544,23 +2544,23 @@ use crate::storage::undo::retired::entry_u_undo_and_forget as dn_u_undo_and_forg
 use crate::storage::undo::retired::entry_undo_time as dn_undo_time;
 use crate::upcalls::ex_lua as dn_ex_lua;
 use crate::upcalls::nlua_exec as dn_nlua_exec;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_checkpcmark as dn_checkpcmark;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_visual as dn_mark_get_visual;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_move_to as dn_mark_move_to;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark as dn_setmark;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_op_shift as dn_op_shift;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as dn_draw_tabline;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
 use crate::value::expression::evaluator::debugger::retired::entry_do_debug as dn_do_debug;
 pub(super) use crate::value::expression::evaluator::retired::get_copyID;
 use crate::value::expression::evaluator::retired::skip_expr as dn_skip_expr;
 use crate::value::expression::text::retired::entry_backslash_halve as dn_backslash_halve;
-use crate::value::marks::retired::entry_checkpcmark as dn_checkpcmark;
-use crate::value::marks::retired::entry_mark_get_visual as dn_mark_get_visual;
-use crate::value::marks::retired::entry_mark_move_to as dn_mark_move_to;
-use crate::value::marks::retired::entry_setmark as dn_setmark;
 use crate::value::mbyte::retired::utf8len_tab;
 use crate::value::normal_mode::retired::entry_do_check_scrollbind as dn_do_check_scrollbind;
 use crate::value::normal_mode::retired::entry_end_visual_mode as dn_end_visual_mode;
 use crate::value::normal_mode::retired::entry_find_ident_under_cursor as dn_find_ident_under_cursor;
 pub(super) use crate::value::normal_mode::retired::entry_get_vtopline as get_vtopline;
 use crate::value::normal_mode::retired::entry_normal_enter as dn_normal_enter;
-use crate::value::operators::retired::op_shift as dn_op_shift;
 use crate::value::window::retired::win_new_tabpage as dn_win_new_tabpage;
 // passb-adapter:checkpcmark
 #[inline]

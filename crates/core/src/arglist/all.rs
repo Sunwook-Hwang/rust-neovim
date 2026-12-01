@@ -11,7 +11,6 @@ use crate::{
         Host as BufferHost, Reference, reovim_buffer_empty, reovim_buffer_reference,
     },
     value::{
-        marks::reovim_setpcmark,
         normal_mode::{NormalHost, reovim_reset_VIsual_and_resel},
         window::{
             WindowHost,
@@ -328,7 +327,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         if (*current_list(h)).entries.len <= 0 {
             return;
         }
-        reovim_setpcmark(w.marks_host());
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
         let len = (*current_list(h)).entries.len;
         let mut s = State {
             list: ptr::null_mut(),

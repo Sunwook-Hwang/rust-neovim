@@ -1,7 +1,7 @@
 //! Tag stack storage reuses canonical marks and Rust value/container owners.
 use crate::value::{
     self, Dict, List,
-    marks::{Mark, View},
+    abi_types::{Mark, MarkView as View},
     mbyte::Position,
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};

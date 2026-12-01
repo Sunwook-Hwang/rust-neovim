@@ -19,6 +19,7 @@ use crate::{
     syntax::direct::syn_maybe_enable,
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
     upcalls_l6_api::reovim_upcall_l6a_remote_ui_wait_for_attach as remote_ui_wait_for_attach,
+    upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark,
     upcalls_l6_screen::{
         reovim_upcall_l6s_default_grid_alloc as default_grid_alloc,
         reovim_upcall_l6s_screenclear as screenclear,
@@ -30,7 +31,6 @@ use crate::{
     },
     value::{
         expression::evaluator::{parser::direct::set_reg_var, provider::direct::eval_has_provider},
-        marks::direct::setpcmark,
         normal_mode::scrollbind::direct::check_scrollbind,
         window::frame::direct::{do_autochdir, win_init_size, win_new_screensize},
     },

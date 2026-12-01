@@ -27,6 +27,12 @@ pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel as syn_get_foldlevel;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
+pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_skip_comment as skip_comment;
+pub(super) use crate::upcalls_l5_edit::{
+    reovim_upcall_l5e_i_get_indent_buf as get_indent_buf,
+    reovim_upcall_l5e_i_get_sw_value as get_sw_value,
+};
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later as redraw_win_range_later;
 pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
@@ -39,12 +45,7 @@ use crate::value::expression::evaluator::vars::retired::{
 };
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
 pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
-pub(super) use crate::value::indent::retired::{
-    entry_get_indent_buf as get_indent_buf, entry_get_sw_value as get_sw_value,
-};
-pub(super) use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
-pub(super) use crate::value::operators::retired::skip_comment;
 
 pub(super) use crate::decoration_retired::reovim_decoration_host;
 pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
