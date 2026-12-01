@@ -7,7 +7,7 @@ type Store = unsafe extern "C" fn(*const u8, usize) -> u32;
 // Decode and validate together: each continuation byte is visited once.
 // None means a truncated character; an invalid continuation returns the lead.
 #[inline]
-pub(crate) unsafe fn decode_bounded(p: *const u8, remaining: usize) -> Option<(usize, i32)> {
+pub unsafe fn decode_bounded(p: *const u8, remaining: usize) -> Option<(usize, i32)> {
     // SAFETY: caller supplies remaining readable bytes or an earlier NUL.
     unsafe {
         let first = *p;
@@ -147,7 +147,7 @@ pub unsafe extern "C" fn reovim_utfc_ptr2schar_direct(
     }
 }
 
-pub(crate) unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
+pub unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,
     firstc: *mut i32,
     first_compose: impl Fn(i32) -> bool,
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn reovim_utfc_decode_direct(
 }
 
 #[inline]
-pub(crate) unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
+pub unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,
     length: *mut i32,
     firstc: *mut i32,
@@ -323,7 +323,7 @@ pub unsafe extern "C" fn reovim_utfc_ptrlen2schar_direct(
     }
 }
 
-pub(crate) unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
+pub unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,
     len: i32,
     firstc: *mut i32,
@@ -364,7 +364,7 @@ pub struct StrCharInfo {
     pub chr: CharInfo,
 }
 
-pub(crate) unsafe fn char_info(p: *mut u8) -> StrCharInfo {
+pub unsafe fn char_info(p: *mut u8) -> StrCharInfo {
     // SAFETY: caller supplies terminated input through the decoding boundary.
     unsafe {
         let first = *p;

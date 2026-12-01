@@ -5,10 +5,16 @@ pub(crate) mod ffi {
     pub(crate) use crate::libc_ext;
 }
 
+pub mod globals_retired;
+pub mod grapheme;
 pub mod key_trace;
 pub mod libc_ext;
 pub mod mpack;
+pub mod render;
+pub mod unicode;
 pub mod utf8;
+pub mod utf8proc;
 #[allow(dead_code, unused_imports)]
 pub mod uv_native;
 pub mod vterm;
+pub mod win32;

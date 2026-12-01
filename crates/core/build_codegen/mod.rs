@@ -13,6 +13,5 @@ pub mod lua_modules;
 pub mod lua_value;
 pub mod options;
 pub mod symbol_resolver;
-pub mod utf8proc;
 
 pub mod steel_overlay;

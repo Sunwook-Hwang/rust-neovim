@@ -7,7 +7,7 @@ mod config;
 mod diagnostics;
 mod early;
 mod entry;
-pub(crate) mod globals_retired;
+pub(crate) use reovim_base::globals_retired;
 pub(crate) mod main_retired;
 mod params;
 mod remote;

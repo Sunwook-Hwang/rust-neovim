@@ -9,4 +9,5 @@ pub(crate) use reovim_base::libc_ext;
 pub(crate) mod libuv;
 pub(crate) mod luajit;
 pub(crate) mod treesitter;
-pub(crate) mod win32;
+#[allow(unused_imports)]
+pub(crate) use reovim_base::win32;

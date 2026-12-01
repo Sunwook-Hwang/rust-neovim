@@ -187,7 +187,7 @@ impl Property {
 /// Case mapping / casefold entry for non-identity codepoints (shared with U3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
-pub(crate) struct CaseRecord {
+pub struct CaseRecord {
     pub cp: u32,
     pub tolower: u32,
     pub toupper: u32,
@@ -251,7 +251,7 @@ pub fn unicode_property_bits(c: i32) -> u32 {
 
 /// Binary-search lookup in `CASE_RECORDS` for U3 (`tolower`, `toupper`, `casefold`).
 #[inline]
-pub(crate) fn case_record(c: i32) -> Option<CaseRecord> {
+pub fn case_record(c: i32) -> Option<CaseRecord> {
     let cp = u32::try_from(c).ok()?;
     let idx = CASE_RECORDS.binary_search_by_key(&cp, |r| r.cp).ok()?;
     Some(CASE_RECORDS[idx])
@@ -259,7 +259,7 @@ pub(crate) fn case_record(c: i32) -> Option<CaseRecord> {
 
 /// Returns the multi-codepoint casefold sequence slice when `casefold_packed` has bit 31 set.
 #[inline]
-pub(crate) fn casefold_seq(packed: u32) -> &'static [u32] {
+pub fn casefold_seq(packed: u32) -> &'static [u32] {
     let len = ((packed >> 24) & 0x7f) as usize;
     let offset = (packed & 0x00ff_ffff) as usize;
     &CASEFOLD_SEQS[offset..offset + len]

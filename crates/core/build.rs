@@ -82,8 +82,7 @@ fn main() {
         "build_codegen/lua_value.rs",
         "build_codegen/options.rs",
         "build_codegen/symbol_resolver.rs",
-        "build_codegen/utf8proc.rs",
-        "data/utf8proc_2_12_0.bin",
+        "../base/src/globals_retired.rs",
     ] {
         println!("cargo:rerun-if-changed={sub}");
     }
@@ -137,8 +136,6 @@ fn main() {
     lua_api_bindings(&out_dir, api_model.as_ref(), &resolver);
     steel_api_bindings(&out_dir, api_model.as_ref(), &resolver, steel_enabled);
     eval_funcs(&out_dir, api_model.as_ref(), &resolver);
-    let utf8proc_data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/utf8proc_2_12_0.bin");
-    build_codegen::utf8proc::generate_utf8proc_tables(&utf8proc_data, &out_dir);
     if steel_enabled {
         println!(
             "cargo:rustc-env=REOVIM_STEEL_CACHE_ABI={}",

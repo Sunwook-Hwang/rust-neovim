@@ -24,7 +24,7 @@ unsafe fn cluster_length<const BOUNDED: bool>(
 
 // Reuse the first decoding pass when the caller also needs the character.
 #[inline]
-pub(crate) unsafe fn cluster_from_length<const BOUNDED: bool>(
+pub unsafe fn cluster_from_length<const BOUNDED: bool>(
     p: *const u8,
     size: usize,
     len: usize,
@@ -39,7 +39,7 @@ pub(crate) unsafe fn cluster_from_length<const BOUNDED: bool>(
 
 // Rust owners can borrow their composing state without a C callback adapter.
 #[inline]
-pub(crate) unsafe fn cluster_from_length_with<const BOUNDED: bool>(
+pub unsafe fn cluster_from_length_with<const BOUNDED: bool>(
     p: *const u8,
     size: usize,
     mut len: usize,
@@ -119,7 +119,7 @@ pub type Break = unsafe extern "C" fn(i32, i32, *mut i32) -> bool;
 ///
 /// # Safety
 /// `state` is null or points to a writable `int32_t` grapheme state, as in utf8proc.
-pub(crate) unsafe extern "C" fn utf8proc_grapheme_break_stateful(
+pub unsafe extern "C" fn utf8proc_grapheme_break_stateful(
     c1: i32,
     c2: i32,
     state: *mut i32,
@@ -129,7 +129,7 @@ pub(crate) unsafe extern "C" fn utf8proc_grapheme_break_stateful(
 }
 
 /// Pure-Rust `utf8proc_grapheme_break` (2.11.3) for callback slots taking a pair predicate.
-pub(crate) extern "C" fn utf8proc_grapheme_break(c1: i32, c2: i32) -> bool {
+pub extern "C" fn utf8proc_grapheme_break(c1: i32, c2: i32) -> bool {
     crate::utf8proc::grapheme_break(c1, c2)
 }
 
@@ -147,7 +147,7 @@ pub extern "C" fn reovim_arabic_combine(one: i32, two: i32, arabic: bool) -> boo
 }
 
 #[inline(always)]
-pub(crate) unsafe fn composes(
+pub unsafe fn composes(
     first: i32,
     second: i32,
     state: *mut i32,
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn reovim_composinglike(
 
 // The first decode is reused by both width calculation and cluster traversal.
 #[inline(always)]
-pub(crate) unsafe fn decoded_cluster<const BOUNDED: bool>(
+pub unsafe fn decoded_cluster<const BOUNDED: bool>(
     p: *const u8,
     size: usize,
     first: (usize, i32),
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn reovim_cluster_len(
     }
 }
 
-pub(crate) unsafe fn cluster_len_with(p: *const u8, breaks: Break, arabic: bool) -> i32 {
+pub unsafe fn cluster_len_with(p: *const u8, breaks: Break, arabic: bool) -> i32 {
     unsafe {
         if *p == 0 {
             return 0;

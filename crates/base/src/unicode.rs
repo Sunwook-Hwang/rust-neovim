@@ -146,7 +146,7 @@ unsafe fn cw_value(c: i32, table: *const CellInterval, count: usize) -> i32 {
 
 // Return both width and property flags, sharing the property lookup with VS-16 handling.
 #[inline]
-pub(crate) unsafe fn cells_info<const SELECTOR: bool>(
+pub unsafe fn cells_info<const SELECTOR: bool>(
     c: i32,
     options: &WidthOptions,
     property: Property,
@@ -284,7 +284,7 @@ pub unsafe extern "C" fn reovim_utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
 }
 
 #[inline]
-pub(crate) unsafe fn decoded_cells(
+pub unsafe fn decoded_cells(
     p: *const u8,
     c: i32,
     len: i32,
