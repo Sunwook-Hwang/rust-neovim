@@ -34,7 +34,7 @@ pub mod hashtab;
 pub mod highlight;
 pub(crate) mod host_tables;
 pub mod input;
-pub mod key_trace;
+pub use reovim_base::key_trace;
 pub mod keycodes;
 pub mod linematch;
 mod logging;
@@ -76,7 +76,7 @@ const EX_COMMAND_COUNT: i32 = 557 + if cfg!(feature = "steel") { 3 } else { 0 };
 pub mod text;
 pub mod text_unicode;
 pub mod unicode;
-pub mod utf8;
+pub use reovim_base::utf8;
 pub mod utf8proc;
 mod version;
 

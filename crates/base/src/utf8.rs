@@ -2,7 +2,7 @@
 use std::ffi::c_int;
 
 #[inline]
-pub(crate) fn lead_length(byte: u8) -> usize {
+pub fn lead_length(byte: u8) -> usize {
     match byte {
         0xc0..=0xdf => 2,
         0xe0..=0xef => 3,
@@ -14,7 +14,7 @@ pub(crate) fn lead_length(byte: u8) -> usize {
 }
 
 #[inline]
-pub(crate) unsafe fn byte_length(p: *const u8, remaining: usize) -> usize {
+pub unsafe fn byte_length(p: *const u8, remaining: usize) -> usize {
     // SAFETY: caller supplies a readable lead byte and bounds continuation reads.
     unsafe {
         let len = lead_length(*p);
@@ -30,7 +30,7 @@ pub(crate) unsafe fn byte_length(p: *const u8, remaining: usize) -> usize {
 /// Decode and determine the consumed length in one continuation-byte pass.
 /// Invalid sequences consume just their lead byte, including legacy encodings.
 #[inline(always)]
-pub(crate) unsafe fn decode_with_length(p: *const u8) -> (usize, i32) {
+pub unsafe fn decode_with_length(p: *const u8) -> (usize, i32) {
     // SAFETY: the same terminated-input contract as byte_length and ptr2char.
     unsafe {
         let first = *p;
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn reovim_utf_ptr2char_info(p: *const u8, len: usize) -> i
 }
 
 #[inline(always)]
-pub(crate) unsafe fn decode(p: *const u8, len: usize) -> i32 {
+pub unsafe fn decode(p: *const u8, len: usize) -> i32 {
     const CORRECTIONS: [u32; 7] = [
         1 << 31,
         1 << 31,

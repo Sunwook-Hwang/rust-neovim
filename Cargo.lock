@@ -811,11 +811,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "reovim-base"
+version = "0.1.0"
+
+[[package]]
 name = "reovim-core"
 version = "0.1.0"
 dependencies = [
  "memchr",
  "mimalloc",
+ "reovim-base",
  "reovim-lpeg",
  "steel-core",
  "xdiff",

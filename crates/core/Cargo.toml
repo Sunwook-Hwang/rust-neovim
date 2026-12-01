@@ -22,6 +22,7 @@ steel = ["dep:steel-core", "dep:xxhash-rust", "dep:mimalloc"]
 selftest = []
 
 [dependencies]
+reovim-base = { path = "../base" }
 xdiff = { path = "../xdiff" }
 steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"], optional = true }
 reovim-lpeg = { path = "../lpeg" }

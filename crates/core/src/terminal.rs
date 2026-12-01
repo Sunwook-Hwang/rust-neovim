@@ -11,7 +11,6 @@ pub(crate) use refresh::{
 };
 mod requests;
 pub(crate) mod retired;
-mod vterm;
 use crate::cursor::shape_retired::shape_table;
 use crate::{
     allocation::xrealloc,
@@ -26,6 +25,7 @@ use crate::{
     utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len},
 };
 use core::{ffi::c_void, ptr, slice};
+pub(crate) use reovim_base::vterm;
 type Terminal = *mut c_void;
 type Writer = unsafe extern "C" fn(*const u8, usize, *mut c_void);
 
