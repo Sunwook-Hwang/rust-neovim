@@ -440,7 +440,7 @@ pub unsafe extern "C" fn reovim_window_sort_floats(items: *mut *mut c_void, coun
 export!(
     entry_custom "win_new_float",
     entry_win_new_float,
-    (wp: *mut c_void, last: bool, fconfig: crate::api::win_config::Config, err: *mut ApiError) -> *mut c_void,
+    (wp: *mut c_void, last: bool, fconfig: crate::value::abi_types::Config, err: *mut ApiError) -> *mut c_void,
     {
         let mut fconfig = fconfig;
         win_new_float(&reovim_window_host, wp, last, (&raw mut fconfig).cast(), err)
@@ -449,7 +449,7 @@ export!(
 export!(
     entry_custom "win_config_float",
     entry_win_config_float,
-    (wp: *mut c_void, fconfig: crate::api::win_config::Config) -> (),
+    (wp: *mut c_void, fconfig: crate::value::abi_types::Config) -> (),
     {
         let mut fconfig = fconfig;
         win_config_float(&reovim_window_host, wp, (&raw mut fconfig).cast())

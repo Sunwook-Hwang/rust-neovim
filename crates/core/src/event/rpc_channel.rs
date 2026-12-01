@@ -5,14 +5,16 @@ use super::{
     loop_state::{read, write},
     multiqueue as q, packer, proc, rstream, unpacker, wstream,
 };
+use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_api_clear_error_native as reovim_api_api_clear_error_native,
+    reovim_upcall_l6a_reovim_api_api_free_dict_native as reovim_api_api_free_dict_native,
+    reovim_upcall_l6a_reovim_api_api_free_object_native as reovim_api_api_free_object_native,
+    reovim_upcall_l6a_reovim_api_copy_dict_native as reovim_api_copy_dict_native,
+};
 use crate::{
     allocation::{
         Arena, Block, reovim_arena_finish, reovim_arena_mem_free, reovim_arena_strdup,
         reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc,
-    },
-    api::helpers::{
-        reovim_api_api_clear_error_native, reovim_api_api_free_dict_native,
-        reovim_api_api_free_object_native, reovim_api_copy_dict_native,
     },
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,

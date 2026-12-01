@@ -5,8 +5,8 @@ use super::{
     ranges::{Exarg, RangeHost},
 };
 use crate::{
-    api::ui::may_trigger_vim_suspend_resume,
     autocmd::apply_autocmds,
+    autocmd::retired::may_trigger_vim_suspend_resume,
     message::{FormatArg, semsg_fmt},
     upcalls_l6_ui::{
         reovim_upcall_l6u_busy_start as ui_busy_start, reovim_upcall_l6u_busy_stop as ui_busy_stop,

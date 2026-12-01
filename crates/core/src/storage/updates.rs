@@ -196,7 +196,7 @@ unsafe fn collect(
                 h.allocation(),
             )
             .cast();
-            crate::api::buffer::reovim_api_buffer_collect_native(
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_buffer_collect_native(
                 b,
                 n,
                 line,
@@ -722,13 +722,12 @@ pub(crate) fn attach_listener(buf: i32, cb: Callbacks) -> bool {
     // SAFETY: the lookup returns a live buffer or null with `e` set; registration only
     // stores `cb` in that buffer's callback vector.
     unsafe {
-        let b = crate::api::helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
+        let b = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_find_buffer_by_handle(
             buf,
             (&raw mut e).cast(),
         );
         if e.kind != -1 {
-            crate::api::helpers::api_clear_error((&raw mut e).cast());
+            crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error((&raw mut e).cast());
         }
         let attached = !b.is_null() && reovim_update_register(b, (1u64 << 63) + 1, cb, false, H);
         if !attached {

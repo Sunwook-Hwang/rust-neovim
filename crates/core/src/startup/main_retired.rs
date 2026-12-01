@@ -209,7 +209,7 @@ unsafe fn optval_number(value: i64) -> OptVal {
 
 #[inline]
 unsafe fn optval_cstr(value: *const c_char) -> OptVal {
-    let s = unsafe { crate::api::helpers::entry_cstr_as_string(value.cast()) };
+    let s = unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_entry_cstr_as_string(value.cast()) };
     OptVal {
         kind: OPT_VAL_STRING,
         data: OptValData {
@@ -368,7 +368,7 @@ pub(super) unsafe fn scan_buffer_readonly() {
 
 pub(super) unsafe fn scan_api_info() {
     unsafe {
-        let data = crate::api::helpers::entry_api_metadata_raw();
+        let data = crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_metadata_raw();
         let written = crate::filesystem::descriptors::os_write(1, data.data, data.size, false);
         if written < 0 {
             crate::message::semsg_fmt(
@@ -890,7 +890,8 @@ pub unsafe extern "C" fn reovim_exit_shada_enabled() -> bool {
 pub unsafe extern "C" fn reovim_exit_restore_title() {
     unsafe {
         let p_titleold = *(&raw const globals_retired::p_titleold).cast::<*const c_char>();
-        let title = crate::api::helpers::entry_cstr_as_string(p_titleold.cast());
+        let title =
+            crate::upcalls_l6_api::reovim_upcall_l6a_entry_cstr_as_string(p_titleold.cast());
         crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(title);
     }
 }

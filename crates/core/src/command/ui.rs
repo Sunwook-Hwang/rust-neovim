@@ -3,9 +3,10 @@ use super::{
     ex_docmd_retired::ui_native as native,
     ranges::{Exarg, read},
 };
+use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::{
-    api::helpers::api_clear_error, decoration::ApiError, environment::access::os_getenv_noalloc,
-    event::lifecycle::leave::getout, input::os::os_breakcheck, message::msg_putchar,
+    decoration::ApiError, environment::access::os_getenv_noalloc, event::lifecycle::leave::getout,
+    input::os::os_breakcheck, message::msg_putchar,
 };
 use core::{ffi::c_void, ptr};
 unsafe fn write_tab_title(out: *mut u8, size: usize, count: i32) {

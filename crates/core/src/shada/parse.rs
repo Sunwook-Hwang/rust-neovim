@@ -2,12 +2,12 @@
 use super::{history::*, *};
 use crate::{
     allocation::{xcalloc, xmalloc, xmemdup},
-    api::helpers::direct::copy_string,
     event::unpacker::{
         push_additional_data, unpack_array, unpack_integer, unpack_keydict, unpack_skip,
         unpack_string,
     },
     filesystem::buffered::file_try_read_buffered,
+    upcalls_l6_api::reovim_upcall_l6a_copy_string as copy_string,
     value::decode::{decode_string, msgpack::unpack_typval},
 };
 use core::mem;

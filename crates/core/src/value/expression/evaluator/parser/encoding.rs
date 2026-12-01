@@ -63,7 +63,10 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     return true;
                 }
                 if matches!(kind, 16 | 17 | 20..=22) {
-                    return crate::api::converter::output_control(self.output, kind);
+                    return crate::upcalls_l6_api::reovim_upcall_l6a_output_control(
+                        self.output,
+                        kind,
+                    );
                 }
             }
             self.event(Event::new(kind, value))
@@ -97,7 +100,11 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                 return true;
             }
             if FORMAT == 4 && matches!(kind, 2..=4) {
-                return crate::api::converter::output_numeric(self.output, kind, number);
+                return crate::upcalls_l6_api::reovim_upcall_l6a_output_numeric(
+                    self.output,
+                    kind,
+                    number,
+                );
             }
             let mut event = Event::new(kind, value);
             event.number = number;
@@ -111,7 +118,11 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                 return true;
             }
             if FORMAT == 4 && matches!(kind, 6 | 7) {
-                return crate::api::converter::output_text(self.output, bytes, length);
+                return crate::upcalls_l6_api::reovim_upcall_l6a_output_text(
+                    self.output,
+                    bytes,
+                    length,
+                );
             }
             let mut event = Event::new(kind, value);
             event.bytes = bytes;
@@ -160,13 +171,17 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                 // Keep the last child pending so the ordinary recursive walker
                 // can resume its between/end protocol at the first non-leaf.
                 while !item.is_null()
-                    && crate::api::converter::direct_leaf(ptr::addr_of!((*item).value))
+                    && crate::upcalls_l6_api::reovim_upcall_l6a_direct_leaf(ptr::addr_of!(
+                        (*item).value
+                    ))
                 {
                     let next = (*item).next;
                     if next.is_null()
-                        || !crate::api::converter::direct_leaf(ptr::addr_of!((*next).value))
+                        || !crate::upcalls_l6_api::reovim_upcall_l6a_direct_leaf(ptr::addr_of!(
+                            (*next).value
+                        ))
                     {
-                        crate::api::converter::output_leaf(
+                        crate::upcalls_l6_api::reovim_upcall_l6a_output_leaf(
                             self.output,
                             ptr::addr_of!((*item).value),
                         );
@@ -177,7 +192,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                         }
                         break;
                     }
-                    crate::api::converter::output_list_leaf(
+                    crate::upcalls_l6_api::reovim_upcall_l6a_output_list_leaf(
                         self.output,
                         ptr::addr_of!((*item).value),
                     );
@@ -878,7 +893,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     unsafe fn output_event(&self, event: &Event) -> bool {
         unsafe {
             if FORMAT == 4 {
-                return crate::api::converter::output(self.output, event);
+                return crate::upcalls_l6_api::reovim_upcall_l6a_output(self.output, event);
             }
             let format = FORMAT;
             let frame = self.frame();

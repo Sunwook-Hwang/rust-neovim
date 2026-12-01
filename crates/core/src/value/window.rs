@@ -2328,7 +2328,8 @@ pub(crate) unsafe fn one_window_native(win: *mut c_void, tp: *mut c_void) -> boo
         reovim_one_window(
             win,
             tp,
-            (*crate::api::helpers::helpers_hf::evaluator()).window_owner(),
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
+                .window_owner(),
         )
     }
 }
@@ -2337,7 +2338,8 @@ pub(crate) unsafe fn buf_valid_native(buf: *mut c_void) -> bool {
     unsafe {
         reovim_buf_valid(
             buf,
-            (*crate::api::helpers::helpers_hf::evaluator()).window_owner(),
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
+                .window_owner(),
         )
     }
 }
@@ -2347,7 +2349,8 @@ pub(crate) unsafe fn buf_set_changedtick_native(buf: *mut c_void, tick: i64) {
         reovim_buf_set_changedtick(
             buf,
             tick,
-            (*crate::api::helpers::helpers_hf::evaluator()).window_owner(),
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
+                .window_owner(),
         );
     }
 }

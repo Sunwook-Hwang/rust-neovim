@@ -10,8 +10,6 @@
 pub mod api_object;
 pub mod lua_abi;
 pub mod native;
-#[cfg(feature = "selftest")]
-pub mod selftest;
 pub mod steel_hooks;
 
 use core::fmt;

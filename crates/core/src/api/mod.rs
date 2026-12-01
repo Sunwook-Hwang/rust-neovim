@@ -25,6 +25,10 @@ pub mod deprecated;
 
 pub mod incoming;
 
+#[cfg(feature = "selftest")]
+pub mod selftest;
+pub(crate) mod upcall_exports;
+
 pub mod keydict_masks {
     include!(concat!(env!("OUT_DIR"), "/keydict_masks.rs"));
 }

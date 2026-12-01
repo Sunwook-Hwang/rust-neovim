@@ -2,11 +2,14 @@
 use super::*;
 use crate::{
     allocation::xcalloc,
-    api::helpers::{api_free_dict, api_free_string},
     decoration::ApiDict,
     garray::array_host,
     input::{HistoryEntry, reovim_hist_iter},
     maps::{self, Map},
+    upcalls_l6_api::{
+        reovim_upcall_l6a_api_free_dict as api_free_dict,
+        reovim_upcall_l6a_api_free_string as api_free_string,
+    },
     value::{Value, control::clear::tv_clear},
 };
 use core::mem;

@@ -1,9 +1,9 @@
 //! Active iterator and callback payloads preserve vector reallocation and oneshot ordering.
 use super::{field, registration::ActiveCommand, registry, snprintf};
 use crate::{
-    api::autocmd::{Command, Pattern},
     garray::string_len,
     script::api_object::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
+    value::abi_types::{Command, Pattern},
     value::{Callback, Payload, Value, expression::evaluator::parser::ScriptContext},
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
@@ -32,7 +32,7 @@ unsafe fn event_string(event: i32) -> ApiString {
     }
 }
 struct CallbackSnapshot {
-    pattern: *mut crate::api::autocmd::Pattern,
+    pattern: *mut crate::value::abi_types::Pattern,
     id: i64,
     callback: Callback,
 }

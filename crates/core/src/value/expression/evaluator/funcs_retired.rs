@@ -126,14 +126,6 @@ pub(crate) mod native {
     #![allow(non_upper_case_globals, non_snake_case)]
     use super::*;
     use crate::allocation::Arena;
-    pub(crate) use crate::api::converter::reovim_api_object_to_vim_native;
-    pub(crate) use crate::api::converter::reovim_api_object_to_vim_take_luaref_native;
-    pub(crate) use crate::api::converter::reovim_api_vim_to_object_native;
-    pub(crate) use crate::api::helpers::reovim_api_api_clear_error_native;
-    pub(crate) use crate::api::helpers::reovim_api_api_free_object_native;
-    pub(crate) use crate::api::helpers::reovim_api_api_metadata_native;
-    pub(crate) use crate::api::incoming::reovim_api_indirect_reovim_evaluator_input_feed;
-    pub(crate) use crate::api::incoming::reovim_api_indirect_reovim_job_set_variable;
     pub(crate) use crate::command::ex_docmd_retired::do_cmdline_cmd;
     pub(crate) use crate::command::ex_docmd_retired::eval_vars;
     pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
@@ -258,6 +250,14 @@ pub(crate) mod native {
     pub(crate) use crate::text::case_compare::strncasecmp;
     pub(crate) use crate::text::strings_retired::strcase_save;
     pub(crate) use crate::text::strings_retired::vim_strsave_shellescape;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native as reovim_api_api_clear_error_native;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native as reovim_api_api_free_object_native;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_metadata_native as reovim_api_api_metadata_native;
+    pub(crate) use crate::api::incoming::reovim_api_indirect_reovim_evaluator_input_feed;
+    pub(crate) use crate::api::incoming::reovim_api_indirect_reovim_job_set_variable;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native as reovim_api_object_to_vim_take_luaref_native;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_vim_to_object_native as reovim_api_vim_to_object_native;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_getchar as grid_getchar;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info as pum_set_event_info;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as pum_visible;

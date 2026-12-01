@@ -9,13 +9,13 @@
     clippy::missing_transmute_annotations
 )]
 
+pub(super) use crate::api::incoming::{
+    reovim_api_direct_api_free_object, reovim_api_direct_nvim__chan_set_detach,
+    reovim_api_direct_nvim_command, reovim_api_direct_remote_ui_connect,
+    reovim_api_direct_remote_ui_disconnect,
+};
 pub(super) use crate::{
     allocation::AllocationHost,
-    api::incoming::{
-        reovim_api_direct_api_free_object, reovim_api_direct_nvim__chan_set_detach,
-        reovim_api_direct_nvim_command, reovim_api_direct_remote_ui_connect,
-        reovim_api_direct_remote_ui_disconnect,
-    },
     command::{
         arguments::ArgumentHost,
         buffer_commands::BufferCommandHost,

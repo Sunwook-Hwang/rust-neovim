@@ -2101,10 +2101,10 @@ export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bo
     result
 });
 export!(reovim_parse_border_opt, (value:*mut u8) -> bool, h, {
-    let mut config = core::mem::MaybeUninit::<crate::api::win_config::Config>::uninit();
+    let mut config = core::mem::MaybeUninit::<crate::value::abi_types::Config>::uninit();
     crate::options::retired::init_window_config(config.as_mut_ptr().cast());
     let mut error = crate::script::api_object::ApiError{kind:-1,message:ptr::null_mut()};
-    let result = crate::api::win_config::reovim_api_win_config_winborder(config.as_mut_ptr(),value,&mut error);
+    let result = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_win_config_winborder(config.as_mut_ptr(),value,&mut error);
     h.clear_error(&mut error);
     result
 });

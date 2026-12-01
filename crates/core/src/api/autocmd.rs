@@ -10,7 +10,7 @@ use crate::{
     upcalls as executor,
     value::{
         Callback, CallbackPayload,
-        expression::{self, evaluator::parser::ScriptContext},
+        expression,
     },
 };
 use core::{
@@ -64,36 +64,7 @@ pub struct GroupOptions {
     pub present: u64,
     pub clear: bool,
 }
-#[repr(C)]
-pub struct Pattern {
-    pub refs: usize,
-    pub pattern: *mut u8,
-    pub regex: *mut c_void,
-    pub group: i32,
-    pub len: i32,
-    pub buffer: i32,
-    pub allow_dirs: i8,
-    /// `<event> Autocommands for "<pattern>"`, built when the pattern first
-    /// fires; the execution stack borrows it while holding a reference.
-    pub name: *mut u8,
-}
-#[repr(C)]
-pub struct Command {
-    pub pattern: *mut Pattern,
-    pub id: i64,
-    pub desc: *mut u8,
-    pub command: *mut u8,
-    pub callback: Callback,
-    pub script: ScriptContext,
-    pub once: bool,
-    pub nested: bool,
-}
-#[repr(C)]
-pub struct Commands {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut Command,
-}
+pub use crate::value::abi_types::{Command, Commands, Pattern};
 const NUM_EVENTS: i32 = 145;
 const AUGROUP_DEFAULT: i32 = -1;
 const AUGROUP_ERROR: i32 = -2;

@@ -6,7 +6,6 @@ use super::{
     params::StartupParams as Params, remote, scan, windows,
 };
 use crate::{
-    api::ui::remote_ui_wait_for_attach,
     command::settings::{filetype_maybe_enable, filetype_plugin_enable},
     compositor::ui_comp_syn_init,
     cursor::{mouse::setmouse, viewport::scroll::update_topline},
@@ -19,6 +18,7 @@ use crate::{
     shada::shada_read_everything,
     syntax::direct::syn_maybe_enable,
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
+    upcalls_l6_api::reovim_upcall_l6a_remote_ui_wait_for_attach as remote_ui_wait_for_attach,
     upcalls_l6_screen::{
         reovim_upcall_l6s_default_grid_alloc as default_grid_alloc,
         reovim_upcall_l6s_screenclear as screenclear,

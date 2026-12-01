@@ -6,12 +6,13 @@ use super::search::path_limit;
 use crate::runtime_rs::uv::os;
 use crate::{
     allocation::Arena,
-    api::{
-        helpers::{arena_array, arena_dict, arena_string, borrowed, reovim_api_helpers_host},
-        vim::{append, boolean, dictionary, integer, put, string},
-    },
     decoration::ApiArray as Array,
     filesystem::{reovim_os_file_is_readable, reovim_os_isdir},
+    script::api_object::{append, boolean, borrowed, dictionary, integer, put, string},
+    upcalls_l6_api::{
+        reovim_upcall_l6a_arena_array as arena_array, reovim_upcall_l6a_arena_dict as arena_dict,
+        reovim_upcall_l6a_arena_string as arena_string,
+    },
 };
 use core::ptr;
 
@@ -20,11 +21,10 @@ use crate::ffi::libc_ext::snprintf;
 pub(crate) unsafe extern "C" fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
     unsafe {
         let path = *super::retired::cache_host().main;
-        let api = &reovim_api_helpers_host;
-        let mut result = arena_array(api, arena, path.size);
+        let mut result = arena_array(arena, path.size);
         for i in 0..path.size {
             let item = *path.items.add(i);
-            let mut info = arena_dict(api, arena, 5);
+            let mut info = arena_dict(arena, 5);
             put(&mut info, c"path", string(borrowed(item.path)));
             if item.after {
                 put(&mut info, c"after", boolean(true));
@@ -52,8 +52,7 @@ unsafe extern "C" fn reovim_runtime_get_named_common(
     arena: *mut Arena,
 ) -> Array {
     unsafe {
-        let api = &reovim_api_helpers_host;
-        let mut found = arena_array(api, arena, path.size * patterns.size);
+        let mut found = arena_array(arena, path.size * patterns.size);
         for i in 0..path.size {
             let item = &mut *path.items.add(i);
             if lua && item.has_lua == -1 {
@@ -76,7 +75,7 @@ unsafe extern "C" fn reovim_runtime_get_named_common(
                     pattern.data.string.data,
                 );
                 if (length as usize) < limit && reovim_os_file_is_readable(buf) {
-                    append(&mut found, string(arena_string(api, arena, borrowed(buf))));
+                    append(&mut found, string(arena_string(arena, borrowed(buf))));
                     if !all {
                         return found;
                     }

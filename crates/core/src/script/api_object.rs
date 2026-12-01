@@ -342,9 +342,89 @@ pub(crate) fn call_lua(id: i32, args: &[Object]) -> Result<Object, super::Script
                     .to_string_lossy()
                     .into_owned()
             };
-            crate::api::helpers::api_clear_error((&raw mut err).cast());
+            crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error((&raw mut err).cast());
             return Err(ScriptError::new(message));
         }
         Ok(from_api(&result))
+    }
+}
+
+// `ApiObject` builders relocated from L6 `api::{helpers, vim}` (R1a); re-exported there.
+pub(crate) fn empty_string() -> ApiString {
+    ApiString {
+        data: ptr::null_mut(),
+        size: 0,
+    }
+}
+pub(crate) fn empty_dict() -> ApiDict {
+    ApiDict {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    }
+}
+pub(crate) unsafe fn borrowed(p: *const u8) -> ApiString {
+    unsafe {
+        if p.is_null() {
+            empty_string()
+        } else {
+            ApiString {
+                data: p.cast_mut(),
+                size: core::ffi::CStr::from_ptr(p.cast()).to_bytes().len(),
+            }
+        }
+    }
+}
+pub(crate) fn integer(n: i64) -> ApiObject {
+    ApiObject {
+        kind: 2,
+        data: ApiData { integer: n },
+    }
+}
+pub(crate) fn boolean(b: bool) -> ApiObject {
+    ApiObject {
+        kind: 1,
+        data: ApiData { boolean: b },
+    }
+}
+pub(crate) fn string(s: ApiString) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData { string: s },
+    }
+}
+pub(crate) fn dictionary(d: ApiDict) -> ApiObject {
+    ApiObject {
+        kind: 6,
+        data: ApiData { dict: d },
+    }
+}
+pub(crate) unsafe fn cstring(p: *const u8) -> ApiString {
+    unsafe {
+        ApiString {
+            data: p.cast_mut(),
+            size: if p.is_null() {
+                0
+            } else {
+                core::ffi::CStr::from_ptr(p.cast()).count_bytes()
+            },
+        }
+    }
+}
+pub(crate) unsafe fn append(a: &mut ApiArray, o: ApiObject) {
+    unsafe {
+        assert!(a.size < a.capacity);
+        a.items.add(a.size).write(o);
+        a.size += 1;
+    }
+}
+pub(crate) unsafe fn put(d: &mut ApiDict, key: &'static core::ffi::CStr, o: ApiObject) {
+    unsafe {
+        assert!(d.size < d.capacity);
+        d.items.add(d.size).write(ApiPair {
+            key: cstring(key.as_ptr().cast()),
+            value: o,
+        });
+        d.size += 1;
     }
 }

@@ -6,7 +6,7 @@ use core::ffi::CStr;
 pub unsafe fn report(namespace: i32, name: *const u8, message: *const u8) {
     unsafe {
         let allocation = &raw const crate::foundations::memory_retired::reovim_allocation_host;
-        let ns = crate::api::extmark::reovim_api_describe_ns_native(
+        let ns = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_describe_ns_native(
             namespace,
             c"(UNKNOWN PLUGIN)".as_ptr().cast(),
         );

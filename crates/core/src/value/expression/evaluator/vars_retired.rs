@@ -472,7 +472,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_json_decode(
 ) -> i32 {
     unsafe {
         crate::value::decode::json::reovim_json_decode(
-            crate::api::helpers::helpers_hf::decode(),
+            &raw const crate::value::decode::json::retired::reovim_decode_host,
             buf,
             buf_len,
             rettv,
@@ -487,7 +487,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_unpack_value(
 ) -> i32 {
     unsafe {
         crate::value::decode::msgpack::reovim_mpack_unpack(
-            crate::api::helpers::helpers_hf::decode(),
+            &raw const crate::value::decode::json::retired::reovim_decode_host,
             buf,
             len,
             rettv,
@@ -502,7 +502,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_parse_value(
 ) -> i32 {
     unsafe {
         crate::value::decode::msgpack::reovim_mpack_parse(
-            crate::api::helpers::helpers_hf::decode(),
+            &raw const crate::value::decode::json::retired::reovim_decode_host,
             parser.cast(),
             buf,
             len,
@@ -513,7 +513,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_parse_value(
 pub(crate) unsafe extern "C" fn reovim_evaluator_parser_error_free(parser: *mut MpackParser) {
     unsafe {
         crate::value::decode::msgpack::reovim_mpack_error_free(
-            crate::api::helpers::helpers_hf::decode(),
+            &raw const crate::value::decode::json::retired::reovim_decode_host,
             parser.cast(),
         )
     }

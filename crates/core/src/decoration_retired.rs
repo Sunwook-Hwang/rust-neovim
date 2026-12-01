@@ -140,8 +140,7 @@ pub(crate) unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) 
         ApiObject {
             kind: 4,
             data: ApiData {
-                string: crate::api::helpers::arena_string(
-                    &crate::api::helpers::reovim_api_helpers_host,
+                string: crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
                     arena.cast(),
                     cstr_as_string(text),
                 ),

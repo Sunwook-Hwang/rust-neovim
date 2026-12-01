@@ -31,10 +31,6 @@ use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_cl_event_raw_line as ui_client_event_raw_line,
 };
 
-use crate::api::dispatch_retired::{
-    handle_nvim_get_mode, handle_nvim_paste, handle_nvim_ui_try_resize,
-};
-
 /// Verified `Loop`, `Channel`, and `RemoteUI` field offsets and libuv error code.
 const LOOP_EVENTS: usize = 1072;
 const LOOP_FAST_EVENTS: usize = 1088;
@@ -197,15 +193,18 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn get_mode(&self) -> Option<crate::event::unpacker::Dispatch> {
-        Some(handle_nvim_get_mode)
+        // SAFETY: Returns the generated `handle_nvim_get_mode` RPC wrapper; no state is touched.
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_get_mode() }
     }
     #[inline(always)]
     pub(crate) fn resize(&self) -> Option<crate::event::unpacker::Dispatch> {
-        Some(handle_nvim_ui_try_resize)
+        // SAFETY: Returns the generated `handle_nvim_ui_try_resize` RPC wrapper; no state is touched.
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_ui_try_resize() }
     }
     #[inline(always)]
     pub(crate) fn paste(&self) -> Option<crate::event::unpacker::Dispatch> {
-        Some(handle_nvim_paste)
+        // SAFETY: Returns the generated `handle_nvim_paste` RPC wrapper; no state is touched.
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_handle_nvim_paste() }
     }
     #[inline(always)]
     pub(crate) fn runtime(&self) -> *const crate::event::runtime::Host {

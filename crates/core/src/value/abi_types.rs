@@ -3,6 +3,7 @@
 //! `L5` (`input`, `value::marks`), or `L6` (`screen`).
 
 use crate::options::OptionString;
+use crate::value::Callback;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
 
@@ -301,4 +302,101 @@ pub const PATH_FLAGS: u32 = 0;
 pub struct UiClientHandler {
     pub name: *const u8,
     pub function: Option<unsafe extern "C" fn(crate::script::api_object::ApiArray)>,
+}
+
+// --- decoration (`NativeVec`, `VirtChunk`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeVec<T> {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut T,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VirtChunk {
+    pub text: *mut u8,
+    pub highlight: i32,
+}
+
+// --- L6 `api::win_config` (`LinePosition`, `Config`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LinePosition {
+    pub line: i32,
+    pub col: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Config {
+    pub window: i32,
+    pub bufpos: LinePosition,
+    pub height: i32,
+    pub width: i32,
+    pub row: f64,
+    pub col: f64,
+    pub anchor: i32,
+    pub relative: i32,
+    pub external: bool,
+    pub focusable: bool,
+    pub mouse: bool,
+    pub split: i32,
+    pub zindex: i32,
+    pub style: i32,
+    pub border: bool,
+    pub shadow: bool,
+    pub border_chars: [[u8; 32]; 8],
+    pub border_hl_ids: [i32; 8],
+    pub border_attr: [i32; 8],
+    pub title: bool,
+    pub title_pos: i32,
+    pub title_chunks: NativeVec<VirtChunk>,
+    pub title_width: i32,
+    pub footer: bool,
+    pub footer_pos: i32,
+    pub footer_chunks: NativeVec<VirtChunk>,
+    pub footer_width: i32,
+    pub noautocmd: bool,
+    pub fixed: bool,
+    pub hide: bool,
+    pub cmdline_offset: i32,
+}
+
+// --- L6 `api::autocmd` (`Pattern`, `Command`, `Commands`) ---
+
+#[repr(C)]
+pub struct Pattern {
+    pub refs: usize,
+    pub pattern: *mut u8,
+    pub regex: *mut c_void,
+    pub group: i32,
+    pub len: i32,
+    pub buffer: i32,
+    pub allow_dirs: i8,
+    /// `<event> Autocommands for "<pattern>"`, built when the pattern first
+    /// fires; the execution stack borrows it while holding a reference.
+    pub name: *mut u8,
+}
+
+#[repr(C)]
+pub struct Command {
+    pub pattern: *mut Pattern,
+    pub id: i64,
+    pub desc: *mut u8,
+    pub command: *mut u8,
+    pub callback: Callback,
+    pub script: ScriptContext,
+    pub once: bool,
+    pub nested: bool,
+}
+
+#[repr(C)]
+pub struct Commands {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut Command,
 }

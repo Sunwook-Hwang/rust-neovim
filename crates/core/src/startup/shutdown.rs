@@ -34,11 +34,12 @@ const MAP_ALL_MODES: i32 = 255;
 const DOBUF_WIPE: i32 = 4;
 
 #[cfg(feature = "exitfree")]
+use crate::api::incoming::{
+    reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
+    reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,
+};
+#[cfg(feature = "exitfree")]
 use crate::{
-    api::incoming::{
-        reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
-        reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,
-    },
     arglist::retired::alist_clear,
     autocmd::{
         block_autocmds,

@@ -1,9 +1,9 @@
 //! Pattern reuse, compilation and registry insertion preserve Native service ordering.
 use super::{field, local_number, local_pattern, normalize, pattern_span, registry, strncmp};
 use crate::{
-    api::autocmd::{Command, Pattern},
     garray::{GArray, string_len},
     script::api_object::ApiObject,
+    value::abi_types::{Command, Pattern},
     value::{
         Callback, CallbackPayload,
         expression::{

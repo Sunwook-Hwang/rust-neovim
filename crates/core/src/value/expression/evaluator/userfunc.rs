@@ -824,13 +824,15 @@ function!(invoke_all_defer,reovim_user_invoke_all_defer,(h)->(),{
 });
 
 pub(crate) unsafe fn invoke_all_defer_native() {
-    unsafe { reovim_user_invoke_all_defer(crate::api::helpers::helpers_hf::user()) }
+    unsafe {
+        reovim_user_invoke_all_defer(&raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host)
+    }
 }
 function!(call_user_func_check,reovim_user_call_user_func_check,(h,fp:*mut Function,count:i32,args:*mut Value,result:*mut Value,execution:*mut FuncExec,selfdict:*mut Dict)->i32,{
     unsafe {
         if (*fp).flags&0x800!=0 {return retired::typval_exec_lua_callable((*fp).lua_ref,count,args,result);}
         if let Some((engine, id)) = (*fp).script_ref() {
-            crate::api::converter::call_script_ref(engine, id, count, args, result);
+            crate::upcalls_l6_api::reovim_upcall_l6a_call_script_ref(engine, id, count, args, result);
             return 5;
         }
         if (*fp).flags&2!=0 && !(*execution).doesrange.is_null(){*(*execution).doesrange=true;}

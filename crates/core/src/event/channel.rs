@@ -8,12 +8,12 @@ use super::{
     multiqueue as q, proc, proc_host, rpc_channel as rpc, rstream, server, socket, stream,
     stream_host, wstream,
 };
+use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
 use crate::{
     allocation::{
         Arena, reovim_arena_alloc, reovim_arena_finish, reovim_arena_mem_free, reovim_arena_strdup,
         reovim_xcalloc, reovim_xfree, reovim_xmemdup, reovim_xstrdup,
     },
-    api::converter::reovim_api_object_to_vim_native,
     autocmd::dispatch::direct::has_event,
     garray, maps,
     os_shell::reovim_shell_free_argv,

@@ -669,19 +669,7 @@ pub unsafe extern "C" fn reovim_decor_free_all_mem(host: *const ProviderHost) {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct NativeVec<T> {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut T,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VirtChunk {
-    pub text: *mut u8,
-    pub highlight: i32,
-}
+pub use crate::value::abi_types::{NativeVec, VirtChunk};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct VirtLine {
@@ -2928,11 +2916,13 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 h,
                 dict,
                 c"virt_text",
-                array_object(crate::api::extmark::reovim_api_virt_text_to_array_native(
-                    (*text).data.text,
-                    highlight_name,
-                    arena.cast(),
-                )),
+                array_object(
+                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
+                        (*text).data.text,
+                        highlight_name,
+                        arena.cast(),
+                    ),
+                ),
             );
             put(h, dict, c"virt_text_hide", boolean((*text).flags & 2 != 0));
             put(
@@ -2966,11 +2956,12 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
             for i in 0..(*lines).data.lines.size {
                 let line = (*lines).data.lines.items.add(i);
                 flags = (*line).flags;
-                let value = crate::api::extmark::reovim_api_virt_text_to_array_native(
-                    (*line).line,
-                    highlight_name,
-                    arena.cast(),
-                );
+                let value =
+                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
+                        (*line).line,
+                        highlight_name,
+                        arena.cast(),
+                    );
                 chunks.items.add(chunks.size).write(array_object(value));
                 chunks.size += 1;
             }

@@ -4,12 +4,12 @@ use super::{
     isalpha, state::*, strtol,
 };
 use crate::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc};
-use crate::api::helpers::reovim_api_cstr_as_string;
 use crate::paths::{
     BACKSLASH, reovim_path_abs_name, reovim_path_after_separator, reovim_path_tail, separator,
 };
 use crate::text::length;
 use crate::text_unicode::{reovim_text_strchr, starts};
+use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_cstr_as_string as reovim_api_cstr_as_string;
 use core::{mem::size_of, ptr};
 
 unsafe fn reset_scratch(s: *mut ApiString, p: *const u8, size: usize) {

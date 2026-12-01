@@ -242,11 +242,7 @@ unsafe extern "C" fn reovim_os_proc_tree_kill(
 #[cfg(windows)]
 mod win {
     use super::*;
-    use crate::{
-        allocation::Arena,
-        api::{helpers, vim},
-        decoration::ApiDict,
-    };
+    use crate::{allocation::Arena, decoration::ApiDict, script::api_object as vim};
     type Handle = *mut c_void;
     #[repr(C)]
     struct Process {
@@ -366,7 +362,7 @@ mod win {
     #[unsafe(no_mangle)]
     unsafe extern "C" fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
         unsafe {
-            let mut out = helpers::empty_dict();
+            let mut out = vim::empty_dict();
             let Some(snapshot) = Snapshot::new() else {
                 return out;
             };
@@ -374,19 +370,22 @@ mod win {
                 if entry.pid != pid as u32 {
                     return true;
                 }
-                let h = &crate::api::helpers::reovim_api_helpers_host;
-                out = helpers::reovim_api_arena_dict(h, arena, 3);
+                out = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_arena_dict(arena, 3);
                 vim::put(&mut out, c"pid", vim::integer(i64::from(pid)));
                 vim::put(
                     &mut out,
                     c"ppid",
                     vim::integer(i64::from(entry.ppid as i32)),
                 );
-                let name = helpers::reovim_api_cstr_as_string(entry.name.as_ptr());
+                let name = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_cstr_as_string(
+                    entry.name.as_ptr(),
+                );
                 vim::put(
                     &mut out,
                     c"name",
-                    vim::string(helpers::arena_string(h, arena, name)),
+                    vim::string(crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
+                        arena, name,
+                    )),
                 );
                 false
             });

@@ -152,7 +152,7 @@ marking!(garbage_collect_scriptvars,reovim_gc_scripts,(id:i32)->bool,{
 pub(crate) unsafe fn collect(testing: bool) -> bool {
     unsafe {
         reovim_gc_collect(
-            (*crate::api::helpers::helpers_hf::evaluator()).gc(),
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_host.gc(),
             testing,
         )
     }

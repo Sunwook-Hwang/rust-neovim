@@ -4,11 +4,11 @@
 use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xmalloc},
-    api::helpers::{api_free_object, borrowed},
     environment::access::os_getenv_noalloc,
     event::socket::socket_address_tcp_host_end,
-    script::api_object::{ApiArray, ApiData, ApiError, ApiObject},
+    script::api_object::{ApiArray, ApiData, ApiError, ApiObject, borrowed},
     upcalls::nlua_exec,
+    upcalls_l6_api::reovim_upcall_l6a_api_free_object as api_free_object,
 };
 use core::ffi::{CStr, c_char};
 use core::{ptr, slice};

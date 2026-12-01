@@ -4,9 +4,9 @@ use super::{
     ex_docmd_retired::{reovim_command_restart_ids, reovim_command_restart_offsets},
     ranges::Exarg,
 };
+use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
-    api::helpers::api_clear_error,
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
     garray::string_len,
     message::{FormatArg, emsg, semsg_fmt},

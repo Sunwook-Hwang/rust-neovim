@@ -798,7 +798,7 @@ pub unsafe fn apply_theme_snapshot(
         // SAFETY: `name_buf` and `scratch` remain live for the duration of `nvim_set_hl`;
         // `err` is initialized to no-error (`kind == -1`).
         unsafe {
-            crate::api::vim::nvim_set_hl(
+            crate::upcalls_l6_api::reovim_upcall_l6a_nvim_set_hl(
                 0,
                 ns,
                 api_str_from_nul(&name_buf),
@@ -818,7 +818,7 @@ pub unsafe fn apply_theme_snapshot(
                 );
                 // SAFETY: `err` was populated by `nvim_set_hl` and must be cleared once read.
                 unsafe {
-                    crate::api::helpers::reovim_api_api_clear_error_native(
+                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(
                         (&mut err as *mut ApiError).cast(),
                     );
                 }
@@ -840,7 +840,7 @@ pub unsafe fn apply_theme_snapshot(
             };
             // SAFETY: `var_buf` and `val_buf` are NUL-terminated and live across `nvim_set_var`.
             unsafe {
-                crate::api::vim::nvim_set_var(
+                crate::upcalls_l6_api::reovim_upcall_l6a_nvim_set_var(
                     api_str_from_nul(&var_buf),
                     api_str_obj(&val_buf),
                     (&mut err as *mut ApiError).cast(),
@@ -849,7 +849,7 @@ pub unsafe fn apply_theme_snapshot(
             if err.kind != -1 {
                 // SAFETY: clear error allocated by `nvim_set_var`.
                 unsafe {
-                    crate::api::helpers::reovim_api_api_clear_error_native(
+                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(
                         (&mut err as *mut ApiError).cast(),
                     );
                 }

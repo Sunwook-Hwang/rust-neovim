@@ -1,6 +1,7 @@
 //! Window configuration parsing and layout ownership stay in one Rust boundary.
 #![allow(clippy::too_many_arguments)]
 use super::{extmark, helpers};
+pub use crate::value::abi_types::{Config, LinePosition};
 use crate::{
     allocation::{self, Arena},
     compositor,
@@ -15,47 +16,6 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct LinePosition {
-    pub line: i32,
-    pub col: i32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Config {
-    pub window: i32,
-    pub bufpos: LinePosition,
-    pub height: i32,
-    pub width: i32,
-    pub row: f64,
-    pub col: f64,
-    pub anchor: i32,
-    pub relative: i32,
-    pub external: bool,
-    pub focusable: bool,
-    pub mouse: bool,
-    pub split: i32,
-    pub zindex: i32,
-    pub style: i32,
-    pub border: bool,
-    pub shadow: bool,
-    pub border_chars: [[u8; 32]; 8],
-    pub border_hl_ids: [i32; 8],
-    pub border_attr: [i32; 8],
-    pub title: bool,
-    pub title_pos: i32,
-    pub title_chunks: NativeVec<VirtChunk>,
-    pub title_width: i32,
-    pub footer: bool,
-    pub footer_pos: i32,
-    pub footer_chunks: NativeVec<VirtChunk>,
-    pub footer_width: i32,
-    pub noautocmd: bool,
-    pub fixed: bool,
-    pub hide: bool,
-    pub cmdline_offset: i32,
-}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Options {

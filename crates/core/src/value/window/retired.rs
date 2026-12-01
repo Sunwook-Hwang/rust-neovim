@@ -187,10 +187,9 @@ pub unsafe extern "C" fn reovim_window_layout_error(p: *mut c_void, kind: i32) {
                 .cast(),
             _ => (&raw const e_cmdwin).cast(),
         };
-        crate::api::helpers::entry_api_set_error(
+        crate::upcalls_l6_api::reovim_upcall_l6a_api_set_error_str(
             p.cast(),
             ERROR_TYPE_EXCEPTION,
-            c"%s".as_ptr().cast(),
             text,
         );
     }

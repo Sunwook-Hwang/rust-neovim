@@ -1972,7 +1972,7 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     retired::nlua_treesitter_init(state);
     super::stdlib::reovim_lua_std_add_stdlib(state, false, (&raw const crate::lua::converter::stdlib::retired::reovim_lua_stdlib_host).cast::<crate::lua::converter::stdlib::StdlibHost>());
     #[cfg(feature = "selftest")]
-    register_function(state, -2, c"_rvi_selftest".as_ptr().cast(), crate::script::selftest::nlua_rvi_selftest);
+    register_function(state, -2, c"_rvi_selftest".as_ptr().cast(), crate::api::selftest::nlua_rvi_selftest);
     lua_setfield(state, GLOBALS, c"vim".as_ptr().cast());
     if !reovim_lua_init_packages(state, false, h) {
         return false;

@@ -15,9 +15,9 @@ use super::{
     source::{self, Callback as SearchCallback},
     time_msg,
 };
+use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::{
     allocation::Arena,
-    api::helpers::api_clear_error,
     command::{lines::Getter, ranges::Exarg},
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     environment::expand::expand_env,

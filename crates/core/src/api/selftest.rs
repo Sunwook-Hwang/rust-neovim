@@ -10,10 +10,9 @@
 use core::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::native::{self, NativeAttach, NativeEvent, NativeResult};
-use super::{BufUpdateEvent, ScriptFn};
-use crate::ffi::luajit::State;
-use crate::ffi::luajit::{lua_error, lua_pushlstring, lua_tolstring};
+use crate::ffi::luajit::{State, lua_error, lua_pushlstring, lua_tolstring};
+use crate::script::native::{self, NativeAttach, NativeEvent, NativeResult};
+use crate::script::{BufUpdateEvent, ScriptFn};
 
 thread_local! {
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };

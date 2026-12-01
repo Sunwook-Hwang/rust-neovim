@@ -1004,7 +1004,7 @@ unsafe fn msg_grid_validate() {
     }
 }
 unsafe fn cstr_as_string(text: *const u8) -> ApiString {
-    let s = unsafe { crate::api::helpers::reovim_api_cstr_as_string(text) };
+    let s = unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_cstr_as_string(text) };
     ApiString {
         data: s.data,
         size: s.size,

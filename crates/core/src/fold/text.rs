@@ -1,7 +1,6 @@
 //! Foldtext control keeps evaluator reentry, API values and Native allocator ownership.
 use super::{retired, *};
 use crate::{
-    api::{extmark, helpers},
     decoration::{self, ApiData, ApiError, ApiObject, DecorationHost, NativeVec, VirtChunk},
     value::{
         Value,
@@ -203,7 +202,7 @@ pub(super) unsafe fn get_text(
                         kind: -1,
                         message: ptr::null_mut(),
                     };
-                    *vt = extmark::reovim_api_parse_virt_text(
+                    *vt = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_parse_virt_text(
                         object.data.array,
                         &mut error,
                         ptr::null_mut(),
@@ -212,7 +211,9 @@ pub(super) unsafe fn get_text(
                         *buf = 0;
                         result = buf;
                     }
-                    helpers::reovim_api_api_clear_error_native(&mut error);
+                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(
+                        &mut error,
+                    );
                 } else if object.kind == 4 {
                     result = object.data.string.data;
                     object = ApiObject {
@@ -220,7 +221,7 @@ pub(super) unsafe fn get_text(
                         data: ApiData { integer: 0 },
                     };
                 }
-                helpers::reovim_api_api_free_object_native(object);
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native(object);
                 *(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>() -= 1;
                 if result.is_null()
                     || *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>() != 0

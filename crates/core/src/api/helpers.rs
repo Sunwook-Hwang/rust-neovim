@@ -223,21 +223,9 @@ pub(crate) fn nil() -> Object {
         data: ApiData { integer: 0 },
     }
 }
-pub(crate) fn empty_string() -> String {
-    String {
-        data: ptr::null_mut(),
-        size: 0,
-    }
-}
+pub(crate) use crate::script::api_object::{borrowed, empty_dict, empty_string};
 pub(crate) fn empty_array() -> Array {
     Array {
-        size: 0,
-        capacity: 0,
-        items: ptr::null_mut(),
-    }
-}
-pub(crate) fn empty_dict() -> Dict {
-    Dict {
         size: 0,
         capacity: 0,
         items: ptr::null_mut(),
@@ -552,18 +540,6 @@ unsafe fn cstr(h: &Host, p: *const u8) -> String {
             empty_string()
         } else {
             cbuf(h, p, bytes(p).len())
-        }
-    }
-}
-pub(crate) unsafe fn borrowed(p: *const u8) -> String {
-    unsafe {
-        if p.is_null() {
-            empty_string()
-        } else {
-            String {
-                data: p.cast_mut(),
-                size: bytes(p).len(),
-            }
         }
     }
 }

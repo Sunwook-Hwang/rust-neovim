@@ -16,10 +16,10 @@ use super::{
 };
 use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 use crate::{
-    api::{autocmd::Commands, win_config::Config},
     garray::string_len,
     maps::Map,
     script::api_object::{ApiObject, ApiString},
+    value::abi_types::{Commands, Config},
     value::{Callback, expression::evaluator::AutoCommandSave},
 };
 use core::{ffi::c_void, ptr};
@@ -44,8 +44,6 @@ unsafe extern "C" fn msg_putchar(a0: i32) {
     unsafe { crate::message::msg_putchar(a0) }
 }
 
-pub(super) use crate::api::converter::entry_object_to_vim as object_to_vim;
-pub(super) use crate::api::helpers::entry_find_buffer_by_handle as find_buffer_by_handle;
 pub(super) use crate::command::ex_docmd_retired::do_cmdline;
 pub(super) use crate::command::ex_docmd_retired::expand_sfile;
 pub(super) use crate::command::ex_docmd_retired::get_pressedreturn;
@@ -67,6 +65,8 @@ pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bufref_valid as bufr
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_do_modelines as do_modelines;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regcomp as vim_regcomp;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regfree as vim_regfree;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_find_buffer_by_handle as find_buffer_by_handle;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_object_to_vim as object_to_vim;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_hide as ui_call_win_hide;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 pub(super) use crate::value::window::retired::check_lnums;
@@ -88,9 +88,6 @@ pub(super) use crate::value::window::retired::win_goto;
 pub(super) use crate::value::window::retired::win_init_empty;
 pub(super) use crate::value::window::retired::win_remove;
 
-pub(super) use crate::api::helpers::entry_api_clear_error as api_clear_error;
-pub(super) use crate::api::helpers::entry_api_free_object as api_free_object;
-pub(super) use crate::api::helpers::entry_copy_object as copy_object;
 pub(super) use crate::cursor::retired::entry_check_cursor as check_cursor;
 pub(super) use crate::cursor::retired::entry_check_pos as check_pos;
 pub(super) use crate::foundations::state_retired::entry_get_mode as get_mode;
@@ -103,6 +100,9 @@ pub(super) use crate::profile_retired::prof_child_exit;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_prompt as bt_prompt;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as save_search_patterns;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_clear_error as api_clear_error;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_free_object as api_free_object;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_copy_object as copy_object;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free as grid_free;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as ui_comp_remove_grid;
 pub(super) use crate::value::expression::evaluator::retired::last_set_msg;
@@ -685,7 +685,7 @@ entries! {
     autocmd_delete_event(group: i32, event: i32, pat: *const u8) -> i32 =
         registration::reovim_autocmd_delete_event[NO_HOST];
     autocmd_delete_id(id: i64) -> bool = registry::reovim_autocmd_delete_id[NO_HOST];
-    aucmd_handler_to_string(ac: *mut crate::api::autocmd::Command) -> *mut u8 =
+    aucmd_handler_to_string(ac: *mut crate::value::abi_types::Command) -> *mut u8 =
         registry::reovim_autocmd_handler_string[NO_HOST];
     may_trigger_vim_suspend_resume(suspend: bool) -> () = triggers::reovim_autocmd_suspend_resume[NO_HOST];
     do_autocmd_uienter(chanid: u64, attached: bool) -> () = triggers::reovim_autocmd_ui[NO_HOST];

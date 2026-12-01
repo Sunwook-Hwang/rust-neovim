@@ -11,14 +11,9 @@ use super::{
 };
 use ::core::ffi::c_void;
 
-use crate::api::{helpers, incoming, ui};
-
 // C globals and host tables the original initializers named, and the generated C
 // functions the static callbacks called; other modules spell some of them with other
 // pointee types.
-use crate::api::dispatch_retired::{
-    KeyDict_highlight_cterm_get_field, KeyDict_highlight_get_field,
-};
 use crate::upcalls_l6_ui::reovim_upcall_l6u_c_hl_attr_define as ui_call_hl_attr_define;
 
 /// `HLF_COUNT` and `MAX_TYPENR` (highlight_defs.h, vim_defs.h).
@@ -79,12 +74,7 @@ pub(super) unsafe extern "C" fn reovim_hl_cterm_definition(
     err: *mut ApiError,
 ) -> bool {
     unsafe {
-        helpers::entry_api_dict_to_keydict(
-            dict.cast(),
-            KeyDict_highlight_cterm_get_field,
-            values,
-            err,
-        )
+        crate::upcalls_l6_api::reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict.cast(), values, err)
     }
 }
 pub(super) unsafe extern "C" fn reovim_hl_define(
@@ -96,17 +86,17 @@ pub(super) unsafe extern "C" fn reovim_hl_define(
     unsafe { ui_call_hl_attr_define(i64::from(id), rgb, cterm, info) }
 }
 pub(super) unsafe extern "C" fn reovim_hl_remote_group(ui: *mut c_void, name: ApiString, id: i64) {
-    unsafe { ui::remote_ui_hl_group_set(ui.cast(), name, id) }
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_remote_ui_hl_group_set(ui.cast(), name, id) }
 }
 pub(super) unsafe extern "C" fn reovim_hl_convert_definition(
     dict: *mut c_void,
     values: ApiDict,
     err: *mut ApiError,
 ) -> bool {
-    unsafe { helpers::entry_api_dict_to_keydict(dict, KeyDict_highlight_get_field, values, err) }
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_hl_dict_to_keydict(dict, values, err) }
 }
 pub(super) unsafe extern "C" fn hl_invalid_attribute(err: *mut ApiError, id: i64) {
-    unsafe { incoming::reovim_api_indirect_reovim_hl_invalid_attribute(err, id) }
+    unsafe { crate::api::incoming::reovim_api_indirect_reovim_hl_invalid_attribute(err, id) }
 }
 pub(super) unsafe extern "C" fn hl_remote_define(
     ui: *mut c_void,
@@ -115,7 +105,9 @@ pub(super) unsafe extern "C" fn hl_remote_define(
     cterm: HlAttrs,
     info: ApiArray,
 ) {
-    unsafe { incoming::reovim_api_indirect_reovim_hl_remote_define(ui, id, rgb, cterm, info) }
+    unsafe {
+        crate::api::incoming::reovim_api_indirect_reovim_hl_remote_define(ui, id, rgb, cterm, info)
+    }
 }
 // SAFETY: the tables are immutable; their pointers name process-lifetime data and code.
 #[unsafe(no_mangle)]

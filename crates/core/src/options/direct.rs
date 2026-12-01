@@ -369,15 +369,17 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn clear_error(&self, err: *mut ApiError) {
-        unsafe { crate::api::helpers::reovim_api_api_clear_error_native(err) }
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(err) }
     }
     #[inline]
     pub(crate) unsafe fn command_clear_error(&self, err: *mut ApiError) {
-        unsafe { crate::api::helpers::reovim_api_api_clear_error_native(err) }
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(err) }
     }
     #[inline]
     pub(crate) unsafe fn create_namespace(&self) -> i32 {
-        unsafe { crate::api::extmark::reovim_api_create_anonymous_namespace_native() }
+        unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native()
+        }
     }
     #[inline]
     pub(crate) unsafe fn arena_dict(&self, arena: *mut c_void, size: usize) -> ApiDict {
@@ -397,7 +399,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn free_api_object(&self, obj: ApiObject) {
-        unsafe { crate::api::helpers::reovim_api_api_free_object_native(obj) }
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native(obj) }
     }
     #[inline]
     pub(crate) unsafe fn command_try_enter(&self, state: *mut c_void) {
@@ -430,7 +432,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_create_namespace(&self, name: ApiString) -> i64 {
-        unsafe { crate::api::extmark::reovim_api_create_namespace_native(name) }
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native(name) }
     }
 
     // ── Screen / Popup / Grid / Highlight / Indent / Fuzzy / Signs ──────────

@@ -1,15 +1,15 @@
 //! Autocommand storage owns reference release and stable deferred compaction.
 use crate::{
-    api::autocmd::{Command, Commands},
     garray::{ArrayHost, string_len},
     maps::{self, Map},
     script::api_object::ApiString,
+    value::abi_types::{Command, Commands},
     value::expression::{self, ExpressionHost},
 };
 use core::ptr;
 /// Drops one reference to `pat` and frees it with its text and cached name
 /// when none remain.
-pub(super) unsafe fn unref_pattern(pat: *mut crate::api::autocmd::Pattern) {
+pub(super) unsafe fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
     unsafe {
         (*pat).refs -= 1;
         if (*pat).refs == 0 {

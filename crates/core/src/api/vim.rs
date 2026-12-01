@@ -363,59 +363,9 @@ pub mod vim_hf {
 unsafe fn read<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.byte_add(offset).cast::<T>().read() }
 }
-pub(crate) fn integer(n: i64) -> Object {
-    Object {
-        kind: 2,
-        data: ApiData { integer: n },
-    }
-}
-pub(crate) fn boolean(b: bool) -> Object {
-    Object {
-        kind: 1,
-        data: ApiData { boolean: b },
-    }
-}
-pub(crate) fn string(s: String) -> Object {
-    Object {
-        kind: 4,
-        data: ApiData { string: s },
-    }
-}
-pub(crate) fn dictionary(d: Dict) -> Object {
-    Object {
-        kind: 6,
-        data: ApiData { dict: d },
-    }
-}
-unsafe fn cstring(p: *const u8) -> String {
-    unsafe {
-        String {
-            data: p.cast_mut(),
-            size: if p.is_null() {
-                0
-            } else {
-                CStr::from_ptr(p.cast()).count_bytes()
-            },
-        }
-    }
-}
-pub(crate) unsafe fn append(a: &mut Array, o: Object) {
-    unsafe {
-        assert!(a.size < a.capacity);
-        a.items.add(a.size).write(o);
-        a.size += 1;
-    }
-}
-pub(crate) unsafe fn put(d: &mut Dict, key: &'static CStr, o: Object) {
-    unsafe {
-        assert!(d.size < d.capacity);
-        d.items.add(d.size).write(Pair {
-            key: cstring(key.as_ptr().cast()),
-            value: o,
-        });
-        d.size += 1;
-    }
-}
+pub(crate) use crate::script::api_object::{
+    append, boolean, cstring, dictionary, integer, put, string,
+};
 unsafe fn validation(h: &Host, err: *mut Error, message: &[u8]) {
     unsafe { helpers::set_error(&*vim_hf::helpers(), err, 1, message) }
 }

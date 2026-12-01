@@ -76,22 +76,28 @@ unsafe fn ctx_execute(command: ApiString, error: *mut ApiError) -> ApiString {
     unsafe { crate::api::incoming::reovim_api_indirect_reovim_ctx_execute(command, error) }
 }
 unsafe fn ctx_clear_error(error: *mut ApiError) {
-    unsafe { crate::api::helpers::reovim_api_api_clear_error_native(error) }
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(error) }
 }
 unsafe fn ctx_object_to_vim(obj: ApiObject, tv: *mut Value, err: *mut ApiError) {
-    unsafe { crate::api::converter::reovim_api_object_to_vim_native(obj, tv, err) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native(obj, tv, err)
+    }
 }
 unsafe fn ctx_error(error: *mut ApiError, kind: i32, text: *const u8) {
     unsafe { crate::api::incoming::reovim_api_indirect_reovim_ctx_error(error, kind, text) }
 }
 unsafe fn ctx_string_to_array(text: ApiString, keep_empty: bool, arena: *mut Arena) -> ApiArray {
-    unsafe { crate::api::helpers::reovim_api_string_to_array_native(text, keep_empty, arena) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_string_to_array_native(
+            text, keep_empty, arena,
+        )
+    }
 }
 unsafe fn ctx_copy_array(array: ApiArray, arena: *mut Arena) -> ApiArray {
-    unsafe { crate::api::helpers::reovim_api_copy_array_native(array, arena) }
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_copy_array_native(array, arena) }
 }
 unsafe fn ctx_copy_object(object: ApiObject, arena: *mut Arena) -> ApiObject {
-    unsafe { crate::api::helpers::reovim_api_copy_object_native(object, arena) }
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_copy_object_native(object, arena) }
 }
 
 fn empty_string() -> ApiString {

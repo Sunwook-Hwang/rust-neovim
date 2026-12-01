@@ -95,7 +95,13 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn create_namespace(&self) -> unsafe extern "C" fn(ApiString) -> i64 {
-        crate::api::extmark::reovim_api_create_namespace_native
+        unsafe extern "C" fn create(name: ApiString) -> i64 {
+            // SAFETY: Same contract as the `extern "C"` API entry this pointer used to name.
+            unsafe {
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_create_namespace_native(name)
+            }
+        }
+        create
     }
     #[inline(always)]
     pub(crate) fn first_buffer(&self) -> *const *mut c_void {
@@ -103,7 +109,13 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn describe_namespace(&self) -> unsafe extern "C" fn(i32, *const u8) -> *const u8 {
-        crate::api::extmark::reovim_api_describe_ns_native
+        unsafe extern "C" fn describe(ns: i32, unknown: *const u8) -> *const u8 {
+            // SAFETY: Same contract as the `extern "C"` API entry this pointer used to name.
+            unsafe {
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_describe_ns_native(ns, unknown)
+            }
+        }
+        describe
     }
     #[inline(always)]
     pub(crate) fn expression(&self) -> *const value::expression::ExpressionHost {
