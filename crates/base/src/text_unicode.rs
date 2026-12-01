@@ -11,7 +11,7 @@ use crate::ffi::libc_ext::{strchr, strnlen, strstr};
 ///
 /// # Safety
 /// If `bufsize > 0` and `!dst.is_null()`, `dst` must be writable for `bufsize as usize` `i32`s.
-pub(crate) unsafe extern "C" fn reovim_utf8proc_decompose_casefold(
+pub unsafe extern "C" fn reovim_utf8proc_decompose_casefold(
     codepoint: i32,
     dst: *mut i32,
     bufsize: isize,
@@ -185,7 +185,7 @@ unsafe fn unit_info(p: *const u8, remaining: usize) -> (usize, usize) {
 }
 
 #[inline]
-pub(crate) unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
+pub unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
     // SAFETY: the caller supplies len readable bytes. Zero is an ASCII byte.
     // Unaligned word reads stay inside that region, including page boundaries.
     unsafe {
@@ -414,12 +414,12 @@ pub unsafe extern "C" fn reovim_text_bom_size(encoding: *const u8, bom: bool, bi
     }
 }
 #[inline]
-pub(crate) unsafe fn starts(p: *const u8, prefix: &[u8]) -> bool {
+pub unsafe fn starts(p: *const u8, prefix: &[u8]) -> bool {
     // SAFETY: prefix comparison stops on an earlier NUL/mismatch.
     unsafe { prefix.iter().enumerate().all(|(i, b)| *p.add(i) == *b) }
 }
 #[inline]
-pub(crate) unsafe fn equals(p: *const u8, text: &[u8]) -> bool {
+pub unsafe fn equals(p: *const u8, text: &[u8]) -> bool {
     // SAFETY: the NUL check is read only after matching the complete prefix.
     unsafe { starts(p, text) && *p.add(text.len()) == 0 }
 }
@@ -1037,7 +1037,7 @@ pub unsafe extern "C" fn entry_vim_memcpy_up(dst: *mut u8, src: *const u8, n: us
 }
 
 #[cfg(windows)]
-pub(crate) unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32 {
+pub unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32 {
     const UTF8PROC_CASEFOLD: i32 = 1 << 10;
     unsafe {
         reovim_text_utf_compare(

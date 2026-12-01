@@ -74,7 +74,7 @@ pub(crate) mod steel;
 // Upstream Ex IDs remain stable. Steel commands extend the end of the table.
 const EX_COMMAND_COUNT: i32 = 557 + if cfg!(feature = "steel") { 3 } else { 0 };
 pub mod text;
-pub mod text_unicode;
+pub use reovim_base::text_unicode;
 pub use reovim_base::unicode;
 pub use reovim_base::utf8;
 pub use reovim_base::utf8proc;

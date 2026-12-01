@@ -1,5 +1,5 @@
 // Neovim's STRICMP and STRNICMP use the platform C runtime.
-pub(crate) use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
+pub use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 
 #[cfg(test)]
 mod tests {

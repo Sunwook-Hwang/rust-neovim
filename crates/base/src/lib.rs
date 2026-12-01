@@ -27,6 +27,8 @@ pub mod memory_retired;
 pub mod mpack;
 pub mod render;
 pub mod sha256;
+pub mod text;
+pub mod text_unicode;
 pub mod unicode;
 pub mod upcalls;
 pub mod utf8;
