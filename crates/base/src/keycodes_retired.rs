@@ -3,22 +3,27 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-use crate::value::mbyte::retired::utf_composinglike;
+use crate::upcalls::{reovim_upcall_l0_get_var_value as get_var_value, vim_isprintc};
+
+unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut i32) -> bool {
+    // SAFETY: link-time upcall into `reovim-core` `utf_composinglike`.
+    unsafe { crate::upcalls::reovim_upcall_l0_utf_composinglike(p1, p2, state) }
+}
 #[inline]
 unsafe extern "C" fn xmalloc(size: usize) -> *mut c_void {
+    // SAFETY: caller upholds Neovim `xmalloc` contract.
     unsafe { crate::allocation::xmalloc(size) }
 }
 #[inline]
 unsafe extern "C" fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
+    // SAFETY: caller upholds Neovim `xrealloc` contract.
     unsafe { crate::allocation::xrealloc(ptr, size) }
 }
 
-use crate::value::expression::evaluator::vars::retired::entry_get_var_value as get_var_value;
-use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
-
 #[inline]
 unsafe extern "C" fn transchar(c: i32) -> *const u8 {
-    unsafe { crate::value::expression::text::retired::entry_transchar(c).cast_const() }
+    // SAFETY: link-time upcall into `reovim-core` `transchar`.
+    unsafe { crate::upcalls::reovim_upcall_l0_transchar(c) }
 }
 
 // SAFETY: `Name` and `KeyHost` hold immutable static table pointers and function pointers.
@@ -78,7 +83,7 @@ static MOD_MASK_TABLE: [Modifier; 10] = [
     },
 ];
 
-pub(crate) static MODIFIER_KEYS: [u8; 376] = [
+pub static MODIFIER_KEYS: [u8; 376] = [
     2, 38, 57, 64, 49, 2, 38, 48, 64, 50, 2, 42, 49, 64, 52, 2, 42, 50, 64, 53, 2, 42, 51, 64, 54,
     2, 42, 52, 107, 68, 2, 42, 53, 107, 76, 2, 42, 55, 64, 55, 4, 253, 88, 64, 55, 2, 42, 57, 64,
     57, 2, 42, 48, 64, 48, 2, 35, 49, 37, 49, 2, 35, 50, 107, 104, 4, 253, 87, 107, 104, 2, 35, 51,
@@ -1373,8 +1378,9 @@ unsafe extern "C" fn key_hash(name: *const u8, len: usize) -> i32 {
 }
 
 unsafe extern "C" fn key_message(message: *const u8) {
+    // SAFETY: `message` is a NUL-terminated static error string; `emsg` is an exported C symbol.
     unsafe {
-        crate::message::emsg(crate::os_shell::reovim_text_gettext(message));
+        crate::upcalls::emsg(message);
     }
 }
 

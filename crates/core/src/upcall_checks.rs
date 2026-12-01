@@ -283,6 +283,21 @@ const _: () = {
         reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes;
     let _: unsafe extern "C-unwind" fn(*const u8, usize) =
         crate::upcall_exports_l0::reovim_upcall_l0_siemsg_bytes;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8, *mut i32) -> bool =
+        reovim_base::upcalls::reovim_upcall_l0_utf_composinglike;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8, *mut i32) -> bool =
+        crate::upcall_exports_l0::reovim_upcall_l0_utf_composinglike;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool = reovim_base::upcalls::vim_isprintc;
+    let _: unsafe extern "C" fn(i32) -> bool =
+        crate::value::expression::text::retired::entry_vim_isprintc;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
+        reovim_base::upcalls::reovim_upcall_l0_get_var_value;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
+        crate::upcall_exports_l0::reovim_upcall_l0_get_var_value;
+    let _: unsafe extern "C-unwind" fn(i32) -> *const u8 =
+        reovim_base::upcalls::reovim_upcall_l0_transchar;
+    let _: unsafe extern "C-unwind" fn(i32) -> *const u8 =
+        crate::upcall_exports_l0::reovim_upcall_l0_transchar;
 };
 
 // L2 `reovim-storage` -> higher layers (`garray_retired` C exports).

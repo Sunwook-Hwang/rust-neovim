@@ -1,7 +1,7 @@
 //! String and character-table controllers borrow Neovim's buffers and options.
 use super::*;
 #[path = "text_retired.rs"]
-pub(crate) mod retired;
+pub mod retired;
 use crate::ffi::libc_ext::{strnlen, strrchr, strtoimax};
 use crate::unicode::reovim_utf_char2bytes as char_bytes;
 use crate::utf8::{reovim_utf_ptr2char as code, reovim_utf_ptr2len as char_len};

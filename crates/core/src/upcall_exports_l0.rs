@@ -50,3 +50,31 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, le
         crate::message::siemsg_bytes(bytes);
     }
 }
+
+/// # Safety
+/// `name` must point to a NUL-terminated Vim variable name.
+#[unsafe(export_name = "reovim_upcall_l0_get_var_value")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_get_var_value(name: *const u8) -> *mut u8 {
+    // SAFETY: forwards to internal `get_var_value` entry point.
+    unsafe { crate::value::expression::evaluator::vars::retired::entry_get_var_value(name) }
+}
+
+/// # Safety
+/// Returns a pointer to the static `transchar` buffer for character `c`.
+#[unsafe(export_name = "reovim_upcall_l0_transchar")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_transchar(c: i32) -> *const u8 {
+    // SAFETY: forwards to internal `transchar` entry point.
+    unsafe { crate::value::expression::text::retired::entry_transchar(c).cast_const() }
+}
+
+/// # Safety
+/// `p1`/`p2` point to UTF-8 sequences; `state` is optional composition state.
+#[unsafe(export_name = "reovim_upcall_l0_utf_composinglike")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_utf_composinglike(
+    p1: *const u8,
+    p2: *const u8,
+    state: *mut i32,
+) -> bool {
+    // SAFETY: forwards to internal `utf_composinglike` entry point.
+    unsafe { crate::value::mbyte::retired::utf_composinglike(p1, p2, state) }
+}

@@ -29,7 +29,7 @@ pub mod highlight;
 pub mod host_tables;
 pub mod input;
 pub use reovim_base::key_trace;
-pub mod keycodes;
+pub use reovim_base::keycodes;
 pub use reovim_storage::linematch;
 pub mod logging;
 pub use reovim_base::maps;

@@ -35,6 +35,7 @@ pub mod hash;
 pub mod hashtab;
 pub mod hashtab_retired;
 pub mod key_trace;
+pub mod keycodes;
 pub mod layout;
 pub mod libc_ext;
 pub mod maps;

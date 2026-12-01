@@ -24,4 +24,16 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l0_array_warn(kind: i32, a: usize, b: usize);
     /// `siemsg_bytes(...)` callback for `hashtab` internal error reporting.
     pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
+    /// `vim_isprintc(c)` of `value/expression/text_retired.rs`.
+    pub fn vim_isprintc(c: i32) -> bool;
+    /// `get_var_value(name)` callback for `keycodes_retired`.
+    pub fn reovim_upcall_l0_get_var_value(name: *const u8) -> *mut u8;
+    /// `transchar(c)` callback for `keycodes_retired`.
+    pub fn reovim_upcall_l0_transchar(c: i32) -> *const u8;
+    /// `utf_composinglike(p1, p2, state)` callback for `keycodes_retired`.
+    pub fn reovim_upcall_l0_utf_composinglike(
+        p1: *const u8,
+        p2: *const u8,
+        state: *mut i32,
+    ) -> bool;
 }
