@@ -1441,7 +1441,7 @@ const NFA_UNICODE: &[(i32, u16)] = &[
     (0xa7a8, 18),
     (0xa7a9, 58),
 ];
-pub(super) fn members(c: i32, nfa: bool) -> Option<&'static [i32]> {
+pub fn members(c: i32, nfa: bool) -> Option<&'static [i32]> {
     let index = if (0..128).contains(&c) {
         let ascii = if nfa { &NFA_ASCII } else { &BT_ASCII };
         let index = ascii[c as usize];

@@ -7,7 +7,7 @@ use crate::{
 };
 mod bt;
 mod cache;
-mod equivalence;
+use reovim_text::regex_equivalence as equivalence;
 mod nfa;
 mod substitute;
 use core::{

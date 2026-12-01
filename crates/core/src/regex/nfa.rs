@@ -1,8 +1,8 @@
 //! NFA state expansion and capture handling use the same borrowed executor state.
 #![allow(dead_code)]
 use super::*;
-mod op;
 use op::*;
+use reovim_text::regex_nfa_op as op;
 
 #[inline]
 pub(super) unsafe fn sub_equal(h: &RegexHost, a: *mut Sub, b: *mut Sub) -> bool {

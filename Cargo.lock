@@ -823,6 +823,7 @@ dependencies = [
  "reovim-base",
  "reovim-lpeg",
  "reovim-storage",
+ "reovim-text",
  "steel-core",
  "xdiff",
  "xxhash-rust",
@@ -843,6 +844,10 @@ version = "0.1.0"
 dependencies = [
  "reovim-base",
 ]
+
+[[package]]
+name = "reovim-text"
+version = "0.1.0"
 
 [[package]]
 name = "rustc-hash"
