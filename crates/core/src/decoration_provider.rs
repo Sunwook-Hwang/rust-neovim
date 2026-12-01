@@ -212,11 +212,7 @@ pub(crate) fn invoke_native_on_win(win: i32, buf: i32, top: i32, bot: i32) {
     });
 }
 
-#[repr(transparent)]
-pub struct SyncWrap<T>(pub T);
-// SAFETY: the tables are immutable; their pointers name process-lifetime Native objects that
-// are only used from the editor thread.
-unsafe impl<T> Sync for SyncWrap<T> {}
+pub use crate::value::abi_types::SyncWrap;
 
 // `reovim_message_core_host` is defined in `message::retired`; this is the one
 // re-export the rest of the crate names it through.

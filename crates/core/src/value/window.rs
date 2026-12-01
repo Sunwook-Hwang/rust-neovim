@@ -318,15 +318,10 @@ pub(super) use crate::command::ex_cmds_retired::reovim_buffer_command_host;
 pub(super) use crate::command::ex_cmds_retired::reovim_write_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_navigation_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
-pub(super) use crate::decoration_retired::reovim_decoration_host;
 pub(super) use crate::ex_eval::retired::reovim_ex_cleanup_host;
 #[cfg(unix)]
 use crate::ffi::libc_ext::{getgid, getuid};
 use crate::ffi::libc_ext::{qsort, strtol};
-pub(super) use crate::fileio::retired::reovim_file_pattern_host;
-pub(super) use crate::fold::retired::reovim_fold_host;
-pub(super) use crate::fold::retired::reovim_fold_mutation_host;
-pub(super) use crate::fold::retired::reovim_fold_query_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::input::buffer::retired::reovim_input_buffer_host;
 pub(super) use crate::input::complete::retired::reovim_complete_host;

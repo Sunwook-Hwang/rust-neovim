@@ -9,9 +9,6 @@ use core::ptr;
 use crate::autocmd::retired::reovim_autocmd_context_host;
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 use crate::command::ex_cmds_retired::reovim_write_host;
-use crate::fold::retired::reovim_fold_host;
-use crate::fold::retired::reovim_fold_mutation_host;
-use crate::fold::retired::reovim_fold_query_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::reovim_os_input_host;
@@ -2359,8 +2356,7 @@ export!(reovim_parse_winhl_opt, (value:*const u8, window:*mut c_void) -> bool, h
         if load::<i32>(window,WINDOW_WINHL_NAMESPACE) == 0 {
             *field::<i32>(window,WINDOW_WINHL_NAMESPACE) = h.create_namespace();
         } else {
-            let provider = crate::decoration::reovim_get_decor_provider(load(window,WINDOW_WINHL_NAMESPACE),true,PROVIDERS);
-            (*provider).hl_valid = (*provider).hl_valid.wrapping_add(1);
+            crate::upcalls_l2::reovim_upcall_l2_bump_decor_provider_hl_valid(load(window,WINDOW_WINHL_NAMESPACE));
         }
         namespace = load(window,WINDOW_WINHL_NAMESPACE);
         if load::<i32>(window,WINDOW_HIGHLIGHT_NAMESPACE) <= 0 { *field::<i32>(window,WINDOW_HIGHLIGHT_NAMESPACE) = namespace; }
@@ -2371,9 +2367,9 @@ export!(reovim_parse_winhl_opt, (value:*const u8, window:*mut c_void) -> bool, h
         let targets = &remaining[colon+1..];
         let highlight = targets.as_ptr();
         let length = targets.iter().position(|&c| c == b',').unwrap_or(targets.len());
-        let group = if length != 0 { crate::highlight_group::reovim_syn_check_group(highlight,length,h.highlight_groups()) } else { -1 };
+        let group = if length != 0 { crate::upcalls_l2::reovim_upcall_l2_syn_check_group(highlight,length) } else { -1 };
         if group == 0 { return false; }
-        let link = if colon != 0 { crate::highlight_group::reovim_syn_check_group(remaining.as_ptr(),colon,h.highlight_groups()) } else { 0 };
+        let link = if colon != 0 { crate::upcalls_l2::reovim_upcall_l2_syn_check_group(remaining.as_ptr(),colon) } else { 0 };
         if link == 0 { return false; }
         if !window.is_null() {
             let attributes = crate::script::api_object::HlAttrs { rgb_ae_attr:0x4000,cterm_ae_attr:0,rgb_fg_color:-1,rgb_bg_color:-1,rgb_sp_color:-1,cterm_fg_color:0,cterm_bg_color:0,hl_blend:-1,url:-1 };

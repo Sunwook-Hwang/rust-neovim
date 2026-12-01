@@ -29,13 +29,13 @@ pub(crate) use crate::startup::globals_retired::p_ssl;
 
 pub(super) use crate::upcalls::{nlua_call_ref, nlua_set_sctx};
 // `forward_slash()` (BACKSLASH_IN_FILENAME) is the fileio kernel itself.
-#[cfg(windows)]
-pub(super) use crate::fileio::reovim_fileio_forward_slash as forward_slash;
 use crate::ui::retired::msg::{
     give_warning, msg_advance, msg_clr_eos, msg_end, msg_ext_set_kind, msg_outtrans, msg_puts,
     msg_puts_hl, msg_puts_title, msg_start, verbose_enter_scroll, verbose_leave_scroll,
 };
 pub(super) use crate::ui::retired::msg::{verbose_enter, verbose_leave};
+#[cfg(windows)]
+pub(super) use crate::upcalls_l2::reovim_upcall_l2_fileio_forward_slash as forward_slash;
 
 unsafe extern "C" fn emsg(a0: *const u8) -> bool {
     unsafe { crate::message::emsg(a0) }
@@ -52,9 +52,6 @@ pub(super) use crate::command::ex_docmd_retired::get_pressedreturn;
 pub(super) use crate::command::ex_docmd_retired::set_pressedreturn;
 pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 pub(super) use crate::ex_eval::retired::c_should_abort as should_abort;
-pub(super) use crate::fileio::retired::c_check_timestamps as check_timestamps;
-pub(super) use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
-pub(super) use crate::fileio::retired::c_match_file_pat as match_file_pat;
 pub(super) use crate::input::buffer::retired::restoreRedobuff;
 pub(super) use crate::input::buffer::retired::saveRedobuff;
 pub(super) use crate::input::complete::retired::ins_compl_active;
@@ -66,6 +63,9 @@ pub(super) use crate::storage::buffer_retired::buflist_findnr;
 pub(super) use crate::storage::buffer_retired::bufref_valid;
 pub(super) use crate::storage::buffer_retired::do_modelines;
 pub(super) use crate::ui::retired::ui_call_win_hide;
+pub(super) use crate::upcalls_l2::reovim_upcall_l2_check_timestamps as check_timestamps;
+pub(super) use crate::upcalls_l2::reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat;
+pub(super) use crate::upcalls_l2::reovim_upcall_l2_match_file_pat as match_file_pat;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regcomp as vim_regcomp;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regfree as vim_regfree;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;

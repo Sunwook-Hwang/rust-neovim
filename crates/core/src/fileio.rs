@@ -18,6 +18,7 @@ pub(crate) mod retired;
 pub(crate) use reovim_storage::fileio_stdio as stdio;
 pub(crate) use retired::{c_modname, c_vim_rename};
 mod timestamps;
+pub(crate) mod upcall_exports;
 
 pub(crate) use read::lifecycle_host;
 pub(crate) use stdio::vim_fgets;

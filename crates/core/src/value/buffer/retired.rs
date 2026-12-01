@@ -11,9 +11,7 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 pub(super) use crate::autocmd::block_autocmds;
 use crate::autocmd::unblock_autocmds;
 pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
-use crate::extmark::native::extmark_splice_cols;
 use crate::paths::retired::entry_path_with_url as path_with_url;
-use crate::signs::retired::{buf_has_signs, get_buffer_signs};
 use crate::storage::buffer_retired::{
     bt_nofilename, bt_prompt, buf_ensure_loaded, buflist_add, buflist_findlnum,
     buflist_findname_exp, buflist_findnr, buflist_new, bufref_valid, set_bufref,
@@ -28,6 +26,11 @@ use crate::storage::undo::retired::{
 };
 pub(super) use crate::storage::undo::retired::{
     entry_u_save as u_save, entry_u_savesub as u_savesub, entry_u_sync as u_sync,
+};
+use crate::upcalls_l2::{
+    reovim_upcall_l2_buf_has_signs as buf_has_signs,
+    reovim_upcall_l2_extmark_splice_cols as extmark_splice_cols,
+    reovim_upcall_l2_get_buffer_signs as get_buffer_signs,
 };
 use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::{
     get_buf_arg, tv_get_buf, tv_get_buf_from_arg,

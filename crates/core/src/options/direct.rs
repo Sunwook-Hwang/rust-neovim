@@ -518,34 +518,21 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn invalidate_blends(&self) {
-        unsafe {
-            crate::highlight::core::abi::reovim_hlcore_hl_invalidate_blends(
-                (*super::PROVIDERS).highlight(),
-            )
-        }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_hl_invalidate_blends() }
     }
     #[inline]
     pub(crate) unsafe fn define_highlight(&self, ns: i32, id: i32, attrs: HlAttrs, link: i32) {
         unsafe {
-            crate::highlight::core::abi::reovim_hlcore_ns_hl_def(
-                ns,
-                id,
-                attrs,
-                link,
-                ptr::null_mut(),
-                (*super::PROVIDERS).highlight(),
-            )
+            crate::upcalls_l2::reovim_upcall_l2_ns_hl_def(ns, id, attrs, link, ptr::null_mut())
         }
     }
     #[inline]
     pub(crate) unsafe fn init_highlight(&self, both: bool, reset: bool) {
-        unsafe {
-            crate::highlight_group::reovim_init_highlight(both, reset, self.highlight_groups())
-        }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_init_highlight(both, reset) }
     }
     #[inline]
     pub(crate) unsafe fn highlight_changed(&self) {
-        unsafe { crate::highlight_group::reovim_highlight_changed(self.highlight_groups()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_highlight_changed() }
     }
     #[inline]
     pub(crate) unsafe fn popup_drawn(&self) -> bool {
@@ -669,13 +656,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn completion_sign_context(&self, xp: *mut c_void, arg: *mut u8) {
-        unsafe {
-            crate::signs::abi::reovim_sign_set_context_in_sign_cmd(
-                xp,
-                arg,
-                (*self.completion_status()).signs(),
-            )
-        }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd(xp, arg) }
     }
 
     // ── Messages & UI (reached via self.screen.messages / .ui) ──────────────
@@ -1600,31 +1581,31 @@ impl OptionHost {
     // ── Fold / Storage / Memline / Undo / Normal Mode / Extmark ─────────────
     #[inline]
     pub(crate) unsafe fn fold_expression(&self, w: *mut c_void) -> bool {
-        unsafe { crate::fold::reovim_fold_method_expr(w, &raw const reovim_fold_host) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_expr(w) }
     }
     #[inline]
     pub(crate) unsafe fn fold_indent(&self, w: *mut c_void) -> bool {
-        unsafe { crate::fold::reovim_fold_method_indent(w, &raw const reovim_fold_host) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_indent(w) }
     }
     #[inline]
     pub(crate) unsafe fn fold_marker(&self, w: *mut c_void) -> bool {
-        unsafe { crate::fold::reovim_fold_method_marker(w, &raw const reovim_fold_host) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_marker(w) }
     }
     #[inline]
     pub(crate) unsafe fn fold_diff(&self, w: *mut c_void) -> bool {
-        unsafe { crate::fold::reovim_fold_method_diff(w, &raw const reovim_fold_host) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_diff(w) }
     }
     #[inline]
     pub(crate) unsafe fn fold_syntax(&self, w: *mut c_void) -> bool {
-        unsafe { crate::fold::reovim_fold_method_syntax(w, &raw const reovim_fold_host) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_method_syntax(w) }
     }
     #[inline]
     pub(crate) unsafe fn fold_update(&self, w: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_update_all(w, &raw const reovim_fold_mutation_host) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_update_all(w) }
     }
     #[inline]
     pub(crate) unsafe fn new_fold_level(&self) {
-        unsafe { crate::fold::reovim_fold_new_level(&raw const reovim_fold_query_host) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_new_level() }
     }
     #[inline]
     pub(crate) unsafe fn prompt_buffer(&self, b: *mut c_void) -> bool {
@@ -1811,7 +1792,8 @@ impl OptionHost {
         ur: i32,
         uc: i32,
     ) -> bool {
-        unsafe { crate::extmark::abi::reovim_em_extmark_clear(buf, ns, lr, lc, ur, uc) }
+        // SAFETY: caller upholds buffer pointer and range preconditions of `extmark_clear`.
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_extmark_clear(buf, ns, lr, lc, ur, uc) }
     }
 
     // ── Autocmd / Regex / Parser / Write / Arena / Env ──────────────────────

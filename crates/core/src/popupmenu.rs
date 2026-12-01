@@ -2073,12 +2073,12 @@ unsafe fn redraw(config: *mut c_void) {
                 let blend = crate::highlight_group::reovim_syn_check_group(
                     c"PmenuShadow".as_ptr().cast(),
                     11,
-                    options.highlight_groups(),
+                    &raw const crate::highlight_group::retired::reovim_highlight_group_host,
                 );
                 let through = crate::highlight_group::reovim_syn_check_group(
                     c"PmenuShadowThrough".as_ptr().cast(),
                     18,
-                    options.highlight_groups(),
+                    &raw const crate::highlight_group::retired::reovim_highlight_group_host,
                 );
                 let ids = config
                     .cast::<u8>()

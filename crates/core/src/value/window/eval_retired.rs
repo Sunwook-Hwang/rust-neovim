@@ -1103,7 +1103,7 @@ unsafe extern "C" fn event_ignored(a0: i32, a1: *mut u8) -> bool {
     unsafe { crate::autocmd::retired::event_ignored(a0, a1) }
 }
 unsafe extern "C" fn hasFolding(a0: *mut c_void, a1: i32, a2: *mut i32, a3: *mut i32) -> bool {
-    unsafe { crate::fold::retired::entry_hasFolding(a0, a1, a2, a3) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_has_folding(a0, a1, a2, a3) }
 }
 use crate::terminal::retired::c_terminal_check_size as terminal_check_size;
 unsafe extern "C" fn bufIsChanged(a0: *mut c_void) -> bool {
@@ -1148,8 +1148,8 @@ pub(crate) unsafe extern "C" fn fix_fname(a0: *const u8) -> *mut u8 {
 pub(crate) unsafe extern "C" fn reset_VIsual_and_resel() {
     unsafe { crate::value::normal_mode::retired::entry_reset_VIsual_and_resel() }
 }
-use crate::diff::retired::diff_clear;
 use crate::ui::retired::ui_has;
+use crate::upcalls_l2::reovim_upcall_l2_diff_clear as diff_clear;
 unsafe extern "C" fn set_bufref(a0: *mut c_void, a1: *mut c_void) {
     unsafe { crate::storage::buffer_retired::set_bufref(a0.cast(), a1) }
 }
@@ -1157,7 +1157,7 @@ unsafe extern "C" fn do_autocmd_dirchanged(a0: *mut u8, a1: i32, a2: i32, a3: bo
     unsafe { crate::paths::file_search::do_autocmd_dirchanged(a0, a1, a2, a3) }
 }
 unsafe extern "C" fn shorten_fnames(a0: i32) {
-    unsafe { crate::fileio::retired::c_shorten_fnames(a0) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_shorten_fnames(a0) }
 }
 unsafe extern "C" fn alist_unlink(a0: *mut c_void) {
     unsafe { crate::arglist::retired::alist_unlink(a0.cast()) }
@@ -1193,10 +1193,11 @@ unsafe extern "C" fn readfile(
     a6: i32,
     a7: bool,
 ) -> i32 {
-    unsafe { crate::fileio::retired::c_readfile(a0, a1, a2, a3, a4, a5.cast(), a6, a7) }
+    // SAFETY: caller upholds `readfile` FFI pointer and flag preconditions.
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_readfile(a0, a1, a2, a3, a4, a5.cast(), a6, a7) }
 }
 unsafe extern "C" fn time_differs(a0: *const c_void, a1: i64, a2: i64) -> bool {
-    unsafe { crate::fileio::retired::c_time_differs(a0.cast(), a1, a2) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_time_differs(a0, a1, a2) }
 }
 unsafe extern "C" fn file_pat_to_reg_pat(
     a0: *const u8,
@@ -1204,16 +1205,16 @@ unsafe extern "C" fn file_pat_to_reg_pat(
     a2: *mut u8,
     a3: i32,
 ) -> *mut u8 {
-    unsafe { crate::fileio::retired::c_file_pat_to_reg_pat(a0, a1, a2, a3) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_file_pat_to_reg_pat(a0, a1, a2, a3) }
 }
 unsafe extern "C" fn buf_check_timestamp(a0: *mut c_void) -> i32 {
-    unsafe { crate::fileio::retired::c_buf_check_timestamp(a0) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_buf_check_timestamp(a0) }
 }
 unsafe extern "C" fn parse_spelllang(a0: *mut c_void) -> *mut u8 {
     unsafe { crate::upcalls_l3::reovim_upcall_l3_parse_spelllang(a0) }
 }
 unsafe extern "C" fn prep_exarg(a0: *mut c_void, a1: *const c_void) {
-    unsafe { crate::fileio::retired::c_prep_exarg(a0.cast(), a1) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_prep_exarg(a0.cast(), a1) }
 }
 unsafe extern "C" fn reovim_text_gettext(a0: *const u8) -> *const u8 {
     unsafe {
@@ -1227,22 +1228,26 @@ unsafe extern "C" fn autowrite(a0: *mut c_void, a1: bool) -> i32 {
 }
 unsafe extern "C" fn filemess(a0: *mut c_void, a1: *mut u8, a2: *mut u8) {
     unsafe {
-        crate::fileio::retired::c_filemess(a0, a1.cast_const().cast(), a2.cast_const().cast())
+        crate::upcalls_l2::reovim_upcall_l2_filemess(
+            a0,
+            a1.cast_const().cast(),
+            a2.cast_const().cast(),
+        )
     }
 }
-use crate::fileio::retired::c_need_conversion as need_conversion;
+use crate::upcalls_l2::reovim_upcall_l2_need_conversion as need_conversion;
 unsafe extern "C" fn add_quoted_fname(a0: *mut u8, a1: usize, a2: *const c_void, a3: *const u8) {
-    unsafe { crate::fileio::retired::c_add_quoted_fname(a0, a1, a2, a3) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_add_quoted_fname(a0, a1, a2, a3) }
 }
 unsafe extern "C" fn msg_add_lines(a0: i32, a1: i32, a2: i64) {
-    unsafe { crate::fileio::retired::c_msg_add_lines(a0, a1, a2) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_msg_add_lines(a0, a1, a2) }
 }
 unsafe extern "C" fn buf_store_file_info(a0: *mut c_void, a1: *mut c_void) {
-    unsafe { crate::fileio::retired::c_buf_store_file_info(a0, a1.cast_const().cast()) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_buf_store_file_info(a0, a1.cast_const()) }
 }
-pub(crate) use crate::diff::retired::diffopt_closeoff;
-pub(crate) use crate::diff::retired::diffopt_hiddenoff;
-pub(crate) use crate::fileio::retired::c_get_fio_flags as get_fio_flags;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffopt_closeoff as diffopt_closeoff;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffopt_hiddenoff as diffopt_hiddenoff;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_fio_flags as get_fio_flags;
 pub(crate) use crate::value::expression::evaluator::capture::capture_funcs_retired::execute_common;
 pub(crate) unsafe extern "C" fn get_local_additions() {
     unsafe { crate::command::help::retired::get_local_additions() }
@@ -1250,19 +1255,22 @@ pub(crate) unsafe extern "C" fn get_local_additions() {
 pub(crate) unsafe extern "C" fn grab_file_name(a0: i32, a1: *mut i32) -> *mut u8 {
     unsafe { crate::paths::file_search::grab_file_name(a0, a1) }
 }
-pub(crate) use crate::fileio::retired::c_modname as modname;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_modname as modname;
 pub(crate) unsafe extern "C" fn msg_add_fileformat(a0: i32) -> bool {
-    unsafe { crate::fileio::retired::c_msg_add_fileformat(a0) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_msg_add_fileformat(a0) }
 }
 pub(crate) unsafe extern "C" fn set_rw_fname(a0: *mut u8, a1: *mut u8) -> i32 {
     unsafe {
-        crate::fileio::retired::c_set_rw_fname(a0.cast_const().cast(), a1.cast_const().cast())
+        crate::upcalls_l2::reovim_upcall_l2_set_rw_fname(
+            a0.cast_const().cast(),
+            a1.cast_const().cast(),
+        )
     }
 }
 pub(crate) use crate::completion::ex_getln_retired::c_text_locked_msg as text_locked_msg;
-pub(crate) use crate::fileio::retired::c_vim_rename as vim_rename;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_vim_rename as vim_rename;
 pub(crate) unsafe extern "C" fn vim_tempname() -> *mut u8 {
-    unsafe { crate::fileio::retired::c_vim_tempname() }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_vim_tempname() }
 }
 
 #[unsafe(export_name = "reovim_window_host")]

@@ -260,11 +260,19 @@ pub(crate) mod direct {
     };
 
     pub(crate) unsafe fn highlight_init() {
-        unsafe { reovim_hlcore_highlight_init(crate::host_tables::highlight_core()) }
+        unsafe {
+            reovim_hlcore_highlight_init(&raw const super::retired::reovim_highlight_core_host)
+        }
     }
 
     pub(crate) unsafe fn hl_add_url(attr: i32, url: *const u8) -> i32 {
-        unsafe { reovim_hlcore_hl_add_url(attr, url, crate::host_tables::highlight_core()) }
+        unsafe {
+            reovim_hlcore_hl_add_url(
+                attr,
+                url,
+                &raw const super::retired::reovim_highlight_core_host,
+            )
+        }
     }
 
     pub(crate) unsafe fn hl_combine_attr(char_attr: i32, prim_attr: i32) -> i32 {
@@ -272,12 +280,17 @@ pub(crate) mod direct {
             reovim_hlcore_hl_combine_attr(
                 char_attr,
                 prim_attr,
-                crate::host_tables::highlight_core(),
+                &raw const super::retired::reovim_highlight_core_host,
             )
         }
     }
 
     pub(crate) unsafe fn hl_get_term_attr(aep: *mut HlAttrs) -> i32 {
-        unsafe { reovim_hlcore_hl_get_term_attr(aep, crate::host_tables::highlight_core()) }
+        unsafe {
+            reovim_hlcore_hl_get_term_attr(
+                aep,
+                &raw const super::retired::reovim_highlight_core_host,
+            )
+        }
     }
 }

@@ -6472,7 +6472,14 @@ pub(crate) mod direct {
     use super::reovim_regtilde;
 
     pub(crate) unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
-        unsafe { reovim_regtilde(source, magic, preview, &raw const crate::regex::reovim_regex_host) }
+        unsafe {
+            reovim_regtilde(
+                source,
+                magic,
+                preview,
+                &raw const crate::regex::reovim_regex_host,
+            )
+        }
     }
 }
 

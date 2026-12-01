@@ -136,8 +136,11 @@ pub(super) unsafe fn c_stderr() -> *mut c_void {
     unsafe { stderr }
 }
 
-pub(super) use crate::diff::retired::diffopt_horizontal;
 pub(super) use crate::input::os::retired::os_isatty;
+pub(super) fn diffopt_horizontal() -> bool {
+    // SAFETY: Reading `diffopt_horizontal` flag has no preconditions.
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_diffopt_horizontal() }
+}
 
 pub(super) unsafe fn time_init(fname: *const c_char, proc_name: *const c_char) {
     unsafe { crate::profile_retired::time_init(fname.cast(), proc_name.cast()) }
@@ -571,7 +574,7 @@ pub(super) unsafe fn entry_list_swap_files() {
 
 // Direct Rust owners for helpers retired from the C side.
 unsafe fn diff_win_options(wp: *mut c_void, addbuf: bool) {
-    unsafe { crate::diff::windows::diff_win_options(wp, addbuf) }
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_diff_win_options(wp, addbuf) }
 }
 unsafe fn set_vim_var_nr(idx: c_int, val: i64) {
     unsafe { crate::value::expression::evaluator::vars::set_vim_var_nr(idx, val) }

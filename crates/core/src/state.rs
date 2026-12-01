@@ -119,11 +119,13 @@ mod terminal;
 mod terminfo;
 mod tui;
 
+mod upcall_checks_l2;
 mod upcall_checks_l3;
 pub mod upcall_exports_l0;
 pub mod upcall_exports_l2;
 pub mod upcall_exports_l3;
 pub mod upcalls;
+pub(crate) mod upcalls_l2;
 pub(crate) mod upcalls_l3;
 pub mod upcalls_l8_l9;
 

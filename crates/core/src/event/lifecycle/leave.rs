@@ -7,8 +7,8 @@ use crate::{
     os_shell::message_host,
     os_signal::reovim_signal_reject_deadly as signal_reject_deadly,
     profile::time_finish,
-    shada::write_file as shada_write_file,
     storage::memline::lifecycle as memline_lifecycle,
+    upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file,
     value::{
         expression::evaluator::{
             gc::collect as garbage_collect, userfunc::invoke_all_defer_native as invoke_all_defer,

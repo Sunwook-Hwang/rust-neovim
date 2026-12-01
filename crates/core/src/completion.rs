@@ -2998,7 +2998,7 @@ internal!(reovim_ui_ext_cmdline_show, (line:*mut c_void) -> (), h, {
             let chunk=(*colors).items.add(index).read();
             let attribute=if chunk.highlight==0 { 0 } else {
                 let mut optional=false;
-                crate::highlight_group::reovim_syn_ns_id2attr(-1,chunk.highlight,&mut optional,h.highlight_groups())
+                crate::highlight_group::reovim_syn_ns_id2attr(-1,chunk.highlight,&mut optional,&raw const crate::highlight_group::retired::reovim_highlight_group_host)
             };
             assert!(chunk.end>=chunk.start);
             let text=ApiString{data:command_load::<*mut u8>(h,line,0).add(chunk.start as usize),size:(chunk.end-chunk.start) as usize};
@@ -3877,7 +3877,7 @@ internal!(reovim_color_expr_cmdline, (line:*const c_void,colored:*mut c_void) ->
         let chunk=colors.items.add(index).read();
         assert!(chunk.start<i32::MAX as usize);assert!(chunk.end<i32::MAX as usize);
         if chunk.start!=previous { command_color_push(h,output,previous as i32,chunk.start as i32,0); }
-        let highlight=crate::highlight_group::reovim_syn_name2id_len(chunk.group,bytes(chunk.group).len(),h.highlight_groups());
+        let highlight=crate::highlight_group::reovim_syn_name2id_len(chunk.group,bytes(chunk.group).len(),&raw const crate::highlight_group::retired::reovim_highlight_group_host);
         command_color_push(h,output,chunk.start as i32,chunk.end as i32,highlight);
         previous=chunk.end;
     }
@@ -3989,7 +3989,7 @@ internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, h, {
             let mut number=[0u8;65];
             let group=crate::value::reovim_tv_get_string_buf_chk(v,ptr::addr_of!((*(*chunk).last).value),number.as_mut_ptr());
             if group.is_null() { failed=true;break 'work; }
-            let highlight=crate::highlight_group::reovim_syn_name2id_len(group,bytes(group).len(),h.highlight_groups());
+            let highlight=crate::highlight_group::reovim_syn_name2id_len(group,bytes(group).len(),&raw const crate::highlight_group::retired::reovim_highlight_group_host);
             command_color_push(h,colors,start as i32,end as i32,highlight);
             index+=1;item=(*item).next;
         }
@@ -4383,7 +4383,7 @@ export!(reovim_set_context_by_cmdname, (command:*const u8,index:i32,xp:*mut c_vo
         16 => { crate::options::retired::set_context_for_expression(xp,argument,index); } // EXPRESSION
         17 => return reovim_set_context_in_unlet_cmd(xp,argument,h), // UNLET
         18 => { crate::syntax::reovim_set_context_in_echohl_cmd(xp,argument,&raw const crate::syntax::reovim_syntax_host); } // ECHOHL
-        19 => { crate::highlight_group::reovim_set_context_in_highlight_cmd(xp.cast(),argument,h.highlight_groups()); } // HIGHLIGHT
+        19 => { crate::highlight_group::reovim_set_context_in_highlight_cmd(xp.cast(),argument,&raw const crate::highlight_group::retired::reovim_highlight_group_host); } // HIGHLIGHT
         20 => { h.completion_sign_context(xp,argument.cast_mut()); } // SIGN
         21 => { if let Some(space)=bytes(argument).iter().rposition(|&byte|byte==b' ') { argument=argument.add(space+1); }*field::<i32>(xp,crate::options::EXPAND_CONTEXT)=rule.context;*field::<*const u8>(xp,crate::options::EXPAND_PATTERN)=argument; } // LAST_ARGUMENT
         22 => return h.completion_map_context(xp,command.cast_mut(),argument.cast_mut(),force,rule.context & 2!=0,rule.context & 1!=0,index), // MAP

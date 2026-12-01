@@ -502,9 +502,8 @@ unsafe fn parse_border(style: Object, c: *mut Config, e: *mut Error) {
                     }
                     c.border_hl_ids = [0; 8];
                     if name == b"shadow" {
-                        let groups = (*(*(&raw const reovim_grid_host).cast::<GridHost>())
-                            .options())
-                        .highlight_groups();
+                        let groups =
+                            &raw const crate::highlight_group::retired::reovim_highlight_group_host;
                         let blend = crate::highlight_group::reovim_syn_check_group(
                             c"FloatShadow".as_ptr().cast(),
                             11,

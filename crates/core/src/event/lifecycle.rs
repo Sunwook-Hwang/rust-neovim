@@ -78,7 +78,8 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::runtime::script_bytes::dump_source_stats();
     #[cfg(feature = "steel")]
     crate::upcalls_l8_l9::dump_filetype_stats();
-    crate::highlight::core::dump_hl_inspect_stats();
+    // SAFETY: Exit-time L2 highlight stats dump has no preconditions.
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_dump_hl_inspect_stats() };
     crate::options::dump_set_option_copy_stats();
     crate::api::native_call::dump_dispatch_stats();
     crate::autocmd::engine::dump_fire_stats();

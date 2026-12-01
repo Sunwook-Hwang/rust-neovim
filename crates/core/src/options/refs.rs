@@ -260,9 +260,6 @@ pub(crate) const INSECURE_LOCAL_FIELDS: *const LocalOptionField =
 /// `reovim_insecure_global_fields`
 pub(crate) const INSECURE_GLOBAL_FIELDS: *const LocalOptionField =
     crate::options::retired::INSECURE_GLOBAL_FIELDS.as_ptr();
-/// `&reovim_decor_provider_host`
-pub(crate) const PROVIDERS: *const crate::decoration::ProviderHost =
-    (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST.0).cast();
 /// `reovim_option_number_rules`
 pub(crate) const NUMBER_RULES: *const NumberRule =
     crate::options::retired::OPTION_NUMBER_RULES.as_ptr();

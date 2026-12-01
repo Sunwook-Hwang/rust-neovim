@@ -177,7 +177,7 @@ pub unsafe fn highlight_core() -> *const crate::highlight::core::Host {
 }
 
 pub unsafe fn highlight_group() -> *const crate::highlight_group::GroupHost {
-    unsafe { (*option()).highlight_groups() }
+    (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast()
 }
 
 pub unsafe fn mouse() -> *const crate::cursor::mouse::Host {

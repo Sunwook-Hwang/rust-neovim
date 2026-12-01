@@ -4,9 +4,9 @@
 use super::{globals_retired, main_retired as host};
 use crate::{
     command::services::do_cmdline_cmd,
-    fileio::read::readfile,
     storage::buffer::buf_is_empty,
     ui::retired::ui_call_error_exit,
+    upcalls_l2::reovim_upcall_l2_readfile as readfile,
     upcalls_l3::reovim_upcall_l3_qf_init as qf_init,
     value::window::frame::direct::{
         buflist_new, handle_swap_exists, open_buffer, set_buflisted, set_curbuf,

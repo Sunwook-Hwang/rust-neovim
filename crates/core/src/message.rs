@@ -1451,7 +1451,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
         let mut saved_text = text;
         let mut saved_column = *h.column();
         let attr = if highlight != 0 {
-            crate::highlight_group::boundary::reovim_group_syn_id2attr(highlight)
+            crate::upcalls_l2::reovim_upcall_l2_group_syn_id2attr(highlight)
         } else {
             0
         };
@@ -1491,11 +1491,8 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
             *h.column() = if last.is_some() { 0 } else { *h.column() } + col;
             return;
         }
-        let print_attr = crate::highlight::core::hl_combine_attr(
-            grid_highlight(h),
-            attr,
-            &*(*h.grids()).highlight(),
-        );
+        let print_attr =
+            crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(h), attr);
         validate_grid(h);
         *h.command_drawn() = *h.redrawing_command();
         let mut pending = -1;
@@ -1753,11 +1750,7 @@ export!(reovim_disp_sb_line,(row:i32,chunk:*mut Scroll)->*mut Scroll,h,{display_
 unsafe fn more_message(full: bool, h: &Host) {
     unsafe {
         let attr = *(*(*h.grids()).default_hl()).add(retired::HLF_M as usize);
-        let attr = crate::highlight::core::hl_combine_attr(
-            grid_highlight(h),
-            attr,
-            &*(*h.grids()).highlight(),
-        );
+        let attr = crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(h), attr);
         crate::grid::controller::abi::reovim_grid_grid_line_start(
             h.view(),
             *h.rows() - 1,
@@ -1996,9 +1989,8 @@ unsafe fn start(h: &Host) {
             *h.kept() = ptr::null_mut();
             *h.file_info() = false;
         }
-        let groups = h.groups();
-        if *(*groups).need_changed() {
-            crate::highlight_group::reovim_highlight_changed(groups);
+        if *(&raw const crate::startup::globals_retired::need_highlight_changed).cast::<bool>() {
+            crate::upcalls_l2::reovim_upcall_l2_highlight_changed();
         }
         if *h.need_clear() || (*h.command_height() == 0 && *h.redrawing_command()) {
             *h.need_clear() = false;
@@ -2469,7 +2461,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             (*h.prompt_input()).set_mouse();
             *h.command_row() = *h.message_row();
             if *h.need_timestamps() {
-                crate::fileio::retired::c_check_timestamps(0);
+                crate::upcalls_l2::reovim_upcall_l2_check_timestamps(0);
             }
             if *h.command_height() == 0 && !*(*h.ui()).extensions().add(4) && *h.scrolled() == 0 {
                 validate_grid(h);
@@ -2979,10 +2971,9 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData, h: &Host
                 None
             };
             let highlight = name.map_or(0, |name| {
-                crate::highlight_group::reovim_syn_check_group(
+                crate::upcalls_l2::reovim_upcall_l2_syn_check_group(
                     name.as_ptr().cast(),
                     name.to_bytes().len(),
-                    h.groups(),
                 )
             });
             highlighted_push(
@@ -3011,10 +3002,9 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData, h: &Host
                 (*data).percent,
             );
             let text = copied_string(api_string(buffer.as_ptr()), h);
-            let highlight = crate::highlight_group::reovim_syn_check_group(
+            let highlight = crate::upcalls_l2::reovim_upcall_l2_syn_check_group(
                 c"WarningMsg".as_ptr().cast(),
                 10,
-                h.groups(),
             );
             highlighted_push(&mut updated, Chunk { text, highlight }, h);
         }
@@ -3259,7 +3249,7 @@ unsafe fn history_command(
                     let chunk = *(*item).message.items.add(i);
                     let mut part = empty_array();
                     let attr = if chunk.highlight != 0 {
-                        crate::highlight_group::boundary::reovim_group_syn_id2attr(chunk.highlight)
+                        crate::upcalls_l2::reovim_upcall_l2_group_syn_id2attr(chunk.highlight)
                     } else {
                         0
                     };

@@ -709,7 +709,7 @@ pub unsafe extern "C" fn reovim_ui_comp_syn_init(
 pub(crate) unsafe fn ui_comp_syn_init() {
     unsafe {
         reovim_ui_comp_syn_init(
-            crate::host_tables::highlight_group(),
+            &raw const crate::highlight_group::retired::reovim_highlight_group_host,
             crate::host_tables::compositor(),
         )
     }

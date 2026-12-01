@@ -10,15 +10,14 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 use crate::completion::{CommandContextRule, CommandKeyRule};
-use crate::decoration_provider::SyncWrap;
 pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::FormatArg::{self, Signed, Str};
 use crate::message::{semsg_fmt, smsg_fmt};
 use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
+use crate::value::abi_types::SyncWrap;
 
 // The C globals and functions the tables and helpers name. Other modules declare some of
 // them with other pointee types.
-use crate::highlight_group::retired::reovim_highlight_group_host;
 use crate::keycodes::retired::reovim_key_host;
 pub(crate) use crate::options::option_retired::p_vfile;
 use crate::runtime::retired::exestack;
@@ -245,7 +244,7 @@ pub(crate) unsafe extern "C" fn pum_display(
 pub(crate) unsafe extern "C" fn sb_text_start_cmdline() {
     unsafe {
         crate::message::reovim_sb_text_start_cmdline(
-            &raw const crate::decoration_provider::reovim_message_core_host,
+            &raw const crate::message::retired::reovim_message_core_host,
         );
     }
 }
@@ -369,9 +368,9 @@ pub(crate) unsafe extern "C" fn aborting() -> bool {
     unsafe { crate::ex_eval::retired::c_aborting() }
 }
 pub(crate) use crate::command::help::retired::cleanup_help_tags;
-pub(crate) use crate::diff::retired::diff_buf_adjust;
-pub(crate) use crate::diff::retired::diffanchors_changed;
 pub(crate) use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
 pub(crate) unsafe extern "C" fn excmd_get_argt(a0: i32) -> u32 {
     unsafe { crate::command::ex_docmd_retired::excmd_get_argt(a0) }
 }
@@ -421,7 +420,7 @@ pub(crate) unsafe extern "C" fn find_help_tags(
 }
 pub(crate) use crate::options::option_retired::c_find_option_len as find_option_len;
 pub(crate) use crate::options::option_retired::c_get_option as get_option;
-pub(crate) use crate::shada::retired::c_get_shada_parameter as get_shada_parameter;
+pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_shada_parameter as get_shada_parameter;
 pub(crate) unsafe extern "C" fn match_user(a0: *mut u8) -> i32 {
     unsafe { crate::environment::users::entry_match_user(a0.cast_const().cast()) }
 }
@@ -2462,10 +2461,7 @@ impl OptionHost {
     pub(crate) fn sandbox_error(&self) -> *const u8 {
         c"E48: Not allowed in sandbox".as_ptr().cast()
     }
-    #[inline(always)]
-    pub(crate) fn highlight_groups(&self) -> *const crate::highlight_group::GroupHost {
-        &raw const reovim_highlight_group_host
-    }
+
     #[inline(always)]
     pub(crate) fn positive_error(&self) -> *const u8 {
         c"E487: Argument must be positive".as_ptr().cast()

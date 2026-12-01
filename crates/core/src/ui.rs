@@ -483,13 +483,13 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
         let mut sent = false;
         if (*ui).extensions[7] {
             sent = crate::highlight::core::abi::reovim_hlcore_highlight_use_hlstate(
-                (*(*h.messages()).groups()).core(),
+                &raw const crate::highlight::core::retired::reovim_highlight_core_host,
             );
         }
         if !sent {
             crate::highlight::core::abi::reovim_hlcore_ui_send_all_hls(
                 ui.cast(),
-                (*(*h.messages()).groups()).core(),
+                &raw const crate::highlight::core::retired::reovim_highlight_core_host,
             );
         }
         refresh(h);

@@ -2450,9 +2450,9 @@ impl GroupHost {
 }
 
 pub(crate) unsafe fn init_highlight(both: bool, reset: bool) {
-    unsafe { reovim_init_highlight(both, reset, crate::host_tables::highlight_group()) }
+    unsafe { reovim_init_highlight(both, reset, &raw const retired::reovim_highlight_group_host) }
 }
 
 pub(crate) unsafe fn name_to_color(name: *const u8, index: *mut i32) -> i32 {
-    unsafe { reovim_name_to_color(name, index, crate::host_tables::highlight_group()) }
+    unsafe { reovim_name_to_color(name, index, &raw const retired::reovim_highlight_group_host) }
 }

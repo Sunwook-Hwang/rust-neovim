@@ -52,11 +52,6 @@ unsafe fn normal_host() -> *const crate::value::normal_mode::NormalHost {
 }
 
 #[inline]
-unsafe fn fold_host() -> *const crate::fold::Host {
-    &raw const super::reovim_fold_host
-}
-
-#[inline]
 unsafe fn cstr_copy(dst: *mut u8, cap: usize, src: &[u8]) -> usize {
     if cap == 0 {
         return 0;
@@ -1290,47 +1285,43 @@ impl WindowHost {
     // --- Diff ---
     #[inline]
     pub(crate) unsafe fn buffer_diffmode(&self, buffer: *mut c_void) -> bool {
-        unsafe { crate::diff::reovim_diff_mode_buf(buffer, crate::diff::diff_tabs()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_diff_mode_buf(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn add_buffer_diff(&self, buffer: *mut c_void) {
         unsafe {
-            crate::diff::reovim_diff_buf_add(buffer, crate::diff::diff_tabs());
+            crate::upcalls_l2::reovim_upcall_l2_diff_buf_add(buffer);
         }
     }
 
     // --- Fold ---
     #[inline]
     pub(crate) unsafe fn deepest_nesting(&self, w: *mut c_void) -> i32 {
-        unsafe {
-            crate::fold::reovim_fold_deepest_window(w, super::reovim_fold_query_host.control())
-        }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_deepest_window(w) }
     }
     #[inline]
     pub(crate) unsafe fn delete_folds(&self, b: *mut c_void, folds: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_delete_tree(b, folds.cast(), fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_delete_tree(b, folds.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn copy_folding(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_copy_state(old, new, fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_copy_state(old, new) }
     }
     #[inline]
     pub(crate) unsafe fn init_folds(&self, w: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_init(w, fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_init(w) }
     }
     #[inline]
     pub(crate) unsafe fn clear_folds(&self, w: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_clear(w, fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_clear(w) }
     }
     #[inline]
     pub(crate) unsafe fn clone_folds(&self, source: *mut c_void, target: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_clone(source.cast(), target.cast(), fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_clone(source.cast(), target.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn update_all_folds(&self, w: *mut c_void) {
-        unsafe {
-            crate::fold::reovim_fold_update_all(w, &raw const super::reovim_fold_mutation_host)
-        }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_update_all(w) }
     }
 
     // --- Storage: Memline, Change, Undo, Updates ---
@@ -1658,7 +1649,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn free_extmarks(&self, buffer: *mut c_void) {
-        unsafe { crate::extmark::extmark_free_all(buffer) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_extmark_free_all(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn clear_click(&self, p: *mut c_void, n: usize) {
@@ -1823,9 +1814,8 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn delete_buffer_diff(&self, buffer: *mut c_void) {
         unsafe {
-            crate::diff::reovim_diff_buf_delete(
+            crate::upcalls_l2::reovim_upcall_l2_diff_buf_delete(
                 buffer,
-                crate::diff::diff_tabs(),
                 (&raw mut super::need_diff_redraw).cast(),
                 super::UPDATE_VALID,
             )
@@ -1937,14 +1927,8 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn conceal_line(&self, w: *mut c_void, line: i32) -> bool {
-        unsafe {
-            crate::decoration::reovim_decor_conceal_line(
-                w,
-                line,
-                false,
-                &raw const super::reovim_decoration_host,
-            )
-        }
+        // SAFETY: caller upholds window pointer and line index preconditions of `decor_conceal_line`.
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_decor_conceal_line(w, line, false) }
     }
     #[inline]
     pub(crate) unsafe fn vars_clear(&self, ht: *mut HashTable) {
@@ -2011,10 +1995,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn clear_virttext(&self, p: *mut c_void) {
         unsafe {
-            crate::decoration::reovim_clear_virttext(
-                p.cast(),
-                &raw const super::reovim_decoration_host,
-            );
+            crate::upcalls_l2::reovim_upcall_l2_clear_virttext(p);
         }
     }
     #[inline]
@@ -2266,7 +2247,7 @@ impl WindowHost {
         args: *mut c_void,
     ) -> i32 {
         unsafe {
-            crate::fileio::read::readfile(
+            crate::upcalls_l2::reovim_upcall_l2_readfile(
                 full,
                 shortname,
                 0,
@@ -2292,7 +2273,16 @@ impl WindowHost {
         silent: bool,
     ) -> i32 {
         unsafe {
-            crate::fileio::read::readfile(full, name, 0, 0, MAXLNUM, args.cast(), flags, silent)
+            crate::upcalls_l2::reovim_upcall_l2_readfile(
+                full,
+                name,
+                0,
+                0,
+                MAXLNUM,
+                args.cast(),
+                flags,
+                silent,
+            )
         }
     }
     #[inline]
@@ -2417,7 +2407,7 @@ impl WindowHost {
     ) -> bool {
         let mut buf = [0u8; 4096];
         unsafe {
-            super::reovim_file_pattern_host.matches_list(
+            crate::upcalls_l2::reovim_upcall_l2_match_file_pat_list(
                 list,
                 sfname,
                 ffname,

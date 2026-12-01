@@ -1171,7 +1171,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     PREVIEW_HIGHLIGHT = crate::highlight_group::reovim_syn_check_group(
                         c"Substitute".as_ptr().cast(),
                         10,
-                        crate::host_tables::highlight_group(),
+                        &raw const crate::highlight_group::retired::reovim_highlight_group_host,
                     );
                 }
                 let preview = PreviewLines {

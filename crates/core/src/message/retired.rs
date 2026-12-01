@@ -150,7 +150,6 @@ use crate::foundations::memory_retired::reovim_allocation_host;
 #[cfg(not(test))]
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::grid::retired::reovim_grid_host;
-use crate::highlight_group::retired::reovim_highlight_group_host;
 use crate::input::register::retired::reovim_register_host;
 use crate::keycodes::retired::reovim_key_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
@@ -698,10 +697,7 @@ impl Host {
     pub(crate) fn redraw_flags(&self) -> *const u32 {
         (&raw const rdb_flags).cast()
     }
-    #[inline(always)]
-    pub(crate) fn groups(&self) -> *const crate::highlight_group::GroupHost {
-        &raw const reovim_highlight_group_host
-    }
+
     #[inline(always)]
     pub(crate) fn did_wait(&self) -> *mut bool {
         (&raw mut did_wait_return).cast()

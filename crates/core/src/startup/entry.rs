@@ -35,8 +35,8 @@ use core::ptr;
 type Argv = *mut *mut c_char;
 type Window = *mut c_void;
 
-use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 use crate::options::option_retired::{c_set_init_2 as set_init_2, c_set_init_3 as set_init_3};
+use crate::upcalls_l2::reovim_upcall_l2_shorten_fnames as shorten_fnames;
 use crate::value::expression::evaluator::retired::set_argv_var;
 
 const EDIT_STDIN: i32 = 2;
