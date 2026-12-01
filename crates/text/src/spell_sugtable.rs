@@ -1,18 +1,23 @@
 //! Word-count indexes and the word-number table used for sound-folded suggestions.
 //! All state lives in Native-visible trees and buffers; nothing is cached across calls.
-use super::retired::{got_int_ptr, reovim_allocation_host, reovim_spell_sugtable_append};
-use super::wordtree::{Node, OFF_SI_FOLDROOT, at};
-use crate::{allocation, garray::GArray};
+use crate::spell_wordtree::{Node, OFF_SI_FOLDROOT, at};
+use crate::upcalls::{
+    reovim_upcall_l3_fast_breakcheck as fast_breakcheck,
+    reovim_upcall_l3_got_int_ptr as got_int_ptr,
+    reovim_upcall_l3_spell_dictionary_open as reovim_spell_dictionary_open,
+    reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
+};
 use core::{ffi::c_void, ptr};
+use reovim_base::{allocation, garray, garray::GArray, memory_retired::reovim_allocation_host};
 
 const MAXWLEN: usize = 254;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 
-pub(super) const OFF_SI_SPELLBUF: usize = 88;
+pub const OFF_SI_SPELLBUF: usize = 88;
 
 /// Store in `idxs` the number of words below each node of the compressed tree `byts`.
-pub(super) unsafe fn count_words(byts: *const u8, byts_len: i32, idxs: *mut i32) {
+pub unsafe fn count_words(byts: *const u8, byts_len: i32, idxs: *mut i32) {
     unsafe {
         let mut arridx = [0i32; MAXWLEN];
         let mut curi = [0i32; MAXWLEN];
@@ -28,7 +33,7 @@ pub(super) unsafe fn count_words(byts: *const u8, byts_len: i32, idxs: *mut i32)
                     wordcount[d - 1] += wordcount[d];
                 }
                 depth -= 1;
-                crate::input::os::reovim_fast_breakcheck(crate::runtime::os_input_host());
+                fast_breakcheck();
             } else {
                 // Do one more byte at this node.
                 let mut n = arridx[d] + curi[d];
@@ -66,7 +71,7 @@ unsafe fn clear_flags(node: *mut Node) {
         }
     }
 }
-pub(super) unsafe fn clear(node: *mut Node) {
+pub unsafe fn clear(node: *mut Node) {
     unsafe {
         let mut np = node;
         while !np.is_null() {
@@ -121,7 +126,7 @@ unsafe fn fill(spin: *mut c_void, node: *mut Node, startwordnr: i32, gap: *mut G
                 let mut prev_nr = 0i32;
                 let mut np = p;
                 while !np.is_null() && (*np).byte == 0 {
-                    crate::garray::ga_grow(gap, 10);
+                    garray::ga_grow(gap, 10);
                     let mut nr = (i32::from((*np).flags) << 16)
                         .wrapping_add(i32::from((*np).region) & 0xffff);
                     // Compute the offset from the previous nr and store the offset in bytes.
@@ -156,11 +161,11 @@ unsafe fn fill(spin: *mut c_void, node: *mut Node, startwordnr: i32, gap: *mut G
         wordnr
     }
 }
-pub(super) unsafe fn make_table(spin: *mut c_void) -> i32 {
+pub unsafe fn make_table(spin: *mut c_void) -> i32 {
+    // SAFETY: caller guarantees `spin` points to a live `spellinfo_T` record.
     unsafe {
         // Allocate a buffer, use a growarray to collect the offsets of one word.
-        *at::<*mut c_void>(spin, OFF_SI_SPELLBUF) =
-            super::dictionary::reovim_spell_dictionary_open();
+        *at::<*mut c_void>(spin, OFF_SI_SPELLBUF) = reovim_spell_dictionary_open();
         let mut ga = GArray {
             len: 0,
             maxlen: 0,

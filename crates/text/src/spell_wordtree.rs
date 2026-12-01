@@ -1,12 +1,34 @@
 //! Word-tree block storage, insertion and compression for building spell files.
 //! Nodes live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
-use super::retired::{
-    compress_added, compress_inc, compress_start, curwin_ptr, got_int_ptr, hash_host, hash_removed,
-    p_verbose_ptr, reovim_allocation_host, reovim_spell_wordtree_compressed,
-    reovim_spell_wordtree_compressing,
+use crate::upcalls::{
+    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_got_int_ptr as got_int_ptr,
+    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
+    reovim_upcall_l3_spell_caps as reovim_spell_caps,
+    reovim_upcall_l3_spell_casefold as reovim_spell_casefold,
+    reovim_upcall_l3_spell_wordtree_compressed as reovim_spell_wordtree_compressed,
+    reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
+    reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
+    reovim_upcall_l3_veryfast_breakcheck as veryfast_breakcheck,
 };
-use crate::{allocation, hashtab, hashtab::HashTable};
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::{
+    allocation,
+    hashtab::{self, HashHost, HashTable},
+    hashtab_retired::{HASH_REMOVED as hash_removed, REOVIM_HASH_HOST},
+    memory_retired::reovim_allocation_host,
+};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+
+#[allow(non_upper_case_globals)]
+pub static mut compress_start: i32 = 30000;
+#[allow(non_upper_case_globals)]
+pub static mut compress_inc: i32 = 100;
+#[allow(non_upper_case_globals)]
+pub static mut compress_added: i32 = 500000;
 
 const SBLOCKSIZE: usize = 16000;
 const MAXWLEN: usize = 254;
@@ -15,18 +37,18 @@ const WF_KEEPCAP: i32 = 0x80;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 
-pub(super) const OFF_SI_FOLDROOT: usize = 0;
-pub(super) const OFF_SI_FOLDWCOUNT: usize = 8;
-pub(super) const OFF_SI_KEEPROOT: usize = 16;
-pub(super) const OFF_SI_KEEPWCOUNT: usize = 24;
-pub(super) const OFF_SI_SUGTREE: usize = 40;
-pub(super) const OFF_SI_BLOCKS: usize = 48;
-pub(super) const OFF_SI_BLOCKS_CNT: usize = 56;
-pub(super) const OFF_SI_COMPRESS_CNT: usize = 64;
-pub(super) const OFF_SI_FIRST_FREE: usize = 72;
-pub(super) const OFF_SI_FREE_COUNT: usize = 80;
-pub(super) const OFF_SI_VERBOSE: usize = 140;
-pub(super) const OFF_SI_MSG_COUNT: usize = 144;
+pub const OFF_SI_FOLDROOT: usize = 0;
+pub const OFF_SI_FOLDWCOUNT: usize = 8;
+pub const OFF_SI_KEEPROOT: usize = 16;
+pub const OFF_SI_KEEPWCOUNT: usize = 24;
+pub const OFF_SI_SUGTREE: usize = 40;
+pub const OFF_SI_BLOCKS: usize = 48;
+pub const OFF_SI_BLOCKS_CNT: usize = 56;
+pub const OFF_SI_COMPRESS_CNT: usize = 64;
+pub const OFF_SI_FIRST_FREE: usize = 72;
+pub const OFF_SI_FREE_COUNT: usize = 80;
+pub const OFF_SI_VERBOSE: usize = 140;
+pub const OFF_SI_MSG_COUNT: usize = 144;
 
 #[repr(C)]
 pub struct Block {
@@ -36,26 +58,27 @@ pub struct Block {
 }
 #[repr(C)]
 pub struct Node {
-    pub(super) hashkey: [u8; 8],
-    pub(super) next: *mut Node,
-    pub(super) child: *mut Node,
-    pub(super) sibling: *mut Node,
-    pub(super) refs: i32,
-    pub(super) byte: u8,
-    pub(super) affix: u8,
-    pub(super) flags: u16,
-    pub(super) region: i16,
+    pub hashkey: [u8; 8],
+    pub next: *mut Node,
+    pub child: *mut Node,
+    pub sibling: *mut Node,
+    pub refs: i32,
+    pub byte: u8,
+    pub affix: u8,
+    pub flags: u16,
+    pub region: i16,
     // In SPELL_PRINTTREE builds C uses this otherwise unused tail padding.
-    pub(super) number: i32,
+    pub number: i32,
 }
-use crate::ffi::libc_ext::strcmp;
+use reovim_base::libc_ext::strcmp;
 unsafe fn strlen(s: *const u8) -> usize {
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }
-pub(super) unsafe fn at<T>(spin: *mut c_void, offset: usize) -> *mut T {
+pub unsafe fn at<T>(spin: *mut c_void, offset: usize) -> *mut T {
+    // SAFETY: caller guarantees `spin` points to a live `spellinfo_T` record.
     unsafe { spin.cast::<u8>().add(offset).cast() }
 }
-pub(super) unsafe fn room(spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
+pub unsafe fn room(spin: *mut c_void, len: usize, align: bool) -> *mut u8 {
     unsafe {
         let head: *mut *mut Block = at(spin, OFF_SI_BLOCKS);
         let mut bl = *head;
@@ -167,7 +190,7 @@ unsafe fn compress_node(
             if !child.is_null() {
                 compressed += compress_node(spin, child, ht, tot);
                 let key = (*child).hashkey.as_mut_ptr();
-                let hash = crate::reovim_hash_hash(key);
+                let hash = reovim_base::hash::reovim_hash_hash(key);
                 let hi = hashtab::reovim_hash_lookup(
                     (*ht).array,
                     (*ht).mask,
@@ -218,11 +241,11 @@ unsafe fn compress_node(
         (*node).hashkey[3] = key_byte((nr >> 16) & 0xff);
         (*node).hashkey[4] = key_byte((nr >> 24) & 0xff);
         (*node).hashkey[5] = 0;
-        crate::input::os::reovim_veryfast_breakcheck(crate::runtime::os_input_host());
+        veryfast_breakcheck();
         compressed
     }
 }
-pub(super) unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u8) {
+pub unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u8) {
     unsafe {
         if (*root).sibling.is_null() {
             return;
@@ -244,7 +267,7 @@ pub(super) unsafe fn compress(spin: *mut c_void, root: *mut Node, name: *const u
         hashtab::reovim_hash_clear(ht.as_mut_ptr(), hash_host() as *const _);
     }
 }
-pub(super) unsafe fn add_word(
+pub unsafe fn add_word(
     spin: *mut c_void,
     word: *const u8,
     root: *mut Node,
@@ -380,9 +403,10 @@ pub(super) unsafe fn add_word(
         OK
     }
 }
-pub(super) unsafe fn valid_word(word: *const u8, end: *const u8) -> bool {
+pub unsafe fn valid_word(word: *const u8, end: *const u8) -> bool {
+    // SAFETY: caller guarantees `[word, end)` is a valid readable byte slice.
     unsafe {
-        if !crate::text_unicode::reovim_text_valid(word, end) {
+        if !reovim_base::text_unicode::reovim_text_valid(word, end) {
             return false;
         }
         let mut p = word;
@@ -390,7 +414,7 @@ pub(super) unsafe fn valid_word(word: *const u8, end: *const u8) -> bool {
             if *p < b' ' || (*p == b'/' && *p.add(1) == 0) {
                 return false;
             }
-            p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
+            p = p.add(utfc_ptr2len(p) as usize);
         }
         true
     }
@@ -461,12 +485,12 @@ export!(reovim_spell_tree_valid_word(word: *const u8, end: *const u8) -> bool {
 });
 export!(reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i32, region: i32, pfxlist: *const u8, need_affix: bool) -> i32 {
     let len = strlen(word);
-    let ct = super::characters::reovim_spell_caps(word, word.add(len));
+    let ct = reovim_spell_caps(word, word.add(len));
     let mut fold = [0u8; MAXWLEN];
     if !valid_word(word, word.add(len)) {
         return FAIL;
     }
-    super::characters::reovim_spell_casefold(*curwin_ptr(), word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32);
+    reovim_spell_casefold(*curwin_ptr(), word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32);
     let mut res = add_with_prefixes(spin, fold.as_ptr(), OFF_SI_FOLDROOT, ct | flags, region, pfxlist, need_affix);
     *at::<i32>(spin, OFF_SI_FOLDWCOUNT) += 1;
     if res == OK && (ct == WF_KEEPCAP || flags & WF_KEEPCAP != 0) {

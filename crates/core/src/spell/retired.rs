@@ -99,7 +99,7 @@ pub(super) fn memline_host() -> &'static MemlineHost {
 macro_rules! global_ptr {
     ($fn_name:ident, $sym:ident, $ty:ty) => {
         #[inline]
-        pub(super) fn $fn_name() -> *mut $ty {
+        pub(crate) fn $fn_name() -> *mut $ty {
             (&raw mut globals_retired::$sym).cast()
         }
     };
@@ -284,9 +284,7 @@ pub static mut repl_to: *mut u8 = ptr::null_mut();
 
 pub(super) static mut reovim_spell_language_recursive: bool = false;
 pub(super) static mut spell_expand_need_cap: bool = false;
-pub(super) static mut compress_start: i32 = 30000;
-pub(super) static mut compress_inc: i32 = 100;
-pub(super) static mut compress_added: i32 = 500000;
+pub(super) use reovim_text::spell_wordtree::{compress_added, compress_inc, compress_start};
 pub(super) static mut spell_suggest_timeout: i32 = 5000;
 pub(super) static mut sps_flags: i32 = 1; // SPS_BEST
 pub(super) static mut sps_limit: i32 = 9999;
@@ -317,7 +315,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_file_reading(notopen: bool, 
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
+pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
     unsafe {
         msg_start();
         msg_puts(s(c"Compressing word tree..."));
@@ -328,7 +326,7 @@ pub(super) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_wordtree_compressed(
+pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressed(
     spin: *mut c_void,
     name: *const u8,
     n: i32,
@@ -473,7 +471,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_ignored(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
     buf: *mut c_void,
     lnum: i32,
     line: *mut u8,

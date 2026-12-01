@@ -824,6 +824,7 @@ dependencies = [
  "reovim-state",
  "reovim-steel",
  "reovim-storage",
+ "reovim-text",
 ]
 
 [[package]]
@@ -878,6 +879,9 @@ dependencies = [
 [[package]]
 name = "reovim-text"
 version = "0.1.0"
+dependencies = [
+ "reovim-base",
+]
 
 [[package]]
 name = "rustc-hash"

@@ -503,3 +503,53 @@ check_upcall!(
     reovim_steel::upcall_exports::reovim_upcall_l10_nvim_exec_steel,
     unsafe extern "C-unwind" fn(ApiString, ApiArray, *mut Arena, *mut ApiError) -> ApiObject
 );
+
+const _: () = {
+    let _: unsafe extern "C-unwind" fn() -> *mut *mut c_void =
+        reovim_text::upcalls::reovim_upcall_l3_curwin_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut *mut c_void =
+        crate::upcall_exports_l3::reovim_upcall_l3_curwin_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i64 =
+        reovim_text::upcalls::reovim_upcall_l3_p_verbose_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i64 =
+        crate::upcall_exports_l3::reovim_upcall_l3_p_verbose_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut bool =
+        reovim_text::upcalls::reovim_upcall_l3_got_int_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut bool =
+        crate::upcall_exports_l3::reovim_upcall_l3_got_int_ptr;
+    let _: unsafe extern "C-unwind" fn() =
+        reovim_text::upcalls::reovim_upcall_l3_veryfast_breakcheck;
+    let _: unsafe extern "C-unwind" fn() =
+        crate::upcall_exports_l3::reovim_upcall_l3_veryfast_breakcheck;
+    let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_l3_fast_breakcheck;
+    let _: unsafe extern "C-unwind" fn() =
+        crate::upcall_exports_l3::reovim_upcall_l3_fast_breakcheck;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_utfc_ptr2len;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_utfc_ptr2len;
+    let _: unsafe extern "C-unwind" fn() =
+        reovim_text::upcalls::reovim_upcall_l3_spell_wordtree_compressing;
+    let _: unsafe extern "C-unwind" fn() =
+        crate::upcall_exports_l3::reovim_upcall_l3_spell_wordtree_compressing;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32, i32, i64) =
+        reovim_text::upcalls::reovim_upcall_l3_spell_wordtree_compressed;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32, i32, i64) =
+        crate::upcall_exports_l3::reovim_upcall_l3_spell_wordtree_compressed;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, i32) -> bool =
+        reovim_text::upcalls::reovim_upcall_l3_spell_sugtable_append;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, i32) -> bool =
+        crate::upcall_exports_l3::reovim_upcall_l3_spell_sugtable_append;
+    let _: unsafe extern "C-unwind" fn(*const c_void, *const u8, i32, *mut u8, i32) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_spell_casefold;
+    let _: unsafe extern "C-unwind" fn(*const c_void, *const u8, i32, *mut u8, i32) -> i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_spell_casefold;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_spell_caps;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_spell_caps;
+    let _: unsafe extern "C-unwind" fn() -> *mut c_void =
+        reovim_text::upcalls::reovim_upcall_l3_spell_dictionary_open;
+    let _: unsafe extern "C-unwind" fn() -> *mut c_void =
+        crate::upcall_exports_l3::reovim_upcall_l3_spell_dictionary_open;
+};
