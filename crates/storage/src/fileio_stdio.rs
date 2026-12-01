@@ -41,11 +41,11 @@ unsafe fn errno_ptr() -> *mut i32 {
     }
 }
 
-pub(crate) unsafe fn vim_fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> bool {
+pub unsafe fn vim_fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> bool {
     unsafe { reovim_fileio_fgets(buf, size, stream, errno_ptr(), EINTR) }
 }
 
-pub(super) unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, width: u32) -> i64 {
+pub unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, width: u32) -> i64 {
     unsafe {
         let mut value = 0u64;
         for _ in 0..width {
@@ -60,7 +60,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, w
 }
 
 #[allow(dead_code)]
-pub(super) unsafe extern "C" fn reovim_fileio_read_string(
+pub unsafe extern "C" fn reovim_fileio_read_string(
     stream: *mut c_void,
     len: usize,
     allocation: *const AllocationHost,
@@ -79,7 +79,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_read_string(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_fileio_put_bytes(
+pub unsafe extern "C" fn reovim_fileio_put_bytes(
     stream: *mut c_void,
     number: u64,
     len: usize,
@@ -95,7 +95,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_put_bytes(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_fileio_put_time(
+pub unsafe extern "C" fn reovim_fileio_put_time(
     stream: *mut c_void,
     time: i64,
     allocation: *const AllocationHost,
@@ -108,7 +108,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_put_time(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_fileio_fgets(
+pub unsafe extern "C" fn reovim_fileio_fgets(
     buf: *mut u8,
     size: i32,
     stream: *mut c_void,

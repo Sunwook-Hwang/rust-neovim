@@ -3,39 +3,39 @@
 //! Pre-parsed static tables for built-in highlight groups (replaces startup Ex-command parsing).
 use core::ffi::CStr;
 
-pub(super) const FLAG_DEFAULT: u8 = 1 << 0;
-pub(super) const FLAG_NORMAL: u8 = 1 << 1;
-pub(super) const FLAG_HAS_CTERM: u8 = 1 << 2;
-pub(super) const FLAG_HAS_GUI: u8 = 1 << 3;
-pub(super) const FLAG_HAS_BLEND: u8 = 1 << 4;
-pub(super) const FLAG_CTERMFG_NAMED: u8 = 1 << 5;
-pub(super) const FLAG_CTERMBG_NAMED: u8 = 1 << 6;
+pub const FLAG_DEFAULT: u8 = 1 << 0;
+pub const FLAG_NORMAL: u8 = 1 << 1;
+pub const FLAG_HAS_CTERM: u8 = 1 << 2;
+pub const FLAG_HAS_GUI: u8 = 1 << 3;
+pub const FLAG_HAS_BLEND: u8 = 1 << 4;
+pub const FLAG_CTERMFG_NAMED: u8 = 1 << 5;
+pub const FLAG_CTERMBG_NAMED: u8 = 1 << 6;
 
-pub(super) const CTERM_UNSET: i16 = -2;
-pub(super) const RGB_UNSET: i16 = -128;
+pub const CTERM_UNSET: i16 = -2;
+pub const RGB_UNSET: i16 = -128;
 
 #[derive(Clone, Copy)]
-pub(super) struct InitLink {
-    pub(super) from: &'static CStr,
-    pub(super) to: &'static CStr,
+pub struct InitLink {
+    pub from: &'static CStr,
+    pub to: &'static CStr,
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct InitDef {
-    pub(super) name: &'static CStr,
-    pub(super) flags: u8,
-    pub(super) blend: i8,
-    pub(super) cterm_fg: i16,
-    pub(super) cterm_bg: i16,
-    pub(super) cterm: i32,
-    pub(super) gui: i32,
-    pub(super) rgb_fg_idx: i16,
-    pub(super) rgb_bg_idx: i16,
-    pub(super) rgb_sp_idx: i16,
+pub struct InitDef {
+    pub name: &'static CStr,
+    pub flags: u8,
+    pub blend: i8,
+    pub cterm_fg: i16,
+    pub cterm_bg: i16,
+    pub cterm: i32,
+    pub gui: i32,
+    pub rgb_fg_idx: i16,
+    pub rgb_bg_idx: i16,
+    pub rgb_sp_idx: i16,
 }
 
 #[rustfmt::skip]
-pub(super) static INIT_BOTH_DEFS_0: [InitDef; 10] = [
+pub static INIT_BOTH_DEFS_0: [InitDef; 10] = [
     InitDef { name: c"Cursor", flags: 0, blend: -1, cterm_fg: -2, cterm_bg: -2, cterm: 0, gui: 0, rgb_fg_idx: -4, rgb_bg_idx: -3, rgb_sp_idx: -128 },
     InitDef { name: c"CursorLineNr", flags: 12, blend: -1, cterm_fg: -2, cterm_bg: -2, cterm: 2, gui: 2, rgb_fg_idx: -128, rgb_bg_idx: -128, rgb_sp_idx: -128 },
     InitDef { name: c"PmenuMatch", flags: 12, blend: -1, cterm_fg: -2, cterm_bg: -2, cterm: 2, gui: 2, rgb_fg_idx: -128, rgb_bg_idx: -128, rgb_sp_idx: -128 },
@@ -49,7 +49,7 @@ pub(super) static INIT_BOTH_DEFS_0: [InitDef; 10] = [
 ];
 
 #[rustfmt::skip]
-pub(super) static INIT_BOTH_LINKS_1: [InitLink; 126] = [
+pub static INIT_BOTH_LINKS_1: [InitLink; 126] = [
     InitLink { from: c"CursorIM", to: c"Cursor" },
     InitLink { from: c"CursorLineFold", to: c"FoldColumn" },
     InitLink { from: c"CursorLineSign", to: c"SignColumn" },
@@ -179,7 +179,7 @@ pub(super) static INIT_BOTH_LINKS_1: [InitLink; 126] = [
 ];
 
 #[rustfmt::skip]
-pub(super) static INIT_BOTH_DEFS_2: [InitDef; 4] = [
+pub static INIT_BOTH_DEFS_2: [InitDef; 4] = [
     InitDef { name: c"@markup.strong", flags: 12, blend: -1, cterm_fg: -2, cterm_bg: -2, cterm: 2, gui: 2, rgb_fg_idx: -128, rgb_bg_idx: -128, rgb_sp_idx: -128 },
     InitDef { name: c"@markup.italic", flags: 12, blend: -1, cterm_fg: -2, cterm_bg: -2, cterm: 4, gui: 4, rgb_fg_idx: -128, rgb_bg_idx: -128, rgb_sp_idx: -128 },
     InitDef { name: c"@markup.strikethrough", flags: 12, blend: -1, cterm_fg: -2, cterm_bg: -2, cterm: 128, gui: 128, rgb_fg_idx: -128, rgb_bg_idx: -128, rgb_sp_idx: -128 },
@@ -187,7 +187,7 @@ pub(super) static INIT_BOTH_DEFS_2: [InitDef; 4] = [
 ];
 
 #[rustfmt::skip]
-pub(super) static INIT_BOTH_LINKS_3: [InitLink; 8] = [
+pub static INIT_BOTH_LINKS_3: [InitLink; 8] = [
     InitLink { from: c"@markup", to: c"Special" },
     InitLink { from: c"@markup.heading", to: c"Title" },
     InitLink { from: c"@markup.link", to: c"Underlined" },
@@ -199,13 +199,13 @@ pub(super) static INIT_BOTH_LINKS_3: [InitLink; 8] = [
 ];
 
 #[rustfmt::skip]
-pub(super) static INIT_BOTH_DEFS_4: [InitDef; 2] = [
+pub static INIT_BOTH_DEFS_4: [InitDef; 2] = [
     InitDef { name: c"@markup.heading.1.delimiter.vimdoc", flags: 109, blend: -1, cterm_fg: 27, cterm_bg: 27, cterm: 1048, gui: 1048, rgb_fg_idx: -4, rgb_bg_idx: -4, rgb_sp_idx: -3 },
     InitDef { name: c"@markup.heading.2.delimiter.vimdoc", flags: 109, blend: -1, cterm_fg: 27, cterm_bg: 27, cterm: 1032, gui: 1032, rgb_fg_idx: -4, rgb_bg_idx: -4, rgb_sp_idx: -3 },
 ];
 
 #[rustfmt::skip]
-pub(super) static INIT_BOTH_LINKS_5: [InitLink; 24] = [
+pub static INIT_BOTH_LINKS_5: [InitLink; 24] = [
     InitLink { from: c"@lsp.type.class", to: c"@type" },
     InitLink { from: c"@lsp.type.comment", to: c"@comment" },
     InitLink { from: c"@lsp.type.decorator", to: c"@attribute" },
@@ -233,7 +233,7 @@ pub(super) static INIT_BOTH_LINKS_5: [InitLink; 24] = [
 ];
 
 #[rustfmt::skip]
-pub(super) static INIT_LIGHT: [InitDef; 70] = [
+pub static INIT_LIGHT: [InitDef; 70] = [
     InitDef { name: c"Normal", flags: 98, blend: -1, cterm_fg: 27, cterm_bg: 27, cterm: 0, gui: 0, rgb_fg_idx: 506, rgb_bg_idx: 520, rgb_sp_idx: -128 },
     InitDef { name: c"Added", flags: 0, blend: -1, cterm_fg: 2, cterm_bg: -2, cterm: 0, gui: 0, rgb_fg_idx: 504, rgb_bg_idx: -128, rgb_sp_idx: -128 },
     InitDef { name: c"Changed", flags: 0, blend: -1, cterm_fg: 6, cterm_bg: -2, cterm: 0, gui: 0, rgb_fg_idx: 499, rgb_bg_idx: -128, rgb_sp_idx: -128 },
@@ -307,7 +307,7 @@ pub(super) static INIT_LIGHT: [InitDef; 70] = [
 ];
 
 #[rustfmt::skip]
-pub(super) static INIT_DARK: [InitDef; 70] = [
+pub static INIT_DARK: [InitDef; 70] = [
     InitDef { name: c"Normal", flags: 98, blend: -1, cterm_fg: 27, cterm_bg: 27, cterm: 0, gui: 0, rgb_fg_idx: 520, rgb_bg_idx: 506, rgb_sp_idx: -128 },
     InitDef { name: c"Added", flags: 0, blend: -1, cterm_fg: 10, cterm_bg: -2, cterm: 0, gui: 0, rgb_fg_idx: 518, rgb_bg_idx: -128, rgb_sp_idx: -128 },
     InitDef { name: c"Changed", flags: 0, blend: -1, cterm_fg: 14, cterm_bg: -2, cterm: 0, gui: 0, rgb_fg_idx: 513, rgb_bg_idx: -128, rgb_sp_idx: -128 },
@@ -381,11 +381,11 @@ pub(super) static INIT_DARK: [InitDef; 70] = [
 ];
 
 #[rustfmt::skip]
-pub(super) static INIT_CMDLINE_INTERNAL_ERROR: InitDef =
+pub static INIT_CMDLINE_INTERNAL_ERROR: InitDef =
     InitDef { name: c"NvimInternalError", flags: 96, blend: -1, cterm_fg: 20, cterm_bg: 20, cterm: 0, gui: 0, rgb_fg_idx: 588, rgb_bg_idx: 588, rgb_sp_idx: -128 };
 
 #[rustfmt::skip]
-pub(super) static INIT_CMDLINE_LINKS: [InitLink; 139] = [
+pub static INIT_CMDLINE_LINKS: [InitLink; 139] = [
     InitLink { from: c"NvimAssignment", to: c"Operator" },
     InitLink { from: c"NvimPlainAssignment", to: c"NvimAssignment" },
     InitLink { from: c"NvimAugmentedAssignment", to: c"NvimAssignment" },

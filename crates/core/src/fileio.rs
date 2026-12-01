@@ -15,8 +15,8 @@ mod read_stream;
 mod read_support;
 mod reload;
 pub(crate) mod retired;
+pub(crate) use reovim_storage::fileio_stdio as stdio;
 pub(crate) use retired::{c_modname, c_vim_rename};
-pub(crate) mod stdio;
 mod timestamps;
 
 pub(crate) use read::lifecycle_host;

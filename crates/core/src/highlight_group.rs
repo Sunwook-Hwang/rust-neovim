@@ -1,6 +1,6 @@
 //! Highlight groups borrow native arrays, maps and namespace callbacks.
 pub mod boundary;
-mod init_tables;
+use reovim_storage::highlight_init_tables as init_tables;
 pub mod retired;
 use crate::garray::{self, GArray};
 use crate::value::abi_types::ScriptContext;
