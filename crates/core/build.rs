@@ -62,11 +62,23 @@ fn emit_rvi_version() {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    let manifest_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let core_prefix = if manifest_dir.join("src").is_dir() {
+        ""
+    } else {
+        "../core/"
+    };
+    let core_dir = if core_prefix.is_empty() {
+        manifest_dir
+    } else {
+        manifest_dir.join("../core")
+    };
+    println!("cargo:rerun-if-changed={core_prefix}build.rs");
     // The symbol resolver scans `src/` to decide whether a generated table
     // `use`s a callback or declares it `extern "C"`. Rerun on any source change
     // so a dropped `no_mangle` never meets a stale table (#506 -> #510).
-    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed={core_prefix}src");
     emit_rvi_version();
     for sub in [
         "build_codegen/mod.rs",
@@ -84,7 +96,7 @@ fn main() {
         "build_codegen/symbol_resolver.rs",
         "../base/src/globals_retired.rs",
     ] {
-        println!("cargo:rerun-if-changed={sub}");
+        println!("cargo:rerun-if-changed={core_prefix}{sub}");
     }
     for var in [
         "REOVIM_API_METADATA",
@@ -105,8 +117,7 @@ fn main() {
     }
     native_test_link_search();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let src_dir =
-        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("src");
+    let src_dir = core_dir.join("src");
     let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&src_dir);
     let steel_enabled = env::var_os("CARGO_FEATURE_STEEL").is_some();
     if steel_enabled {

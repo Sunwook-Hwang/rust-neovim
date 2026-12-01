@@ -1,0 +1,34 @@
+[package]
+name = "reovim-state"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../core/build.rs"
+
+[lib]
+name = "reovim_state"
+path = "../core/src/state.rs"
+
+[features]
+# `free_all_mem` of the retired memory.c; CMake enables it for EXITFREE builds.
+exitfree = []
+# C `main` entry point of the retired main.c; CMake enables it for nvim_bin builds
+# while keeping standalone C ABI test drivers free of duplicate `main` symbols.
+nvim-main = []
+# Route `AllocationHost::{malloc,calloc,realloc,free}` through the mutable
+# `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
+alloc-hooks = ["reovim-base/alloc-hooks"]
+# Embedded Steel scripting core (vendored, see vendor/steel/README.md). Off by default.
+steel = ["reovim-base/steel", "dep:steel-core", "dep:xxhash-rust"]
+# Test-only `vim._rvi_selftest` hooks for the script-callback tests (tests/steel/). Off by default.
+selftest = []
+
+[dependencies]
+reovim-base = { path = "../base" }
+reovim-storage = { path = "../storage" }
+reovim-text = { path = "../text" }
+xdiff = { path = "../xdiff" }
+steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"], optional = true }
+reovim-lpeg = { path = "../lpeg" }
+memchr = "2.8"
+xxhash-rust = { version = "0.8", features = ["xxh3"], optional = true }

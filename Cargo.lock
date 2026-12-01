@@ -818,15 +818,8 @@ version = "0.1.0"
 name = "reovim-core"
 version = "0.1.0"
 dependencies = [
- "memchr",
  "mimalloc",
- "reovim-base",
- "reovim-lpeg",
- "reovim-storage",
- "reovim-text",
- "steel-core",
- "xdiff",
- "xxhash-rust",
+ "reovim-state",
 ]
 
 [[package]]
@@ -836,6 +829,20 @@ dependencies = [
  "libc",
  "mlua",
  "mlua-sys",
+]
+
+[[package]]
+name = "reovim-state"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "reovim-base",
+ "reovim-lpeg",
+ "reovim-storage",
+ "reovim-text",
+ "steel-core",
+ "xdiff",
+ "xxhash-rust",
 ]
 
 [[package]]

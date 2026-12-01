@@ -46,7 +46,12 @@ impl DirectSymbolIndex {
 
     pub fn scan(src_root: &Path) -> Self {
         let mut reachable = BTreeMap::new();
-        let lib_rs = src_root.join("lib.rs");
+        let state_rs = src_root.join("state.rs");
+        let lib_rs = if state_rs.exists() {
+            state_rs
+        } else {
+            src_root.join("lib.rs")
+        };
         if !lib_rs.exists() {
             return Self::empty();
         }
@@ -208,7 +213,7 @@ fn extract_attr_string(attr_line: &str, key: &str) -> Option<String> {
 fn resolve_mod_file(parent_file: &Path, sub: &str, custom_path: Option<&str>) -> Option<PathBuf> {
     let parent_dir = parent_file.parent()?;
     let fname = parent_file.file_name()?.to_str()?;
-    let is_dir_root = fname == "lib.rs" || fname == "mod.rs";
+    let is_dir_root = fname == "lib.rs" || fname == "state.rs" || fname == "mod.rs";
     if let Some(cp) = custom_path {
         if is_dir_root {
             let p = parent_dir.join(cp);
