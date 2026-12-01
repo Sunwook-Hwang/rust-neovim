@@ -110,3 +110,9 @@ check_upcall!(
     l9::reovim_upcall_l9_read_memline_line,
     unsafe extern "C-unwind" fn(i32, usize, *mut String)
 );
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l10_register_editor_hooks,
+    crate::steel::reovim_upcall_l10_register_editor_hooks,
+    unsafe extern "C-unwind" fn()
+);

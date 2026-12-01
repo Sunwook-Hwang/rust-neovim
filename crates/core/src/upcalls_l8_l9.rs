@@ -52,6 +52,17 @@ unsafe extern "C-unwind" {
     pub(crate) fn reovim_upcall_l9_ts_get_captures_at_cursor(win: i32, out: *mut Vec<String>);
     #[cfg(not(test))]
     pub(crate) fn reovim_upcall_l9_read_memline_line(bufnr: i32, row: usize, out: *mut String);
+
+    // L10 reovim-steel (startup hook registration only)
+    #[cfg(feature = "steel")]
+    pub(crate) fn reovim_upcall_l10_register_editor_hooks();
+}
+
+#[cfg(feature = "steel")]
+#[inline]
+pub(crate) fn register_steel_editor_hooks() {
+    // SAFETY: Link-time upcall target verified in `upcall_checks_l8_l9`.
+    unsafe { reovim_upcall_l10_register_editor_hooks() }
 }
 
 #[inline]

@@ -45,6 +45,12 @@ pub(crate) use runtime::{VmCoreGuard, call_value, eval, global, push_vm_core, sh
 pub(crate) use steel::steel_vm::VmCore;
 pub(crate) use steel::{SteelErr, SteelVal};
 
+/// Link-time upcall target invoked once by `startup::entry` before sourcing `init.scm`.
+#[unsafe(export_name = "reovim_upcall_l10_register_editor_hooks")]
+pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l10_register_editor_hooks() {
+    register_editor_hooks();
+}
+
 /// Install the file dispatch hook and R1c Steel hook table before startup can source `init.scm`.
 pub(crate) fn register_editor_hooks() {
     snapshot::register_editor_thread();

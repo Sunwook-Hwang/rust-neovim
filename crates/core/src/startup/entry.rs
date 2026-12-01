@@ -177,7 +177,7 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
         host::early_init(params);
         if !prespawned {
             #[cfg(feature = "steel")]
-            crate::steel::register_editor_hooks();
+            crate::upcalls_l8_l9::register_steel_editor_hooks();
         }
         set_argv_var(argv.cast(), argc);
         scan::command_line_scan(params);

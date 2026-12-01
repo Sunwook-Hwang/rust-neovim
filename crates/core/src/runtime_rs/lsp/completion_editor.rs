@@ -556,7 +556,7 @@ fn expand_snippet_text(
 ) -> Result<(String, crate::runtime_rs::plugins::snippet::SnippetSpan), String> {
     #[cfg(feature = "steel")]
     {
-        crate::runtime_rs::plugins::steel::expand_snippet_session(input, row, col)
+        crate::runtime_rs::plugins::snippet_session::expand_snippet_session(input, row, col)
     }
     #[cfg(not(feature = "steel"))]
     {
@@ -666,14 +666,14 @@ fn apply_snippet_at(
         } else {
             last_line_len
         };
-        crate::runtime_rs::plugins::steel::activate_snippet_editor_session(
+        crate::runtime_rs::plugins::snippet_session::activate_snippet_editor_session(
             buf.0.into(),
             start_row,
             start_col,
             end_row,
             end_col,
         )?;
-        crate::runtime_rs::plugins::steel::select_snippet_span(&span)?;
+        crate::runtime_rs::plugins::snippet_session::select_snippet_span(&span)?;
     }
     #[cfg(not(feature = "steel"))]
     {
