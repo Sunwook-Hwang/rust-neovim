@@ -1,7 +1,7 @@
 //! Intrusive parent/child event queues, synchronized by the caller.
 //! Counters retain the Native convention (including child registration).
-use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc};
 use core::{cell::RefCell, ffi::c_void, mem, ptr};
+use reovim_base::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc};
 
 const ITEM_FREELIST_CAP: usize = 64;
 
@@ -79,7 +79,7 @@ unsafe fn free_item(item: *mut Item, h: *const AllocationHost) {
 
 /// Release all cached `Item` nodes on the current thread's freelist.
 /// Called during `reovim_event_teardown` (and automatically on thread exit via `Drop`).
-pub(crate) fn drain_item_freelist(h: *const AllocationHost) {
+pub fn drain_item_freelist(h: *const AllocationHost) {
     let _ = ITEM_FREELIST.try_with(|fl| fl.drain_with(h));
 }
 
@@ -126,7 +126,7 @@ pub struct Multicast {
     refcount: i32,
     allocation: *const AllocationHost,
 }
-const NIL: Event = Event {
+pub const NIL: Event = Event {
     handler: None,
     argv: [ptr::null_mut(); 10],
 };
@@ -463,7 +463,7 @@ export!(reovim_multiqueue_empty,empty,(q:*mut Queue)->bool);
 export!(reovim_multiqueue_size,size,(q:*mut Queue)->usize);
 export!(reovim_event_create_oneshot,create_oneshot,(event:Event,count:i32)->Event);
 
-use crate::foundations::memory_retired::reovim_allocation_host;
+use reovim_base::memory_retired::reovim_allocation_host;
 
 macro_rules! c_entry {
     ($c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -488,7 +488,7 @@ c_entry!("multiqueue_empty", entry_multiqueue_empty, empty, (q: *mut Queue) -> b
 c_entry!("multiqueue_replace_parent", entry_multiqueue_replace_parent, replace_parent, (q: *mut Queue, parent: *mut Queue) -> ());
 c_entry!("multiqueue_size", entry_multiqueue_size, size, (q: *mut Queue) -> usize);
 c_entry!("event_create_oneshot", entry_event_create_oneshot, create_oneshot, (event: Event, count: i32) -> Event);
-crate::foundations::layout!(
+reovim_base::layout!(
     reovim_event_multiqueue_layout,
     Event { handler, argv },
     Node { next, previous },
@@ -508,55 +508,10 @@ crate::foundations::layout!(
     }
 );
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn freelist_len() -> usize {
-        ITEM_FREELIST.with(|fl| fl.items.borrow().len())
-    }
-
-    #[test]
-    fn item_freelist_reuses_caps_and_drains_cleanly() {
-        let h = &raw const reovim_allocation_host;
-        drain_item_freelist(h);
-        assert_eq!(freelist_len(), 0);
-
-        // SAFETY: `h` points to the static `reovim_allocation_host`; `root` and `child`
-        // are owned exclusively by this test and freed before returning.
-        unsafe {
-            let root = reovim_multiqueue_new(None, ptr::null_mut(), h);
-            let child = reovim_multiqueue_new_child(root, h);
-
-            // 1. Push and pop repeatedly: freelist caches both item + link and reuses them.
-            for i in 1usize..=256 {
-                let mut ev = NIL;
-                ev.argv[0] = i as *mut c_void;
-                reovim_multiqueue_put_event(child, ev, h);
-                let out = reovim_multiqueue_get(root, h);
-                assert_eq!(out.argv[0] as usize, i);
-                assert_eq!(freelist_len(), 2);
-            }
-
-            // 2. Burst > ITEM_FREELIST_CAP: FIFO ordering holds and freelist stays capped.
-            let burst = ITEM_FREELIST_CAP + 32;
-            for i in 1usize..=burst {
-                let mut ev = NIL;
-                ev.argv[0] = i as *mut c_void;
-                reovim_multiqueue_put_event(child, ev, h);
-            }
-            for i in 1usize..=burst {
-                let out = reovim_multiqueue_get(root, h);
-                assert_eq!(out.argv[0] as usize, i);
-            }
-            assert_eq!(freelist_len(), ITEM_FREELIST_CAP);
-
-            reovim_multiqueue_free(child, h);
-            reovim_multiqueue_free(root, h);
-        }
-
-        // 3. Teardown drain releases all cached items back to the allocator.
-        drain_item_freelist(h);
-        assert_eq!(freelist_len(), 0);
-    }
+#[doc(hidden)]
+pub fn item_freelist_len() -> usize {
+    ITEM_FREELIST.with(|fl| fl.items.borrow().len())
 }
+
+#[doc(hidden)]
+pub const ITEM_FREELIST_CAP_FOR_TEST: usize = ITEM_FREELIST_CAP;

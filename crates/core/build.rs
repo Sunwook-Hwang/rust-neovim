@@ -64,7 +64,9 @@ fn emit_rvi_version() {
 fn main() {
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let core_prefix = if manifest_dir.join("src").is_dir() {
+    let core_prefix = if manifest_dir.join("src/state.rs").is_file()
+        || manifest_dir.join("src/lib.rs").is_file()
+    {
         ""
     } else {
         "../core/"

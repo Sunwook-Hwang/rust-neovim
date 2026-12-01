@@ -14,6 +14,8 @@ pub mod decoration_provider;
 pub mod diff;
 pub mod environment;
 pub mod event;
+#[path = "../../state/src/event_multiqueue.rs"]
+pub mod event_multiqueue;
 pub mod extmark;
 pub mod ffi;
 mod fileio;

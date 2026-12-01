@@ -102,10 +102,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_log_path_init(
 /// # Safety
 /// Forwards `reovim_os_exepath` for `reovim-base::logging_trace`.
 #[unsafe(export_name = "reovim_upcall_l0_os_exepath")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_exepath(
-    buf: *mut u8,
-    size: *mut usize,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
     // SAFETY: caller upholds `reovim_os_exepath` buffer and size contract.
     unsafe { crate::filesystem::operations::reovim_os_exepath(buf, size) }
 }
