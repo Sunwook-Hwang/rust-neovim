@@ -116,12 +116,12 @@ impl MappingHost {
     #[inline]
     pub(crate) unsafe fn dict_to_value(&self, dict: ApiDict, result: *mut Value) {
         unsafe {
-            crate::api::incoming::reovim_api_indirect_reovim_mapping_dict_to_value(dict, result)
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value(dict, result)
         }
     }
     #[inline]
     pub(crate) unsafe fn free_object(&self, value: ApiObject) {
-        unsafe { crate::api::incoming::reovim_api_direct_api_free_object(value) }
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(value) }
     }
     #[inline]
     pub(crate) unsafe fn find_buffer(
@@ -130,15 +130,17 @@ impl MappingHost {
         error: *mut crate::decoration::ApiError,
     ) -> *mut c_void {
         unsafe {
-            crate::api::incoming::reovim_api_indirect_reovim_mapping_find_buffer(handle, error)
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer(
+                handle, error,
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn set_script(&self, channel: u64) -> MappingScriptContext {
         unsafe {
-            core::mem::transmute(crate::api::incoming::reovim_api_direct_api_set_sctx(
-                channel,
-            ))
+            core::mem::transmute(
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_set_sctx(channel),
+            )
         }
     }
     #[inline]
@@ -150,7 +152,7 @@ impl MappingHost {
         argument: *const u8,
     ) {
         unsafe {
-            crate::api::incoming::reovim_api_indirect_reovim_mapping_api_error(
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error(
                 error, validation, message, argument,
             )
         }
@@ -391,10 +393,7 @@ impl MappingHost {
     #[inline]
     unsafe fn lua_script(&self, context: *mut MappingScriptContext) {
         unsafe {
-            crate::upcalls::reovim_lua_set_sctx(
-                context.cast(),
-                crate::host_tables::lua_runtime(),
-            )
+            crate::upcalls::reovim_lua_set_sctx(context.cast(), crate::host_tables::lua_runtime())
         }
     }
     #[inline]
@@ -419,12 +418,7 @@ impl MappingHost {
     }
     #[inline]
     unsafe fn retain_lua(&self, reference: i32) -> i32 {
-        unsafe {
-            crate::upcalls::reovim_lua_copy_ref(
-                reference,
-                crate::host_tables::lua_runtime(),
-            )
-        }
+        unsafe { crate::upcalls::reovim_lua_copy_ref(reference, crate::host_tables::lua_runtime()) }
     }
     #[inline]
     unsafe fn free_lua(&self, reference: i32) {
@@ -432,12 +426,8 @@ impl MappingHost {
             script::free_ref(ScriptEngine::Steel, id);
             return;
         }
-        unsafe {
-            crate::upcalls::reovim_lua_free_ref(
-                reference,
-                crate::host_tables::lua_runtime(),
-            )
-        }
+        // SAFETY: caller passes a valid Lua registry reference owned by this mapping.
+        unsafe { crate::upcalls::reovim_lua_free_ref(reference, crate::host_tables::lua_runtime()) }
     }
     #[inline]
     unsafe fn call_lua(

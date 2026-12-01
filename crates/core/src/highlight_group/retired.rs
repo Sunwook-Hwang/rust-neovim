@@ -21,8 +21,9 @@ use super::{
     reovim_syn_list_header, reovim_syn_name2id_len, reovim_syn_ns_get_final_id,
     reovim_syn_ns_id2attr,
 };
-use crate::api::incoming::{
-    reovim_api_direct_arena_dict, reovim_api_indirect_reovim_highlight_id_error,
+use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_direct_arena_dict as reovim_api_direct_arena_dict,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error as reovim_api_indirect_reovim_highlight_id_error,
 };
 use crate::{
     allocation::Arena,

@@ -102,7 +102,10 @@ pub(in crate::completion) unsafe fn reovim_api_indirect_reovim_metadata_dictiona
     size: usize,
 ) -> ApiDict {
     unsafe {
-        crate::api::incoming::reovim_api_indirect_reovim_metadata_dictionary(arena.cast(), size)
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
+            arena.cast(),
+            size,
+        )
     }
 }
 
@@ -110,7 +113,12 @@ pub(in crate::completion) unsafe fn reovim_api_indirect_reovim_metadata_string(
     arena: *mut c_void,
     text: ApiString,
 ) -> ApiString {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_metadata_string(arena.cast(), text) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
+            arena.cast(),
+            text,
+        )
+    }
 }
 
 // Values of the original C expressions (the test checks each one against C).

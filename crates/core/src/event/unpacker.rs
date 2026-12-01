@@ -6,8 +6,10 @@ use super::unpacker_retired::{
     parse as mpack_parse, parser_init as mpack_parser_init, reovim_allocation_host,
     reovim_unpacker_key_error, ui_client_get_redraw_handler,
 };
-use crate::api::incoming::reovim_api_indirect_reovim_unpacker_error;
-use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_dispatch_native as reovim_api_dispatch_native;
+use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_dispatch_native as reovim_api_dispatch_native,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error as reovim_api_indirect_reovim_unpacker_error,
+};
 use crate::{
     allocation::{
         Arena, reovim_arena_alloc, reovim_arena_finish, reovim_arena_mem_free, reovim_xrealloc,

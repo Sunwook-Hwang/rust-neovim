@@ -216,7 +216,13 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) unsafe fn error(&self, a0: *mut Error, a1: i32, a2: *const u8) {
-        unsafe { crate::api::incoming::reovim_api_indirect_reovim_rpc_error(a0.cast(), a1, a2) }
+        unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(
+                a0.cast(),
+                a1,
+                a2,
+            )
+        }
     }
     #[inline(always)]
     pub(crate) unsafe fn raw_line(&self, a0: *mut crate::event::unpacker::GridEvent) {
@@ -224,11 +230,21 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) unsafe fn flush_ui(&self, a0: *mut c_void) {
-        unsafe { crate::api::incoming::reovim_api_direct_remote_ui_flush_pending_data(a0.cast()) }
+        unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(
+                a0.cast(),
+            )
+        }
     }
     #[inline(always)]
     pub(crate) unsafe fn disconnect_ui(&self, a0: u64, a1: *mut Error, a2: bool) {
-        unsafe { crate::api::incoming::reovim_api_direct_remote_ui_disconnect(a0, a1.cast(), a2) }
+        unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
+                a0,
+                a1.cast(),
+                a2,
+            )
+        }
     }
     #[inline(always)]
     pub(crate) unsafe fn restart_ui(&self) {

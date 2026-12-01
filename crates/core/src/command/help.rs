@@ -451,8 +451,8 @@ pub unsafe extern "C-unwind" fn reovim_help_local_additions(_host: *const HelpHo
         if error.kind != -1 {
             help_error(0, error.message, ptr::null());
         }
-        crate::api::incoming::reovim_api_direct_api_free_object(result);
-        crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(result);
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_clear_error(&mut error);
     }
 }
 /// # Safety
@@ -531,8 +531,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
                 owned = reovim_xstrdup(result.data.string.data, allocation(h));
                 arg = owned;
             }
-            crate::api::incoming::reovim_api_direct_api_free_object(result);
-            crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(result);
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_clear_error(&mut error);
             if owned.is_null() {
                 help_error(1, ptr::null(), ptr::null());
                 return;

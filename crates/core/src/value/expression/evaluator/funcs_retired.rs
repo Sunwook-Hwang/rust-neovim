@@ -253,8 +253,8 @@ pub(crate) mod native {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native as reovim_api_api_clear_error_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native as reovim_api_api_free_object_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_metadata_native as reovim_api_api_metadata_native;
-    pub(crate) use crate::api::incoming::reovim_api_indirect_reovim_evaluator_input_feed;
-    pub(crate) use crate::api::incoming::reovim_api_indirect_reovim_job_set_variable;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed as reovim_api_indirect_reovim_evaluator_input_feed;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable as reovim_api_indirect_reovim_job_set_variable;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native as reovim_api_object_to_vim_take_luaref_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_vim_to_object_native as reovim_api_vim_to_object_native;

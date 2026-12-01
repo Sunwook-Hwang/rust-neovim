@@ -96,7 +96,11 @@ pub(super) unsafe extern "C" fn reovim_hl_convert_definition(
     unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_hl_dict_to_keydict(dict, values, err) }
 }
 pub(super) unsafe extern "C" fn hl_invalid_attribute(err: *mut ApiError, id: i64) {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_hl_invalid_attribute(err, id) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute(
+            err, id,
+        )
+    }
 }
 pub(super) unsafe extern "C" fn hl_remote_define(
     ui: *mut c_void,
@@ -106,7 +110,9 @@ pub(super) unsafe extern "C" fn hl_remote_define(
     info: ApiArray,
 ) {
     unsafe {
-        crate::api::incoming::reovim_api_indirect_reovim_hl_remote_define(ui, id, rgb, cterm, info)
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define(
+            ui, id, rgb, cterm, info,
+        )
     }
 }
 // SAFETY: the tables are immutable; their pointers name process-lifetime data and code.

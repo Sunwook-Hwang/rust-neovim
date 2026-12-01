@@ -292,7 +292,10 @@ unsafe fn put(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
 }
 unsafe fn styles(_h: &Host, arena: *mut c_void) -> ApiArray {
     unsafe {
-        let mut all = crate::api::incoming::reovim_api_direct_arena_array(arena.cast(), 18);
+        let mut all = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
+            arena.cast(),
+            18,
+        );
         for i in 0..18 {
             let p = table_ptr().add(i);
             let mut d =

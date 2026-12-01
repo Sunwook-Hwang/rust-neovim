@@ -10,9 +10,12 @@ use crate::script::api_object::ApiDict as Dict;
 use crate::script::api_object::ApiError as Error;
 use crate::script::api_object::ApiObject as Object;
 use crate::script::api_object::ApiString as String;
+use crate::script::api_object::HlAttrs;
+use crate::value::Dict as VimDict;
 use crate::value::Value;
 use crate::value::abi_types::Config;
 use crate::value::abi_types::NativeVec;
+use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
 use crate::value::expression::evaluator::parser::encoding::Event;
 use core::ffi::c_void;
@@ -88,6 +91,63 @@ upcall_export!(reovim_upcall_l6a_arena_string, (arena: *mut Arena, s: String) ->
 upcall_export!(reovim_upcall_l6a_reovim_api_arena_dict, (arena: *mut Arena, n: usize) -> Dict, super::helpers::reovim_api_arena_dict(&super::helpers::reovim_api_helpers_host, arena, n));
 upcall_export!(reovim_upcall_l6a_reovim_api_find_buffer_by_handle, (id: i32, e: *mut Error) -> *mut c_void, super::helpers::reovim_api_find_buffer_by_handle(&super::helpers::reovim_api_helpers_host, id, e));
 upcall_export!(reovim_upcall_l6a_api_set_error_str, (err: *mut Error, kind: i32, text: *const u8), super::helpers::entry_api_set_error(err, kind, c"%s".as_ptr().cast(), text));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_clear_error, (value: *mut Error), super::incoming::reovim_api_direct_api_clear_error(value));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_array, (value: Array), super::incoming::reovim_api_direct_api_free_array(value));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_object, (value: Object), super::incoming::reovim_api_direct_api_free_object(value));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_free_string, (value: String), super::incoming::reovim_api_direct_api_free_string(value));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_api_set_sctx, (id: u64) -> ScriptContext, super::incoming::reovim_api_direct_api_set_sctx(id));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_arena_array, (arena: *mut Arena, size: usize) -> Array, super::incoming::reovim_api_direct_arena_array(arena, size));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_arena_dict, (arena: *mut Arena, size: usize) -> Dict, super::incoming::reovim_api_direct_arena_dict(arena, size));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach, (id: u64, detach: bool, error: *mut Error), super::incoming::reovim_api_direct_nvim__chan_set_detach(id, detach, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_command, (command: String, error: *mut Error), super::incoming::reovim_api_direct_nvim_command(command, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_nvim_create_buf, (listed: bool, scratch: bool, error: *mut Error) -> i32, super::incoming::reovim_api_direct_nvim_create_buf(listed, scratch, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_connect, (id: u64, address: *mut u8, error: *mut Error), super::incoming::reovim_api_direct_remote_ui_connect(id, address, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect, (id: u64, error: *mut Error, error_exit: bool), super::incoming::reovim_api_direct_remote_ui_disconnect(id, error, error_exit));
+upcall_export!(reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data, (remote: *mut c_void), super::incoming::reovim_api_direct_remote_ui_flush_pending_data(remote.cast()));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste, (text: String, arena: *mut Arena, error: *mut Error), super::incoming::reovim_api_indirect_reovim_buffer_paste(text, arena, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter, (state: *mut c_void), super::incoming::reovim_api_indirect_reovim_command_try_enter(state));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave, (state: *mut c_void, error: *mut Error), super::incoming::reovim_api_indirect_reovim_command_try_leave(state, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error, (error: *mut Error, kind: i32, text: *const u8), super::incoming::reovim_api_indirect_reovim_ctx_error(error, kind, text));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute, (command: String, error: *mut Error) -> String, super::incoming::reovim_api_indirect_reovim_ctx_execute(command, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed, (keys: *const u8, flags: *const u8), super::incoming::reovim_api_indirect_reovim_evaluator_input_feed(keys, flags));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error, (error: *mut Error), super::incoming::reovim_api_indirect_reovim_highlight_id_error(error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error, (error: *mut Error, code: i32, key: *const u8, text: *const u8), super::incoming::reovim_api_indirect_reovim_hl_dictionary_error(error, code, key, text));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute, (error: *mut Error, id: i64), super::incoming::reovim_api_indirect_reovim_hl_invalid_attribute(error, id));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define, (remote: *mut c_void, id: i64, rgb: HlAttrs, cterm: HlAttrs, info: Array), super::incoming::reovim_api_indirect_reovim_hl_remote_define(remote, id, rgb, cterm, info));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable, (dict: *mut VimDict, name: *const u8, value: i64, error: *mut Error), super::incoming::reovim_api_indirect_reovim_job_set_variable(dict, name, value, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error, (error: *mut Error, validation: bool, message: *const u8, argument: *const u8), super::incoming::reovim_api_indirect_reovim_mapping_api_error(error, validation, message, argument));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value, (dict: Dict, result: *mut Value), super::incoming::reovim_api_indirect_reovim_mapping_dict_to_value(dict, result));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer, (handle: i32, error: *mut Error) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_mapping_find_buffer(handle, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo, (chunks: Array, id: *const u8, status: *const u8), super::incoming::reovim_api_indirect_reovim_message_echo(chunks, id, status));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline, (text: *const u8, highlight: i32, check: bool, history: bool, clear: *mut bool), super::incoming::reovim_api_indirect_reovim_message_multiline(text, highlight, check, history, clear));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary, (arena: *mut Arena, size: usize) -> Dict, super::incoming::reovim_api_indirect_reovim_metadata_dictionary(arena, size));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string, (arena: *mut Arena, text: String) -> String, super::incoming::reovim_api_indirect_reovim_metadata_string(arena, text));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error, (error: *mut Error, text: *const u8), super::incoming::reovim_api_indirect_reovim_option_api_error(error, text));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict, (arena: *mut Arena, size: usize) -> Dict, super::incoming::reovim_api_indirect_reovim_option_arena_dict(arena, size));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name, (error: *mut Error, name: *const u8), super::incoming::reovim_api_indirect_reovim_option_invalid_option_name(error, name));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object, (tv: *mut Value, out: *mut c_void), super::incoming::reovim_api_indirect_reovim_parser_list_object(tv, out));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object, (text: *const u8, out: *mut c_void), super::incoming::reovim_api_indirect_reovim_parser_string_object(text, out));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool, (ret: Object, default_true: bool, error: *mut Error) -> bool, super::incoming::reovim_api_indirect_reovim_provider_bool(ret, default_true, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error, (error: *mut Error, kind: i32, text: *const u8), super::incoming::reovim_api_indirect_reovim_rpc_error(error, kind, text));
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem,
+    (),
+    super::incoming::reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem()
+);
+upcall_export!(
+    reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem,
+    (),
+    super::incoming::reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem()
+);
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error, (error: *mut Error, kind: i32, text: *const u8), super::incoming::reovim_api_indirect_reovim_unpacker_error(error, kind, text));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer, (error: *mut Error) -> i32, super::incoming::reovim_api_indirect_reovim_window_create_preview_buffer(error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window, (handle: i32) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_api_window(handle));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float, (handle: i32, error: *mut Error) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_for_float(handle, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer, (handle: i32, error: *mut Error) -> *mut c_void, super::incoming::reovim_api_indirect_reovim_window_find_preview_buffer(handle, error));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error, (error: *mut Error, last: bool), super::incoming::reovim_api_indirect_reovim_window_float_error(error, last));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error, (error: *mut Error, handle: i32), super::incoming::reovim_api_indirect_reovim_window_switch_error(error, handle));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter, (state: *mut c_void), super::incoming::reovim_api_indirect_reovim_window_try_enter(state));
+upcall_export!(reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave, (state: *mut c_void, error: *mut Error), super::incoming::reovim_api_indirect_reovim_window_try_leave(state, error));
 upcall_export!(reovim_upcall_l6a_remote_ui_hl_group_set, (ui: *mut c_void, name: String, id: i64), super::ui::remote_ui_hl_group_set(ui.cast(), name, id));
 upcall_export!(
     reovim_upcall_l6a_remote_ui_wait_for_attach,

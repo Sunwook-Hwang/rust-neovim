@@ -2556,13 +2556,13 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
             super::retired::hosts::reovim_parser_empty_object(output);
         } else {
             if (*tv.as_ptr()).kind == LIST {
-                crate::api::incoming::reovim_api_indirect_reovim_parser_list_object(
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(
                     tv.as_mut_ptr().cast(),
                     output,
                 );
             } else {
                 let mut buf = [0u8; 65];
-                crate::api::incoming::reovim_api_indirect_reovim_parser_string_object(
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
                     string_value(e, tv.as_ptr(), &mut buf).cast(),
                     output,
                 );

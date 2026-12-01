@@ -384,18 +384,25 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn arena_dict(&self, arena: *mut c_void, size: usize) -> ApiDict {
         unsafe {
-            crate::api::incoming::reovim_api_indirect_reovim_option_arena_dict(arena.cast(), size)
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
+                arena.cast(),
+                size,
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn invalid_option_name(&self, err: *mut ApiError, name: *const u8) {
         unsafe {
-            crate::api::incoming::reovim_api_indirect_reovim_option_invalid_option_name(err, name)
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(err, name)
         }
     }
     #[inline]
     pub unsafe fn option_api_error(&self, err: *mut ApiError, text: *const u8) {
-        unsafe { crate::api::incoming::reovim_api_indirect_reovim_option_api_error(err, text) }
+        unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error(
+                err, text,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn free_api_object(&self, obj: ApiObject) {
@@ -403,11 +410,19 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn command_try_enter(&self, state: *mut c_void) {
-        unsafe { crate::api::incoming::reovim_api_indirect_reovim_command_try_enter(state) }
+        unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(
+                state,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn command_try_leave(&self, state: *mut c_void, err: *mut ApiError) {
-        unsafe { crate::api::incoming::reovim_api_indirect_reovim_command_try_leave(state, err) }
+        unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(
+                state, err,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_arena_array(
@@ -415,7 +430,12 @@ impl OptionHost {
         arena: *mut crate::script::api_object::UiArena,
         size: usize,
     ) -> ApiArray {
-        unsafe { crate::api::incoming::reovim_api_direct_arena_array(arena.cast(), size) }
+        unsafe {
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
+                arena.cast(),
+                size,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_create_buffer(
@@ -425,9 +445,11 @@ impl OptionHost {
         err: *mut ApiError,
     ) -> i64 {
         unsafe {
-            i64::from(crate::api::incoming::reovim_api_direct_nvim_create_buf(
-                listed, scratch, err,
-            ))
+            i64::from(
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
+                    listed, scratch, err,
+                ),
+            )
         }
     }
     #[inline]
@@ -1149,20 +1171,13 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn lua_set_context(&self, current: *mut OptionContext) {
         unsafe {
-            crate::upcalls::reovim_lua_set_sctx(
-                current.cast(),
-                crate::host_tables::lua_runtime(),
-            )
+            crate::upcalls::reovim_lua_set_sctx(current.cast(), crate::host_tables::lua_runtime())
         }
     }
     #[inline]
     pub(crate) unsafe fn call_user_lua(&self, xp: *mut c_void, result: *mut Value) {
         unsafe {
-            crate::upcalls::reovim_lua_user_expand(
-                xp,
-                result,
-                crate::host_tables::lua_runtime(),
-            )
+            crate::upcalls::reovim_lua_user_expand(xp, result, crate::host_tables::lua_runtime())
         }
     }
     #[inline]
@@ -1181,12 +1196,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn completion_lua_pattern(&self, xp: *mut c_void) {
-        unsafe {
-            crate::upcalls::reovim_lua_expand_pat(
-                xp,
-                crate::host_tables::lua_runtime(),
-            )
-        }
+        unsafe { crate::upcalls::reovim_lua_expand_pat(xp, crate::host_tables::lua_runtime()) }
     }
 
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──

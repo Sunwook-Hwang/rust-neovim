@@ -191,7 +191,7 @@ use crate::input::prompt::retired::reovim_prompt_input_host;
 use crate::options::option_retired::p_vfile;
 
 pub(super) unsafe fn reovim_api_direct_api_free_array(array: ApiArray) {
-    unsafe { crate::api::incoming::reovim_api_direct_api_free_array(array) }
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(array) }
 }
 
 pub(super) unsafe fn reovim_api_indirect_reovim_message_echo(
@@ -199,7 +199,11 @@ pub(super) unsafe fn reovim_api_indirect_reovim_message_echo(
     id: *const u8,
     status: *const u8,
 ) {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_message_echo(chunks, id, status) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(
+            chunks, id, status,
+        )
+    }
 }
 
 pub(super) unsafe fn multiqueue_process_events(queue: *mut c_void) {

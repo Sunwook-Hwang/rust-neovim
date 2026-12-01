@@ -8,10 +8,7 @@ use crate::{
         ApiPair as Pair, ApiString as String,
     },
     upcalls as executor,
-    value::{
-        Callback, CallbackPayload,
-        expression,
-    },
+    value::{Callback, CallbackPayload, expression},
 };
 use core::{
     ffi::{CStr, c_void},

@@ -67,13 +67,17 @@ unsafe fn ctx_read_shada(text: ApiString, flags: i32) {
     }
 }
 unsafe fn ctx_free_string(value: ApiString) {
-    unsafe { crate::api::incoming::reovim_api_direct_api_free_string(value) }
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_string(value) }
 }
 unsafe fn ctx_free_array(value: ApiArray) {
-    unsafe { crate::api::incoming::reovim_api_direct_api_free_array(value) }
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(value) }
 }
 unsafe fn ctx_execute(command: ApiString, error: *mut ApiError) -> ApiString {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_ctx_execute(command, error) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(
+            command, error,
+        )
+    }
 }
 unsafe fn ctx_clear_error(error: *mut ApiError) {
     unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(error) }
@@ -84,7 +88,11 @@ unsafe fn ctx_object_to_vim(obj: ApiObject, tv: *mut Value, err: *mut ApiError) 
     }
 }
 unsafe fn ctx_error(error: *mut ApiError, kind: i32, text: *const u8) {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_ctx_error(error, kind, text) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error(
+            error, kind, text,
+        )
+    }
 }
 unsafe fn ctx_string_to_array(text: ApiString, keep_empty: bool, arena: *mut Arena) -> ApiArray {
     unsafe {

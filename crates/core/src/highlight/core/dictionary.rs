@@ -117,7 +117,7 @@ pub unsafe fn object_to_color(
                     highlight_group::reovim_name_to_ctermcolor(text.data, h.groups())
                 };
                 if color < 0 {
-                    crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(
+                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
                         error,
                         0,
                         c"highlight color".as_ptr().cast(),
@@ -127,7 +127,7 @@ pub unsafe fn object_to_color(
                 color
             }
             _ => {
-                crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
                     error,
                     1,
                     key,
@@ -230,7 +230,7 @@ pub unsafe fn dict2hlattrs(
         }
         if has(d, 25, h) {
             if !(0..=100).contains(&(*d).blend) {
-                crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
                     error,
                     2,
                     c"blend".as_ptr().cast(),
@@ -247,7 +247,7 @@ pub unsafe fn dict2hlattrs(
                 } else {
                     c"link"
                 };
-                crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
                     error,
                     3,
                     key.as_ptr().cast(),

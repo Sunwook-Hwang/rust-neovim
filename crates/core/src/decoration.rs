@@ -172,7 +172,7 @@ unsafe fn invoke(
                 debug_assert_eq!(ret.kind, 5);
                 *result = ret.data.array;
                 return true;
-            } else if crate::api::incoming::reovim_api_indirect_reovim_provider_bool(
+            } else if crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(
                 ret,
                 default_true,
                 &mut error,
@@ -188,7 +188,7 @@ unsafe fn invoke(
             }
         }
         clear_api_error(&mut error, (*(*h.decorations()).messages()).allocation());
-        crate::api::incoming::reovim_api_direct_api_free_object(ret);
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(ret);
         false
     }
 }
@@ -495,7 +495,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                         (*p).skip_col = col as i32;
                     }
                 }
-                crate::api::incoming::reovim_api_direct_api_free_array(result);
+                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(result);
                 crate::highlight::core::abi::reovim_hlcore_hl_check_ns(h.highlight());
             }
             i += 1;
@@ -641,10 +641,7 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
             ptr::addr_of_mut!((*p).conceal),
         ] {
             if *reference != LUA_NOREF {
-                crate::upcalls::reovim_lua_free_ref(
-                    *reference,
-                    crate::host_tables::lua_runtime(),
-                );
+                crate::upcalls::reovim_lua_free_ref(*reference, crate::host_tables::lua_runtime());
                 *reference = LUA_NOREF;
             }
         }
@@ -2948,7 +2945,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
             priority = (*text).priority as i32;
         }
         if !lines.is_null() {
-            let mut chunks = crate::api::incoming::reovim_api_direct_arena_array(
+            let mut chunks = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_arena_array(
                 arena.cast(),
                 (*lines).data.lines.size,
             );

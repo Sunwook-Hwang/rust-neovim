@@ -117,7 +117,11 @@ impl BufferHost {
         error: *mut crate::decoration::ApiError,
     ) {
         unsafe {
-            crate::api::incoming::reovim_api_indirect_reovim_buffer_paste(text, arena.cast(), error)
+            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
+                text,
+                arena.cast(),
+                error,
+            )
         }
     }
     #[inline]

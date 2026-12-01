@@ -1058,48 +1058,74 @@ pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_create_preview
     a0: *mut c_void,
 ) -> i32 {
     unsafe {
-        crate::api::incoming::reovim_api_indirect_reovim_window_create_preview_buffer(a0.cast())
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(a0.cast())
     }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_find_api_window(
     a0: i32,
 ) -> *mut c_void {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_window_find_api_window(a0) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(
+            a0,
+        )
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_find_for_float(
     a0: i32,
     a1: *mut c_void,
 ) -> *mut c_void {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_window_find_for_float(a0, a1.cast()) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(
+            a0,
+            a1.cast(),
+        )
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_find_preview_buffer(
     a0: i32,
     a1: *mut c_void,
 ) -> *mut c_void {
     unsafe {
-        crate::api::incoming::reovim_api_indirect_reovim_window_find_preview_buffer(a0, a1.cast())
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer(a0, a1.cast())
     }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_float_error(
     a0: *mut c_void,
     a1: bool,
 ) {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_window_float_error(a0.cast(), a1) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(
+            a0.cast(),
+            a1,
+        )
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_switch_error(
     a0: *mut c_void,
     a1: i32,
 ) {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_window_switch_error(a0.cast(), a1) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error(
+            a0.cast(),
+            a1,
+        )
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_try_enter(a0: *mut c_void) {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_window_try_enter(a0) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter(a0)
+    }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_try_leave(
     a0: *mut c_void,
     a1: *mut c_void,
 ) {
-    unsafe { crate::api::incoming::reovim_api_indirect_reovim_window_try_leave(a0, a1.cast()) }
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(
+            a0,
+            a1.cast(),
+        )
+    }
 }
 use crate::autocmd::retired::apply_autocmds;
 unsafe extern "C" fn emsg(a0: *const u8) -> bool {
