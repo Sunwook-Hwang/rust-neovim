@@ -1,21 +1,22 @@
 //! Native backtrace capture, addr2line symbolization and stream cleanup.
-use super::*;
+use core::ffi::{CStr, c_char, c_void};
+use core::ptr;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Stdio};
 
-use crate::ffi::libc_ext::fwrite;
+use crate::libc_ext::{fclose, fwrite};
 
 #[repr(C)]
 #[allow(dead_code)]
 pub struct Trace {
-    pub(super) out: *mut c_void,
-    pub(super) err: *mut c_void,
-    pub(super) capture: unsafe extern "C" fn(*mut *mut c_void, i32) -> i32,
-    pub(super) header: unsafe extern "C" fn(*mut c_void, *const c_char, i32),
-    pub(super) chunk_size: usize,
+    pub out: *mut c_void,
+    pub err: *mut c_void,
+    pub capture: unsafe extern "C" fn(*mut *mut c_void, i32) -> i32,
+    pub header: unsafe extern "C" fn(*mut c_void, *const c_char, i32),
+    pub chunk_size: usize,
 }
 
 /// # Safety
@@ -33,7 +34,7 @@ pub unsafe extern "C" fn reovim_log_callstack_to_file(
     unsafe {
         let mut frames = [ptr::null_mut(); 100];
         let count = (host.capture)(frames.as_mut_ptr(), frames.len() as i32);
-        if crate::filesystem::operations::reovim_os_exepath(exe.cast(), &mut capacity) != 0 {
+        if crate::upcalls::reovim_upcall_l0_os_exepath(exe.cast(), &mut capacity) != 0 {
             std::process::abort();
         }
         let bytes = CStr::from_ptr(exe).to_bytes();
@@ -91,8 +92,8 @@ pub unsafe extern "C" fn reovim_log_callstack(
     write: unsafe extern "C" fn(*mut c_void, *const c_char, i32),
 ) {
     unsafe {
-        super::records::reovim_log_lock();
+        crate::logging_records::reovim_log_lock();
         write(open(), function, line);
-        super::records::reovim_log_unlock();
+        crate::logging_records::reovim_log_unlock();
     }
 }

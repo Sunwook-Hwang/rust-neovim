@@ -1,6 +1,6 @@
 //! PTY allocation on systems without forkpty(3).
 #![allow(dead_code)]
-use crate::ffi::libc_ext::{close, dup2, fork, ioctl, open, ptsname, setsid, tcsetattr};
+use crate::libc_ext::{close, dup2, fork, ioctl, open, ptsname, setsid, tcsetattr};
 use core::{
     ffi::{c_ulong, c_void},
     ptr,

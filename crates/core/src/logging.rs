@@ -11,10 +11,10 @@ use crate::{
 };
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
-mod records;
+use reovim_base::logging_records as records;
 pub(crate) mod retired;
 mod retired_prep;
-mod trace;
+use reovim_base::logging_trace as trace;
 
 use crate::ffi::libc_ext::{fclose, fopen};
 

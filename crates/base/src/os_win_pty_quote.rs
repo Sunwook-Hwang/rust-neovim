@@ -36,7 +36,9 @@ unsafe extern "C" fn reovim_quote_cmd_arg(dest: *mut u8, cap: usize, src: *const
         *dest.add(len) = 0;
     }
 }
-pub(super) unsafe fn command(mut argv: *mut *mut u8, cmdexe: bool) -> Vec<u8> {
+/// # Safety
+/// `argv` must point to a non-null, NUL-terminated array of valid NUL-terminated C strings.
+pub unsafe fn command(mut argv: *mut *mut u8, cmdexe: bool) -> Vec<u8> {
     unsafe {
         let mut line = Vec::new();
         while !(*argv).is_null() {

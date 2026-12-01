@@ -1,8 +1,11 @@
 //! Recursive logger entry, prefix formatting and lifetime of the output stream.
-use super::*;
+use core::ffi::{c_char, c_void};
+use core::ptr;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
+
+use crate::libc_ext::{fclose, fflush, fprintf, fwrite, snprintf};
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static MUTEX: Mutex<()> = Mutex::new(());
@@ -35,30 +38,28 @@ pub unsafe extern "C" fn reovim_log_init(
     state: i32,
     warn: unsafe extern "C" fn(*const c_char, i32),
 ) {
-    unsafe { super::reovim_log_path_init(path, size, state, warn) };
+    unsafe { crate::upcalls::reovim_upcall_l0_log_path_init(path, size, state, warn) };
     INITIALIZED.store(true, Ordering::Release);
 }
 
-use crate::ffi::libc_ext::{fflush, fprintf, fwrite, snprintf};
-
 #[repr(C)]
 pub struct Record {
-    pub(super) level: i32,
-    pub(super) context: *const u8,
-    pub(super) function: *const u8,
-    pub(super) line: i32,
-    pub(super) newline: bool,
-    pub(super) format: *const u8,
-    pub(super) args: *mut c_void,
+    pub level: i32,
+    pub context: *const u8,
+    pub function: *const u8,
+    pub line: i32,
+    pub newline: bool,
+    pub format: *const u8,
+    pub args: *mut c_void,
 }
 #[repr(C)]
 pub struct Streams {
-    pub(super) out: *mut c_void,
-    pub(super) err: *mut c_void,
-    pub(super) open: unsafe extern "C" fn() -> *mut c_void,
-    pub(super) emit: unsafe extern "C" fn(*mut c_void, *const Record) -> bool,
-    pub(super) payload: unsafe extern "C" fn(*mut c_void, *const Record) -> i32,
-    pub(super) recursive: unsafe extern "C" fn(*const u8, i32),
+    pub out: *mut c_void,
+    pub err: *mut c_void,
+    pub open: unsafe extern "C" fn() -> *mut c_void,
+    pub emit: unsafe extern "C" fn(*mut c_void, *const Record) -> bool,
+    pub payload: unsafe extern "C" fn(*mut c_void, *const Record) -> i32,
+    pub recursive: unsafe extern "C" fn(*const u8, i32),
 }
 
 /// # Safety
@@ -149,7 +150,7 @@ unsafe fn instance_name(
                 name.len(),
                 c"%s.%-5lld".as_ptr().cast(),
                 prefix.as_ptr(),
-                crate::environment::reovim_os_get_pid(),
+                crate::upcalls::reovim_upcall_l0_os_get_pid(),
             );
         }
     }
@@ -159,11 +160,11 @@ unsafe fn instance_name(
 
 #[repr(C)]
 pub struct Output {
-    pub(super) ui: bool,
-    pub(super) scratch: *mut u8,
-    pub(super) capacity: usize,
-    pub(super) time: unsafe extern "C" fn(*mut u8, usize, *mut i32) -> bool,
-    pub(super) identity: Identity,
+    pub ui: bool,
+    pub scratch: *mut u8,
+    pub capacity: usize,
+    pub time: unsafe extern "C" fn(*mut u8, usize, *mut i32) -> bool,
+    pub identity: Identity,
 }
 
 /// # Safety
@@ -294,49 +295,28 @@ mod tests {
 
     #[test]
     fn logging_has_no_retired_extern_trampolines() {
-        let root_src = include_str!("../logging.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
-        for sym in [
-            "fn expand_env(",
-            "fn os_isdir(",
-            "fn os_setenv(",
-            "fn get_xdg_home(",
-            "fn os_mkdir_recurse(",
-            "fn stdpaths_user_state_subpath(",
-            "fn xstrlcpy(",
-        ] {
-            assert!(
-                !root_src.contains(sym),
-                "logging.rs must not declare extern trampoline {sym}"
-            );
-        }
-        let records_src = include_str!("records.rs")
+        let records_src = include_str!("logging_records.rs")
             .split("#[cfg(test)]")
             .next()
             .unwrap();
         assert!(
             !records_src.contains("fn os_get_pid("),
-            "logging/records.rs must not declare extern trampoline os_get_pid"
+            "logging_records.rs must not declare extern trampoline os_get_pid"
         );
-        let trace_src = include_str!("trace.rs")
+        let trace_src = include_str!("logging_trace.rs")
             .split("#[cfg(test)]")
             .next()
             .unwrap();
         assert!(
             !trace_src.contains("fn os_exepath("),
-            "logging/trace.rs must not declare extern trampoline os_exepath"
+            "logging_trace.rs must not declare extern trampoline os_exepath"
         );
     }
 
     #[test]
-    fn direct_pid_and_strlcpy_match_expected_behavior() {
-        assert_eq!(
-            crate::environment::reovim_os_get_pid(),
-            i64::from(std::process::id())
-        );
+    fn direct_strlcpy_matches_expected_behavior() {
         let mut buf = [0u8; 5];
+        // SAFETY: `buf` has 5 writable bytes and `c"nvim.log"` is a valid NUL-terminated string.
         let len = unsafe {
             crate::text::reovim_text_strlcpy(buf.as_mut_ptr(), c"nvim.log".as_ptr().cast(), 5)
         };

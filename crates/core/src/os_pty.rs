@@ -105,7 +105,8 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
     }
 }
 
-mod fallback;
+#[allow(unused_imports)]
+use reovim_base::os_pty_fallback as fallback;
 #[cfg(unix)]
 mod retired;
 #[cfg(unix)]

@@ -5,7 +5,7 @@
 //! All four run only on the allocator's out-of-memory path. Signatures are checked at
 //! compile time in `reovim-core`'s `upcall_checks.rs`.
 
-use core::ffi::c_char;
+use core::ffi::{c_char, c_int};
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -36,4 +36,15 @@ unsafe extern "C-unwind" {
         p2: *const u8,
         state: *mut i32,
     ) -> bool;
+    /// `os_get_pid()` callback for `logging_records`.
+    pub fn reovim_upcall_l0_os_get_pid() -> i64;
+    /// `reovim_log_path_init(...)` callback for `logging_records`.
+    pub fn reovim_upcall_l0_log_path_init(
+        path: *mut c_char,
+        capacity: usize,
+        state_home: c_int,
+        warn: unsafe extern "C" fn(*const c_char, c_int),
+    );
+    /// `reovim_os_exepath(buf, size)` callback for `logging_trace`.
+    pub fn reovim_upcall_l0_os_exepath(buf: *mut u8, size: *mut usize) -> i32;
 }

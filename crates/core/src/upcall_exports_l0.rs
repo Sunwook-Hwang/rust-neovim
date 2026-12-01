@@ -78,3 +78,34 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_utf_composinglike(
     // SAFETY: forwards to internal `utf_composinglike` entry point.
     unsafe { crate::value::mbyte::retired::utf_composinglike(p1, p2, state) }
 }
+
+/// # Safety
+/// Returns the current process ID.
+#[unsafe(export_name = "reovim_upcall_l0_os_get_pid")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_get_pid() -> i64 {
+    crate::environment::reovim_os_get_pid()
+}
+
+/// # Safety
+/// Forwards `reovim_log_path_init` for `reovim-base::logging_records`.
+#[unsafe(export_name = "reovim_upcall_l0_log_path_init")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_log_path_init(
+    path: *mut core::ffi::c_char,
+    capacity: usize,
+    state_home: core::ffi::c_int,
+    warn: unsafe extern "C" fn(*const core::ffi::c_char, core::ffi::c_int),
+) {
+    // SAFETY: caller upholds `reovim_log_path_init` buffer and callback contract.
+    unsafe { crate::logging::reovim_log_path_init(path, capacity, state_home, warn) }
+}
+
+/// # Safety
+/// Forwards `reovim_os_exepath` for `reovim-base::logging_trace`.
+#[unsafe(export_name = "reovim_upcall_l0_os_exepath")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_exepath(
+    buf: *mut u8,
+    size: *mut usize,
+) -> i32 {
+    // SAFETY: caller upholds `reovim_os_exepath` buffer and size contract.
+    unsafe { crate::filesystem::operations::reovim_os_exepath(buf, size) }
+}
