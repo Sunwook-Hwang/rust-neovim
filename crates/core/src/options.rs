@@ -53,7 +53,7 @@ pub(crate) unsafe fn field<T>(object: *mut c_void, offset: usize) -> *mut T {
 pub(crate) unsafe fn load<T: Copy>(object: *mut c_void, offset: usize) -> T {
     unsafe { field::<T>(object, offset).read() }
 }
-pub(crate) unsafe fn bytes<'a>(value: *const u8) -> &'a [u8] {
+pub unsafe fn bytes<'a>(value: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(value.cast()).to_bytes() }
 }
 macro_rules! export {
@@ -2254,7 +2254,7 @@ export!(reovim_get_option_value, (index:i32, flags:i32) -> OptionValue, h, {
 /// Caller must run on the editor main thread with a valid `h` and `index >= 0`,
 /// and must not retain any borrowed string pointer past the next option mutation.
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn get_option_value_borrowed(
+pub unsafe fn get_option_value_borrowed(
     index: i32,
     flags: i32,
     h: *const OptionHost,
@@ -3990,7 +3990,7 @@ unsafe fn option_ptr(_h: &OptionHost, index: i32) -> *mut c_void {
     unsafe { lifecycle::reovim_get_option(index) }
 }
 
-pub(crate) use consts::*;
+pub use consts::*;
 pub(crate) use refs::*;
 
 impl OptionHost {
@@ -4138,7 +4138,7 @@ pub(crate) unsafe fn magic_isset() -> bool {
     unsafe { reovim_magic_isset(crate::host_tables::option()) }
 }
 
-pub(crate) unsafe fn set_option_value(index: i32, value: OptionValue, flags: i32) -> *const u8 {
+pub unsafe fn set_option_value(index: i32, value: OptionValue, flags: i32) -> *const u8 {
     unsafe { reovim_set_option_value(index, value, flags, crate::host_tables::option()) }
 }
 

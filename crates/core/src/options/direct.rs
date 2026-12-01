@@ -388,7 +388,7 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn option_api_error(&self, err: *mut ApiError, text: *const u8) {
+    pub unsafe fn option_api_error(&self, err: *mut ApiError, text: *const u8) {
         unsafe { crate::api::incoming::reovim_api_indirect_reovim_option_api_error(err, text) }
     }
     #[inline]

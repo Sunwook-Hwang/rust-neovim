@@ -1,7 +1,7 @@
 //! Default right-click popup menus from `runtime/lua/vim/_core/defaults.lua` (L488-552).
 
 /// Static `PopUp.*` Ex menu definitions (17 lines, `defaults.lua` L492-508).
-pub(crate) const POPUP_MENU_EX: &[&str] = &[
+pub const POPUP_MENU_EX: &[&str] = &[
     r"amenu     PopUp.Open\ in\ web\ browser  gx",
     r"anoremenu PopUp.Inspect                 <Cmd>Inspect<CR>",
     r"anoremenu PopUp.Go\ to\ definition      <Cmd>lua vim.lsp.buf.definition()<CR>",
@@ -23,7 +23,7 @@ pub(crate) const POPUP_MENU_EX: &[&str] = &[
 
 /// Condition under which a dynamic context-menu entry is enabled on `MenuPopup`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CtxMenuCondition {
+pub enum CtxMenuCondition {
     HttpUrlUnderCursor,
     LspClientAttachedWithoutHttpUrl,
     DiagnosticOnCursorLine,
@@ -32,15 +32,15 @@ pub(crate) enum CtxMenuCondition {
 
 /// Specification of a dynamically toggled context-menu item (`defaults.lua` L511-540).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CtxMenuItem {
-    pub(crate) path: &'static str,
-    pub(crate) disable_ex: &'static str,
-    pub(crate) enable_ex: &'static str,
-    pub(crate) condition: CtxMenuCondition,
+pub struct CtxMenuItem {
+    pub path: &'static str,
+    pub disable_ex: &'static str,
+    pub enable_ex: &'static str,
+    pub condition: CtxMenuCondition,
 }
 
 /// The 5 dynamic `PopUp.*` items toggled by `enable_ctx_menu()`.
-pub(crate) const CTX_MENU_ITEMS: &[CtxMenuItem] = &[
+pub const CTX_MENU_ITEMS: &[CtxMenuItem] = &[
     CtxMenuItem {
         path: r"PopUp.Go\ to\ definition",
         disable_ex: r"amenu disable PopUp.Go\ to\ definition",
@@ -75,15 +75,15 @@ pub(crate) const CTX_MENU_ITEMS: &[CtxMenuItem] = &[
 
 /// Observable buffer/cursor state used to evaluate `enable_ctx_menu()`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct CtxMenuState {
-    pub(crate) has_http_url: bool,
-    pub(crate) has_lsp_client: bool,
-    pub(crate) has_line_diagnostic: bool,
-    pub(crate) has_buf_diagnostic: bool,
+pub struct CtxMenuState {
+    pub has_http_url: bool,
+    pub has_lsp_client: bool,
+    pub has_line_diagnostic: bool,
+    pub has_buf_diagnostic: bool,
 }
 
 /// Computes the exact Ex commands `enable_ctx_menu()` emits for `state`.
-pub(crate) fn resolve_ctx_menu_ex(state: CtxMenuState) -> Vec<&'static str> {
+pub fn resolve_ctx_menu_ex(state: CtxMenuState) -> Vec<&'static str> {
     let mut cmds: Vec<&'static str> = CTX_MENU_ITEMS.iter().map(|i| i.disable_ex).collect();
     let any_diag = state.has_line_diagnostic || state.has_buf_diagnostic;
     for item in CTX_MENU_ITEMS {

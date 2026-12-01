@@ -43,7 +43,7 @@ fn take_error(err: &mut ApiError) -> String {
 static DISPATCHED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// Writes the [`call`] total to `RVI_LSP_API_DISPATCH_STATS` at exit (test hook).
-pub(crate) fn dump_dispatch_stats() {
+pub fn dump_dispatch_stats() {
     if let Ok(path) = std::env::var("RVI_LSP_API_DISPATCH_STATS")
         && !path.is_empty()
     {
@@ -54,7 +54,7 @@ pub(crate) fn dump_dispatch_stats() {
 
 /// `vim.api[name](args...)`. Handles come back as integers.
 #[cfg(not(test))]
-pub(crate) fn call(name: &str, args: &[Object]) -> Result<Object, String> {
+pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     DISPATCHED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let mut err = ApiError {
         kind: -1,
@@ -88,14 +88,14 @@ pub(crate) fn call(name: &str, args: &[Object]) -> Result<Object, String> {
 // The Rust unit-test binary has no editor runtime. The Steel wire test runs
 // the native dispatch path in an editor process.
 #[cfg(test)]
-pub(crate) fn call(name: &str, _args: &[Object]) -> Result<Object, String> {
+pub fn call(name: &str, _args: &[Object]) -> Result<Object, String> {
     Err(format!("{name}: editor API unavailable in Rust unit tests"))
 }
 
 /// Buffer facts and edits the LSP glue needs on every edit, read from the
 /// editor directly instead of through name dispatch and `Object` boxing (RS-037).
 #[cfg(not(test))]
-pub(crate) mod buf {
+pub mod buf {
     use core::ffi::c_void;
     use core::ptr;
 
@@ -128,27 +128,27 @@ pub(crate) mod buf {
         b
     }
 
-    pub(crate) fn current() -> i64 {
+    pub fn current() -> i64 {
         // SAFETY: plain read of the current buffer handle on the main thread.
         i64::from(unsafe { crate::api::vim::nvim_get_current_buf() })
     }
 
-    pub(crate) fn current_win() -> i64 {
+    pub fn current_win() -> i64 {
         // SAFETY: plain read of the current window handle on the main thread.
         i64::from(unsafe { crate::api::vim::nvim_get_current_win() })
     }
 
-    pub(crate) fn is_valid(id: i64) -> bool {
+    pub fn is_valid(id: i64) -> bool {
         // SAFETY: the kernel only looks the handle up.
         unsafe { kernel::entry_nvim_buf_is_valid(id as i32) }
     }
 
-    pub(crate) fn is_loaded(id: i64) -> bool {
+    pub fn is_loaded(id: i64) -> bool {
         // SAFETY: the kernel only looks the handle up.
         unsafe { kernel::entry_nvim_buf_is_loaded(id as i32) }
     }
 
-    pub(crate) fn line_count(id: i64) -> Result<i64, String> {
+    pub fn line_count(id: i64) -> Result<i64, String> {
         let mut err = no_error();
         // SAFETY: `err` is local.
         let n = unsafe { kernel::entry_nvim_buf_line_count(id as i32, &mut err) };
@@ -159,7 +159,7 @@ pub(crate) mod buf {
     }
 
     /// `nvim_buf_get_name`: "" for an unnamed or invalid buffer.
-    pub(crate) fn name(id: i64) -> String {
+    pub fn name(id: i64) -> String {
         let mut err = no_error();
         // SAFETY: the kernel returns a view of `b_ffname` (not owned); copied out at once.
         let name = unsafe { kernel::entry_nvim_buf_get_name(id as i32, &mut err) };
@@ -176,7 +176,7 @@ pub(crate) mod buf {
     }
 
     /// `'fileformat'` line ending of the buffer: "\n", "\r\n" or "\r".
-    pub(crate) fn line_ending(id: i64) -> &'static str {
+    pub fn line_ending(id: i64) -> &'static str {
         let b = find(id);
         if b.is_null() {
             return "\n";
@@ -194,7 +194,7 @@ pub(crate) mod buf {
     }
 
     /// `'eol'` of the buffer.
-    pub(crate) fn eol(id: i64) -> bool {
+    pub fn eol(id: i64) -> bool {
         let b = find(id);
         // SAFETY: `b` is a live `buf_T`; `b_p_eol` is an int option.
         !b.is_null()
@@ -206,14 +206,14 @@ pub(crate) mod buf {
     }
 
     /// One line, 0-based; "" past the end.
-    pub(crate) fn line(id: i64, row: i64) -> String {
+    pub fn line(id: i64, row: i64) -> String {
         let id = if id == 0 { current() } else { id };
         let row = row.max(0) as usize;
         crate::upcalls_l8_l9::read_memline_line(id as i32, row)
     }
 
     /// `nvim_buf_set_text`, called directly.
-    pub(crate) fn set_text(
+    pub fn set_text(
         id: i64,
         start: (i64, i64),
         end: (i64, i64),
@@ -244,12 +244,12 @@ pub(crate) mod buf {
     }
 }
 
-pub(crate) fn executable(name: &str) -> bool {
+pub fn executable(name: &str) -> bool {
     call_function("executable", vec![Object::Str(name.to_owned())])
         .is_ok_and(|value| int(&value) == 1)
 }
 
-pub(crate) fn buf_call<T>(buf: i32, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub fn buf_call<T>(buf: i32, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     #[cfg(not(test))]
     {
         crate::api::buffer::buf_call(buf, f)
@@ -261,7 +261,7 @@ pub(crate) fn buf_call<T>(buf: i32, f: impl FnOnce() -> Result<T, String>) -> Re
     }
 }
 
-pub(crate) fn win_call<T>(win: i32, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub fn win_call<T>(win: i32, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     #[cfg(not(test))]
     {
         crate::api::window::win_call(win, f)
@@ -274,7 +274,7 @@ pub(crate) fn win_call<T>(win: i32, f: impl FnOnce() -> Result<T, String>) -> Re
 }
 
 /// `vim.fn[name](args...)`.
-pub(crate) fn call_function(name: &str, args: Vec<Object>) -> Result<Object, String> {
+pub fn call_function(name: &str, args: Vec<Object>) -> Result<Object, String> {
     call(
         "nvim_call_function",
         &[Object::Str(name.to_owned()), Object::Array(args)],
@@ -282,11 +282,11 @@ pub(crate) fn call_function(name: &str, args: Vec<Object>) -> Result<Object, Str
 }
 
 /// `vim.cmd(cmd)`.
-pub(crate) fn command(cmd: &str) -> Result<(), String> {
+pub fn command(cmd: &str) -> Result<(), String> {
     call("nvim_command", &[Object::Str(cmd.to_owned())]).map(drop)
 }
 
-pub(crate) fn int(value: &Object) -> i64 {
+pub fn int(value: &Object) -> i64 {
     match value {
         Object::Int(n) => *n,
         Object::Float(f) => *f as i64,
@@ -295,11 +295,11 @@ pub(crate) fn int(value: &Object) -> i64 {
     }
 }
 
-pub(crate) fn int_of(name: &str, args: &[Object]) -> Result<i64, String> {
+pub fn int_of(name: &str, args: &[Object]) -> Result<i64, String> {
     call(name, args).map(|v| int(&v))
 }
 
-pub(crate) fn str_of(name: &str, args: &[Object]) -> Result<String, String> {
+pub fn str_of(name: &str, args: &[Object]) -> Result<String, String> {
     call(name, args).map(|v| match v {
         Object::Str(s) => s,
         _ => String::new(),
@@ -311,14 +311,14 @@ fn scope(kind: &str, id: i64) -> Object {
 }
 
 /// `nvim_get_option_value(name, {buf = buf})`; `buf` 0 is the current one.
-pub(crate) fn buf_option(buf: i64, name: &str) -> Result<Object, String> {
+pub fn buf_option(buf: i64, name: &str) -> Result<Object, String> {
     call(
         "nvim_get_option_value",
         &[Object::Str(name.to_owned()), scope("buf", buf)],
     )
 }
 
-pub(crate) fn set_buf_option(buf: i64, name: &str, value: Object) -> Result<(), String> {
+pub fn set_buf_option(buf: i64, name: &str, value: Object) -> Result<(), String> {
     call(
         "nvim_set_option_value",
         &[Object::Str(name.to_owned()), value, scope("buf", buf)],
@@ -328,7 +328,7 @@ pub(crate) fn set_buf_option(buf: i64, name: &str, value: Object) -> Result<(), 
 
 /// `vim.wo[win][name] = value` (window-local, like `nvim_set_option_value`
 /// with `{win = win}`).
-pub(crate) fn set_win_option(win: i64, name: &str, value: Object) -> Result<(), String> {
+pub fn set_win_option(win: i64, name: &str, value: Object) -> Result<(), String> {
     call(
         "nvim_set_option_value",
         &[Object::Str(name.to_owned()), value, scope("win", win)],
@@ -337,7 +337,7 @@ pub(crate) fn set_win_option(win: i64, name: &str, value: Object) -> Result<(), 
 }
 
 /// `vim.o[name]`.
-pub(crate) fn global_option(name: &str) -> Result<Object, String> {
+pub fn global_option(name: &str) -> Result<Object, String> {
     call(
         "nvim_get_option_value",
         &[Object::Str(name.to_owned()), Object::Dict(Vec::new())],
@@ -345,7 +345,7 @@ pub(crate) fn global_option(name: &str) -> Result<Object, String> {
 }
 
 /// `vim.b[buf][name]`, `nil` when unset.
-pub(crate) fn buf_var(buf: i64, name: &str) -> Object {
+pub fn buf_var(buf: i64, name: &str) -> Object {
     call(
         "nvim_buf_get_var",
         &[Object::Int(buf), Object::Str(name.to_owned())],
@@ -354,7 +354,7 @@ pub(crate) fn buf_var(buf: i64, name: &str) -> Object {
 }
 
 /// `vim.w[win][name]`, `nil` when unset.
-pub(crate) fn win_var(win: i64, name: &str) -> Object {
+pub fn win_var(win: i64, name: &str) -> Object {
     call(
         "nvim_win_get_var",
         &[Object::Int(win), Object::Str(name.to_owned())],
@@ -363,27 +363,27 @@ pub(crate) fn win_var(win: i64, name: &str) -> Object {
 }
 
 /// `vim.g[name]`, `nil` when unset.
-pub(crate) fn global_var(name: &str) -> Object {
+pub fn global_var(name: &str) -> Object {
     call("nvim_get_var", &[Object::Str(name.to_owned())]).unwrap_or(Object::Nil)
 }
 
-pub(crate) fn current_buf() -> i64 {
+pub fn current_buf() -> i64 {
     buf::current()
 }
 
-pub(crate) fn current_win() -> i64 {
+pub fn current_win() -> i64 {
     buf::current_win()
 }
 
 /// `vim._resolve_bufnr`: 0 and nil mean the current buffer.
-pub(crate) fn resolve_buf(buf: Option<i64>) -> i64 {
+pub fn resolve_buf(buf: Option<i64>) -> i64 {
     match buf {
         None | Some(0) => current_buf(),
         Some(b) => b,
     }
 }
 
-pub(crate) fn buf_lines(buf: i64, start: i64, end: i64) -> Result<Vec<String>, String> {
+pub fn buf_lines(buf: i64, start: i64, end: i64) -> Result<Vec<String>, String> {
     let lines = call(
         "nvim_buf_get_lines",
         &[
@@ -406,7 +406,7 @@ pub(crate) fn buf_lines(buf: i64, start: i64, end: i64) -> Result<Vec<String>, S
 }
 
 /// `nvim_win_get_cursor(win)`: `(row 1-based, col 0-based byte)`.
-pub(crate) fn win_cursor(win: i64) -> Result<(i64, i64), String> {
+pub fn win_cursor(win: i64) -> Result<(i64, i64), String> {
     #[cfg(not(test))]
     {
         crate::api::window::cursor(win as i32)
@@ -420,7 +420,7 @@ pub(crate) fn win_cursor(win: i64) -> Result<(i64, i64), String> {
 }
 
 /// `nvim_get_mode().mode`.
-pub(crate) fn current_mode() -> String {
+pub fn current_mode() -> String {
     #[cfg(not(test))]
     {
         crate::api::vim::current_mode()
@@ -433,7 +433,7 @@ pub(crate) fn current_mode() -> String {
 
 /// `match(text, '\k*$')`: byte start of the trailing run of keyword
 /// characters ('iskeyword' of the current buffer).
-pub(crate) fn keyword_start(text: &str) -> usize {
+pub fn keyword_start(text: &str) -> usize {
     let mut start = text.len();
     for (i, c) in text.char_indices().rev() {
         #[cfg(not(test))]
@@ -451,7 +451,7 @@ pub(crate) fn keyword_start(text: &str) -> usize {
 
 /// `vim.notify(msg, level)`: through `nvim_notify`, which forwards to the
 /// script-level `vim.notify`.
-pub(crate) fn notify(msg: &str, level: i64) {
+pub fn notify(msg: &str, level: i64) {
     let _ = call(
         "nvim_notify",
         &[
@@ -462,40 +462,40 @@ pub(crate) fn notify(msg: &str, level: i64) {
     );
 }
 
-pub(crate) const LOG_WARN: i64 = 3;
-pub(crate) const LOG_INFO: i64 = 2;
+pub const LOG_WARN: i64 = 3;
+pub const LOG_INFO: i64 = 2;
 
 // The Rust unit-test binary has no editor; same shapes as the real module.
 #[cfg(test)]
-pub(crate) mod buf {
-    pub(crate) fn current() -> i64 {
+pub mod buf {
+    pub fn current() -> i64 {
         0
     }
-    pub(crate) fn current_win() -> i64 {
+    pub fn current_win() -> i64 {
         0
     }
-    pub(crate) fn is_valid(_id: i64) -> bool {
+    pub fn is_valid(_id: i64) -> bool {
         false
     }
-    pub(crate) fn is_loaded(_id: i64) -> bool {
+    pub fn is_loaded(_id: i64) -> bool {
         false
     }
-    pub(crate) fn line_count(_id: i64) -> Result<i64, String> {
+    pub fn line_count(_id: i64) -> Result<i64, String> {
         Err("nvim_buf_line_count: editor API unavailable in Rust unit tests".into())
     }
-    pub(crate) fn name(_id: i64) -> String {
+    pub fn name(_id: i64) -> String {
         String::new()
     }
-    pub(crate) fn line_ending(_id: i64) -> &'static str {
+    pub fn line_ending(_id: i64) -> &'static str {
         "\n"
     }
-    pub(crate) fn eol(_id: i64) -> bool {
+    pub fn eol(_id: i64) -> bool {
         true
     }
-    pub(crate) fn line(_id: i64, _row: i64) -> String {
+    pub fn line(_id: i64, _row: i64) -> String {
         String::new()
     }
-    pub(crate) fn set_text(
+    pub fn set_text(
         _id: i64,
         _start: (i64, i64),
         _end: (i64, i64),

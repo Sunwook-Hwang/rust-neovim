@@ -33,7 +33,7 @@ pub(crate) fn set_steel_startup_mode(_active: bool) {}
 
 /// Returns `true` when the session started with a Steel (`.scm`) init config.
 #[cfg(any(feature = "steel", test))]
-pub(crate) fn is_steel_startup_mode() -> bool {
+pub fn is_steel_startup_mode() -> bool {
     STEEL_STARTUP_MODE.load(Ordering::Acquire)
 }
 
@@ -420,7 +420,7 @@ pub(crate) fn run_steel_replaced_syntax_qf() {
 
 /// Register the Steel file executor provided by the Steel runtime crate/module.
 #[allow(dead_code)]
-pub(crate) fn register_file_executor(exec: SteelFileExecutor) {
+pub fn register_file_executor(exec: SteelFileExecutor) {
     STEEL_FILE_EXECUTOR.store(exec as *mut (), Ordering::Release);
 }
 
@@ -524,7 +524,7 @@ pub(crate) fn split_rtp_entries(rtp: &str) -> Vec<PathBuf> {
 /// Resolve `(require "<spec>")` against `roots` (`<root>/scm/<spec>.scm`, then
 /// `<root>/scm/<spec>/init.scm`), never consulting `STEEL_HOME` and excluding `queries/`.
 #[cfg(any(feature = "steel", test))]
-pub(crate) fn resolve_module_in_roots(roots: &[PathBuf], spec: &str) -> Option<PathBuf> {
+pub fn resolve_module_in_roots(roots: &[PathBuf], spec: &str) -> Option<PathBuf> {
     let spec = validate_module_spec(spec)?;
     for root in roots {
         let scm_root = root.join("scm");
@@ -655,7 +655,7 @@ unsafe fn with_require_cache<R>(f: impl FnOnce(&mut RequireCache) -> R) -> Optio
 /// # Safety
 /// Must be called on the main editor thread while `p_rtp` is initialized.
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn runtimepath_roots() -> Option<std::sync::Arc<[PathBuf]>> {
+pub unsafe fn runtimepath_roots() -> Option<std::sync::Arc<[PathBuf]>> {
     // SAFETY: The caller guarantees live runtimepath access on the main thread.
     unsafe { with_require_cache(|c| c.roots.clone()) }
 }
@@ -666,7 +666,7 @@ pub(crate) unsafe fn runtimepath_roots() -> Option<std::sync::Arc<[PathBuf]>> {
 /// # Safety
 /// Must be called on the main editor thread while `p_rtp` is initialized.
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn resolve_rtp_module(spec: &str) -> Option<PathBuf> {
+pub unsafe fn resolve_rtp_module(spec: &str) -> Option<PathBuf> {
     // SAFETY: The caller guarantees live runtimepath access on the main thread.
     unsafe {
         with_require_cache(|c| {

@@ -2,16 +2,16 @@
 //! `runtime/lua/vim/_core/defaults.lua` (L846-1106).
 
 /// Arbitrary RGB probe triple sent in the SGR + DECRQSS truecolor check (`defaults.lua` L1020-1022).
-pub(crate) const DECRQSS_PROBE_RGB: (u8, u8, u8) = (1, 2, 3);
+pub const DECRQSS_PROBE_RGB: (u8, u8, u8) = (1, 2, 3);
 
 /// OSC 11 background query followed by DSR status request (`defaults.lua` L970-972).
-pub(crate) const OSC11_DSR_QUERY: &str = "\x1b]11;?\x07\x1b[5n";
+pub const OSC11_DSR_QUERY: &str = "\x1b]11;?\x07\x1b[5n";
 
 /// Parses a 1..=4 hex-digit color component into a normalized intensity in `0.0..=1.0`
 /// (`defaults.lua` L858-870).
 ///
 /// Scales by `0xf`, `0xff`, `0xfff`, or `0xffff` according to the component's length.
-pub(crate) fn parse_color(c: &str) -> Option<f64> {
+pub fn parse_color(c: &str) -> Option<f64> {
     let len = c.len();
     if len == 0 || len > 4 || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -31,7 +31,7 @@ fn is_valid_hex_component(s: &str) -> bool {
 /// - `\x1b]11;rgba:<r>/<g>/<b>/<a>`
 ///
 /// Each component must be 1..=4 ASCII hex digits. Alpha is validated and ignored.
-pub(crate) fn parse_osc11(resp: &str) -> Option<(&str, &str, &str)> {
+pub fn parse_osc11(resp: &str) -> Option<(&str, &str, &str)> {
     if let Some(body) = resp.strip_prefix("\x1b]11;rgb:") {
         let mut parts = body.split('/');
         let r = parts.next()?;
@@ -70,13 +70,13 @@ pub(crate) fn parse_osc11(resp: &str) -> Option<(&str, &str, &str)> {
 
 /// Classifies a normalized RGB color as dark (`true`) or light (`false`) using
 /// Rec. 601 luma (`0.299 * r + 0.587 * g + 0.114 * b < 0.5`, `defaults.lua` L940-941).
-pub(crate) fn is_dark_rgb(r: f64, g: f64, b: f64) -> bool {
+pub fn is_dark_rgb(r: f64, g: f64, b: f64) -> bool {
     (0.299 * r) + (0.587 * g) + (0.114 * b) < 0.5
 }
 
 /// How the DECRQSS truecolor `TermResponse` callback treats a response (`defaults.lua` L1024-1065).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DecrqssVerdict {
+pub enum DecrqssVerdict {
     /// Not a usable DECRQSS SGR reply: keep waiting (Lua returns `nil`/`false`).
     Ignore,
     /// A DECRQSS SGR reply without the probed color: stop waiting (Lua returns `true`).
@@ -87,7 +87,7 @@ pub(crate) enum DecrqssVerdict {
 
 /// Classifies a DECRQSS SGR response against the probed 24-bit background RGB triple
 /// (`defaults.lua` L1029-1065).
-pub(crate) fn decrqss_truecolor_verdict(resp: &str, r: u8, g: u8, b: u8) -> DecrqssVerdict {
+pub fn decrqss_truecolor_verdict(resp: &str, r: u8, g: u8, b: u8) -> DecrqssVerdict {
     let Some(interior) = resp
         .strip_prefix("\x1bP1$r")
         .and_then(|s| s.strip_suffix('m'))
@@ -140,19 +140,19 @@ pub(crate) fn decrqss_truecolor_verdict(resp: &str, r: u8, g: u8, b: u8) -> Decr
 }
 
 /// SGR reset + 24-bit background probe followed by the DECRQSS SGR request (`defaults.lua` L1067-1072).
-pub(crate) fn decrqss_probe_query() -> String {
+pub fn decrqss_probe_query() -> String {
     let (r, g, b) = DECRQSS_PROBE_RGB;
     format!("\x1b[0m\x1b[48;2;{r};{g};{b}m\x1bP$qm\x1b\\")
 }
 
 /// XTGETTCAP query for `caps`, hex-encoded upper case and `;`-separated (`tty.lua` query).
-pub(crate) fn xtgettcap_query(caps: &[&str]) -> String {
+pub fn xtgettcap_query(caps: &[&str]) -> String {
     let encoded: Vec<String> = caps.iter().map(|cap| hex_encode(cap)).collect();
     format!("\x1bP+q{}\x1b\\", encoded.join(";"))
 }
 
 /// Capability name from an XTGETTCAP reply `\x1bP1+r<hex>...` (`tty.lua` query callback).
-pub(crate) fn parse_xtgettcap_reply(resp: &str) -> Option<String> {
+pub fn parse_xtgettcap_reply(resp: &str) -> Option<String> {
     let rest = resp.strip_prefix("\x1bP1+r")?;
     let hex_len = rest.bytes().take_while(u8::is_ascii_hexdigit).count();
     hex_decode(&rest[..hex_len])
@@ -177,7 +177,7 @@ fn hex_decode(hex: &str) -> Option<String> {
 ///
 /// - `Some(percent)` -> `"\x1b]9;4;1;<percent>\x1b\\"` (running)
 /// - `None` -> `"\x1b]9;4;0;0\x1b\\"` (cleared/idle)
-pub(crate) fn format_osc_progress(percent: Option<i64>) -> String {
+pub fn format_osc_progress(percent: Option<i64>) -> String {
     match percent {
         Some(p) => format!("\x1b]9;4;1;{p}\x1b\\"),
         None => "\x1b]9;4;0;0\x1b\\".to_string(),

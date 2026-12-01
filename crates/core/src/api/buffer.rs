@@ -34,7 +34,7 @@ use core::{
     mem, ptr,
 };
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
-pub(crate) const STEEL_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 2;
+pub const STEEL_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 2;
 
 #[repr(C)]
 pub struct AttachOptions {
@@ -357,7 +357,7 @@ unsafe fn collect(
     }
 }
 #[inline]
-pub(crate) unsafe fn lines_range(
+pub unsafe fn lines_range(
     id: i32,
     start: i64,
     end: i64,
@@ -419,12 +419,7 @@ unsafe fn get_lines(
 #[cfg(feature = "steel")]
 /// Checks whether any line in `[start, end)` of buffer `id` exceeds `max_bytes`
 /// without allocating intermediate `SteelString` or `SteelVector` objects.
-pub(crate) unsafe fn has_overlong_line_steel(
-    id: i32,
-    start: i64,
-    end: i64,
-    max_bytes: usize,
-) -> bool {
+pub unsafe fn has_overlong_line_steel(id: i32, start: i64, end: i64, max_bytes: usize) -> bool {
     let mut error = Error {
         kind: -1,
         message: core::ptr::null_mut(),
@@ -1825,7 +1820,7 @@ fn api_error_message(err: &mut Error) -> std::string::String {
 /// Switches the current buffer context to `buf`, executes `f`, and restores the
 /// previous buffer context on success, error, or panic.
 #[allow(dead_code)]
-pub(crate) fn buf_call<T>(
+pub fn buf_call<T>(
     buf: i32,
     f: impl FnOnce() -> Result<T, std::string::String>,
 ) -> Result<T, std::string::String> {
@@ -1915,7 +1910,7 @@ pub(crate) fn buf_call<T>(
 
 /// Engine-neutral `ScriptFn` form of `nvim_buf_call(buf, fn)` (E-11).
 #[allow(dead_code)]
-pub(crate) fn buf_call_fn(
+pub fn buf_call_fn(
     buf: i32,
     fun: &crate::script::ScriptFn,
 ) -> Result<crate::script::Object, std::string::String> {

@@ -462,12 +462,7 @@ pub(crate) unsafe fn output_list_leaf(context: *mut c_void, tv: *const Value) {
         (*a).size += 1;
     }
 }
-pub(crate) unsafe fn vim_to_object(
-    h: &Host,
-    tv: *mut Value,
-    arena: *mut Arena,
-    reuse: bool,
-) -> Object {
+pub unsafe fn vim_to_object(h: &Host, tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
     unsafe {
         if direct_leaf(tv) {
             crate::value::expression::evaluator::reovim_get_copyID(
@@ -516,7 +511,7 @@ unsafe fn container_to_object(h: &Host, tv: *mut Value, arena: *mut Arena, reuse
         o
     }
 }
-pub(crate) unsafe fn object_to_vim(
+pub unsafe fn object_to_vim(
     h: &Host,
     obj: *mut Object,
     tv: *mut Value,
@@ -659,7 +654,7 @@ pub(crate) unsafe fn object_to_vim(
 
 /// # Safety
 /// The value is a live editor typval on the main thread.
-pub(crate) unsafe fn script_arg(tv: *mut Value) -> crate::script::Object {
+pub unsafe fn script_arg(tv: *mut Value) -> crate::script::Object {
     // SAFETY: no arena and no reuse means the converter returns an owned API
     // value. from_api copies the data and roots before it is freed.
     unsafe {
@@ -673,7 +668,7 @@ pub(crate) unsafe fn script_arg(tv: *mut Value) -> crate::script::Object {
 
 /// # Safety
 /// The output must be a writable typval slot.
-pub(crate) unsafe fn script_result(result: &crate::script::Object, tv: *mut Value) {
+pub unsafe fn script_result(result: &crate::script::Object, tv: *mut Value) {
     let mut arena = crate::script::api_object::ApiArena::new();
     let mut object = arena.object(result);
     // SAFETY: borrowed API values keep their refs until conversion finishes.

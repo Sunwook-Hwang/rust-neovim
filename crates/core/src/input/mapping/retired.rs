@@ -211,7 +211,7 @@ impl MappingHost {
         ]
     }
     #[inline(always)]
-    pub(crate) fn callback_present(&self) -> u64 {
+    pub fn callback_present(&self) -> u64 {
         1 << KEYMAP_CALLBACK
     }
     #[inline(always)]

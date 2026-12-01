@@ -10,7 +10,7 @@ pub(crate) use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_o
 pub(crate) mod executable;
 #[cfg(unix)]
 pub(crate) use executable::chdir;
-pub(crate) use executable::reovim_os_can_exe;
+pub use executable::reovim_os_can_exe;
 pub mod operations;
 pub(crate) mod tempdir;
 #[cfg(windows)]

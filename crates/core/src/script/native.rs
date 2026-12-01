@@ -13,11 +13,11 @@ use super::{Object, ScriptError};
 
 /// Handle to a native closure. Ids are `>= 1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct NativeRef(pub(crate) i32);
+pub struct NativeRef(pub i32);
 
 /// What the editor passes to a native callback.
 #[derive(Debug)]
-pub(crate) enum NativeEvent<'a> {
+pub enum NativeEvent<'a> {
     Autocmd(&'a AutocmdEvent),
     Buf(&'a BufUpdateEvent),
     Call(&'a [Object]),
@@ -25,19 +25,19 @@ pub(crate) enum NativeEvent<'a> {
 
 /// The arguments a Lua autocmd callback receives as its table.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct AutocmdEvent {
-    pub(crate) id: i64,
-    pub(crate) event: String,
-    pub(crate) group: Option<i64>,
-    pub(crate) file: String,
-    pub(crate) r#match: String,
-    pub(crate) buf: i32,
-    pub(crate) data: Object,
+pub struct AutocmdEvent {
+    pub id: i64,
+    pub event: String,
+    pub group: Option<i64>,
+    pub file: String,
+    pub r#match: String,
+    pub buf: i32,
+    pub data: Object,
 }
 
 /// `nvim_buf_attach` events; fields match the Lua `on_*` arguments in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BufUpdateEvent {
+pub enum BufUpdateEvent {
     Lines {
         buf: i32,
         /// `None` while previewing (`'inccommand'`), as Lua's `nil` tick.
@@ -77,19 +77,19 @@ pub(crate) enum BufUpdateEvent {
 
 /// Which buffer events a native listener wants (`nvim_buf_attach` options).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct NativeAttach {
-    pub(crate) lines: bool,
-    pub(crate) bytes: bool,
-    pub(crate) changedtick: bool,
-    pub(crate) reload: bool,
-    pub(crate) detach: bool,
-    pub(crate) utf_sizes: bool,
-    pub(crate) preview: bool,
+pub struct NativeAttach {
+    pub lines: bool,
+    pub bytes: bool,
+    pub changedtick: bool,
+    pub reload: bool,
+    pub detach: bool,
+    pub utf_sizes: bool,
+    pub preview: bool,
 }
 
 /// What a native callback returns.
 #[derive(Debug, PartialEq)]
-pub(crate) enum NativeResult {
+pub enum NativeResult {
     /// Stay registered (Lua: return nothing).
     Keep,
     /// Unregister: delete the autocmd / detach the buffer listener (Lua: `return true`).
@@ -104,7 +104,7 @@ pub(crate) enum NativeResult {
 
 impl NativeResult {
     /// Whether the editor should unregister the callback (autocmd `return true`).
-    pub(crate) fn detaches(&self) -> bool {
+    pub fn detaches(&self) -> bool {
         matches!(self, Self::Detach | Self::Panicked(_))
     }
 }
@@ -149,12 +149,12 @@ thread_local! {
 }
 
 /// Store `f` and return its handle. The caller owns the handle and must [`free`] it.
-pub(crate) fn register(f: impl Fn(&NativeEvent<'_>) -> NativeResult + 'static) -> NativeRef {
+pub fn register(f: impl Fn(&NativeEvent<'_>) -> NativeResult + 'static) -> NativeRef {
     TABLE.with_borrow_mut(|t| t.insert(Slot::Live(Rc::new(f))))
 }
 
 /// Release a handle. Unknown or already freed handles are ignored.
-pub(crate) fn free(r: NativeRef) {
+pub fn free(r: NativeRef) {
     // Drop the closure after releasing the borrow: its captures may free other refs.
     let old = TABLE.with_borrow_mut(|t| {
         let slot = t.get(r)?;
@@ -169,7 +169,7 @@ pub(crate) fn free(r: NativeRef) {
 }
 
 /// A second handle to the same closure (what `Callback` copies and `ScriptFn::clone` use).
-pub(crate) fn copy(r: NativeRef) -> NativeRef {
+pub fn copy(r: NativeRef) -> NativeRef {
     TABLE.with_borrow_mut(|t| {
         let slot = match t.get(r) {
             Some(Slot::Live(f)) => Slot::Live(Rc::clone(f)),
@@ -180,7 +180,7 @@ pub(crate) fn copy(r: NativeRef) -> NativeRef {
 }
 
 /// Whether `r` names a closure that can still be called.
-pub(crate) fn is_live(r: NativeRef) -> bool {
+pub fn is_live(r: NativeRef) -> bool {
     TABLE.with_borrow_mut(|t| matches!(t.get(r), Some(Slot::Live(_))))
 }
 
@@ -189,7 +189,7 @@ pub(crate) fn is_live(r: NativeRef) -> bool {
 /// Re-entrant: the closure may register, free or call native refs (itself included).
 /// A panic is reported as `Native callback: panic: <msg>`, the slot is poisoned and
 /// `Panicked` returned; poisoned or freed handles return `Detach` without a call.
-pub(crate) fn call(r: NativeRef, event: &NativeEvent<'_>) -> NativeResult {
+pub fn call(r: NativeRef, event: &NativeEvent<'_>) -> NativeResult {
     let Some(f) = TABLE.with_borrow_mut(|t| match t.get(r) {
         Some(Slot::Live(f)) => Some(Rc::clone(f)),
         _ => None,
@@ -217,7 +217,7 @@ pub(crate) fn call(r: NativeRef, event: &NativeEvent<'_>) -> NativeResult {
     }
 }
 
-pub(crate) fn panic_message(payload: &(dyn core::any::Any + Send)) -> String {
+pub fn panic_message(payload: &(dyn core::any::Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()
         .map(|s| (*s).to_owned())
@@ -226,7 +226,7 @@ pub(crate) fn panic_message(payload: &(dyn core::any::Any + Send)) -> String {
 }
 
 /// Live handle count (leak checks in tests).
-pub(crate) fn live_count() -> usize {
+pub fn live_count() -> usize {
     TABLE.with_borrow(|t| t.slots.iter().filter(|s| !matches!(s, Slot::Free)).count())
 }
 
@@ -235,7 +235,7 @@ pub(crate) fn live_count() -> usize {
 /// panic, detaches; `on_reload` keeps it; `on_detach` runs when the buffer unloads).
 /// Takes ownership of `f`; returns `false` (and frees `f`) for an invalid or unloaded
 /// buffer.
-pub(crate) fn buf_attach_native(buf: i32, opts: NativeAttach, f: NativeRef) -> bool {
+pub fn buf_attach_native(buf: i32, opts: NativeAttach, f: NativeRef) -> bool {
     let slot = |wanted: bool| if wanted { copy(f).0 } else { -2 };
     let cb = crate::storage::updates::Callbacks {
         lines: slot(opts.lines),

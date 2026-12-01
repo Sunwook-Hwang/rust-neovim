@@ -2,10 +2,7 @@
 
 #[cfg(feature = "steel")]
 pub mod breadcrumbs;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Lua startup is the active defaults entry point")
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub mod defaults;
 pub mod diagnostic;
 #[cfg_attr(not(test), allow(dead_code))]

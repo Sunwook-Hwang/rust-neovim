@@ -658,7 +658,7 @@ pub(crate) unsafe fn validate_cursor(w: *mut c_void) {
     unsafe { reovim_validate_cursor(w, crate::host_tables::viewport()) }
 }
 
-pub(crate) unsafe fn win_col_off(w: *mut c_void) -> i32 {
+pub unsafe fn win_col_off(w: *mut c_void) -> i32 {
     unsafe { reovim_win_col_off(w, crate::host_tables::viewport()) }
 }
 

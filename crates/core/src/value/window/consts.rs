@@ -945,7 +945,7 @@ pub(crate) const WIN_BAR_CLICK: usize = 10960;
 /// `offsetof(win_T,w_winbar_click_defs_size)`
 pub(crate) const WIN_BAR_CLICK_SIZE: usize = 10968;
 /// `UPD_NOT_VALID`
-pub(crate) const UPDATE_INVALID: i32 = 40;
+pub const UPDATE_INVALID: i32 = 40;
 /// `offsetof(win_T,w_valid)`
 pub(crate) const WIN_VALID: usize = 540;
 /// `offsetof(win_T,w_winrow_off)`

@@ -123,7 +123,7 @@ unsafe fn check_and_set_isatty() {
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn trace_steel_startup(message: &core::ffi::CStr) {
+pub fn trace_steel_startup(message: &core::ffi::CStr) {
     // SAFETY: The Steel startup cache calls this on the editor thread, and
     // the C string remains live for the duration of the call.
     unsafe { main_retired::startup_time_msg(message.as_ptr()) };

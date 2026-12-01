@@ -91,7 +91,7 @@ pub mod helpers_hf {
         &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
     }
     #[inline(always)]
-    pub(crate) fn decode() -> *const DecodeHost {
+    pub fn decode() -> *const DecodeHost {
         &raw const crate::value::decode::json::retired::reovim_decode_host
     }
     #[inline(always)]
@@ -188,7 +188,7 @@ pub mod helpers_hf {
         (&raw mut crate::startup::globals_retired::trylevel).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn script() -> *mut ScriptContext {
+    pub fn script() -> *mut ScriptContext {
         (&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>()
     }
     #[inline(always)]
@@ -457,7 +457,7 @@ unsafe fn check_strings(
         true
     }
 }
-pub(crate) unsafe fn arena_array(h: &Host, arena: *mut Arena, n: usize) -> Array {
+pub unsafe fn arena_array(h: &Host, arena: *mut Arena, n: usize) -> Array {
     unsafe {
         Array {
             size: 0,
@@ -472,7 +472,7 @@ pub(crate) unsafe fn arena_array(h: &Host, arena: *mut Arena, n: usize) -> Array
         }
     }
 }
-pub(crate) unsafe fn arena_dict(h: &Host, arena: *mut Arena, n: usize) -> Dict {
+pub unsafe fn arena_dict(h: &Host, arena: *mut Arena, n: usize) -> Dict {
     unsafe {
         Dict {
             size: 0,

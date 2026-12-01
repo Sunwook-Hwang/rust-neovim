@@ -87,7 +87,7 @@ static RTP_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::Atomi
 
 /// Monotonic generation bumped whenever `&runtimepath` is revalidated/rebuilt.
 #[cfg_attr(any(test, not(feature = "steel")), allow(dead_code))]
-pub(crate) fn rtp_generation() -> u64 {
+pub fn rtp_generation() -> u64 {
     RTP_GENERATION.load(core::sync::atomic::Ordering::Acquire)
 }
 

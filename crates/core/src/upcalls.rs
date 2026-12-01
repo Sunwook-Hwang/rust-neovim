@@ -142,6 +142,7 @@ unsafe extern "C-unwind" {
         command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
         host: *const RuntimeHost,
     );
+    #[link_name = "ex_trust"]
     pub fn reovim_lua_ex_trust(
         command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
     );

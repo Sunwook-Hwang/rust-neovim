@@ -243,7 +243,7 @@ pub(crate) unsafe extern "C" fn reovim_window_buffer_changed(b: *mut c_void) -> 
 pub(crate) unsafe extern "C" fn reovim_window_set_buffer_ref(r: *mut c_void, b: *mut c_void) {
     unsafe { set_bufref(r, b) }
 }
-pub(crate) unsafe extern "C" fn reovim_window_has_event(event: i32) -> bool {
+pub unsafe extern "C" fn reovim_window_has_event(event: i32) -> bool {
     unsafe { has_event(event) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_path_compare(a: *const u8, b: *const u8) -> i32 {

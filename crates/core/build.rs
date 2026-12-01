@@ -255,6 +255,8 @@ fn native_test_link_search() {
                 println!("cargo:rustc-link-search=native={dir}");
             }
         }
+        #[cfg(target_os = "macos")]
+        println!("cargo:rustc-link-lib=iconv");
     }
 }
 

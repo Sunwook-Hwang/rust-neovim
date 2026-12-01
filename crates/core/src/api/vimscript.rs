@@ -259,7 +259,7 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
 /// initialized `Value` slots (`count <= 20`) followed by a `VAR_UNKNOWN` (`kind == 0`)
 /// sentinel at `values[count]`, `out` must point to writable `Value` memory,
 /// and `e` must point to an initialized `Error` (`kind == -1`).
-pub(crate) unsafe fn call_function_typvals(
+pub unsafe fn call_function_typvals(
     name: String,
     values: *mut Value,
     count: usize,

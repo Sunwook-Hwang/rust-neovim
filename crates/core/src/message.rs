@@ -4418,7 +4418,7 @@ pub(crate) unsafe fn siemsg_bytes(text: &[u8]) {
     }
 }
 
-pub(crate) unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
+pub unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
     unsafe {
         let h = &reovim_message_core_host;
         let dst = core::slice::from_raw_parts_mut(h.io_buffer(), h.io_capacity());

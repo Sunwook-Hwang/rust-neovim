@@ -110,7 +110,7 @@ impl Host {
         (&raw const crate::startup::globals_retired::p_tbidi).cast()
     }
     #[inline(always)]
-    pub(crate) fn options(&self) -> *const crate::options::OptionHost {
+    pub fn options(&self) -> *const crate::options::OptionHost {
         (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
             .cast()
     }

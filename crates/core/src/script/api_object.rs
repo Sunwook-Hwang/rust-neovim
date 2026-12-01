@@ -83,10 +83,11 @@ const TABPAGE: i32 = 10;
 pub const SCRIPT_REF: i32 = 11;
 
 /// Owns an arena for API objects built from [`Object`]s; frees it on drop.
-pub(crate) struct ApiArena(Arena);
+pub struct ApiArena(Arena);
 
 impl ApiArena {
-    pub(crate) fn new() -> Self {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
         Self(Arena {
             block: ptr::null_mut(),
             position: 0,
@@ -94,7 +95,7 @@ impl ApiArena {
         })
     }
 
-    pub(crate) fn as_mut_ptr(&mut self) -> *mut Arena {
+    pub fn as_mut_ptr(&mut self) -> *mut Arena {
         &mut self.0
     }
 
@@ -129,7 +130,7 @@ impl ApiArena {
 
     /// Borrowing conversion: `Fn` values keep their refs (the API object does not own
     /// them), as `nlua_pushref` and kind-7 arguments expect.
-    pub(crate) fn object(&mut self, o: &Object) -> ApiObject {
+    pub fn object(&mut self, o: &Object) -> ApiObject {
         match o {
             Object::Nil => ApiObject {
                 kind: NIL,
@@ -210,7 +211,7 @@ impl Drop for ApiArena {
 }
 
 /// A borrowed API object naming `(engine, id)`: kind 7 for Lua, [`SCRIPT_REF`] otherwise.
-pub(crate) fn script_ref_object(engine: ScriptEngine, id: i32) -> ApiObject {
+pub fn script_ref_object(engine: ScriptEngine, id: i32) -> ApiObject {
     match engine {
         ScriptEngine::Lua => ApiObject {
             kind: LUA_REF,
@@ -251,7 +252,7 @@ pub fn script_ref_parts(o: &ApiObject) -> Option<(ScriptEngine, i32)> {
 ///
 /// # Safety
 /// `o` is a well-formed API object.
-pub(crate) unsafe fn from_api(o: &ApiObject) -> Object {
+pub unsafe fn from_api(o: &ApiObject) -> Object {
     // SAFETY: each union read matches `kind`; containers hold `size` valid items.
     unsafe {
         match o.kind {

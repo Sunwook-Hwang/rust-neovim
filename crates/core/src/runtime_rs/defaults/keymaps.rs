@@ -2,7 +2,7 @@
 
 /// How a default keymap executes when triggered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KeymapAction {
+pub enum KeymapAction {
     /// Static Vimscript/keyseq RHS string.
     Rhs(&'static str),
     /// Visual-mode `*` / `#` search helper (`forward = true` for `*`, `false` for `#`).
@@ -15,7 +15,7 @@ pub(crate) enum KeymapAction {
 
 /// Execution strategy for `vim-unimpaired`-style default mappings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnimpairedAction {
+pub enum UnimpairedAction {
     /// `nvim_cmd({ cmd, count = v:count1 })`
     Count1 { cmd: &'static str },
     /// `nvim_cmd({ cmd, count = v:count ~= 0 and v:count or nil })`
@@ -40,19 +40,19 @@ pub(crate) enum UnimpairedAction {
 
 /// Static specification of a default global keymap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct KeymapSpec {
-    pub(crate) modes: &'static [&'static str],
-    pub(crate) lhs: &'static str,
-    pub(crate) action: KeymapAction,
-    pub(crate) noremap: bool,
-    pub(crate) silent: bool,
-    pub(crate) expr: bool,
-    pub(crate) desc: &'static str,
+pub struct KeymapSpec {
+    pub modes: &'static [&'static str],
+    pub lhs: &'static str,
+    pub action: KeymapAction,
+    pub noremap: bool,
+    pub silent: bool,
+    pub expr: bool,
+    pub desc: &'static str,
 }
 
 impl KeymapSpec {
     /// Returns the static RHS string if this keymap uses [`KeymapAction::Rhs`].
-    pub(crate) const fn rhs(&self) -> Option<&'static str> {
+    pub const fn rhs(&self) -> Option<&'static str> {
         match self.action {
             KeymapAction::Rhs(rhs) => Some(rhs),
             _ => None,
@@ -60,7 +60,7 @@ impl KeymapSpec {
     }
 
     /// Returns the Lua/runtime subsystem tag if this keymap delegates to one.
-    pub(crate) const fn lua_target(&self) -> Option<&'static str> {
+    pub const fn lua_target(&self) -> Option<&'static str> {
         match self.action {
             KeymapAction::Delegate { lua_target } => Some(lua_target),
             KeymapAction::Unimpaired(UnimpairedAction::OperatorFunc { func }) => Some(func),
@@ -70,7 +70,7 @@ impl KeymapSpec {
 }
 
 /// Visual-mode `*` and `#` mappings (`defaults.lua` L92-97).
-pub(crate) const VISUAL_SEARCH_KEYMAPS: &[KeymapSpec] = &[
+pub const VISUAL_SEARCH_KEYMAPS: &[KeymapSpec] = &[
     KeymapSpec {
         modes: &["x"],
         lhs: "*",
@@ -92,7 +92,7 @@ pub(crate) const VISUAL_SEARCH_KEYMAPS: &[KeymapSpec] = &[
 ];
 
 /// The 8 static-RHS mappings (`defaults.lua` L101-138 and L283-288).
-pub(crate) const STATIC_KEYMAPS: &[KeymapSpec] = &[
+pub const STATIC_KEYMAPS: &[KeymapSpec] = &[
     KeymapSpec {
         modes: &["n"],
         lhs: "Y",
@@ -170,7 +170,7 @@ pub(crate) const STATIC_KEYMAPS: &[KeymapSpec] = &[
 ];
 
 /// All 28 `vim-unimpaired`-style mappings (`defaults.lua` L301-450).
-pub(crate) const UNIMPAIRED_KEYMAPS: &[KeymapSpec] = &[
+pub const UNIMPAIRED_KEYMAPS: &[KeymapSpec] = &[
     // Quickfix (6)
     KeymapSpec {
         modes: &["n"],
@@ -457,7 +457,7 @@ const GX_DESC: &str =
 ///
 /// Covers `gx` (2), commenting (3), LSP (8), snippets (2), diagnostics (5), and
 /// incremental selection (6).
-pub(crate) const DELEGATE_KEYMAPS: &[KeymapSpec] = &[
+pub const DELEGATE_KEYMAPS: &[KeymapSpec] = &[
     // gx (2)
     KeymapSpec {
         modes: &["n"],
@@ -753,7 +753,7 @@ pub(crate) const DELEGATE_KEYMAPS: &[KeymapSpec] = &[
 ];
 
 /// Strips the leading `"Vim:"` prefix from an `nvim_cmd` error string (`defaults.lua` L296).
-pub(crate) fn strip_vim_error_prefix(err: &str) -> &str {
+pub fn strip_vim_error_prefix(err: &str) -> &str {
     err.strip_prefix("Vim:").unwrap_or(err)
 }
 
@@ -763,7 +763,7 @@ pub(crate) fn strip_vim_error_prefix(err: &str) -> &str {
 /// Returns an empty string when `text` is empty (matching the `E348` guard in `defaults.lua`).
 /// Because `defaults.lua` writes the pattern directly to register `/` via `setreg`, the
 /// escaping does not depend on `forward`.
-pub(crate) fn escape_visual_search(text: &str, _forward: bool) -> String {
+pub fn escape_visual_search(text: &str, _forward: bool) -> String {
     if text.is_empty() {
         return String::new();
     }
@@ -786,7 +786,7 @@ pub(crate) fn escape_visual_search(text: &str, _forward: bool) -> String {
 }
 
 /// Iterates all global default keymaps in registration order.
-pub(crate) fn all_global_keymaps() -> impl Iterator<Item = &'static KeymapSpec> {
+pub fn all_global_keymaps() -> impl Iterator<Item = &'static KeymapSpec> {
     VISUAL_SEARCH_KEYMAPS
         .iter()
         .chain(STATIC_KEYMAPS.iter())

@@ -2,7 +2,7 @@
 
 /// Argument count specification for a user command (`:help :command-nargs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommandNargs {
+pub enum CommandNargs {
     /// No arguments (`nargs = 0`, default).
     Zero,
     /// Zero or one argument (`nargs = '?'`).
@@ -13,7 +13,7 @@ pub(crate) enum CommandNargs {
 
 /// Completion strategy for a user command (`:help :command-complete`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommandComplete {
+pub enum CommandComplete {
     None,
     File,
     Custom(&'static str),
@@ -21,18 +21,18 @@ pub(crate) enum CommandComplete {
 
 /// Static specification of a default user command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct UserCommandSpec {
-    pub(crate) name: &'static str,
-    pub(crate) bang: bool,
-    pub(crate) count: bool,
-    pub(crate) nargs: CommandNargs,
-    pub(crate) complete: CommandComplete,
-    pub(crate) desc: &'static str,
-    pub(crate) lua_target: &'static str,
+pub struct UserCommandSpec {
+    pub name: &'static str,
+    pub bang: bool,
+    pub count: bool,
+    pub nargs: CommandNargs,
+    pub complete: CommandComplete,
+    pub desc: &'static str,
+    pub lua_target: &'static str,
 }
 
 /// The 4 default user commands registered at startup.
-pub(crate) const USER_COMMANDS: &[UserCommandSpec] = &[
+pub const USER_COMMANDS: &[UserCommandSpec] = &[
     UserCommandSpec {
         name: "Inspect",
         bang: true,

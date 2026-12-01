@@ -135,10 +135,10 @@ const INTERNAL_STREAM_KIND: i32 = 4;
 
 pub type Host = u8;
 #[allow(unused)]
-pub(crate) mod vim_hf {
+pub mod vim_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn helpers() -> *const HelpersHost {
+    pub fn helpers() -> *const HelpersHost {
         (&raw const helpers::reovim_api_helpers_host)
     }
     #[inline(always)]
@@ -266,7 +266,7 @@ pub(crate) mod vim_hf {
         })
     }
     #[inline(always)]
-    pub(crate) fn grids() -> *const crate::grid::controller::Host {
+    pub fn grids() -> *const crate::grid::controller::Host {
         (&raw const reovim_grid_host)
     }
     #[inline(always)]

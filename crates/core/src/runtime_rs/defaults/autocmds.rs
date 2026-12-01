@@ -5,7 +5,7 @@ use super::DefaultsHost;
 
 /// Action executed by a default autocommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AutocmdAction {
+pub enum AutocmdAction {
     /// Static Vimscript Ex command string.
     Command(&'static str),
     /// Runtime/Lua callback identified by a stable ledger tag.
@@ -14,18 +14,18 @@ pub(crate) enum AutocmdAction {
 
 /// Static specification of a default autocommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AutocmdSpec {
-    pub(crate) event: &'static str,
-    pub(crate) pattern: Option<&'static str>,
-    pub(crate) group: Option<&'static str>,
-    pub(crate) desc: Option<&'static str>,
-    pub(crate) nested: bool,
-    pub(crate) once: bool,
-    pub(crate) action: AutocmdAction,
+pub struct AutocmdSpec {
+    pub event: &'static str,
+    pub pattern: Option<&'static str>,
+    pub group: Option<&'static str>,
+    pub desc: Option<&'static str>,
+    pub nested: bool,
+    pub once: bool,
+    pub action: AutocmdAction,
 }
 
 /// The 6 default augroups defined by `defaults.lua`.
-pub(crate) const AUGROUPS: &[&str] = &[
+pub const AUGROUPS: &[&str] = &[
     "nvim.popupmenu",
     "nvim.terminal",
     "nvim.cmdwin",
@@ -35,7 +35,7 @@ pub(crate) const AUGROUPS: &[&str] = &[
 ];
 
 /// Startup log-file accessibility check autocmd (`defaults.lua` L560-565).
-pub(crate) const VIMENTER_LOG_CHECK_AUTOCMD: AutocmdSpec = AutocmdSpec {
+pub const VIMENTER_LOG_CHECK_AUTOCMD: AutocmdSpec = AutocmdSpec {
     event: "VimEnter",
     pattern: None,
     group: None,
@@ -46,7 +46,7 @@ pub(crate) const VIMENTER_LOG_CHECK_AUTOCMD: AutocmdSpec = AutocmdSpec {
 };
 
 /// Popup-menu context autocmd (`nvim.popupmenu`, `defaults.lua` L542-551).
-pub(crate) const POPUPMENU_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
+pub const POPUPMENU_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
     event: "MenuPopup",
     pattern: Some("*"),
     group: Some("nvim.popupmenu"),
@@ -57,7 +57,7 @@ pub(crate) const POPUPMENU_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
 }];
 
 /// Terminal buffer lifecycle autocmds (`nvim.terminal`, `defaults.lua` L568-760).
-pub(crate) const TERMINAL_AUTOCMDS: &[AutocmdSpec] = &[
+pub const TERMINAL_AUTOCMDS: &[AutocmdSpec] = &[
     AutocmdSpec {
         event: "BufReadCmd",
         pattern: Some("term://*"),
@@ -119,7 +119,7 @@ pub(crate) const TERMINAL_AUTOCMDS: &[AutocmdSpec] = &[
 ];
 
 /// Command-window syntax sync autocmd (`nvim.cmdwin`, `defaults.lua` L762-767).
-pub(crate) const CMDWIN_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
+pub const CMDWIN_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
     event: "CmdwinEnter",
     pattern: Some("[:>]"),
     group: Some("nvim.cmdwin"),
@@ -130,7 +130,7 @@ pub(crate) const CMDWIN_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
 }];
 
 /// Swapfile prompt skip autocmd (`nvim.swapfile`, `defaults.lua` L769-788).
-pub(crate) const SWAPFILE_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
+pub const SWAPFILE_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
     event: "SwapExists",
     pattern: Some("*"),
     group: Some("nvim.swapfile"),
@@ -141,11 +141,11 @@ pub(crate) const SWAPFILE_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
 }];
 
 /// Action of the truecolor ('termguicolors') detection entry in [`TTY_AUTOCMDS`].
-pub(crate) const TTY_TRUECOLOR_ACTION: AutocmdAction =
+pub const TTY_TRUECOLOR_ACTION: AutocmdAction =
     AutocmdAction::Callback("defaults.tty_decrqss_truecolor");
 
 /// TTY capability detection autocmds (`nvim.tty`, `defaults.lua` L799-1091).
-pub(crate) const TTY_AUTOCMDS: &[AutocmdSpec] = &[
+pub const TTY_AUTOCMDS: &[AutocmdSpec] = &[
     AutocmdSpec {
         event: "TermResponse",
         pattern: None,
@@ -178,7 +178,7 @@ pub(crate) const TTY_AUTOCMDS: &[AutocmdSpec] = &[
 ];
 
 /// Native terminal progress bar autocmd (`nvim.progress`, `defaults.lua` L1093-1106).
-pub(crate) const PROGRESS_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
+pub const PROGRESS_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
     event: "Progress",
     pattern: None,
     group: Some("nvim.progress"),
@@ -189,7 +189,7 @@ pub(crate) const PROGRESS_AUTOCMDS: &[AutocmdSpec] = &[AutocmdSpec {
 }];
 
 /// Registers default augroups and autocmds on `host`.
-pub(crate) fn apply_default_autocmds<H: DefaultsHost>(host: &mut H) {
+pub fn apply_default_autocmds<H: DefaultsHost>(host: &mut H) {
     host.create_augroup("nvim.popupmenu");
     for spec in POPUPMENU_AUTOCMDS {
         host.create_autocmd(spec);
@@ -235,13 +235,13 @@ pub(crate) fn apply_default_autocmds<H: DefaultsHost>(host: &mut H) {
 }
 
 /// Formats the terminal exit virtual-text message for a job exit status (`defaults.lua` L622).
-pub(crate) fn terminal_exit_message(status: i32) -> String {
+pub fn terminal_exit_message(status: i32) -> String {
     format!("[Process exited {status}]")
 }
 
 /// Formats the terminal exit virtual-text message taking `nvim_open_term` (`channel == 0`)
 /// into account (`defaults.lua` L621-622).
-pub(crate) fn terminal_exit_message_for_channel(channel: u64, status: i32) -> String {
+pub fn terminal_exit_message_for_channel(channel: u64, status: i32) -> String {
     if channel == 0 {
         "[Terminal closed]".to_string()
     } else {
@@ -253,7 +253,7 @@ pub(crate) fn terminal_exit_message_for_channel(channel: u64, status: i32) -> St
 /// for the given `'background'` polarity (`defaults.lua` L649-669).
 ///
 /// Returns `""` for unsupported OSC numbers.
-pub(crate) fn osc_color_reply(osc: u8, dark: bool) -> &'static str {
+pub fn osc_color_reply(osc: u8, dark: bool) -> &'static str {
     match (osc, dark) {
         (10, true) => "\x1b]10;rgb:ffff/ffff/ffff",
         (10, false) => "\x1b]10;rgb:0000/0000/0000",
@@ -265,13 +265,13 @@ pub(crate) fn osc_color_reply(osc: u8, dark: bool) -> &'static str {
 
 /// Returns whether a terminal buffer started with `argv` and exiting with `status`
 /// should be automatically closed (`defaults.lua` L582-589).
-pub(crate) fn is_shell_exit_ok(status: i32, argv: &[&str], shell: &str) -> bool {
+pub fn is_shell_exit_ok(status: i32, argv: &[&str], shell: &str) -> bool {
     status == 0 && argv.join(" ") == shell
 }
 
 /// Iterates all static autocmd definitions across all 6 augroups (excluding the ungrouped
 /// `VimEnter` log check).
-pub(crate) fn all_grouped_autocmds() -> impl Iterator<Item = &'static AutocmdSpec> {
+pub fn all_grouped_autocmds() -> impl Iterator<Item = &'static AutocmdSpec> {
     POPUPMENU_AUTOCMDS
         .iter()
         .chain(TERMINAL_AUTOCMDS.iter())

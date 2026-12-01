@@ -4,12 +4,12 @@
 //! parsers, and environment-probed options are defined as pure data tables and helpers,
 //! wired through [`DefaultsHost`] so the module compiles and tests without C/libuv links.
 
-pub(crate) mod autocmds;
-pub(crate) mod commands;
-pub(crate) mod keymaps;
-pub(crate) mod menus;
-pub(crate) mod options;
-pub(crate) mod termresponse;
+pub mod autocmds;
+pub mod commands;
+pub mod keymaps;
+pub mod menus;
+pub mod options;
+pub mod termresponse;
 
 use autocmds::{
     AUGROUPS, AutocmdAction, AutocmdSpec, all_grouped_autocmds, apply_default_autocmds,
@@ -23,7 +23,7 @@ use menus::{CTX_MENU_ITEMS, POPUP_MENU_EX};
 use options::{DEFAULT_OPTION_COUNT, apply_default_options};
 
 /// Host boundary used by [`apply_defaults`] to register startup defaults.
-pub(crate) trait DefaultsHost {
+pub trait DefaultsHost {
     fn create_user_command(&mut self, spec: &UserCommandSpec);
     fn set_keymap(&mut self, spec: &KeymapSpec);
     fn execute_menu_ex(&mut self, ex_cmd: &str);
@@ -50,30 +50,30 @@ pub(crate) trait DefaultsHost {
 
 /// Summary counts of all startup defaults defined in this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DefaultsInventory {
-    pub(crate) commands: usize,
-    pub(crate) keymaps: usize,
-    pub(crate) keymap_mode_bindings: usize,
-    pub(crate) static_keymaps: usize,
-    pub(crate) visual_search_keymaps: usize,
-    pub(crate) unimpaired_keymaps: usize,
-    pub(crate) delegate_keymaps: usize,
-    pub(crate) menus: usize,
-    pub(crate) ctx_menu_items: usize,
-    pub(crate) augroups: usize,
-    pub(crate) options: usize,
+pub struct DefaultsInventory {
+    pub commands: usize,
+    pub keymaps: usize,
+    pub keymap_mode_bindings: usize,
+    pub static_keymaps: usize,
+    pub visual_search_keymaps: usize,
+    pub unimpaired_keymaps: usize,
+    pub delegate_keymaps: usize,
+    pub menus: usize,
+    pub ctx_menu_items: usize,
+    pub augroups: usize,
+    pub options: usize,
 }
 
 /// Entry in the Lua/runtime delegation ledger for items not yet fully native.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LuaLedgerItem {
-    pub(crate) kind: &'static str,
-    pub(crate) name: &'static str,
-    pub(crate) target: &'static str,
+pub struct LuaLedgerItem {
+    pub kind: &'static str,
+    pub name: &'static str,
+    pub target: &'static str,
 }
 
 /// Registers all default commands, keymaps, popup menus, augroups/autocmds, and options.
-pub(crate) fn apply_defaults<H: DefaultsHost>(host: &mut H) {
+pub fn apply_defaults<H: DefaultsHost>(host: &mut H) {
     for cmd in USER_COMMANDS {
         host.create_user_command(cmd);
     }
@@ -91,7 +91,7 @@ pub(crate) fn apply_defaults<H: DefaultsHost>(host: &mut H) {
 }
 
 /// Returns the static inventory of default items matching `defaults.lua`.
-pub(crate) fn default_summary() -> DefaultsInventory {
+pub fn default_summary() -> DefaultsInventory {
     let keymaps = VISUAL_SEARCH_KEYMAPS.len()
         + STATIC_KEYMAPS.len()
         + DELEGATE_KEYMAPS.len()
@@ -114,7 +114,7 @@ pub(crate) fn default_summary() -> DefaultsInventory {
 }
 
 /// Returns every default command, keymap, and autocmd that delegates to a Lua/runtime subsystem.
-pub(crate) fn lua_ledger_items() -> Vec<LuaLedgerItem> {
+pub fn lua_ledger_items() -> Vec<LuaLedgerItem> {
     let mut items = Vec::new();
 
     for cmd in USER_COMMANDS {

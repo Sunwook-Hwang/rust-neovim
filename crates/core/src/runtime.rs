@@ -2,7 +2,7 @@
 mod autoload;
 pub(crate) use autoload::{reovim_autoload_name, reovim_free_autoload_scriptnames};
 mod build;
-pub(crate) mod cache;
+pub mod cache;
 pub(crate) mod commands;
 mod complete;
 mod defaults;
@@ -21,7 +21,7 @@ pub(crate) use scripts::reovim_free_scriptnames;
 pub mod retired;
 mod search;
 mod source;
-pub(crate) mod steel_loader;
+pub mod steel_loader;
 use crate::value::typval_retired::reovim_value_host;
 use crate::{
     allocation::{xmemdupz, xstrdup},
@@ -41,7 +41,7 @@ use core::{
 pub(crate) use pack::startup_host;
 pub(crate) use reader::os_input_host;
 use retired::{exestack, script_items};
-pub(crate) use source::reovim_do_in_runtimepath;
+pub use source::reovim_do_in_runtimepath;
 #[repr(C)]
 pub(super) struct Fields {
     pub(super) name: usize,

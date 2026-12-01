@@ -242,7 +242,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_path_and_pp(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_do_in_runtimepath(
+pub unsafe extern "C" fn reovim_do_in_runtimepath(
     name: *mut u8,
     mut flags: i32,
     callback: Callback,

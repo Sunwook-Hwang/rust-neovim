@@ -6,7 +6,7 @@ pub mod dispatch;
 pub mod dispatch_retired;
 pub mod extmark;
 pub mod helpers;
-pub(crate) mod native_call;
+pub mod native_call;
 pub mod options;
 pub mod paste;
 pub mod vim;
@@ -25,7 +25,7 @@ pub mod deprecated;
 
 pub mod incoming;
 
-pub(crate) mod keydict_masks {
+pub mod keydict_masks {
     include!(concat!(env!("OUT_DIR"), "/keydict_masks.rs"));
 }
 

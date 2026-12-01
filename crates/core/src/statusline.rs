@@ -2817,7 +2817,7 @@ impl StatusHost {
     }
 }
 
-pub(crate) mod retired;
+pub mod retired;
 
 #[cfg(test)]
 mod layout_tests {

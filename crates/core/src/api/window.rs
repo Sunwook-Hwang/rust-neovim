@@ -1055,7 +1055,7 @@ fn api_error_message(err: &mut Error) -> std::string::String {
 /// Switches the current window context to `win`, executes `f`, and restores the
 /// previous window context on success, error, or panic.
 #[allow(dead_code)]
-pub(crate) fn win_call<T>(
+pub fn win_call<T>(
     win_id: i32,
     f: impl FnOnce() -> Result<T, std::string::String>,
 ) -> Result<T, std::string::String> {
@@ -1165,7 +1165,7 @@ pub(crate) fn win_call<T>(
 
 /// Engine-neutral `ScriptFn` form of `nvim_win_call(win, fn)` (E-11).
 #[allow(dead_code)]
-pub(crate) fn win_call_fn(
+pub fn win_call_fn(
     win_id: i32,
     fun: &crate::script::ScriptFn,
 ) -> Result<crate::script::Object, std::string::String> {

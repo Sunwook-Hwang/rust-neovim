@@ -3,7 +3,7 @@ use core::ffi::CStr;
 #[path = "lookup_data.rs"]
 mod data;
 #[inline]
-pub(crate) fn find(name: &[u8]) -> i32 {
+pub fn find(name: &[u8]) -> i32 {
     data::find(name)
 }
 #[inline]

@@ -1161,21 +1161,21 @@ const LUA_INTERNAL_CALL: u64 = (1 << 63) + 1;
 /// Options of [`create_autocmd`]; the `nvim_create_autocmd` keys other than
 /// `callback`/`command`.
 #[derive(Default)]
-pub(crate) struct AutocmdOptions<'a> {
+pub struct AutocmdOptions<'a> {
     /// Augroup name (`Str`) or id (`Int`); `None` is the default group.
-    pub(crate) group: Option<crate::script::Object>,
-    pub(crate) pattern: &'a [&'a str],
-    pub(crate) buffer: Option<i32>,
-    pub(crate) desc: Option<&'a str>,
-    pub(crate) once: bool,
-    pub(crate) nested: bool,
+    pub group: Option<crate::script::Object>,
+    pub pattern: &'a [&'a str],
+    pub buffer: Option<i32>,
+    pub desc: Option<&'a str>,
+    pub once: bool,
+    pub nested: bool,
 }
 
 /// Safe `nvim_create_autocmd(events, {callback = f, ..})` for Rust callers: the same
 /// validation, error messages and callback table as the API. The autocmd takes over
 /// `callback` (any engine; `ScriptFn::native(r)` for a Rust closure). Returns the id.
 #[allow(dead_code)] // consumers: runtime_rs/{lsp,treesitter} (E, F)
-pub(crate) fn create_autocmd(
+pub fn create_autocmd(
     events: &[&str],
     opts: AutocmdOptions<'_>,
     callback: crate::script::ScriptFn,
@@ -1255,7 +1255,7 @@ pub(crate) fn create_autocmd(
 
 /// Safe `nvim_create_augroup(name, {clear = clear})`.
 #[allow(dead_code)]
-pub(crate) fn create_augroup(name: &str, clear: bool) -> Result<i64, std::string::String> {
+pub fn create_augroup(name: &str, clear: bool) -> Result<i64, std::string::String> {
     let mut arena = crate::script::api_object::ApiArena::new();
     let name = arena.object(&crate::script::Object::Str(name.to_owned()));
     let o = GroupOptions {
@@ -1270,7 +1270,7 @@ pub(crate) fn create_augroup(name: &str, clear: bool) -> Result<i64, std::string
 
 /// Safe `nvim_del_autocmd(id)`.
 #[allow(dead_code)]
-pub(crate) fn del_autocmd(id: i64) -> Result<(), std::string::String> {
+pub fn del_autocmd(id: i64) -> Result<(), std::string::String> {
     let mut e = no_error();
     // SAFETY: `del` only reads the id and writes `e`.
     unsafe { del(id, &mut e) };

@@ -1,7 +1,7 @@
 //! Channel lifecycle, byte/callback ownership and process/terminal connections.
 //! Native libuv/OS/Terminal layouts are metadata; callbacks can reenter at every dispatch.
 #[path = "channel_retired.rs"]
-pub(crate) mod retired;
+pub mod retired;
 use super::{
     libuv_proc,
     loop_state::{read, write},

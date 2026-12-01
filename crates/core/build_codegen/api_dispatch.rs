@@ -577,7 +577,7 @@ pub fn render_keydict_masks_rs(keysets: &[KeysetDef]) -> String {
         let (neworder, _) = hashy_order(&ks.keys);
         writeln!(
             code,
-            "#[allow(dead_code, non_snake_case)]\npub(crate) mod {} {{",
+            "#[allow(dead_code, non_snake_case)]\npub mod {} {{",
             rust_ident(&ks.name)
         )
         .unwrap();
@@ -593,11 +593,7 @@ pub fn render_keydict_masks_rs(keysets: &[KeysetDef]) -> String {
                 })
                 .collect();
             let bit = i + 1;
-            writeln!(
-                code,
-                "    pub(crate) const BIT_{const_name}: u64 = 1u64 << {bit};"
-            )
-            .unwrap();
+            writeln!(code, "    pub const BIT_{const_name}: u64 = 1u64 << {bit};").unwrap();
         }
         code.push_str("}\n");
     }

@@ -66,11 +66,11 @@ pub(crate) unsafe fn apply_autocmds_group(
     }
 }
 
-pub(crate) unsafe fn block_autocmds() {
+pub unsafe fn block_autocmds() {
     unsafe { dispatch::reovim_autocmd_block(&raw const reovim_autocmd_dispatch_host) }
 }
 
-pub(crate) unsafe fn unblock_autocmds() {
+pub unsafe fn unblock_autocmds() {
     unsafe { dispatch::reovim_autocmd_unblock(&raw const reovim_autocmd_dispatch_host) }
 }
 fn white(c: u8) -> bool {

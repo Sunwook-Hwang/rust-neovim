@@ -9,9 +9,9 @@
 
 pub mod api_object;
 pub mod lua_abi;
-pub(crate) mod native;
+pub mod native;
 #[cfg(feature = "selftest")]
-pub(crate) mod selftest;
+pub mod selftest;
 pub mod steel_hooks;
 
 use core::fmt;
@@ -19,7 +19,7 @@ use core::fmt;
 #[cfg_attr(test, allow(unused_imports))]
 use crate::upcalls as lua;
 #[allow(unused_imports)]
-pub(crate) use native::{
+pub use native::{
     AutocmdEvent, BufUpdateEvent, NativeAttach, NativeEvent, NativeRef, NativeResult,
 };
 
@@ -33,13 +33,13 @@ pub enum ScriptEngine {
 }
 
 /// `Callback.kind` values for script callbacks (0-2 are Vimscript kinds).
-pub(crate) const CALLBACK_LUA: i32 = 3;
-pub(crate) const CALLBACK_STEEL: i32 = 4;
-pub(crate) const CALLBACK_NATIVE: i32 = 5;
+pub const CALLBACK_LUA: i32 = 3;
+pub const CALLBACK_STEEL: i32 = 4;
+pub const CALLBACK_NATIVE: i32 = 5;
 
 impl ScriptEngine {
     /// The engine of a script `Callback` kind (3, 4, 5).
-    pub(crate) fn from_callback_kind(kind: i32) -> Option<Self> {
+    pub fn from_callback_kind(kind: i32) -> Option<Self> {
         match kind {
             CALLBACK_LUA => Some(Self::Lua),
             CALLBACK_STEEL => Some(Self::Steel),
@@ -48,7 +48,7 @@ impl ScriptEngine {
         }
     }
 
-    pub(crate) fn callback_kind(self) -> i32 {
+    pub fn callback_kind(self) -> i32 {
         match self {
             Self::Lua => CALLBACK_LUA,
             Self::Steel => CALLBACK_STEEL,
@@ -57,7 +57,7 @@ impl ScriptEngine {
     }
 
     /// Message prefix for errors raised by callbacks of this engine.
-    pub(crate) fn callback_prefix(self) -> &'static str {
+    pub fn callback_prefix(self) -> &'static str {
         match self {
             Self::Lua => "Lua callback",
             Self::Steel => "Steel callback",
@@ -66,7 +66,7 @@ impl ScriptEngine {
     }
 
     /// `"<Steel 3>"`-style label, as `<Lua 3>` for Lua refs.
-    pub(crate) fn label(self, id: i32) -> String {
+    pub fn label(self, id: i32) -> String {
         match self {
             Self::Lua => format!("<Lua {id}>"),
             Self::Steel => format!("<Steel {id}>"),
@@ -101,7 +101,7 @@ pub fn call_reported(engine: ScriptEngine, id: i32, args: &[Object]) -> Option<O
 
 impl Object {
     /// Lua truthiness (`LUARET_TRUTHY`): everything but `nil` and `false`.
-    pub(crate) fn is_truthy(&self) -> bool {
+    pub fn is_truthy(&self) -> bool {
         !matches!(self, Self::Nil | Self::Bool(false))
     }
 }
@@ -125,11 +125,11 @@ pub enum Object {
 /// An error raised by a script function, or a panic caught in a native one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptError {
-    pub(crate) message: String,
+    pub message: String,
 }
 
 impl ScriptError {
-    pub(crate) fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
         }
@@ -154,7 +154,7 @@ pub struct ScriptFn {
 
 impl ScriptFn {
     /// Take ownership of a Lua registry reference (as returned by `nlua_ref_global`).
-    pub(crate) fn from_lua_ref(id: i32) -> Self {
+    pub fn from_lua_ref(id: i32) -> Self {
         Self {
             engine: ScriptEngine::Lua,
             id,
@@ -162,7 +162,7 @@ impl ScriptFn {
     }
 
     /// Take ownership of a native closure handle.
-    pub(crate) fn native(r: NativeRef) -> Self {
+    pub fn native(r: NativeRef) -> Self {
         Self {
             engine: ScriptEngine::Native,
             id: r.0,
@@ -170,7 +170,7 @@ impl ScriptFn {
     }
 
     /// Take ownership of a Steel ref (from `crate::steel::register_ref`).
-    pub(crate) fn from_steel_ref(id: i32) -> Self {
+    pub fn from_steel_ref(id: i32) -> Self {
         Self {
             engine: ScriptEngine::Steel,
             id,
@@ -178,9 +178,7 @@ impl ScriptFn {
     }
 
     /// Wrap a Rust closure called with positional arguments.
-    pub(crate) fn from_closure(
-        f: impl Fn(&[Object]) -> Result<Object, ScriptError> + 'static,
-    ) -> Self {
+    pub fn from_closure(f: impl Fn(&[Object]) -> Result<Object, ScriptError> + 'static) -> Self {
         Self::native(native::register(move |event| match event {
             NativeEvent::Call(args) => match f(args) {
                 Ok(value) => NativeResult::Value(value),
@@ -190,25 +188,25 @@ impl ScriptFn {
         }))
     }
 
-    pub(crate) fn engine(&self) -> ScriptEngine {
+    pub fn engine(&self) -> ScriptEngine {
         self.engine
     }
 
     /// The engine-local reference id. The `ScriptFn` keeps ownership.
-    pub(crate) fn id(&self) -> i32 {
+    pub fn id(&self) -> i32 {
         self.id
     }
 
     /// Give up ownership: the caller stores `(engine, id)` in an editor slot and frees
     /// it with [`free_ref`].
-    pub(crate) fn into_raw(self) -> (ScriptEngine, i32) {
+    pub fn into_raw(self) -> (ScriptEngine, i32) {
         let raw = (self.engine, self.id);
         core::mem::forget(self);
         raw
     }
 
     /// Call the function. Never unwinds: script errors and Rust panics are `Err`.
-    pub(crate) fn call(&self, args: &[Object]) -> Result<Object, ScriptError> {
+    pub fn call(&self, args: &[Object]) -> Result<Object, ScriptError> {
         call_ref(self.engine, self.id, args)
     }
 }
@@ -257,11 +255,7 @@ pub fn free_ref(engine: ScriptEngine, id: i32) {
 }
 
 /// Call `(engine, id)` with positional arguments.
-pub(crate) fn call_ref(
-    engine: ScriptEngine,
-    id: i32,
-    args: &[Object],
-) -> Result<Object, ScriptError> {
+pub fn call_ref(engine: ScriptEngine, id: i32, args: &[Object]) -> Result<Object, ScriptError> {
     match engine {
         ScriptEngine::Lua => lua_refs::call(id, args),
         ScriptEngine::Native => match native::call(NativeRef(id), &NativeEvent::Call(args)) {
@@ -280,18 +274,18 @@ pub(crate) fn call_ref(
 mod lua_refs {
     use super::{Object, ScriptError, lua};
 
-    pub(super) fn copy(id: i32) -> i32 {
+    pub fn copy(id: i32) -> i32 {
         // SAFETY: Lua refs are registry indices of the editor's global state; copying
         // pushes and re-references the same value.
         unsafe { lua::api_new_luaref(id) }
     }
 
-    pub(super) fn free(id: i32) {
+    pub fn free(id: i32) {
         // SAFETY: as `copy`; `luaL_unref` ignores the `LUA_NOREF`/`LUA_REFNIL` sentinels.
         unsafe { lua::api_free_luaref(id) }
     }
 
-    pub(super) fn call(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
+    pub fn call(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
         super::api_object::call_lua(id, args)
     }
 }
@@ -300,13 +294,13 @@ mod lua_refs {
 mod lua_refs {
     use super::{Object, ScriptError};
 
-    pub(super) fn copy(id: i32) -> i32 {
+    pub fn copy(id: i32) -> i32 {
         id
     }
 
-    pub(super) fn free(_id: i32) {}
+    pub fn free(_id: i32) {}
 
-    pub(super) fn call(_id: i32, _args: &[Object]) -> Result<Object, ScriptError> {
+    pub fn call(_id: i32, _args: &[Object]) -> Result<Object, ScriptError> {
         Err(ScriptError::new("Lua is not available in unit tests"))
     }
 }
@@ -336,7 +330,7 @@ fn steel_call_ref(_id: i32, _args: &[Object]) -> Result<Object, ScriptError> {
 
 /// Whether deferred-unsafe work may run now: false inside any fast callback (Lua luv,
 /// Steel uv, native uv). Same rule as `vim.in_fast_event()`.
-pub(crate) fn is_deferred_safe() -> bool {
+pub fn is_deferred_safe() -> bool {
     // SAFETY: the counter is a main-thread global only touched through `FastCallbackGuard`
     // and Lua's own `fast_call`.
     unsafe { (&raw const lua_abi::in_fast_callback).read() == 0 }
@@ -344,12 +338,12 @@ pub(crate) fn is_deferred_safe() -> bool {
 
 /// Marks a fast (uv) callback for its lifetime: raises the counter Lua's `fast_call`
 /// raises, so `vim.in_fast_event()` and [`is_deferred_safe`] see it for every engine.
-pub(crate) struct FastCallbackGuard {
+pub struct FastCallbackGuard {
     _not_send: core::marker::PhantomData<*mut ()>,
 }
 
 impl FastCallbackGuard {
-    pub(crate) fn enter() -> Self {
+    pub fn enter() -> Self {
         // SAFETY: main-thread global; paired with the decrement in `drop`.
         unsafe {
             let counter = &raw mut lua_abi::in_fast_callback;
@@ -374,7 +368,7 @@ impl Drop for FastCallbackGuard {
 /// Run `f`, turning a panic into `Err(message)`. While inside, the panic hook stays
 /// quiet (the caller reports the message through the editor); panics elsewhere still
 /// reach the previous hook.
-pub(crate) fn catch_panic<R>(f: impl FnOnce() -> R) -> Result<R, String> {
+pub fn catch_panic<R>(f: impl FnOnce() -> R) -> Result<R, String> {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
         let previous = std::panic::take_hook();
@@ -396,13 +390,13 @@ thread_local! {
 
 /// Report a callback error now, through the same message path as Lua errors
 /// (`lua_error` namespace, multi-line). `prefix` is e.g. `"Steel callback"`.
-pub(crate) fn report_error(prefix: &str, message: &str) {
+pub fn report_error(prefix: &str, message: &str) {
     emit_error(format!("{prefix}: {message}"));
 }
 
 /// Report a callback error on the next main-loop turn. Use from fast callbacks, where
 /// messages must not be emitted synchronously (mirrors Lua's queued luv errors).
-pub(crate) fn queue_error(prefix: &str, message: &str) {
+pub fn queue_error(prefix: &str, message: &str) {
     queue_main(format!("{prefix}: {message}"));
 }
 
@@ -457,14 +451,14 @@ unsafe extern "C" fn queued_error_event(argv: *mut *mut core::ffi::c_void) {
 
 /// Serializes unit tests that read or mutate the process-global `in_fast_callback` counter.
 #[cfg(test)]
-pub(crate) static FAST_CALLBACK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub static FAST_CALLBACK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     thread_local! {
-        pub(super) static REPORTS: core::cell::RefCell<Vec<String>> =
+        pub static REPORTS: core::cell::RefCell<Vec<String>> =
             const { core::cell::RefCell::new(Vec::new()) };
     }
 

@@ -2288,7 +2288,7 @@ mod direct;
 pub mod eval_retired;
 pub(crate) mod frame;
 pub(crate) mod retired;
-pub(crate) use consts::*;
+pub use consts::*;
 mod refs;
 pub(crate) use frame::{
     reovim_buf_write, reovim_do_modelines, reovim_fileinfo, reovim_goto_tabpage_lastused,

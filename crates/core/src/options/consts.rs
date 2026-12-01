@@ -251,7 +251,7 @@ pub(crate) const MAX_COLUMN: i32 = 2147483647;
 /// `EVENT_SYNTAX`
 pub(crate) const SYNTAX_EVENT: i32 = 110;
 /// `EVENT_OPTIONSET`
-pub(crate) const OPTIONSET_EVENT: i32 = 85;
+pub const OPTIONSET_EVENT: i32 = 85;
 /// `VV_OPTION_TYPE`
 pub(crate) const OPTION_TYPE_VAR: i32 = 67;
 /// `VV_OPTION_OLD`
