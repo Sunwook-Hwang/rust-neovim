@@ -27,8 +27,8 @@ pub(crate) use reovim_state::{
 
 pub mod runtime_rs {
     #[cfg(feature = "steel")]
-    pub(crate) use reovim_state::runtime_rs::man;
-    pub(crate) use reovim_state::runtime_rs::{
+    pub(crate) use reovim_runtime::runtime_rs::man;
+    pub(crate) use reovim_runtime::runtime_rs::{
         defaults, diagnostic, filetype, glob, health, plugins, process, ui, upcall_exports_l8, uv,
         wait,
     };

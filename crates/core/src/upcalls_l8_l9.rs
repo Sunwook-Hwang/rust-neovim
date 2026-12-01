@@ -12,16 +12,19 @@ use crate::value::Value;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // L8 reovim-runtime
+    #[cfg(not(test))]
     pub fn reovim_upcall_l8_flush_deferred_insert_shows();
+    #[cfg(not(test))]
     pub fn reovim_upcall_l8_run_checkhealth(
         mods_ptr: *const u8,
         mods_len: usize,
         arg_ptr: *const u8,
         arg_len: usize,
     );
+    #[cfg(not(test))]
     pub fn reovim_upcall_l8_health_complete_names(out: *mut Vec<String>);
 
-    #[cfg(feature = "steel")]
+    #[cfg(all(feature = "steel", not(test)))]
     pub fn reovim_upcall_l8_try_call_native_man_fn(
         name_ptr: *const u8,
         name_len: usize,
@@ -30,9 +33,11 @@ unsafe extern "C-unwind" {
         result: *mut Value,
     ) -> bool;
 
-    #[cfg(feature = "steel")]
+    #[cfg(all(feature = "steel", not(test)))]
     pub fn reovim_upcall_l8_dump_filetype_stats();
+    #[cfg(not(test))]
     pub fn reovim_upcall_l8_matchparen_load_native();
+    #[cfg(not(test))]
     pub fn reovim_upcall_l8_discard_processes();
 
     // L9 reovim-lsp-ts
@@ -93,6 +98,40 @@ unsafe extern "C-unwind" {
         arena: *mut crate::allocation::Arena,
         err: *mut crate::script::api_object::ApiError,
     ) -> crate::script::api_object::ApiObject;
+}
+
+#[cfg(test)]
+pub use l8_test_stubs::*;
+
+#[cfg(test)]
+#[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
+mod l8_test_stubs {
+    #[cfg(feature = "steel")]
+    use super::Value;
+
+    pub unsafe extern "C-unwind" fn reovim_upcall_l8_flush_deferred_insert_shows() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l8_run_checkhealth(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l8_health_complete_names(_: *mut Vec<String>) {}
+    #[cfg(feature = "steel")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l8_try_call_native_man_fn(
+        _: *const u8,
+        _: usize,
+        _: *mut Value,
+        _: i32,
+        _: *mut Value,
+    ) -> bool {
+        false
+    }
+    #[cfg(feature = "steel")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l8_dump_filetype_stats() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l8_matchparen_load_native() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l8_discard_processes() {}
 }
 
 #[cfg(test)]

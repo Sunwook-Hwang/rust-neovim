@@ -185,7 +185,7 @@ impl ApiArena {
         }
     }
 
-    pub(crate) fn array(&mut self, items: &[Object]) -> ApiArray {
+    pub fn array(&mut self, items: &[Object]) -> ApiArray {
         let out = self.alloc::<ApiObject>(items.len());
         for (i, item) in items.iter().enumerate() {
             let value = self.object(item);

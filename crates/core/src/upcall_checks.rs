@@ -667,3 +667,48 @@ check_upcall!(
     reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_READ_MEMLINE_LINE,
     unsafe extern "C-unwind" fn(i32, usize, *mut String)
 );
+
+// L8 `reovim-runtime` link-time upcalls.
+check_upcall!(
+    reovim_upcall_l8_flush_deferred_insert_shows,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_FLUSH_DEFERRED_INSERT_SHOWS,
+    unsafe extern "C-unwind" fn()
+);
+check_upcall!(
+    reovim_upcall_l8_run_checkhealth,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_RUN_CHECKHEALTH,
+    unsafe extern "C-unwind" fn(*const u8, usize, *const u8, usize)
+);
+check_upcall!(
+    reovim_upcall_l8_health_complete_names,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_HEALTH_COMPLETE_NAMES,
+    unsafe extern "C-unwind" fn(*mut Vec<String>)
+);
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l8_try_call_native_man_fn,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_TRY_CALL_NATIVE_MAN_FN,
+    unsafe extern "C-unwind" fn(
+        *const u8,
+        usize,
+        *mut crate::value::Value,
+        i32,
+        *mut crate::value::Value,
+    ) -> bool
+);
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l8_dump_filetype_stats,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_DUMP_FILETYPE_STATS,
+    unsafe extern "C-unwind" fn()
+);
+check_upcall!(
+    reovim_upcall_l8_matchparen_load_native,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_MATCHPAREN_LOAD_NATIVE,
+    unsafe extern "C-unwind" fn()
+);
+check_upcall!(
+    reovim_upcall_l8_discard_processes,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_DISCARD_PROCESSES,
+    unsafe extern "C-unwind" fn()
+);

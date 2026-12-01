@@ -185,7 +185,7 @@ pub(crate) unsafe extern "C" fn reovim_server_runtime_dir() -> *mut u8 {
     unsafe { crate::environment::stdpaths::entry_stdpaths_get_xdg_var(K_XDG_RUNTIME_DIR) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_server_primary() -> *const u8 {
+pub unsafe extern "C" fn reovim_server_primary() -> *const u8 {
     unsafe {
         crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str(VV_SEND_SERVER)
             .cast_const()

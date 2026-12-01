@@ -822,6 +822,7 @@ dependencies = [
  "reovim-base",
  "reovim-lsp-ts",
  "reovim-lua",
+ "reovim-runtime",
  "reovim-state",
  "reovim-steel",
  "reovim-storage",
@@ -843,6 +844,7 @@ version = "0.1.0"
 dependencies = [
  "reovim-base",
  "reovim-lua",
+ "reovim-runtime",
  "reovim-state",
 ]
 
@@ -852,6 +854,14 @@ version = "0.1.0"
 dependencies = [
  "reovim-base",
  "reovim-lpeg",
+ "reovim-state",
+]
+
+[[package]]
+name = "reovim-runtime"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
  "reovim-state",
 ]
 
@@ -873,6 +883,7 @@ dependencies = [
  "reovim-base",
  "reovim-lsp-ts",
  "reovim-lua",
+ "reovim-runtime",
  "reovim-state",
  "steel-core",
  "xdiff",

@@ -5,10 +5,11 @@ edition = "2024"
 publish = false
 
 [features]
-steel = ["reovim-state/steel"]
+steel = ["reovim-state/steel", "reovim-runtime/steel"]
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-runtime = { path = "../runtime" }
 reovim-state = { path = "../state" }
 
 [dev-dependencies]

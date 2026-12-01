@@ -11,7 +11,7 @@ pub use crate::value::abi_types::{
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ptr;
-pub(crate) const WINDOW_CURSOR: usize = 136;
+pub const WINDOW_CURSOR: usize = 136;
 pub(crate) const INITIAL_LENGTH: i32 = 265;
 pub(crate) const MAX_MAPPING: i32 = 50;
 pub(crate) const MAXIMUM_SCRIPTS: i32 = 15;

@@ -9,18 +9,18 @@ pub(crate) use reovim_state::{
 };
 
 pub mod runtime_rs {
-    pub(crate) use reovim_state::runtime_rs::{defaults, glob, man, ui, wait};
+    pub(crate) use reovim_runtime::runtime_rs::{defaults, glob, man, ui, wait};
 
     pub mod breadcrumbs;
     pub mod statusline;
 
     pub mod diagnostic {
-        pub(crate) use reovim_state::runtime_rs::diagnostic::*;
+        pub(crate) use reovim_runtime::runtime_rs::diagnostic::*;
         pub mod steel;
     }
 
     pub mod filetype {
-        pub(crate) use reovim_state::runtime_rs::filetype::*;
+        pub(crate) use reovim_runtime::runtime_rs::filetype::*;
         pub mod steel;
     }
 
@@ -30,12 +30,12 @@ pub mod runtime_rs {
     }
 
     pub mod plugins {
-        pub(crate) use reovim_state::runtime_rs::plugins::*;
+        pub(crate) use reovim_runtime::runtime_rs::plugins::*;
         pub mod steel;
     }
 
     pub mod process {
-        pub(crate) use reovim_state::runtime_rs::process::*;
+        pub(crate) use reovim_runtime::runtime_rs::process::*;
         pub mod steel;
     }
 
@@ -46,7 +46,7 @@ pub mod runtime_rs {
     }
 
     pub mod uv {
-        pub(crate) use reovim_state::runtime_rs::uv::*;
+        pub(crate) use reovim_runtime::runtime_rs::uv::*;
         pub mod steel;
     }
 }

@@ -851,7 +851,7 @@ impl DecorationHost {
         (&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST).cast()
     }
     #[inline(always)]
-    pub(crate) fn signs(&self) -> *const crate::signs::Host {
+    pub fn signs(&self) -> *const crate::signs::Host {
         (&raw const crate::signs::retired::reovim_sign_host).cast()
     }
 }

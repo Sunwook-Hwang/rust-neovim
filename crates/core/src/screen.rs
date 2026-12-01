@@ -135,7 +135,7 @@ impl ScreenHost {
         (&raw const crate::startup::globals_retired::updating_screen).cast()
     }
     #[inline(always)]
-    pub(crate) fn redrawing_disabled(&self) -> *mut i32 {
+    pub fn redrawing_disabled(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast()
     }
     #[inline(always)]
@@ -171,7 +171,7 @@ impl ScreenHost {
         &raw const crate::statusline::retired::reovim_status_host
     }
     #[inline(always)]
-    pub(crate) fn lazyredraw(&self) -> *const i32 {
+    pub fn lazyredraw(&self) -> *const i32 {
         (&raw const crate::startup::globals_retired::p_lz).cast()
     }
     #[inline(always)]
@@ -417,10 +417,7 @@ pub unsafe extern "C" fn reovim_status_redraw_all(host: *const ScreenHost) {
 /// # Safety
 /// `buffer` and `host` must point to live native editor structures on the main thread.
 #[cfg_attr(any(not(feature = "steel"), test), allow(dead_code))]
-pub(crate) unsafe fn redraw_buf_statuslines_now(
-    buffer: *mut c_void,
-    host: *const ScreenHost,
-) -> bool {
+pub unsafe fn redraw_buf_statuslines_now(buffer: *mut c_void, host: *const ScreenHost) -> bool {
     // SAFETY: Caller guarantees `host` and its window list are valid on the main thread.
     unsafe {
         let h = &*host;

@@ -494,7 +494,7 @@ unsafe fn get_one(
 /// `nvim_buf_get_extmark_by_id(buf, ns, id, { details = true })` reduced to
 /// the range, for Rust callers: (row, col, end_row, end_col), 0-based.
 #[cfg(feature = "steel")]
-pub(crate) fn range_by_id(buf: i32, ns: i64, id: i64) -> Option<(i32, i32, i32, i32)> {
+pub fn range_by_id(buf: i32, ns: i64, id: i64) -> Option<(i32, i32, i32, i32)> {
     let mut err = Error {
         kind: -1,
         message: ptr::null_mut(),

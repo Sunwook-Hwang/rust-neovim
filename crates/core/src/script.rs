@@ -450,7 +450,7 @@ unsafe extern "C" fn queued_error_event(argv: *mut *mut core::ffi::c_void) {
 }
 
 /// Serializes unit tests that read or mutate the process-global `in_fast_callback` counter.
-#[cfg(test)]
+#[doc(hidden)]
 pub static FAST_CALLBACK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
