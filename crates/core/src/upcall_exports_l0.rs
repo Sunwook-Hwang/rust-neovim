@@ -138,3 +138,41 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_utf16_to_utf8(
     // SAFETY: caller upholds `utf16_to_utf8` buffer contract.
     unsafe { crate::value::mbyte::utf16_to_utf8(input, length, output) }
 }
+
+/// # Safety
+/// `text` and `esc_chars` must be valid NUL-terminated strings.
+#[unsafe(export_name = "reovim_upcall_l0_escape_text")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_escape_text(
+    text: *const u8,
+    esc_chars: *const u8,
+    cc: core::ffi::c_char,
+    bsl: bool,
+) -> *mut u8 {
+    unsafe extern "C" fn alloc(size: usize) -> *mut u8 {
+        // SAFETY: forwards to editor allocator.
+        unsafe { crate::allocation::xmalloc(size).cast() }
+    }
+    unsafe extern "C" fn escape_rem_backslash(p: *const u8) -> bool {
+        // SAFETY: `p` is a valid pointer inside the NUL-terminated buffer being escaped.
+        unsafe {
+            crate::value::expression::text::reovim_rem_backslash(
+                crate::decoration_provider::reovim_message_core_host.text(),
+                p,
+            )
+        }
+    }
+    // SAFETY: caller guarantees `text` and `esc_chars` are NUL-terminated and the message host is live.
+    unsafe {
+        let msg = &crate::decoration_provider::reovim_message_core_host;
+        crate::text_unicode::reovim_text_escape(
+            text,
+            esc_chars,
+            cc,
+            bsl,
+            escape_rem_backslash,
+            msg.breaks(),
+            *msg.arabic() != 0 && *msg.bidi() == 0,
+            alloc,
+        )
+    }
+}

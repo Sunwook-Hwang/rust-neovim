@@ -1,9 +1,8 @@
 //! Building and displaying shell argument vectors with Vim's quote rules.
 use crate::{
     allocation::{xcalloc, xfree, xmalloc, xstrdup},
-    decoration_provider::reovim_message_core_host,
     text::{length, reovim_text_skipwhite, reovim_text_strlcat},
-    text_unicode::{reovim_text_escape, reovim_text_unquote},
+    text_unicode::reovim_text_unquote,
 };
 use core::{
     ffi::{CStr, c_char},
@@ -11,38 +10,15 @@ use core::{
 };
 
 unsafe extern "C" fn alloc(size: usize) -> *mut u8 {
+    // SAFETY: forwards to editor allocator.
     unsafe { xmalloc(size).cast() }
-}
-
-unsafe extern "C" fn escape_rem_backslash(p: *const u8) -> bool {
-    // SAFETY: `p` is a valid pointer inside the NUL-terminated buffer being escaped.
-    unsafe {
-        crate::value::expression::text::reovim_rem_backslash(reovim_message_core_host.text(), p)
-    }
 }
 
 /// # Safety
 /// `text` and `esc_chars` are NUL-terminated; the returned allocation uses the editor allocator.
-pub(crate) unsafe fn escape_text(
-    text: *const u8,
-    esc_chars: *const u8,
-    cc: c_char,
-    bsl: bool,
-) -> *mut u8 {
-    // SAFETY: caller guarantees `text` and `esc_chars` are NUL-terminated and the message host is live.
-    unsafe {
-        let msg = &reovim_message_core_host;
-        reovim_text_escape(
-            text,
-            esc_chars,
-            cc,
-            bsl,
-            escape_rem_backslash,
-            msg.breaks(),
-            *msg.arabic() != 0 && *msg.bidi() == 0,
-            alloc,
-        )
-    }
+pub unsafe fn escape_text(text: *const u8, esc_chars: *const u8, cc: c_char, bsl: bool) -> *mut u8 {
+    // SAFETY: caller guarantees `text` and `esc_chars` are valid NUL-terminated C strings.
+    unsafe { crate::upcalls::reovim_upcall_l0_escape_text(text, esc_chars, cc, bsl) }
 }
 unsafe extern "C" fn reovim_word_length(word: *const u8) -> usize {
     unsafe {
@@ -103,10 +79,9 @@ unsafe extern "C" fn reovim_shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
         out
     }
 }
-pub(super) unsafe extern "C" fn reovim_shell_build_argv(
-    cmd: *const u8,
-    extra: *const u8,
-) -> *mut *mut u8 {
+/// # Safety
+/// `cmd` and `extra_args` must be null or valid NUL-terminated strings.
+pub unsafe extern "C" fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
     unsafe {
         let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
         let p_shcf = *(&raw const crate::startup::globals_retired::p_shcf).cast::<*mut u8>();
@@ -130,7 +105,9 @@ pub(super) unsafe extern "C" fn reovim_shell_build_argv(
         out
     }
 }
-pub(crate) unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
+/// # Safety
+/// `argv` must be null or a NUL-terminated array allocated by `reovim_shell_build_argv`.
+pub unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
     unsafe {
         if argv.is_null() {
             return;

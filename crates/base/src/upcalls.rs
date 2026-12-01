@@ -58,4 +58,11 @@ unsafe extern "C-unwind" {
         length: i32,
         output: *mut *mut u8,
     ) -> i32;
+    /// `escape_text(text, esc_chars, cc, bsl)` callback for `os_shell_argv`.
+    pub fn reovim_upcall_l0_escape_text(
+        text: *const u8,
+        esc_chars: *const u8,
+        cc: c_char,
+        bsl: bool,
+    ) -> *mut u8;
 }

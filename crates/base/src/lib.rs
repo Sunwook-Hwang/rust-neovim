@@ -47,6 +47,7 @@ pub mod maps;
 pub mod memory_retired;
 pub mod mpack;
 pub mod os_pty_fallback;
+pub mod os_shell_argv;
 pub mod os_win_pty_quote;
 pub mod paths;
 pub mod render;

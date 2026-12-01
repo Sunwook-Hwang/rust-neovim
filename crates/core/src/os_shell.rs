@@ -1,5 +1,5 @@
 //! External commands, output and shell expansion.
-pub(crate) mod argv;
+pub(crate) use reovim_base::os_shell_argv as argv;
 pub(crate) mod command;
 mod display;
 mod io;
