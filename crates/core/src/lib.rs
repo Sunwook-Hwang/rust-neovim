@@ -202,6 +202,8 @@ mod terminfo;
 mod tui;
 
 mod upcall_checks;
+mod upcall_checks_l8_l9;
 pub(crate) mod upcalls;
+pub(crate) mod upcalls_l8_l9;
 
 pub mod tag;

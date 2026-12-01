@@ -252,7 +252,7 @@ fn live_to_reap() -> Vec<(ProcessId, bool)> {
 /// processes during `reovim_event_teardown` so grandchildren (e.g. LSP servers) never outlive
 /// the editor.
 pub(crate) fn teardown(main_loop: *mut c_void) {
-    crate::runtime_rs::lsp::state::terminate_remaining();
+    crate::upcalls_l8_l9::lsp_terminate_remaining();
     let mut ids = live_to_reap();
     if ids.is_empty() {
         return;
@@ -271,7 +271,7 @@ pub(crate) fn teardown(main_loop: *mut c_void) {
             unsafe {
                 crate::event::loop_state::reovim_event_loop_loop_poll_events(main_loop, 10, host);
             }
-            crate::runtime_rs::lsp::state::terminate_remaining();
+            crate::upcalls_l8_l9::lsp_terminate_remaining();
             let remaining = live_to_reap();
             if remaining.is_empty() || start.elapsed() >= budget {
                 return remaining;

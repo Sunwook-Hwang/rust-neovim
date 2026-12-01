@@ -6,6 +6,7 @@ pub mod dispatch;
 pub mod dispatch_retired;
 pub mod extmark;
 pub mod helpers;
+pub(crate) mod native_call;
 pub mod options;
 pub(crate) mod paste;
 pub mod vim;

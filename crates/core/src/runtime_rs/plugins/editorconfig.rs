@@ -649,7 +649,7 @@ pub(crate) fn apply_properties<H: EditorconfigHost>(
 #[cold]
 #[inline(never)]
 fn api(name: &str, args: Vec<Object>) -> Result<Object, String> {
-    crate::runtime_rs::lsp::api::call(name, &args)
+    crate::api::native_call::call(name, &args)
 }
 
 #[cold]

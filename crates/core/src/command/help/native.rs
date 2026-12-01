@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::runtime_rs::lsp::api::{self, int};
+use crate::api::native_call::{self as api, int};
 use crate::script::Object;
 
 /// `tag_exceptions` from upstream `help.lua`.

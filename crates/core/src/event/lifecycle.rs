@@ -66,7 +66,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::regex::dump_regcomp_stats_if_requested();
     crate::search::patterns::dump_search_index_stats();
     crate::regex::dump_regex_ic_stats();
-    crate::runtime_rs::lsp::rpc::dump_send_stats();
+    crate::upcalls_l8_l9::lsp_dump_send_stats();
     crate::regex::dump_nfa_prefilter_stats();
     crate::popupmenu::dump_pum_width_stats();
     crate::script::lua_abi::dump_lua_hotpath_stats();
@@ -80,10 +80,10 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::steel::defaults::dump_defaults_stats();
     crate::runtime::script_bytes::dump_source_stats();
     #[cfg(feature = "steel")]
-    crate::runtime_rs::filetype::dump_filetype_stats();
+    crate::upcalls_l8_l9::dump_filetype_stats();
     crate::highlight::core::dump_hl_inspect_stats();
     crate::options::dump_set_option_copy_stats();
-    crate::runtime_rs::lsp::api::dump_dispatch_stats();
+    crate::api::native_call::dump_dispatch_stats();
     crate::autocmd::engine::dump_fire_stats();
     unsafe {
         if events.is_null() {
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
         channel::reovim_channel_channel_teardown(channel::native_host());
         proc::reovim_event_proc_proc_teardown(main_loop, proc_host::native_host());
         crate::runtime_rs::uv::discard_scheduled();
-        crate::runtime_rs::lsp::state::terminate_remaining();
+        crate::upcalls_l8_l9::lsp_terminate_remaining();
         crate::runtime_rs::uv::teardown_processes(main_loop);
         timer_teardown();
         reovim_signal_teardown();

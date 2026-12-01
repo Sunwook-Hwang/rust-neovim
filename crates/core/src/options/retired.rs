@@ -1785,7 +1785,7 @@ pub(crate) unsafe extern "C" fn completion_lua_names(
 ) -> ApiObject {
     if crate::runtime::steel_loader::is_steel_startup_mode() {
         let names = if kind == 0 {
-            crate::runtime_rs::health::complete_names()
+            crate::upcalls_l8_l9::health_complete_names()
         } else {
             let line_str = if line.is_null() {
                 ""
@@ -1794,7 +1794,7 @@ pub(crate) unsafe extern "C" fn completion_lua_names(
                 let raw = unsafe { bytes(line) };
                 core::str::from_utf8(raw).unwrap_or("")
             };
-            crate::runtime_rs::lsp::ex_cmd::lsp_complete(line_str)
+            crate::upcalls_l8_l9::lsp_complete(line_str)
         };
         return strings_to_api_object(names);
     }

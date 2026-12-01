@@ -209,13 +209,7 @@ pub(crate) mod buf {
     pub(crate) fn line(id: i64, row: i64) -> String {
         let id = if id == 0 { current() } else { id };
         let row = row.max(0) as usize;
-        super::super::editor::read_memline_range(
-            super::super::state::Bufnr(id as i32),
-            row,
-            row + 1,
-        )
-        .and_then(|mut v| v.pop())
-        .unwrap_or_default()
+        crate::upcalls_l8_l9::read_memline_line(id as i32, row)
     }
 
     /// `nvim_buf_set_text`, called directly.

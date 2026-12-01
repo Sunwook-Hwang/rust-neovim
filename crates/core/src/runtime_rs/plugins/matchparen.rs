@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::ffi::{CStr, c_void};
 
 use crate::api::autocmd::{AutocmdOptions, create_augroup, create_autocmd};
-use crate::runtime_rs::lsp::api;
+use crate::api::native_call as api;
 use crate::script::native::{NativeEvent, NativeResult, register};
 use crate::script::{Object, ScriptFn};
 

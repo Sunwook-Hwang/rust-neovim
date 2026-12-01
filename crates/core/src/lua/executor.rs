@@ -1566,7 +1566,7 @@ unsafe extern "C-unwind" fn native_ts_active_lang(state: *mut State) -> i32 {
     // SAFETY: `state` is live; `lua_tointeger` reads arg 1 and `lua_pushlstring`/`lua_pushnil` push 1 value.
     unsafe {
         let bufnr = lua_tointeger(state, 1) as i32;
-        match crate::runtime_rs::treesitter::editor::active_highlight_lang(bufnr) {
+        match crate::upcalls_l8_l9::ts_active_highlight_lang(bufnr) {
             Some(lang) => {
                 lua_pushlstring(state, lang.as_ptr(), lang.len());
             }
@@ -1587,7 +1587,7 @@ unsafe extern "C-unwind" fn native_ts_stop(state: *mut State) -> i32 {
     // SAFETY: `state` is live; `lua_tointeger` reads arg 1 on the main editor thread.
     unsafe {
         let bufnr = lua_tointeger(state, 1) as i32;
-        crate::runtime_rs::treesitter::editor::stop_in_editor(bufnr);
+        crate::upcalls_l8_l9::ts_stop_in_editor(bufnr);
         0
     }
 }

@@ -162,10 +162,10 @@ pub(crate) fn close_if_main(editor_loop: *mut c_void) {
     });
     if started {
         callback_boundary(crate::runtime_rs::uv::discard_scheduled);
-        callback_boundary(crate::runtime_rs::process::discard_processes);
+        callback_boundary(crate::upcalls_l8_l9::discard_processes);
         // Background parses start only from the Steel highlighter; the Lua-only binary links none of it.
         #[cfg(feature = "steel")]
-        callback_boundary(crate::runtime_rs::treesitter::editor::discard_bg_parses);
+        callback_boundary(crate::upcalls_l8_l9::ts_discard_bg_parses);
     }
 }
 

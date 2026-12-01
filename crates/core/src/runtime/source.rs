@@ -92,7 +92,7 @@ unsafe fn source_matching(
                 && super::steel_loader::is_steel_startup_mode()
                 && super::steel_loader::is_steel_replaced_matchparen_bytes(name_bytes)
             {
-                crate::runtime_rs::plugins::matchparen::load_native();
+                crate::upcalls_l8_l9::matchparen_load_native();
                 sourced = true;
                 if !all {
                     break;

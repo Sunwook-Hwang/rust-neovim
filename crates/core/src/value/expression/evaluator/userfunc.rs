@@ -914,7 +914,7 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                                 &raw const crate::foundations::memory_retired::reovim_allocation_host,
                             )
                             .cast();
-                        } else if crate::runtime_rs::man::try_call_native_man_fn(
+                        } else if crate::upcalls_l8_l9::try_call_native_man_fn(
                             steel_name, args, count, result,
                         ) {
                             // Handled directly in Rust without locking the Steel VM.
@@ -971,7 +971,7 @@ pub(super) unsafe fn call_simple_steel(name: &[u8], ret: *mut Value) {
                 &raw const crate::foundations::memory_retired::reovim_allocation_host,
             )
             .cast();
-        } else if crate::runtime_rs::man::try_call_native_man_fn(name, ptr::null_mut(), 0, ret) {
+        } else if crate::upcalls_l8_l9::try_call_native_man_fn(name, ptr::null_mut(), 0, ret) {
             // Handled directly in Rust without locking the Steel VM.
         } else {
             crate::steel::commands::call_named(name, ptr::null_mut(), 0, ret);
@@ -1005,7 +1005,7 @@ unsafe fn try_call_steel_ts_lua_func(
         } else {
             0
         };
-        let captures = crate::runtime_rs::treesitter::get_captures_at_cursor_in_editor(win);
+        let captures = crate::upcalls_l8_l9::ts_get_captures_at_cursor(win);
         let list =
             crate::value::typval_retired::entry_tv_list_alloc_ret(result, captures.len() as isize);
         if !list.is_null() {

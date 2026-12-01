@@ -7,7 +7,7 @@
 // lands; drop this once it does.
 #![allow(dead_code)]
 
-pub(crate) mod api;
+pub(crate) use crate::api::native_call as api;
 pub(crate) mod apply;
 pub(crate) mod buf;
 pub(crate) mod changetracking;
@@ -35,6 +35,7 @@ pub(crate) mod steel;
 pub(crate) mod sync;
 pub(crate) mod transport;
 pub(crate) mod transport_uv;
+pub(crate) mod upcall_exports_l9;
 pub(crate) mod util;
 
 /// Client id, 1-based like `vim.lsp`.

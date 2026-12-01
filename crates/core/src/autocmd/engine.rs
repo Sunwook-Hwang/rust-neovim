@@ -386,7 +386,7 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
     #[cfg(feature = "steel")]
     if event == 74 {
         // EVENT_INSERTLEAVE: flush diagnostics deferred while `update_in_insert == false`.
-        crate::runtime_rs::diagnostic::flush_deferred_insert_shows();
+        crate::upcalls_l8_l9::flush_deferred_insert_shows();
     }
     fired
 }

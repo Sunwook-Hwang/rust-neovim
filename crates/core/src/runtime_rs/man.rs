@@ -4,7 +4,7 @@
 //! overstrike/SGR rendering (`manBold` / `manItalic` / `manUnderline`), `MANWIDTH`,
 //! and section/count argument handling with zero Lua entries.
 
-use super::lsp::api;
+use crate::api::native_call as api;
 use crate::{
     api::autocmd::{self, AutocmdOptions},
     script::{

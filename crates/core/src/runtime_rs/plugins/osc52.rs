@@ -306,8 +306,7 @@ pub(crate) fn register<H: PluginHost>(host: &mut H) {
 }
 
 fn has_tty_ui() -> bool {
-    let Ok(crate::script::Object::Array(uis)) =
-        crate::runtime_rs::lsp::api::call("nvim_list_uis", &[])
+    let Ok(crate::script::Object::Array(uis)) = crate::api::native_call::call("nvim_list_uis", &[])
     else {
         return false;
     };
@@ -323,7 +322,7 @@ fn has_tty_ui() -> bool {
 }
 
 fn get_termfeatures_dict() -> Option<Vec<(String, crate::script::Object)>> {
-    match crate::runtime_rs::lsp::api::call(
+    match crate::api::native_call::call(
         "nvim_get_var",
         &[crate::script::Object::Str("termfeatures".to_owned())],
     ) {
@@ -354,7 +353,7 @@ fn set_termfeatures_osc52(val: Option<bool>) {
     if let Some(flag) = val {
         entries.push(("osc52".to_owned(), crate::script::Object::Bool(flag)));
     }
-    let _ = crate::runtime_rs::lsp::api::call(
+    let _ = crate::api::native_call::call(
         "nvim_set_var",
         &[
             crate::script::Object::Str("termfeatures".to_owned()),
@@ -381,7 +380,7 @@ pub(crate) fn register_live_autocmds() {
     use crate::api::autocmd::{AutocmdOptions, create_autocmd};
     use crate::script::{NativeEvent, NativeResult, Object, ScriptFn, native};
 
-    let Ok(group) = crate::runtime_rs::lsp::api::call(
+    let Ok(group) = crate::api::native_call::call(
         "nvim_create_augroup",
         &[
             Object::Str(AUGROUP.to_owned()),
@@ -428,7 +427,7 @@ pub(crate) fn register_live_autocmds() {
                 },
                 ScriptFn::native(resp_cb),
             );
-            let _ = crate::runtime_rs::lsp::api::call(
+            let _ = crate::api::native_call::call(
                 "nvim_ui_send",
                 &[Object::Str(DA1_REQUEST.to_owned())],
             );

@@ -1,7 +1,7 @@
 //! Native Rust implementation of `:checkhealth` and its command-line completion
 //! (`vim.health._complete` / `vim.health._check`) for Steel mode with zero Lua entries.
 
-use super::lsp::api;
+use crate::api::native_call as api;
 use crate::script::Object;
 use std::{
     collections::BTreeSet,
@@ -167,11 +167,7 @@ fn build_steel_section(name: &str) -> Vec<String> {
                 let vr = std::env::var("VIMRUNTIME").unwrap_or_else(|_| "(unset)".to_string());
                 lines.push(format!("- ✅ OK $VIMRUNTIME: {vr}"));
             } else if name == "vim.lsp" {
-                let count = if super::lsp::state::is_installed() {
-                    super::lsp::state::get_clients(&Default::default()).len()
-                } else {
-                    0
-                };
+                let count = crate::upcalls_l8_l9::lsp_client_count();
                 lines.push(format!("- ✅ OK Native Rust LSP clients active: {count}"));
             }
         }

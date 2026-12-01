@@ -23,5 +23,6 @@ pub(crate) mod process;
 pub(crate) mod statusline;
 pub(crate) mod treesitter;
 pub(crate) mod ui;
+pub(crate) mod upcall_exports_l8;
 pub(crate) mod uv;
 pub(crate) mod wait;

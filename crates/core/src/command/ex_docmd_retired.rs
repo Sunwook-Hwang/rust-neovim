@@ -1133,9 +1133,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_ui_command_lua(
                 } else {
                     core::str::from_utf8(core::slice::from_raw_parts(mods, modslen)).unwrap_or("")
                 };
-                crate::runtime_rs::health::run_checkhealth(mods_str, arg_str);
+                crate::upcalls_l8_l9::run_checkhealth(mods_str, arg_str);
             } else {
-                crate::runtime_rs::lsp::ex_cmd::ex_lsp(arg_str);
+                crate::upcalls_l8_l9::ex_lsp(arg_str);
             }
             return;
         }
