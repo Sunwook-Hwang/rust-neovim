@@ -74,7 +74,7 @@ unsafe fn nlua_exec(
 }
 pub(crate) use crate::fileio::stdio::vim_fgets;
 pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
-pub(crate) use crate::input::os::retired::line_breakcheck;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 
 pub(crate) use crate::ffi::libc_ext::fclose;
 pub(crate) use crate::ffi::libc_ext::strcmp;

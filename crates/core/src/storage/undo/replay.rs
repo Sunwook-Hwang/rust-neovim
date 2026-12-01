@@ -32,7 +32,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                     || (*field::<*mut Header>(b, B_U_CURHEAD)).is_null()
                 {
                     *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_OLDHEAD);
-                    crate::input::buffer::retired::beep_flush();
+                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         retired::reovim_undo_native_replay_message(0);
                         return;
@@ -43,7 +43,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
             } else {
                 if (*field::<*mut Header>(b, B_U_CURHEAD)).is_null() || reovim_undo_level(b, u) <= 0
                 {
-                    crate::input::buffer::retired::beep_flush();
+                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         retired::reovim_undo_native_replay_message(1);
                         return;

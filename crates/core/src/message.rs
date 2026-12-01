@@ -1829,10 +1829,9 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
             {
                 scroll = 0;
                 if code == i32::from(b':') && *h.confirm_used() == 0 {
-                    crate::input::buffer::reovim_typeahead_noflush(
-                        i32::from(b':'),
-                        crate::input::prompt::prompt_hf::buffers(),
-                    );
+                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_typeahead_noflush(i32::from(
+                        b':',
+                    ));
                     *h.command_row() = *h.rows() - 1;
                     *h.skip_redraw() = true;
                     *h.wait_return() = false;
@@ -2024,7 +2023,7 @@ unsafe fn delay(mut milliseconds: u64, ignore: bool, h: &Host) {
 export!(reovim_msg_start,()->(),h,{start(h)});
 export!(reovim_msg_end,()->bool,h,{end(h)});
 export!(reovim_msg_end_prompt,()->(),h,{*h.wait_return()=false;*h.error_displayed()=false;*h.command_row()= *h.message_row();*h.column()=0;if *h.silent()==0 {clear_eos(h);}*h.lines_left()= -1;});
-export!(reovim_messaging,()->bool,h,{let b=crate::input::prompt::prompt_hf::buffers();!(*crate::input::reader::rh_hf::lazy_redraw()!=0 && crate::input::buffer::reovim_char_avail(b) && !*crate::input::buffer::buffer_hf::key_typed()) && (*h.command_height()>0 || *h.ui_ext().add(4))});
+export!(reovim_messaging,()->bool,h,{!(*(&raw const crate::startup::globals_retired::p_lz).cast::<i32>()!=0 && crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() && !*(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()) && (*h.command_height()>0 || *h.ui_ext().add(4))});
 export!(reovim_msg_delay,(milliseconds:u64,ignore:bool)->(),h,{delay(milliseconds,ignore,h)});
 export!(reovim_msg_check_for_delay,(scroll:bool)->(),h,{if (*h.error_displayed() || (scroll && *h.scroll()!=0)) && !*h.did_wait() && *h.error_silent()==0 && !*h.assert_fails() && !*h.ui_ext().add(4) {delay(1006,true,h);*h.error_displayed()=false;if scroll {*h.scroll()=0;}}});
 
@@ -2399,8 +2398,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
         if *h.silent() != 0 || (*h.headless() && *h.ui_count() == 0) {
             return;
         }
-        let b = crate::input::prompt::prompt_hf::buffers();
-        if *crate::input::reader::mr_hf::busy() > 0 {
+        if *(&raw mut crate::startup::globals_retired::vgetc_busy).cast::<i32>() > 0 {
             return;
         }
         *h.wait_return() = true;
@@ -2421,7 +2419,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             puts(c" ".as_ptr().cast(), 0, false, h);
             code = 13;
             *h.interrupt() = false;
-        } else if !crate::input::buffer::reovim_stuff_empty(b) {
+        } else if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty() {
             code = 13;
         } else {
             *h.state() = retired::MODE_HITRETURN;
@@ -2440,20 +2438,25 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                 hit_return(true, h);
                 loop {
                     let interrupted = *h.interrupt();
-                    *crate::input::buffer::buffer_hf::no_mapping() += 1;
-                    *crate::input::buffer::buffer_hf::allow_keys() += 1;
+                    *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() += 1;
+                    *(&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>() += 1;
                     let saved_recording = *crate::input::register::reg_hf::recording();
-                    let saved_output = *crate::input::buffer::buffer_hf::script_output();
+                    let saved_output = *(&raw const crate::startup::globals_retired::scriptout)
+                        .cast::<*mut c_void>();
                     *crate::input::register::reg_hf::recording() = 0;
-                    *crate::input::buffer::buffer_hf::script_output().cast_mut() = ptr::null_mut();
-                    code = crate::input::buffer::reovim_safe_vgetc(b);
+                    *(&raw const crate::startup::globals_retired::scriptout)
+                        .cast::<*mut c_void>()
+                        .cast_mut() = ptr::null_mut();
+                    code = crate::upcalls_l5_input::reovim_upcall_l5i_buf_safe_vgetc();
                     if interrupted && *h.global_busy() == 0 {
                         *h.interrupt() = false;
                     }
-                    *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-                    *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+                    *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() -= 1;
+                    *(&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>() -= 1;
                     *crate::input::register::reg_hf::recording() = saved_recording;
-                    *crate::input::buffer::buffer_hf::script_output().cast_mut() = saved_output;
+                    *(&raw const crate::startup::globals_retired::scriptout)
+                        .cast::<*mut c_void>()
+                        .cast_mut() = saved_output;
                     if *h.more() != 0 {
                         if matches!(code, 98 | 2 | 107 | 117 | 103)
                             || code == retired::PAGER_KEYS[1]
@@ -2486,15 +2489,14 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                         break;
                     }
                 }
-                crate::input::os::reovim_os_breakcheck(crate::input::prompt::prompt_hf::os());
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
                 if retired::CLICK_KEYS.contains(&code) {
                     h.mouse_position();
                 } else if !matches!(code, 13 | 10 | 32 | 3 | 113) {
-                    crate::input::buffer::reovim_ins_char_typebuf(
-                        *crate::input::buffer::buffer_hf::original_character(),
-                        *crate::input::buffer::buffer_hf::original_modifiers(),
+                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(
+                        *(&raw mut crate::startup::globals_retired::vgetc_char).cast::<i32>(),
+                        *(&raw mut crate::startup::globals_retired::vgetc_mod_mask).cast::<i32>(),
                         true,
-                        b,
                     );
                     *h.do_redraw() = true;
                 }
@@ -2746,11 +2748,12 @@ unsafe fn error(
             if *h.global_busy() != 0 {
                 *h.global_busy() += 1;
             }
-            let b = crate::input::prompt::prompt_hf::buffers();
             if *h.error_bell() != 0 {
-                crate::input::reader::reovim_beep_flush(crate::input::reader::rh_hf::mapping());
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             } else {
-                crate::input::buffer::reovim_flush_buffers(retired::FLUSH_MINIMAL, b);
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers(
+                    retired::FLUSH_MINIMAL,
+                );
             }
             *h.did_error() += 1;
         }
@@ -3513,8 +3516,7 @@ unsafe fn dialog(
         let result;
         loop {
             if *h.ui_count() == 0
-                && crate::input::os::reovim_input_available(crate::input::prompt::prompt_hf::os())
-                    == 0
+                && crate::upcalls_l5_input::reovim_upcall_l5i_os_input_available() == 0
             {
                 result = default;
                 break;
@@ -3541,12 +3543,7 @@ unsafe fn dialog(
             }
             if code == 58 && ex_command {
                 result = default;
-                crate::input::buffer::reovim_ins_char_typebuf(
-                    58,
-                    0,
-                    false,
-                    crate::input::prompt::prompt_hf::buffers(),
-                );
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_char_typebuf(58, 0, false);
                 break;
             }
             let code = crate::value::mbyte::reovim_mb_tolower(code, h.mbyte());

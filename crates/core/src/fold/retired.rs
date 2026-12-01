@@ -14,7 +14,6 @@ use core::ffi::c_char;
 pub(super) use crate::diff::retired::diff_infold;
 pub(super) use crate::diff::retired::diff_lnum_win;
 pub(super) use crate::extmark::native::extmark_splice_cols;
-pub(super) use crate::input::os::retired::line_breakcheck;
 use crate::message::emsg;
 pub(super) use crate::storage::change::retired::changed_lines;
 pub(super) use crate::storage::memline::native::{
@@ -33,6 +32,7 @@ pub(super) use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_i_get_indent_buf as get_indent_buf,
     reovim_upcall_l5e_i_get_sw_value as get_sw_value,
 };
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later as redraw_win_range_later;
 pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,

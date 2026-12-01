@@ -601,14 +601,16 @@ impl ReaderHost {
     pub(crate) unsafe fn push_show(&self) {
         unsafe {
             crate::value::normal_mode::showcmd::reovim_push_showcmd(
-                crate::host_tables::normal_mode(),
+                crate::input::hosts::normal_mode(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn pop_show(&self) {
         unsafe {
-            crate::value::normal_mode::showcmd::reovim_pop_showcmd(crate::host_tables::normal_mode())
+            crate::value::normal_mode::showcmd::reovim_pop_showcmd(
+                crate::input::hosts::normal_mode(),
+            )
         }
     }
     #[inline]

@@ -152,6 +152,6 @@ pub(crate) mod direct {
     use super::reovim_check_scrollbind;
 
     pub(crate) unsafe fn check_scrollbind(vertical: i32, horizontal: i32) {
-        unsafe { reovim_check_scrollbind(vertical, horizontal, crate::host_tables::normal_mode()) }
+        unsafe { reovim_check_scrollbind(vertical, horizontal, crate::input::hosts::normal_mode()) }
     }
 }

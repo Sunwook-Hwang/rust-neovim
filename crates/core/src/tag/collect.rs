@@ -201,9 +201,9 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
         let mut hash = 0;
         loop {
             if (*s).state == 2 || (*s).state == 3 {
-                crate::input::os::reovim_line_breakcheck(crate::input::prompt::prompt_hf::os());
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             } else {
-                crate::input::os::reovim_fast_breakcheck(crate::input::prompt::prompt_hf::os());
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck();
             }
             if (*s).flags & 64 != 0 {
                 crate::input::complete::reovim_ins_compl_check_keys(30, false, completion);

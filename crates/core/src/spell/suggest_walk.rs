@@ -5,14 +5,13 @@ use super::dictionary;
 use super::models::FromTo;
 use super::retired::{
     curwin_ptr, got_int_ptr, hash_host, p_arshape_ptr, p_tbidi_ptr, reovim_mbyte_host,
-    reovim_os_input_host, spell_suggest_timeout, utf8proc_grapheme_break_stateful,
+    spell_suggest_timeout, utf8proc_grapheme_break_stateful,
 };
 use super::suggest_list::{self, SugInfo};
 use super::suggest_score;
 use super::suggest_sound::{self, LangP};
 use crate::{
-    garray::GArray, grapheme, hashtab, input::os as input_os, os_time, profile, text_unicode,
-    unicode, utf8, value::mbyte,
+    garray::GArray, grapheme, hashtab, os_time, profile, text_unicode, unicode, utf8, value::mbyte,
 };
 use core::{ffi::CStr, mem, ptr};
 use std::time::{Duration, Instant};
@@ -1535,7 +1534,7 @@ unsafe fn trie_walk(
                         // Don't check for CTRL-C too often, it takes time.
                         breakcheckcount -= 1;
                         if breakcheckcount == 0 {
-                            input_os::reovim_os_breakcheck(&raw const reovim_os_input_host);
+                            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
                             breakcheckcount = 1000;
                             if spell_suggest_timeout > 0
                                 && profile::reovim_profile_passed_limit(

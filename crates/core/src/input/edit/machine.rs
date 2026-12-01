@@ -41,7 +41,7 @@ pub(crate) unsafe fn scrollbind(check: bool) {
     unsafe {
         crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind(
             check,
-            crate::host_tables::normal_mode(),
+            crate::input::hosts::normal_mode(),
         )
     }
 }

@@ -1179,13 +1179,13 @@ unsafe extern "C" fn undo_fmt_time(a0: *mut u8, a1: usize, a2: i64) {
     unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_fmt_time(a0, a1, a2) }
 }
 pub(crate) unsafe extern "C" fn end_visual_mode() {
-    unsafe { crate::value::normal_mode::retired::entry_end_visual_mode() }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode() }
 }
 pub(crate) unsafe extern "C" fn fix_fname(a0: *const u8) -> *mut u8 {
     unsafe { crate::paths::retired::entry_fix_fname(a0) }
 }
 pub(crate) unsafe extern "C" fn reset_VIsual_and_resel() {
-    unsafe { crate::value::normal_mode::retired::entry_reset_VIsual_and_resel() }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual_and_resel() }
 }
 use crate::upcalls_l2::reovim_upcall_l2_diff_clear as diff_clear;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
@@ -1204,7 +1204,7 @@ unsafe extern "C" fn alist_unlink(a0: *mut c_void) {
 unsafe extern "C" fn tagstack_clear_entry(a0: *mut c_void) {
     unsafe { crate::upcalls_l3::reovim_upcall_l3_tagstack_clear_entry(a0) }
 }
-use crate::input::buffer::retired::typebuf_maplen;
+use crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_maplen as typebuf_maplen;
 unsafe extern "C" fn qf_view_result(a0: bool) {
     unsafe { crate::upcalls_l3::reovim_upcall_l3_qf_view_result(a0) }
 }

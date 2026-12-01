@@ -14,7 +14,6 @@ use super::{
 pub(super) use crate::storage::{
     change::retired::reovim_storage_change_host, undo::retired::reovim_storage_undo_host,
 };
-pub(super) use crate::value::normal_mode::retired::reovim_normal_mode_host;
 use crate::{
     arglist::retired::get_arglist_exp,
     environment::home::home_replace_c,
@@ -62,7 +61,6 @@ pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::input::complete::retired::reovim_complete_host;
-pub(super) use crate::input::os::retired::reovim_os_input_host;
 pub(super) use crate::regex::reovim_regex_boundary_host;
 pub(super) use crate::search::patterns::retired::reovim_search_host;
 pub(super) use crate::syntax::reovim_syntax_host;

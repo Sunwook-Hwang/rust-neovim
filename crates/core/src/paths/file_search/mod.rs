@@ -112,7 +112,6 @@ use crate::autocmd::apply_autocmds;
 use crate::ffi::libc_ext::{isalpha, strtol};
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::input::os::retired::os_breakcheck;
 use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 use crate::paths::retired::{
     entry_expand_wildcards as expand_wildcards, entry_full_name_save as FullName_save,
@@ -120,6 +119,7 @@ use crate::paths::retired::{
     entry_pathcmp as pathcmp, entry_simplify_filename as simplify_filename,
     entry_vim_full_name as vim_FullName,
 };
+use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 unsafe extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
     // SAFETY: Delegates to L5 get_cursor_line_ptr link-time downcall.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr() }
@@ -154,7 +154,7 @@ unsafe extern "C-unwind" fn get_visual_text(
     pp: *mut *mut u8,
     lenp: *mut usize,
 ) -> bool {
-    unsafe { crate::value::normal_mode::retired::entry_get_visual_text(cap, pp.cast(), lenp) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_visual_text(cap, pp.cast(), lenp) }
 }
 
 unsafe extern "C" fn fs_full_name(fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32 {

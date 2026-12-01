@@ -3,6 +3,29 @@
 // Native callbacks can change the interrupt flag through raw host pointers.
 #![allow(clippy::while_immutable_condition)]
 pub mod buffer;
+pub(crate) mod upcall_exports;
+pub mod hosts {
+    #[inline(always)]
+    pub fn input() -> *const super::InputHost {
+        (&raw const crate::foundations::cmdhist_retired::reovim_input_host).cast()
+    }
+    #[inline(always)]
+    pub fn input_buffer() -> *const super::buffer::BufferHost {
+        (&raw const super::buffer::retired::reovim_input_buffer_host).cast()
+    }
+    #[inline(always)]
+    pub fn os_input() -> *const super::os::OsHost {
+        (&raw const super::os::retired::reovim_os_input_host).cast()
+    }
+    #[inline(always)]
+    pub unsafe fn state() -> *const super::state::StateHost {
+        super::buffer::buffer_hf::state()
+    }
+    #[inline(always)]
+    pub fn normal_mode() -> *const crate::value::normal_mode::NormalHost {
+        (&raw const crate::value::normal_mode::retired::reovim_normal_mode_host).cast()
+    }
+}
 pub mod digraph;
 pub mod mapping;
 pub mod os;
@@ -867,7 +890,7 @@ pub mod edit;
 pub mod prompt;
 
 pub(crate) unsafe fn clr_history(kind: i32) -> i32 {
-    unsafe { reovim_clr_history(kind, crate::host_tables::input()) }
+    unsafe { reovim_clr_history(kind, crate::input::hosts::input()) }
 }
 
 pub(crate) unsafe fn hist_get_array(
@@ -875,9 +898,9 @@ pub(crate) unsafe fn hist_get_array(
     index: *mut *mut i32,
     number: *mut *mut i32,
 ) -> *mut HistoryEntry {
-    unsafe { reovim_hist_get_array(kind, index, number, crate::host_tables::input()) }
+    unsafe { reovim_hist_get_array(kind, index, number, crate::input::hosts::input()) }
 }
 
 pub(crate) unsafe fn init_history() {
-    unsafe { reovim_init_history(crate::host_tables::input()) }
+    unsafe { reovim_init_history(crate::input::hosts::input()) }
 }

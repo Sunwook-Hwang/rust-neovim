@@ -235,11 +235,11 @@ pub(super) use crate::runtime::reovim_estack_pop as estack_pop;
 pub(super) use crate::text::vim_strsize;
 
 pub(super) unsafe extern "C" fn saveRedobuff(save_redo: *mut SavedRedo) {
-    unsafe { crate::input::buffer::retired::saveRedobuff(save_redo.cast()) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_redobuff(save_redo.cast()) }
 }
 
 pub(super) unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
-    unsafe { crate::input::buffer::retired::restoreRedobuff(save_redo.cast()) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_redobuff(save_redo.cast()) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_userfunc_lua_context(current: *mut ScriptContext) {

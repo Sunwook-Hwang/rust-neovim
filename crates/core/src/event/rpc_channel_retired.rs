@@ -23,9 +23,9 @@ use crate::event::libuv_proc::retired::{
     reovim_event_runtime_host, reovim_rstream_host, reovim_wstream_host,
 };
 use crate::foundations::memory_retired::reovim_allocation_host;
-use crate::input::os::retired::input_blocking;
 use crate::runtime_rs::uv::error::UvError;
 use crate::startup::globals_retired::{main_loop, resize_events};
+use crate::upcalls_l5_input::reovim_upcall_l5i_os_input_blocking as input_blocking;
 use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_cl_attach_to_restarted_server as ui_client_attach_to_restarted_server,
     reovim_upcall_l6u_cl_event_raw_line as ui_client_event_raw_line,

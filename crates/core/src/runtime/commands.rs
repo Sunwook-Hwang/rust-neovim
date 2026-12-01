@@ -8,7 +8,6 @@ use crate::{
         pending::reovim_report_make_pending,
     },
     garray::{ga_append_via_ptr, ga_init},
-    input::buffer::{BufferHost, reovim_openscript},
     options::{field, load},
     storage::memline::reovim_ml_get,
     value::mbyte::{Conversion, reovim_convert_setup_ext, reovim_enc_canonize},
@@ -32,13 +31,8 @@ pub(super) struct Commands {
 
 use crate::{
     ex_eval::retired::reovim_ex_cleanup_host, ffi::libc_ext::snprintf,
-    input::buffer::retired::reovim_input_buffer_host,
     storage::memline::native::REOVIM_MEMLINE_HOST, value::mbyte::retired::reovim_mbyte_host,
 };
-
-pub(crate) unsafe fn input_buffer_host() -> *const BufferHost {
-    &raw const reovim_input_buffer_host
-}
 
 pub(super) unsafe extern "C-unwind" fn reovim_do_source(
     name: *mut u8,
@@ -129,7 +123,7 @@ unsafe extern "C-unwind" fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
                     || *(&raw const crate::startup::globals_retired::listcmd_busy).cast::<bool>()
                     || !e.nextcmd.is_null()
                     || (*e.cstack.cast::<ConditionalStack>()).index >= 0;
-                reovim_openscript(name, direct, &raw const reovim_input_buffer_host);
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_openscript(name, direct);
                 return;
             }
         }

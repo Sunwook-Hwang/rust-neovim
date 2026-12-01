@@ -3,7 +3,6 @@ use super::{channel, loop_state, multiqueue, proc, proc_host, runtime, server, s
 use crate::{
     autocmd::commands as autocmd_commands,
     environment::reovim_env_init,
-    input::os as os_input,
     os_signal::{reovim_signal_init, reovim_signal_teardown},
     terminal::{reovim_terminal_init, reovim_terminal_teardown},
     upcalls_l2_storage::reovim_upcall_l2s_ml_close_all,
@@ -86,7 +85,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::autocmd::engine::dump_fire_stats();
     unsafe {
         if events.is_null() {
-            os_input::stop();
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
             multiqueue::drain_item_freelist(runtime::runtime_hf::allocation());
             return true;
         }
@@ -96,7 +95,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
             runtime::runtime_hf::allocation(),
         );
         loop_state::reovim_event_loop_loop_poll_events(main_loop, 0, host);
-        os_input::stop();
+        crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
         server::teardown_native();
         channel::reovim_channel_channel_teardown(channel::native_host());
         proc::reovim_event_proc_proc_teardown(main_loop, proc_host::native_host());

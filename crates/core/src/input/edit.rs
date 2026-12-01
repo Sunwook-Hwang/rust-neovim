@@ -59,7 +59,7 @@ pub(crate) mod edit_hf {
         unsafe {
             crate::value::normal_mode::showcmd::reovim_add_to_showcmd(
                 character,
-                crate::host_tables::normal_mode(),
+                crate::input::hosts::normal_mode(),
             )
         }
     }

@@ -4,8 +4,6 @@ use crate::autocmd::retired::reovim_autocmd_context_host;
 use crate::command::ex_cmds_retired::reovim_write_host;
 use crate::event::libuv_proc::retired::reovim_server_host;
 use crate::ex_eval::retired::reovim_ex_cleanup_host;
-use crate::input::buffer::retired::reovim_input_buffer_host;
-use crate::input::os::retired::reovim_os_input_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::profile_retired::reovim_profile_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
@@ -21,7 +19,6 @@ use crate::decoration_provider::reovim_message_core_host;
 use crate::event::packer_retired::reovim_packer_host;
 use crate::regex::reovim_regex_boundary_host;
 use crate::regex::reovim_regex_host;
-use crate::value::normal_mode::retired::reovim_normal_mode_host;
 #[inline]
 pub(crate) fn var_runtime_host() -> *const vars::VarRuntimeHost {
     &raw const reovim_var_runtime_host
@@ -75,16 +72,8 @@ pub(crate) fn ex_cleanup_host() -> *const crate::ex_eval::cleanup::CleanupHost {
     &raw const reovim_ex_cleanup_host
 }
 #[inline]
-pub(crate) fn os_input_host() -> *const crate::input::os::OsHost {
-    &raw const reovim_os_input_host
-}
-#[inline]
 pub(crate) fn server_host() -> *const crate::event::server::Host {
     &raw const reovim_server_host
-}
-#[inline]
-pub(crate) fn normal_mode_host() -> *const crate::value::normal_mode::NormalHost {
-    &raw const reovim_normal_mode_host
 }
 #[inline]
 pub(crate) fn window_host() -> *const crate::value::window::WindowHost {
@@ -93,10 +82,6 @@ pub(crate) fn window_host() -> *const crate::value::window::WindowHost {
 #[inline]
 pub(crate) fn mbyte_host() -> *const crate::value::mbyte::MbyteHost {
     &raw const reovim_mbyte_host
-}
-#[inline]
-pub(crate) fn input_buffer_host() -> *const crate::input::buffer::BufferHost {
-    &raw const reovim_input_buffer_host
 }
 #[inline]
 pub(crate) fn text_host() -> *const crate::value::expression::text::TextHost {

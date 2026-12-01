@@ -37,11 +37,6 @@ unsafe fn msg_host() -> *const crate::message::Host {
 }
 
 #[inline]
-unsafe fn normal_host() -> *const crate::value::normal_mode::NormalHost {
-    &raw const super::reovim_normal_mode_host
-}
-
-#[inline]
 unsafe fn cstr_copy(dst: *mut u8, cap: usize, src: &[u8]) -> usize {
     if cap == 0 {
         return 0;
@@ -1417,52 +1412,48 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn text_or_buffer_locked(&self) -> bool {
         unsafe {
-            crate::value::normal_mode::state::reovim_check_text_or_curbuf_locked(
+            crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_text_or_curbuf_locked(
                 ptr::null_mut(),
-                normal_host(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn identify(&self, first: i32, second: i32) {
-        unsafe {
-            crate::value::normal_mode::ident::reovim_do_nv_ident(first, second, normal_host())
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_nv_ident(first, second) }
     }
     #[inline]
     pub(crate) unsafe fn find_identifier(&self, text: *mut *mut u8) -> usize {
         unsafe {
-            crate::value::normal_mode::ident::reovim_find_ident_under_cursor(
-                text,
+            crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor(
+                text.cast(),
                 FIND_IDENT,
                 ptr::null_mut(),
-                normal_host(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn show_command_key(&self, key: i32) {
         unsafe {
-            crate::value::normal_mode::showcmd::reovim_add_to_showcmd(key, normal_host());
+            crate::upcalls_l5_input::reovim_upcall_l5i_nm_add_to_showcmd(key);
         }
     }
     #[inline]
     pub(crate) unsafe fn real_state(&self) -> i32 {
-        unsafe { crate::input::state::reovim_get_real_state((*normal_host()).input_state()) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state() }
     }
     #[inline]
     pub(crate) unsafe fn read_key(&self) -> i32 {
-        unsafe { crate::input::buffer::plain_vgetc() }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc() }
     }
     #[inline]
     pub(crate) unsafe fn buffer_read_key(&self) {
         unsafe {
-            crate::input::buffer::reovim_vgetc(&raw const super::reovim_input_buffer_host);
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc();
         }
     }
     #[inline]
     pub(crate) unsafe fn list_poll(&self) {
-        unsafe { crate::input::os::reovim_line_breakcheck(&raw const super::reovim_os_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
     }
     #[inline]
     pub(crate) unsafe fn cursor_down(&self, w: *mut c_void, n: i32) {
@@ -2111,7 +2102,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn buffer_poll(&self) {
-        unsafe { crate::input::os::reovim_os_breakcheck(crate::host_tables::os_input()) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck() }
     }
     #[inline]
     pub(crate) unsafe fn read_open_file(

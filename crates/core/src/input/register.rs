@@ -193,7 +193,7 @@ impl RegisterHost {
                 text,
                 flags,
                 offset,
-                crate::host_tables::normal_mode(),
+                crate::input::hosts::normal_mode(),
             )
         }
     }

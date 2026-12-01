@@ -1124,14 +1124,14 @@ expression!(list_join_inner, reovim_list_join_inner, (e: *const ExpressionHost, 
             if *values(e).got_int() { break; }
             let mut len=0; let string=crate::value::expression::evaluator::retired::hosts::encode_tv2echo(ptr::addr_of_mut!((*item).value),&mut len); if string.is_null() { return 0; }
             sum=sum.wrapping_add(len); let join=garray::reovim_ga_append_via_ptr(values(e).array(),joins,size_of::<Join>()).cast::<Join>();
-            ptr::write(join,Join{string,len,tofree:string}); (crate::input::os::retired::fast_breakcheck)(); item=(*item).next;
+            ptr::write(join,Join{string,len,tofree:string}); (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)(); item=(*item).next;
         }
         let sep_len=garray::string_len(sep); if (*joins).len>=2 { sum=sum.wrapping_add(sep_len.wrapping_mul((*joins).len as usize-1)); }
         garray::grow(values(e).array(),gap,(sum as i32).wrapping_add(2));
         for i in 0..(*joins).len as usize {
             if *values(e).got_int() { break; }
             if i!=0 { garray::concat(values(e).array(),gap,sep,sep_len); }
-            let join=(*joins).data.cast::<Join>().add(i); if !(*join).string.is_null() { garray::concat(values(e).array(),gap,(*join).string,(*join).len); } (crate::input::os::retired::fast_breakcheck)();
+            let join=(*joins).data.cast::<Join>().add(i); if !(*join).string.is_null() { garray::concat(values(e).array(),gap,(*join).string,(*join).len); } (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)();
         }
         1
     }

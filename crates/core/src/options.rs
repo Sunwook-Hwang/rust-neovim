@@ -9,10 +9,7 @@ use core::ptr;
 use crate::autocmd::retired::reovim_autocmd_context_host;
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 use crate::command::ex_cmds_retired::reovim_write_host;
-use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
-use crate::input::os::retired::reovim_os_input_host;
-use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
 // Module declarations stay at file depth 0 so the build-time symbol resolver
 // (`build_codegen/symbol_resolver.rs`) reaches these submodules.

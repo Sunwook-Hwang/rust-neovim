@@ -6,7 +6,6 @@ use crate::{
     autocmd::dispatch::reovim_autocmd_apply,
     environment::reovim_home_replace_save,
     filesystem::{Stat, reovim_os_fileinfo, reovim_os_isdir, reovim_os_path_exists},
-    input::buffer::{reovim_stuff_empty, reovim_typebuf_typed},
     message,
     options::field,
     storage::{
@@ -66,10 +65,9 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         let read = retired::read_host();
         let w = read.windows();
         let m = &*read.messages();
-        let input = crate::input::prompt::prompt_hf::buffers();
-        if !reovim_stuff_empty(input)
+        if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
             || *m.global_busy() != 0
-            || reovim_typebuf_typed(input) == 0
+            || crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed() == 0
             || *w.autocmd_busy()
             || *field::<i32>(*w.current_buf(), retired::ro_locked_offset()) > 0
             || *retired::allbuf_lock_ptr() > 0

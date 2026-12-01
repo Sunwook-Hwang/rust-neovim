@@ -18,7 +18,7 @@ impl ServiceHost {
     }
     #[inline(always)]
     pub(crate) unsafe fn end(&self) {
-        unsafe { crate::input::clipboard::end_batch_changes() }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch() }
     }
     #[inline(always)]
     pub(crate) unsafe fn command(

@@ -37,7 +37,6 @@ mod replace;
 pub(crate) mod retired;
 mod screen_motion;
 pub(crate) mod scrollbind;
-pub(crate) use scrollbind::reovim_check_scrollbind;
 pub(crate) mod showcmd;
 pub(crate) mod state;
 mod visual_commands;

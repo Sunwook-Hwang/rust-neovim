@@ -308,8 +308,8 @@ pub(super) unsafe extern "C" fn qf_get_size(eap: *mut Exarg) -> usize {
 pub(super) unsafe extern "C" fn get_highest_fnum() -> i32 {
     crate::storage::buffer_retired::get_highest_fnum()
 }
-pub(super) use crate::input::buffer::retired::beep_flush;
-pub(crate) use crate::input::os::retired::os_breakcheck;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep_flush;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 #[inline]
 pub(crate) unsafe extern "C" fn win_valid(win: *const c_void) -> bool {
     unsafe { crate::value::window::retired::win_valid(win.cast_mut().cast()) }
@@ -332,11 +332,11 @@ pub(super) unsafe extern "C" fn update_topline(wp: *mut c_void) {
 use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
 pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;
 pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
-use crate::input::clipboard::end_batch_changes;
-pub(crate) use crate::input::clipboard::start_batch_changes;
 use crate::paths::file_search::vim_chdir;
 pub(super) use crate::regex::entry_skip_regexp as skip_regexp;
 pub(super) use crate::storage::buffer_retired::otherfile;
+use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end_batch_changes;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_cb_start_batch as start_batch_changes;
 pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 #[inline]
 unsafe fn get_vim_var_list(index: i32) -> *mut List {
@@ -383,15 +383,15 @@ pub(super) unsafe extern "C" fn tv_clear(varp: *mut Value) {
 }
 #[inline]
 unsafe extern "C" fn save_typeahead(tp: *mut c_void) {
-    unsafe { crate::input::buffer::retired::save_typeahead(tp.cast()) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(tp.cast()) }
 }
 #[inline]
 unsafe extern "C" fn restore_typeahead(tp: *mut c_void) {
-    unsafe { crate::input::buffer::retired::restore_typeahead(tp.cast()) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(tp.cast()) }
 }
-pub(super) use crate::input::buffer::retired::ins_typebuf;
-pub(crate) use crate::input::buffer::retired::stuff_empty;
-pub(super) use crate::input::buffer::retired::typebuf_typed;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf as ins_typebuf;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty as stuff_empty;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_typebuf_typed as typebuf_typed;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 #[inline]
 pub(crate) unsafe extern "C" fn setmouse() {
@@ -442,7 +442,7 @@ pub(super) unsafe extern "C" fn vim_findfile_cleanup(ctx: *mut u8) {
     unsafe { crate::paths::file_search::vim_findfile_cleanup(ctx.cast()) }
 }
 pub(crate) use crate::arglist::retired::check_arg_idx;
-pub(super) use crate::input::buffer::retired::stuffReadbuff;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff as stuffReadbuff;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
 unsafe fn create_environment(
@@ -467,7 +467,7 @@ pub(super) unsafe extern "C" fn script_line_start() {
 }
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append;
 pub(super) use crate::completion::ex_getln_retired::c_ui_ext_cmdline_block_leave as ui_ext_cmdline_block_leave;
-pub(super) use crate::input::os::retired::line_breakcheck;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 #[inline]
 unsafe extern "C" fn emsg(s: *const u8) -> bool {
     unsafe { crate::message::emsg(s) }
@@ -485,10 +485,10 @@ unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
 }
 pub(crate) use crate::input::edit::retired::entry_beginline as beginline;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_set_cursor_for_append as set_cursor_for_append_to_line;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
-pub(crate) use crate::value::normal_mode::retired::entry_set_cursor_for_append_to_line as set_cursor_for_append_to_line;
 #[inline]
 unsafe extern "C" fn check_cursor(wp: *mut c_void) {
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
@@ -808,7 +808,7 @@ unsafe fn vim_dialog_yesno(type_: i32, title: *const u8, message: *const u8, dfl
     }
 }
 pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
-pub(crate) use crate::input::buffer::retired::vpeekc;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc as vpeekc;
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C-unwind" fn ExpandGeneric(
@@ -847,7 +847,7 @@ unsafe fn emsg_multiline(s: *const u8, kind: *const u8, hl_id: i32, multiline: b
 use crate::value::expression::evaluator::retired::callback_call;
 #[inline]
 pub(crate) unsafe extern "C-unwind" fn normal_cmd(oap: *mut Operator, toplevel: bool) {
-    unsafe { crate::value::normal_mode::retired::entry_normal_cmd(oap.cast(), toplevel) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_cmd(oap.cast(), toplevel) }
 }
 pub(super) use crate::event::channel::reovim_channel_close_native;
 #[inline]
@@ -2549,6 +2549,11 @@ use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_visual as dn_mark_get_visual
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_move_to as dn_mark_move_to;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark as dn_setmark;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_op_shift as dn_op_shift;
+use crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind as dn_do_check_scrollbind;
+use crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode as dn_end_visual_mode;
+use crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor as dn_find_ident_under_cursor;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_vtopline as get_vtopline;
+use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as dn_normal_enter;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as dn_draw_tabline;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
 use crate::value::expression::evaluator::debugger::retired::entry_do_debug as dn_do_debug;
@@ -2556,11 +2561,6 @@ pub(super) use crate::value::expression::evaluator::retired::get_copyID;
 use crate::value::expression::evaluator::retired::skip_expr as dn_skip_expr;
 use crate::value::expression::text::retired::entry_backslash_halve as dn_backslash_halve;
 use crate::value::mbyte::retired::utf8len_tab;
-use crate::value::normal_mode::retired::entry_do_check_scrollbind as dn_do_check_scrollbind;
-use crate::value::normal_mode::retired::entry_end_visual_mode as dn_end_visual_mode;
-use crate::value::normal_mode::retired::entry_find_ident_under_cursor as dn_find_ident_under_cursor;
-pub(super) use crate::value::normal_mode::retired::entry_get_vtopline as get_vtopline;
-use crate::value::normal_mode::retired::entry_normal_enter as dn_normal_enter;
 use crate::value::window::retired::win_new_tabpage as dn_win_new_tabpage;
 // passb-adapter:checkpcmark
 #[inline]

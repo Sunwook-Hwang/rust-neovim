@@ -99,7 +99,7 @@ impl BufferHost {
             crate::value::normal_mode::state::reovim_normal_cmd(
                 oap.cast(),
                 toplevel,
-                crate::host_tables::normal_mode(),
+                crate::input::hosts::normal_mode(),
             )
         }
     }
@@ -108,7 +108,7 @@ impl BufferHost {
         unsafe {
             crate::value::normal_mode::showcmd::reovim_add_to_showcmd(
                 c,
-                crate::host_tables::normal_mode(),
+                crate::input::hosts::normal_mode(),
             )
         }
     }
@@ -1249,7 +1249,7 @@ export!(reovim_plain_vgetc,()->i32,h,{
 });
 
 pub(crate) unsafe fn plain_vgetc() -> i32 {
-    unsafe { reovim_plain_vgetc(crate::runtime::input_buffer_host()) }
+    unsafe { reovim_plain_vgetc(crate::input::hosts::input_buffer()) }
 }
 unsafe fn peek(h: &BufferHost) -> i32 {
     unsafe {
@@ -1632,33 +1632,33 @@ pub(crate) unsafe fn ins_char_typebuf(character: i32, modifiers: i32, ignore: bo
             character,
             modifiers,
             ignore,
-            crate::host_tables::input_buffer(),
+            crate::input::hosts::input_buffer(),
         )
     }
 }
 
 pub(crate) unsafe fn map_execute_lua(may_repeat: bool, discard: bool) -> bool {
-    unsafe { reovim_map_execute_lua(may_repeat, discard, crate::host_tables::input_buffer()) }
+    unsafe { reovim_map_execute_lua(may_repeat, discard, crate::input::hosts::input_buffer()) }
 }
 
 pub(crate) unsafe fn merge_modifiers(character: i32, modifiers: *mut i32) -> i32 {
-    unsafe { reovim_merge_modifiers(character, modifiers, crate::host_tables::input_buffer()) }
+    unsafe { reovim_merge_modifiers(character, modifiers, crate::input::hosts::input_buffer()) }
 }
 
 pub(crate) unsafe fn open_scriptin(name: *mut u8) -> bool {
-    unsafe { reovim_open_scriptin(name, crate::host_tables::input_buffer()) }
+    unsafe { reovim_open_scriptin(name, crate::input::hosts::input_buffer()) }
 }
 
 pub(crate) unsafe fn paste_repeat(count: i32) {
-    unsafe { reovim_paste_repeat(count, crate::host_tables::input_buffer()) }
+    unsafe { reovim_paste_repeat(count, crate::input::hosts::input_buffer()) }
 }
 
 pub(crate) unsafe fn ungetchars(length: i32) {
-    unsafe { reovim_ungetchars(length, crate::host_tables::input_buffer()) }
+    unsafe { reovim_ungetchars(length, crate::input::hosts::input_buffer()) }
 }
 
 pub(crate) unsafe fn vgetc() -> i32 {
-    unsafe { reovim_vgetc(crate::host_tables::input_buffer()) }
+    unsafe { reovim_vgetc(crate::input::hosts::input_buffer()) }
 }
 
 #[path = "getchar_retired.rs"]

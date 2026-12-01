@@ -19,7 +19,6 @@ pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
 use crate::completion::ex_getln_retired::{
     c_getcmdline_prompt as getcmdline_prompt, c_getexline as getexline,
 };
-pub(super) use crate::input::buffer::retired::reovim_input_buffer_host;
 use crate::message::emsg;
 pub(super) use crate::paths::retired::entry_fix_fname as fix_fname;
 use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};

@@ -932,7 +932,7 @@ kernel!(list_flatten, reovim_tv_list_flatten, (host: *const ValueHost, l: *mut L
         let mut item = if first_item.is_null() { (*l).first } else { first_item }; let mut done = 0i32;
         while !item.is_null() && i64::from(done) < maxitems {
             let next = (*item).next;
-            (crate::input::os::retired::fast_breakcheck)(); if *host.got_int() { return; }
+            (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)(); if *host.got_int() { return; }
             if (*item).value.kind == LIST {
                 let inner = (*item).value.data.list;
                 list_drop(host, l, item, item); list_extend(host, l, inner, next);

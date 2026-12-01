@@ -128,7 +128,7 @@ pub(super) unsafe fn km_startsel() -> *const bool {
     unsafe { (*host_tables::option()).keymodel_start() }
 }
 pub(super) unsafe fn ins_at_eol() -> *mut bool {
-    unsafe { (*host_tables::normal_mode()).ins_at_eol() }
+    unsafe { (*crate::input::hosts::normal_mode()).ins_at_eol() }
 }
 pub(super) unsafe fn p_sol() -> *const i32 {
     unsafe { (*host_tables::window()).start_of_line() }
@@ -167,7 +167,7 @@ pub(super) unsafe fn edit_submode_extra() -> *mut *mut u8 {
     crate::input::complete::retired::reovim_complete_host.extra_submode()
 }
 pub(super) unsafe fn p_sta() -> *const i32 {
-    unsafe { (*host_tables::normal_mode()).smarttab() }
+    unsafe { (*crate::input::hosts::normal_mode()).smarttab() }
 }
 
 pub static reovim_edit_host: EditHost = 0;

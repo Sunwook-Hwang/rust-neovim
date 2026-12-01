@@ -60,7 +60,7 @@ pub(crate) fn alphanumeric(c: i32) -> bool {
 #[inline]
 pub(crate) unsafe fn clear_show() {
     unsafe {
-        crate::value::normal_mode::showcmd::reovim_clear_showcmd(crate::host_tables::normal_mode())
+        crate::value::normal_mode::showcmd::reovim_clear_showcmd(crate::input::hosts::normal_mode())
     }
 }
 #[inline]

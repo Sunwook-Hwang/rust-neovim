@@ -646,7 +646,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line(host: *const UndoHost) {
         if (*field::<*mut u8>(current(h), B_U_LINE_PTR)).is_null()
             || *field::<i32>(current(h), B_U_LINE_LNUM) > (*state(current(h), h)).count
         {
-            crate::input::buffer::retired::beep_flush();
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             return;
         }
         let line = *field::<i32>(current(h), B_U_LINE_LNUM);

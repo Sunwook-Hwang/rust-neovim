@@ -2,10 +2,8 @@
 #[allow(unused_imports)]
 use self::input_builtins_funcs_retired::*;
 use super::*;
-use crate::input::buffer::{self, BufferHost};
 use crate::value::abi_types::SavedTypeahead;
 const OPTIONS: *const crate::options::OptionHost = (&raw const reovim_option_host).cast();
-const BUFFER: *const BufferHost = &raw const reovim_input_buffer_host;
 const SAVED: *mut GArray = &raw mut ga_userinput;
 const SECRET: *mut bool = &raw mut inputsecret_flag;
 const STARS: *mut i32 = (&raw mut cmdline_star).cast();
@@ -45,10 +43,12 @@ input_builtin!(f_inputlist,reovim_f_inputlist,(h,args:*mut Value,ret:*mut Value)
  }
 });
 input_builtin!(f_inputsave,reovim_f_inputsave,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=(args,ret);let p=garray::reovim_ga_append_via_ptr(values().array(),SAVED,core::mem::size_of::<SavedTypeahead>()).cast::<SavedTypeahead>();buffer::reovim_save_typeahead(p,BUFFER);}
+ // SAFETY: Saves typeahead buffer into SAVED array via L5 input downcall.
+ unsafe{let _=(args,ret);let p=garray::reovim_ga_append_via_ptr(values().array(),SAVED,core::mem::size_of::<SavedTypeahead>()).cast::<SavedTypeahead>();crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(p.cast());}
 });
 input_builtin!(f_inputrestore,reovim_f_inputrestore,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=args;if (*SAVED).len!=0{(*SAVED).len-=1;buffer::reovim_restore_typeahead((*SAVED).data.cast::<SavedTypeahead>().offset((*SAVED).len as isize),BUFFER);}else if *VERBOSE>1{funcs_retired::native::verb_msg(crate::value::typval_retired::reovim_value_translate(c"called inputrestore() more often than inputsave()".as_ptr().cast()));(*ret).data.number=1;}}
+ // SAFETY: Restores typeahead buffer from SAVED array via L5 input downcall.
+ unsafe{let _=args;if (*SAVED).len!=0{(*SAVED).len-=1;crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead((*SAVED).data.cast::<SavedTypeahead>().offset((*SAVED).len as isize).cast());}else if *VERBOSE>1{funcs_retired::native::verb_msg(crate::value::typval_retired::reovim_value_translate(c"called inputrestore() more often than inputsave()".as_ptr().cast()));(*ret).data.number=1;}}
 });
 input_builtin!(f_feedkeys,reovim_f_feedkeys,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _=ret;if vars::retired::reovim_evaluator_host.secure(){return;}let mut keybuf=[0u8;65];let mut flagbuf=[0u8;65];let keys=string(args,keybuf.as_mut_ptr());let flags=if (*args.add(1)).kind!=UNKNOWN{string(args.add(1),flagbuf.as_mut_ptr())}else{ptr::null()};funcs_retired::native::reovim_api_indirect_reovim_evaluator_input_feed(keys,flags);}

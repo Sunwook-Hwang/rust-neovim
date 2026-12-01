@@ -323,14 +323,11 @@ pub(super) use crate::ex_eval::retired::reovim_ex_cleanup_host;
 use crate::ffi::libc_ext::{getgid, getuid};
 use crate::ffi::libc_ext::{qsort, strtol};
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::input::buffer::retired::reovim_input_buffer_host;
 pub(super) use crate::input::complete::retired::reovim_complete_host;
 pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
 pub(super) use crate::input::mapping::retired::reovim_mapping_host;
-pub(super) use crate::input::os::retired::reovim_os_input_host;
 pub(super) use crate::message::retired::reovim_message_core_host;
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
-pub(super) use crate::value::normal_mode::retired::reovim_normal_mode_host;
 pub(crate) const BUFFER_FULL_NAME: usize = 160;
 pub(crate) use eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {

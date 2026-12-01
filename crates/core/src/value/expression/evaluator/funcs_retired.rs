@@ -159,9 +159,6 @@ pub(crate) mod native {
     pub(crate) use crate::highlight_group::retired::highlight_exists;
     pub(crate) use crate::highlight_group::retired::highlight_has_attr;
     pub(crate) use crate::highlight_group::retired::syn_get_final_id;
-    pub(crate) use crate::input::buffer::retired::reovim_input_buffer_host;
-    pub(crate) use crate::input::buffer::retired::using_script;
-    pub(crate) use crate::input::buffer::vgetc;
     pub(crate) use crate::input::complete::retired::ins_compl_active;
     pub(crate) use crate::input::register::retired::entry_format_reg_type as format_reg_type;
     pub(crate) use crate::input::register::retired::entry_get_reg_contents as get_reg_contents;
@@ -248,6 +245,13 @@ pub(crate) mod native {
     pub(crate) use crate::text::case_compare::strncasecmp;
     pub(crate) use crate::text::strings_retired::strcase_save;
     pub(crate) use crate::text::strings_retired::vim_strsave_shellescape;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value as get_sw_value;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value_col as get_sw_value_col;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_reset_lbr as reset_lbr;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_restore_lbr as restore_lbr;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_using_script as using_script;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as vgetc;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native as reovim_api_api_clear_error_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native as reovim_api_api_free_object_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_metadata_native as reovim_api_api_metadata_native;
@@ -256,11 +260,6 @@ pub(crate) mod native {
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_native as reovim_api_object_to_vim_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native as reovim_api_object_to_vim_take_luaref_native;
     pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_vim_to_object_native as reovim_api_vim_to_object_native;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value as get_sw_value;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_sw_value_col as get_sw_value_col;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_reset_lbr as reset_lbr;
-    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_restore_lbr as restore_lbr;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_getchar as grid_getchar;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info as pum_set_event_info;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as pum_visible;
@@ -719,7 +718,9 @@ pub(crate) mod native {
         a3: bool,
         a4: i32,
     ) -> bool {
-        unsafe { crate::value::normal_mode::retired::entry_find_decl(a0.cast(), a1, a2, a3, a4) }
+        unsafe {
+            crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_decl(a0.cast(), a1, a2, a3, a4)
+        }
     }
     pub(crate) unsafe extern "C" fn profile_msg(a0: u64) -> *const u8 {
         unsafe { crate::profile_retired::profile_msg(a0) }
@@ -736,7 +737,7 @@ pub(crate) mod native {
     pub(crate) unsafe extern "C" fn unadjust_for_sel_inner(
         a0: *mut crate::value::mbyte::Position,
     ) -> bool {
-        unsafe { crate::value::normal_mode::retired::entry_unadjust_for_sel_inner(a0.cast()) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_unadjust_for_sel_inner(a0.cast()) }
     }
     pub(crate) use crate::environment::stdpaths::entry_get_appname as get_appname;
     pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;

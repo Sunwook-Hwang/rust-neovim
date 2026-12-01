@@ -102,11 +102,11 @@ pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_set_indent as set_ind
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust as dn_mark_adjust;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_nofold as dn_mark_adjust_nofold;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as dn_setpcmark;
+use crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual as dn_reset_VIsual;
 pub(super) use crate::value::expression::text::retired::entry_rem_backslash as rem_backslash;
 use crate::value::expression::text::retired::entry_transchar_nonprint as dn_transchar_nonprint;
 pub(super) use crate::value::expression::text::retired::entry_vim_is_idc as vim_isIDc;
 pub(super) use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
-use crate::value::normal_mode::retired::entry_reset_VIsual as dn_reset_VIsual;
 // passb-adapter:setpcmark
 #[inline]
 pub(super) unsafe fn setpcmark() {
@@ -282,8 +282,6 @@ pub(super) unsafe fn bt_dontwrite_msg(buf: *const c_void) -> bool {
     unsafe { dn_bt_dontwrite_msg(buf as _) as _ }
 }
 pub(crate) use crate::filesystem::operations::reovim_os_remove as os_remove;
-pub(super) use crate::input::buffer::retired::AppendToRedobuff;
-pub(super) use crate::input::buffer::retired::AppendToRedobuffLit;
 pub(super) use crate::options::option_retired::c_buf_copy_options as buf_copy_options;
 pub(super) use crate::options::option_retired::c_get_fileformat as get_fileformat;
 pub(super) use crate::options::option_retired::c_shortmess as shortmess;
@@ -294,6 +292,8 @@ pub(super) use crate::storage::buffer_retired::fname_expand;
 pub(super) use crate::storage::buffer_retired::otherfile;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_indent as get_indent;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_indent_lnum as get_indent_lnum;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff as AppendToRedobuff;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff_lit as AppendToRedobuffLit;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_goto;
 #[inline]
 pub(super) unsafe fn add_win_cmd_modifiers(
@@ -355,7 +355,7 @@ pub(super) use crate::arglist::retired::editing_arg_idx;
 pub(super) unsafe fn vim_regfree(prog: *mut crate::regex::Prog) {
     unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
 }
-pub(super) use crate::input::os::retired::fast_breakcheck;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
 pub(super) use crate::value::mbyte::retired::utf_iscomposing_first;
 #[inline]
 pub(super) unsafe fn re_multiline(prog: *const crate::regex::Prog) -> i32 {

@@ -70,7 +70,7 @@ unsafe fn fill_tree(spin: *mut c_void, slang: *mut Slang) -> i32 {
                     wordcount[d - 1] += wordcount[d];
                 }
                 depth -= 1;
-                crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             } else {
                 // Do one more byte at this node.
                 let mut n = arridx[d] + curi[d];

@@ -4945,7 +4945,7 @@ internal!(reovim_open_cmdwin, () -> i32, h, {
     *field::<i32>(*w.current_win(),w.win_cursor())=load(*w.current_buf(),crate::value::window::BUF_LINES);
     *field::<i32>(*w.current_win(),w.win_cursor()+4)=command_load(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),3);
     crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(*w.current_win());h.cmdline_ui_hide(false);crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(*w.current_win(), 35);
-    *h.exmode_active().cast_mut()=false;*h.state().cast_mut()=constants[7];h.set_mouse();crate::value::normal_mode::showcmd::reovim_clear_showcmd(&raw const crate::value::normal_mode::retired::reovim_normal_mode_host);
+    *h.exmode_active().cast_mut()=false;*h.state().cast_mut()=constants[7];h.set_mouse();crate::upcalls_l5_input::reovim_upcall_l5i_nm_clear_showcmd();
     *w.cmdwin_result()=0;crate::completion::ex_getln_retired::c_reovim_cmdwin_trigger_event(*h.cmdline_window_type(),true);
     if *w.restart_edit()!=0 { h.stuff_character(keys[1]); }
     let disabled = *w.redrawing_disabled();*w.redrawing_disabled()=0;let batch=h.cmdwin_save_batch();

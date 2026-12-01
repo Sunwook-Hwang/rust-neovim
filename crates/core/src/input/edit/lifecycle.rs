@@ -21,7 +21,7 @@ pub(crate) unsafe fn check_auto_format(end_insert: bool) {
 }
 #[inline]
 pub(crate) unsafe fn selection() {
-    unsafe { crate::value::normal_mode::reovim_start_selection(crate::host_tables::normal_mode()) }
+    unsafe { crate::value::normal_mode::reovim_start_selection(crate::input::hosts::normal_mode()) }
 }
 // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
 #[inline(never)]

@@ -611,7 +611,8 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                             0
                         };
                     memfile::reovim_mf_sync((*line_state(b, h)).file, flags, mf(h));
-                    if check_char != 0 && crate::input::os::retired::os_char_avail() {
+                    if check_char != 0 && crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail()
+                    {
                         break;
                     }
                 }

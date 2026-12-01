@@ -734,7 +734,7 @@ pub(super) unsafe fn try_run(
                     false
                 }
                 Stmt::BackJump { target } => {
-                    crate::input::os::reovim_fast_breakcheck(crate::input::prompt::prompt_hf::os());
+                    crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck();
                     pc = *target;
                     *(*h.values()).got_int()
                 }

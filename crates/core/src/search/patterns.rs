@@ -1,9 +1,6 @@
 //! Search-pattern ownership and nested saves operate directly on C-owned slots.
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 use crate::fold::retired::reovim_fold_query_host;
-use crate::foundations::cmdhist_retired::reovim_input_host;
-use crate::input::buffer::retired::reovim_input_buffer_host;
-use crate::input::os::retired::reovim_os_input_host;
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
 pub(crate) mod path;
@@ -2083,7 +2080,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                             if !filter.line_may_match(raw_line, raw_len, col.max(0) as usize) {
                                 skipped_fast = skipped_fast.wrapping_add(1);
                                 if skipped_fast & 0xfff == 0 {
-                                    crate::input::os::reovim_os_breakcheck(ptr::null());
+                                    crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
                                     if *regex.got_int() {
                                         break;
                                     }
@@ -3414,9 +3411,7 @@ impl SearchHost {
     }
     #[inline]
     pub(crate) unsafe fn history(&self, pat: *mut u8, len: usize) {
-        unsafe {
-            crate::input::reovim_add_to_history(1, pat, len, true, 0, &raw const reovim_input_host)
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_add(1, pat, len, true, 0) }
     }
     #[inline]
     unsafe fn missing_pattern(&self, subst: bool) {
@@ -3513,7 +3508,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn char_available(&self) -> bool {
-        unsafe { crate::input::buffer::reovim_char_avail(&raw const reovim_input_buffer_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }
     }
     #[inline]
     unsafe fn delay(&self, ms: u64, ignore_input: bool) {
@@ -3558,12 +3553,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn start_select(&self) {
-        unsafe {
-            crate::value::normal_mode::reovim_may_start_select(
-                i32::from(b'c'),
-                &raw const reovim_normal_mode_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_may_start_select(i32::from(b'c')) }
     }
     #[inline]
     unsafe fn format_stat(
@@ -3617,7 +3607,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn fast_breakcheck(&self) {
-        unsafe { crate::input::os::reovim_fast_breakcheck(&raw const reovim_os_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck() }
     }
     #[inline]
     unsafe fn message_char(&self, c: i32) {
@@ -3707,7 +3697,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn line_breakcheck(&self) {
-        unsafe { crate::input::os::reovim_line_breakcheck(&raw const reovim_os_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
     }
     #[inline]
     unsafe fn messaging(&self) -> bool {
@@ -3825,4 +3815,3 @@ impl SearchHost {
 }
 
 use crate::decoration_provider::reovim_message_core_host;
-use crate::value::normal_mode::retired::reovim_normal_mode_host;

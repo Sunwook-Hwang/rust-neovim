@@ -38,8 +38,8 @@ use core::ffi::{c_char, c_int};
 use crate::arglist::retired::{alist_init, alist_name};
 use crate::logging::retired::log_init;
 use crate::options::option_retired::c_set_init_1 as set_init_1;
+use crate::upcalls_l5_input::reovim_upcall_l5i_nm_init_normal_cmds as init_normal_cmds;
 use crate::value::expression::evaluator::retired::eval_init;
-use crate::value::normal_mode::retired::entry_init_normal_cmds as init_normal_cmds;
 
 pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
     unsafe {

@@ -113,13 +113,13 @@ builtin!(reovim_builtin_state, (h, args, ret), {
         ptr::null()
     };
     use crate::value::expression::evaluator::lifecycle;
-    if !(crate::input::buffer::reovim_stuff_empty(lifecycle::input_buffer_host())
+    if !(crate::input::buffer::reovim_stuff_empty(crate::input::hosts::input_buffer())
         && *h.typebuf_length() == 0
         && crate::value::expression::evaluator::funcs_retired::native::using_script() == 0)
     {
         state_char(h, array, include, b'm');
     }
-    if crate::value::normal_mode::reovim_op_pending(lifecycle::normal_mode_host()) {
+    if crate::value::normal_mode::reovim_op_pending(crate::input::hosts::normal_mode()) {
         state_char(h, array, include, b'o');
     }
     if *h.autocmd_busy() {

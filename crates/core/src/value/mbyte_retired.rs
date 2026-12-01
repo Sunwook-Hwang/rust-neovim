@@ -50,10 +50,10 @@ use crate::ffi::libc_ext::{
     towupper,
 };
 use crate::grapheme::{utf8proc_grapheme_break, utf8proc_grapheme_break_stateful};
-use crate::input::buffer::retired::beep_flush;
 use crate::message::retired::msg::emsg;
 use crate::message::retired::msg::msg;
 use crate::storage::memline::native::ml_get_buf;
+use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep_flush;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 use crate::value::typval_retired::reovim_value_host;
 /// `check_chars_options()` against the option host.

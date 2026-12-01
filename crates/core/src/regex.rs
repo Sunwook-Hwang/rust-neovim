@@ -30,7 +30,6 @@ pub(crate) use substitute::{reovim_vim_regsub, reovim_vim_regsub_multi};
 
 use crate::decoration_provider::reovim_message_core_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
-use crate::input::os::retired::reovim_os_input_host;
 use crate::startup::globals_retired;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
 use crate::value::{
@@ -174,7 +173,7 @@ impl RegexHost {
     #[inline]
     pub(crate) unsafe fn poll_breakcheck(&self) {
         unsafe {
-            crate::input::os::reovim_os_breakcheck(&raw const reovim_os_input_host);
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
         }
     }
     #[inline]

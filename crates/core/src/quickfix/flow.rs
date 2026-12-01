@@ -261,7 +261,7 @@ unsafe fn multiline(code: i32, list: *mut List, f: *mut Fields) -> i32 {
             (*list).multiline = false;
             (*list).ignore = false;
         }
-        crate::input::os::line_breakcheck();
+        crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
         4
     }
 }

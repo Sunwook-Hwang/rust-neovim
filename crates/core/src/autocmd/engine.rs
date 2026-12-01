@@ -240,7 +240,7 @@ pub(super) unsafe fn apply(
             if !*BUSY {
                 super::retired::save_search_patterns();
                 if !super::retired::ins_compl_active() {
-                    super::retired::saveRedobuff(redo.as_mut_ptr());
+                    super::retired::saveRedobuff(redo.as_mut_ptr().cast());
                     saved_redo = true;
                 }
                 *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) =
@@ -333,7 +333,7 @@ pub(super) unsafe fn apply(
             if !*BUSY {
                 super::retired::restore_search_patterns();
                 if saved_redo {
-                    super::retired::restoreRedobuff(redo.as_mut_ptr());
+                    super::retired::restoreRedobuff(redo.as_mut_ptr().cast());
                 }
                 *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = false;
                 while !(*PENDING_BUFFER).is_null() {

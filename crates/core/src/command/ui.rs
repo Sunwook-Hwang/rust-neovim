@@ -6,7 +6,7 @@ use super::{
 use crate::upcalls_l6_api::reovim_upcall_l6a_api_clear_error as api_clear_error;
 use crate::{
     decoration::ApiError, environment::access::os_getenv_noalloc, event::lifecycle::leave::getout,
-    input::os::os_breakcheck, message::msg_putchar,
+    message::msg_putchar, upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck,
 };
 use core::{ffi::c_void, ptr};
 unsafe fn write_tab_title(out: *mut u8, size: usize, count: i32) {

@@ -28,7 +28,7 @@ use super::{
     reovim_ml_replace, reovim_ml_replace_buf, reovim_ml_replace_current,
     reovim_ml_replace_current_len, report, selection,
 };
-use crate::input::buffer::retired::flush_buffers;
+use crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers as flush_buffers;
 use crate::{
     allocation::{AllocationHost, xfree, xrealloc},
     decoration::ApiString,
@@ -171,7 +171,6 @@ use crate::filesystem::{
 use crate::filesystem::{
     reovim_os_fileinfo_inode as os_fileinfo_inode, reovim_os_fileinfo_size as os_fileinfo_size,
 };
-pub(super) use crate::input::os::retired::line_breakcheck;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
 pub(crate) use crate::os_proc::os_proc_running;
 pub(crate) use crate::os_time::entry_os_time as os_time;
@@ -191,6 +190,7 @@ pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spel
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_str as get_vim_var_str, entry_set_vim_var_string as set_vim_var_string,

@@ -7,7 +7,7 @@ use super::{
         BUF_ML_LINE_COUNT, IOSIZE, OPT_SPELL, OPT_SPELLLANG, UPD_NOT_VALID, UTF8PROC_CASEFOLD,
         curbuf_ptr, curwin_ptr, got_int_ptr, hash_host, iobuff_ptr, memline_host, option_host,
         p_ws_ptr, reovim_allocation_host, reovim_complete_host, reovim_ex_service_host,
-        reovim_message_core_host, reovim_os_input_host, reovim_printing_host, reovim_search_host,
+        reovim_message_core_host, reovim_printing_host, reovim_search_host,
         reovim_storage_change_host, reovim_storage_undo_host, repl_from, repl_to,
         storage_buffer_host, utf8proc_decompose_char,
     },
@@ -17,7 +17,7 @@ use crate::{
     command::{printing, ranges::Exarg, services},
     garray::GArray,
     hashtab,
-    input::{complete, os},
+    input::complete,
     message,
     options::{self, OptionData, OptionValue},
     search::patterns,
@@ -225,7 +225,7 @@ unsafe fn prefixes(
                 let length = i32::from(*bytes.add(node as usize));
                 if current[d] > length {
                     depth -= 1;
-                    os::reovim_line_breakcheck(&raw const reovim_os_input_host);
+                    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                 } else {
                     node += current[d];
                     current[d] += 1;
@@ -392,7 +392,7 @@ unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32)
                     let d = depth as usize;
                     if current[d] > i32::from(*bytes.add(indices[d] as usize)) {
                         depth -= 1;
-                        os::reovim_line_breakcheck(&raw const reovim_os_input_host);
+                        crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                         complete::reovim_ins_compl_check_keys(
                             50,
                             false,

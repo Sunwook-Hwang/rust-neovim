@@ -315,13 +315,13 @@ export!(reovim_state_no_longer_safe,(reason:*const u8)->(),h,{
 export!(reovim_get_was_safe_state,()->bool,h,{*state_hf::was_safe()});
 
 pub(crate) unsafe fn may_trigger_modechanged() {
-    unsafe { reovim_may_trigger_modechanged(crate::host_tables::state()) }
+    unsafe { reovim_may_trigger_modechanged(crate::input::hosts::state()) }
 }
 
 pub(crate) unsafe fn state_enter(state: *mut VimState) {
-    unsafe { reovim_state_enter(state, crate::host_tables::state()) }
+    unsafe { reovim_state_enter(state, crate::input::hosts::state()) }
 }
 
 pub(crate) unsafe fn state_handle_k_event() {
-    unsafe { reovim_state_handle_k_event(crate::host_tables::state()) }
+    unsafe { reovim_state_handle_k_event(crate::input::hosts::state()) }
 }

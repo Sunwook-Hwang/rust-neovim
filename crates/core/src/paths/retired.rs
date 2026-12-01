@@ -20,7 +20,7 @@ pub(super) unsafe extern "C" fn os_fileid(path: *const u8, id: *mut FileId) -> b
 use crate::environment::access::reovim_os_getenv as os_getenv;
 pub(super) use crate::filesystem::operations::os_scandir_next;
 pub(super) use crate::filesystem::reovim_os_file_is_readable as os_file_is_readable;
-use crate::input::os::retired::os_breakcheck;
+use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 #[inline]
 pub(super) unsafe fn expand_env(src: *mut u8, dst: *mut u8, dstlen: i32) -> usize {
     unsafe { crate::environment::expand::reovim_expand_env(src.cast_const().cast(), dst, dstlen) }

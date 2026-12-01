@@ -604,7 +604,7 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
         // The words themselves: "word/flags". Every word is stored, also when it has affixes.
         while !crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr()
         {
-            crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             lnum += 1;
             if line[0] == b'#' || line[0] == b'/' {
                 continue;
@@ -785,7 +785,7 @@ pub(super) unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
         while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
             && !*got_int_ptr()
         {
-            crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             lnum += 1;
             if rline[0] == b'#' {
                 continue;

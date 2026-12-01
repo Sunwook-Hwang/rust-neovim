@@ -360,7 +360,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             reovim_xfree(command.cast(), alloc);
             *native::did_timestamps() = false;
             *native::need_timestamps() = true;
-            crate::input::os::os_breakcheck();
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
             *(*p.operations()).interrupted() = false;
             if output {
                 if !otmp.is_null() {

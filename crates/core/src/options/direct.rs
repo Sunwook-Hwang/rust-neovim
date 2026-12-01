@@ -1208,28 +1208,15 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn stuff_character(&self, c: i32) {
-        unsafe {
-            crate::input::buffer::reovim_stuffcharReadbuff(
-                c,
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff(c) }
     }
     #[inline]
     pub(crate) unsafe fn completion_character_available(&self) -> bool {
-        unsafe {
-            crate::input::buffer::reovim_char_avail(
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_char_avail() }
     }
     #[inline]
     pub(crate) unsafe fn completion_peek_character(&self) -> i32 {
-        unsafe {
-            crate::input::buffer::reovim_vpeekc(
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_insert_typeahead(
@@ -1241,79 +1228,44 @@ impl OptionHost {
         silent: bool,
     ) -> i32 {
         unsafe {
-            crate::input::buffer::reovim_ins_typebuf(
-                s,
-                noremap,
-                offset,
-                nottyped,
-                silent,
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_ins_typebuf(
+                s, noremap, offset, nottyped, silent,
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn command_stuff_empty(&self) -> bool {
-        unsafe {
-            crate::input::buffer::reovim_stuff_empty(
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty() }
     }
     #[inline]
     pub(crate) unsafe fn command_peek_any(&self) -> i32 {
-        unsafe {
-            crate::input::buffer::reovim_vpeekc_any(
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc_any() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_plain_character(&self) -> i32 {
-        unsafe {
-            crate::input::buffer::reovim_plain_vgetc(
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_unget_character(&self, c: i32) {
-        unsafe {
-            crate::input::buffer::reovim_vungetc(
-                c,
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_vungetc(c) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_get_character(&self) -> i32 {
-        unsafe {
-            crate::input::buffer::reovim_vgetc(
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_stuff_read_buffer(&self, s: *const u8) {
-        unsafe {
-            crate::input::buffer::reovim_stuffReadbuffSpec(
-                s,
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_readbuff_spec(s) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_execute_lua(&self, may_repeat: bool, discard: bool) -> bool {
         unsafe {
-            crate::input::buffer::reovim_map_execute_lua(
-                may_repeat,
-                discard,
-                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
-            )
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_map_execute_lua(may_repeat, discard)
         }
     }
     #[inline]
     pub(crate) unsafe fn completion_beep_flush(&self) {
-        unsafe { crate::input::reader::reovim_beep_flush(crate::input::reader::rh_hf::mapping()) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush() }
     }
     #[inline]
     pub(crate) unsafe fn completion_mappings(
@@ -1412,28 +1364,15 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn command_safe_state(&self, safe: bool) {
-        unsafe {
-            crate::input::state::reovim_may_trigger_safestate(
-                safe,
-                crate::input::buffer::buffer_hf::state(),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_safestate(safe) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_handle_event(&self) {
-        unsafe {
-            crate::input::state::reovim_state_handle_k_event(
-                crate::input::buffer::buffer_hf::state(),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_handle_k_event() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_mode_changed(&self) {
-        unsafe {
-            crate::input::state::reovim_may_trigger_modechanged(
-                crate::input::buffer::buffer_hf::state(),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged() }
     }
     #[inline]
     pub(crate) unsafe fn expression_map_locked(&self) -> bool {
@@ -1495,39 +1434,35 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_save_batch(&self) -> i32 {
-        unsafe { crate::input::clipboard::reovim_clipboard_save() }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_cb_save() }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_restore_batch(&self, saved: i32) {
-        unsafe { crate::input::clipboard::reovim_clipboard_restore(saved) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_cb_restore(saved) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_paste_breakcheck(&self) {
-        unsafe { crate::input::os::reovim_line_breakcheck(&raw const reovim_os_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_history_length(&self) -> i32 {
-        unsafe { crate::input::reovim_history_length(&raw const reovim_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_len() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_history_index(&self, hist_type: i32) -> *mut i32 {
-        unsafe {
-            crate::input::reovim_history_index_pointer(hist_type, &raw const reovim_input_host)
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_idx_ptr(hist_type) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_history_entries(&self, hist_type: i32) -> *mut c_void {
-        unsafe {
-            crate::input::reovim_history_table(hist_type, &raw const reovim_input_host).cast()
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_table(hist_type).cast() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_history_initialize(&self) {
-        unsafe { crate::input::reovim_init_history(&raw const reovim_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_init() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_history_type(&self, c: i32) -> i32 {
-        unsafe { crate::input::reovim_hist_char2type(c, &raw const reovim_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_char2type(c) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_history_add(
@@ -1539,14 +1474,7 @@ impl OptionHost {
         sep: i32,
     ) {
         unsafe {
-            crate::input::reovim_add_to_history(
-                hist_type,
-                text,
-                len,
-                mapping,
-                sep,
-                &raw const reovim_input_host,
-            )
+            crate::upcalls_l5_input::reovim_upcall_l5i_h_add(hist_type, text, len, mapping, sep)
         }
     }
 
@@ -1659,31 +1587,15 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn check_scrollbind(&self, check: bool) {
-        unsafe {
-            crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind(
-                check,
-                &raw const reovim_normal_mode_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind(check) }
     }
     #[inline]
     pub(crate) unsafe fn get_topline(&self, w: *mut c_void) -> i32 {
-        unsafe {
-            crate::value::normal_mode::scrollbind::reovim_get_vtopline(
-                w,
-                &raw const reovim_normal_mode_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_vtopline(w) }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_normal_enter(&self, cmdwin: bool, noexmode: bool) {
-        unsafe {
-            crate::value::normal_mode::state::reovim_normal_enter(
-                cmdwin,
-                noexmode,
-                &raw const reovim_normal_mode_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter(cmdwin, noexmode) }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_clear_marks(

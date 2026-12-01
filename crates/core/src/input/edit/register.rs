@@ -6,7 +6,7 @@ use core::ptr;
 pub(crate) const BEEP_FLAGS: u32 = 32768;
 #[inline]
 pub(crate) unsafe fn end_visual() {
-    unsafe { crate::value::normal_mode::reovim_end_visual_mode(crate::host_tables::normal_mode()) }
+    unsafe { crate::value::normal_mode::reovim_end_visual_mode(crate::input::hosts::normal_mode()) }
 }
 /// # Safety
 /// Insert/register state and callbacks obey Native ownership, undo and reentry ordering.

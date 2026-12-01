@@ -1,7 +1,6 @@
 //! Parse 'diffopt' before committing changes to the editor's global diff state.
 use super::{DiffTabs, diff_redraw};
 use crate::options::{field, load};
-use crate::value::normal_mode::reovim_check_scrollbind;
 use core::ffi::CStr;
 
 const FILLER: i32 = 0x001;
@@ -138,7 +137,7 @@ pub(super) unsafe fn reovim_diffopt_changed(
         *linematch = values.linematch;
         *algorithm = values.algorithm;
         diff_redraw(true);
-        reovim_check_scrollbind(0, 0, crate::host_tables::normal_mode());
+        crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_scrollbind(0, 0);
     }
     true
 }

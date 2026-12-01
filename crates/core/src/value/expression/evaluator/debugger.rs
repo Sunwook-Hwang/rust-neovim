@@ -42,10 +42,6 @@ unsafe fn text_host() -> *const super::super::text::TextHost {
     (&raw const retired::reovim_text_host).cast()
 }
 
-unsafe fn input_host() -> *const crate::input::buffer::BufferHost {
-    (&raw const retired::reovim_input_buffer_host).cast()
-}
-
 use crate::ffi::libc_ext::atoi;
 
 unsafe fn separator(mut text: *mut u8) -> *mut u8 {
@@ -710,7 +706,9 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             let busy = *retired::ex_normal_busy();
             (*retired::ex_normal_busy()) = 0;
             if !retired::debug_greedy {
-                crate::input::buffer::reovim_save_typeahead(typeahead.as_mut_ptr(), input_host());
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_typeahead(
+                    typeahead.as_mut_ptr().cast(),
+                );
                 typeahead_saved = true;
                 saved_ignore = *retired::ignore_script();
                 (*retired::ignore_script()) = true;
@@ -721,9 +719,8 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             line = retired::reovim_debugger_native_prompt();
             (*retired::debug_break_level()) = level;
             if typeahead_saved {
-                crate::input::buffer::reovim_restore_typeahead(
-                    typeahead.as_mut_ptr(),
-                    input_host(),
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(
+                    typeahead.as_mut_ptr().cast(),
                 );
                 (*retired::ignore_script()) = saved_ignore;
             }

@@ -110,7 +110,7 @@ unsafe fn initialize(
                         failed = true;
                         break;
                     }
-                    crate::input::os::line_breakcheck();
+                    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                 }
                 if !failed {
                     if state.file.is_null() || retired::ferror(state.file) == 0 {

@@ -103,7 +103,6 @@ use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
 pub(super) use crate::filesystem::{reovim_os_getperm as os_getperm, reovim_os_isdir as os_isdir};
 pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
 pub(super) use crate::input::edit::retired::entry_beginline as beginline;
-pub(super) use crate::input::os::retired::fast_breakcheck;
 pub(super) use crate::os_time::{entry_os_localtime_r as os_localtime_r, entry_os_time as os_time};
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::storage::change::retired::{change_warning, changed};
@@ -113,6 +112,7 @@ pub(super) use crate::upcalls_l5_cursor::{
     reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum,
     reovim_upcall_l5c_check_pos as check_pos,
 };
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
 use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
 /// `FileInfo` (a libuv `uv_stat_t`): only the owner fields are read.

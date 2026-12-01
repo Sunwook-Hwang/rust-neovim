@@ -2036,7 +2036,7 @@ unsafe fn goto_tabpage(h: &WindowHost, count: i32) {
         }
         if load::<*mut c_void>(*h.first_tab(), crate::value::window::TAB_NEXT).is_null() {
             if count > 1 {
-                crate::input::buffer::retired::beep_flush();
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             }
             return;
         }
@@ -2068,7 +2068,7 @@ unsafe fn goto_tabpage(h: &WindowHost, count: i32) {
         } else {
             target = find_tabpage(h, count);
             if target.is_null() {
-                crate::input::buffer::retired::beep_flush();
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                 return;
             }
         }
@@ -2099,7 +2099,7 @@ unsafe fn win_goto(h: &WindowHost, window: *mut c_void) {
     unsafe {
         let previous = *h.current_win();
         if h.locked() {
-            crate::input::buffer::retired::beep_flush();
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             return;
         }
         if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) != *h.current_buf() {
@@ -2680,7 +2680,7 @@ unsafe fn win_exchange(h: &WindowHost, mut count: i32) {
             return;
         }
         if one_window(h, current, ptr::null_mut()) || h.locked() {
-            crate::input::buffer::retired::beep_flush();
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             return;
         }
         let current_frame = load::<*mut c_void>(current, crate::value::window::WIN_FRAME);
@@ -2774,7 +2774,7 @@ unsafe fn win_rotate(h: &WindowHost, upwards: bool, mut count: i32) {
             return;
         }
         if count <= 0 || one_window(h, current, ptr::null_mut()) {
-            crate::input::buffer::retired::beep_flush();
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
             return;
         }
         let parent = load::<*mut c_void>(
@@ -6283,7 +6283,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
             }
             119 | 87 => {
                 if *h.first_win() == *h.last_win() && count != 1 {
-                    crate::input::buffer::retired::beep_flush();
+                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                 } else {
                     let mut window;
                     let unfocusable = |w| {
@@ -6365,7 +6365,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                     || load::<bool>(previous, crate::value::window::WIN_HIDE)
                     || !load::<bool>(previous, crate::value::window::WIN_FOCUSABLE)
                 {
-                    crate::input::buffer::retired::beep_flush();
+                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                 } else {
                     win_goto(h, previous);
                 }
@@ -6377,7 +6377,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
             }
             75 | 74 | 72 | 76 => {
                 if one_window(h, *h.current_win(), ptr::null_mut()) {
-                    crate::input::buffer::retired::beep_flush();
+                    crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                 } else {
                     let flags = if command == 72 || command == 76 {
                         crate::value::window::SPLIT_VERTICAL
@@ -6496,14 +6496,14 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                     84 => goto_tabpage(h, -count_one),
                     9 => {
                         if !goto_tabpage_lastused(h) {
-                            crate::input::buffer::retired::beep_flush();
+                            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                         }
                     }
                     101 => {
                         if load::<bool>(*h.current_win(), crate::value::window::WIN_FLOATING)
                             || !h.multigrid()
                         {
-                            crate::input::buffer::retired::beep_flush();
+                            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                             return;
                         }
                         let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
@@ -6520,13 +6520,13 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                         };
                         if win_new_float(h, *h.current_win(), false, config, &mut error).is_null() {
                             h.show_api_error((&mut error as *mut ApiError).cast());
-                            crate::input::buffer::retired::beep_flush();
+                            crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
                         }
                     }
-                    _ => crate::input::buffer::retired::beep_flush(),
+                    _ => crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush(),
                 }
             }
-            _ => crate::input::buffer::retired::beep_flush(),
+            _ => crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush(),
         }
     }
 }

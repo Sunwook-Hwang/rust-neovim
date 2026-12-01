@@ -5,20 +5,16 @@ use crate::{
     allocation::{reovim_xcalloc, reovim_xfree},
     autocmd::context::{ContextHost, reovim_autocmd_is_window},
     command::{buffer_commands::reovim_cmd_autowrite, file_edit::reovim_do_ecmd, ranges::Exarg},
-    input::os::reovim_os_breakcheck,
     options::{field, load},
     storage::buffer::{
         Host as BufferHost, Reference, reovim_buffer_empty, reovim_buffer_reference,
     },
-    value::{
-        normal_mode::{NormalHost, reovim_reset_VIsual_and_resel},
-        window::{
-            WindowHost,
-            control::{ControlHost, reovim_win_enter, reovim_win_valid},
-            reovim_buf_hide, reovim_bufref_valid, reovim_goto_tabpage_tp,
-            reovim_lastwin_nofloating, reovim_tabpage_index, reovim_valid_tabpage,
-            reovim_win_close, reovim_win_move_after, reovim_win_split,
-        },
+    value::window::{
+        WindowHost,
+        control::{ControlHost, reovim_win_enter, reovim_win_valid},
+        reovim_buf_hide, reovim_bufref_valid, reovim_goto_tabpage_tp, reovim_lastwin_nofloating,
+        reovim_tabpage_index, reovim_valid_tabpage, reovim_win_close, reovim_win_move_after,
+        reovim_win_split,
     },
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
@@ -28,7 +24,6 @@ pub(super) struct AllCfg {
     pub(super) commands: *const CommandHost,
     pub(super) control: *const ControlHost,
     pub(super) autocmd: *const ContextHost,
-    pub(super) normal: *const NormalHost,
     pub(super) buffers: *const BufferHost,
     pub(super) drop_command: i32,
     pub(super) command_error: unsafe extern "C" fn(bool),
@@ -303,7 +298,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                 }
                 s.use_firstwin = false;
             }
-            reovim_os_breakcheck(h.input);
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
             if s.tab > 0 && i64::from(reovim_tabpage_index(ptr::null_mut(), w)) <= *w.tab_max() {
                 *w.tab_modifier() = 9999;
             }
@@ -344,7 +339,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep
         (*s.list).refs += 1;
         *h.locked = true;
         let original_tab = *w.current_tab();
-        reovim_reset_VIsual_and_resel(a.normal);
+        crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual_and_resel();
         reovim_arglist_close_unused(&mut s, a);
         let count = if count > len || count <= 0 {
             len

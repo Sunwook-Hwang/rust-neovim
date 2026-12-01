@@ -9,7 +9,6 @@ use crate::{
     allocation::{reovim_verbose_try_malloc, reovim_xfree},
     codec::sha256::{Context, reovim_sha256_start},
     filesystem::{operations::reovim_os_remove, reovim_fileio_read_eintr},
-    input::os::reovim_os_breakcheck,
     options::{field, reovim_get_fileformat, reovim_get_fileformat_force, reovim_set_fileformat},
     storage::{
         memline::{
@@ -852,7 +851,7 @@ impl<'a> Stream<'a> {
                     }
                     s.error = matches!(result, ScanResult::Stop);
                     b.linerest = b.cursor.offset_from(b.start);
-                    reovim_os_breakcheck(crate::input::prompt::prompt_hf::os());
+                    crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
                 }
                 break;
             }

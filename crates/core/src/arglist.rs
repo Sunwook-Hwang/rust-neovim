@@ -11,7 +11,6 @@ use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc};
 use crate::fileio::retired::reovim_file_pattern_host;
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::garray::{ArrayHost, GArray, clear, grow, reovim_ga_init};
-use crate::input::os::{OsHost, reovim_os_breakcheck};
 use crate::options::{field, load};
 use crate::paths::retired::entry_path_full_compare as path_full_compare;
 use crate::value::window::{
@@ -43,7 +42,6 @@ struct Host {
     had_last: *mut bool,
     interrupted: *const bool,
     lock_error: unsafe extern "C" fn(),
-    input: *const OsHost,
     adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
     paths: *const crate::paths::NativePathHost,
     win_index_invalid: usize,
@@ -189,7 +187,7 @@ unsafe extern "C" fn reovim_arglist_set(
                 *h.locked = false;
             }
             reovim_arglist_add(list, name, if use_current != 0 { 2 } else { 1 }, h);
-            reovim_os_breakcheck(h.input);
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
         }
         reovim_xfree(files.cast(), h.allocation);
         if list == h.global {
@@ -269,7 +267,7 @@ unsafe extern "C" fn reovim_arglist_get_name(index: i32, h: &Host) -> *mut u8 {
 pub(crate) mod retired {
     use super::*;
     use crate::command::{buffer_commands::BufferCommandHost, ranges::Exarg};
-    use crate::value::{Value, normal_mode::NormalHost, window::control::ControlHost};
+    use crate::value::{Value, window::control::ControlHost};
     use std::sync::OnceLock;
 
     const CMD_ARGS: i32 = 7;
@@ -287,7 +285,6 @@ pub(crate) mod retired {
     use crate::autocmd::retired::reovim_autocmd_context_host;
     use crate::command::ex_cmds_retired::reovim_buffer_command_host;
     use crate::foundations::memory_retired::reovim_allocation_host;
-    use crate::input::os::retired::reovim_os_input_host;
     use crate::paths::retired::reovim_native_path_host;
     use crate::storage::buffer_retired::reovim_storage_buffer_host;
     use crate::value::window::retired::reovim_window_control_host;
@@ -363,7 +360,6 @@ pub(crate) mod retired {
             had_last: (&raw mut crate::startup::globals_retired::arg_had_last).cast::<bool>(),
             interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
             lock_error,
-            input: &raw const reovim_os_input_host,
             #[cfg(windows)]
             adjust_slashes: Some(slash_adjust),
             #[cfg(not(windows))]
@@ -432,7 +428,6 @@ pub(crate) mod retired {
                 commands: command_host(),
                 control: &raw const reovim_window_control_host,
                 autocmd: &raw const reovim_autocmd_context_host,
-                normal: crate::host_tables::normal_mode(),
                 buffers: (&raw const reovim_storage_buffer_host).cast(),
                 drop_command: CMD_DROP,
                 command_error: all_error,

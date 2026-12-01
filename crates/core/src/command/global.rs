@@ -158,7 +158,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
                     crate::storage::memline::reovim_ml_mark(line, ml);
                     count += 1;
                 }
-                crate::input::os::line_breakcheck();
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                 line += 1;
             }
             if *print.interrupted() {

@@ -2,7 +2,6 @@
 use super::{StackEntry, exestack, lines::reovim_concat_continued_line};
 use crate::{
     garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
-    input::os::{OsHost, reovim_line_breakcheck},
     options::{field, load},
     profile::{script_line_end, script_line_start},
     text::reovim_text_skipwhite_len,
@@ -25,20 +24,12 @@ pub(super) struct Reader {
     pub(super) warn_separator: unsafe extern "C-unwind" fn(),
 }
 
-use crate::{
-    input::os::retired::reovim_os_input_host,
-    value::{
-        expression::evaluator::debugger::retired::{
-            entry_dbg_breakpoint as dbg_breakpoint,
-            entry_dbg_find_breakpoint as dbg_find_breakpoint,
-        },
-        mbyte::retired::reovim_mbyte_host,
+use crate::value::{
+    expression::evaluator::debugger::retired::{
+        entry_dbg_breakpoint as dbg_breakpoint, entry_dbg_find_breakpoint as dbg_find_breakpoint,
     },
+    mbyte::retired::reovim_mbyte_host,
 };
-
-pub(crate) unsafe fn os_input_host() -> *const OsHost {
-    &raw const reovim_os_input_host
-}
 
 fn byte_array(growsize: i32) -> GArray {
     GArray {
@@ -147,7 +138,7 @@ unsafe extern "C-unwind" fn reovim_get_one_sourceline(
                 }
                 bytes[len as usize - 1] = 0;
             }
-            reovim_line_breakcheck(&raw const reovim_os_input_host);
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             break;
         }
         if have_read {

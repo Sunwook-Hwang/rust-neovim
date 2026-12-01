@@ -288,7 +288,7 @@ unsafe fn is_insert_mode() -> bool {
     let mut buf = [0u8; 16];
     // SAFETY: `host_tables::state` returns the process state host; `buf` has 16 bytes (>= `MODE_CAPACITY`).
     unsafe {
-        let state = crate::host_tables::state();
+        let state = crate::input::hosts::state();
         if state.is_null() {
             return false;
         }

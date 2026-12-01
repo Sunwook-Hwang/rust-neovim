@@ -28,7 +28,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_got_int_ptr() -> *mut bool {
 #[unsafe(export_name = "reovim_upcall_l3_veryfast_breakcheck")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_veryfast_breakcheck() {
     // SAFETY: global OS input host is live during editor execution.
-    unsafe { crate::input::os::reovim_veryfast_breakcheck(crate::runtime::os_input_host()) }
+    unsafe { crate::input::os::reovim_veryfast_breakcheck(crate::host_tables::os_input()) }
 }
 
 /// # Safety
@@ -36,7 +36,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_veryfast_breakcheck() {
 #[unsafe(export_name = "reovim_upcall_l3_fast_breakcheck")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_fast_breakcheck() {
     // SAFETY: global OS input host is live during editor execution.
-    unsafe { crate::input::os::reovim_fast_breakcheck(crate::runtime::os_input_host()) }
+    unsafe { crate::input::os::reovim_fast_breakcheck(crate::host_tables::os_input()) }
 }
 
 /// # Safety

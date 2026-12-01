@@ -1728,7 +1728,7 @@ function!(list_one_function,reovim_user_list_one_function,(h,command:*mut ExComm
 if index<99{crate::message::reovim_msg_putchar(i32::from(b' '), lifecycle::message_host());}
                     if function_list_modified(h,changed)!=0{break;}
                 }
-                crate::message::reovim_msg_prt_line(*(*fp).lines.data.cast::<*mut u8>().add(index as usize), false, lifecycle::message_host());crate::input::os::reovim_line_breakcheck(lifecycle::os_input_host());
+                crate::message::reovim_msg_prt_line(*(*fp).lines.data.cast::<*mut u8>().add(index as usize), false, lifecycle::message_host());crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             }
             index+=1;
         }
@@ -1904,7 +1904,7 @@ function!(call_user_func,reovim_user_call_user_func,(h,fp:*mut Function,count:i3
         if i64::from(*r.depth)>=*r.max_depth{(crate::value::typval_retired::reovim_value_message)(c"E132: Function call depth is higher than 'maxfuncdepth'".as_ptr().cast());(*result).kind=NUMBER;(*result).data.number= -1;return;}
         *r.depth+=1;crate::search::patterns::retired::entry_save_search_patterns();let mut redo=core::mem::MaybeUninit::<SavedRedo>::uninit();let saved_redo=!retired::ins_compl_active();
         if saved_redo{retired::saveRedobuff(redo.as_mut_ptr());}
-        (*fp).calls+=1;crate::input::os::reovim_line_breakcheck(lifecycle::os_input_host());let fc=create_funccal(h,fp,result);
+        (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(h,fp,result);
         (*fc).level= *r.nesting;(*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),0);(*fc).debug_tick= *h.debug_tick();
         garray::reovim_ga_init(v.array(),ptr::addr_of_mut!((*fc).functions),size_of::<*mut Function>() as i32,1);
         let lambda=prefix(name(fp),b"<lambda>");let mut fixed=0;

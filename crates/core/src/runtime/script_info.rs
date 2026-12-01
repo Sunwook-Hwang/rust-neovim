@@ -3,7 +3,6 @@ use super::{reovim_value_host, script_items, scripts};
 use crate::{
     allocation::xfree,
     command::{editing::reovim_do_exedit, ranges::Exarg},
-    input::os::line_breakcheck,
     message,
     options::{field, load},
     regex::{
@@ -11,6 +10,7 @@ use crate::{
         boundaries::{reovim_regex_exec, reovim_regex_free_program},
         reovim_vim_regcomp,
     },
+    upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck,
     value::{
         self, Dict, List, Value,
         control::reovim_value_check_optional_dict,

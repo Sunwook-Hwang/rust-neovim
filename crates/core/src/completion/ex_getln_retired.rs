@@ -31,12 +31,12 @@ use crate::{
     options::OptionSet,
     value::{Callback, Value, mbyte::Position},
 };
-use core::{ffi::c_void, mem, ptr};
+use core::{ffi::c_void, ptr};
 
 use crate::command::commandline::do_cmdline;
 use crate::command::ex_docmd_retired::{parse_cmd_address, parse_command_modifiers};
-use crate::input::buffer::retired::getcmdkeycmd;
-use crate::input::state::state_enter;
+use crate::upcalls_l5_input::reovim_upcall_l5i_buf_getcmdkeycmd as getcmdkeycmd;
+use crate::upcalls_l5_input::reovim_upcall_l5i_st_enter as state_enter;
 use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_cmdline_special_char as ui_call_cmdline_special_char,
     reovim_upcall_l6u_has as ui_has,
@@ -659,10 +659,7 @@ pub unsafe extern "C" fn c_reovim_cmdline_execute_command() {
     unsafe {
         do_cmdline(
             ptr::null_mut(),
-            Some(mem::transmute::<
-                unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
-                unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8,
-            >(getcmdkeycmd)),
+            Some(getcmdkeycmd),
             ptr::null_mut(),
             DOCMD_NOWAIT,
         );

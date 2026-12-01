@@ -1063,7 +1063,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         current,
                         namespace,
                     );
-                    crate::input::os::line_breakcheck();
+                    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                 }
                 if did_sub {
                     *p.sub_lines() += 1;
@@ -1072,7 +1072,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 reovim_xfree(first_text.cast(), alloc);
                 first_text = ptr::null_mut();
             }
-            crate::input::os::line_breakcheck();
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             if timed_out != 0
                 || crate::profile::reovim_profile_passed_limit(
                     time,

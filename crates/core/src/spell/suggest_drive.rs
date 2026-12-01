@@ -5,7 +5,7 @@ use super::dictionary::OFF_BUF_LANGP;
 use super::lookup;
 use super::phonetic;
 use super::retired::{
-    HLF_COUNT, curbuf_ptr, curwin_ptr, got_int_ptr, option_host, p_sps_ptr, reovim_os_input_host,
+    HLF_COUNT, curbuf_ptr, curwin_ptr, got_int_ptr, option_host, p_sps_ptr,
     reovim_spell_sugdrive_expr_each, reovim_spell_sugdrive_notopen, reovim_text_host,
     spell_suggest_timeout, sps_flags, sps_limit,
 };
@@ -17,9 +17,7 @@ use super::sugload;
 use crate::{
     allocation, fileio, filesystem,
     garray::{self, GArray},
-    hashtab,
-    input::{buffer as input_buffer, os as input_os},
-    options, text, utf8,
+    hashtab, options, text, utf8,
     value::expression::text as value_text,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -142,7 +140,7 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
         }
         // Read it line by line.
         while !fileio::vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) && !*got_int_ptr() {
-            input_os::reovim_line_breakcheck(&raw const reovim_os_input_host);
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             let Some(slash) = bytes(line.as_ptr()).iter().position(|b| *b == b'/') else {
                 continue; // No Tab found, just skip the line.
             };
@@ -286,9 +284,9 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
 
         // When CTRL-C was hit while searching do show the results. Only clear *got_int_ptr() when
         // using a command, not for spellsuggest().
-        input_os::reovim_os_breakcheck(&raw const reovim_os_input_host);
+        crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
         if interactive && *got_int_ptr() {
-            input_buffer::reovim_plain_vgetc(crate::input::os::os_hf::buffers());
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc();
             *got_int_ptr() = false;
         }
 

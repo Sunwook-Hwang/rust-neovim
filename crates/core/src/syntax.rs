@@ -2477,7 +2477,6 @@ use crate::decoration_provider::reovim_message_core_host;
 use crate::fold::retired::{reovim_fold_host, reovim_fold_mutation_host};
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::highlight_group::retired::reovim_highlight_group_host;
-use crate::input::os::retired::reovim_os_input_host;
 use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
 use crate::startup::globals_retired;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
@@ -5993,7 +5992,7 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn poll(&self) {
-        unsafe { crate::input::os::reovim_line_breakcheck(&raw const reovim_os_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
     }
     #[inline]
     unsafe fn clock(&self) -> u64 {

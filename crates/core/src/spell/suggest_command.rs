@@ -4,16 +4,16 @@ use super::characters::{self, OFF_B_P_SPL, OFF_W_P_SPELL};
 use super::language;
 use super::navigation;
 use super::retired::{
-    curwin_ptr, reovim_mbyte_host, reovim_normal_mode_host, reovim_spell_navigation_host,
-    reovim_spell_sugcommand_message, reovim_storage_change_host, reovim_storage_undo_host,
-    repl_from, repl_to, spell_suggest_timeout, sps_flags, sps_limit,
+    curwin_ptr, reovim_mbyte_host, reovim_spell_navigation_host, reovim_spell_sugcommand_message,
+    reovim_storage_change_host, reovim_storage_undo_host, repl_from, repl_to,
+    spell_suggest_timeout, sps_flags, sps_limit,
 };
 use super::suggest_drive;
 use super::suggest_list::{self, SugInfo, Suggest};
 use super::suggest_score;
 use crate::{
     allocation,
-    input::{buffer as input_buffer, prompt as input_prompt},
+    input::prompt as input_prompt,
     message,
     storage::{change, memline, undo},
     text,
@@ -49,8 +49,7 @@ unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
 /// Show the numbered list of suggestions and return the number the user picked.
 unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
     unsafe {
-        let normal = &reovim_normal_mode_host;
-        let msg = &*normal.messages();
+        let msg = &crate::message::retired::reovim_message_core_host;
         let flags = sps_flags;
         // When 'rightleft' is set the list is drawn right-left.
         let rl = *(*curwin_ptr())
@@ -59,13 +58,13 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             .cast::<i32>()
             != 0;
         *msg.command_rightleft().cast_mut() = rl;
-        message::reovim_msg_start(normal.messages());
+        message::reovim_msg_start(msg);
         *msg.message_row() = *msg.rows() - 1;
         *msg.lines_left() = *msg.rows();
         // List the suggestions.
         reovim_spell_sugcommand_message(M_HEADER, sug.badlen, sug.badptr);
-        message::reovim_msg_clr_eos(normal.messages());
-        message::reovim_msg_putchar(i32::from(b'\n'), normal.messages());
+        message::reovim_msg_clr_eos(msg);
+        message::reovim_msg_putchar(i32::from(b'\n'), msg);
         *msg.scroll() = 1;
         let count = sug.ga.len;
         let mut text = Vec::with_capacity(IOSIZE);
@@ -75,7 +74,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             if let Some(from) = mirror_from {
                 text::reovim_text_reverse(text.as_mut_ptr().add(from), ptr::null_mut());
             }
-            message::reovim_msg_puts(text.as_ptr(), normal.messages());
+            message::reovim_msg_puts(text.as_ptr(), msg);
             text.clear();
         };
         for i in 0..count {
@@ -119,11 +118,11 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
                 };
                 text.extend_from_slice(line.as_bytes());
                 // skip the space when mirroring
-                message::reovim_msg_advance(30, normal.messages());
+                message::reovim_msg_advance(30, msg);
                 put(&mut text, rl.then_some(1));
             }
             if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4_usize as i32) || i < count - 1 {
-                message::reovim_msg_putchar(i32::from(b'\n'), normal.messages());
+                message::reovim_msg_putchar(i32::from(b'\n'), msg);
             }
         }
         // Ask for choice.
@@ -140,7 +139,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
         if mouse_used {
             selected = count + 1
                 - (*crate::input::prompt::prompt_hf::command_row()
-                    - *crate::input::buffer::buffer_hf::mouse_row());
+                    - *(&raw const crate::startup::globals_retired::mouse_row).cast::<i32>());
         }
         *msg.lines_left() = *msg.rows();
         *msg.scroll() = msg_scroll_save;
@@ -151,8 +150,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
 /// replacement (or take suggestion `count`) and make it.
 unsafe fn suggest(count: i32) {
     unsafe {
-        let normal = &reovim_normal_mode_host;
-        let msg = &*normal.messages();
+        let msg = &crate::message::retired::reovim_message_core_host;
         let cursor = || (*curwin_ptr()).cast::<u8>().add(OFF_W_CURSOR).cast::<Pos>();
         let spell_slot = || {
             (*curwin_ptr())
@@ -179,10 +177,10 @@ unsafe fn suggest(count: i32) {
                 break 'skip;
             }
 
-            if *normal.visual_active() {
+            if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
                 // Use the Visually selected text as the bad word. But reject a multi-line
                 // selection.
-                let visual = *normal.visual().cast::<Pos>();
+                let visual = *(&raw const crate::startup::globals_retired::VIsual).cast::<Pos>();
                 if (*cursor()).lnum != visual.lnum {
                     crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(msg.shell_bell() << 1);
                     break 'skip;
@@ -194,10 +192,11 @@ unsafe fn suggest(count: i32) {
                     (*cursor()).col = visual.col;
                 }
                 badlen += 1;
-                (crate::value::normal_mode::retired::entry_end_visual_mode)();
+                (crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode)();
                 // make sure we don't include the NUL at the end of the line
                 badlen = badlen.min(
-                    (crate::value::normal_mode::retired::get_cursor_line_len)() - (*cursor()).col,
+                    (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)()
+                        - (*cursor()).col,
                 );
             } else if navigation::reovim_spell_navigation_move(
                 *curwin_ptr(),
@@ -213,7 +212,7 @@ unsafe fn suggest(count: i32) {
                 // the cursor: use the word under the cursor.
                 *cursor() = prev_cursor;
                 let curline =
-                    (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>();
+                    (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_ptr)().cast::<u8>();
                 let mut p = curline.add((*cursor()).col as usize);
                 // Backup to before start of word.
                 while p > curline && characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
@@ -229,7 +228,7 @@ unsafe fn suggest(count: i32) {
                 }
                 if !characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
                     // No word found.
-                    (crate::value::normal_mode::retired::beep_flush)();
+                    (crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush)();
                     break 'skip;
                 }
                 (*cursor()).col = p.offset_from(curline) as i32;
@@ -244,10 +243,10 @@ unsafe fn suggest(count: i32) {
             );
 
             // Make a copy of current line since autocommands may free the line.
-            let len = (crate::value::normal_mode::retired::get_cursor_line_len)() as usize;
+            let len = (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)() as usize;
             let line = allocation::xmalloc(len + 1).cast::<u8>();
             ptr::copy_nonoverlapping(
-                (crate::value::normal_mode::retired::get_cursor_line_ptr)().cast::<u8>(),
+                (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_ptr)().cast::<u8>(),
                 line,
                 len,
             );
@@ -269,7 +268,7 @@ unsafe fn suggest(count: i32) {
             );
 
             let mut selected = count;
-            message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast(), normal.messages());
+            message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast(), msg);
             if sug.ga.len <= 0 {
                 reovim_spell_sugcommand_message(M_NO_SUGGESTIONS, 0, ptr::null());
             } else if count > 0 {
@@ -319,15 +318,15 @@ unsafe fn suggest(count: i32) {
                 ptr::copy_nonoverlapping(tail.as_ptr(), p.add(col + word.len()), tail.len() + 1);
 
                 // For redo we use a change-word command.
-                let buffers = crate::input::os::os_hf::buffers();
-                input_buffer::reovim_ResetRedobuff(buffers);
-                input_buffer::reovim_AppendToRedobuff(c"ciw".as_ptr().cast(), buffers);
-                input_buffer::reovim_AppendToRedobuffLit(
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_reset_redobuff();
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff(
+                    c"ciw".as_ptr().cast(),
+                );
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff_lit(
                     p.add(col),
                     stp.wordlen + sug.badlen - stp.orglen,
-                    buffers,
                 );
-                input_buffer::reovim_AppendCharToRedobuff(ESC, buffers);
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_char_redobuff(ESC);
 
                 memline::reovim_ml_replace_current(
                     (*cursor()).lnum,

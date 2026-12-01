@@ -1,6 +1,5 @@
 //! Editor clocks, event-aware delays, and calendar conversions.
 use crate::event::{loop_state::reovim_event_loop_loop_poll_events, runtime};
-use crate::input::os::reovim_os_input_ready;
 use crate::runtime_rs::uv::os;
 use crate::text::{reovim_text_strlcat, reovim_text_strlcpy};
 #[cfg(unix)]
@@ -96,10 +95,7 @@ pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
             let interrupted = if ignore_input {
                 *(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
             } else {
-                reovim_os_input_ready(
-                    ptr::null_mut(),
-                    &raw const crate::input::os::retired::reovim_os_input_host,
-                )
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_input_ready(ptr::null_mut())
             };
             if interrupted {
                 break;

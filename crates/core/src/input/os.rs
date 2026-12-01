@@ -361,7 +361,7 @@ export!(reovim_input_start,()->(),_h,{
 export!(reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
 
 pub(crate) unsafe fn stop() {
-    unsafe { reovim_input_stop(crate::runtime::os_input_host()) }
+    unsafe { reovim_input_stop(crate::input::hosts::os_input()) }
 }
 export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),_h,{
     let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);*os_hf::hold_triggered()=true;
@@ -505,13 +505,13 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
 });
 
 pub(crate) unsafe fn input_start() {
-    unsafe { reovim_input_start(crate::host_tables::os_input()) }
+    unsafe { reovim_input_start(crate::input::hosts::os_input()) }
 }
 
 pub(crate) unsafe fn line_breakcheck() {
-    unsafe { reovim_line_breakcheck(crate::host_tables::os_input()) }
+    unsafe { reovim_line_breakcheck(crate::input::hosts::os_input()) }
 }
 
 pub(crate) unsafe fn os_breakcheck() {
-    unsafe { reovim_os_breakcheck(crate::host_tables::os_input()) }
+    unsafe { reovim_os_breakcheck(crate::input::hosts::os_input()) }
 }

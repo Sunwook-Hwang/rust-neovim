@@ -1215,10 +1215,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(
                 if (*e).cmdidx == id(h, 4) && execute {
                     crate::command::ex_docmd_retired::validate_cursor(window(h));
                     if field::<i32>(window(h), 15, h) != 0 {
-                        crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind(
-                            true,
-                            crate::host_tables::normal_mode(),
-                        );
+                        crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_check_scrollbind(true);
                     }
                 }
                 if ((*e).cmdidx == id(h, 4) || (*e).cmdidx == id(h, 5)) && i + 1 > (*e).line2 {

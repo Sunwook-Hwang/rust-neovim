@@ -136,7 +136,7 @@ pub(super) unsafe fn c_stderr() -> *mut c_void {
     unsafe { stderr }
 }
 
-pub(super) use crate::input::os::retired::os_isatty;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_isatty as os_isatty;
 pub(super) fn diffopt_horizontal() -> bool {
     // SAFETY: Reading `diffopt_horizontal` flag has no preconditions.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_diffopt_horizontal() }
@@ -166,7 +166,7 @@ pub(super) unsafe fn path_fix_case(name: *mut c_char) {
     unsafe { crate::paths::retired::entry_path_fix_case(name.cast()) }
 }
 
-use crate::input::buffer::retired::stuffcharReadbuff;
+use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffcharReadbuff;
 
 use crate::arglist::retired::{alist_add, alist_name};
 #[cfg(unix)]
@@ -181,9 +181,9 @@ use crate::runtime_rs::uv::error::UvError;
 use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_bufref_valid as bufref_valid, reovim_upcall_l2s_set_bufref as set_bufref,
 };
-use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 #[cfg(all(feature = "nvim-main", not(test)))]
-use crate::value::normal_mode::retired::entry_normal_enter as normal_enter;
+use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 
 pub(super) unsafe fn get_global_lstate() -> *mut c_void {
     unsafe { crate::upcalls::reovim_lua_get_global(crate::host_tables::lua_runtime()).cast() }
