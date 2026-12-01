@@ -8,14 +8,7 @@ use core::ffi::c_void;
 
 // --- L3 (`regex`, `search::patterns`) ---
 
-#[repr(C)]
-pub struct Prog {
-    pub engine: *mut c_void,
-    pub flags: u32,
-    pub engine_number: u32,
-    pub re_flags: u32,
-    pub in_use: bool,
-}
+pub use reovim_text::regex_types::Prog;
 
 #[repr(C)]
 pub struct Match {

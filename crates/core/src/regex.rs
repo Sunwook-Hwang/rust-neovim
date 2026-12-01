@@ -6,7 +6,7 @@ use crate::{
     value::{StaticList10, Value},
 };
 mod bt;
-mod cache;
+use reovim_text::regex_cache as cache;
 use reovim_text::regex_equivalence as equivalence;
 mod nfa;
 mod substitute;

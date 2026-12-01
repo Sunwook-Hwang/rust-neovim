@@ -4,7 +4,7 @@
 //! Vimscript regex builtins (`RS-156`), and `'formatlistpat'` (`RS-198`) through
 //! a single cache at the `vim_regcomp` / `reovim_regex_free_program` boundary.
 
-use super::Prog;
+use crate::regex_types::Prog;
 use core::hash::{BuildHasher, Hasher};
 use std::{cell::RefCell, collections::HashMap};
 
@@ -185,7 +185,7 @@ fn write_header(buf: &mut [u8], flags: i32, engine: i32, cpo_lit: bool) {
 /// Patterns starting with invalid `\%#=X` (X not in '0'..'2') are skipped so
 /// `vim_regcomp` still emits `E864`.
 #[inline]
-pub(super) fn is_cacheable(pattern: &[u8]) -> bool {
+pub fn is_cacheable(pattern: &[u8]) -> bool {
     if pattern.len() > MAX_PATTERN_LEN {
         return false;
     }
@@ -197,12 +197,7 @@ pub(super) fn is_cacheable(pattern: &[u8]) -> bool {
 }
 
 /// Looks up a cached compiled program without allocating for patterns <= 256 bytes.
-pub(super) fn lookup(
-    pattern: &[u8],
-    flags: i32,
-    engine: i32,
-    cpo_lit: bool,
-) -> Option<(*mut Prog, i32)> {
+pub fn lookup(pattern: &[u8], flags: i32, engine: i32, cpo_lit: bool) -> Option<(*mut Prog, i32)> {
     if !is_cacheable(pattern) {
         return None;
     }
@@ -224,7 +219,7 @@ pub(super) fn lookup(
 
 /// Inserts a newly compiled program into the shared cache.
 /// Any evicted unreferenced program is freed immediately via `free_prog_raw`.
-pub(super) unsafe fn insert(
+pub unsafe fn insert(
     pattern: &[u8],
     flags: i32,
     engine: i32,
@@ -248,7 +243,7 @@ pub(super) unsafe fn insert(
 }
 
 /// Releases `prog` back to the cache if cached, or frees it immediately if uncached.
-pub(super) unsafe fn release_or_free(prog: *mut Prog) {
+pub unsafe fn release_or_free(prog: *mut Prog) {
     if prog.is_null() {
         return;
     }
@@ -260,7 +255,7 @@ pub(super) unsafe fn release_or_free(prog: *mut Prog) {
 }
 
 /// Frees all unreferenced cached programs (invoked on shutdown scratch cleanup).
-pub(super) unsafe fn drain_unreferenced() {
+pub unsafe fn drain_unreferenced() {
     let progs = PROG_CACHE.with_borrow_mut(ProgCache::drain_unreferenced);
     for prog in progs {
         // SAFETY: each drained program had `refs == 0`.
@@ -270,7 +265,7 @@ pub(super) unsafe fn drain_unreferenced() {
 
 /// Calls the engine's `regfree` vtable entry directly.
 #[inline]
-pub(super) unsafe fn free_prog_raw(prog: *mut Prog) {
+pub unsafe fn free_prog_raw(prog: *mut Prog) {
     if !prog.is_null() {
         // SAFETY: `(*prog).engine` points to the static engine vtable whose second slot is `regfree`.
         unsafe {
