@@ -1,9 +1,9 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::{xfree, xmalloc};
 use crate::decoration_provider::reovim_message_core_host;
+use crate::os_shell::argv::escape_text;
 use crate::paths::{after_pathsep, is_pathsep};
 use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
-use crate::text_unicode::escape_text;
 use crate::value::expression::evaluator::reovim_skip_expr;
 use core::{ffi::CStr, ptr};
 

@@ -483,7 +483,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             if *first_text.add(matchcol as usize) == 0 {
                                 skip_match = true;
                             } else {
-                                matchcol += crate::grapheme::utfc_ptr2len(
+                                matchcol += crate::os_shell::utfc_ptr2len(
                                     first_text.add(matchcol as usize),
                                 );
                             }
@@ -881,7 +881,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     }
                                 } else {
                                     scan =
-                                        scan.add(crate::grapheme::utfc_ptr2len(scan) as usize - 1);
+                                        scan.add(crate::os_shell::utfc_ptr2len(scan) as usize - 1);
                                 }
                                 scan = scan.add(1);
                             }

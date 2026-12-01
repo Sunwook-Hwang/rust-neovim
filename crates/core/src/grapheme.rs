@@ -269,13 +269,6 @@ pub(crate) unsafe fn cluster_len_with(p: *const u8, breaks: Break, arabic: bool)
     }
 }
 
-pub(crate) unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
-    unsafe {
-        let m = &*crate::os_shell::message_host();
-        cluster_len_with(p, m.breaks(), *m.arabic() != 0 && *m.bidi() == 0)
-    }
-}
-
 pub extern "C" fn reovim_prop_is_emojilike(class: i32) -> bool {
     matches!(class, 11 | 19)
 }

@@ -2803,7 +2803,7 @@ unsafe fn eval_statusline(
                 return helpers::empty_dict();
             }
             let mut c = 0;
-            fill = crate::render::api_schar(opts.fillchar.data, &mut c, vim_hf::grids());
+            fill = crate::grid::controller::api_schar(opts.fillchar.data, &mut c, vim_hf::grids());
         }
         let mut bools = i32::from(opts.winbar) + i32::from(opts.tabline);
         let win = if opts.tabline {

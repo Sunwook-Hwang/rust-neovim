@@ -14,9 +14,9 @@ pub(super) use crate::cursor::retired::{
     entry_get_cursor_pos_ptr as get_cursor_pos_ptr,
 };
 pub(super) use crate::ffi::libc_ext::{atoi, tolower};
-pub(super) use crate::grapheme::utfc_ptr2len;
 pub(super) use crate::keycodes::retired::entry_get_special_key_code as get_special_key_code;
 pub(super) use crate::options::copy_option_part;
+pub(super) use crate::os_shell::utfc_ptr2len;
 pub(super) use crate::search::patterns::retired::{
     entry_check_linecomment as check_linecomment, entry_findmatchlimit as findmatchlimit,
     entry_linewhite as linewhite,

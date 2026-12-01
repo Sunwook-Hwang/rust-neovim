@@ -1287,7 +1287,7 @@ unsafe fn set_mark(
                 has_hl = true;
                 if o.conceal.size > 0 {
                     let mut ch = 0;
-                    hl.conceal_char = crate::render::api_schar(
+                    hl.conceal_char = crate::grid::controller::api_schar(
                         o.conceal.data,
                         &mut ch,
                         (*(&raw const reovim_decoration_host)

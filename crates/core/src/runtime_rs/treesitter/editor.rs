@@ -2790,7 +2790,7 @@ unsafe fn apply_spans_ephemeral(
                     if !c.is_empty() {
                         let mut ch = 0i32;
                         let cstr = CString::new(c.replace('\0', "")).unwrap_or_default();
-                        conceal_char = crate::render::api_schar(
+                        conceal_char = crate::grid::controller::api_schar(
                             cstr.as_ptr().cast::<u8>(),
                             &raw mut ch,
                             (*decor_host).grids(),

@@ -1,5 +1,4 @@
 //! Unicode traversal for byte strings, preserving Neovim's legacy and invalid inputs.
-use crate::decoration_provider::reovim_message_core_host;
 use crate::grapheme::{Break, decoded_cluster};
 use crate::render::decode_bounded;
 use crate::utf8::{byte_length, decode_with_length, lead_length, reovim_utf_ptr2char};
@@ -1035,39 +1034,6 @@ pub unsafe extern "C" fn entry_vim_strncpy_up(dst: *mut u8, src: *const u8, n: u
 pub unsafe extern "C" fn entry_vim_memcpy_up(dst: *mut u8, src: *const u8, n: usize) {
     // SAFETY: the host supplies the original C inputs.
     unsafe { crate::text::reovim_text_upper(dst, src, n, false) }
-}
-
-unsafe extern "C" fn escape_alloc(size: usize) -> *mut u8 {
-    unsafe { crate::allocation::xmalloc(size).cast() }
-}
-
-unsafe extern "C" fn escape_rem_backslash(p: *const u8) -> bool {
-    unsafe {
-        crate::value::expression::text::reovim_rem_backslash(reovim_message_core_host.text(), p)
-    }
-}
-
-/// # Safety
-/// `text` and `esc_chars` are NUL-terminated; the returned allocation uses the editor allocator.
-pub(crate) unsafe fn escape_text(
-    text: *const u8,
-    esc_chars: *const u8,
-    cc: std::ffi::c_char,
-    bsl: bool,
-) -> *mut u8 {
-    unsafe {
-        let msg = &reovim_message_core_host;
-        reovim_text_escape(
-            text,
-            esc_chars,
-            cc,
-            bsl,
-            escape_rem_backslash,
-            msg.breaks(),
-            *msg.arabic() != 0 && *msg.bidi() == 0,
-            escape_alloc,
-        )
-    }
 }
 
 #[cfg(windows)]

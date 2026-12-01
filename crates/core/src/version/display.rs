@@ -1,12 +1,12 @@
 //! Version messages, column-major argument lists, and the startup introduction.
 use crate::{
     allocation::{xfree, xmalloc},
-    grapheme::utfc_ptr2len,
     grid::{line_flush as grid_line_flush, line_puts as grid_line_puts},
     highlight_group::boundary::{syn_id2attr, syn_name2id},
     input::buffer::plain_vgetc,
     message::{reovim_msg_ext_set_kind, reovim_msg_puts},
     os_shell::message_host,
+    os_shell::utfc_ptr2len,
     screen::clear as screenclear,
     storage::buffer::is_empty as buf_is_empty,
     text::vim_strsize,

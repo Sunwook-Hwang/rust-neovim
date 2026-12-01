@@ -1341,3 +1341,27 @@ unsafe fn free(h: &Host, p: *mut c_void) {
 unsafe fn calloc(h: &Host, n: usize, size: usize) -> *mut c_void {
     unsafe { crate::allocation::reovim_xcalloc(n, size, h.allocation()) }
 }
+
+/// Borrowed API text uses the same glyph owner and composing policy as Native screen characters.
+///
+/// # Safety
+/// Text is NUL terminated, `firstc` is writable and the Native glyph/Unicode owners remain live.
+pub(crate) unsafe fn api_schar(p: *const u8, firstc: *mut i32, host: *const Host) -> u32 {
+    // SAFETY: caller guarantees `p` is NUL-terminated, `firstc` is writable, and `host` is live.
+    unsafe {
+        if *p < 0x80 && (*p == 0 || *p.add(1) < 0x80) {
+            *firstc = i32::from(*p);
+            return u32::from(*p);
+        }
+        let h = &*host;
+        let breaks = crate::grapheme::utf8proc_grapheme_break_stateful;
+        let arabic = *h.arabic() != 0 && *h.bidi() == 0;
+        crate::render::ptr2schar(
+            p,
+            firstc,
+            |c| c >= 128 && !breaks(32, c, core::ptr::null_mut()),
+            |a, b, state| crate::grapheme::composes(a, b, state, breaks, arabic),
+            |p, n| schar_from_buf(p, n, h),
+        )
+    }
+}

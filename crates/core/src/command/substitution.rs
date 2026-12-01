@@ -226,7 +226,7 @@ pub(crate) unsafe extern "C" fn reovim_sub_skip(mut p: *mut u8, delimiter: i32) 
             if *p == b'\\' && *p.add(1) != 0 {
                 p = p.add(1);
             }
-            p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
+            p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
         }
         p
     }

@@ -439,11 +439,7 @@ pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocki
 }
 
 #[cfg(unix)]
-#[repr(C)]
-pub struct Iovec {
-    pub(super) base: *mut u8,
-    pub(super) len: usize,
-}
+pub use crate::ffi::libc_ext::Iovec;
 
 #[cfg(unix)]
 pub(super) unsafe fn reovim_os_readv(

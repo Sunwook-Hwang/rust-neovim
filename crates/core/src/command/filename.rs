@@ -6,9 +6,9 @@ use super::{
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup},
     garray::string_len,
-    grapheme::utfc_ptr2len,
     message::{FormatArg, emsg, semsg_fmt},
     options::strings::free_string_option,
+    os_shell::utfc_ptr2len,
     paths::{full_name_save, path_tail},
     value::expression::text::{reovim_getdigits_int, reovim_strrep},
     value::{

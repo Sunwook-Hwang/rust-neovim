@@ -1,7 +1,7 @@
 //! Ex command prefixes, separators and ++ arguments retain Native byte contracts.
 use crate::{
     allocation::{AllocationHost, reovim_xstrdup},
-    grapheme::utfc_ptr2len,
+    os_shell::utfc_ptr2len,
     text::{case_compare::strcasecmp, reovim_text_skipwhite},
 };
 use core::{

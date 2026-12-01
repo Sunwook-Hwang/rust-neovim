@@ -15,7 +15,7 @@ pub(crate) use crate::cursor::retired::{
 };
 pub(crate) use crate::cursor::viewport::retired::entry_adjust_skipcol as adjust_skipcol;
 pub(crate) use crate::fold::retired::entry_hasFolding as hasFolding;
-pub(crate) use crate::grapheme::utfc_ptr2len;
+pub(crate) use crate::os_shell::utfc_ptr2len;
 pub(crate) use crate::input::edit::retired::entry_oneleft as oneleft;
 pub(crate) use crate::screen::retired::redraw_curbuf_later;
 pub(crate) use crate::screen::showmode;

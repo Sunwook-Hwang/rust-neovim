@@ -372,7 +372,7 @@ unsafe fn aff_word(
                     if !(*e).chop.is_null() {
                         let mut i = mb_charlen((*e).chop);
                         while i > 0 {
-                            p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
+                            p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
                             i -= 1;
                         }
                     }
@@ -642,7 +642,7 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
                     afflist = p.add(1);
                     break;
                 }
-                p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
+                p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
             }
 
             // Skip non-ASCII words when "ascii" is set.

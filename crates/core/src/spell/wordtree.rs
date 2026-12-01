@@ -390,7 +390,7 @@ pub(super) unsafe fn valid_word(word: *const u8, end: *const u8) -> bool {
             if *p < b' ' || (*p == b'/' && *p.add(1) == 0) {
                 return false;
             }
-            p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
+            p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
         }
         true
     }

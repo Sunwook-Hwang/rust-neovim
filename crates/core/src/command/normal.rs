@@ -12,9 +12,9 @@ use super::{
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc},
     garray::string_len,
-    grapheme::utfc_ptr2len,
     input::buffer::SavedTypeahead,
     message::{FormatArg, emsg, smsg_fmt},
+    os_shell::utfc_ptr2len,
     screen::redraw_later,
 };
 use core::{ffi::c_void, mem, ptr};

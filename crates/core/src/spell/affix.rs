@@ -765,7 +765,7 @@ unsafe fn underscores(s: *mut u8) {
             if *p == b'_' {
                 *p = b' ';
             }
-            p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
+            p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
         }
     }
 }
@@ -1192,7 +1192,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                             && !(*e).add.is_null()
                             && *(*e)
                                 .chop
-                                .add(crate::grapheme::utfc_ptr2len((*e).chop) as usize)
+                                .add(crate::os_shell::utfc_ptr2len((*e).chop) as usize)
                                 == 0
                         {
                             let c = crate::utf8::reovim_utf_ptr2char((*e).chop);

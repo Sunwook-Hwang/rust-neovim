@@ -2,6 +2,13 @@
 
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 
+#[cfg(unix)]
+#[repr(C)]
+pub struct Iovec {
+    pub base: *mut u8,
+    pub len: usize,
+}
+
 #[allow(clashing_extern_declarations, dead_code)]
 #[cfg_attr(all(test, target_os = "macos"), link(name = "iconv"))]
 unsafe extern "C" {
@@ -277,7 +284,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub(crate) fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
     #[cfg(unix)]
-    pub(crate) fn readv(fd: i32, iov: *mut crate::filesystem::descriptors::Iovec, n: i32) -> isize;
+    pub(crate) fn readv(fd: i32, iov: *mut Iovec, n: i32) -> isize;
     #[cfg(windows)]
     pub(crate) fn _read(fd: i32, buf: *mut u8, len: u32) -> i32;
     #[cfg(windows)]
