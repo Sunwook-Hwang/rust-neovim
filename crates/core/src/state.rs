@@ -1,4 +1,5 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
+#![allow(clippy::missing_safety_doc)]
 
 pub use reovim_base::allocation;
 pub mod api;

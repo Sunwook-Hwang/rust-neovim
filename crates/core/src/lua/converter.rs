@@ -29,7 +29,7 @@ pub mod executor;
 #[path = "json.rs"]
 pub(crate) mod json;
 #[path = "secure.rs"]
-mod secure;
+pub(crate) mod secure;
 #[path = "spell.rs"]
 mod spell;
 #[path = "stdlib.rs"]

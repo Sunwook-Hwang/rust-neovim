@@ -3,7 +3,7 @@
 use crate::ffi::libuv as ffi;
 use core::{ffi::c_void, mem::MaybeUninit};
 
-pub(crate) use ffi::{
+pub use ffi::{
     LuaFsCallback as Callback, fs_access_unwind as access, fs_chmod_unwind as chmod,
     fs_chown_unwind as chown, fs_close_unwind as close, fs_closedir_unwind as closedir,
     fs_copyfile_unwind as copyfile, fs_fchmod_unwind as fchmod, fs_fchown_unwind as fchown,
@@ -18,7 +18,7 @@ pub(crate) use ffi::{
     fs_unlink_unwind as unlink, fs_utime_unwind as utime, fs_write_unwind as write,
 };
 use ffi::{fs_readdir_unwind as submit_readdir, uv_fs_get_type};
-pub(crate) use ffi::{
+pub use ffi::{
     uv_fs_get_path as path, uv_fs_get_ptr as output, uv_fs_get_result as result,
     uv_fs_get_statbuf as statbuf, uv_fs_req_cleanup as cleanup, uv_req_get_type as req_kind,
 };

@@ -5,252 +5,240 @@ use core::ffi::c_void;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Node {
-    pub(crate) context: [u32; 4],
-    pub(crate) id: *const c_void,
-    pub(crate) tree: *const c_void,
+    pub context: [u32; 4],
+    pub id: *const c_void,
+    pub tree: *const c_void,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Point {
-    pub(crate) row: u32,
-    pub(crate) column: u32,
+    pub row: u32,
+    pub column: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Range {
-    pub(crate) start: Point,
-    pub(crate) end: Point,
-    pub(crate) start_byte: u32,
-    pub(crate) end_byte: u32,
+    pub start: Point,
+    pub end: Point,
+    pub start_byte: u32,
+    pub end_byte: u32,
 }
 
 #[repr(C)]
-pub(crate) struct Edit {
-    pub(crate) start_byte: u32,
-    pub(crate) old_end_byte: u32,
-    pub(crate) new_end_byte: u32,
-    pub(crate) start: Point,
-    pub(crate) old_end: Point,
-    pub(crate) new_end: Point,
+pub struct Edit {
+    pub start_byte: u32,
+    pub old_end_byte: u32,
+    pub new_end_byte: u32,
+    pub start: Point,
+    pub old_end: Point,
+    pub new_end: Point,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Logger {
-    pub(crate) payload: *mut c_void,
-    pub(crate) callback: Option<unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8)>,
+    pub payload: *mut c_void,
+    pub callback: Option<unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8)>,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(crate) struct Capture {
-    pub(crate) node: Node,
-    pub(crate) index: u32,
+pub struct Capture {
+    pub node: Node,
+    pub index: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct QueryMatch {
-    pub(crate) id: u32,
-    pub(crate) pattern: u16,
-    pub(crate) count: u16,
-    pub(crate) captures: *const Capture,
+    pub id: u32,
+    pub pattern: u16,
+    pub count: u16,
+    pub captures: *const Capture,
 }
 
 #[repr(C)]
-pub(crate) struct PredicateStep {
-    pub(crate) kind: i32,
-    pub(crate) value: u32,
+pub struct PredicateStep {
+    pub kind: i32,
+    pub value: u32,
 }
 
 #[repr(C)]
-pub(crate) struct Input {
-    pub(crate) payload: *mut c_void,
-    pub(crate) read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
-    pub(crate) encoding: i32,
-    pub(crate) decode: Option<unsafe extern "C" fn(*const u8, u32, *mut i32) -> u32>,
+pub struct Input {
+    pub payload: *mut c_void,
+    pub read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
+    pub encoding: i32,
+    pub decode: Option<unsafe extern "C" fn(*const u8, u32, *mut i32) -> u32>,
 }
 
 #[repr(C)]
-pub(crate) struct ParseState {
-    pub(crate) payload: *mut c_void,
-    pub(crate) offset: u32,
-    pub(crate) error: bool,
+pub struct ParseState {
+    pub payload: *mut c_void,
+    pub offset: u32,
+    pub error: bool,
 }
 
 #[repr(C)]
-pub(crate) struct ParseOptions {
-    pub(crate) payload: *mut c_void,
-    pub(crate) progress: unsafe extern "C" fn(*mut ParseState) -> bool,
+pub struct ParseOptions {
+    pub payload: *mut c_void,
+    pub progress: unsafe extern "C" fn(*mut ParseState) -> bool,
 }
 
 #[repr(C)]
-pub(crate) struct Metadata {
-    pub(crate) major: u8,
-    pub(crate) minor: u8,
-    pub(crate) patch: u8,
+pub struct Metadata {
+    pub major: u8,
+    pub minor: u8,
+    pub patch: u8,
 }
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    pub(crate) fn ts_language_abi_version(language: *const c_void) -> u32;
-    pub(crate) fn ts_language_field_count(language: *const c_void) -> u32;
-    pub(crate) fn ts_language_field_name_for_id(language: *const c_void, id: u16) -> *const u8;
-    pub(crate) fn ts_language_is_wasm(language: *const c_void) -> bool;
-    pub(crate) fn ts_language_metadata(language: *const c_void) -> *const Metadata;
-    pub(crate) fn ts_language_state_count(language: *const c_void) -> u32;
-    pub(crate) fn ts_language_subtypes(
+    pub fn ts_language_abi_version(language: *const c_void) -> u32;
+    pub fn ts_language_field_count(language: *const c_void) -> u32;
+    pub fn ts_language_field_name_for_id(language: *const c_void, id: u16) -> *const u8;
+    pub fn ts_language_is_wasm(language: *const c_void) -> bool;
+    pub fn ts_language_metadata(language: *const c_void) -> *const Metadata;
+    pub fn ts_language_state_count(language: *const c_void) -> u32;
+    pub fn ts_language_subtypes(
         language: *const c_void,
         symbol: u16,
         length: *mut u32,
     ) -> *const u16;
-    pub(crate) fn ts_language_supertypes(language: *const c_void, length: *mut u32) -> *const u16;
-    pub(crate) fn ts_language_symbol_count(language: *const c_void) -> u32;
-    pub(crate) fn ts_language_symbol_name(language: *const c_void, symbol: u16) -> *const u8;
-    pub(crate) fn ts_language_symbol_type(language: *const c_void, symbol: u16) -> i32;
-    pub(crate) fn ts_node_child(node: Node, index: u32) -> Node;
-    pub(crate) fn ts_node_child_count(node: Node) -> u32;
-    pub(crate) fn ts_node_child_with_descendant(node: Node, descendant: Node) -> Node;
-    pub(crate) fn ts_node_descendant_count(node: Node) -> u32;
-    pub(crate) fn ts_node_descendant_for_point_range(node: Node, start: Point, end: Point) -> Node;
-    pub(crate) fn ts_node_end_byte(node: Node) -> u32;
-    pub(crate) fn ts_node_end_point(node: Node) -> Point;
-    pub(crate) fn ts_node_eq(left: Node, right: Node) -> bool;
-    pub(crate) fn ts_node_field_name_for_child(node: Node, index: u32) -> *const u8;
-    pub(crate) fn ts_node_has_changes(node: Node) -> bool;
-    pub(crate) fn ts_node_has_error(node: Node) -> bool;
-    pub(crate) fn ts_node_is_extra(node: Node) -> bool;
-    pub(crate) fn ts_node_is_missing(node: Node) -> bool;
-    pub(crate) fn ts_node_is_named(node: Node) -> bool;
-    pub(crate) fn ts_node_is_null(node: Node) -> bool;
-    pub(crate) fn ts_node_named_child(node: Node, index: u32) -> Node;
-    pub(crate) fn ts_node_named_child_count(node: Node) -> u32;
-    pub(crate) fn ts_node_named_descendant_for_point_range(
-        node: Node,
-        start: Point,
-        end: Point,
-    ) -> Node;
-    pub(crate) fn ts_node_next_named_sibling(node: Node) -> Node;
-    pub(crate) fn ts_node_next_sibling(node: Node) -> Node;
-    pub(crate) fn ts_node_parent(node: Node) -> Node;
-    pub(crate) fn ts_node_prev_named_sibling(node: Node) -> Node;
-    pub(crate) fn ts_node_prev_sibling(node: Node) -> Node;
-    pub(crate) fn ts_node_start_byte(node: Node) -> u32;
-    pub(crate) fn ts_node_start_point(node: Node) -> Point;
-    pub(crate) fn ts_node_string(node: Node) -> *mut u8;
-    pub(crate) fn ts_node_symbol(node: Node) -> u16;
-    pub(crate) fn ts_node_type(node: Node) -> *const u8;
-    pub(crate) fn ts_parser_delete(parser: *mut c_void);
-    pub(crate) fn ts_parser_included_ranges(
-        parser: *const c_void,
-        length: *mut u32,
-    ) -> *const Range;
-    pub(crate) fn ts_parser_language(parser: *const c_void) -> *const c_void;
-    pub(crate) fn ts_parser_logger(parser: *const c_void) -> Logger;
-    pub(crate) fn ts_parser_new() -> *mut c_void;
-    pub(crate) fn ts_parser_parse(
+    pub fn ts_language_supertypes(language: *const c_void, length: *mut u32) -> *const u16;
+    pub fn ts_language_symbol_count(language: *const c_void) -> u32;
+    pub fn ts_language_symbol_name(language: *const c_void, symbol: u16) -> *const u8;
+    pub fn ts_language_symbol_type(language: *const c_void, symbol: u16) -> i32;
+    pub fn ts_node_child(node: Node, index: u32) -> Node;
+    pub fn ts_node_child_count(node: Node) -> u32;
+    pub fn ts_node_child_with_descendant(node: Node, descendant: Node) -> Node;
+    pub fn ts_node_descendant_count(node: Node) -> u32;
+    pub fn ts_node_descendant_for_point_range(node: Node, start: Point, end: Point) -> Node;
+    pub fn ts_node_end_byte(node: Node) -> u32;
+    pub fn ts_node_end_point(node: Node) -> Point;
+    pub fn ts_node_eq(left: Node, right: Node) -> bool;
+    pub fn ts_node_field_name_for_child(node: Node, index: u32) -> *const u8;
+    pub fn ts_node_has_changes(node: Node) -> bool;
+    pub fn ts_node_has_error(node: Node) -> bool;
+    pub fn ts_node_is_extra(node: Node) -> bool;
+    pub fn ts_node_is_missing(node: Node) -> bool;
+    pub fn ts_node_is_named(node: Node) -> bool;
+    pub fn ts_node_is_null(node: Node) -> bool;
+    pub fn ts_node_named_child(node: Node, index: u32) -> Node;
+    pub fn ts_node_named_child_count(node: Node) -> u32;
+    pub fn ts_node_named_descendant_for_point_range(node: Node, start: Point, end: Point) -> Node;
+    pub fn ts_node_next_named_sibling(node: Node) -> Node;
+    pub fn ts_node_next_sibling(node: Node) -> Node;
+    pub fn ts_node_parent(node: Node) -> Node;
+    pub fn ts_node_prev_named_sibling(node: Node) -> Node;
+    pub fn ts_node_prev_sibling(node: Node) -> Node;
+    pub fn ts_node_start_byte(node: Node) -> u32;
+    pub fn ts_node_start_point(node: Node) -> Point;
+    pub fn ts_node_string(node: Node) -> *mut u8;
+    pub fn ts_node_symbol(node: Node) -> u16;
+    pub fn ts_node_type(node: Node) -> *const u8;
+    pub fn ts_parser_delete(parser: *mut c_void);
+    pub fn ts_parser_included_ranges(parser: *const c_void, length: *mut u32) -> *const Range;
+    pub fn ts_parser_language(parser: *const c_void) -> *const c_void;
+    pub fn ts_parser_logger(parser: *const c_void) -> Logger;
+    pub fn ts_parser_new() -> *mut c_void;
+    pub fn ts_parser_parse(
         parser: *mut c_void,
         old_tree: *const c_void,
         input: Input,
     ) -> *mut c_void;
-    pub(crate) fn ts_parser_parse_string(
+    pub fn ts_parser_parse_string(
         parser: *mut c_void,
         old_tree: *const c_void,
         text: *const u8,
         length: u32,
     ) -> *mut c_void;
-    pub(crate) fn ts_parser_parse_with_options(
+    pub fn ts_parser_parse_with_options(
         parser: *mut c_void,
         old_tree: *const c_void,
         input: Input,
         options: ParseOptions,
     ) -> *mut c_void;
-    pub(crate) fn ts_parser_reset(parser: *mut c_void);
-    pub(crate) fn ts_parser_set_included_ranges(
+    pub fn ts_parser_reset(parser: *mut c_void);
+    pub fn ts_parser_set_included_ranges(
         parser: *mut c_void,
         ranges: *const Range,
         length: u32,
     ) -> bool;
-    pub(crate) fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
-    pub(crate) fn ts_parser_set_logger(parser: *mut c_void, logger: Logger);
-    pub(crate) fn ts_query_capture_count(query: *const c_void) -> u32;
-    pub(crate) fn ts_query_capture_name_for_id(
+    pub fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
+    pub fn ts_parser_set_logger(parser: *mut c_void, logger: Logger);
+    pub fn ts_query_capture_count(query: *const c_void) -> u32;
+    pub fn ts_query_capture_name_for_id(
         query: *const c_void,
         id: u32,
         length: *mut u32,
     ) -> *const u8;
-    pub(crate) fn ts_query_cursor_delete(cursor: *mut c_void);
-    pub(crate) fn ts_query_cursor_exec(cursor: *mut c_void, query: *const c_void, node: Node);
-    pub(crate) fn ts_query_cursor_new() -> *mut c_void;
-    pub(crate) fn ts_query_cursor_next_capture(
+    pub fn ts_query_cursor_delete(cursor: *mut c_void);
+    pub fn ts_query_cursor_exec(cursor: *mut c_void, query: *const c_void, node: Node);
+    pub fn ts_query_cursor_new() -> *mut c_void;
+    pub fn ts_query_cursor_next_capture(
         cursor: *mut c_void,
         matched: *mut QueryMatch,
         index: *mut u32,
     ) -> bool;
-    pub(crate) fn ts_query_cursor_next_match(cursor: *mut c_void, matched: *mut QueryMatch)
-    -> bool;
-    pub(crate) fn ts_query_cursor_remove_match(cursor: *mut c_void, id: u32);
-    pub(crate) fn ts_query_cursor_set_match_limit(cursor: *mut c_void, limit: u32);
-    pub(crate) fn ts_query_cursor_set_max_start_depth(cursor: *mut c_void, depth: u32);
-    pub(crate) fn ts_query_cursor_set_point_range(
-        cursor: *mut c_void,
-        start: Point,
-        end: Point,
-    ) -> bool;
-    pub(crate) fn ts_query_delete(query: *mut c_void);
-    pub(crate) fn ts_query_disable_capture(query: *mut c_void, name: *const u8, length: u32);
-    pub(crate) fn ts_query_disable_pattern(query: *mut c_void, index: u32);
-    pub(crate) fn ts_query_new(
+    pub fn ts_query_cursor_next_match(cursor: *mut c_void, matched: *mut QueryMatch) -> bool;
+    pub fn ts_query_cursor_remove_match(cursor: *mut c_void, id: u32);
+    pub fn ts_query_cursor_set_match_limit(cursor: *mut c_void, limit: u32);
+    pub fn ts_query_cursor_set_max_start_depth(cursor: *mut c_void, depth: u32);
+    pub fn ts_query_cursor_set_point_range(cursor: *mut c_void, start: Point, end: Point) -> bool;
+    pub fn ts_query_delete(query: *mut c_void);
+    pub fn ts_query_disable_capture(query: *mut c_void, name: *const u8, length: u32);
+    pub fn ts_query_disable_pattern(query: *mut c_void, index: u32);
+    pub fn ts_query_new(
         language: *const c_void,
         source: *const u8,
         length: u32,
         offset: *mut u32,
         kind: *mut i32,
     ) -> *mut c_void;
-    pub(crate) fn ts_query_pattern_count(query: *const c_void) -> u32;
-    pub(crate) fn ts_query_predicates_for_pattern(
+    pub fn ts_query_pattern_count(query: *const c_void) -> u32;
+    pub fn ts_query_predicates_for_pattern(
         query: *const c_void,
         index: u32,
         length: *mut u32,
     ) -> *const PredicateStep;
-    pub(crate) fn ts_query_string_value_for_id(
+    pub fn ts_query_string_value_for_id(
         query: *const c_void,
         id: u32,
         length: *mut u32,
     ) -> *const u8;
-    pub(crate) fn ts_set_allocator(
+    pub fn ts_set_allocator(
         malloc: unsafe extern "C" fn(usize) -> *mut c_void,
         calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
         realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
         free: unsafe extern "C" fn(*mut c_void),
     );
-    pub(crate) fn ts_tree_copy(tree: *const c_void) -> *mut c_void;
-    pub(crate) fn ts_tree_delete(tree: *mut c_void);
-    pub(crate) fn ts_tree_edit(tree: *mut c_void, edit: *const Edit);
-    pub(crate) fn ts_tree_get_changed_ranges(
+    pub fn ts_tree_copy(tree: *const c_void) -> *mut c_void;
+    pub fn ts_tree_delete(tree: *mut c_void);
+    pub fn ts_tree_edit(tree: *mut c_void, edit: *const Edit);
+    pub fn ts_tree_get_changed_ranges(
         old_tree: *const c_void,
         new_tree: *const c_void,
         length: *mut u32,
     ) -> *mut Range;
-    pub(crate) fn ts_tree_included_ranges(tree: *const c_void, length: *mut u32) -> *mut Range;
-    pub(crate) fn ts_tree_root_node(tree: *const c_void) -> Node;
+    pub fn ts_tree_included_ranges(tree: *const c_void, length: *mut u32) -> *mut Range;
+    pub fn ts_tree_root_node(tree: *const c_void) -> Node;
 }
 
 /// Verified `buf_T` field offsets shared by Lua and native Tree-sitter input callbacks.
-pub(crate) const BUF_ML_LINE_COUNT: usize = 8;
-pub(crate) const BUF_P_BIN: usize = 10136;
-pub(crate) const BUF_P_FIXEOL: usize = 10384;
-pub(crate) const BUF_P_EOL: usize = 10380;
-pub(crate) const BUF_NO_EOL_LNUM: usize = 11100;
+pub const BUF_ML_LINE_COUNT: usize = 8;
+pub const BUF_P_BIN: usize = 10136;
+pub const BUF_P_FIXEOL: usize = 10384;
+pub const BUF_P_EOL: usize = 10380;
+pub const BUF_NO_EOL_LNUM: usize = 11100;
 
 const INPUT_BUFFER_SIZE: usize = 4096;
 static mut INPUT_BUFFER: [u8; INPUT_BUFFER_SIZE] = [0; INPUT_BUFFER_SIZE];
 
 /// Returns whether line `number` (1-based) in a `count`-line buffer has a trailing `\n`.
 #[inline]
-pub(crate) fn line_has_eol(
+pub fn line_has_eol(
     number: i32,
     count: i32,
     binary: i32,
@@ -266,7 +254,7 @@ pub(crate) fn line_has_eol(
 /// # Safety
 /// `output` must be valid for writes of `capacity` bytes; each `get_line` result must be valid
 /// for reads of its returned length.
-pub(crate) unsafe fn pack_lines_into_chunk<F, E>(
+pub unsafe fn pack_lines_into_chunk<F, E>(
     mut row: i32,
     mut col: usize,
     count: i32,
@@ -331,7 +319,7 @@ where
 
 /// # Safety
 /// Buffer and `capacity`-byte output belong to Native; offsets are verified against `buf_T`.
-pub(crate) unsafe fn reovim_ts_input_chunk(
+pub unsafe fn reovim_ts_input_chunk(
     buffer: *mut c_void,
     position: Point,
     bytes_read: *mut u32,
@@ -379,7 +367,7 @@ pub(crate) unsafe fn reovim_ts_input_chunk(
 ///
 /// # Safety
 /// `payload` must be a live `buf_T *` on the editor main thread and `bytes_read` writable.
-pub(crate) unsafe extern "C" fn input_cb(
+pub unsafe extern "C" fn input_cb(
     payload: *mut c_void,
     _byte_index: u32,
     position: Point,
@@ -412,7 +400,7 @@ pub unsafe extern "C" fn reovim_ts_parser_progress(
 ///
 /// # Safety
 /// `state` must be non-null with `state.payload` pointing to `[start_ns, budget_ns]`.
-pub(crate) unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
+pub unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
     // SAFETY: `state` and `state.payload` follow Tree-sitter progress callback ABI.
     unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
 }

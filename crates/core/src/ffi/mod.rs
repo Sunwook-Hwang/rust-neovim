@@ -5,9 +5,9 @@
 //! live here so non-FFI modules import typed `pub(crate)` bindings
 //! instead of scattering local `extern` blocks.
 
-pub(crate) use reovim_base::libc_ext;
-pub(crate) mod libuv;
-pub(crate) mod luajit;
-pub(crate) mod treesitter;
+pub use reovim_base::libc_ext;
+pub mod libuv;
+pub mod luajit;
+pub mod treesitter;
 #[allow(unused_imports)]
-pub(crate) use reovim_base::win32;
+pub use reovim_base::win32;
