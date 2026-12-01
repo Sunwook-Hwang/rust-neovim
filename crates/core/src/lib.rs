@@ -11,7 +11,7 @@ pub use reovim_base::allocation;
 pub mod api;
 pub mod arglist;
 pub mod autocmd;
-pub mod codec;
+pub use reovim_base::codec;
 pub mod command;
 pub mod completion;
 pub mod decoration_diagnostic;

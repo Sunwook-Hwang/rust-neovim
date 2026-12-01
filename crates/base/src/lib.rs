@@ -15,6 +15,7 @@ pub(crate) mod startup {
 }
 
 pub mod allocation;
+pub mod codec;
 
 pub mod globals_retired;
 pub mod grapheme;

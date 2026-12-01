@@ -1,14 +1,14 @@
 //! Binary codecs retain native allocation ownership and exact byte contracts.
+pub use crate::sha256;
 use core::{ffi::c_void, ptr};
-pub use reovim_base::sha256;
 
 #[inline(always)]
-pub(crate) unsafe fn allocate(size: usize) -> *mut c_void {
+pub unsafe fn allocate(size: usize) -> *mut c_void {
     unsafe { crate::allocation::xmalloc(size) }
 }
 
 #[inline(always)]
-pub(crate) unsafe fn free(ptr: *mut c_void) {
+pub unsafe fn free(ptr: *mut c_void) {
     unsafe { crate::allocation::xfree(ptr) }
 }
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
