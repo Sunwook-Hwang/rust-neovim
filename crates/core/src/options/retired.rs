@@ -220,7 +220,7 @@ pub(crate) unsafe extern "C" fn last_set_msg(a0: OptionContext) {
     unsafe {
         crate::value::expression::evaluator::retired::last_set_msg(core::mem::transmute::<
             OptionContext,
-            crate::value::expression::evaluator::parser::ScriptContext,
+            crate::value::abi_types::ScriptContext,
         >(a0))
     }
 }
@@ -386,7 +386,7 @@ pub(crate) unsafe extern "C" fn execute_cmd(a0: *mut c_void, a1: *mut c_void, a2
 pub(crate) unsafe extern "C" fn expand_argopt(
     a0: *mut u8,
     a1: *mut c_void,
-    a2: *mut crate::regex::Match,
+    a2: *mut crate::value::abi_types::Match,
     a3: *mut *mut *mut u8,
     a4: *mut i32,
 ) -> i32 {

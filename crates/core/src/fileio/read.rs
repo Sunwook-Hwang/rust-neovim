@@ -13,7 +13,6 @@ pub(super) use crate::ffi::libc_ext::close;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;
 use crate::{
     autocmd::dispatch::reovim_autocmd_apply_exarg,
-    command::ranges::Exarg,
     ex_eval::reovim_aborting,
     filesystem::{
         Stat, reovim_os_file_is_writable, reovim_os_fileinfo, reovim_os_getperm, reovim_os_open,
@@ -29,6 +28,7 @@ use crate::{
         },
     },
     text::length,
+    value::abi_types::Exarg,
     value::{
         mbyte::Position,
         window::{WindowHost, reovim_bt_dontwrite},

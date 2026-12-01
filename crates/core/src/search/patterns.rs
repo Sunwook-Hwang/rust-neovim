@@ -13,26 +13,8 @@ pub(crate) mod path;
 pub(crate) mod retired;
 #[path = "state.rs"]
 pub mod state;
+pub use crate::value::abi_types::{SearchOffset as Offset, SearchPattern as Pattern};
 pub(crate) use path::{PathHost, reovim_find_pattern_in_path};
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Offset {
-    dir: u8,
-    line: bool,
-    end: bool,
-    amount: i64,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Pattern {
-    pattern: *mut u8,
-    len: usize,
-    magic: bool,
-    no_scs: bool,
-    timestamp: u64,
-    offset: Offset,
-    additional: *mut c_void,
-}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SearchStat {

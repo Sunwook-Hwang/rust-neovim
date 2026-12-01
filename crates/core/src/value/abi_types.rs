@@ -1,0 +1,198 @@
+//! Shared `#[repr(C)]` ABI data types and constants relocated to L1 (`R1a`) so lower layers
+//! do not depend upward on `L3` (`regex`, `search`), `L4` (`command`, `expression`),
+//! `L5` (`input`, `value::marks`), or `L6` (`screen`).
+
+use crate::options::OptionString;
+use crate::value::mbyte::Position;
+use core::ffi::c_void;
+
+// --- L3 (`regex`, `search::patterns`) ---
+
+#[repr(C)]
+pub struct Prog {
+    pub engine: *mut c_void,
+    pub flags: u32,
+    pub engine_number: u32,
+    pub re_flags: u32,
+    pub in_use: bool,
+}
+
+#[repr(C)]
+pub struct Match {
+    pub prog: *mut Prog,
+    pub start: [*mut u8; 10],
+    pub end: [*mut u8; 10],
+    pub col: i32,
+    pub ic: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SearchOffset {
+    pub(crate) dir: u8,
+    pub(crate) line: bool,
+    pub(crate) end: bool,
+    pub(crate) amount: i64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SearchPattern {
+    pub(crate) pattern: *mut u8,
+    pub(crate) len: usize,
+    pub(crate) magic: bool,
+    pub(crate) no_scs: bool,
+    pub(crate) timestamp: u64,
+    pub(crate) offset: SearchOffset,
+    pub(crate) additional: *mut c_void,
+}
+
+// --- L5 (`value::marks`, `input::buffer`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MarkView {
+    pub(crate) top_offset: i32,
+    pub(crate) skipcol: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub(crate) position: Position,
+    pub(crate) number: i32,
+    pub(crate) timestamp: u64,
+    pub(crate) view: MarkView,
+    pub(crate) additional: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ExtendedMark {
+    pub(crate) mark: Mark,
+    pub(crate) name: *mut u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct InputBlock {
+    pub next: *mut InputBlock,
+    pub length: usize,
+    pub string: [u8; 1],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct InputBuffer {
+    pub first: InputBlock,
+    pub current: *mut InputBlock,
+    pub index: usize,
+    pub space: usize,
+    pub create_block: bool,
+}
+
+#[repr(C)]
+pub struct SavedRedo {
+    pub redo: InputBuffer,
+    pub old: InputBuffer,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TypeBuffer {
+    pub bytes: *mut u8,
+    pub noremap: *mut u8,
+    pub capacity: i32,
+    pub offset: i32,
+    pub length: i32,
+    pub mapped: i32,
+    pub silent: i32,
+    pub no_abbreviation: i32,
+    pub changed: i32,
+}
+
+#[repr(C)]
+pub struct SavedTypeahead {
+    pub type_buffer: TypeBuffer,
+    pub valid: bool,
+    pub old_character: i32,
+    pub old_modifiers: i32,
+    pub read_one: InputBuffer,
+    pub read_two: InputBuffer,
+    pub input: OptionString,
+}
+
+#[repr(C)]
+pub struct OperatorArguments {
+    pub operation: i32,
+    pub register: i32,
+    pub motion: i32,
+    pub force: i32,
+    pub use_register_one: bool,
+    pub inclusive: bool,
+    pub end_adjusted: bool,
+    pub start: Position,
+    pub end: Position,
+    pub cursor_start: Position,
+    pub line_count: i32,
+    pub empty: bool,
+    pub visual: bool,
+    pub start_column: i32,
+    pub end_column: i32,
+    pub previous_operator_count: i32,
+    pub previous_count: i32,
+    pub exclude_whitespace: bool,
+}
+
+// --- L4 (`value::expression::evaluator::parser`, `command::ranges`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ScriptContext {
+    pub(crate) id: i32,
+    pub(crate) sequence: i32,
+    pub(crate) line: i32,
+    pub(crate) channel: u64,
+}
+
+#[repr(C)]
+pub struct Exarg {
+    pub arg: *mut u8,
+    pub args: *mut *mut u8,
+    pub arglens: *mut usize,
+    pub argc: usize,
+    pub nextcmd: *mut u8,
+    pub cmd: *mut u8,
+    pub cmdlinep: *mut *mut u8,
+    pub cmdline_tofree: *mut u8,
+    pub cmdidx: i32,
+    pub argt: u32,
+    pub skip: i32,
+    pub forceit: i32,
+    pub addr_count: i32,
+    pub line1: i32,
+    pub line2: i32,
+    pub addr_type: i32,
+    pub flags: i32,
+    pub do_ecmd_cmd: *mut u8,
+    pub do_ecmd_lnum: i32,
+    pub append: i32,
+    pub usefilter: i32,
+    pub amount: i32,
+    pub regname: i32,
+    pub force_bin: i32,
+    pub read_edit: i32,
+    pub mkdir_p: i32,
+    pub force_ff: i32,
+    pub force_enc: i32,
+    pub bad_char: i32,
+    pub useridx: i32,
+    pub errmsg: *mut u8,
+    pub ea_getline: *const c_void,
+    pub cookie: *mut c_void,
+    pub cstack: *mut c_void,
+}
+
+// --- L6 (`screen`) ---
+
+pub const WIN_RIGHTLEFT: usize = 1008;

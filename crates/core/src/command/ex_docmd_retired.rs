@@ -1979,7 +1979,7 @@ pub(crate) mod normal_native {
         (&raw mut crate::startup::globals_retired::force_restart_edit).cast::<bool>()
     }
     #[inline]
-    pub(crate) fn type_buffer() -> *const crate::input::buffer::TypeBuffer {
+    pub(crate) fn type_buffer() -> *const crate::value::abi_types::TypeBuffer {
         ((&raw const crate::startup::globals_retired::typebuf).cast::<u8>()).cast()
     }
     #[inline]
@@ -2029,11 +2029,11 @@ pub(crate) mod normal_native {
         (&raw const crate::startup::globals_retired::do_profiling).cast::<i32>()
     }
     #[inline]
-    pub(crate) unsafe fn save_typeahead(saved: *mut crate::input::buffer::SavedTypeahead) {
+    pub(crate) unsafe fn save_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
         unsafe { super::save_typeahead(saved.cast()) }
     }
     #[inline]
-    pub(crate) unsafe fn restore_typeahead(saved: *mut crate::input::buffer::SavedTypeahead) {
+    pub(crate) unsafe fn restore_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
         unsafe { super::restore_typeahead(saved.cast()) }
     }
     #[inline]

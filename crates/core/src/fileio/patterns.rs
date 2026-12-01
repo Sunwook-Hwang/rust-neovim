@@ -4,8 +4,9 @@ use crate::{
     foundations::memory_retired::reovim_allocation_host,
     options::reovim_copy_option_part,
     paths::retired::reovim_native_path_host,
-    regex::{Match, Prog, reovim_vim_regcomp, reovim_vim_regexec_string},
+    regex::{reovim_vim_regcomp, reovim_vim_regexec_string},
     text::{length, reovim_text_chartab},
+    value::abi_types::{Match, Prog},
 };
 use core::{ptr, slice};
 

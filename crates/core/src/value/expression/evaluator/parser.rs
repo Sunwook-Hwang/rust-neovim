@@ -2464,14 +2464,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
         0
     }
 });
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ScriptContext {
-    pub(crate) id: i32,
-    pub(crate) sequence: i32,
-    pub(crate) line: i32,
-    pub(crate) channel: u64,
-}
+pub use crate::value::abi_types::ScriptContext;
 parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mut u8, {
     unsafe {
         let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();

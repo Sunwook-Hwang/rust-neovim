@@ -1,7 +1,7 @@
 //! Ex navigation and history preserve range, message and buffer-update ordering.
 use super::{Stack, adjacent, buffer, command, jump, properties, retired};
 use crate::ffi::libc_ext::snprintf;
-use crate::{command::ranges::Exarg, garray::string_len, message, value::mbyte::Position};
+use crate::{garray::string_len, message, value::abi_types::Exarg, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
 const IDS: [i32; 32] = [
     91, 257, 59, 243, 104, 261, 67, 235, 62, 228, 66, 234, 101, 259, 44, 211, 86, 252, 102, 260,

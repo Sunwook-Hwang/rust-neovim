@@ -8,7 +8,7 @@ use crate::{
     environment::access::os_getenv,
     quickfix::retired::qf_jump,
     runtime::{estack_pop, estack_push},
-    value::expression::evaluator::parser::ScriptContext,
+    value::abi_types::ScriptContext,
 };
 use core::ffi::{c_char, c_int};
 use core::ptr;

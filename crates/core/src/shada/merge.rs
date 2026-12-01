@@ -6,7 +6,8 @@ use crate::{
     garray::array_host,
     input::register::op_reg_get,
     maps::{self, Map, Set},
-    value::marks::{ExtendedMark, direct::mark_get},
+    value::abi_types::ExtendedMark,
+    value::marks::direct::mark_get,
 };
 use core::mem;
 

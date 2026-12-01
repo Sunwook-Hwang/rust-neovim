@@ -1,7 +1,7 @@
 //! Match Vimscript/Ex entry controllers directly reuse Rust list/value and match logic.
 use super::*;
 use crate::{
-    command::ranges::Exarg,
+    value::abi_types::Exarg,
     value::{Dict, Value},
 };
 unsafe fn number(tv: *const Value) -> i32 {

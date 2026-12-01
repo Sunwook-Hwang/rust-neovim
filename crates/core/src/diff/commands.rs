@@ -8,12 +8,12 @@ use super::{
 };
 use crate::{
     autocmd::{context, dispatch},
-    command::ranges::Exarg,
     cursor::{self, viewport},
     fold,
     options::load,
     storage::{buffer, change::notify, undo},
     ui,
+    value::abi_types::Exarg,
     value::{expression::evaluator::AutoCommandSave, window},
 };
 use core::{

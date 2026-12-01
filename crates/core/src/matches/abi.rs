@@ -1,7 +1,7 @@
 //! Match Native ABI exports preserve public signatures and use direct Rust controllers.
 use super::*;
-use crate::command::ranges::Exarg;
 use crate::value::Value;
+use crate::value::abi_types::Exarg;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
 pub unsafe extern "C" fn reovim_match_ex_match(eap: *mut Exarg) {

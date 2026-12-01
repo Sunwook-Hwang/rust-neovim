@@ -6,7 +6,6 @@ use super::{
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
-    command::ranges::Exarg,
     filesystem::{
         Stat,
         operations::{
@@ -24,6 +23,7 @@ use crate::{
     screen::{ScreenHost, retired::reovim_screen_host},
     startup::globals_retired,
     storage::memfile::{Host as MemfileHost, reovim_memfile_host},
+    value::abi_types::Exarg,
     value::{
         mbyte::{MbyteHost, Position, retired::reovim_mbyte_host},
         window::reovim_window_host,

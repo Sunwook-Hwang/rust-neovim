@@ -65,16 +65,18 @@ unsafe fn get_substitute_pattern(p: *mut Pattern) {
 }
 unsafe fn set_substitute_pattern(p: Pattern) {
     unsafe {
-        entry_set_substitute_pattern(mem::transmute::<Pattern, crate::search::patterns::Pattern>(
-            p,
-        ))
+        entry_set_substitute_pattern(mem::transmute::<
+            Pattern,
+            crate::value::abi_types::SearchPattern,
+        >(p))
     }
 }
 unsafe fn set_search_pattern(p: Pattern) {
     unsafe {
-        entry_set_search_pattern(mem::transmute::<Pattern, crate::search::patterns::Pattern>(
-            p,
-        ))
+        entry_set_search_pattern(mem::transmute::<
+            Pattern,
+            crate::value::abi_types::SearchPattern,
+        >(p))
     }
 }
 unsafe fn sub_get_replacement(p: *mut Replacement) {

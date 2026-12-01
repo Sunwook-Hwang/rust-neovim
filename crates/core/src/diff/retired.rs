@@ -14,10 +14,10 @@ use super::{
 };
 use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::{
-    command::ranges::Exarg,
     cursor::viewport,
     options::{OptionHost, field, option_variable},
     storage::memfile,
+    value::abi_types::Exarg,
     value::{Value, window::WindowHost},
 };
 use core::{ffi::c_void, mem::size_of};

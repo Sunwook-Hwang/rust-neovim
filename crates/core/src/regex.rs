@@ -320,22 +320,7 @@ pub struct ParseState {
     pub prev_start: i32,
     pub groups: i32,
 }
-#[repr(C)]
-pub struct Prog {
-    pub engine: *mut c_void,
-    pub flags: u32,
-    pub engine_number: u32,
-    pub re_flags: u32,
-    pub in_use: bool,
-}
-#[repr(C)]
-pub struct Match {
-    pub prog: *mut Prog,
-    pub start: [*mut u8; 10],
-    pub end: [*mut u8; 10],
-    pub col: i32,
-    pub ic: bool,
-}
+pub use crate::value::abi_types::{Match, Prog};
 #[repr(C)]
 pub struct MultiMatch {
     pub prog: *mut Prog,

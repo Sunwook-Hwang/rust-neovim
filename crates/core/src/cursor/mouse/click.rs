@@ -498,7 +498,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 defs = load(*wh.current_win(), crate::value::window::WIN_STATUS_CLICK);
                 col = *mouse_col();
             }
-            if statuscol && load::<i32>(w, crate::screen::WIN_RIGHTLEFT) != 0 {
+            if statuscol && load::<i32>(w, crate::value::abi_types::WIN_RIGHTLEFT) != 0 {
                 col = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - col - 1;
             }
             if (statuscol

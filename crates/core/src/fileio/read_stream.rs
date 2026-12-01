@@ -8,7 +8,6 @@ use super::{
 use crate::{
     allocation::{reovim_verbose_try_malloc, reovim_xfree},
     codec::sha256::{Context, reovim_sha256_start},
-    command::ranges::Exarg,
     filesystem::{operations::reovim_os_remove, reovim_fileio_read_eintr},
     input::os::reovim_os_breakcheck,
     options::{field, reovim_get_fileformat, reovim_get_fileformat_force, reovim_set_fileformat},
@@ -18,6 +17,7 @@ use crate::{
         },
         undo::metadata::has_undofile,
     },
+    value::abi_types::Exarg,
     value::mbyte::{reovim_enc_canonize, reovim_my_iconv_open},
 };
 use core::{

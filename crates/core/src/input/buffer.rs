@@ -4,74 +4,13 @@
 use super::state::reovim_state_no_longer_safe;
 use crate::options::OptionString;
 use crate::runtime_rs::uv::error::UvError;
+pub use crate::value::abi_types::{
+    InputBlock as Block, InputBuffer as Buffer, OperatorArguments, SavedRedo, SavedTypeahead,
+    TypeBuffer,
+};
 use crate::value::mbyte::Position;
 use core::ffi::{CStr, c_void};
 use core::ptr;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Block {
-    pub next: *mut Block,
-    pub length: usize,
-    pub string: [u8; 1],
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Buffer {
-    pub first: Block,
-    pub current: *mut Block,
-    pub index: usize,
-    pub space: usize,
-    pub create_block: bool,
-}
-#[repr(C)]
-pub struct SavedRedo {
-    pub redo: Buffer,
-    pub old: Buffer,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct TypeBuffer {
-    pub bytes: *mut u8,
-    pub noremap: *mut u8,
-    pub capacity: i32,
-    pub offset: i32,
-    pub length: i32,
-    pub mapped: i32,
-    pub silent: i32,
-    pub no_abbreviation: i32,
-    pub changed: i32,
-}
-#[repr(C)]
-pub struct SavedTypeahead {
-    pub type_buffer: TypeBuffer,
-    pub valid: bool,
-    pub old_character: i32,
-    pub old_modifiers: i32,
-    pub read_one: Buffer,
-    pub read_two: Buffer,
-    pub input: OptionString,
-}
-#[repr(C)]
-pub struct OperatorArguments {
-    pub operation: i32,
-    pub register: i32,
-    pub motion: i32,
-    pub force: i32,
-    pub use_register_one: bool,
-    pub inclusive: bool,
-    pub end_adjusted: bool,
-    pub start: Position,
-    pub end: Position,
-    pub cursor_start: Position,
-    pub line_count: i32,
-    pub empty: bool,
-    pub visual: bool,
-    pub start_column: i32,
-    pub end_column: i32,
-    pub previous_operator_count: i32,
-    pub previous_count: i32,
-    pub exclude_whitespace: bool,
-}
 pub(crate) const WINDOW_CURSOR: usize = 136;
 pub(crate) const INITIAL_LENGTH: i32 = 265;
 pub(crate) const MAX_MAPPING: i32 = 50;

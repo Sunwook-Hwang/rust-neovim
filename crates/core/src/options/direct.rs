@@ -1365,7 +1365,7 @@ impl OptionHost {
     pub(crate) unsafe fn completion_mappings(
         &self,
         pat: *mut u8,
-        regmatch: *mut crate::regex::Match,
+        regmatch: *mut crate::value::abi_types::Match,
         count: *mut i32,
         matches: *mut *mut *mut u8,
     ) -> i32 {
@@ -1931,7 +1931,7 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn completion_free_regex(&self, prog: *mut crate::regex::Prog) {
+    pub(crate) unsafe fn completion_free_regex(&self, prog: *mut crate::value::abi_types::Prog) {
         unsafe {
             crate::regex::boundaries::reovim_regex_free_program(
                 prog.cast(),
@@ -2086,7 +2086,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn free_filemark(&self, mark: *mut c_void) {
         unsafe {
-            let value = ptr::read(mark.cast::<crate::value::marks::Mark>());
+            let value = ptr::read(mark.cast::<crate::value::abi_types::Mark>());
             crate::value::marks::reovim_free_fmark(value, crate::host_tables::mark());
         }
     }

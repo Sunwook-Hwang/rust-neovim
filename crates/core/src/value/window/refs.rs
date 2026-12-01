@@ -130,7 +130,7 @@ pub(crate) const MODELINE_LINES: *const i64 =
 pub(crate) const MODELINE_SECURE: *mut i32 =
     (&raw mut crate::value::window::eval_retired::secure).cast();
 /// `&current_sctx`
-pub(crate) const MODELINE_CONTEXT: *mut crate::value::expression::evaluator::parser::ScriptContext =
+pub(crate) const MODELINE_CONTEXT: *mut crate::value::abi_types::ScriptContext =
     (&raw mut crate::value::window::eval_retired::current_sctx).cast();
 /// `IObuff`
 pub(crate) const IO_BUFFER: *mut u8 = (&raw mut crate::value::window::eval_retired::IObuff).cast();

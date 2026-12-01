@@ -120,7 +120,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             && !(*st).separator
             && !(*st).winbar
             && *load::<*mut u8>(wp, crate::cursor::viewport::W_P_STC) != 0
-            && (if load::<i32>(wp, crate::screen::WIN_RIGHTLEFT) != 0 {
+            && (if load::<i32>(wp, crate::value::abi_types::WIN_RIGHTLEFT) != 0 {
                 col >= load::<i32>(wp, crate::value::window::WIN_VIEW_WIDTH) - col_off(v, wp)
             } else {
                 col < col_off(v, wp)
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     && (buffer(v, wp) != buffer(v, *wh.current_win())
                         || ((*st).status_offset == 0
                             && (*st).separator_offset == 0
-                            && (if load::<i32>(wp, crate::screen::WIN_RIGHTLEFT) != 0 {
+                            && (if load::<i32>(wp, crate::value::abi_types::WIN_RIGHTLEFT) != 0 {
                                 col < load::<i32>(wp, crate::value::window::WIN_VIEW_WIDTH) - fdc
                             } else {
                                 col >= fdc + i32::from(wp == *wh.command_win())

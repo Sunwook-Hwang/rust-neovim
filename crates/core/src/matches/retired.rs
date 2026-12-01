@@ -24,7 +24,7 @@ pub(super) use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_me
 pub(super) use crate::value::expression::evaluator::cursor::cursor_funcs_retired::reovim_cursor_builtin_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
-use crate::{command::ranges::Exarg, value::Value};
+use crate::{value::Value, value::abi_types::Exarg};
 use core::ffi::c_void;
 
 /// `NUMBUFLEN` (vim_defs.h).

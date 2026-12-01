@@ -3,7 +3,6 @@ use super::retired;
 use crate::{
     allocation::reovim_xfree,
     autocmd::{context, retired::reovim_autocmd_context_host},
-    command::ranges::Exarg,
     cursor::{
         self,
         retired::reovim_cursor_host,
@@ -23,6 +22,7 @@ use crate::{
         undo::{self, retired::reovim_storage_undo_host, save},
         updates,
     },
+    value::abi_types::Exarg,
     value::{
         expression::evaluator::AutoCommandSave,
         mbyte::Position,

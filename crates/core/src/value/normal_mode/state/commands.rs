@@ -289,7 +289,7 @@ unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
         if *h.visual_active() && normal_handle_special_visual_command(h, s) {
             return false;
         }
-        if load::<i32>(*h.current_win(), crate::screen::WIN_RIGHTLEFT) != 0
+        if load::<i32>(*h.current_win(), crate::value::abi_types::WIN_RIGHTLEFT) != 0
             && *crate::input::buffer::buffer_hf::key_typed()
             && *crate::input::buffer::buffer_hf::key_stuffed() == 0
             && (*h.commands().add((*s).idx as usize)).flags & 0x80 != 0

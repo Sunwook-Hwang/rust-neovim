@@ -2484,7 +2484,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn default_fmark(&self) -> *mut c_void {
-        static mut DEFAULT_FMARK: crate::value::marks::Mark = crate::value::marks::Mark {
+        static mut DEFAULT_FMARK: crate::value::abi_types::Mark = crate::value::abi_types::Mark {
             position: crate::value::mbyte::Position {
                 line: 1,
                 col: 0,

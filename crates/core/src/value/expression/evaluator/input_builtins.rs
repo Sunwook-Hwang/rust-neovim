@@ -2,7 +2,8 @@
 #[allow(unused_imports)]
 use self::input_builtins_funcs_retired::*;
 use super::*;
-use crate::input::buffer::{self, BufferHost, SavedTypeahead};
+use crate::input::buffer::{self, BufferHost};
+use crate::value::abi_types::SavedTypeahead;
 const OPTIONS: *const crate::options::OptionHost = (&raw const reovim_option_host).cast();
 const BUFFER: *const BufferHost = &raw const reovim_input_buffer_host;
 const SAVED: *mut GArray = &raw mut ga_userinput;

@@ -927,7 +927,7 @@ impl Host {
         HLF_E
     }
     #[inline(always)]
-    pub(crate) fn filter_match(&self) -> *mut crate::regex::Match {
+    pub(crate) fn filter_match(&self) -> *mut crate::value::abi_types::Match {
         unsafe {
             (&raw mut cmdmod)
                 .cast::<u8>()

@@ -6,9 +6,9 @@
 #![allow(non_upper_case_globals)]
 use super::{Definition, Host, builtins, commands};
 use crate::{
-    command::ranges::Exarg,
     decoration::NativeVec,
     maps::Map,
+    value::abi_types::Exarg,
     value::{List, Value},
 };
 use core::{ffi::c_void, mem, ptr};

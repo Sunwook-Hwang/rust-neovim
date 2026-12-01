@@ -4,7 +4,7 @@ use super::{
     characters, dictionary, file_read, language, lookup, navigation, output, phonetic,
     retired::reovim_spell_navigation_host,
 };
-use crate::command::ranges::Exarg;
+use crate::value::abi_types::Exarg;
 use core::{ffi::c_void, ptr};
 
 macro_rules! direct_export {

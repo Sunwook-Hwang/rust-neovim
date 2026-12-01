@@ -109,7 +109,7 @@ unsafe fn compose(
         let mut col = *colp;
         let mut row = *rowp;
         let mut past = false;
-        if load::<i32>(w, crate::screen::WIN_RIGHTLEFT) != 0 {
+        if load::<i32>(w, crate::value::abi_types::WIN_RIGHTLEFT) != 0 {
             col = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - 1 - col;
         }
         let mut n = load::<i32>(w, crate::value::window::WIN_TOPLINE);
@@ -499,7 +499,7 @@ unsafe fn mouse_position(p: *mut Position) -> i32 {
         let past = compose(h, w, &mut row, &mut col, &mut (*p).line);
         if !past
             && *load::<*mut u8>(w, crate::cursor::viewport::W_P_STC) != 0
-            && (if load::<i32>(w, crate::screen::WIN_RIGHTLEFT) != 0 {
+            && (if load::<i32>(w, crate::value::abi_types::WIN_RIGHTLEFT) != 0 {
                 wc >= load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - col_off(h, w)
             } else {
                 wc < col_off(h, w)

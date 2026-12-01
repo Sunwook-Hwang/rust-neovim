@@ -185,13 +185,12 @@ pub(super) unsafe fn get_text(
                 let current = (*query().control()).current().cast_mut();
                 let saved_window = *current;
                 let saved_context = *(&raw const crate::startup::globals_retired::current_sctx)
-                    .cast::<crate::value::expression::evaluator::parser::ScriptContext>(
-                );
+                    .cast::<crate::value::abi_types::ScriptContext>();
                 *current = w;
                 *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
                     *field(w, W_BUFFER);
                 *(&raw mut crate::startup::globals_retired::current_sctx)
-                    .cast::<crate::value::expression::evaluator::parser::ScriptContext>() =
+                    .cast::<crate::value::abi_types::ScriptContext>() =
                     *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
                 *(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>() += 1;
                 let mut object = ApiObject {
@@ -232,8 +231,7 @@ pub(super) unsafe fn get_text(
                 *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
                     *field(*current, W_BUFFER);
                 *(&raw mut crate::startup::globals_retired::current_sctx)
-                    .cast::<crate::value::expression::evaluator::parser::ScriptContext>() =
-                    saved_context;
+                    .cast::<crate::value::abi_types::ScriptContext>() = saved_context;
             }
             (*state).line = first;
             (*state).window = w;

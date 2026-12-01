@@ -678,7 +678,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 let b = current(c);
                 if super::super::buffer::reovim_buffer_type(b, 4, c.buffer())
                     && (*cursor(c)).line
-                        == (*field::<crate::value::marks::Mark>(b, 11224))
+                        == (*field::<crate::value::abi_types::Mark>(b, 11224))
                             .position
                             .line
                 {

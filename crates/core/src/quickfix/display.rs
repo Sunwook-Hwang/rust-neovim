@@ -2,9 +2,9 @@
 use super::{Entry, Stack, command, render, retired};
 use crate::ffi::libc_ext::snprintf;
 use crate::{
-    command::ranges::Exarg,
     garray::{self, GArray},
     message, text,
+    value::abi_types::Exarg,
     value::window,
 };
 use core::{ffi::c_void, ptr};

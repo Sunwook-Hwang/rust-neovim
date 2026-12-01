@@ -266,7 +266,7 @@ pub unsafe extern "C" fn reovim_sign_sign_get_placed_info_dict(
     unsafe { sign_get_placed_info_dict(mark, &*host) }
 }
 
-use crate::{command::ranges::Exarg, value::Value};
+use crate::{value::Value, value::abi_types::Exarg};
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.

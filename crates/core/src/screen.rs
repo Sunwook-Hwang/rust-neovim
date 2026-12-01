@@ -33,7 +33,7 @@ pub(crate) const WIN_MAX_SIGN_WIDTH: usize = 680;
 /// `offsetof(win_T, w_scwidth)`
 pub(crate) const WIN_SIGN_WIDTH: usize = 672;
 /// `offsetof(win_T, w_p_rl)`
-pub(crate) const WIN_RIGHTLEFT: usize = 1008;
+pub(crate) use crate::value::abi_types::WIN_RIGHTLEFT;
 #[repr(C)]
 pub struct ScreenHost(pub u8);
 

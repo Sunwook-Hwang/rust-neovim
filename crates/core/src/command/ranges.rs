@@ -1,48 +1,12 @@
 //! Ex address domains and count parsing borrow live Native state.
 use super::lookup::LookupHost;
+pub use crate::value::abi_types::Exarg;
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree},
     text::{reovim_text_skipdigits, reovim_text_skipwhite},
     value::expression::text::{TextHost, reovim_getdigits_int32},
 };
 use core::{ffi::c_void, mem, ptr};
-#[repr(C)]
-pub struct Exarg {
-    pub arg: *mut u8,
-    pub args: *mut *mut u8,
-    pub arglens: *mut usize,
-    pub argc: usize,
-    pub nextcmd: *mut u8,
-    pub cmd: *mut u8,
-    pub cmdlinep: *mut *mut u8,
-    pub cmdline_tofree: *mut u8,
-    pub cmdidx: i32,
-    pub argt: u32,
-    pub skip: i32,
-    pub forceit: i32,
-    pub addr_count: i32,
-    pub line1: i32,
-    pub line2: i32,
-    pub addr_type: i32,
-    pub flags: i32,
-    pub do_ecmd_cmd: *mut u8,
-    pub do_ecmd_lnum: i32,
-    pub append: i32,
-    pub usefilter: i32,
-    pub amount: i32,
-    pub regname: i32,
-    pub force_bin: i32,
-    pub read_edit: i32,
-    pub mkdir_p: i32,
-    pub force_ff: i32,
-    pub force_enc: i32,
-    pub bad_char: i32,
-    pub useridx: i32,
-    pub errmsg: *mut u8,
-    pub ea_getline: *const c_void,
-    pub cookie: *mut c_void,
-    pub cstack: *mut c_void,
-}
 #[repr(C)]
 pub struct RangeHost(pub u8);
 impl RangeHost {

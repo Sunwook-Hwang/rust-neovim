@@ -30,27 +30,7 @@ fn is_pathsep_nocolon(c: i32) -> bool {
         c == b'/' as i32
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct View {
-    pub(crate) top_offset: i32,
-    pub(crate) skipcol: i32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Mark {
-    pub(crate) position: Position,
-    pub(crate) number: i32,
-    pub(crate) timestamp: u64,
-    pub(crate) view: View,
-    pub(crate) additional: *mut c_void,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ExtendedMark {
-    pub(crate) mark: Mark,
-    pub(crate) name: *mut u8,
-}
+pub use crate::value::abi_types::{ExtendedMark, Mark, MarkView as View};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ApiString {

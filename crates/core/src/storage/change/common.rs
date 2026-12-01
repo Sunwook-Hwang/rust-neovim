@@ -1,6 +1,6 @@
 //! Modified ranges, changelist ownership and window invalidation compose directly in Rust.
 use super::{retired, *};
-use crate::value::marks::{Mark, View};
+use crate::value::abi_types::{Mark, MarkView as View};
 
 const KEEP_JUMPS: i32 = 1024;
 const JUMP_CAPACITY: i32 = 100;

@@ -117,7 +117,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_bom(
 }
 
 pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
-    e: *mut crate::command::ranges::Exarg,
+    e: *mut crate::value::abi_types::Exarg,
     enc: *const u8,
     format: u8,
     bad: i32,
@@ -141,7 +141,7 @@ pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
 
 pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
     set: bool,
-    e: *mut crate::command::ranges::Exarg,
+    e: *mut crate::value::abi_types::Exarg,
     h: &crate::options::OptionHost,
 ) {
     use crate::options::{
@@ -171,7 +171,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
-    e: *mut crate::command::ranges::Exarg,
+    e: *mut crate::value::abi_types::Exarg,
     id: i32,
     h: &crate::options::OptionHost,
     alloc: *const AllocationHost,

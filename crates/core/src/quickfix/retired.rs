@@ -7,7 +7,6 @@ use super::{
     navigation, open, parser::Format, vimgrep, window_state,
 };
 use crate::{
-    command::ranges::Exarg,
     extmark::native::extmark_splice,
     filesystem::reovim_os_fileinfo_link,
     garray::GArray,
@@ -19,6 +18,7 @@ use crate::{
         buffer_retired::reovim_storage_buffer_host as storage_buffer_host_raw,
         memline::{self, native::REOVIM_MEMLINE_HOST},
     },
+    value::abi_types::Exarg,
     value::{
         Callback, Dict, List as Values, Value,
         expression::{EvalFuncData, ExpressionHost},

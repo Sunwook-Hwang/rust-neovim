@@ -3,7 +3,7 @@ pub mod boundary;
 mod init_tables;
 pub mod retired;
 use crate::garray::{self, GArray};
-use crate::value::expression::evaluator::parser::ScriptContext;
+use crate::value::abi_types::ScriptContext;
 use core::ffi::c_void;
 use core::{mem, ptr};
 #[repr(C)]

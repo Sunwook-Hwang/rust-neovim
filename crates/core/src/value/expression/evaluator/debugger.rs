@@ -672,7 +672,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         let saved_silent_error = *retired::emsg_silent();
         let saved_redirection = *retired::redir_off();
         let mut typeahead =
-            core::mem::MaybeUninit::<crate::input::buffer::SavedTypeahead>::uninit();
+            core::mem::MaybeUninit::<crate::value::abi_types::SavedTypeahead>::uninit();
         let mut typeahead_saved = false;
         let mut saved_ignore = false;
         let mut line: *mut u8 = ptr::null_mut();
