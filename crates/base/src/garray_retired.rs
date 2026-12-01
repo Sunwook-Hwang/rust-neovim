@@ -9,48 +9,18 @@ use crate::garray::{
     reovim_ga_init, reovim_ga_remove_duplicate_strings, reovim_ga_set_growsize,
 };
 
-/// `LOGLVL_WRN` of `log.h`.
-#[cfg(not(test))]
-const LOGLVL_WRN: i32 = 3;
-
 /// The `static reovim_array_warn` callback: `WLOG(...)` expands to
 /// `logmsg(LOGLVL_WRN, NULL, __func__, __LINE__, true, ...)`; `__func__` and `__LINE__` are
 /// those of the retired file so log lines stay byte-identical.
 #[cfg(not(test))]
-pub(crate) unsafe extern "C" fn reovim_array_warn(kind: i32, a: usize, b: usize) {
+pub unsafe extern "C" fn reovim_array_warn(kind: i32, a: usize, b: usize) {
+    // SAFETY: link-time upcall into `reovim-core` logging (`upcall_exports_l0.rs`).
     unsafe {
-        if kind == 0 {
-            crate::logging::log_fmt(
-                LOGLVL_WRN,
-                core::ptr::null(),
-                c"reovim_array_warn",
-                22,
-                true,
-                format_args!("trying to set an invalid ga_growsize: {}", a as i32),
-            );
-        } else if kind == 1 {
-            crate::logging::log_fmt(
-                LOGLVL_WRN,
-                core::ptr::null(),
-                c"reovim_array_warn",
-                24,
-                true,
-                format_args!("ga_growsize({}) is less than 1", a as i32),
-            );
-        } else {
-            crate::logging::log_fmt(
-                LOGLVL_WRN,
-                core::ptr::null(),
-                c"reovim_array_warn",
-                26,
-                true,
-                format_args!("wrong item size ({a}), should be {}", b as i32),
-            );
-        }
+        crate::upcalls::reovim_upcall_l0_array_warn(kind, a, b);
     }
 }
 
-pub use reovim_base::array_host::reovim_array_host;
+pub use crate::array_host::reovim_array_host;
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {

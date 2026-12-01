@@ -225,7 +225,7 @@ pub unsafe extern "C" fn reovim_hash_find_len(
 ) -> *mut HashItem {
     // SAFETY: the caller guarantees readable key bytes and a valid table.
     unsafe {
-        let hash = crate::reovim_hash_hash_len(key, len);
+        let hash = crate::hash::reovim_hash_hash_len(key, len);
         reovim_hash_lookup(array, mask, key, len, hash, removed)
     }
 }
@@ -238,7 +238,7 @@ pub struct HashHost(pub u8);
 
 impl HashHost {
     #[inline(always)]
-    pub(crate) fn removed(&self) -> *const u8 {
+    pub fn removed(&self) -> *const u8 {
         &raw const crate::foundations::hashtab_retired::HASH_REMOVED
     }
 }
@@ -250,7 +250,8 @@ unsafe fn duplicate(key: *const u8) {
         msg.extend_from_slice(unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() });
     }
     msg.push(b'"');
-    unsafe { crate::message::siemsg_bytes(&msg) };
+    // SAFETY: `msg` is a valid UTF-8 byte slice passed across the link-time upcall boundary.
+    unsafe { crate::upcalls::reovim_upcall_l0_siemsg_bytes(msg.as_ptr(), msg.len()) };
 }
 
 /// # Safety
@@ -447,8 +448,9 @@ pub unsafe extern "C" fn reovim_hash_lookup_host(
 /// `hash_debug_results()`: a no-op, as in the C build without `HT_DEBUG`.
 pub unsafe extern "C" fn reovim_hash_debug_results(_host: *const HashHost) {}
 
-pub(crate) unsafe fn debug_results() {
-    unsafe { reovim_hash_debug_results((*crate::diff::var_runtime_host()).hash()) }
+pub unsafe fn debug_results() {
+    // SAFETY: `REOVIM_HASH_HOST` is a static zero-size host token.
+    unsafe { reovim_hash_debug_results(&raw const crate::hashtab_retired::REOVIM_HASH_HOST) }
 }
 /// # Safety
 /// Host is the native hash host with its stable tombstone address.

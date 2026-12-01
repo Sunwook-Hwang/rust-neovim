@@ -24,7 +24,7 @@ pub mod foundations;
 pub mod fuzzy;
 pub use reovim_base::grapheme;
 pub mod grid;
-pub mod hashtab;
+pub use reovim_base::hashtab;
 pub mod highlight;
 pub mod host_tables;
 pub mod input;
@@ -73,7 +73,7 @@ mod version;
 
 pub use reovim_base::hash::{reovim_hash_hash, reovim_hash_hash_len};
 
-pub mod garray;
+pub use reovim_base::garray;
 pub mod value;
 pub mod viml;
 
@@ -118,6 +118,7 @@ mod terminfo;
 mod tui;
 
 mod upcall_checks_l8_l9;
+pub mod upcall_exports_l0;
 pub mod upcalls;
 pub mod upcalls_l8_l9;
 

@@ -8,15 +8,13 @@ pub(crate) mod ffi {
     pub(crate) use crate::libc_ext;
 }
 pub(crate) mod foundations {
-    pub(crate) mod garray_retired {
-        pub(crate) use crate::array_host::reovim_array_host;
-    }
+    #[allow(unused_imports)]
+    pub(crate) use crate::garray_retired;
+    #[allow(unused_imports)]
+    pub(crate) use crate::hashtab_retired;
     pub(crate) use crate::layout;
     #[allow(unused_imports)] // only the non-test allocator host uses it
     pub(crate) use crate::memory_retired;
-}
-pub(crate) mod garray {
-    pub(crate) use crate::array_host::ArrayHost;
 }
 pub(crate) mod startup {
     #[allow(unused_imports)] // only the non-test allocator host uses it
@@ -28,10 +26,14 @@ pub mod api_string;
 pub mod array_host;
 pub mod codec;
 pub mod format;
+pub mod garray;
+pub mod garray_retired;
 
 pub mod globals_retired;
 pub mod grapheme;
 pub mod hash;
+pub mod hashtab;
+pub mod hashtab_retired;
 pub mod key_trace;
 pub mod layout;
 pub mod libc_ext;

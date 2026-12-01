@@ -127,14 +127,14 @@ pub unsafe extern "C" fn entry_hash_unlock(table: *mut HashTable) {
 /// Retains Neovim's `hash_hash` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_hash_hash(key: *const u8) -> usize {
-    unsafe { crate::reovim_hash_hash(key) }
+    unsafe { crate::hash::reovim_hash_hash(key) }
 }
 
 /// # Safety
 /// Retains Neovim's `hash_hash_len` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_hash_hash_len(key: *const u8, len: usize) -> usize {
-    unsafe { crate::reovim_hash_hash_len(key, len) }
+    unsafe { crate::hash::reovim_hash_hash_len(key, len) }
 }
 
 /// Retains Neovim's `_hash_key_removed` C entry point (used by the unit tests' FFI).

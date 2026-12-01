@@ -4,7 +4,7 @@ use core::ptr;
 #[cfg(test)]
 use std::ffi::CStr;
 
-pub use reovim_base::array_host::{ArrayHost, GArray};
+pub use crate::array_host::{ArrayHost, GArray};
 
 trait GArrayHostOps {
     unsafe fn ga_alloc(&self, size: usize) -> *mut c_void;
@@ -34,17 +34,20 @@ impl GArrayHostOps for ArrayHost {
 
     #[inline(always)]
     unsafe fn ga_sort(&self, strings: *mut *mut u8, count: i32) {
-        unsafe { crate::text::strings_retired::sort_strings(strings, count) }
+        // SAFETY: caller upholds `reovim_sort_strings` contract.
+        unsafe { self.sort(strings, count) }
     }
 
     #[inline(always)]
     unsafe fn ga_compare(&self, a: *const u8, b: *const u8) -> i32 {
-        unsafe { crate::paths::retired::entry_path_fnamecmp(a, b) }
+        // SAFETY: caller upholds `path_fnamecmp` C contract.
+        unsafe { crate::upcalls::path_fnamecmp(a, b) }
     }
 
     #[inline(always)]
     unsafe fn ga_warn(&self, kind: i32, a: usize, b: usize) {
-        unsafe { crate::foundations::garray_retired::reovim_array_warn(kind, a, b) }
+        // SAFETY: forwards to L0 array warning callback.
+        unsafe { crate::garray_retired::reovim_array_warn(kind, a, b) }
     }
 }
 
@@ -184,7 +187,7 @@ mod test_host {
 }
 
 #[inline]
-pub(crate) fn array_host() -> *const ArrayHost {
+pub fn array_host() -> *const ArrayHost {
     #[cfg(not(test))]
     {
         &raw const reovim_array_host
@@ -196,68 +199,68 @@ pub(crate) fn array_host() -> *const ArrayHost {
 }
 
 #[inline]
-pub(crate) unsafe fn ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
+pub unsafe fn ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
     unsafe { reovim_ga_init(array_host(), gap, itemsize, growsize) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_clear(gap: *mut GArray) {
+pub unsafe fn ga_clear(gap: *mut GArray) {
     unsafe { clear(array_host(), gap) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_clear_strings(gap: *mut GArray) {
+pub unsafe fn ga_clear_strings(gap: *mut GArray) {
     unsafe { reovim_ga_clear_strings(array_host(), gap) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_set_growsize(gap: *mut GArray, growsize: i32) {
+pub unsafe fn ga_set_growsize(gap: *mut GArray, growsize: i32) {
     unsafe { set_growsize(array_host(), gap, growsize) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_grow(gap: *mut GArray, n: i32) {
+pub unsafe fn ga_grow(gap: *mut GArray, n: i32) {
     unsafe { grow(array_host(), gap, n) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_remove_duplicate_strings(gap: *mut GArray) {
+pub unsafe fn ga_remove_duplicate_strings(gap: *mut GArray) {
     unsafe { reovim_ga_remove_duplicate_strings(array_host(), gap) }
 }
 
 #[cfg(test)]
 #[inline]
-pub(crate) unsafe fn ga_concat_strings(gap: *const GArray, sep: *const u8) -> *mut u8 {
+pub unsafe fn ga_concat_strings(gap: *const GArray, sep: *const u8) -> *mut u8 {
     unsafe { reovim_ga_concat_strings(array_host(), gap, sep) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_concat(gap: *mut GArray, s: *const u8) {
+pub unsafe fn ga_concat(gap: *mut GArray, s: *const u8) {
     unsafe { reovim_ga_concat(array_host(), gap, s) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
+pub unsafe fn ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
     unsafe { concat(array_host(), gap, s, len) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_append(gap: *mut GArray, c: u8) {
+pub unsafe fn ga_append(gap: *mut GArray, c: u8) {
     unsafe { reovim_ga_append(array_host(), gap, c) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_append_via_ptr(gap: *mut GArray, item_size: usize) -> *mut u8 {
+pub unsafe fn ga_append_via_ptr(gap: *mut GArray, item_size: usize) -> *mut u8 {
     unsafe { reovim_ga_append_via_ptr(array_host(), gap, item_size) }
 }
 
 #[inline]
-pub(crate) unsafe fn ga_free(ptr: *mut c_void) {
+pub unsafe fn ga_free(ptr: *mut c_void) {
     unsafe { (*array_host()).ga_free(ptr) }
 }
-pub use reovim_base::array_host::string_len;
+pub use crate::array_host::string_len;
 #[inline]
-pub(crate) unsafe fn grow(host: *const ArrayHost, gap: *mut GArray, mut n: i32) {
+pub unsafe fn grow(host: *const ArrayHost, gap: *mut GArray, mut n: i32) {
     // SAFETY: gap is live, exclusively mutable and its buffer follows C's growth contract.
     unsafe {
         if (*gap).maxlen - (*gap).len >= n {
@@ -279,7 +282,7 @@ pub(crate) unsafe fn grow(host: *const ArrayHost, gap: *mut GArray, mut n: i32) 
     }
 }
 #[inline]
-pub(crate) unsafe fn clear(host: *const ArrayHost, gap: *mut GArray) {
+pub unsafe fn clear(host: *const ArrayHost, gap: *mut GArray) {
     // SAFETY: free accepts NULL; itemsize/growsize are intentionally retained.
     unsafe {
         (*host).ga_free((*gap).data.cast());
@@ -418,7 +421,7 @@ pub unsafe extern "C" fn reovim_ga_concat_strings(
     }
 }
 #[inline]
-pub(crate) unsafe fn concat(host: *const ArrayHost, gap: *mut GArray, s: *const u8, len: usize) {
+pub unsafe fn concat(host: *const ArrayHost, gap: *mut GArray, s: *const u8, len: usize) {
     // SAFETY: s is readable for len bytes, disjoint from the array's allocation.
     unsafe {
         if len == 0 {

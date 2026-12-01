@@ -271,6 +271,18 @@ const _: () = {
         reovim_base::upcalls::preserve_exit;
     let _: unsafe extern "C" fn(*const core::ffi::c_char) -> ! =
         crate::startup::main_retired::preserve_exit;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
+        reovim_base::upcalls::path_fnamecmp;
+    let _: unsafe extern "C" fn(*const u8, *const u8) -> i32 =
+        crate::paths::retired::entry_path_fnamecmp;
+    let _: unsafe extern "C-unwind" fn(i32, usize, usize) =
+        reovim_base::upcalls::reovim_upcall_l0_array_warn;
+    let _: unsafe extern "C-unwind" fn(i32, usize, usize) =
+        crate::upcall_exports_l0::reovim_upcall_l0_array_warn;
+    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
+        reovim_base::upcalls::reovim_upcall_l0_siemsg_bytes;
+    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
+        crate::upcall_exports_l0::reovim_upcall_l0_siemsg_bytes;
 };
 
 // L2 `reovim-storage` -> higher layers (`garray_retired` C exports).

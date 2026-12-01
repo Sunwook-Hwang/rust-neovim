@@ -18,4 +18,10 @@ unsafe extern "C-unwind" {
     /// `preserve_exit(errmsg)` of `main.c`. Defined as `extern "C"`; it never returns or
     /// unwinds, so calling it through a `C-unwind` declaration is sound.
     pub fn preserve_exit(errmsg: *const c_char) -> !;
+    /// `path_fnamecmp(a, b)` of `paths/retired.rs`.
+    pub fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
+    /// `WLOG(...)` callback for `garray_retired::reovim_array_warn`.
+    pub fn reovim_upcall_l0_array_warn(kind: i32, a: usize, b: usize);
+    /// `siemsg_bytes(...)` callback for `hashtab` internal error reporting.
+    pub fn reovim_upcall_l0_siemsg_bytes(ptr: *const u8, len: usize);
 }

@@ -18,7 +18,6 @@ mod update;
 pub(crate) mod windows;
 
 pub(crate) use edit::reovim_diff_mark_adjust;
-pub(crate) use patch::var_runtime_host;
 pub(crate) use retired::diff_tabs;
 pub(crate) use status::reovim_diff_redraw;
 pub(crate) use transfer::storage_buffer_host;
