@@ -209,8 +209,13 @@ pub(crate) fn eval_count() -> u64 {
     STEEL_EVAL_COUNT.load(Ordering::Relaxed)
 }
 
-pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal, SteelErr> {
+/// Count a compile that does not go through [`eval`] (a module compiled into the `mods/` cache).
+pub(super) fn count_eval() {
     STEEL_EVAL_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn eval(src: &str, path: Option<&std::path::Path>) -> Result<SteelVal, SteelErr> {
+    count_eval();
     if let Some(vm) = VM_STACK.with_borrow(|stack| stack.last().copied()) {
         if let Some(path) = path
             // SAFETY: the top VM_STACK entry belongs to the suspended builtin on this thread.

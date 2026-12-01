@@ -1545,6 +1545,111 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     })
 }
 
+/// `:source` of a file holding only top-level requires after startup (a config's deferred
+/// modules): load each module from its `mods/` image, as startup does, and compile and write
+/// the image on a miss. `None` leaves the file to the plain evaluation path: a file with other
+/// forms, a running Steel builtin (the engine is borrowed), or no cache directory.
+pub(super) fn eval_post_startup_requires(
+    path: &Path,
+    source: &str,
+) -> Option<Result<(), SteelErr>> {
+    if runtime::depth() != 0
+        || std::env::var_os("REOVIM_STEEL_MOD_CACHE").as_deref() == Some(OsStr::new("0"))
+    {
+        return None;
+    }
+    let units = split_top_level_forms(source)?;
+    if !units
+        .iter()
+        .all(|u| matches!(u, TopLevelUnit::Require { .. }))
+    {
+        return None;
+    }
+    let mods_dir = steel_cache_dir()?.join("mods");
+    // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
+    let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
+    let mut written: Vec<(PathBuf, [u8; 16], RelocatableModuleImage)> = Vec::new();
+    let result = runtime::with_engine(|engine| {
+        runtime::caught("Steel evaluation", || {
+            // Startup's modules, so a module it loaded is not loaded again.
+            engine.ensure_cold_startup_loaded();
+            let mut deferred = DeferredColdState::default();
+            let mut resolve_memo = ResolveMemo::default();
+            let result = (|| {
+                for unit in &units {
+                    let TopLevelUnit::Require { spec, src } = unit else {
+                        unreachable!();
+                    };
+                    let fresh =
+                        resolve_require_in_roots(roots.as_deref(), path, spec).filter(|c| {
+                            !engine.module_is_loaded(c) && !deferred.by_path.contains_key(c)
+                        });
+                    let hit = fresh.as_ref().and_then(|canonical| {
+                        let mkey = mod_cache_key(canonical);
+                        let read = read_mod_hot(&mod_cache_path(&mods_dir, mkey), mkey)?;
+                        let valid = read.hot.is_valid(
+                            engine,
+                            read.mtime,
+                            &deferred.providers,
+                            &mut |req| {
+                                resolve_memo.resolve(roots.as_deref(), &req.requester, &req.spec)
+                            },
+                        );
+                        valid.then_some(read)
+                    });
+                    if let (Some(canonical), Some(read)) = (fresh.as_ref(), hit)
+                        && let Ok(prog) = engine.apply_relocatable_module_hot(&read.hot, false)
+                    {
+                        deferred.run_unit(engine, &prog)?;
+                        deferred.record(canonical, &read.hot, read.cold_ref);
+                        continue;
+                    }
+                    // Compiling needs the full state of the modules applied so far.
+                    deferred.flush_all(engine);
+                    runtime::count_eval();
+                    let Some(canonical) = fresh else {
+                        engine.compile_and_run_raw_program_with_path(
+                            src.clone(),
+                            path.to_path_buf(),
+                        )?;
+                        continue;
+                    };
+                    let (prog, mod_img) = engine.compile_and_capture_module_unit(
+                        src.clone(),
+                        path.to_path_buf(),
+                        false,
+                    )?;
+                    engine.run_compiled_startup_ref(&prog)?;
+                    let mkey = mod_cache_key(&canonical);
+                    written.push((mod_cache_path(&mods_dir, mkey), mkey, mod_img));
+                }
+                Ok(())
+            })();
+            // Before the cold sections are armed: setting the text loads whatever is pending.
+            engine.set_source_text(path.to_path_buf(), source.to_owned());
+            let remaining = deferred.remaining_refs();
+            if !remaining.is_empty() {
+                engine.set_pending_cold_mods(Some(Arc::new(move |compiler| {
+                    for r in &remaining {
+                        if let Some(mc) = read_mod_cold(r) {
+                            compiler.apply_module_cold(&mc);
+                        }
+                    }
+                })));
+            }
+            result
+        })
+    });
+    for (mpath, mkey, mod_img) in written {
+        if let Ok((hot, cold)) = mod_img.to_split_bytes()
+            && (MOD_HEADER_LEN + hot.len() + cold.len()) as u64 <= MAX_MOD_BYTES
+        {
+            let _ = write_mod_image(&mpath, mkey, &hot, &cold);
+        }
+    }
+    Some(result)
+}
+
 fn available_cpus() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get())
 }
