@@ -30,7 +30,8 @@ pub(crate) fn buf_line_ending(buf: Bufnr) -> &'static str {
 pub(crate) fn buf_full_text(buf: Bufnr) -> String {
     let ed = editor();
     let line_ending = buf_line_ending(buf);
-    let mut text = ed.buf_lines(buf).join(line_ending);
+    crate::runtime_rs::lsp::rpc::count_copy(1);
+    let mut text = ed.buf_text(buf, line_ending);
     if ed.eol(buf) {
         text.push_str(line_ending);
     }

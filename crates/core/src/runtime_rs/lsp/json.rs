@@ -74,7 +74,11 @@ impl Json {
         out
     }
 
-    fn encode_into(&self, out: &mut String) {
+    pub(crate) fn encode_str_into(s: &str, out: &mut String) {
+        encode_str(s, out);
+    }
+
+    pub(crate) fn encode_into(&self, out: &mut String) {
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),

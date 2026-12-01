@@ -264,8 +264,71 @@ impl Message {
     }
 
     /// The message as `Content-Length` framed bytes.
-    pub(crate) fn encode(self) -> Vec<u8> {
-        frame(&self.into_json().encode())
+    pub(crate) fn framed(self) -> Framed {
+        Framed::json(&self.into_json())
+    }
+}
+
+/// Test hook: document-sized copies made on the outgoing path (full text built,
+/// params cloned, body encoded, frame assembled, LspNotify data converted).
+pub(crate) static TEXT_COPIES: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn count_copy(n: u64) {
+    TEXT_COPIES.fetch_add(n, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Writes `{"copies":N}` to `$RVI_LSP_SEND_STATS` at exit (test hook).
+pub fn dump_send_stats() {
+    if let Ok(path) = std::env::var("RVI_LSP_SEND_STATS")
+        && !path.is_empty()
+    {
+        let copies = TEXT_COPIES.load(core::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::write(&path, format!("{{\"copies\":{copies}}}\n"));
+    }
+}
+
+/// Room left in front of an encoded body for its `Content-Length` header.
+const HEADER_ROOM: usize = "Content-Length: 18446744073709551615\r\n\r\n".len();
+
+/// A framed message: header and body in one buffer, encoded in place.
+pub(crate) struct Framed {
+    buf: String,
+    start: usize,
+}
+
+impl Framed {
+    /// Encodes `value` once, after room for the header, then writes the header in front.
+    pub(crate) fn json(value: &Json) -> Self {
+        Self::build(&mut |out| value.encode_into(out))
+    }
+
+    /// A notification framed from borrowed params (no `Message`, no params copy).
+    pub(crate) fn notification(method: &str, params: Option<&Json>) -> Self {
+        Self::build(&mut |out| {
+            out.push_str("{\"jsonrpc\":\"2.0\",\"method\":");
+            Json::encode_str_into(method, out);
+            if let Some(params) = params {
+                out.push_str(",\"params\":");
+                params.encode_into(out);
+            }
+            out.push('}');
+        })
+    }
+
+    fn build(encode: &mut dyn FnMut(&mut String)) -> Self {
+        count_copy(1);
+        let mut buf = String::with_capacity(HEADER_ROOM + 256);
+        buf.push_str(&" ".repeat(HEADER_ROOM));
+        encode(&mut buf);
+        let header = format!("Content-Length: {}\r\n\r\n", buf.len() - HEADER_ROOM);
+        let start = HEADER_ROOM - header.len();
+        buf.replace_range(start..HEADER_ROOM, &header);
+        Self { buf, start }
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.buf.as_bytes()[self.start..]
     }
 }
 
@@ -287,6 +350,8 @@ pub(crate) enum FrameError {
 #[derive(Default)]
 pub(crate) struct Framer {
     buf: Vec<u8>,
+    /// Bytes before `start` are consumed; compacted once per `feed`.
+    start: usize,
     pending_len: Option<usize>,
     dead: bool,
 }
@@ -304,27 +369,34 @@ impl Framer {
             let len = match self.pending_len {
                 Some(len) => len,
                 None => {
-                    let Some(end) = find(&self.buf, b"\r\n\r\n") else {
-                        return out;
+                    let Some(end) = find(&self.buf[self.start..], b"\r\n\r\n") else {
+                        break;
                     };
-                    let header: Vec<u8> = self.buf.drain(..end + 4).collect();
-                    match content_length(&header[..end + 2]) {
+                    let header = &self.buf[self.start..self.start + end + 2];
+                    let parsed = content_length(header);
+                    self.start += end + 4;
+                    match parsed {
                         Ok(len) => len,
                         Err(err) => {
                             self.dead = true;
                             out.push(Err(err));
-                            return out;
+                            break;
                         }
                     }
                 }
             };
-            if self.buf.len() < len {
+            if self.buf.len() - self.start < len {
                 self.pending_len = Some(len);
-                return out;
+                break;
             }
             self.pending_len = None;
-            out.push(Ok(self.buf.drain(..len).collect()));
+            out.push(Ok(self.buf[self.start..self.start + len].to_vec()));
+            self.start += len;
         }
+        // One compaction per chunk instead of a memmove per message.
+        self.buf.drain(..self.start);
+        self.start = 0;
+        out
     }
 }
 
@@ -629,13 +701,28 @@ mod tests {
     }
 
     #[test]
+    fn borrowed_notification_frames_like_message() {
+        let params = Json::Object(vec![("a".into(), Json::Str("한\n".into()))]);
+        for p in [None, Some(&params)] {
+            let msg = Message::Notification {
+                method: "x/y".into(),
+                params: p.cloned(),
+            };
+            assert_eq!(
+                Framed::notification("x/y", p).as_bytes(),
+                msg.framed().as_bytes()
+            );
+        }
+    }
+
+    #[test]
     fn encodes_messages_with_content_length() {
         let msg = Message::Notification {
             method: "exit".into(),
             params: None,
         };
         assert_eq!(
-            msg.encode(),
+            msg.framed().as_bytes().to_vec(),
             b"Content-Length: 33\r\n\r\n{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}".to_vec()
         );
         let err = Message::Response {

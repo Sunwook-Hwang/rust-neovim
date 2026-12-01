@@ -256,22 +256,34 @@ pub(crate) fn notify(
     params: Option<Json>,
     bufnr: Option<Bufnr>,
 ) -> bool {
+    notify_shared(id, method, params.map(std::rc::Rc::new), bufnr)
+}
+
+/// [`notify`] with params shared between clients and the LspNotify data.
+pub(crate) fn notify_shared(
+    id: ClientId,
+    method: &str,
+    params: Option<std::rc::Rc<Json>>,
+    bufnr: Option<Bufnr>,
+) -> bool {
     if method != "textDocument/didChange" {
         crate::runtime_rs::lsp::changetracking::flush(id, None);
     }
-    let active = with_client(id, |c| c.rpc_notify(method, params.clone())) == Some(true);
+    let active = with_client(id, |c| c.rpc_notify(method, params.as_deref())) == Some(true);
     if active {
         let method = method.to_string();
         editor().schedule(Box::new(move || {
             let fire = with_client(id, |c| {
                 !c.is_stopped() && bufnr.is_none_or(|b| c.attached_buffers.contains_key(&b))
             });
-            if fire == Some(true) {
+            if fire == Some(true) && editor().has_autocmds("LspNotify") {
+                let params = params.map_or(Json::Null, std::rc::Rc::unwrap_or_clone);
                 let data = Json::Object(vec![
                     ("client_id".into(), Json::Int(i64::from(id.0))),
                     ("method".into(), Json::Str(method)),
-                    ("params".into(), params.unwrap_or(Json::Null)),
+                    ("params".into(), params),
                 ]);
+                crate::runtime_rs::lsp::rpc::count_copy(1);
                 editor().exec_autocmds("LspNotify", bufnr, data);
             }
         }));
@@ -292,7 +304,7 @@ pub(crate) fn cancel_request_raw(id: ClientId, request_id: i64) -> bool {
         fire_lsp_request(id, request_id, RequestKind::Cancel.name(), &info);
     }
     let params = Json::Object(vec![("id".into(), Json::Int(request_id))]);
-    with_client(id, |c| c.rpc_notify("$/cancelRequest", Some(params))) == Some(true)
+    with_client(id, |c| c.rpc_notify("$/cancelRequest", Some(&params))) == Some(true)
 }
 
 /// The `notify_reply_callback`: the request is no longer pending.

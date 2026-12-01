@@ -443,12 +443,12 @@ impl Client {
     /// `Client:encode_and_send`.
     fn send(&mut self, message: Message) -> bool {
         if super::log::enabled(super::state::LogLevel::Debug) {
-            super::log::debug(&["rpc.send".into(), (&message.to_json()).into()]);
+            log_send(&message);
         }
         if self.transport.is_closing() {
             return false;
         }
-        self.transport.write(&message.encode());
+        self.transport.write(message.framed().as_bytes());
         true
     }
 
@@ -473,11 +473,19 @@ impl Client {
     }
 
     /// `rpc.notify`.
-    pub(crate) fn rpc_notify(&mut self, method: &str, params: Option<Json>) -> bool {
-        self.send(Message::Notification {
-            method: method.to_string(),
-            params,
-        })
+    pub(crate) fn rpc_notify(&mut self, method: &str, params: Option<&Json>) -> bool {
+        if super::log::enabled(super::state::LogLevel::Debug) {
+            log_send(&Message::Notification {
+                method: method.to_string(),
+                params: params.cloned(),
+            });
+        }
+        if self.transport.is_closing() {
+            return false;
+        }
+        self.transport
+            .write(super::rpc::Framed::notification(method, params).as_bytes());
+        true
     }
 
     /// `Client:send_response`.
@@ -539,7 +547,7 @@ impl Client {
             Ok(None) => return Err("server sent empty result".to_string()),
             Ok(Some(result)) => result,
         };
-        self.rpc_notify("initialized", Some(Json::Object(Vec::new())));
+        self.rpc_notify("initialized", Some(&Json::Object(Vec::new())));
         self.initialized = true;
         let caps = result
             .get("capabilities")
@@ -558,7 +566,7 @@ impl Client {
         self.server_info = result.get("serverInfo").cloned();
         if table_nonempty(&self.settings) {
             let params = Json::Object(vec![("settings".into(), self.settings.clone())]);
-            self.rpc_notify("workspace/didChangeConfiguration", Some(params));
+            self.rpc_notify("workspace/didChangeConfiguration", Some(&params));
         }
         Ok(())
     }
@@ -923,6 +931,13 @@ pub(crate) fn uri_to_fname(uri: &str) -> String {
     }
     let path = String::from_utf8_lossy(&decoded).into_owned();
     format!("/{}", path.trim_start_matches('/'))
+}
+
+/// The `rpc.send` debug log line (only with 'debug' LSP logging).
+#[cold]
+#[inline(never)]
+fn log_send(message: &Message) {
+    super::log::debug(&["rpc.send".into(), (&message.to_json()).into()]);
 }
 
 #[cfg(test)]

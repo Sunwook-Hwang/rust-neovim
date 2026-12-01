@@ -52,6 +52,15 @@ pub(crate) trait EditorPort {
     /// `nvim_buf_get_name`: absolute path, a `scheme:` name, or "".
     fn buf_name(&self, buf: Bufnr) -> String;
     fn buf_lines(&self, buf: Bufnr) -> Vec<String>;
+    /// The buffer's lines joined by `line_ending`, built without a line vector.
+    fn buf_text(&self, buf: Bufnr, line_ending: &str) -> String {
+        self.buf_lines(buf).join(line_ending)
+    }
+    /// Whether any autocmd is defined for `event` (events with none can skip
+    /// building their data).
+    fn has_autocmds(&self, _event: &str) -> bool {
+        true
+    }
     /// Reads 0-based `[start, end)` lines without copying the rest of the buffer.
     fn buf_lines_range(&self, buf: Bufnr, start: usize, end: usize) -> Vec<String> {
         let all = self.buf_lines(buf);

@@ -51,12 +51,36 @@ fn string(v: Object) -> String {
 /// Reads 0-based `[start, end)` lines directly from `memline`, bypassing
 /// `reovim_api_dispatch_native` and `ApiArena`/`Object::Array` boxing.
 #[cfg(not(test))]
-pub(super) fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option<Vec<String>> {
+pub(crate) fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option<Vec<String>> {
+    let mut out = Vec::with_capacity(end.saturating_sub(start).min(1 << 16));
+    visit_memline(buf, start, end, &mut |line| out.push(line.to_owned()))?;
+    Some(out)
+}
+
+/// The whole buffer as one string, lines joined by `sep`, read straight from memline.
+#[cfg(not(test))]
+pub(super) fn read_memline_text(buf: Bufnr, sep: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut first = true;
+    visit_memline(buf, 0, usize::MAX, &mut |line| {
+        if !first {
+            text.push_str(sep);
+        }
+        first = false;
+        text.push_str(line);
+    })?;
+    Some(text)
+}
+
+/// Calls `f` with each 0-based line in `[start, end)` as `nvim_buf_get_lines` would
+/// return it (NL stored for NUL mapped back), borrowing memline when it is valid UTF-8.
+#[cfg(not(test))]
+fn visit_memline(buf: Bufnr, start: usize, end: usize, f: &mut dyn FnMut(&str)) -> Option<()> {
     use core::ffi::c_void;
     use core::ptr;
 
     if start >= end {
-        return Some(Vec::new());
+        return Some(());
     }
     let mut err = crate::decoration::ApiError {
         kind: -1,
@@ -87,7 +111,6 @@ pub(super) fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option
             .max(0) as usize;
         let lo = start.min(line_count);
         let hi = end.min(line_count);
-        let mut out = Vec::with_capacity(hi.saturating_sub(lo));
         let ml_host = crate::api::helpers::helpers_hf::storage();
         for idx in lo..hi {
             let lnum = idx as i32 + 1;
@@ -95,7 +118,7 @@ pub(super) fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option
             let len =
                 crate::storage::memline::reovim_ml_get_length(b, lnum, ml_host).max(0) as usize;
             if ptr.is_null() || len == 0 {
-                out.push(String::new());
+                f("");
                 continue;
             }
             let raw = core::slice::from_raw_parts(ptr, len);
@@ -112,12 +135,12 @@ pub(super) fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option
                         owned.push(byte);
                     }
                 }
-                out.push(String::from_utf8_lossy(&owned).into_owned());
+                f(&String::from_utf8_lossy(&owned));
             } else {
-                out.push(String::from_utf8_lossy(raw).into_owned());
+                f(&String::from_utf8_lossy(raw));
             }
         }
-        Some(out)
+        Some(())
     }
 }
 
@@ -408,6 +431,29 @@ impl EditorPort for RealEditor {
         string(
             api::call_function("stdpath", vec![Object::Str("log".into())]).unwrap_or(Object::Nil),
         )
+    }
+
+    fn has_autocmds(&self, event: &str) -> bool {
+        crate::autocmd::retired::EVENT_NAMES
+            .iter()
+            .find(|e| {
+                // SAFETY: `EVENT_NAMES` entries point at static C strings of `length` bytes.
+                let name = unsafe { core::slice::from_raw_parts(e.name, e.length) };
+                name == event.as_bytes()
+            })
+            // SAFETY: main thread; `has_event` reads the autocmd table for a valid event id.
+            .is_none_or(|e| unsafe { crate::autocmd::dispatch::direct::has_event(e.event.abs()) })
+    }
+
+    fn buf_text(&self, buf: Bufnr, line_ending: &str) -> String {
+        #[cfg(not(test))]
+        {
+            read_memline_text(buf, line_ending).unwrap_or_default()
+        }
+        #[cfg(test)]
+        {
+            self.buf_lines(buf).join(line_ending)
+        }
     }
 
     fn exec_autocmds(&self, event: &str, buf: Option<Bufnr>, data: Json) {

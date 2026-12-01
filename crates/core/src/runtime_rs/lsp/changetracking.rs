@@ -313,17 +313,25 @@ fn send_changes(buf: Bufnr, group: Group) {
         )])],
     };
     let uri = uri_from_bufname(&ed.buf_name(buf));
+    // Every client gets the same document version and changes: build them once.
+    let params = std::rc::Rc::new(Json::Object(vec![
+        (
+            "textDocument".into(),
+            Json::Object(vec![
+                ("uri".into(), Json::Str(uri)),
+                ("version".into(), Json::Int(state::buf_version(buf))),
+            ]),
+        ),
+        ("contentChanges".into(), Json::Array(changes)),
+    ]));
     for id in clients {
         if !state::is_stopped(id) && state::buf_is_attached(buf, id) {
-            let document = vec![
-                ("uri".into(), Json::Str(uri.clone())),
-                ("version".into(), Json::Int(state::buf_version(buf))),
-            ];
-            let params = Json::Object(vec![
-                ("textDocument".into(), Json::Object(document)),
-                ("contentChanges".into(), Json::Array(changes.clone())),
-            ]);
-            state::notify(id, "textDocument/didChange", Some(params), Some(buf));
+            state::notify_shared(
+                id,
+                "textDocument/didChange",
+                Some(params.clone()),
+                Some(buf),
+            );
         }
     }
 }
