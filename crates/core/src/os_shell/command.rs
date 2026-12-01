@@ -7,11 +7,13 @@ use super::{
 };
 use crate::{
     allocation::{xfree, xmalloc},
-    command::{substitution::reovim_filter_command, write_commands::reovim_write_secure},
     decoration::NativeVec,
     filesystem::{operations::reovim_os_remove, reovim_os_fopen},
     message::{self, Host},
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_filter_command as reovim_filter_command, reovim_upcall_l4e_write_secure,
+    },
     value::expression::evaluator::vars::reovim_vars_set_number,
 };
 use core::{ffi::CStr, mem, ptr, slice};
@@ -38,7 +40,7 @@ pub unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 pub(super) unsafe fn check_secure() -> bool {
-    unsafe { reovim_write_secure(&raw const crate::command::ex_cmds_retired::reovim_write_host) }
+    unsafe { reovim_upcall_l4e_write_secure() }
 }
 pub(super) unsafe fn vim_tempname() -> *mut u8 {
     unsafe { crate::filesystem::tempdir::tempname() }

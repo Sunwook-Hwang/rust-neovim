@@ -4,10 +4,10 @@
 use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xstrdup},
-    command::file_edit::do_ecmd,
     garray::GArray,
     ui::retired::ui_call_error_exit,
     upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover,
+    upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as do_ecmd,
     upcalls_l5_input::{
         reovim_upcall_l5i_buf_vgetc as vgetc, reovim_upcall_l5i_os_breakcheck as os_breakcheck,
     },

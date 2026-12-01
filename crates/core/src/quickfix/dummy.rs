@@ -2,10 +2,10 @@
 use super::{Stack, jump, retired};
 use crate::{
     autocmd::{context, dispatch},
-    command::{directories, ranges::Exarg},
     garray::{self, string_len},
     options,
     storage::memfile::MemFile,
+    value::abi_types::Exarg,
     value::{
         expression::evaluator::{AutoCommandSave, BufferReference},
         window,
@@ -19,14 +19,8 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 }
 unsafe fn restore(start: *mut u8) {
     unsafe {
-        let now = crate::allocation::xmalloc(
-            crate::command::ex_docmd_retired::directory_native::CAPACITY,
-        )
-        .cast();
-        crate::command::ex_docmd_retired::directory_native::dirname(
-            now,
-            crate::command::ex_docmd_retired::directory_native::CAPACITY,
-        );
+        let now = crate::allocation::xmalloc(4096usize).cast();
+        crate::filesystem::operations::reovim_os_dirname(now, 4096usize);
         if !equal(start, now) {
             let w = retired::window_host();
             let mut e: Exarg = mem::zeroed();
@@ -35,7 +29,7 @@ unsafe fn restore(start: *mut u8) {
                 !(*field::<*mut u8>(*w.current_win(), crate::value::window::WIN_LOCALDIR))
                     .is_null(),
             )];
-            directories::reovim_ex_cd(&mut e);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
         }
         crate::allocation::xfree(now.cast());
     }
@@ -124,7 +118,7 @@ pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mu
             crate::storage::memline::native::check_need_swap(true);
             *field::<i32>(*w.current_buf(), crate::value::window::BUFFER_FLAGS) &= !FLAGS[0];
             let mut to_wipe: BufferReference = mem::zeroed();
-            let read = crate::command::ex_cmds_retired::readfile(
+            let read = crate::fileio::retired::c_readfile(
                 name,
                 ptr::null_mut(),
                 0,
@@ -157,10 +151,7 @@ pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mu
             }
             *field::<i32>(b, crate::value::window::BUFFER_FLAGS) |= FLAGS[0];
         }
-        crate::command::ex_docmd_retired::directory_native::dirname(
-            result,
-            crate::command::ex_docmd_retired::directory_native::CAPACITY,
-        );
+        crate::filesystem::operations::reovim_os_dirname(result, 4096usize);
         restore(start);
         if !window::reovim_bufref_valid((&mut original as *mut BufferReference).cast(), w) {
             return ptr::null_mut();

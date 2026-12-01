@@ -8,7 +8,6 @@ use super::{
     Search, builtins, clear_matches, get_prevcol_hl_flag, get_search_match_hl, init_search_hl,
     prepare_search_hl, prepare_search_hl_line, update_search_hl,
 };
-pub(super) use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_ex_setting_host};
 use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::highlight::core::retired::reovim_highlight_core_host;

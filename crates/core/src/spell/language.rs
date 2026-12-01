@@ -6,15 +6,14 @@ use super::{
     retired::{
         EVENT_SPELLFILEMISSING, UPD_NOT_VALID, UTF8PROC_CASEFOLD, curbuf_ptr, curwin_ptr,
         first_lang, firstwin_ptr, int_wordlist, option_host, reovim_allocation_host,
-        reovim_autocmd_dispatch_host, reovim_ex_service_host, reovim_regex_boundary_host,
-        reovim_spell_language_recursive, reovim_text_host, reovim_value_host, starting_ptr,
-        storage_buffer_host, utf8proc_decompose_char, window_host,
+        reovim_autocmd_dispatch_host, reovim_regex_boundary_host, reovim_spell_language_recursive,
+        reovim_text_host, reovim_value_host, starting_ptr, storage_buffer_host,
+        utf8proc_decompose_char, window_host,
     },
 };
 use crate::{
     allocation,
     autocmd::dispatch,
-    command::services,
     garray::{self, GArray},
     options,
     regex::{self, Prog, boundaries},
@@ -219,10 +218,7 @@ unsafe fn load(lang: *mut u8) {
                         c"')|set spell".as_ptr().cast(),
                     ],
                 );
-                services::reovim_do_cmdline_cmd(
-                    command.as_ptr(),
-                    &raw const reovim_ex_service_host,
-                );
+                crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(command.as_ptr());
             } else {
                 let enc = characters::encoding();
                 crate::message::smsg_fmt(

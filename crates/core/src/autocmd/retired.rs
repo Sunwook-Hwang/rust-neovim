@@ -44,10 +44,6 @@ unsafe extern "C" fn msg_putchar(a0: i32) {
     unsafe { crate::message::msg_putchar(a0) }
 }
 
-pub(super) use crate::command::ex_docmd_retired::do_cmdline;
-pub(super) use crate::command::ex_docmd_retired::expand_sfile;
-pub(super) use crate::command::ex_docmd_retired::get_pressedreturn;
-pub(super) use crate::command::ex_docmd_retired::set_pressedreturn;
 pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 pub(super) use crate::os_time::entry_os_now as os_now;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_check_timestamps as check_timestamps;
@@ -61,6 +57,11 @@ pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regfree as vim_regfree;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_pop as estack_pop;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push as estack_push;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as should_abort;
+pub(super) use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_do_cmdline as do_cmdline, reovim_upcall_l4e_expand_sfile as expand_sfile,
+    reovim_upcall_l4e_get_pressedreturn as get_pressedreturn,
+    reovim_upcall_l4e_set_pressedreturn as set_pressedreturn,
+};
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_redobuff as restoreRedobuff;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_redobuff as saveRedobuff;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;

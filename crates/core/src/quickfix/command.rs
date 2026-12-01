@@ -1,7 +1,7 @@
 //! Command selection and public value validation call canonical Quickfix owners.
 use super::{List, Stack, buffer, control, lifecycle, properties, retired};
 use crate::{
-    command::{lookup, ranges::Exarg},
+    value::abi_types::Exarg,
     value::{self, Value, window},
 };
 use core::{ffi::c_void, ptr};
@@ -52,7 +52,7 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
         let o = owner();
         let mut s = *o.global();
         assert!(!s.is_null());
-        if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             let w = *retired::window_host().current_win();
             s = *field(
                 w,
@@ -75,7 +75,7 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
 unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
     unsafe {
         let mut s = *owner().global();
-        if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             let wh = retired::window_host();
             s = lifecycle::reovim_qf_location(*wh.current_win());
             *w = *wh.current_win();

@@ -106,10 +106,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                 if *slot::<i32>(*w.current_win(), crate::value::window::WIN_PREVIEW) == 0 {
                     full = crate::paths::full_name_save(filename, false);
                     filename = full;
-                    crate::command::printing::reovim_tag_prepare_preview(
-                        true,
-                        &raw const super::retired::reovim_printing_host,
-                    );
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
                 }
             }
             if *w.postponed_split() != 0
@@ -160,14 +157,13 @@ pub(crate) unsafe fn reovim_tag_jump(
                 };
             }
             if getfile == 8 {
-                getfile = crate::command::write_commands::reovim_write_getfile(
+                getfile = crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
                     0,
                     filename,
                     ptr::null_mut(),
                     true,
                     0,
                     force != 0,
-                    &raw const super::retired::reovim_write_host,
                 );
             }
             *super::retired::keep_help_flag_ptr() = false;
@@ -276,7 +272,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                     *s.smartcase().cast_mut() = old_scs;
                     crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
                 } else {
-                    let secure = super::retired::reovim_write_host.secure();
+                    let secure = (&raw mut crate::startup::globals_retired::secure).cast::<i32>();
                     let old_secure = *secure;
                     *secure = 1;
                     *super::retired::sandbox_ptr() += 1;
@@ -284,10 +280,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                     (*cursor).line = 1;
                     (*cursor).col = 0;
                     (*cursor).extra = 0;
-                    crate::command::services::reovim_do_cmdline_cmd(
-                        pattern,
-                        &raw const super::retired::reovim_ex_service_host,
-                    );
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(pattern);
                     ret = 1;
                     if *secure == 2 {
                         crate::message::reovim_wait_return(1, m);
@@ -297,10 +290,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                 }
                 *super::retired::magic_overruled_ptr() = old_magic;
                 if flags != 0 {
-                    crate::command::settings::reovim_set_no_hlsearch(
-                        old_highlight,
-                        &raw const super::retired::reovim_ex_setting_host,
-                    );
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(old_highlight);
                 }
                 if getfile == -1 {
                     ret = 1;

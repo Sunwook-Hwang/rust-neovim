@@ -105,7 +105,7 @@ pub(super) unsafe extern "C" fn free_operatorfunc_option() {
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_free_tagfunc_option as free_tagfunc_option;
 #[cfg(feature = "exitfree")]
 pub(super) unsafe extern "C" fn free_findfunc_option() {
-    unsafe { crate::command::ex_docmd_retired::free_findfunc_option() }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_free_findfunc_opt() }
 }
 
 #[inline]

@@ -132,10 +132,6 @@ impl Host {
         (&raw const retired::reovim_window_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn services(&self) -> *const crate::command::services::ServiceHost {
-        (&raw const retired::reovim_ex_service_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn fold_open(&self) -> unsafe extern "C" fn() {
         retired::foldOpenCursor
     }
@@ -1170,7 +1166,7 @@ unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) ->
             let len = garray::string_len(name) + 24;
             let cmd = allocation::reovim_xmallocz(len, h.allocation()).cast::<u8>();
             snprintf(cmd, len, c"e +%lld %s".as_ptr().cast(), line as i64, name);
-            crate::command::services::reovim_do_cmdline_cmd(cmd, h.services());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd);
             (*h.allocation()).free(cmd.cast());
         }
         (h.fold_open())();

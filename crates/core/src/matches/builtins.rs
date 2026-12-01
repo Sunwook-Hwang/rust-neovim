@@ -488,10 +488,9 @@ pub unsafe fn ex_match(e: *mut Exarg) {
                 if (*e).skip == 0 {
                     if *end != 0 && !ends(*crate::text::reovim_text_skipwhite(end.add(1))) {
                         allocation::reovim_xfree(group.cast(), allocation_host());
-                        (*e).errmsg = crate::command::services::reovim_ex_errmsg(
+                        (*e).errmsg = crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
                             trailing_error(),
                             end,
-                            services_host(),
                         );
                         return;
                     }
@@ -516,6 +515,6 @@ pub unsafe fn ex_match(e: *mut Exarg) {
                 }
             }
         }
-        (*e).nextcmd = crate::command::arguments::reovim_cmd_find_nextcmd(end);
+        (*e).nextcmd = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(end);
     }
 }

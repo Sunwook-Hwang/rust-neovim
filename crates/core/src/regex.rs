@@ -6244,7 +6244,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_sub_error(kind: i32) {
     }
 }
 pub(crate) unsafe extern "C" fn reovim_regex_sub_evaluate(s: *mut u8) -> *mut u8 {
-    unsafe { crate::command::ex_docmd_retired::setting_native::evaluate(s, true, false) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_setting_eval(s, true, false) }
 }
 unsafe extern "C" fn reovim_regex_rem_backslash(p: *const u8) -> bool {
     unsafe { *p == b'\\' && *p.add(1) != 0 }

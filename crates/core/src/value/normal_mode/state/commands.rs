@@ -59,7 +59,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let b = &*crate::input::state::state_hf::buffers();
         let _reader = &*crate::input::buffer::buffer_hf::reader();
-        let m = &*h.messages();
+        let _m = &*h.messages();
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
         *crate::input::buffer::buffer_hf::allow_keys() += 1;
         *h.did_cursorhold() = true;
@@ -144,7 +144,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                     crate::command::lifecycle::reovim_cmd_sleep(
                         i64::from(wait.min(50)),
                         false,
-                        m.sleep_host(),
+                        &raw const crate::command::ex_docmd_retired::reovim_quit_host,
                     );
                     wait -= 50;
                 }

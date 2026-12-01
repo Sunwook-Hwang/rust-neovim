@@ -526,3 +526,11 @@ pub static mut Versions: [*mut u8; 5] = [
 #[allow(non_upper_case_globals)]
 #[unsafe(no_mangle)]
 pub static mut longVersion: *mut u8 = c"NVIM v0.12.5".as_ptr().cast_mut().cast();
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Replacement {
+    pub sub: *mut u8,
+    pub timestamp: i64,
+    pub additional_data: *mut c_void,
+}

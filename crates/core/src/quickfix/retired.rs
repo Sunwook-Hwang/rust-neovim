@@ -36,11 +36,6 @@ use core::{
 pub(super) use crate::autocmd::retired::{
     reovim_autocmd_context_host, reovim_autocmd_dispatch_host,
 };
-pub(super) use crate::command::ex_cmds_retired::{
-    reovim_buffer_command_host, retired_check_secure as check_secure,
-};
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_lookup_host;
-pub(super) use crate::command::help::retired::reovim_help_host;
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
 pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
@@ -48,6 +43,7 @@ pub(super) use crate::regex::reovim_regex_boundary_host;
 pub(super) use crate::search::patterns::retired::{reovim_search_host, reovim_search_state_host};
 pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,

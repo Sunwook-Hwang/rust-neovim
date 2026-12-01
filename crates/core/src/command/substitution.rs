@@ -1,18 +1,12 @@
 //! Replacement ownership, substitute flags and shell redirection builders.
 use super::ex_cmds_retired::substitution_native as native;
+pub use crate::value::abi_types::Replacement;
 use crate::{
     allocation::{AllocationHost, reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
     garray::string_len,
     text::{reovim_text_skiptowhite, reovim_text_strlcat, reovim_text_strlcpy},
 };
-use core::{ffi::c_void, ptr};
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Replacement {
-    pub sub: *mut u8,
-    pub timestamp: i64,
-    pub additional_data: *mut c_void,
-}
+use core::ptr;
 #[repr(C)]
 pub struct Flags {
     pub do_all: bool,

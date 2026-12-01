@@ -142,7 +142,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
             Some(b's') => crate::command::lifecycle::reovim_cmd_sleep(
                 i64::from((*cap).count_one.wrapping_mul(1000)),
                 false,
-                m.sleep_host(),
+                &raw const crate::command::ex_docmd_retired::reovim_quit_host,
             ),
             Some(b'a') => crate::value::normal_mode::retired::callbacks::ascii_info(),
             Some(b'8') => {

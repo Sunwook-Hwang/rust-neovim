@@ -4,7 +4,6 @@ use super::{
 };
 use crate::{
     autocmd::{context, dispatch},
-    command::{directories, ranges::Exarg, substitution},
     fold, fuzzy,
     garray::string_len,
     message,
@@ -12,6 +11,7 @@ use crate::{
     search::patterns::state,
     storage::memline,
     text,
+    value::abi_types::Exarg,
     value::{expression::evaluator::AutoCommandSave, window},
 };
 use core::{ffi::c_void, mem, ptr};
@@ -272,7 +272,7 @@ unsafe fn matches(
                     }
                 }
             }
-            crate::command::help::retired::line_breakcheck();
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
             if *retired::got_int_ptr() {
                 break;
             }
@@ -299,7 +299,7 @@ unsafe fn jump_match(
             let mut e: Exarg = mem::zeroed();
             e.arg = dir;
             e.cmdidx = dummy::IDS[1];
-            directories::reovim_ex_cd(&mut e);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
         }
     }
 }
@@ -316,7 +316,11 @@ unsafe fn arguments(e: *mut Exarg, a: *mut Arguments) -> i32 {
         } else {
             i32::MAX
         };
-        let p = substitution::reovim_vimgrep_pattern((*e).arg, &mut (*a).pattern, &mut (*a).flags);
+        let p = crate::upcalls_l4_eval::reovim_upcall_l4e_vimgrep_pattern(
+            (*e).arg,
+            &mut (*a).pattern,
+            &mut (*a).flags,
+        );
         if p.is_null() {
             vgr_error(1, ptr::null());
             return 0;
@@ -351,18 +355,9 @@ unsafe fn files(
         let w = retired::window_host();
         let mut id = (*super::reovim_qf_current_list(s)).id;
         let mut duplicate = false;
-        let start = crate::allocation::xmalloc(
-            crate::command::ex_docmd_retired::directory_native::CAPACITY,
-        )
-        .cast();
-        let now = crate::allocation::xmalloc(
-            crate::command::ex_docmd_retired::directory_native::CAPACITY,
-        )
-        .cast();
-        crate::command::ex_docmd_retired::directory_native::dirname(
-            start,
-            crate::command::ex_docmd_retired::directory_native::CAPACITY,
-        );
+        let start = crate::allocation::xmalloc(4096usize).cast();
+        let now = crate::allocation::xmalloc(4096usize).cast();
+        crate::filesystem::operations::reovim_os_dirname(start, 4096usize);
         let mut seconds = 0i64;
         let mut status = 1;
         for i in 0..(*a).count {
@@ -411,7 +406,7 @@ unsafe fn files(
                         dummy::wipe(b, start);
                         b = ptr::null_mut();
                     } else {
-                        if (*crate::command::ex_cmds_retired::shell_native::modifiers()).flags
+                        if *(&raw const crate::startup::globals_retired::cmdmod).cast::<i32>()
                             & FLAGS[3]
                             == 0
                             || matches!(
@@ -495,7 +490,7 @@ unsafe fn execute(e: *mut Exarg) {
             let mut redraw = false;
             let mut first = ptr::null_mut();
             let status = files(win, s, &mut a, &mut redraw, &mut first, &mut target);
-            crate::command::help::retired::FreeWild(a.count, a.names);
+            crate::paths::retired::entry_free_wild(a.count, a.names);
             if status == 0 {
                 super::reovim_qf_decrement_busy(owner);
             } else {

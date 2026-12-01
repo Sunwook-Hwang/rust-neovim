@@ -145,7 +145,7 @@ pub(super) unsafe extern "C" fn reovim_search_redraw() {
 }
 
 pub(super) unsafe extern "C" fn reovim_search_set_highlight(flag: bool) {
-    unsafe { crate::command::ex_docmd_retired::set_no_hlsearch(flag) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(flag) }
 }
 
 pub(super) unsafe extern "C" fn reovim_search_infercase() -> bool {
@@ -340,7 +340,7 @@ pub(super) unsafe extern "C" fn reovim_path_prepare(kind: i32) {
         let curwin = *(&raw const globals::curwin).cast::<*mut c_void>();
         match kind {
             0 => {
-                crate::command::ex_cmds_retired::retired_prepare_tagpreview(true);
+                crate::upcalls_l4_eval::reovim_upcall_l4e_prepare_tagpreview(true);
             }
             1 => {
                 *curwin.cast::<u8>().add(WIN_W_P_SCB).cast::<i32>() = 0;
@@ -363,7 +363,7 @@ pub(super) unsafe extern "C" fn reovim_path_getfile(
     force: bool,
 ) -> bool {
     unsafe {
-        crate::command::ex_cmds_retired::retired_getfile(
+        crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
             number,
             name,
             ptr::null_mut(),

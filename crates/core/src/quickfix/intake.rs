@@ -4,10 +4,10 @@ use crate::ffi::libc_ext::atoi;
 use crate::ffi::libc_ext::snprintf;
 use crate::{
     autocmd::dispatch,
-    command::{lookup, ranges::Exarg},
     options::{self, OptionData, OptionString, OptionValue},
     storage::memline::Lines,
     text,
+    value::abi_types::Exarg,
     value::{self, Value, window},
 };
 use core::{ffi::c_void, ptr};
@@ -133,10 +133,7 @@ unsafe fn file(e: *mut Exarg) {
         } else {
             *retired::p_menc_ptr()
         };
-        let win = if lookup::reovim_cmd_is_loclist(
-            (*e).cmdidx,
-            &raw const retired::reovim_ex_lookup_host,
-        ) {
+        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             *w.current_win()
         } else {
             ptr::null_mut()

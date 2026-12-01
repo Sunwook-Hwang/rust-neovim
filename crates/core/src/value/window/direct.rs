@@ -1541,19 +1541,15 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn command(&self, cmd: *const u8) {
         unsafe {
-            crate::command::services::reovim_do_cmdline_cmd(
-                cmd,
-                &raw const super::reovim_ex_service_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd);
         }
     }
     #[inline]
     pub(crate) unsafe fn buffer_trailing_error(&self, argument: *mut u8) -> *mut u8 {
         unsafe {
-            crate::command::services::reovim_ex_errmsg(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
                 c"E488: Trailing characters: %s".as_ptr().cast(),
                 argument,
-                &raw const super::reovim_ex_service_host,
             )
         }
     }
@@ -1818,10 +1814,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn close_current_tab(&self) {
         unsafe {
-            crate::command::navigation::reovim_ex_close_tab(
-                1,
-                &raw const super::reovim_ex_navigation_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
         }
     }
     #[inline]
@@ -1859,22 +1852,12 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn can_abandon(&self, b: *mut c_void, force: bool) -> bool {
-        unsafe {
-            crate::command::buffer_commands::reovim_cmd_can_abandon(
-                b,
-                force,
-                &raw const super::reovim_buffer_command_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(b, force) }
     }
     #[inline]
     pub(crate) unsafe fn dialog_changed(&self, b: *mut c_void) {
         unsafe {
-            crate::command::buffer_commands::reovim_cmd_dialog_changed(
-                b,
-                false,
-                &raw const super::reovim_buffer_command_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_dialog_changed(b, false);
         }
     }
     #[inline]
@@ -1915,7 +1898,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn edit_filename(&self, name: *const u8) -> i32 {
         unsafe {
-            crate::command::file_edit::do_ecmd(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
                 0,
                 name.cast_mut(),
                 ptr::null_mut(),
@@ -1947,7 +1930,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn edit_scratch(&self, number: i32) -> i32 {
         unsafe {
-            crate::command::file_edit::do_ecmd(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
                 number,
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -1998,22 +1981,19 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn new_tab_command(&self) {
         unsafe {
-            crate::command::navigation::reovim_ex_new_tab(
-                &raw const super::reovim_ex_navigation_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_new_tab();
         }
     }
     #[inline]
     pub(crate) unsafe fn get_file(&self, number: i32, mark: i32, line: i32, force: i32) -> i32 {
         unsafe {
-            crate::command::write_commands::reovim_write_getfile(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
                 number,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 mark != 0,
                 line,
                 force != 0,
-                &raw const super::reovim_write_host,
             )
         }
     }
@@ -2028,7 +2008,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn empty_edit(&self, force: i32, window: *mut c_void) -> i32 {
         unsafe {
-            crate::command::file_edit::do_ecmd(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
                 0,
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -2125,12 +2105,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn close_terminal_dialog(&self, buffer: *mut c_void) -> bool {
-        unsafe {
-            crate::command::buffer_commands::reovim_cmd_close_terminal(
-                buffer,
-                &raw const super::reovim_buffer_command_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn completion_fuzzy_match(&self, name: *mut u8, pattern: *mut u8) -> i32 {
@@ -2195,9 +2170,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn write_check_secure(&self) -> bool {
-        unsafe {
-            crate::command::write_commands::reovim_write_secure(&raw const super::reovim_write_host)
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() }
     }
     #[inline]
     pub(crate) unsafe fn write_skip_file(

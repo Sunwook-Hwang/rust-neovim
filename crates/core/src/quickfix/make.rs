@@ -1,12 +1,7 @@
 //! Make/external grep command construction and cleanup retain Native ownership.
 use super::{command, intake, jump, properties, render, retired, window_state};
 use crate::ffi::libc_ext::snprintf;
-use crate::{
-    autocmd::dispatch,
-    command::{buffer_commands, ranges::Exarg, shell_controller, substitution},
-    garray::string_len,
-    message,
-};
+use crate::{autocmd::dispatch, garray::string_len, message, value::abi_types::Exarg};
 use core::{ffi::c_void, ptr};
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
@@ -43,7 +38,12 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
             *retired::p_shq_ptr(),
         );
         if **retired::p_sp_ptr() != 0 {
-            substitution::reovim_filter_append_redir(out, len, *retired::p_sp_ptr(), file);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_filter_append_redir(
+                out,
+                len,
+                *retired::p_sp_ptr(),
+                file,
+            );
         }
         let m = &raw const retired::reovim_message_core_host;
         if *retired::reovim_message_core_host.column() == 0 {
@@ -58,7 +58,7 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
 unsafe fn errorfile() -> *mut u8 {
     unsafe {
         if **retired::p_mef_ptr() == 0 {
-            let p = crate::command::ex_cmds_retired::vim_tempname();
+            let p = crate::fileio::retired::c_vim_tempname();
             if p.is_null() {
                 crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
             }
@@ -158,22 +158,19 @@ unsafe fn run(e: *mut Exarg) {
         if !au.is_null() && event(false) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
             return;
         }
-        let win = if crate::command::lookup::reovim_cmd_is_loclist(
-            (*e).cmdidx,
-            &raw const retired::reovim_ex_lookup_host,
-        ) {
+        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             *w.current_win()
         } else {
             ptr::null_mut()
         };
-        buffer_commands::reovim_cmd_autowrite_all(&raw const retired::reovim_buffer_command_host);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all();
         let file = errorfile();
         if file.is_null() {
             return;
         }
-        crate::command::ex_cmds_retired::os_remove(file);
+        crate::filesystem::operations::reovim_os_remove(file);
         let cmd = full_command((*e).arg, file);
-        shell_controller::reovim_do_shell(cmd, 0);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_shell(cmd, 0);
         super::reovim_qf_increment_busy(owner);
         let format = if IDS[..2].contains(&(*e).cmdidx) {
             *retired::p_efm_ptr()
@@ -219,7 +216,7 @@ unsafe fn run(e: *mut Exarg) {
             }
         }
         super::reovim_qf_decrement_busy(owner);
-        crate::command::ex_cmds_retired::os_remove(file);
+        crate::filesystem::operations::reovim_os_remove(file);
         crate::allocation::xfree(file.cast());
         crate::allocation::xfree(cmd.cast());
     }

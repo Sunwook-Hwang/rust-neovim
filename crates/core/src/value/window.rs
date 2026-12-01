@@ -314,10 +314,6 @@ unsafe fn get_framelayout(h: &WindowHost, fr: *mut c_void, l: *mut List, outer: 
 }
 export!(reovim_get_framelayout,get_framelayout,(fr:*mut c_void,l:*mut List,outer:bool)->());
 pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
-pub(super) use crate::command::ex_cmds_retired::reovim_buffer_command_host;
-pub(super) use crate::command::ex_cmds_retired::reovim_write_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_navigation_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
 #[cfg(unix)]
 use crate::ffi::libc_ext::{getgid, getuid};
 use crate::ffi::libc_ext::{qsort, strtol};

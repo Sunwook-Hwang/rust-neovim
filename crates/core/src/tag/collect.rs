@@ -109,7 +109,7 @@ unsafe fn add(
             *record.add(len) = b'@';
             let lang = ptr::addr_of!((*s).language).cast::<u8>();
             ptr::copy_nonoverlapping(lang, record.add(len + 1), crate::text::length(lang) + 1);
-            let rank = crate::command::help::reovim_help_heuristic(
+            let rank = crate::upcalls_l4_eval::reovim_upcall_l4e_help_heuristic(
                 (*t).name,
                 if (*a).regexp { (*a).offset } else { 0 },
                 !(*a).exact_case,

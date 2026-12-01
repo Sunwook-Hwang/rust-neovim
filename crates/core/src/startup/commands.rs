@@ -4,9 +4,9 @@
 use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::xfree,
-    command::services::do_cmdline_cmd,
     environment::access::os_getenv,
     upcalls_l3::reovim_upcall_l3_qf_jump as qf_jump,
+    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
     upcalls_l4_eval::{
         reovim_upcall_l4e_estack_pop as estack_pop, reovim_upcall_l4e_estack_push as estack_push,
     },

@@ -210,7 +210,6 @@ pub struct SortItem {
     index: i32,
 }
 pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> i32;
-pub(super) use crate::command::ex_cmds_retired::reovim_write_host;
 #[cfg(unix)]
 pub(super) use crate::ffi::libc_ext::readlink;
 pub(super) use crate::ffi::libc_ext::{fclose, fread, strcoll, strtod};

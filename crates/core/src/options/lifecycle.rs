@@ -74,7 +74,7 @@ lifecycle!(reovim_did_set_title_icon,(args:*mut OptionSet)->*const u8,h,{let _=(
 lifecycle!(reovim_did_set_modifiable,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);reovim_redraw_titles();ptr::null()});
 lifecycle!(reovim_did_set_eof_eol_fixeol_bomb,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);reovim_redraw_titles();ptr::null()});
 lifecycle!(reovim_did_set_autochdir,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();ptr::null()});
-lifecycle!(reovim_did_set_hlsearch,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);crate::command::ex_docmd_retired::set_no_hlsearch(false);ptr::null()});
+lifecycle!(reovim_did_set_hlsearch,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(false);ptr::null()});
 lifecycle!(reovim_did_set_langremap,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);*(&raw mut crate::startup::globals_retired::p_lnr).cast::<i32>()=i32::from(*(&raw mut crate::startup::globals_retired::p_lrm).cast::<i32>()==0);ptr::null()});
 lifecycle!(reovim_did_set_langnoremap,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);*(&raw mut crate::startup::globals_retired::p_lrm).cast::<i32>()=i32::from(*(&raw mut crate::startup::globals_retired::p_lnr).cast::<i32>()==0);ptr::null()});
 lifecycle!(reovim_did_set_foldlevel,(args:*mut OptionSet)->*const u8,h,{let _=args;h.new_fold_level();ptr::null()});

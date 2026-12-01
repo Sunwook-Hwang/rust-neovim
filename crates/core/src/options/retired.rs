@@ -359,18 +359,18 @@ pub(crate) unsafe extern "C" fn vim_strsize(a0: *const u8) -> i32 {
 pub(crate) unsafe extern "C" fn aborting() -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() }
 }
-pub(crate) use crate::command::help::retired::cleanup_help_tags;
 pub(crate) use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_buf_adjust as diff_buf_adjust;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffanchors_changed as diffanchors_changed;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cleanup_help_tags as cleanup_help_tags;
 pub(crate) unsafe extern "C" fn excmd_get_argt(a0: i32) -> u32 {
-    unsafe { crate::command::ex_docmd_retired::excmd_get_argt(a0) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_argt(a0) }
 }
 pub(crate) unsafe extern "C" fn excmd_get_cmdidx(a0: *const u8, a1: usize) -> i32 {
-    unsafe { crate::command::ex_docmd_retired::excmd_get_cmdidx(a0, a1) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_excmd_get_cmdidx(a0, a1) }
 }
 pub(crate) unsafe extern "C" fn execute_cmd(a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32 {
-    unsafe { crate::command::ex_docmd_retired::execute_cmd(a0.cast(), a1, a2) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_execute_cmd(a0, a1, a2) }
 }
 pub(crate) unsafe extern "C" fn expand_argopt(
     a0: *mut u8,
@@ -379,7 +379,7 @@ pub(crate) unsafe extern "C" fn expand_argopt(
     a3: *mut *mut *mut u8,
     a4: *mut i32,
 ) -> i32 {
-    unsafe { crate::command::ex_docmd_retired::expand_argopt(a0, a1, a2.cast(), a3, a4) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_argopt(a0, a1, a2.cast(), a3, a4) }
 }
 pub(crate) unsafe extern "C" fn expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8 {
     unsafe { crate::environment::expand::expand_env_save_opt_c(a0.cast_const().cast(), a1) }
@@ -389,7 +389,7 @@ pub(crate) unsafe extern "C" fn expand_findfunc(
     a1: *mut *mut *mut u8,
     a2: *mut i32,
 ) -> i32 {
-    unsafe { crate::command::ex_docmd_retired::expand_findfunc(a0, a1, a2) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_findfunc(a0, a1, a2) }
 }
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
 pub(crate) unsafe extern "C" fn expand_tags(
@@ -408,7 +408,7 @@ pub(crate) unsafe extern "C" fn find_help_tags(
     a2: *mut *mut *mut u8,
     a3: bool,
 ) -> i32 {
-    unsafe { crate::command::help::retired::find_help_tags(a0, a1, a2, a3) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_find_help_tags(a0, a1, a2, a3) }
 }
 pub(crate) use crate::options::option_retired::c_find_option_len as find_option_len;
 pub(crate) use crate::options::option_retired::c_get_option as get_option;
@@ -425,14 +425,14 @@ pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as 
 pub(crate) use crate::options::option_retired::c_reovim_paste_strings as reovim_paste_strings;
 pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd as set_context_in_runtime_cmd;
 pub(crate) unsafe extern "C" fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8 {
-    unsafe { crate::command::ex_docmd_retired::skip_cmd_arg(a0, a1) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_skip_cmd_arg(a0, a1) }
 }
 use crate::upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as source_runtime_vim_lua;
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show;
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show;
 pub(crate) unsafe extern "C" fn undo_cmdmod(a0: *mut c_void) {
-    unsafe { crate::command::ex_docmd_retired::undo_cmdmod(a0.cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_undo_cmdmod(a0) }
 }
 pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 pub(crate) use crate::environment::runtime::reovim_vim_getenv as vim_getenv;

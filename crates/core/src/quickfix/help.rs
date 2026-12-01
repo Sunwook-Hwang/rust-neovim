@@ -2,10 +2,10 @@
 use super::{List, Stack, buffer, command, flow, intake, jump, open, properties, render, retired};
 use crate::{
     autocmd::dispatch,
-    command::{lookup, ranges::Exarg},
     garray::string_len,
     options::{self, OptionData, OptionString, OptionValue},
     regex::{self, Match},
+    value::abi_types::Exarg,
 };
 use core::{
     ffi::{c_char, c_void},
@@ -43,27 +43,38 @@ unsafe fn location(new: *mut bool) -> *mut Stack {
 }
 unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
     unsafe {
-        let help = &retired::reovim_help_host;
-        let fd = crate::command::help::retired::os_fopen(name, c"r".as_ptr().cast());
+        let fd = crate::filesystem::descriptors::reovim_os_fopen(name, c"r".as_ptr().cast());
         if fd.is_null() {
             return;
         }
         let mut line = 1i32;
-        while !crate::command::help::retired::vim_fgets(help.io(), help.io_size() as i32, fd)
-            && !*retired::got_int_ptr()
+        while !crate::fileio::stdio::vim_fgets(
+            (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+            1025,
+            fd,
+        ) && !*retired::got_int_ptr()
         {
             if regex::reovim_vim_regexec_string(
                 m,
-                help.io(),
+                (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
                 0,
                 false,
                 &raw const crate::regex::reovim_regex_host,
             ) {
-                let mut n = string_len(help.io());
+                let mut n =
+                    string_len((&raw mut crate::startup::globals_retired::IObuff).cast::<u8>());
                 // Native compares plain char; retain the platform's signedness for high bytes.
-                while n > 0 && (i32::from(*help.io().add(n - 1) as c_char)) <= i32::from(b' ') {
+                while n > 0
+                    && (i32::from(
+                        *(&raw mut crate::startup::globals_retired::IObuff)
+                            .cast::<u8>()
+                            .add(n - 1) as c_char,
+                    )) <= i32::from(b' ')
+                {
                     n -= 1;
-                    *help.io().add(n) = 0;
+                    *(&raw mut crate::startup::globals_retired::IObuff)
+                        .cast::<u8>()
+                        .add(n) = 0;
                 }
                 if flow::reovim_qf_add_entry(
                     list,
@@ -71,11 +82,17 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                     name,
                     ptr::null_mut(),
                     0,
-                    help.io(),
+                    (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
                     line,
                     0,
-                    (*m).start[0].offset_from(help.io()) as i32 + 1,
-                    (*m).end[0].offset_from(help.io()) as i32 + 1,
+                    (*m).start[0].offset_from(
+                        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+                    ) as i32
+                        + 1,
+                    (*m).end[0].offset_from(
+                        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
+                    ) as i32
+                        + 1,
                     0,
                     ptr::null_mut(),
                     0,
@@ -89,20 +106,20 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                 }
             }
             line = line.wrapping_add(1);
-            crate::command::help::retired::line_breakcheck();
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
         }
-        crate::command::help::retired::fclose(fd);
+        crate::ffi::libc_ext::fclose(fd);
     }
 }
 unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u8) {
     unsafe {
-        crate::command::help::retired::add_pathsep(dir);
+        crate::paths::retired::entry_add_pathsep(dir);
         let suffix = b"doc/*.\\(txt\\|??x\\)\0";
         ptr::copy_nonoverlapping(suffix.as_ptr(), dir.add(string_len(dir)), suffix.len());
         let mut count = 0;
         let mut names = ptr::null_mut();
         let mut pattern = dir;
-        if crate::command::help::retired::gen_expand_wildcards(
+        if crate::paths::retired::entry_gen_expand_wildcards(
             1,
             &mut pattern,
             &mut count,
@@ -128,23 +145,27 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u
                 }
                 file(list, name, m);
             }
-            crate::command::help::retired::FreeWild(count, names);
+            crate::paths::retired::entry_free_wild(count, names);
         }
     }
 }
 unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
     unsafe {
-        let help = &retired::reovim_help_host;
-        let mut p = *help.runtime();
+        let mut p = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
         while *p != 0 && !*retired::got_int_ptr() {
             options::reovim_copy_option_part(
                 &mut p,
-                help.name(),
-                help.path_size(),
+                (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
+                4096,
                 c",".as_ptr().cast_mut().cast(),
                 retired::option_host() as *const _,
             );
-            directory(list, help.name(), m, lang);
+            directory(
+                list,
+                (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
+                m,
+                lang,
+            );
         }
     }
 }
@@ -178,11 +199,11 @@ unsafe fn execute(e: *mut Exarg) {
         let saved = *retired::p_cpo_ptr();
         *retired::p_cpo_ptr() = retired::option_host().empty();
         let mut new = false;
-        if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
             s = location(&mut new);
         }
         super::reovim_qf_increment_busy(owner);
-        let lang = crate::command::help::reovim_help_language((*e).arg);
+        let lang = crate::upcalls_l4_eval::reovim_upcall_l4e_help_language((*e).arg);
         let mut m: Match = mem::zeroed();
         m.prog = regex::reovim_vim_regcomp(
             (*e).arg,

@@ -2492,10 +2492,9 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                 }
             } else {
                 code = 13;
-                crate::command::lifecycle::reovim_cmd_sleep(
+                crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_sleep(
                     i64::from(*h.message_wait()),
                     true,
-                    h.sleep_host(),
                 );
             }
         }

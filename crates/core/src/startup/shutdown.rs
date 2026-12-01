@@ -44,11 +44,6 @@ use crate::{
         block_autocmds,
         retired::{autocmd_free_all_mem, free_all_autocmds},
     },
-    command::{
-        ex_cmds_retired::{free_prev_shellcmd, retired_sub_set_replacement},
-        ex_docmd_retired::{do_cmdline_cmd, free_cd_dir},
-        substitution::Replacement,
-    },
     compositor::retired::entry_ui_comp_free_all_mem as ui_comp_free_all_mem,
     decoration_provider::{decor_free_all_mem, reovim_message_core_host},
     diff::retired::diff_clear,
@@ -85,6 +80,12 @@ use crate::{
     upcalls_l4_eval::{
         reovim_upcall_l4e_alist_clear as alist_clear, reovim_upcall_l4e_ex_comclear as ex_comclear,
     },
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
+        reovim_upcall_l4e_free_cd_dir as free_cd_dir,
+        reovim_upcall_l4e_free_prev_shellcmd as free_prev_shellcmd,
+        reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement,
+    },
     upcalls_l5_edit::reovim_upcall_l5e_m_free_all as free_all_marks,
     upcalls_l5_input::{
         reovim_upcall_l5i_buf_close_all_scripts as close_all_scripts,
@@ -97,6 +98,7 @@ use crate::{
         reovim_upcall_l5i_reg_set_expr_line as set_expr_line,
     },
     upcalls_l6_ui::{reovim_upcall_l6u_cl_free_all_mem, reovim_upcall_l6u_free_all_mem},
+    value::abi_types::Replacement,
     value::{
         context::ctx_free_all, expression::evaluator::retired::eval_clear,
         window::eval_retired::REOVIM_WINDOW_HOST,

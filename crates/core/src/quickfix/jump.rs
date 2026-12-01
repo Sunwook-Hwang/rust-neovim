@@ -4,7 +4,6 @@ use super::{
     window_state,
 };
 use crate::{
-    command::{buffer_commands, file_edit},
     fold,
     garray::string_len,
     search::patterns,
@@ -173,12 +172,14 @@ unsafe fn edit_buffer(
         let id = (*l).id;
         let mut result = 1;
         if (*e).kind == 1 {
-            let buffers = (*crate::command::ex_docmd_retired::normal_native::lifecycle()).buffers();
-            if !buffer_commands::reovim_cmd_can_abandon(*w.current_buf(), force != 0, buffers) {
+            if !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(
+                *w.current_buf(),
+                force != 0,
+            ) {
                 reovim_buffer_current_no_write(retired::storage_buffer_host());
                 return 0;
             }
-            result = file_edit::reovim_do_ecmd(
+            result = crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
                 (*e).buffer,
                 ptr::null_mut(),
                 ptr::null_mut(),

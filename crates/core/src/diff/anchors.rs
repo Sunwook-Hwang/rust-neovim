@@ -1,8 +1,8 @@
 //! Resolve each diff anchor against the buffer and window that own its address.
 use super::DiffTabs;
 use crate::{
-    command::parser::reovim_get_address,
     options::{field, load},
+    upcalls_l4_eval::reovim_upcall_l4e_get_address as reovim_get_address,
 };
 use core::{ffi::c_void, ptr};
 

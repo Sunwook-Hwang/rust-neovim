@@ -12,12 +12,12 @@ use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_m_set_local as mark_set_local,
 };
 use crate::{
-    command::settings::set_no_hlsearch,
     garray::array_host,
     maps::{self, Map, Set},
     options::magic_isset,
     os_time::reovim_os_time as os_time,
     regex::direct::regtilde,
+    upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch as set_no_hlsearch,
     upcalls_l5_input::{
         reovim_upcall_l5i_h_clr as clr_history,
         reovim_upcall_l5i_h_get_array as hist_get_array_raw,
@@ -52,7 +52,6 @@ pub(super) struct Layout {
     pub(super) change_index: usize,
     pub(super) oldfiles: i32,
 }
-use crate::command::ex_cmds_retired::{retired_sub_get_replacement, retired_sub_set_replacement};
 use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
 use crate::upcalls_l3::{
     reovim_upcall_l3_get_search_pattern as entry_get_search_pattern,
@@ -60,6 +59,10 @@ use crate::upcalls_l3::{
     reovim_upcall_l3_set_last_used_pattern as set_last_used_pattern,
     reovim_upcall_l3_set_search_pattern as entry_set_search_pattern,
     reovim_upcall_l3_set_substitute_pattern as entry_set_substitute_pattern,
+};
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_sub_get_replacement as retired_sub_get_replacement,
+    reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement,
 };
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::typval_retired::reovim_value_host;
@@ -93,7 +96,7 @@ unsafe fn sub_set_replacement(p: Replacement) {
     unsafe {
         retired_sub_set_replacement(mem::transmute::<
             Replacement,
-            crate::command::substitution::Replacement,
+            crate::value::abi_types::Replacement,
         >(p))
     }
 }

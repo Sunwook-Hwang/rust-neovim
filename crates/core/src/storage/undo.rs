@@ -159,7 +159,8 @@ pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void, host: *const
             Some(0)
         } else if *h.sandbox() != 0 {
             Some(1)
-        } else if *h.textlock() != 0 || crate::command::ex_docmd_retired::expr_map_locked() {
+        } else if *h.textlock() != 0 || crate::upcalls_l4_eval::reovim_upcall_l4e_expr_map_locked()
+        {
             Some(2)
         } else {
             None

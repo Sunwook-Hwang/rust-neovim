@@ -6,7 +6,6 @@ use super::{
     params::StartupParams as Params, remote, scan, windows,
 };
 use crate::{
-    command::settings::{filetype_maybe_enable, filetype_plugin_enable},
     compositor::ui_comp_syn_init,
     diff::windows::diff_win_options,
     environment::stdpaths::appname_is_valid,
@@ -16,6 +15,10 @@ use crate::{
     syntax::direct::syn_maybe_enable,
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
     upcalls_l4_eval::reovim_upcall_l4e_load_plugins as load_plugins,
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_filetype_maybe_enable as filetype_maybe_enable,
+        reovim_upcall_l4e_filetype_plugin_enable as filetype_plugin_enable,
+    },
     upcalls_l5_cursor::{
         reovim_upcall_l5c_setmouse as setmouse, reovim_upcall_l5c_update_topline as update_topline,
     },

@@ -3,7 +3,6 @@
 #![allow(clippy::too_many_arguments)]
 use crate::{
     allocation::{self, AllocationHost},
-    command::settings::{self, SettingHost},
     highlight::core::Host as HighlightHost,
     highlight_group::{self, GroupHost, boundary},
     regex::{self, MultiMatch, Prog, RegexHost},
@@ -79,10 +78,6 @@ pub(crate) fn memline_host() -> *const memline::Host {
     (&raw const retired::reovim_memline_host).cast()
 }
 #[inline(always)]
-pub(crate) fn settings_host() -> *const SettingHost {
-    (&raw const retired::reovim_ex_setting_host).cast()
-}
-#[inline(always)]
 pub(crate) fn values_host() -> *const ValueHost {
     (&raw const retired::reovim_value_host).cast()
 }
@@ -152,10 +147,6 @@ pub(crate) fn windows_host() -> *const value::window::WindowHost {
 #[inline(always)]
 pub(crate) fn evaluator_cursor() -> *const value::expression::evaluator::cursor::CursorHost {
     (&raw const retired::reovim_cursor_builtin_host).cast()
-}
-#[inline(always)]
-pub(crate) fn services_host() -> *const crate::command::services::ServiceHost {
-    (&raw const retired::reovim_ex_service_host).cast()
 }
 #[inline(always)]
 pub(crate) fn conceal_scratch() -> *mut u8 {
@@ -465,7 +456,7 @@ pub unsafe fn next_search_hl(
                 if *called_error() > before || *interrupted() || timeout != 0 {
                     if s == global {
                         free_program((*s).regexp.prog);
-                        settings::reovim_set_no_hlsearch(true, settings_host())
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(true)
                     }
                     (*s).regexp.prog = ptr::null_mut();
                     (*s).line = 0;

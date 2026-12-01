@@ -6,20 +6,20 @@ use super::{
     retired::{
         BUF_ML_LINE_COUNT, IOSIZE, OPT_SPELL, OPT_SPELLLANG, UPD_NOT_VALID, UTF8PROC_CASEFOLD,
         curbuf_ptr, curwin_ptr, got_int_ptr, hash_host, iobuff_ptr, memline_host, option_host,
-        p_ws_ptr, reovim_allocation_host, reovim_ex_service_host, reovim_message_core_host,
-        reovim_printing_host, reovim_search_host, reovim_storage_change_host,
-        reovim_storage_undo_host, repl_from, repl_to, storage_buffer_host, utf8proc_decompose_char,
+        p_ws_ptr, reovim_allocation_host, reovim_message_core_host, reovim_search_host,
+        reovim_storage_change_host, reovim_storage_undo_host, repl_from, repl_to,
+        storage_buffer_host, utf8proc_decompose_char,
     },
 };
 use crate::{
     allocation,
-    command::{printing, ranges::Exarg, services},
     garray::GArray,
     hashtab, message,
     options::{self, OptionData, OptionValue},
     search::patterns,
     storage::{buffer, change, memline, undo},
     text, text_unicode,
+    value::abi_types::Exarg,
     value::mbyte::Position,
 };
 use core::{ffi::c_void, ptr};
@@ -491,7 +491,7 @@ unsafe fn ex_dump(e: *mut Exarg) {
         }
         let opts = option_host() as *const _;
         let language = options::reovim_get_option_value(OPT_SPELLLANG, 2, opts);
-        services::reovim_do_cmdline_cmd(c"new".as_ptr().cast(), &raw const reovim_ex_service_host);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"new".as_ptr().cast());
         options::reovim_set_option_value_give_err(
             OPT_SPELL,
             OptionValue {
@@ -541,8 +541,8 @@ unsafe fn replace(_e: *mut Exarg) {
         );
         let length = text::length(pattern);
         *p_ws_ptr() = 0;
-        *reovim_printing_host.substitutions() = 0;
-        *reovim_printing_host.sub_lines() = 0;
+        *(&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>() = 0;
+        *(&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>() = 0;
         (*cursor()).line = 0;
         loop {
             if *got_int_ptr()
@@ -600,23 +600,23 @@ unsafe fn replace(_e: *mut Exarg) {
                     &raw const reovim_storage_change_host,
                 );
                 if (*cursor()).line != previous {
-                    *reovim_printing_host.sub_lines() += 1;
+                    *(&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>() += 1;
                     previous = (*cursor()).line;
                 }
-                *reovim_printing_host.substitutions() += 1;
+                *(&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>() += 1;
             }
             (*cursor()).col += tolen as i32;
         }
         *p_ws_ptr() = i32::from(wrap);
         *cursor() = saved;
         allocation::reovim_xfree(pattern.cast(), &raw const reovim_allocation_host);
-        if *reovim_printing_host.substitutions() == 0 {
+        if *(&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>() == 0 {
             crate::message::semsg_fmt(
                 c"E753: Not found: %s".as_ptr().cast(),
                 &[crate::message::FormatArg::Str(repl_from)],
             );
         } else {
-            printing::reovim_sub_message(false, &raw const reovim_printing_host);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_sub_message(false);
         }
     }
 }

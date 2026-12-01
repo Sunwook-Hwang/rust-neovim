@@ -1263,7 +1263,7 @@ unsafe extern "C" fn reovim_text_gettext(a0: *const u8) -> *const u8 {
     }
 }
 unsafe extern "C" fn autowrite(a0: *mut c_void, a1: bool) -> i32 {
-    unsafe { crate::command::ex_cmds_retired::retired_autowrite(a0, a1) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_autowrite(a0, a1) }
 }
 unsafe extern "C" fn filemess(a0: *mut c_void, a1: *mut u8, a2: *mut u8) {
     unsafe {
@@ -1289,7 +1289,7 @@ pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffopt_hiddenoff as diffopt_
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_fio_flags as get_fio_flags;
 pub(crate) use crate::value::expression::evaluator::capture::capture_funcs_retired::execute_common;
 pub(crate) unsafe extern "C" fn get_local_additions() {
-    unsafe { crate::command::help::retired::get_local_additions() }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_get_local_additions() }
 }
 pub(crate) unsafe extern "C" fn grab_file_name(a0: i32, a1: *mut i32) -> *mut u8 {
     unsafe { crate::paths::file_search::grab_file_name(a0, a1) }

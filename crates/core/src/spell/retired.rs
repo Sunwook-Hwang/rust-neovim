@@ -56,8 +56,6 @@ use core::{
 };
 
 pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
-pub(super) use crate::command::ex_cmds_retired::reovim_printing_host;
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::regex::reovim_regex_boundary_host;

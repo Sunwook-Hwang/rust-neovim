@@ -13,7 +13,6 @@ use crate::{
 };
 use core::{ffi::c_void, mem, ptr};
 
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
 pub(super) use crate::grapheme::utf8proc_grapheme_break;
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;

@@ -2472,7 +2472,6 @@ use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
-use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::decoration_provider::reovim_message_core_host;
 use crate::fold::retired::{reovim_fold_host, reovim_fold_mutation_host};
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
@@ -2644,14 +2643,16 @@ unsafe extern "C" fn reovim_syntax_group_id(name: *const u8, len: usize) -> i32 
     }
 }
 unsafe extern "C" fn reovim_syntax_separate_nextcmd(eap: *mut c_void) {
-    unsafe { crate::command::filename::reovim_separate_nextcmd(eap.cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_separate_nextcmd(eap.cast()) }
 }
 unsafe extern "C" fn reovim_syntax_expand_filename(
     eap: *mut c_void,
     cmdlinep: *mut *mut u8,
     errormsgp: *mut *const u8,
 ) -> i32 {
-    unsafe { crate::command::filename::reovim_expand_filename(eap.cast(), cmdlinep, errormsgp) }
+    unsafe {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename(eap.cast(), cmdlinep, errormsgp)
+    }
 }
 unsafe extern "C" fn reovim_syntax_source(name: *mut u8) -> i32 {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_do_source(name, false, 0, ptr::null_mut()) }
@@ -6270,11 +6271,11 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn find_nextcmd(&self, p: *const u8) -> *mut u8 {
-        unsafe { crate::command::arguments::reovim_cmd_find_nextcmd(p) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(p) }
     }
     #[inline]
     unsafe fn check_nextcmd(&self, p: *mut u8) -> *mut u8 {
-        unsafe { crate::command::arguments::reovim_cmd_check_nextcmd(p) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_check_nextcmd(p) }
     }
     #[inline]
     unsafe fn unlet(&self, name: *const u8, len: usize, force: bool) -> i32 {
@@ -6315,9 +6316,7 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn command(&self, cmd: *const u8) -> i32 {
-        unsafe {
-            crate::command::services::reovim_do_cmdline_cmd(cmd, &raw const reovim_ex_service_host)
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd) }
     }
     #[inline]
     unsafe fn syntax_event(&self, name: *mut u8, buffer: *mut c_void) {

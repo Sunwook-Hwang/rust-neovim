@@ -8,10 +8,10 @@ use super::retired::{
 };
 use super::search::reovim_path_expand_option;
 use crate::allocation::{reovim_xfree, reovim_xmalloc};
-use crate::command::filename::reovim_eval_filename;
 use crate::garray::{GArray, reovim_ga_clear_strings, reovim_ga_concat_strings, reovim_ga_init};
 use crate::text::{length, reovim_text_strlcat, reovim_text_strlcpy};
 use crate::text_unicode::equals;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
 use crate::value::expression::text::reovim_concat_str;
 use core::{
     ffi::c_char,

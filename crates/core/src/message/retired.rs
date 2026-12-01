@@ -135,7 +135,6 @@ static mut MESSAGE_MULTILINE_BUFFER: [u8; 8192] = [0; 8192];
 
 use crate::autocmd::dispatch::direct::has_event;
 use crate::autocmd::retired::apply_autocmds_group;
-use crate::command::ex_docmd_retired::reovim_quit_host;
 use crate::environment::home::home_replace_save_c;
 use crate::event::loop_state::entry_loop_schedule_deferred;
 use crate::event::multiqueue::{Event, entry_multiqueue_process_events};
@@ -838,10 +837,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn ignored_keys(&self) -> [i32; 12] {
         IGNORED_KEYS
-    }
-    #[inline(always)]
-    pub(crate) fn sleep_host(&self) -> *const crate::command::lifecycle::LifecycleHost {
-        &raw const reovim_quit_host
     }
     #[inline(always)]
     pub(crate) fn do_redraw(&self) -> *mut bool {

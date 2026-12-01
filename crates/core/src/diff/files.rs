@@ -2,7 +2,6 @@
 use super::{DiffTabs, engine, hunk, patch};
 use crate::{
     allocation::xstrdup,
-    command::substitution::append_redir,
     environment::{reovim_os_env_exists as os_env_exists, reovim_os_unsetenv as os_unsetenv},
     fileio::vim_fgets,
     filesystem::{operations::reovim_os_remove as os_remove, reovim_os_fopen as os_fopen},
@@ -10,6 +9,7 @@ use crate::{
     linematch::File,
     options::{field, load, strings::reovim_free_string_option},
     os_shell::reovim_call_shell as call_shell,
+    upcalls_l4_eval::reovim_upcall_l4e_append_redir as append_redir,
     value::{
         expression::evaluator::vars::reovim_vars_diff,
         window::{control::frames_locked, reovim_buf_write},

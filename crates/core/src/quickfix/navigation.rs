@@ -251,7 +251,6 @@ unsafe fn view(split: bool) {
             navigation_error(0);
             return;
         }
-        let services = crate::command::ex_docmd_retired::normal_native::services();
         if split {
             jump::reovim_qf_jump_new(
                 s,
@@ -260,19 +259,15 @@ unsafe fn view(split: bool) {
                 0,
                 true,
             );
-            crate::command::services::reovim_do_cmdline_cmd(
-                c"clearjumps".as_ptr().cast(),
-                services,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"clearjumps".as_ptr().cast());
             return;
         }
-        crate::command::services::reovim_do_cmdline_cmd(
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
             if properties::ll_window(*w.current_win()) {
                 c".ll".as_ptr().cast()
             } else {
                 c".cc".as_ptr().cast()
             },
-            services,
         );
     }
 }

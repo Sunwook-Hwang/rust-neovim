@@ -1,6 +1,5 @@
 //! Editor signal watchers, autocommands and ordered swap preservation.
 #![allow(dead_code)]
-use crate::command::buffer_commands::reovim_cmd_autowrite_all;
 use crate::event::{
     lifecycle::leave::reovim_preserve_exit,
     runtime::native_host,
@@ -11,6 +10,7 @@ use crate::event::{
         reovim_event_signal_signal_watcher_stop as stop,
     },
 };
+use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all;
 use crate::value::expression::evaluator::vars::reovim_vars_set_number;
 use core::{
     ffi::{CStr, c_void},
@@ -228,7 +228,7 @@ unsafe fn deadly_signal(signum: i32) -> ! {
             && signum != SIGNAL_NUMBERS[INT]
             && signum != SIGNAL_NUMBERS[TERM]
         {
-            reovim_cmd_autowrite_all(crate::command::ex_cmds_retired::reovim_write_host.buffers());
+            reovim_upcall_l4e_cmd_autowrite_all();
         }
         reovim_preserve_exit(io_buf.cast())
     }
@@ -245,9 +245,7 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
             Some(PIPE) => {}
             Some(TSTP) => {
                 if *(&raw const crate::startup::globals_retired::p_awa).cast::<i32>() != 0 {
-                    reovim_cmd_autowrite_all(
-                        crate::command::ex_cmds_retired::reovim_write_host.buffers(),
-                    );
+                    reovim_upcall_l4e_cmd_autowrite_all();
                 }
             }
             Some(k @ (HUP | INT | TERM | QUIT)) => {

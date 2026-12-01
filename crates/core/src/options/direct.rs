@@ -612,12 +612,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn no_search_highlight(&self, flag: bool) {
-        unsafe {
-            crate::command::settings::reovim_set_no_hlsearch(
-                flag,
-                &raw const crate::command::ex_docmd_retired::reovim_ex_setting_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch(flag) }
     }
     #[inline]
     pub(crate) unsafe fn completion_sign_context(&self, xp: *mut c_void, arg: *mut u8) {
@@ -969,11 +964,11 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn completion_next_command(&self, p: *const u8) -> *mut u8 {
-        unsafe { crate::command::arguments::reovim_cmd_find_nextcmd(p) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_nextcmd(p) }
     }
     #[inline]
     pub(crate) unsafe fn search_skip_range(&self, cmd: *const u8, ctx: *mut i32) -> *mut u8 {
-        unsafe { crate::command::reovim_ex_range(cmd, ctx, 0) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_ex_range(cmd, ctx, 0) }
     }
 
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────
@@ -1313,9 +1308,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn expression_map_locked(&self) -> bool {
-        unsafe {
-            crate::command::lifecycle::reovim_cmd_expression_locked((*self.messages()).sleep_host())
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_expr_locked() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_valid_register(&self, reg: i32, writing: bool) -> bool {
@@ -1651,11 +1644,8 @@ impl OptionHost {
         skip: bool,
     ) -> i32 {
         unsafe {
-            crate::command::parser::reovim_parse_modifiers(
-                command.cast(),
-                error,
-                modifiers.cast(),
-                skip,
+            crate::upcalls_l4_eval::reovim_upcall_l4e_parse_modifiers(
+                command, error, modifiers, skip,
             )
         }
     }
@@ -1666,7 +1656,7 @@ impl OptionHost {
         error: *mut *const u8,
         silent: bool,
     ) -> i32 {
-        unsafe { crate::command::parser::reovim_parse_address(command.cast(), error, silent) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_parse_address(command, error, silent) }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_parse(
@@ -1677,17 +1667,12 @@ impl OptionHost {
         error: *mut *const u8,
     ) -> bool {
         unsafe {
-            crate::command::parser::reovim_parse_cmdline(text, command.cast(), parsed.cast(), error)
+            crate::upcalls_l4_eval::reovim_upcall_l4e_parse_cmdline(text, command, parsed, error)
         }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_rename_buffer(&self, name: *const u8) -> i32 {
-        unsafe {
-            crate::command::write_commands::reovim_write_rename(
-                name.cast_mut(),
-                &raw const reovim_write_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename(name.cast_mut()) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_arena_alloc(

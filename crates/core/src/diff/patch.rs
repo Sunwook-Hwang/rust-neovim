@@ -11,13 +11,13 @@ use crate::filesystem::{
 use crate::{
     allocation::xfree,
     autocmd::{dispatch, groups},
-    command::{ranges::Exarg, services, write_commands},
     filesystem::{
         has_nonempty_file, operations::reovim_os_remove as os_remove,
         tempdir::tempname as vim_tempname,
     },
     options::load,
     os_shell::reovim_call_shell as call_shell,
+    value::abi_types::Exarg,
     value::{
         expression::{evaluator::vars, text::reovim_vim_strsave_shellescape},
         window,
@@ -162,17 +162,13 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             && let Some(mut name) = name
         {
             (*e).arg = name.as_mut_ptr();
-            write_commands::reovim_ex_file(
-                e,
-                &raw const crate::command::ex_cmds_retired::reovim_write_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_file(e);
             if groups::reovim_autocmd_group_exists(
                 c"filetypedetect".as_ptr().cast(),
                 core::ptr::null(),
             ) {
-                services::reovim_do_cmdline_cmd(
+                crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
                     c":doau filetypedetect BufRead".as_ptr().cast(),
-                    &raw const windows::reovim_ex_service_host,
                 );
             }
         }

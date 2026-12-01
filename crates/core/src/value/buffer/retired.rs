@@ -10,7 +10,6 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 pub(super) use crate::autocmd::block_autocmds;
 use crate::autocmd::unblock_autocmds;
-pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
 use crate::paths::retired::entry_path_with_url as path_with_url;
 use crate::upcalls_l2::{
     reovim_upcall_l2_buf_has_signs as buf_has_signs,
@@ -36,6 +35,7 @@ use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len, reovim_upcall_l2s_set_bufref as set_bufref,
     reovim_upcall_l2s_undo_clear_and_free as u_clearallandblockfree,
 };
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::{
     get_buf_arg, tv_get_buf, tv_get_buf_from_arg,
 };

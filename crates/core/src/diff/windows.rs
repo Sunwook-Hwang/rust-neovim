@@ -7,16 +7,11 @@ use super::{
 };
 use crate::{
     allocation::xstrdup,
-    command::services,
     fold,
     options::{self, OptionData, OptionString, OptionValue, field, load, strings},
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
 };
-use crate::{
-    command::{editing, ranges::Exarg},
-    storage::buffer,
-    value::window,
-};
+use crate::{storage::buffer, value::abi_types::Exarg, value::window};
 use core::{
     ffi::{CStr, c_void},
     mem::MaybeUninit,
@@ -37,7 +32,6 @@ pub(super) struct SavedOptions {
     pub(super) split_command: i32,
     pub(super) tab_modifier: *mut i32,
 }
-pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
 
 const FOLLOW_WRAP: i32 = 0x800;
 
@@ -63,10 +57,7 @@ unsafe fn horizontal_scroll(enable: bool) {
             } else {
                 c"set sbo-=hor"
             };
-            services::reovim_do_cmdline_cmd(
-                command.as_ptr().cast(),
-                &raw const reovim_ex_service_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(command.as_ptr().cast());
         }
     }
 }
@@ -304,7 +295,7 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
         }
         (*e).cmdidx = diff_window_host().split_command;
         *field::<i32>(*w.current_win(), crate::value::window::WIN_DIFF) = 1;
-        editing::reovim_do_exedit(e, old);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
         if *w.current_win() == old {
             return;
         }
@@ -340,7 +331,7 @@ pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) 
         }
         (*e).cmdidx = diff_window_host().split_command;
         (*e).arg = path;
-        editing::reovim_do_exedit(e, old);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
         let w = diff_tabs().windows();
         if *w.current_win() == old
             || !window::control::reovim_win_valid(

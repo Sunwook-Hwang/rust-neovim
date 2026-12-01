@@ -1631,11 +1631,7 @@ impl Fs {
     }
     #[inline]
     unsafe fn secure(&self) -> bool {
-        unsafe {
-            crate::command::write_commands::reovim_write_secure(
-                &raw const control::reovim_write_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() }
     }
     #[inline]
     unsafe fn dirname(&self, buf: *mut u8, capacity: usize) -> i32 {

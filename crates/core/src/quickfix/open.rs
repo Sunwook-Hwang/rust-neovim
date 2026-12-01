@@ -1,9 +1,10 @@
 //! Quickfix window creation and file-window selection preserve live editor state.
 use super::{Stack, buffer, command, lifecycle, properties, retired, window_state};
 use crate::{
-    command::{file_edit::reovim_do_ecmd, ranges::Exarg},
     options::{self, OptionData, OptionString, OptionValue},
     storage::buffer::reovim_buffer_type,
+    upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as reovim_do_ecmd,
+    value::abi_types::Exarg,
     value::{mbyte::Position, window},
 };
 use core::{ffi::c_void, ptr};

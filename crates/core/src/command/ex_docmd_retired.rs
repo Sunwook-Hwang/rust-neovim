@@ -1699,6 +1699,7 @@ pub static reovim_ex_service_host: ServiceHost = ServiceHost(0);
 
 pub(crate) mod directory_native {
     use super::*;
+    #[allow(dead_code)]
     pub(crate) unsafe fn dirname(buf: *mut u8, len: usize) -> i32 {
         unsafe { super::os_dirname(buf, len) }
     }
