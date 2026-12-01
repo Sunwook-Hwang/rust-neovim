@@ -1,7 +1,8 @@
 //! Centralized `LuaJIT` external `C-unwind` bindings.
 
-use crate::lua::converter::State;
 use core::ffi::c_void;
+
+pub type State = c_void;
 
 #[allow(clashing_extern_declarations, dead_code)]
 #[cfg_attr(test, link(name = "luajit-5.1"))]

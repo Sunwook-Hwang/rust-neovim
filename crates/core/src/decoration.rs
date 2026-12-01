@@ -644,7 +644,7 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
             ptr::addr_of_mut!((*p).conceal),
         ] {
             if *reference != LUA_NOREF {
-                crate::lua::converter::executor::reovim_lua_free_ref(
+                crate::upcalls::reovim_lua_free_ref(
                     *reference,
                     (*(*(*(*h.decorations()).screen()).messages()).ui()).lua_runtime(),
                 );
@@ -3348,7 +3348,7 @@ unsafe fn provider_call(
     h: &ProviderHost,
 ) -> ApiObject {
     unsafe {
-        crate::lua::converter::executor::reovim_lua_call_ref(
+        crate::upcalls::reovim_lua_call_ref(
             reference,
             name,
             args,

@@ -30,11 +30,11 @@ use crate::command::ex_docmd_retired::reovim_ex_range_host;
 use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::completion::retired::ExpandInit;
 use crate::completion::retired::ExpandOne;
-use crate::lua::converter::executor::retired::nlua_exec as dn_nlua_exec;
 pub(crate) use crate::paths::retired::entry_add_pathsep as add_pathsep;
 use crate::paths::retired::entry_free_wild as dn_FreeWild;
 pub(crate) use crate::paths::retired::entry_gen_expand_wildcards as gen_expand_wildcards;
 use crate::paths::retired::entry_path_full_compare as dn_path_full_compare;
+use crate::upcalls::nlua_exec as dn_nlua_exec;
 // passb-adapter:FreeWild
 #[inline]
 pub(crate) unsafe fn FreeWild(count: i32, files: *mut *mut u8) {

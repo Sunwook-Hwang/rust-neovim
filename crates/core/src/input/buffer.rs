@@ -285,7 +285,7 @@ impl BufferHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             {
-                crate::lua::converter::executor::reovim_lua_call_ref(
+                crate::upcalls::reovim_lua_call_ref(
                     reference,
                     ptr::null(),
                     crate::decoration::ApiArray {
@@ -343,11 +343,8 @@ impl BufferHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             #[allow(unused_mut)]
-            let mut discard = crate::lua::converter::executor::reovim_lua_execute_on_key(
-                key,
-                typed,
-                (*(*m).ui()).lua_runtime(),
-            );
+            let mut discard =
+                crate::upcalls::reovim_lua_execute_on_key(key, typed, (*(*m).ui()).lua_runtime());
             #[cfg(feature = "steel")]
             if crate::steel::schedule::execute_on_key(key, typed) {
                 discard = true;

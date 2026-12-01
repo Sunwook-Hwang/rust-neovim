@@ -7,8 +7,8 @@ use crate::{
     api::helpers::{api_free_object, borrowed},
     environment::access::os_getenv_noalloc,
     event::socket::socket_address_tcp_host_end,
-    lua::converter::executor::nlua_exec,
     script::api_object::{ApiArray, ApiData, ApiError, ApiObject},
+    upcalls::nlua_exec,
 };
 use core::ffi::{CStr, c_char};
 use core::{ptr, slice};

@@ -66,7 +66,7 @@ pub unsafe extern "C" fn reovim_server_peers(
 ) -> ApiObject {
     const CODE: &CStr = c"return require('vim._core.server').serverlist(...)";
     unsafe {
-        crate::lua::converter::executor::nlua_exec(
+        crate::upcalls::nlua_exec(
             ApiString {
                 data: CODE.as_ptr().cast_mut().cast(),
                 size: CODE.count_bytes(),

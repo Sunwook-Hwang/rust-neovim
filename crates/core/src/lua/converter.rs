@@ -15,7 +15,7 @@ use crate::value::expression::evaluator::userfunc::{self, UserFunctionHost};
 use crate::value::{self, Payload, Value};
 use core::{ffi::c_void, ptr};
 
-pub type State = c_void;
+pub use crate::ffi::luajit::State;
 #[path = "api_wrappers_retired.rs"]
 mod api_wrappers_retired;
 #[path = "base64.rs"]

@@ -8,13 +8,15 @@
 #![allow(dead_code)]
 
 pub mod api_object;
+pub(crate) mod lua_abi;
 pub(crate) mod native;
 #[cfg(feature = "selftest")]
 pub(crate) mod selftest;
 
 use core::fmt;
 
-use crate::lua::converter::executor::retired as lua;
+#[cfg_attr(test, allow(unused_imports))]
+use crate::upcalls as lua;
 #[allow(unused_imports)]
 pub(crate) use native::{
     AutocmdEvent, BufUpdateEvent, NativeAttach, NativeEvent, NativeRef, NativeResult,
@@ -336,7 +338,7 @@ fn steel_call_ref(_id: i32, _args: &[Object]) -> Result<Object, ScriptError> {
 pub(crate) fn is_deferred_safe() -> bool {
     // SAFETY: the counter is a main-thread global only touched through `FastCallbackGuard`
     // and Lua's own `fast_call`.
-    unsafe { (&raw const lua::in_fast_callback).read() == 0 }
+    unsafe { (&raw const lua_abi::in_fast_callback).read() == 0 }
 }
 
 /// Marks a fast (uv) callback for its lifetime: raises the counter Lua's `fast_call`
@@ -349,7 +351,7 @@ impl FastCallbackGuard {
     pub(crate) fn enter() -> Self {
         // SAFETY: main-thread global; paired with the decrement in `drop`.
         unsafe {
-            let counter = &raw mut lua::in_fast_callback;
+            let counter = &raw mut lua_abi::in_fast_callback;
             *counter = (*counter).wrapping_add(1);
         }
         Self {
@@ -362,7 +364,7 @@ impl Drop for FastCallbackGuard {
     fn drop(&mut self) {
         // SAFETY: undoes the increment of `enter`.
         unsafe {
-            let counter = &raw mut lua::in_fast_callback;
+            let counter = &raw mut lua_abi::in_fast_callback;
             *counter = (*counter).wrapping_sub(1);
         }
     }

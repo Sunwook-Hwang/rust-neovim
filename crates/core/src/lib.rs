@@ -201,4 +201,7 @@ mod terminal;
 mod terminfo;
 mod tui;
 
+mod upcall_checks;
+pub(crate) mod upcalls;
+
 pub mod tag;

@@ -17,27 +17,12 @@ use crate::ffi::luajit::{
     luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
-#[cfg(feature = "steel")]
-use core::sync::atomic::AtomicPtr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 
-#[cfg(feature = "steel")]
-static DEFERRED_LUA_ARGV: AtomicPtr<*mut u8> = AtomicPtr::new(ptr::null_mut());
-#[cfg(feature = "steel")]
-static DEFERRED_LUA_ARGC: AtomicI32 = AtomicI32::new(0);
-#[cfg(feature = "steel")]
-static DEFERRED_LUA_ARG0: AtomicI32 = AtomicI32::new(0);
-
-/// Records process `argv` so Steel-mode startup can skip `nlua_init` and boot
-/// LuaJIT lazily on the first explicit Lua entry point.
-#[cfg(feature = "steel")]
-pub(crate) unsafe fn defer_lua_init(args: *mut *mut u8, count: i32, arg0: i32) {
-    DEFERRED_LUA_ARGV.store(args, Ordering::Release);
-    DEFERRED_LUA_ARGC.store(count, Ordering::Release);
-    DEFERRED_LUA_ARG0.store(arg0, Ordering::Release);
-}
+#[cfg(all(feature = "steel", not(test)))]
+use crate::script::lua_abi::{DEFERRED_LUA_ARG0, DEFERRED_LUA_ARGC, DEFERRED_LUA_ARGV};
 
 /// Returns the global Lua state, lazily booting LuaJIT on first use if
 /// Steel-mode startup deferred `nlua_init`.
@@ -53,7 +38,7 @@ unsafe fn ensure_global_lstate() -> *mut State {
             let argv = DEFERRED_LUA_ARGV.load(Ordering::Acquire);
             let argc = DEFERRED_LUA_ARGC.load(Ordering::Acquire);
             let arg0 = DEFERRED_LUA_ARG0.load(Ordering::Acquire);
-            nlua_init(argv, argc, arg0);
+            reovim_lua_init(argv, argc, arg0, crate::host_tables::lua_runtime());
             return *(&raw mut crate::lua::converter::executor::retired::global_lstate)
                 .cast::<*mut crate::lua::converter::State>();
         }
@@ -72,11 +57,7 @@ pub struct Module {
     data: *const u8,
     size: usize,
 }
-/// All of the former `RuntimeHost` fields are constants or direct references now; the type is
-/// kept as an address token because `host_tables.rs`, `input/complete/retired.rs`, `ui.rs`
-/// (`UiHost.lua_runtime`) and the `value/expression/**` callers still name
-/// `reovim_lua_runtime_host` and pass it to the `runtime!` exports.
-pub type RuntimeHost = u8;
+pub use crate::script::lua_abi::RuntimeHost;
 /// `NLUA_TRACK_REFS` (AddressSanitizer builds only) is unset.
 const TRACK_REFS: *mut bool = ptr::null_mut();
 /// `EXITFREE` is unset.
@@ -124,29 +105,14 @@ unsafe fn report(state: *mut State, message: *const u8) {
         pop(state, 1);
     }
 }
-static ON_KEY_LUA_ROUNDTRIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static PCALL_DEBUG_LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub use crate::script::lua_abi::dump_lua_hotpath_stats;
+use crate::script::lua_abi::{ON_KEY_LUA_ROUNDTRIPS, PCALL_DEBUG_LOOKUPS};
 static PCALL_HANDLER_STATE: std::sync::atomic::AtomicPtr<State> =
     std::sync::atomic::AtomicPtr::new(ptr::null_mut());
 static PCALL_HANDLER_REF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static ON_KEY_LOOKUP_STATE: std::sync::atomic::AtomicPtr<State> =
     std::sync::atomic::AtomicPtr::new(ptr::null_mut());
 static ON_KEY_LOOKUP_REF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-
-/// Dump Lua hotpath counters (`on_key_roundtrips`, `pcall_debug_lookups`) if
-/// `RVI_LUA_HOTPATH_STATS_PATH` is set.
-pub fn dump_lua_hotpath_stats() {
-    if let Ok(path) = std::env::var("RVI_LUA_HOTPATH_STATS_PATH")
-        && !path.is_empty()
-    {
-        let on_key = ON_KEY_LUA_ROUNDTRIPS.load(std::sync::atomic::Ordering::Relaxed);
-        let pcall_dbg = PCALL_DEBUG_LOOKUPS.load(std::sync::atomic::Ordering::Relaxed);
-        let _ = std::fs::write(
-            &path,
-            format!("{{\"on_key_roundtrips\":{on_key},\"pcall_debug_lookups\":{pcall_dbg}}}\n"),
-        );
-    }
-}
 
 /// Error-only `lua_pcall` message handler that resolves `_G.debug.traceback`
 /// lazily so the success path avoids two hashed global table lookups per call.
@@ -2687,50 +2653,6 @@ pub(crate) unsafe fn check_cursor() {
     }
 }
 
-pub(crate) unsafe fn nlua_exec(
-    text: ApiString,
-    name: *const u8,
-    args: ApiArray,
-    mode: i32,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiObject {
-    unsafe {
-        reovim_lua_exec(
-            text,
-            name,
-            args,
-            mode,
-            arena,
-            error,
-            crate::host_tables::lua_runtime(),
-        )
-    }
-}
-
-pub(crate) unsafe fn nlua_exec_file(path: *const u8) -> bool {
-    unsafe { reovim_lua_exec_file(path, crate::host_tables::lua_runtime()) }
-}
-
-pub(crate) unsafe fn nlua_exec_ga(array: *mut crate::garray::GArray, name: *const u8) {
-    unsafe { reovim_lua_exec_ga(array, name, crate::host_tables::lua_runtime()) }
-}
-
-pub(crate) unsafe fn nlua_init(args: *mut *mut u8, count: i32, arg0: i32) {
-    unsafe { reovim_lua_init(args, count, arg0, crate::host_tables::lua_runtime()) }
-}
-
-pub(crate) unsafe fn nlua_init_defaults() {
-    unsafe { reovim_lua_init_defaults(crate::host_tables::lua_runtime()) }
-}
-
-pub(crate) unsafe fn nlua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32 {
-    unsafe { reovim_lua_pcall(state, nargs, nresults, crate::host_tables::lua_runtime()) }
-}
-
-pub(crate) unsafe fn nlua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> ! {
-    unsafe { reovim_lua_run_script(args, count, arg0, crate::host_tables::lua_runtime()) }
-}
 #[path = "entry_trace.rs"]
 pub(crate) mod entry_trace;
 #[path = "executor_retired.rs"]

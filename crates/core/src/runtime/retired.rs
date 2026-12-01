@@ -22,9 +22,9 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString},
     environment::expand::expand_env,
     garray::GArray,
-    lua::converter::executor::nlua_exec,
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     shada::{verbose_enter, verbose_leave},
+    upcalls::nlua_exec,
     value::{
         List, Value,
         expression::evaluator::{parser::ScriptContext, provider::StackEntry},

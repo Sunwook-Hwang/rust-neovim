@@ -21,8 +21,8 @@ use crate::{
     },
     extmark,
     input::mapping,
-    lua::converter::executor,
     storage::{change, memline, undo, updates},
+    upcalls as executor,
     value::{
         self,
         mbyte::Position,

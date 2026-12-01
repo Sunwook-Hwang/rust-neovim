@@ -320,8 +320,8 @@ fn has_foreign_fn(args: &[Object]) -> bool {
 /// Call a Lua registry ref with `args` (`nlua_call_ref`, `kRetObject`).
 pub(crate) fn call_lua(id: i32, args: &[Object]) -> Result<Object, super::ScriptError> {
     use super::ScriptError;
-    use crate::lua::converter::executor::retired as lua;
     use crate::script::api_object::ApiError;
+    use crate::upcalls as lua;
 
     if has_foreign_fn(args) {
         return Err(ScriptError::new(

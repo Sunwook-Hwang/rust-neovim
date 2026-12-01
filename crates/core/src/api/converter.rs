@@ -305,7 +305,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                         Object {
                             kind: 7,
                             data: ApiData {
-                                lua_ref: crate::lua::converter::executor::reovim_lua_copy_ref(
+                                lua_ref: crate::upcalls::reovim_lua_copy_ref(
                                     (*function).lua_ref,
                                     crate::api::helpers::helpers_hf::lua(),
                                 ),
@@ -612,7 +612,7 @@ pub(crate) unsafe fn object_to_vim(
                     (*obj).data.lua_ref = -2;
                     reference
                 } else {
-                    crate::lua::converter::executor::reovim_lua_copy_ref(
+                    crate::upcalls::reovim_lua_copy_ref(
                         (*obj).data.lua_ref,
                         crate::api::helpers::helpers_hf::lua(),
                     )

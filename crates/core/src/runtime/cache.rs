@@ -2,8 +2,7 @@
 use crate::{
     allocation::{xfree, xmalloc, xstrdup},
     decoration::NativeVec,
-    lua::converter::executor,
-    message,
+    message, upcalls as executor,
 };
 use core::{ffi::c_void, ptr};
 #[repr(C)]

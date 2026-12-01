@@ -112,7 +112,7 @@ pub(crate) const TIME_WATCHER_SIZE: usize = 192;
 pub(crate) const TIME_WATCHER_EVENTS: usize = 176;
 pub(crate) const CMD_equal: i32 = 552;
 /// `offsetof(expand_T, xp_luaref / xp_pattern / xp_line / xp_col)`.
-pub(crate) const XP_LUAREF: usize = 40;
+pub(crate) use crate::script::lua_abi::XP_LUAREF;
 pub(crate) const XP_PATTERN: usize = 0;
 pub(crate) const XP_LINE: usize = 112;
 pub(crate) const XP_COL: usize = 84;
@@ -178,8 +178,7 @@ pub(crate) fn main_loop_at(offset: usize) -> *mut c_void {
 /// `lua_State *active_lstate = NULL;`
 #[unsafe(no_mangle)]
 pub static mut active_lstate: *mut State = ptr::null_mut();
-pub(crate) static mut global_lstate: *mut State = ptr::null_mut();
-pub(crate) static mut in_fast_callback: i32 = 0;
+pub(crate) use crate::script::lua_abi::{global_lstate, in_fast_callback};
 pub(crate) static mut in_script: bool = false;
 pub(crate) static mut require_ref: i32 = LUA_REFNIL;
 static mut main_thread: ThreadId = ThreadId::UNRECORDED;
@@ -954,5 +953,4 @@ pub static reovim_lua_native_constants: [usize; 6] = [
 
 // SAFETY: the table is never written; its pointers name statics and code.
 
-#[unsafe(no_mangle)]
-pub static reovim_lua_runtime_host: RuntimeHost = 0;
+pub use crate::script::lua_abi::reovim_lua_runtime_host;

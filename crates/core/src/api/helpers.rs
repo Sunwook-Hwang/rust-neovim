@@ -2,8 +2,8 @@
 //! API ownership, keysets, error state and borrowed editor handles.
 pub(crate) const BUFFER_LINES: usize = 8;
 pub(crate) const BUFFER_HANDLE: usize = 0;
-use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
+use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::{
     allocation::{self, AllocationHost, Arena},
     decoration::{
@@ -108,7 +108,7 @@ pub(crate) mod helpers_hf {
             .cast::<crate::storage::memline::Host>()
     }
     #[inline(always)]
-    pub(crate) fn lua() -> *const crate::lua::converter::executor::RuntimeHost {
+    pub(crate) fn lua() -> *const crate::script::lua_abi::RuntimeHost {
         &raw const reovim_lua_runtime_host
     }
     #[inline(always)]
@@ -739,10 +739,7 @@ pub(crate) unsafe fn free_object(h: &Host, o: Object) {
             4 => allocation::reovim_xfree(o.data.string.data.cast(), helpers_hf::allocation()),
             5 => free_array(h, o.data.array),
             6 => free_dict(h, o.data.dict),
-            7 => crate::lua::converter::executor::reovim_lua_free_ref(
-                o.data.lua_ref,
-                helpers_hf::lua(),
-            ),
+            7 => crate::upcalls::reovim_lua_free_ref(o.data.lua_ref, helpers_hf::lua()),
             crate::script::api_object::SCRIPT_REF => {
                 if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o) {
                     crate::script::free_ref(engine, id);
@@ -804,10 +801,7 @@ pub(crate) unsafe fn copy_object(h: &Host, o: Object, arena: *mut Arena) -> Obje
             7 => Object {
                 kind: 7,
                 data: ApiData {
-                    lua_ref: crate::lua::converter::executor::reovim_lua_copy_ref(
-                        o.data.lua_ref,
-                        helpers_hf::lua(),
-                    ),
+                    lua_ref: crate::upcalls::reovim_lua_copy_ref(o.data.lua_ref, helpers_hf::lua()),
                 },
             },
             crate::script::api_object::SCRIPT_REF => {
@@ -855,10 +849,7 @@ unsafe fn copy_dict(h: &Host, d: Dict, arena: *mut Arena) -> Dict {
 unsafe fn luarefs_object(h: &Host, o: Object) {
     unsafe {
         match o.kind {
-            7 => crate::lua::converter::executor::reovim_lua_free_ref(
-                o.data.lua_ref,
-                helpers_hf::lua(),
-            ),
+            7 => crate::upcalls::reovim_lua_free_ref(o.data.lua_ref, helpers_hf::lua()),
             crate::script::api_object::SCRIPT_REF => {
                 if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&o) {
                     crate::script::free_ref(engine, id);
@@ -1125,10 +1116,7 @@ unsafe fn luarefs_key(h: &Host, v: *mut c_void, table: *const Key) {
             let p = v.byte_add(f.offset);
             match f.kind {
                 0 => luarefs_object(h, p.cast::<Object>().read()),
-                7 => crate::lua::converter::executor::reovim_lua_free_ref(
-                    p.cast::<i32>().read(),
-                    helpers_hf::lua(),
-                ),
+                7 => crate::upcalls::reovim_lua_free_ref(p.cast::<i32>().read(), helpers_hf::lua()),
                 6 => luarefs_dict(h, p.cast::<Dict>().read()),
                 _ => {}
             }

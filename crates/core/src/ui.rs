@@ -60,8 +60,8 @@ impl UiHost {
         (&raw mut retired::ui_ext).cast()
     }
     #[inline(always)]
-    pub(crate) fn lua_runtime(&self) -> *const crate::lua::converter::executor::RuntimeHost {
-        &raw const crate::lua::converter::executor::retired::reovim_lua_runtime_host
+    pub(crate) fn lua_runtime(&self) -> *const crate::script::lua_abi::RuntimeHost {
+        &raw const crate::script::lua_abi::reovim_lua_runtime_host
     }
     #[inline(always)]
     pub(crate) fn messages(&self) -> *const crate::message::Host {
@@ -555,7 +555,7 @@ unsafe fn invoke_event(
                 fast, steel_ref, name, args, error,
             );
         }
-        crate::lua::converter::executor::reovim_lua_call_ref_ctx(
+        crate::upcalls::reovim_lua_call_ref_ctx(
             fast,
             reference,
             name,
@@ -599,10 +599,7 @@ unsafe fn free_callback(h: &UiHost, callback: *mut EventCallback) {
             crate::allocation::reovim_xfree(callback.cast(), (*h.messages()).allocation());
             return;
         }
-        crate::lua::converter::executor::reovim_lua_free_ref(
-            (*callback).reference,
-            h.lua_runtime(),
-        );
+        crate::upcalls::reovim_lua_free_ref((*callback).reference, h.lua_runtime());
         crate::allocation::reovim_xfree(callback.cast(), (*h.messages()).allocation());
     }
 }
@@ -1263,7 +1260,7 @@ macro_rules! core_export {
  };
 }
 core_export!(reovim_do_autocmd_uienter_all,()->(),h,{let mut i=0;while i<*h.count() {retired::do_autocmd_uienter((*client(h,i)).channel,true);i+=1;}});
-core_export!(reovim_free_ui_event_callback,(callback:*mut EventCallback)->(),h,{crate::lua::converter::executor::reovim_lua_free_ref((*callback).reference, h.lua_runtime());crate::allocation::reovim_xfree(callback.cast(), (*h.messages()).allocation());});
+core_export!(reovim_free_ui_event_callback,(callback:*mut EventCallback)->(),h,{crate::upcalls::reovim_lua_free_ref((*callback).reference, h.lua_runtime());crate::allocation::reovim_xfree(callback.cast(), (*h.messages()).allocation());});
 core_export!(reovim_ui_active,()->usize,h,{*h.count()});
 core_export!(reovim_ui_can_attach_more,()->bool,h,{*h.count()<MAX_UI_COUNT});
 core_export!(reovim_ui_has,(extension:i32)->bool,h,{*h.extensions().add(extension as usize)});

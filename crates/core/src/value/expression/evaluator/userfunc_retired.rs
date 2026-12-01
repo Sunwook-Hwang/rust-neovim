@@ -243,12 +243,7 @@ pub(super) unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
 }
 
 pub(crate) unsafe extern "C" fn reovim_userfunc_lua_context(current: *mut ScriptContext) {
-    unsafe {
-        crate::lua::converter::executor::reovim_lua_set_sctx(
-            current,
-            crate::host_tables::lua_runtime(),
-        )
-    }
+    unsafe { crate::upcalls::reovim_lua_set_sctx(current, crate::host_tables::lua_runtime()) }
 }
 
 pub(super) unsafe extern "C" fn aborted_in_try() -> bool {
@@ -256,12 +251,7 @@ pub(super) unsafe extern "C" fn aborted_in_try() -> bool {
 }
 
 pub(super) unsafe extern "C" fn api_free_luaref(ref_id: i32) {
-    unsafe {
-        crate::lua::converter::executor::reovim_lua_free_ref(
-            ref_id,
-            crate::host_tables::lua_runtime(),
-        )
-    }
+    unsafe { crate::upcalls::reovim_lua_free_ref(ref_id, crate::host_tables::lua_runtime()) }
 }
 
 pub(super) unsafe extern "C" fn exception_state_save(state: *mut ExceptionState) {
@@ -283,7 +273,7 @@ pub(super) unsafe extern "C" fn typval_exec_lua_callable(
     rettv: *mut Value,
 ) -> i32 {
     unsafe {
-        crate::lua::converter::executor::reovim_lua_typval_callable(
+        crate::upcalls::reovim_lua_typval_callable(
             lua_ref,
             argc,
             argv,
@@ -301,7 +291,7 @@ pub(super) unsafe extern "C" fn nlua_typval_call(
     ret_tv: *mut Value,
 ) {
     unsafe {
-        crate::lua::converter::executor::reovim_lua_typval_call(
+        crate::upcalls::reovim_lua_typval_call(
             str_arg,
             len,
             args,

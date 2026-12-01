@@ -413,9 +413,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn expand_lua_pattern(&self, expansion: *mut c_void) {
-        unsafe {
-            crate::lua::converter::executor::reovim_lua_expand_pat(expansion, self.lua_owner())
-        }
+        unsafe { crate::upcalls::reovim_lua_expand_pat(expansion, self.lua_owner()) }
     }
     #[inline]
     pub(crate) unsafe fn callback_number(

@@ -1,14 +1,15 @@
 //! Buffer notification membership, argument assembly and callback compaction.
 //! Native buffers/arenas own the POD state; no Rust destructors cross Lua calls.
 use super::memline::{Host as MemlineHost, Lines, reovim_ml_flush_deleted};
-use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
+use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::script::{
     BufUpdateEvent, NativeEvent, NativeRef, Object, ScriptEngine, api_object, native,
 };
 use crate::{
     allocation::{self, AllocationHost, Arena},
     decoration::{ApiArray, ApiData, ApiObject},
-    lua::converter::executor::{self, RuntimeHost},
+    script::lua_abi::RuntimeHost,
+    upcalls as executor,
     value::{Value, mbyte::Position, window::WindowHost},
 };
 use core::{ffi::c_void, mem, ptr};

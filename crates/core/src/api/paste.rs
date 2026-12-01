@@ -45,11 +45,11 @@ static mut SESSION: PasteSession = PasteSession {
 
 #[cfg(feature = "steel")]
 mod stock {
+    use crate::ffi::luajit::State;
     use crate::ffi::luajit::{
         lua_gettop, lua_pushstring, lua_rawequal, lua_rawget, lua_rawgeti, lua_settop, lua_type,
         luaL_ref,
     };
-    use crate::lua::converter::State;
     use core::sync::atomic::{AtomicI32, Ordering};
 
     const REGISTRY: i32 = -10000;
@@ -84,7 +84,7 @@ mod stock {
 
     pub(super) unsafe fn is_stock() -> bool {
         unsafe {
-            let state = crate::lua::converter::executor::retired::global_lstate;
+            let state = crate::script::lua_abi::global_lstate;
             if state.is_null() {
                 // LuaJIT has not booted yet, so `vim.paste` cannot have been overridden.
                 return true;
@@ -108,7 +108,7 @@ mod stock {
 ///
 /// # Safety
 /// `state` is the initialized main Lua state.
-pub(crate) unsafe fn remember_stock_lua_paste(state: *mut crate::lua::converter::State) {
+pub(crate) unsafe fn remember_stock_lua_paste(state: *mut crate::ffi::luajit::State) {
     #[cfg(feature = "steel")]
     unsafe {
         stock::remember(state)

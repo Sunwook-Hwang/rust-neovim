@@ -193,12 +193,7 @@ pub(super) use crate::filesystem::descriptors::os_write;
 pub(super) use crate::ui_client::retired::ui_client_attach_to_restarted_server;
 
 pub(super) unsafe extern "C" fn api_free_luaref(luaref: i32) {
-    unsafe {
-        crate::lua::converter::executor::reovim_lua_free_ref(
-            luaref,
-            crate::host_tables::lua_runtime(),
-        )
-    }
+    unsafe { crate::upcalls::reovim_lua_free_ref(luaref, crate::host_tables::lua_runtime()) }
 }
 
 pub static reovim_channel_host: Host = 0;

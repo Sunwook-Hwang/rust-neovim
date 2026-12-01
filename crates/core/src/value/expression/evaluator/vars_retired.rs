@@ -386,7 +386,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_script_dict(id: i32) -> *mut Di
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_resolve_context() {
     unsafe {
-        crate::lua::converter::executor::reovim_lua_set_sctx(
+        crate::upcalls::reovim_lua_set_sctx(
             (&raw mut globals_retired::current_sctx).cast(),
             crate::host_tables::lua_runtime(),
         )
@@ -418,7 +418,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_aborting() -> bool {
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_lua_callback(ref_id: i32) -> bool {
     unsafe {
-        let rv = crate::lua::converter::executor::reovim_lua_call_ref(
+        let rv = crate::upcalls::reovim_lua_call_ref(
             ref_id,
             ptr::null(),
             ApiArray {
@@ -436,27 +436,15 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_lua_callback(ref_id: i32) -> bo
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_lua_table(arg: *const Value) -> bool {
-    unsafe {
-        crate::lua::converter::executor::reovim_lua_is_table(arg, crate::host_tables::lua_runtime())
-    }
+    unsafe { crate::upcalls::reovim_lua_is_table(arg, crate::host_tables::lua_runtime()) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_lua_register_table(arg: *const Value) -> *mut u8 {
-    unsafe {
-        crate::lua::converter::executor::reovim_lua_table_callable(
-            arg,
-            crate::host_tables::lua_runtime(),
-        )
-    }
+    unsafe { crate::upcalls::reovim_lua_table_callable(arg, crate::host_tables::lua_runtime()) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_lua_exists(name: *const u8) -> bool {
-    unsafe {
-        crate::lua::converter::executor::reovim_lua_func_exists(
-            name,
-            crate::host_tables::lua_runtime(),
-        )
-    }
+    unsafe { crate::upcalls::reovim_lua_func_exists(name, crate::host_tables::lua_runtime()) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_command_exists(name: *const u8) -> i32 {
@@ -470,7 +458,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_lua_eval(
     rettv: *mut Value,
 ) {
     unsafe {
-        crate::lua::converter::executor::reovim_lua_typval_eval(
+        crate::upcalls::reovim_lua_typval_eval(
             ApiString {
                 data: text.cast_mut(),
                 size: len,

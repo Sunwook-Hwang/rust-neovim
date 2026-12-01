@@ -391,7 +391,7 @@ impl MappingHost {
     #[inline]
     unsafe fn lua_script(&self, context: *mut MappingScriptContext) {
         unsafe {
-            crate::lua::converter::executor::reovim_lua_set_sctx(
+            crate::upcalls::reovim_lua_set_sctx(
                 context.cast(),
                 (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
             )
@@ -410,7 +410,7 @@ impl MappingHost {
                     crate::allocation::host(),
                 );
             }
-            crate::lua::converter::executor::reovim_lua_funcref_str(
+            crate::upcalls::reovim_lua_funcref_str(
                 reference,
                 arena.cast(),
                 (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
@@ -420,7 +420,7 @@ impl MappingHost {
     #[inline]
     unsafe fn retain_lua(&self, reference: i32) -> i32 {
         unsafe {
-            crate::lua::converter::executor::reovim_lua_copy_ref(
+            crate::upcalls::reovim_lua_copy_ref(
                 reference,
                 (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
             )
@@ -433,7 +433,7 @@ impl MappingHost {
             return;
         }
         unsafe {
-            crate::lua::converter::executor::reovim_lua_free_ref(
+            crate::upcalls::reovim_lua_free_ref(
                 reference,
                 (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
             )
@@ -446,7 +446,7 @@ impl MappingHost {
         error: *mut crate::decoration::ApiError,
     ) -> ApiObject {
         unsafe {
-            crate::lua::converter::executor::reovim_lua_call_ref(
+            crate::upcalls::reovim_lua_call_ref(
                 reference,
                 ptr::null(),
                 ApiArray {

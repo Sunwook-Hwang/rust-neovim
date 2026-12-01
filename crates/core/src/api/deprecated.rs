@@ -7,9 +7,7 @@ use crate::{
         self, ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String, NativeVec, VirtText,
     },
-    highlight_group,
-    lua::converter::executor,
-    options,
+    highlight_group, options, upcalls as executor,
     value::Dict as VimDict,
 };
 use core::{

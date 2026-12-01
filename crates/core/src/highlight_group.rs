@@ -822,10 +822,7 @@ unsafe fn update_script(h: &GroupHost, context: *mut ScriptContext) {
         *context = *h.script_context();
         let line = context.cast::<u8>().add(h.script_line()).cast::<i32>();
         *line = (*line).wrapping_add(h.source_line());
-        crate::lua::converter::executor::reovim_lua_set_sctx(
-            context,
-            (*(*h.messages()).ui()).lua_runtime(),
-        );
+        crate::upcalls::reovim_lua_set_sctx(context, (*(*h.messages()).ui()).lua_runtime());
     }
 }
 /// # Safety

@@ -1579,7 +1579,7 @@ export!(reovim_ExpandUserList, (xp:*mut c_void,matches:*mut *mut *mut u8,count:*
 });
 export!(reovim_ExpandUserLua, (xp:*mut c_void,count:*mut i32,matches:*mut *mut *mut u8) -> i32, h, {
     #[cfg(feature = "steel")]
-    if let Some(id) = crate::script::steel_keymap_ref(load::<i32>(xp,crate::lua::converter::executor::retired::XP_LUAREF)) {
+    if let Some(id) = crate::script::steel_keymap_ref(load::<i32>(xp,crate::script::lua_abi::XP_LUAREF)) {
         return steel_user_matches(id,xp,count,matches);
     }
     let mut value = crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}};

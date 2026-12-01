@@ -1,24 +1,10 @@
 //! Tree-sitter node userdata borrows its tree through the original Lua fenv.
 use super::*;
 use crate::allocation::{xfree, xmalloc};
-use core::{
-    ffi::CStr,
-    mem::size_of,
-    sync::atomic::{AtomicI32, AtomicPtr, Ordering},
+pub(crate) use crate::ffi::treesitter::{
+    Capture, Edit, Input, ParseOptions, ParseState, PredicateStep,
 };
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Node {
-    context: [u32; 4],
-    id: *const c_void,
-    tree: *const c_void,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Point {
-    pub(crate) row: u32,
-    pub(crate) column: u32,
-}
+pub use crate::ffi::treesitter::{Logger, Node, Point, QueryMatch, Range};
 use crate::ffi::{
     libc_ext::{abort, isalnum, snprintf},
     luajit::{
@@ -47,6 +33,11 @@ use crate::ffi::{
         ts_query_string_value_for_id, ts_tree_copy, ts_tree_edit, ts_tree_get_changed_ranges,
         ts_tree_included_ranges, ts_tree_root_node,
     },
+};
+use core::{
+    ffi::CStr,
+    mem::size_of,
+    sync::atomic::{AtomicI32, AtomicPtr, Ordering},
 };
 const LUA_NOREF: i32 = -2;
 
@@ -500,23 +491,6 @@ binding!(reovim_ts_node_named_descendant_for_range, (s), {
     1
 });
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Range {
-    pub(crate) start: Point,
-    pub(crate) end: Point,
-    start_byte: u32,
-    end_byte: u32,
-}
-#[repr(C)]
-pub(crate) struct Edit {
-    pub(crate) start_byte: u32,
-    pub(crate) old_end_byte: u32,
-    pub(crate) new_end_byte: u32,
-    pub(crate) start: Point,
-    pub(crate) old_end: Point,
-    pub(crate) new_end: Point,
-}
 /// # Safety
 /// Tree ownership transfers to a Native Lua userdata with the original metatable.
 pub unsafe extern "C-unwind" fn reovim_ts_push_tree(state: *mut State, tree: *const c_void) {
@@ -774,31 +748,11 @@ binding!(reovim_ts_parser_set_ranges, (s), {
 });
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Logger {
-    payload: *mut c_void,
-    callback: Option<unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8)>,
-}
-#[repr(C)]
 struct LoggerOptions {
     reference: i32,
     state: *mut State,
     lex: bool,
     parse: bool,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct QueryMatch {
-    id: u32,
-    pub(crate) pattern: u16,
-    pub(crate) count: u16,
-    pub(crate) captures: *const Capture,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Capture {
-    pub(crate) node: Node,
-    pub(crate) index: u32,
 }
 /// # Safety
 /// Logger payload uses the Native options layout if a callback is installed.
@@ -1046,11 +1000,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_querymatch(
     }
 }
 
-#[repr(C)]
-pub(crate) struct PredicateStep {
-    pub(crate) kind: i32,
-    pub(crate) value: u32,
-}
 binding!(reovim_ts_querycursor_next_capture, (s), {
     let c = reovim_ts_querycursor_check(s, 1);
     let mut matched = core::mem::MaybeUninit::<QueryMatch>::uninit();
@@ -1251,24 +1200,6 @@ pub unsafe extern "C" fn reovim_ts_parser_progress(
     unsafe { clock().wrapping_sub(*payload) >= *payload.add(1) }
 }
 
-#[repr(C)]
-pub(crate) struct Input {
-    pub(crate) payload: *mut c_void,
-    pub(crate) read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
-    pub(crate) encoding: i32,
-    pub(crate) decode: Option<unsafe extern "C" fn(*const u8, u32, *mut i32) -> u32>,
-}
-#[repr(C)]
-pub(crate) struct ParseState {
-    pub(super) payload: *mut c_void,
-    offset: u32,
-    error: bool,
-}
-#[repr(C)]
-pub(crate) struct ParseOptions {
-    pub(crate) payload: *mut c_void,
-    pub(crate) progress: unsafe extern "C" fn(*mut ParseState) -> bool,
-}
 pub(crate) unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
     unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
 }

@@ -47,7 +47,7 @@ use core::{
 
 // Message and Lua executor entry points, called directly with their Rust hosts.
 use crate::host_tables::lua_runtime;
-use crate::lua::converter::executor as lua;
+use crate::upcalls as lua;
 use crate::value::expression::evaluator::lifecycle::message_host;
 pub(in crate::completion) unsafe fn message_filtered(text: *const u8) -> bool {
     unsafe { crate::message::reovim_message_filtered(text, message_host()) }

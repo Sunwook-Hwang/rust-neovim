@@ -9,7 +9,7 @@ use super::{
 };
 use crate::grid::retired::reovim_grid_host;
 use crate::highlight::core::retired::reovim_highlight_core_host;
-use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
+use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::{
     allocation::{self, Arena},
     command::normal,
@@ -26,8 +26,8 @@ use crate::{
         state,
     },
     keycodes::{self, KeyHost},
-    lua::converter::executor,
     screen::{self, ScreenHost},
+    upcalls as executor,
     value::{
         self,
         context::{self, Context},

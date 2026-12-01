@@ -3,9 +3,9 @@
 
 use super::{globals_retired, main_retired as host};
 use crate::{
-    lua::converter::executor::{nlua_init, nlua_pcall},
     os_signal::signal_stop,
     paths::path_tail,
+    upcalls::{nlua_init, nlua_pcall},
     version::retired::list_version,
 };
 use core::ffi::c_char;
@@ -50,7 +50,7 @@ pub(super) unsafe fn version() {
 
 pub(super) unsafe fn do_exrc_initialization() {
     unsafe {
-        let state = host::get_global_lstate().cast::<crate::lua::converter::State>();
+        let state = host::get_global_lstate().cast::<crate::ffi::luajit::State>();
         debug_assert!(!state.is_null());
         lua_getfield(state, host::LUA_GLOBALSINDEX, c"require".as_ptr().cast());
         lua_pushstring(state, c"vim._core.exrc".as_ptr().cast());

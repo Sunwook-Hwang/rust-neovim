@@ -232,16 +232,8 @@ unsafe extern "C-unwind" fn nlua_exec(
     arena: *mut c_void,
     error: *mut ApiError,
 ) -> ApiObject {
-    unsafe {
-        crate::lua::converter::executor::retired::nlua_exec(
-            text,
-            chunkname,
-            args,
-            mode,
-            arena.cast(),
-            error.cast(),
-        )
-    }
+    // SAFETY: Caller passes valid C ABI Lua execution arguments, arena, and error slot.
+    unsafe { crate::upcalls::nlua_exec(text, chunkname, args, mode, arena.cast(), error.cast()) }
 }
 pub(crate) unsafe extern "C" fn pum_display(
     a0: *mut PopupItem,

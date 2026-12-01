@@ -910,7 +910,7 @@ unsafe fn call_definition(
     h: &Host,
 ) -> ApiObject {
     unsafe {
-        crate::lua::converter::executor::reovim_lua_call_ref(
+        crate::upcalls::reovim_lua_call_ref(
             reference,
             c"hl_def".as_ptr().cast(),
             args,

@@ -181,10 +181,7 @@ use crate::storage::buffer_retired::{bufref_valid, set_bufref};
 use crate::value::normal_mode::retired::entry_normal_enter as normal_enter;
 
 pub(super) unsafe fn get_global_lstate() -> *mut c_void {
-    unsafe {
-        crate::lua::converter::executor::reovim_lua_get_global(crate::host_tables::lua_runtime())
-            .cast()
-    }
+    unsafe { crate::upcalls::reovim_lua_get_global(crate::host_tables::lua_runtime()).cast() }
 }
 
 #[inline]

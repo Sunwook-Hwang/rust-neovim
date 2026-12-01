@@ -27,7 +27,7 @@ use core::{ffi::c_void, ptr};
 #[cfg(windows)]
 pub(crate) use crate::startup::globals_retired::p_ssl;
 
-pub(super) use crate::lua::converter::executor::retired::{nlua_call_ref, nlua_set_sctx};
+pub(super) use crate::upcalls::{nlua_call_ref, nlua_set_sctx};
 // `forward_slash()` (BACKSLASH_IN_FILENAME) is the fileio kernel itself.
 #[cfg(windows)]
 pub(super) use crate::fileio::reovim_fileio_forward_slash as forward_slash;

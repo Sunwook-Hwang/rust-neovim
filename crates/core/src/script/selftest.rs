@@ -12,8 +12,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::native::{self, NativeAttach, NativeEvent, NativeResult};
 use super::{BufUpdateEvent, ScriptFn};
+use crate::ffi::luajit::State;
 use crate::ffi::luajit::{lua_error, lua_pushlstring, lua_tolstring};
-use crate::lua::converter::State;
 
 thread_local! {
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };

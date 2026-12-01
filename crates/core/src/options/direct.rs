@@ -1199,7 +1199,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn lua_set_context(&self, current: *mut OptionContext) {
         unsafe {
-            crate::lua::converter::executor::reovim_lua_set_sctx(
+            crate::upcalls::reovim_lua_set_sctx(
                 current.cast(),
                 (*(*(*self.screen()).messages()).ui()).lua_runtime(),
             )
@@ -1208,7 +1208,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn call_user_lua(&self, xp: *mut c_void, result: *mut Value) {
         unsafe {
-            crate::lua::converter::executor::reovim_lua_user_expand(
+            crate::upcalls::reovim_lua_user_expand(
                 xp,
                 result,
                 (*(*(*self.screen()).messages()).ui()).lua_runtime(),
@@ -1222,7 +1222,7 @@ impl OptionHost {
         results: *mut *mut *mut u8,
     ) -> i32 {
         unsafe {
-            crate::lua::converter::executor::reovim_lua_expand_get_matches(
+            crate::upcalls::reovim_lua_expand_get_matches(
                 count,
                 results,
                 (*(*(*self.screen()).messages()).ui()).lua_runtime(),
@@ -1232,7 +1232,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn completion_lua_pattern(&self, xp: *mut c_void) {
         unsafe {
-            crate::lua::converter::executor::reovim_lua_expand_pat(
+            crate::upcalls::reovim_lua_expand_pat(
                 xp,
                 (*(*(*self.screen()).messages()).ui()).lua_runtime(),
             )

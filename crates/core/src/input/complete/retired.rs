@@ -39,8 +39,8 @@ use crate::cursor::retired::reovim_cursor_host;
 use crate::fileio::retired::c_vim_fgets as vim_fgets;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::input::register::retired::reovim_register_host;
-use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::search::patterns::retired::reovim_search_path_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
 use crate::tag::retired::find_tags;
@@ -52,8 +52,8 @@ use crate::value::typval_retired::reovim_value_host;
 use crate::{
     decoration::ApiString,
     input::{HistoryFunctionData, InputHost, buffer::retired::reovim_input_buffer_host},
-    lua::converter::executor::RuntimeHost as LuaRuntimeHost,
     options::{OptionHost, OptionSet},
+    script::lua_abi::RuntimeHost as LuaRuntimeHost,
     search::patterns::PathHost as SearchPathHost,
     storage::{memline::Host as MemlineHost, undo::codec::Extmark, updates::Vector},
     value::{
@@ -270,7 +270,7 @@ impl CompleteHost {
         &raw const reovim_input_host
     }
     #[inline(always)]
-    pub(crate) fn lua_owner(&self) -> *const crate::lua::converter::executor::RuntimeHost {
+    pub(crate) fn lua_owner(&self) -> *const crate::script::lua_abi::RuntimeHost {
         (&raw const reovim_lua_runtime_host).cast::<LuaRuntimeHost>()
     }
     #[inline(always)]

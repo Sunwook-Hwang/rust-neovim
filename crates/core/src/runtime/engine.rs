@@ -10,13 +10,13 @@ use crate::{
     ex_eval::aborting,
     filesystem::reovim_os_isdir,
     garray::{GArray, ga_clear_strings},
-    lua::converter::executor::{nlua_exec_file, nlua_exec_ga},
     options::{field, load, vimrc_found},
     profile::{
         prof_child_enter, prof_child_exit, profile_init, reovim_profile_add, reovim_profile_self,
         startup::time_push,
     },
     text::case_compare::strcasecmp,
+    upcalls::{nlua_exec_file, nlua_exec_ga},
     value::{
         expression::evaluator::userfunc::{
             SavedCall,

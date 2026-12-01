@@ -30,10 +30,7 @@ pub(super) unsafe fn api_free_luaref(reference: i32) {
         return;
     }
     unsafe {
-        crate::lua::converter::executor::reovim_lua_free_ref(
-            reference,
-            crate::host_tables::lua_runtime(),
-        );
+        crate::upcalls::reovim_lua_free_ref(reference, crate::host_tables::lua_runtime());
     }
 }
 

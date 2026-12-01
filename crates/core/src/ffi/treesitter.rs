@@ -1,10 +1,97 @@
 //! Centralized `Tree-sitter` external C bindings.
 
-use crate::lua::converter::treesitter::{
-    Edit, Input, Logger, Node, ParseOptions, Point, PredicateStep, QueryMatch, Range,
-    language::Metadata,
-};
 use core::ffi::c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Node {
+    pub(crate) context: [u32; 4],
+    pub(crate) id: *const c_void,
+    pub(crate) tree: *const c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub(crate) row: u32,
+    pub(crate) column: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Range {
+    pub(crate) start: Point,
+    pub(crate) end: Point,
+    pub(crate) start_byte: u32,
+    pub(crate) end_byte: u32,
+}
+
+#[repr(C)]
+pub(crate) struct Edit {
+    pub(crate) start_byte: u32,
+    pub(crate) old_end_byte: u32,
+    pub(crate) new_end_byte: u32,
+    pub(crate) start: Point,
+    pub(crate) old_end: Point,
+    pub(crate) new_end: Point,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Logger {
+    pub(crate) payload: *mut c_void,
+    pub(crate) callback: Option<unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8)>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Capture {
+    pub(crate) node: Node,
+    pub(crate) index: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct QueryMatch {
+    pub(crate) id: u32,
+    pub(crate) pattern: u16,
+    pub(crate) count: u16,
+    pub(crate) captures: *const Capture,
+}
+
+#[repr(C)]
+pub(crate) struct PredicateStep {
+    pub(crate) kind: i32,
+    pub(crate) value: u32,
+}
+
+#[repr(C)]
+pub(crate) struct Input {
+    pub(crate) payload: *mut c_void,
+    pub(crate) read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
+    pub(crate) encoding: i32,
+    pub(crate) decode: Option<unsafe extern "C" fn(*const u8, u32, *mut i32) -> u32>,
+}
+
+#[repr(C)]
+pub(crate) struct ParseState {
+    pub(crate) payload: *mut c_void,
+    pub(crate) offset: u32,
+    pub(crate) error: bool,
+}
+
+#[repr(C)]
+pub(crate) struct ParseOptions {
+    pub(crate) payload: *mut c_void,
+    pub(crate) progress: unsafe extern "C" fn(*mut ParseState) -> bool,
+}
+
+#[repr(C)]
+pub(crate) struct Metadata {
+    pub(crate) major: u8,
+    pub(crate) minor: u8,
+    pub(crate) patch: u8,
+}
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {

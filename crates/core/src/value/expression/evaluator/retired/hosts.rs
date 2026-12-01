@@ -30,10 +30,10 @@ pub(crate) unsafe extern "C" fn xmalloc(size: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
 
-pub(crate) use crate::lua::converter::executor::retired::{api_new_luaref, nlua_is_deferred_safe};
+pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
 /// `nlua_funcref_str()` with the untyped arena pointer the tables and callers use.
 pub(crate) unsafe extern "C" fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8 {
-    unsafe { crate::lua::converter::executor::retired::nlua_funcref_str(luaref, arena.cast()) }
+    unsafe { crate::upcalls::nlua_funcref_str(luaref, arena.cast()) }
 }
 pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 use crate::ui::retired::msg::{

@@ -15,13 +15,13 @@ use crate::{
     event::server::server_init,
     highlight_group::init_highlight,
     input::{buffer::open_scriptin, os::input_start, register::get_default_register_name},
-    lua::converter::executor::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
     runtime::pack::load_plugins,
     screen::{default_grid_alloc, screenclear},
     shada::shada_read_everything,
     syntax::direct::syn_maybe_enable,
     ui::do_autocmd_uienter_all,
     ui_client::retired::{ui_client_run, ui_client_start_server},
+    upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
     value::{
         expression::evaluator::{parser::direct::set_reg_var, provider::direct::eval_has_provider},
         marks::direct::setpcmark,
@@ -188,11 +188,7 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
                 let steel_mode = config::is_steel_startup(params);
                 crate::runtime::steel_loader::set_steel_startup_mode(steel_mode);
                 if steel_mode {
-                    crate::lua::converter::executor::defer_lua_init(
-                        argv.cast(),
-                        argc,
-                        (*params).lua_arg0,
-                    );
+                    crate::script::lua_abi::defer_lua_init(argv.cast(), argc, (*params).lua_arg0);
                 } else {
                     nlua_init(argv.cast(), argc, (*params).lua_arg0);
                     host::startup_time_msg(c"init lua interpreter".as_ptr());

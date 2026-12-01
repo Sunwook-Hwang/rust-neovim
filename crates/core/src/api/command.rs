@@ -18,11 +18,11 @@ use crate::{
         ApiString as String,
     },
     garray::GArray,
-    lua::converter::executor,
     script::{
         self, ScriptEngine,
         api_object::{SCRIPT_REF, script_ref_parts},
     },
+    upcalls as executor,
 };
 use core::{
     ffi::{CStr, c_void},

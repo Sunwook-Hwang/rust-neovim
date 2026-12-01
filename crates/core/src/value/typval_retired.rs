@@ -11,7 +11,7 @@ use crate::ffi::libc_ext::qsort;
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
-use crate::lua::converter::executor::retired::api_free_luaref;
+use crate::upcalls::api_free_luaref;
 use crate::value::expression::evaluator::parser::encoding::retired::encode_bool_var_names;
 use crate::value::expression::evaluator::parser::encoding::retired::encode_special_var_names;
 use crate::value::expression::reovim_expression_host;

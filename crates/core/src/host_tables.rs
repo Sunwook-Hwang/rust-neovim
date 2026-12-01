@@ -6,8 +6,8 @@
 use crate::cursor::shape_retired::reovim_cursor_shape_host;
 use crate::decoration_provider::reovim_message_core_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
-use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::profile_retired::{reovim_profile_host, reovim_startup_host};
+use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
 // Direct root host table pointers.
@@ -51,7 +51,7 @@ pub(crate) fn input() -> *const crate::input::InputHost {
     &raw const reovim_input_host
 }
 
-pub(crate) fn lua_runtime() -> *const crate::lua::converter::executor::RuntimeHost {
+pub(crate) fn lua_runtime() -> *const crate::script::lua_abi::RuntimeHost {
     &raw const reovim_lua_runtime_host
 }
 
