@@ -603,9 +603,8 @@ struct CachedBufTree {
     last_applied_edits: Vec<crate::lua::converter::treesitter::Edit>,
     /// In-flight time-sliced async parse job when a single parse exceeds `PARSE_TIMEOUT_NS`.
     async_job: Option<AsyncParseJob>,
-    /// In-flight background OS-thread parse generation and target `changedtick`.
+    /// In-flight background OS-thread parse generation; at most one per buffer.
     bg_parse_gen: Option<u64>,
-    bg_parse_tick: Option<i64>,
     /// Last `changedtick` that exceeded `MAX_ASYNC_PARSE_NS` and was abandoned.
     timed_out_tick: Option<i64>,
 }
@@ -2952,14 +2951,12 @@ unsafe extern "C" fn bg_parse_complete_cb(argv: *mut *mut c_void) {
                 return;
             }
             cached.bg_parse_gen = None;
-            cached.bg_parse_tick = None;
             if buf_ptr.is_null() {
                 return;
             }
-            if current_tick != res.target_tick {
-                need_redraw = true;
-                return;
-            }
+            // Edits made while the parse ran stay in the edit log; the next redraw applies them
+            // to this tree as one incremental reparse.
+            need_redraw = current_tick != res.target_tick;
             if !tree_to_free.is_null() {
                 if !cached.tree.is_null() {
                     ts_tree_delete(cached.tree);
@@ -3570,7 +3567,6 @@ pub fn foldexpr_in_editor(
                     last_applied_edits: Vec::new(),
                     async_job: None,
                     bg_parse_gen: None,
-                    bg_parse_tick: None,
                     timed_out_tick: None,
                 });
             if cached.cached_tick != tick || cached.tree.is_null() {
@@ -3777,12 +3773,11 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             last_applied_edits: Vec::new(),
             async_job: None,
             bg_parse_gen: None,
-            bg_parse_tick: None,
             timed_out_tick: None,
         });
         if budget_ns.is_some()
             && (cached.async_job.is_some()
-                || (cached.bg_parse_gen.is_some() && cached.bg_parse_tick == Some(tick))
+                || cached.bg_parse_gen.is_some()
                 || should_skip_timed_out_tick(cached.timed_out_tick, tick))
         {
             return (cached, None);
@@ -3823,7 +3818,6 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             cached.text_len = buf_len;
             cached.last_applied_edits.clear();
             cached.bg_parse_gen = None;
-            cached.bg_parse_tick = None;
             if budget_ns.is_none() {
                 cached.async_job = None;
                 cached.timed_out_tick = None;
@@ -3853,7 +3847,6 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
                         cached.root_span_cache = None;
                         cached.pending_dirty_rows.clear();
                         cached.bg_parse_gen = Some(generation);
-                        cached.bg_parse_tick = Some(tick);
                         return (cached, None);
                     }
                 }
