@@ -3486,5 +3486,5 @@ pub(crate) unsafe fn update_screen() -> i32 {
     unsafe { reovim_update_screen(crate::host_tables::screen()) }
 }
 mod consts;
-pub(crate) mod retired;
+pub mod retired;
 pub(crate) use consts::*;

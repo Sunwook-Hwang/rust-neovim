@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-pub(crate) mod api;
+pub mod api;
 mod bridge;
 pub(crate) mod buffer_lines;
 mod cache_gc;
@@ -34,7 +34,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 #[allow(unused_imports)]
-pub(crate) use callbacks::{
+pub use callbacks::{
     call_autocmd_ref, call_lua_ref_compat, call_ref_discard, call_ref_object, call_user_complete,
     object_to_steel, steel_to_object,
 };
@@ -118,12 +118,12 @@ pub(crate) fn register_ref(val: SteelVal) -> Result<i32, SteelErr> {
 }
 
 /// Release a handle. Unknown ids are ignored.
-pub(crate) fn free_ref(id: i32) {
+pub fn free_ref(id: i32) {
     refs::remove(id);
 }
 
 /// A second handle to the same value (`-2`, `LUA_NOREF`, for unknown ids).
-pub(crate) fn copy_ref(id: i32) -> i32 {
+pub fn copy_ref(id: i32) -> i32 {
     match refs::get(id) {
         Some(val) => refs::insert(val.as_rooted()),
         None => -2,
@@ -131,7 +131,7 @@ pub(crate) fn copy_ref(id: i32) -> i32 {
 }
 
 /// The value behind a handle, if live.
-pub(crate) fn ref_value(id: i32) -> Option<SteelVal> {
+pub fn ref_value(id: i32) -> Option<SteelVal> {
     refs::get(id)
 }
 

@@ -8,11 +8,11 @@
 #![allow(dead_code)]
 
 pub mod api_object;
-pub(crate) mod lua_abi;
+pub mod lua_abi;
 pub(crate) mod native;
 #[cfg(feature = "selftest")]
 pub(crate) mod selftest;
-pub(crate) mod steel_hooks;
+pub mod steel_hooks;
 
 use core::fmt;
 
@@ -26,7 +26,7 @@ pub(crate) use native::{
 /// Which engine owns the function behind a [`ScriptFn`] or an editor callback slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
-pub(crate) enum ScriptEngine {
+pub enum ScriptEngine {
     Lua = 0,
     Steel = 1,
     Native = 2,
@@ -77,7 +77,7 @@ impl ScriptEngine {
 
 /// Call an editor callback slot and report an error with the engine's callback prefix
 /// (native panics are reported by the trampoline). `None` after an error.
-pub(crate) fn call_reported(engine: ScriptEngine, id: i32, args: &[Object]) -> Option<Object> {
+pub fn call_reported(engine: ScriptEngine, id: i32, args: &[Object]) -> Option<Object> {
     if engine == ScriptEngine::Native {
         return match native::call(NativeRef(id), &NativeEvent::Call(args)) {
             NativeResult::Value(value) => Some(value),
@@ -111,7 +111,7 @@ impl Object {
 /// `Dict` keeps insertion order and stays distinct from an empty `Array`. `Nil` is an
 /// explicit null; an absent key is simply not in the `Dict`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Object {
+pub enum Object {
     Nil,
     Bool(bool),
     Int(i64),
@@ -124,7 +124,7 @@ pub(crate) enum Object {
 
 /// An error raised by a script function, or a panic caught in a native one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ScriptError {
+pub struct ScriptError {
     pub(crate) message: String,
 }
 
@@ -147,7 +147,7 @@ impl fmt::Display for ScriptError {
 /// `Clone` takes a new engine reference (`api_new_luaref`, a new native slot, a new
 /// rooted Steel slot); `Drop` releases it. Errors and panics come back as `Err`.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ScriptFn {
+pub struct ScriptFn {
     engine: ScriptEngine,
     id: i32,
 }
@@ -230,16 +230,16 @@ impl Drop for ScriptFn {
 
 // The keymap input protocol carries signed LuaRefs; Lua uses positive ids and
 // reserves -1/-2 for its sentinels. Steel refs use the remaining negative values.
-pub(crate) fn steel_keymap_slot(id: i32) -> Option<i32> {
+pub fn steel_keymap_slot(id: i32) -> Option<i32> {
     (id > 0).then(|| (-2i32).checked_sub(id)).flatten()
 }
 
-pub(crate) fn steel_keymap_ref(slot: i32) -> Option<i32> {
+pub fn steel_keymap_ref(slot: i32) -> Option<i32> {
     (slot < -2).then(|| -2 - slot)
 }
 
 /// Take a new reference to the same function.
-pub(crate) fn copy_ref(engine: ScriptEngine, id: i32) -> i32 {
+pub fn copy_ref(engine: ScriptEngine, id: i32) -> i32 {
     match engine {
         ScriptEngine::Lua => lua_refs::copy(id),
         ScriptEngine::Native => native::copy(NativeRef(id)).0,
@@ -248,7 +248,7 @@ pub(crate) fn copy_ref(engine: ScriptEngine, id: i32) -> i32 {
 }
 
 /// Release one reference. Unknown ids are ignored.
-pub(crate) fn free_ref(engine: ScriptEngine, id: i32) {
+pub fn free_ref(engine: ScriptEngine, id: i32) {
     match engine {
         ScriptEngine::Lua => lua_refs::free(id),
         ScriptEngine::Native => native::free(NativeRef(id)),

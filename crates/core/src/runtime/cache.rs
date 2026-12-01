@@ -91,7 +91,7 @@ pub(crate) fn rtp_generation() -> u64 {
     RTP_GENERATION.load(core::sync::atomic::Ordering::Acquire)
 }
 
-pub(crate) unsafe extern "C" fn reovim_runtime_search_path_validate() {
+pub unsafe extern "C" fn reovim_runtime_search_path_validate() {
     unsafe {
         let c = super::retired::cache_host();
         if !executor::reovim_lua_deferred_safe(crate::host_tables::lua_runtime()) || *c.valid {

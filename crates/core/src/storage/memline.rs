@@ -201,11 +201,7 @@ fn read_cache_hit(l: &Lines, n: i32, h: &Host) -> bool {
 /// # Safety
 /// Same contract as `reovim_ml_get_impl` / `reovim_ml_get_length`.
 #[inline]
-pub(crate) unsafe fn ml_get_with_length(
-    b: *mut c_void,
-    n: i32,
-    host: *const Host,
-) -> (*mut u8, i32) {
+pub unsafe fn ml_get_with_length(b: *mut c_void, n: i32, host: *const Host) -> (*mut u8, i32) {
     // SAFETY: the caller upholds the contract of the two calls this replaces: `b` is a
     // live buffer and `host` a live memline host for the whole call.
     unsafe {

@@ -10,7 +10,7 @@ use core::{
 };
 
 #[cfg(unix)]
-pub(crate) type Owner = u32;
+pub type Owner = u32;
 #[cfg(windows)]
 pub(crate) type Owner = u8;
 

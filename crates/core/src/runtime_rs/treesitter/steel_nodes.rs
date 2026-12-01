@@ -243,6 +243,7 @@ mod live_ts {
     use std::ffi::{CStr, CString, c_void};
     use std::path::PathBuf;
 
+    use crate::ffi::treesitter::{Node as TsNode, QueryMatch as TsQueryMatch};
     use crate::ffi::treesitter::{
         ts_node_end_byte, ts_node_end_point, ts_node_is_named, ts_node_is_null,
         ts_node_named_child, ts_node_named_child_count, ts_node_start_byte, ts_node_start_point,
@@ -251,7 +252,6 @@ mod live_ts {
         ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_match, ts_query_delete,
         ts_query_new, ts_tree_delete, ts_tree_root_node,
     };
-    use crate::lua::converter::treesitter::{Node as TsNode, QueryMatch as TsQueryMatch};
 
     unsafe extern "C" fn collect_rtp(
         count: i32,

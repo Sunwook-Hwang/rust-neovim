@@ -13,12 +13,12 @@ pub(crate) mod script_bytes;
 pub(crate) use commands::reovim_do_source_str;
 pub(crate) use defaults::reovim_get_lib_dir;
 mod insert;
-pub(crate) mod named;
+pub mod named;
 pub(crate) mod pack;
 mod script_info;
 mod scripts;
 pub(crate) use scripts::reovim_free_scriptnames;
-pub(crate) mod retired;
+pub mod retired;
 mod search;
 mod source;
 pub(crate) mod steel_loader;
@@ -32,7 +32,7 @@ use crate::{
         expression::evaluator::{parser::ScriptContext, provider::StackEntry},
     },
 };
-pub(crate) use cache::reovim_runtime_search_path_validate;
+pub use cache::reovim_runtime_search_path_validate;
 pub(crate) use commands::input_buffer_host;
 use core::{
     ffi::{CStr, c_void},

@@ -11,4 +11,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+pub use reovim_lua::lua;
 pub use reovim_state::*;
+
+mod upcall_checks;

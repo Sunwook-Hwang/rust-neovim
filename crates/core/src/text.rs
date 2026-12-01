@@ -2,7 +2,7 @@
 //! stay here because they read L1 state (value, mbyte, options).
 pub use reovim_base::text::*;
 
-pub(crate) mod strings_retired;
+pub mod strings_retired;
 mod strings_retired_prep;
 
 /// # Safety

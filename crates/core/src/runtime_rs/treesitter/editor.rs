@@ -4671,7 +4671,7 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
 
 /// Returns the active native Tree-sitter highlight language for `bufnr` (0 = current buffer),
 /// or `None` when native highlighting is not active on that buffer.
-pub(crate) fn active_highlight_lang(bufnr: i32) -> Option<String> {
+pub fn active_highlight_lang(bufnr: i32) -> Option<String> {
     #[cfg(test)]
     {
         let _ = bufnr;

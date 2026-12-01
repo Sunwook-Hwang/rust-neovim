@@ -3,26 +3,26 @@ use crate::linematch::File;
 use core::ffi::{c_long, c_ulong, c_void};
 #[repr(C)]
 pub struct Parameters {
-    pub(crate) flags: c_ulong,
-    pub(crate) anchors: *mut *mut u8,
-    pub(crate) anchor_count: usize,
+    pub flags: c_ulong,
+    pub anchors: *mut *mut u8,
+    pub anchor_count: usize,
 }
 #[repr(C)]
 pub struct Configuration {
-    pub(crate) context: c_long,
-    pub(crate) interhunk: c_long,
-    pub(crate) flags: c_ulong,
-    pub(crate) find: *mut c_void,
-    pub(crate) find_private: *mut c_void,
-    pub(crate) hunk: Option<unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32>,
+    pub context: c_long,
+    pub interhunk: c_long,
+    pub flags: c_ulong,
+    pub find: *mut c_void,
+    pub find_private: *mut c_void,
+    pub hunk: Option<unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32>,
 }
 #[repr(C)]
-pub(crate) struct Emit {
-    pub(crate) private: *mut c_void,
-    pub(crate) out_hunk: *mut c_void,
-    pub(crate) out_line: Option<unsafe extern "C-unwind" fn(*mut c_void, *mut File, i32) -> i32>,
+pub struct Emit {
+    pub private: *mut c_void,
+    pub out_hunk: *mut c_void,
+    pub out_line: Option<unsafe extern "C-unwind" fn(*mut c_void, *mut File, i32) -> i32>,
 }
-pub(crate) unsafe fn xdl_diff(
+pub unsafe fn xdl_diff(
     a: *mut File,
     b: *mut File,
     parameters: *const Parameters,

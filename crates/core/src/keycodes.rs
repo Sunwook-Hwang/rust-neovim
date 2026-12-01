@@ -608,7 +608,7 @@ unsafe fn replace_termcodes(
 }
 
 #[path = "keycodes_retired.rs"]
-pub(crate) mod retired;
+pub mod retired;
 
 macro_rules! export {
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

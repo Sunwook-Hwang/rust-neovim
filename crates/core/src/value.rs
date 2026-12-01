@@ -1822,7 +1822,7 @@ pub mod testing;
 
 pub mod headers;
 
-pub(crate) mod typval_retired;
+pub mod typval_retired;
 
 pub(crate) unsafe fn tv_copy(from: *const Value, to: *mut Value) {
     unsafe { reovim_tv_copy(crate::host_tables::value(), from, to) }

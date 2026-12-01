@@ -80,7 +80,7 @@ const BUFFER: i32 = 8;
 const TABPAGE: i32 = 10;
 /// rvi-only API object kind for a non-Lua callable: `data.integer` packs
 /// `(engine << 32) | id`. It never leaves the process (RPC rejects it like a LuaRef).
-pub(crate) const SCRIPT_REF: i32 = 11;
+pub const SCRIPT_REF: i32 = 11;
 
 /// Owns an arena for API objects built from [`Object`]s; frees it on drop.
 pub(crate) struct ApiArena(Arena);
@@ -226,7 +226,7 @@ pub(crate) fn script_ref_object(engine: ScriptEngine, id: i32) -> ApiObject {
 }
 
 /// Decode a [`SCRIPT_REF`] or kind-7 object into `(engine, id)` without taking ownership.
-pub(crate) fn script_ref_parts(o: &ApiObject) -> Option<(ScriptEngine, i32)> {
+pub fn script_ref_parts(o: &ApiObject) -> Option<(ScriptEngine, i32)> {
     // SAFETY: the union member read matches `kind`.
     unsafe {
         match o.kind {

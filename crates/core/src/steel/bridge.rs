@@ -17,9 +17,36 @@ use crate::decoration::{ApiError, ApiString};
 
 use super::convert::{ArenaGuard, api_error_to_steel, object_to_steel, steel_to_array};
 
+fn record_bridge_entry(code: &str) {
+    let Some(path) = std::env::var_os("RVI_LUA_ENTRY_TRACE").filter(|p| !p.is_empty()) else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write as _;
+        let mut detail = String::new();
+        for ch in code.trim().chars().take(160) {
+            match ch {
+                '"' => detail.push_str("\\\""),
+                '\\' => detail.push_str("\\\\"),
+                '\n' | '\r' | '\t' => detail.push(' '),
+                c if (c as u32) < 0x20 => {}
+                c => detail.push(c),
+            }
+        }
+        let _ = writeln!(
+            file,
+            "{{\"entry\":\"steel_bridge\",\"detail\":\"{detail}\"}}"
+        );
+    }
+}
+
 /// Runs a Lua chunk with an array of arguments via `nvim_exec_lua` (under `lua_pcall`).
 fn run_lua_chunk(code: &str, args_val: &SteelVal) -> Result<SteelVal, SteelErr> {
-    crate::lua::converter::executor::entry_trace::record("steel_bridge", Some(code));
+    record_bridge_entry(code);
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut arena = ArenaGuard::new();
         let mut err = ApiError {

@@ -20,7 +20,7 @@ use crate::value::expression::reovim_expression_host;
 pub struct SyncPtr(*const u8);
 unsafe impl Sync for SyncPtr {}
 
-pub(crate) const LUA_NOREF: i32 = -2;
+pub const LUA_NOREF: i32 = -2;
 const NUMBUFLEN: usize = 65;
 
 pub static mut tv_in_free_unref_items: bool = false;
@@ -120,7 +120,7 @@ pub(crate) unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_message(s: *const u8) {
+pub unsafe extern "C" fn reovim_value_message(s: *const u8) {
     unsafe {
         crate::message::emsg(s);
     }
@@ -185,7 +185,7 @@ pub(crate) unsafe extern "C" fn reovim_value_readonly(
     unsafe { expression::evaluator::vars::retired::entry_var_check_ro(i32::from(flags), name, len) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
+pub unsafe extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
     s
 }
 
@@ -276,7 +276,7 @@ impl ValueHost {
         (&raw const crate::startup::globals_retired::got_int).cast()
     }
     #[inline(always)]
-    pub(crate) fn removed(&self) -> *const u8 {
+    pub fn removed(&self) -> *const u8 {
         &raw const hash_removed
     }
     #[inline(always)]

@@ -3,18 +3,18 @@
 //! Every `extern` symbol declared in `crate::upcalls` is paired with its defining
 //! function in the upper crate so any ABI or signature mismatch fails to compile.
 
-use crate::allocation::Arena;
-use crate::ffi::luajit::State;
-use crate::garray::GArray;
-use crate::lua::converter::executor;
-use crate::lua::converter::executor::retired as lua_retired;
-use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
-use crate::script::lua_abi::RuntimeHost;
-use crate::upcalls;
-use crate::value::Value;
-use crate::value::expression::evaluator::parser::ScriptContext;
-use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::c_void;
+use reovim_lua::lua::converter::executor;
+use reovim_lua::upcall_targets as lua_retired;
+use reovim_state::allocation::Arena;
+use reovim_state::ffi::luajit::State;
+use reovim_state::garray::GArray;
+use reovim_state::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
+use reovim_state::script::lua_abi::RuntimeHost;
+use reovim_state::upcalls;
+use reovim_state::value::Value;
+use reovim_state::value::expression::evaluator::parser::ScriptContext;
+use reovim_state::value::expression::evaluator::userfunc::ExCommand;
 
 macro_rules! check_upcall {
     ($name:ident, $def:path, $ty:ty) => {
@@ -226,6 +226,35 @@ check_upcall!(
         *mut ApiError,
         *const RuntimeHost,
     ) -> ApiObject
+);
+check_upcall!(
+    reovim_lua_ex_lua,
+    executor::reovim_lua_ex_lua,
+    unsafe extern "C-unwind" fn(
+        *mut crate::value::expression::evaluator::userfunc::ExCommand,
+        *const RuntimeHost,
+    )
+);
+check_upcall!(
+    reovim_lua_ex_luado,
+    executor::reovim_lua_ex_luado,
+    unsafe extern "C-unwind" fn(
+        *mut crate::value::expression::evaluator::userfunc::ExCommand,
+        *const RuntimeHost,
+    )
+);
+check_upcall!(
+    reovim_lua_ex_luafile,
+    executor::reovim_lua_ex_luafile,
+    unsafe extern "C-unwind" fn(
+        *mut crate::value::expression::evaluator::userfunc::ExCommand,
+        *const RuntimeHost,
+    )
+);
+check_upcall!(
+    reovim_lua_ex_trust,
+    reovim_lua::upcall_targets::reovim_lua_ex_trust,
+    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
 );
 
 // L0 `reovim-base` -> higher layers (allocator out-of-memory path).

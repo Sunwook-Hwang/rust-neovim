@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/base", "crates/core", "crates/lpeg", "crates/rvi", "crates/state", "crates/storage", "crates/text", "crates/xdiff"]
+members = ["crates/base", "crates/core", "crates/lpeg", "crates/lua", "crates/rvi", "crates/state", "crates/storage", "crates/text", "crates/xdiff"]
 default-members = ["crates/core"]
 exclude = ["vendor"]
 resolver = "3"

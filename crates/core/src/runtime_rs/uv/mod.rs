@@ -24,7 +24,7 @@ pub(crate) use backend::libuv::dispatch::{
     discard_scheduled, ensure_main_loop, poll_main, schedule,
 };
 pub(crate) use backend::libuv::handles::{attach_if_main, close_if_main};
-pub(crate) use backend::libuv::legacy;
+pub use backend::libuv::legacy;
 pub(crate) use backend::libuv::process::teardown as teardown_processes;
 pub(crate) use backend::libuv::raw_main_loop;
 pub use backend::libuv::{

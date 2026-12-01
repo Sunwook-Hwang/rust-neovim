@@ -76,10 +76,10 @@ const SID_API_CLIENT: i32 = -9;
 #[repr(C)]
 pub struct Host(pub u8);
 #[allow(unused)]
-pub(crate) mod helpers_hf {
+pub mod helpers_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn allocation() -> *const AllocationHost {
+    pub fn allocation() -> *const AllocationHost {
         &raw const crate::foundations::memory_retired::reovim_allocation_host
     }
     #[inline(always)]
@@ -1204,7 +1204,7 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
     }
 }
 impl Host {
-    pub(crate) unsafe fn find_buffer(&self, handle: i32) -> *mut c_void {
+    pub unsafe fn find_buffer(&self, handle: i32) -> *mut c_void {
         unsafe { maps::pmap_get_int(helpers_hf::buffer_handles(), handle) }
     }
     pub(crate) unsafe fn find_window(&self, handle: i32) -> *mut c_void {
@@ -1917,19 +1917,19 @@ pub unsafe extern "C" fn entry_api_set_error(
     unsafe { set_formatted_error(&reovim_api_helpers_host, err, kind, format, args) }
 }
 
-pub(crate) unsafe fn api_clear_error(err: *mut Error) {
+pub unsafe fn api_clear_error(err: *mut Error) {
     unsafe { reovim_api_api_clear_error(crate::host_tables::api_helpers(), err) }
 }
 
-pub(crate) unsafe fn api_free_dict(d: Dict) {
+pub unsafe fn api_free_dict(d: Dict) {
     unsafe { free_dict(&reovim_api_helpers_host, d) }
 }
 
-pub(crate) unsafe fn api_free_object(o: Object) {
+pub unsafe fn api_free_object(o: Object) {
     unsafe { reovim_api_api_free_object(crate::host_tables::api_helpers(), o) }
 }
 
-pub(crate) unsafe fn api_free_string(s: String) {
+pub unsafe fn api_free_string(s: String) {
     unsafe { reovim_api_api_free_string(crate::host_tables::api_helpers(), s) }
 }
 

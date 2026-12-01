@@ -130,7 +130,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
 }
 
 #[unsafe(export_name = "os_getenv_noalloc")]
-pub(crate) unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
     unsafe {
         reovim_os_getenv_buf(
             name,
@@ -141,7 +141,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mu
 }
 
 #[unsafe(export_name = "os_env_exists")]
-pub(crate) unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
+pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
     unsafe {
         if *name == 0 {
             return false;

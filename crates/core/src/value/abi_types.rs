@@ -142,9 +142,9 @@ pub struct OperatorArguments {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ScriptContext {
-    pub(crate) id: i32,
-    pub(crate) sequence: i32,
-    pub(crate) line: i32,
+    pub id: i32,
+    pub sequence: i32,
+    pub line: i32,
     pub(crate) channel: u64,
 }
 

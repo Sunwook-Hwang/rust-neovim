@@ -5,7 +5,7 @@
 //! name. Every entry point forwards to the same Rust kernel the C wrapper called, with the same
 //! host table. Checked by `tests/eval_retired_eval_verify.py`.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
-pub(crate) mod hosts;
+pub mod hosts;
 use crate::value::Value;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use core::ffi::c_void;

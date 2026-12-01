@@ -111,7 +111,7 @@ pub(crate) unsafe extern "C" fn reovim_runtime_get_named(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_runtime_get_named_thread(
+pub unsafe extern "C" fn reovim_runtime_get_named_thread(
     lua: bool,
     patterns: Array,
     all: bool,

@@ -41,7 +41,7 @@ unsafe fn slot(h: &VarRuntimeHost, index: i32) -> *mut Value {
     unsafe { ptr::addr_of_mut!((*h.vimvars().add(index as usize)).item.value) }
 }
 #[path = "vars_retired.rs"]
-pub(crate) mod retired;
+pub mod retired;
 
 macro_rules! variable{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
@@ -1955,7 +1955,7 @@ impl VarRuntimeHost {
     }
 }
 
-pub(crate) unsafe fn get_globvar_dict() -> *mut Dict {
+pub unsafe fn get_globvar_dict() -> *mut Dict {
     unsafe { reovim_vars_get_global_dict(crate::host_tables::var_runtime()) }
 }
 

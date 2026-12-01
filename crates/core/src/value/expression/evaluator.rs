@@ -27,7 +27,7 @@ pub mod provider;
 pub mod region_builtins;
 pub mod registers;
 pub mod remaining_builtins;
-pub(crate) mod retired;
+pub mod retired;
 pub mod rpc_builtins;
 pub mod screen_builtins;
 pub mod search_builtins;
@@ -936,8 +936,8 @@ evaluation!(typval2string, reovim_typval2string, (e: *const EvaluatorHost, tv: *
 #[repr(C)]
 pub struct FuncExec {
     argv_func: Option<unsafe extern "C" fn(i32, *mut Value, i32, *mut c_void) -> i32>,
-    pub(crate) firstline: i32,
-    pub(crate) lastline: i32,
+    pub firstline: i32,
+    pub lastline: i32,
     doesrange: *mut bool,
     evaluate: bool,
     pub(crate) partial: *mut Partial,
@@ -946,7 +946,7 @@ pub struct FuncExec {
     found_var: bool,
 }
 impl FuncExec {
-    pub(crate) const fn evaluated() -> Self {
+    pub const fn evaluated() -> Self {
         Self {
             argv_func: None,
             firstline: 0,

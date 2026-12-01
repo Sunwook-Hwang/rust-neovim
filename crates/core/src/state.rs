@@ -11,28 +11,27 @@ pub mod completion;
 pub mod decoration_diagnostic;
 pub mod decoration_lifecycle;
 pub mod decoration_provider;
-mod diff;
-mod environment;
+pub mod diff;
+pub mod environment;
 pub mod event;
 pub mod extmark;
-pub(crate) mod ffi;
+pub mod ffi;
 mod fileio;
-mod filesystem;
+pub mod filesystem;
 pub mod fold;
 pub mod format;
-mod foundations;
+pub mod foundations;
 pub mod fuzzy;
 pub use reovim_base::grapheme;
 pub mod grid;
 pub mod hashtab;
 pub mod highlight;
-pub(crate) mod host_tables;
+pub mod host_tables;
 pub mod input;
 pub use reovim_base::key_trace;
 pub mod keycodes;
 pub use reovim_storage::linematch;
-mod logging;
-pub mod lua;
+pub mod logging;
 pub use reovim_base::maps;
 pub use reovim_storage::marktree;
 pub mod matches;
@@ -43,9 +42,9 @@ mod os_libcall;
 mod os_proc;
 #[cfg(unix)]
 mod os_pty;
-mod os_shell;
+pub mod os_shell;
 mod os_signal;
-mod os_time;
+pub mod os_time;
 #[cfg(windows)]
 mod os_win_conpty;
 #[cfg(windows)]
@@ -56,14 +55,14 @@ pub mod paths;
 pub mod quickfix;
 pub mod regex;
 pub use reovim_base::render;
-pub(crate) mod script;
+pub mod script;
 pub mod search;
 mod shada;
 pub mod signs;
 pub mod spell;
-mod startup;
+pub mod startup;
 #[cfg(feature = "steel")]
-pub(crate) mod steel;
+pub mod steel;
 
 // Upstream Ex IDs remain stable. Steel commands extend the end of the table.
 const EX_COMMAND_COUNT: i32 = 557 + if cfg!(feature = "steel") { 3 } else { 0 };
@@ -89,8 +88,8 @@ pub mod decoration_retired;
 
 pub mod highlight_group;
 
-mod runtime;
-pub(crate) mod runtime_rs;
+pub mod runtime;
+pub mod runtime_rs;
 pub mod screen;
 
 pub mod ui;
@@ -102,7 +101,7 @@ pub mod drawline;
 pub mod statusline;
 
 pub mod profile;
-mod profile_retired;
+pub mod profile_retired;
 
 pub mod ex_session;
 
@@ -120,9 +119,8 @@ mod terminal;
 mod terminfo;
 mod tui;
 
-mod upcall_checks;
 mod upcall_checks_l8_l9;
-pub(crate) mod upcalls;
-pub(crate) mod upcalls_l8_l9;
+pub mod upcalls;
+pub mod upcalls_l8_l9;
 
 pub mod tag;

@@ -22,11 +22,11 @@ use crate::value::Value;
 /// Offset encoding for Steel UI event callbacks stored in `EventCallback.reference`.
 /// Lua refs are `>= 1` (`LUA_NOREF = -2`, `LUA_REFNIL = -1`); Steel refs encode as
 /// `-(steel_ref + 1000)` (`<= -1001`), keeping both namespaces completely disjoint.
-pub(crate) const STEEL_UI_REF_OFFSET: i32 = 1000;
+pub const STEEL_UI_REF_OFFSET: i32 = 1000;
 
 /// Decode a Steel UI callback reference from `EventCallback.reference`.
 #[inline]
-pub(crate) fn decode_steel_ui_ref(raw_ref: i32) -> Option<i32> {
+pub fn decode_steel_ui_ref(raw_ref: i32) -> Option<i32> {
     if raw_ref <= -STEEL_UI_REF_OFFSET {
         Some(-(raw_ref + STEEL_UI_REF_OFFSET))
     } else {
@@ -41,7 +41,7 @@ type UserCompleteFn = fn(i32, &[u8], &[u8], i64) -> Result<Vec<Vec<u8>>, String>
 type ProviderDetectFn = fn(&[u8], &dyn Fn(&str) -> bool) -> Option<String>;
 
 #[cfg(feature = "steel")]
-pub(crate) struct SteelHooks {
+pub struct SteelHooks {
     pub free_ref: fn(i32),
     pub copy_ref: fn(i32) -> i32,
     pub ref_is_function: fn(i32) -> bool,
@@ -75,12 +75,12 @@ pub(crate) struct SteelHooks {
 static STEEL_HOOKS: OnceLock<SteelHooks> = OnceLock::new();
 
 #[cfg(feature = "steel")]
-pub(crate) fn register(hooks: SteelHooks) {
+pub fn register(hooks: SteelHooks) {
     let _ = STEEL_HOOKS.set(hooks);
 }
 
 #[cfg(feature = "steel")]
-pub(crate) struct StartupCacheScope(Option<bool>);
+pub struct StartupCacheScope(Option<bool>);
 
 #[cfg(feature = "steel")]
 impl Drop for StartupCacheScope {
@@ -94,36 +94,36 @@ impl Drop for StartupCacheScope {
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn startup_cache_scope() -> StartupCacheScope {
+pub fn startup_cache_scope() -> StartupCacheScope {
     StartupCacheScope(STEEL_HOOKS.get().map(|h| (h.enter_startup_cache_scope)()))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn free_ref(id: i32) {
+pub fn free_ref(id: i32) {
     if let Some(h) = STEEL_HOOKS.get() {
         (h.free_ref)(id);
     }
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn copy_ref(id: i32) -> i32 {
+pub fn copy_ref(id: i32) -> i32 {
     STEEL_HOOKS.get().map_or(-2, |h| (h.copy_ref)(id))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn ref_is_function(id: i32) -> bool {
+pub fn ref_is_function(id: i32) -> bool {
     STEEL_HOOKS.get().is_some_and(|h| (h.ref_is_function)(id))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn call_ref_discard(id: i32, args: &[Object]) {
+pub fn call_ref_discard(id: i32, args: &[Object]) {
     if let Some(h) = STEEL_HOOKS.get() {
         (h.call_ref_discard)(id, args);
     }
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
+pub fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
     match STEEL_HOOKS.get() {
         Some(h) => (h.call_ref_object)(id, args),
         None => Err(ScriptError::new("Steel hooks not registered")),
@@ -131,7 +131,7 @@ pub(crate) fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, Script
 }
 
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
+pub unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
     match STEEL_HOOKS.get() {
         // SAFETY: caller upholds `call_autocmd_ref` preconditions on `args`.
         Some(h) => unsafe { (h.call_autocmd_ref)(id, args) },
@@ -140,7 +140,7 @@ pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
 }
 
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn call_lua_ref_compat(
+pub unsafe fn call_lua_ref_compat(
     fast: bool,
     id: i32,
     name: *const u8,
@@ -160,7 +160,7 @@ pub(crate) unsafe fn call_lua_ref_compat(
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn call_user_complete(
+pub fn call_user_complete(
     id: i32,
     pattern: &[u8],
     line: &[u8],
@@ -173,7 +173,7 @@ pub(crate) fn call_user_complete(
 }
 
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn call_notify_handler(
+pub unsafe fn call_notify_handler(
     msg: ApiString,
     level: i64,
     opts: ApiDict,
@@ -184,7 +184,7 @@ pub(crate) unsafe fn call_notify_handler(
 }
 
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn execute_on_key(key: i32, typed: *mut u8) -> bool {
+pub unsafe fn execute_on_key(key: i32, typed: *mut u8) -> bool {
     match STEEL_HOOKS.get() {
         // SAFETY: caller upholds `typed` pointer precondition.
         Some(h) => unsafe { (h.execute_on_key)(key, typed) },
@@ -193,7 +193,7 @@ pub(crate) unsafe fn execute_on_key(key: i32, typed: *mut u8) -> bool {
 }
 
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn invoke_ui_event(
+pub unsafe fn invoke_ui_event(
     fast: bool,
     steel_ref: i32,
     name: *const u8,
@@ -211,21 +211,21 @@ pub(crate) unsafe fn invoke_ui_event(
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn load_builtin_plugins() {
+pub fn load_builtin_plugins() {
     if let Some(h) = STEEL_HOOKS.get() {
         (h.load_builtin_plugins)();
     }
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn flush_pending_write() {
+pub fn flush_pending_write() {
     if let Some(h) = STEEL_HOOKS.get() {
         (h.flush_pending_write)();
     }
 }
 
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn init_defaults() {
+pub unsafe fn init_defaults() {
     if let Some(h) = STEEL_HOOKS.get() {
         // SAFETY: caller invokes on the editor main thread during startup.
         unsafe { (h.init_defaults)() };
@@ -233,59 +233,56 @@ pub(crate) unsafe fn init_defaults() {
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn dump_defaults_stats() {
+pub fn dump_defaults_stats() {
     if let Some(h) = STEEL_HOOKS.get() {
         (h.dump_defaults_stats)();
     }
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn eval_native_statusline_fn(name: &[u8]) -> Option<String> {
+pub fn eval_native_statusline_fn(name: &[u8]) -> Option<String> {
     STEEL_HOOKS
         .get()
         .and_then(|h| (h.eval_native_statusline_fn)(name))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn intercept_runtime_filetype_lua(path: &[u8]) -> bool {
+pub fn intercept_runtime_filetype_lua(path: &[u8]) -> bool {
     STEEL_HOOKS
         .get()
         .is_some_and(|h| (h.intercept_runtime_filetype_lua)(path))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn intercept_runtime_vim_script(path: &[u8]) -> bool {
+pub fn intercept_runtime_vim_script(path: &[u8]) -> bool {
     STEEL_HOOKS
         .get()
         .is_some_and(|h| (h.intercept_runtime_vim_script)(path))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn provider_detect(
-    provider: &[u8],
-    host_prog_set: &dyn Fn(&str) -> bool,
-) -> Option<String> {
+pub fn provider_detect(provider: &[u8], host_prog_set: &dyn Fn(&str) -> bool) -> Option<String> {
     STEEL_HOOKS
         .get()
         .and_then(|h| (h.provider_detect)(provider, host_prog_set))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn provider_define_script(provider: &[u8], prog: &str) -> Option<String> {
+pub fn provider_define_script(provider: &[u8], prog: &str) -> Option<String> {
     STEEL_HOOKS
         .get()
         .and_then(|h| (h.provider_define_script)(provider, prog))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn has_lua_override(name: &[u8]) -> bool {
+pub fn has_lua_override(name: &[u8]) -> bool {
     STEEL_HOOKS
         .get()
         .is_some_and(|h| (h.has_lua_override)(name))
 }
 
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn call_lua_override(name: &[u8], args: *mut Value, argc: i32, ret: *mut Value) {
+pub unsafe fn call_lua_override(name: &[u8], args: *mut Value, argc: i32, ret: *mut Value) {
     if let Some(h) = STEEL_HOOKS.get() {
         // SAFETY: caller owns `argc` initialized arguments and writable `ret`.
         unsafe { (h.call_lua_override)(name, args, argc, ret) };
@@ -293,7 +290,7 @@ pub(crate) unsafe fn call_lua_override(name: &[u8], args: *mut Value, argc: i32,
 }
 
 #[cfg(feature = "steel")]
-pub(crate) unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *mut Value) {
+pub unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *mut Value) {
     if let Some(h) = STEEL_HOOKS.get() {
         // SAFETY: caller owns `argc` initialized arguments and writable `ret`.
         unsafe { (h.call_named)(name, args, argc, ret) };
@@ -301,6 +298,6 @@ pub(crate) unsafe fn call_named(name: &[u8], args: *mut Value, argc: i32, ret: *
 }
 
 #[cfg(feature = "steel")]
-pub(crate) fn function_exists(name: &[u8]) -> bool {
+pub fn function_exists(name: &[u8]) -> bool {
     STEEL_HOOKS.get().is_some_and(|h| (h.function_exists)(name))
 }

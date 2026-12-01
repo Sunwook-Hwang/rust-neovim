@@ -819,7 +819,10 @@ name = "reovim-core"
 version = "0.1.0"
 dependencies = [
  "mimalloc",
+ "reovim-base",
+ "reovim-lua",
  "reovim-state",
+ "reovim-storage",
 ]
 
 [[package]]
@@ -832,12 +835,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "reovim-lua"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-lpeg",
+ "reovim-state",
+]
+
+[[package]]
 name = "reovim-state"
 version = "0.1.0"
 dependencies = [
  "memchr",
  "reovim-base",
- "reovim-lpeg",
  "reovim-storage",
  "reovim-text",
  "steel-core",

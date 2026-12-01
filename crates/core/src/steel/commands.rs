@@ -93,13 +93,11 @@ unsafe fn current_buffer() -> *mut c_void {
 
 // SAFETY: buffer must be the live current buffer or the original buffer when it
 // still equals curbuf.
+const BUFFER_LINE_COUNT: usize = 8;
+
 unsafe fn line_count(buffer: *mut c_void) -> i32 {
     // SAFETY: the pinned buffer ABI places ml_line_count at this offset.
-    unsafe {
-        *buffer
-            .byte_add(crate::lua::converter::executor::retired::BUFFER_LINE_COUNT)
-            .cast::<i32>()
-    }
+    unsafe { *buffer.byte_add(BUFFER_LINE_COUNT).cast::<i32>() }
 }
 
 // SAFETY: dispatch provides a validated Ex range and a live command argument.
@@ -174,7 +172,11 @@ pub(crate) unsafe extern "C-unwind" fn ex_steeldo(eap: *mut Exarg) {
         })();
         // SAFETY: recursive editor calls have returned and curwin is live.
         unsafe {
-            crate::lua::converter::executor::check_cursor();
+            crate::cursor::reovim_check_cursor(
+                *(&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+                (&raw const crate::cursor::retired::reovim_cursor_host)
+                    .cast::<crate::cursor::CursorHost>(),
+            );
             crate::screen::retired::redraw_curbuf_later(crate::value::window::UPDATE_INVALID);
         }
         result

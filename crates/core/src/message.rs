@@ -1,5 +1,5 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
-pub(crate) mod retired;
+pub mod retired;
 use crate::script::api_object::ApiString;
 use core::{ffi::c_void, ptr};
 #[repr(C)]
@@ -4194,7 +4194,7 @@ pub(crate) fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
     copied
 }
 
-pub(crate) enum FormatArg {
+pub enum FormatArg {
     Str(*const u8),
     Signed(i64),
     Unsigned(u64),
@@ -4325,7 +4325,7 @@ fn null_string_star_precisions(format: &[u8], args: &[FormatArg]) -> impl Iterat
     found.into_iter().take(count)
 }
 
-pub(crate) unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
+pub unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
     if capacity == 0 || dst.is_null() {
         return 0;
     }
@@ -4346,7 +4346,7 @@ pub(crate) unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[
     copy_fixed_message(slice, text)
 }
 
-pub(crate) unsafe fn format_to_buf(
+pub unsafe fn format_to_buf(
     dst: *mut u8,
     capacity: usize,
     format: *const u8,
@@ -4373,11 +4373,11 @@ pub(crate) unsafe fn format_to_buf_safelen(
     }
 }
 
-pub(crate) unsafe fn emsg(text: *const u8) -> bool {
+pub unsafe fn emsg(text: *const u8) -> bool {
     unsafe { reovim_emsg(text, &raw const reovim_message_core_host) }
 }
 
-pub(crate) unsafe fn msg_putchar(code: i32) {
+pub unsafe fn msg_putchar(code: i32) {
     unsafe { reovim_msg_putchar(code, &raw const reovim_message_core_host) }
 }
 
@@ -4436,7 +4436,7 @@ pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
     }
 }
 
-pub(crate) unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
+pub unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
     unsafe {
         let h = &reovim_message_core_host;
         if error_not_now(h) {
@@ -4453,7 +4453,7 @@ pub(crate) unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
     }
 }
 
-pub(crate) unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) -> i32 {
+pub unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) -> i32 {
     unsafe {
         let h = &reovim_message_core_host;
         format_values(h.io_buffer(), h.io_capacity(), format, args, h);
@@ -4473,11 +4473,7 @@ pub(crate) unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool
     }
 }
 
-pub(crate) unsafe fn semsg_multiline_fmt(
-    kind: *const u8,
-    format: *const u8,
-    args: &[FormatArg],
-) -> bool {
+pub unsafe fn semsg_multiline_fmt(kind: *const u8, format: *const u8, args: &[FormatArg]) -> bool {
     unsafe {
         let h = &reovim_message_core_host;
         if error_not_now(h) {

@@ -12,7 +12,7 @@ pub(crate) use native::{
     path_tail_with_sep,
 };
 mod resolve;
-pub(crate) mod retired;
+pub mod retired;
 mod search;
 mod tree;
 mod unique;

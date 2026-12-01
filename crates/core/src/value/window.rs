@@ -2285,7 +2285,7 @@ export!(reovim_restore_snapshot,restore_snapshot,(index:i32,close:i32)->());
 
 mod consts;
 mod direct;
-pub(crate) mod eval_retired;
+pub mod eval_retired;
 pub(crate) mod frame;
 pub(crate) mod retired;
 pub(crate) use consts::*;

@@ -1080,4 +1080,4 @@ pub unsafe extern "C" fn reovim_json_decode(
 }
 
 #[path = "json/retired.rs"]
-pub(crate) mod retired;
+pub mod retired;

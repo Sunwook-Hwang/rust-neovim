@@ -792,7 +792,7 @@ pub(crate) unsafe fn arena_push_bytes(
     }
 }
 
-pub(crate) unsafe fn arena_push_fmt(
+pub unsafe fn arena_push_fmt(
     arena: *mut crate::allocation::Arena,
     args: core::fmt::Arguments<'_>,
 ) -> crate::decoration::ApiString {

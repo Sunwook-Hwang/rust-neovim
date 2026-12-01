@@ -6,7 +6,7 @@ use super::{
 };
 use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, ptr};
-pub(crate) type TimeCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
+pub type TimeCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type SignalCallback = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
 unsafe fn dispatch(
     queue: *mut q::Queue,

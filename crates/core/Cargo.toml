@@ -10,18 +10,21 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 # `free_all_mem` of the retired memory.c; CMake enables it for EXITFREE builds.
-exitfree = ["reovim-state/exitfree"]
+exitfree = ["reovim-state/exitfree", "reovim-lua/exitfree"]
 # C `main` entry point of the retired main.c; CMake enables it for nvim_bin builds
 # while keeping standalone C ABI test drivers free of duplicate `main` symbols.
 nvim-main = ["reovim-state/nvim-main"]
 # Route `AllocationHost::{malloc,calloc,realloc,free}` through the mutable
 # `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
-alloc-hooks = ["reovim-state/alloc-hooks"]
+alloc-hooks = ["reovim-state/alloc-hooks", "reovim-lua/alloc-hooks"]
 # Embedded Steel scripting core (vendored, see vendor/steel/README.md). Off by default.
-steel = ["reovim-state/steel", "dep:mimalloc"]
+steel = ["reovim-state/steel", "reovim-lua/steel", "dep:mimalloc"]
 # Test-only `vim._rvi_selftest` hooks for the script-callback tests (tests/steel/). Off by default.
-selftest = ["reovim-state/selftest"]
+selftest = ["reovim-state/selftest", "reovim-lua/selftest"]
 
 [dependencies]
+reovim-base = { path = "../base" }
+reovim-lua = { path = "../lua" }
 reovim-state = { path = "../state" }
+reovim-storage = { path = "../storage" }
 mimalloc = { version = "0.1.48", default-features = false, optional = true }

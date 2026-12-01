@@ -7,9 +7,9 @@ use super::retired::{
 use crate::{garray::GArray, grapheme, options, text, text_unicode, unicode, utf8, value::mbyte};
 use core::{ffi::c_void, ptr};
 
-pub(crate) const OFF_W_S: usize = 16;
-pub(crate) const OFF_W_P_SPELL: usize = 1036;
-pub(crate) const OFF_B_P_SPL: usize = 1104;
+pub const OFF_W_S: usize = 16;
+pub const OFF_W_P_SPELL: usize = 1036;
+pub const OFF_B_P_SPL: usize = 1104;
 pub(super) const OFF_B_LANGP: usize = 792;
 pub(super) const OFF_B_SPELL_ISMW: usize = 816;
 pub(super) const OFF_B_SPELL_ISMW_MB: usize = 1072;
@@ -220,7 +220,7 @@ unsafe fn check_window(w: *mut c_void) -> bool {
         a.len > 0 && !a.data.cast::<*const c_void>().read().is_null()
     }
 }
-pub(crate) unsafe extern "C-unwind" fn no_spell_error() {
+pub unsafe extern "C-unwind" fn no_spell_error() {
     unsafe {
         crate::message::emsg(c"E756: Spell checking is not possible".as_ptr().cast());
     }

@@ -532,9 +532,86 @@ fn steel_spell_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 // JSON (`vim.json.encode` / `rvim/json` native encoder)
 // ---------------------------------------------------------------------------
 
+fn json_append_escaped_bytes(src: &[u8], escape_slash: bool, out: &mut Vec<u8>) {
+    out.reserve(src.len());
+    for &b in src {
+        match b {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'/' if escape_slash => out.extend_from_slice(b"\\/"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            0x0c => out.extend_from_slice(b"\\f"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            0x00..=0x1f => {
+                use std::io::Write as _;
+                let _ = write!(out, "\\u{b:04x}");
+            }
+            _ => out.push(b),
+        }
+    }
+}
+
+fn json_format_g16(num: f64, out: &mut Vec<u8>) {
+    use std::io::Write as _;
+    if num == 0.0 {
+        out.extend_from_slice(if num.is_sign_negative() { b"-0" } else { b"0" });
+        return;
+    }
+    if num.fract() == 0.0 && num.abs() < 1e16 {
+        let _ = write!(out, "{}", num as i64);
+        return;
+    }
+    let raw = format!("{num:.15e}");
+    let (neg, rest) = raw
+        .strip_prefix('-')
+        .map_or((false, raw.as_str()), |r| (true, r));
+    let (mantissa, exp_str) = rest.split_once('e').expect("e in {:.15e}");
+    let exp: i32 = exp_str.parse().expect("valid exp");
+    let mut digits = [0u8; 16];
+    let mut ndigits = 0usize;
+    for b in mantissa.bytes() {
+        if b != b'.' {
+            digits[ndigits] = b;
+            ndigits += 1;
+        }
+    }
+    while ndigits > 1 && digits[ndigits - 1] == b'0' {
+        ndigits -= 1;
+    }
+    if neg {
+        out.push(b'-');
+    }
+    if (-4..16).contains(&exp) {
+        if exp < 0 {
+            out.extend_from_slice(b"0.");
+            out.resize(out.len() + (-exp - 1) as usize, b'0');
+            out.extend_from_slice(&digits[..ndigits]);
+        } else {
+            let int_len = (exp as usize) + 1;
+            if int_len >= ndigits {
+                out.extend_from_slice(&digits[..ndigits]);
+                out.resize(out.len() + (int_len - ndigits), b'0');
+            } else {
+                out.extend_from_slice(&digits[..int_len]);
+                out.push(b'.');
+                out.extend_from_slice(&digits[int_len..ndigits]);
+            }
+        }
+    } else {
+        out.push(digits[0]);
+        if ndigits > 1 {
+            out.push(b'.');
+            out.extend_from_slice(&digits[1..ndigits]);
+        }
+        let _ = write!(out, "e{exp:+03}");
+    }
+}
+
 fn json_write_string_bytes(bytes: &[u8], escape_slash: bool, out: &mut Vec<u8>) {
     out.push(b'"');
-    crate::lua::converter::json::append_escaped_bytes(bytes, escape_slash, out);
+    json_append_escaped_bytes(bytes, escape_slash, out);
     out.push(b'"');
 }
 
@@ -561,7 +638,7 @@ fn json_write_val(
                     "Cannot serialise number: must not be NaN or Infinity",
                 ));
             }
-            crate::lua::converter::json::format_g16(*f, out);
+            json_format_g16(*f, out);
         }
         SteelVal::StringV(s) => json_write_string_bytes(s.as_bytes(), escape_slash, out),
         SteelVal::SymbolV(s) => json_write_string_bytes(s.as_bytes(), escape_slash, out),
@@ -614,7 +691,7 @@ fn json_write_val(
                     SteelVal::IntV(n) => n.to_string().into_bytes(),
                     SteelVal::NumV(f) if f.is_finite() => {
                         let mut kb = Vec::new();
-                        crate::lua::converter::json::format_g16(*f, &mut kb);
+                        json_format_g16(*f, &mut kb);
                         kb
                     }
                     _ => {

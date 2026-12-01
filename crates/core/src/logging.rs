@@ -74,7 +74,7 @@ impl core::fmt::Write for StackLogWriter {
     }
 }
 
-pub(crate) unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str> {
+pub unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str> {
     if ptr.is_null() {
         std::borrow::Cow::Borrowed("(null)")
     } else {

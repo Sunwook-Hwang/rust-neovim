@@ -36,7 +36,7 @@ pub(super) const READBIN: &CStr = c"rb";
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 pub(super) use crate::ffi::libc_ext::{fclose, fread, fseek, ftell};
 
-pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
+pub unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 pub(super) unsafe fn check_secure() -> bool {
@@ -103,11 +103,11 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
         code
     }
 }
-pub(crate) unsafe fn message_host() -> *const Host {
+pub unsafe fn message_host() -> *const Host {
     &raw const reovim_message_core_host
 }
 
-pub(crate) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
+pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
     unsafe {
         let msg = &reovim_message_core_host;
         let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();

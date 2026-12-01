@@ -32,7 +32,7 @@ use crate::completion::ex_getln_retired::{
     c_get_text_locked_msg as get_text_locked_msg, c_text_locked as text_locked,
 };
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString};
-use crate::lua::converter::State;
+use crate::ffi::luajit::State;
 use crate::startup::globals_retired::{e_textlock, textlock};
 
 use super::convert::{

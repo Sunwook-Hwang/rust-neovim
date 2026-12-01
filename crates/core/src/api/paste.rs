@@ -108,7 +108,7 @@ mod stock {
 ///
 /// # Safety
 /// `state` is the initialized main Lua state.
-pub(crate) unsafe fn remember_stock_lua_paste(state: *mut crate::ffi::luajit::State) {
+pub unsafe fn remember_stock_lua_paste(state: *mut crate::ffi::luajit::State) {
     #[cfg(feature = "steel")]
     unsafe {
         stock::remember(state)

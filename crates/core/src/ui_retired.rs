@@ -38,7 +38,7 @@ use crate::decoration_provider::reovim_message_core_host;
 
 /// The address of `message.rs`'s private `reovim_message_core_host`, for the kernels in scope
 /// that call `message.rs` kernels directly instead of through their C entry points.
-pub(crate) const fn message_core_host() -> *const MessageHost {
+pub const fn message_core_host() -> *const MessageHost {
     &raw const reovim_message_core_host
 }
 

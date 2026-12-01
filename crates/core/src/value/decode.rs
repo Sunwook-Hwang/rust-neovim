@@ -8,12 +8,12 @@ pub(crate) const MP_EXT: i32 = 7;
 pub type DecodeHost = u8;
 
 #[inline]
-pub(crate) unsafe fn value_host() -> &'static ValueHost {
+pub unsafe fn value_host() -> &'static ValueHost {
     unsafe { &*crate::host_tables::value() }
 }
 
 #[inline]
-pub(crate) unsafe fn msgpack_type_list(kind: usize) -> *const List {
+pub unsafe fn msgpack_type_list(kind: usize) -> *const List {
     unsafe { json::retired::eval_msgpack_type_lists[kind] }
 }
 

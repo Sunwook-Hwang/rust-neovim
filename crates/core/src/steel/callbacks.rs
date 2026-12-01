@@ -93,7 +93,7 @@ fn invoke_foreign_callback(
 }
 
 /// [`Object`] -> Steel. `Dict` becomes a hash map, `Array` a vector, `Nil` void.
-pub(crate) fn object_to_steel(o: &Object) -> Result<SteelVal, SteelErr> {
+pub fn object_to_steel(o: &Object) -> Result<SteelVal, SteelErr> {
     Ok(match o {
         Object::Nil => SteelVal::Void,
         Object::Bool(b) => SteelVal::BoolV(*b),
@@ -140,7 +140,7 @@ fn original_callback(value: &SteelVal) -> Option<ScriptFn> {
 }
 
 /// Steel -> [`Object`]. Procedures become [`ScriptFn`]s holding a new root.
-pub(crate) fn steel_to_object(v: &SteelVal) -> Result<Object, SteelErr> {
+pub fn steel_to_object(v: &SteelVal) -> Result<Object, SteelErr> {
     convert_value(v, &mut Vec::new())
 }
 
@@ -215,7 +215,7 @@ fn type_name(v: &SteelVal) -> &'static str {
 
 /// # Safety
 /// `args` is the live argument dictionary built by the autocmd dispatcher.
-pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
+pub unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
     let result: Result<bool, SteelErr> = (|| {
         let (func, ignores_arg0) = super::refs::get_autocmd(id)
             .ok_or_else(|| generic(format!("invalid Steel ref {id}")))?;
@@ -287,7 +287,7 @@ pub(crate) unsafe fn call_autocmd_ref(id: i32, args: ApiDict) -> bool {
 
 /// Call a user-command `complete(ArgLead CmdLine CursorPos)` function. Strings cross
 /// byte-for-byte both ways; non-string items of the returned list are skipped.
-pub(crate) fn call_user_complete(
+pub fn call_user_complete(
     id: i32,
     pattern: &[u8],
     line: &[u8],
@@ -312,7 +312,7 @@ pub(crate) fn call_user_complete(
         .collect())
 }
 
-pub(crate) fn call_ref_discard(id: i32, args: &[Object]) {
+pub fn call_ref_discard(id: i32, args: &[Object]) {
     let result = if args.is_empty() {
         super::call_ref_0(id)
     } else {
@@ -327,7 +327,7 @@ pub(crate) fn call_ref_discard(id: i32, args: &[Object]) {
 }
 
 /// `ScriptFn::call` for the Steel engine.
-pub(crate) fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
+pub fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
     let to_script = |e: SteelErr| ScriptError::new(super::runtime::error_text(&e));
     let args = args
         .iter()
@@ -346,7 +346,7 @@ pub(crate) fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, Script
 /// `name` (when non-null) is a valid NUL-terminated C string; `args.items`
 /// holds `args.size` live `ApiObject` values; `arena` and `error` obey the
 /// `reovim_lua_call_ref_ctx` contract.
-pub(crate) unsafe fn call_lua_ref_compat(
+pub unsafe fn call_lua_ref_compat(
     fast: bool,
     id: i32,
     name: *const u8,

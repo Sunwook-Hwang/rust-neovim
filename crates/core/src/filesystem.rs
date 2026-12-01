@@ -1,6 +1,6 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
 pub(crate) mod attributes;
-pub(crate) mod buffered;
+pub mod buffered;
 pub(crate) mod descriptors;
 #[cfg(unix)]
 pub(crate) use descriptors::reovim_os_set_cloexec;
@@ -11,7 +11,7 @@ pub(crate) mod executable;
 #[cfg(unix)]
 pub(crate) use executable::chdir;
 pub(crate) use executable::reovim_os_can_exe;
-pub(crate) mod operations;
+pub mod operations;
 pub(crate) mod tempdir;
 #[cfg(windows)]
 mod windows_links;
@@ -24,20 +24,20 @@ use core::ffi::{CStr, c_long};
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
-pub(crate) struct Stat {
-    pub(crate) device: u64,
-    pub(crate) mode: u64,
-    pub(crate) links: u64,
-    pub(crate) uid: u64,
-    pub(crate) gid: u64,
-    pub(crate) special_device: u64,
-    pub(crate) inode: u64,
-    pub(crate) size: u64,
-    pub(crate) block_size: u64,
-    pub(crate) blocks: u64,
-    pub(crate) flags: u64,
-    pub(crate) generation: u64,
-    pub(crate) times: [[c_long; 2]; 4],
+pub struct Stat {
+    pub device: u64,
+    pub mode: u64,
+    pub links: u64,
+    pub uid: u64,
+    pub gid: u64,
+    pub special_device: u64,
+    pub inode: u64,
+    pub size: u64,
+    pub block_size: u64,
+    pub blocks: u64,
+    pub flags: u64,
+    pub generation: u64,
+    pub times: [[c_long; 2]; 4],
 }
 
 #[repr(C)]

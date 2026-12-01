@@ -3,7 +3,7 @@ mod anchors;
 mod commands;
 mod compare;
 mod edit;
-pub(crate) mod engine;
+pub mod engine;
 mod files;
 mod functions;
 mod hunk;

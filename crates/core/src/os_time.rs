@@ -54,7 +54,7 @@ unsafe fn calendar_local(seconds: i64, output: *mut c_void) -> *mut c_void {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_hrtime() -> u64 {
+pub unsafe extern "C" fn reovim_os_hrtime() -> u64 {
     os::hrtime_ns()
 }
 

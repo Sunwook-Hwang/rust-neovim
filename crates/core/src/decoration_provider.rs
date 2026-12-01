@@ -220,7 +220,7 @@ unsafe impl<T> Sync for SyncWrap<T> {}
 
 // `reovim_message_core_host` is defined in `message::retired`; this is the one
 // re-export the rest of the crate names it through.
-pub(crate) use crate::message::retired::reovim_message_core_host;
+pub use crate::message::retired::reovim_message_core_host;
 pub(crate) use crate::startup::globals_retired::curbuf;
 
 /// `static kvec_t(DecorProvider) decor_providers = KV_INITIAL_VALUE;`

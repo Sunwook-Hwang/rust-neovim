@@ -50,7 +50,6 @@ pub unsafe fn buffer_size(h: *mut c_void, send: bool, value: &mut i32) -> i32 {
     }
 }
 
-#[cfg(test)]
 pub fn loop_size() -> usize {
     // SAFETY: the libuv size query takes no arguments and returns the current ABI size.
     unsafe { uv::uv_loop_size() }

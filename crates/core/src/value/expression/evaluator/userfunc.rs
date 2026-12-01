@@ -8,7 +8,7 @@ mod vm;
 #[repr(C)]
 pub struct Function {
     pub(super) varargs: i32,
-    pub(crate) flags: i32,
+    pub flags: i32,
     calls: i32,
     cleared: bool,
     pub(super) args: GArray,
@@ -16,7 +16,7 @@ pub struct Function {
     pub(crate) lines: GArray,
     pub(crate) profiling: i32,
     pub(crate) profile_initialized: i32,
-    pub(crate) lua_ref: i32,
+    pub lua_ref: i32,
     pub(crate) time_count: i32,
     pub(crate) time_total: u64,
     pub(crate) time_self: u64,
@@ -195,7 +195,7 @@ unsafe fn end_warning(_h: &UserFunctionHost, arg: *const u8) {
     }
 }
 #[path = "userfunc_retired.rs"]
-pub(crate) mod retired;
+pub mod retired;
 
 macro_rules! function {
     ($name:ident, $symbol:ident, ($host:ident $(,$arg:ident:$ty:ty)*) -> $ret:ty, $body:block) => {
@@ -1415,21 +1415,21 @@ function!(user_func_error,reovim_user_user_func_error,(h,error:i32,key:*const u8
 
 #[repr(C)]
 pub struct ExCommand {
-    pub(crate) arg: *mut u8,
-    pub(crate) args: *mut *mut u8,
-    pub(crate) arg_lengths: *mut usize,
-    pub(crate) argc: usize,
+    pub arg: *mut u8,
+    pub args: *mut *mut u8,
+    pub arg_lengths: *mut usize,
+    pub argc: usize,
     pub(super) next: *mut u8,
     pub(super) command: *mut u8,
     pub(super) command_line: *mut *mut u8,
     pub(super) command_line_free: *mut u8,
-    pub(crate) index: i32,
+    pub index: i32,
     pub(super) argument_flags: u32,
-    pub(crate) skip: i32,
-    pub(crate) force: i32,
-    pub(crate) address_count: i32,
-    pub(crate) firstline: i32,
-    pub(crate) lastline: i32,
+    pub skip: i32,
+    pub force: i32,
+    pub address_count: i32,
+    pub firstline: i32,
+    pub lastline: i32,
     address_type: i32,
     flags: i32,
     edit_command: *mut u8,
@@ -1437,7 +1437,7 @@ pub struct ExCommand {
     append: i32,
     filter: i32,
     amount: i32,
-    pub(crate) register: i32,
+    pub register: i32,
     pub(super) force_binary: i32,
     pub(super) read_edit: i32,
     pub(super) mkdir: i32,

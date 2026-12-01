@@ -524,11 +524,11 @@ crate::foundations::layout!(
     }
 );
 
-pub(crate) unsafe fn aucmd_prepbuf(save: *mut AutoCommandSave, buf: *mut c_void) {
+pub unsafe fn aucmd_prepbuf(save: *mut AutoCommandSave, buf: *mut c_void) {
     unsafe { reovim_autocmd_prepare(save, buf, crate::host_tables::autocmd_context()) }
 }
 
-pub(crate) unsafe fn aucmd_restbuf(save: *mut AutoCommandSave) {
+pub unsafe fn aucmd_restbuf(save: *mut AutoCommandSave) {
     unsafe { reovim_autocmd_restore(save, crate::host_tables::autocmd_context()) }
 }
 
