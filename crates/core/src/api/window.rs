@@ -248,7 +248,7 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             extra: 0,
         };
         let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        cursor::reovim_check_cursor_col(p, crate::host_tables::cursor());
+        cursor::reovim_check_cursor_col(p, crate::cursor::hosts::cursor());
         *field::<bool>(p, crate::value::window::WIN_SET_CURSWANT) = true;
         let mut saved = mem::zeroed();
         window::reovim_switch_win(
@@ -260,7 +260,7 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         );
         cursor::viewport::scroll::reovim_update_topline(
             *w.current_win(),
-            crate::host_tables::scroll(),
+            crate::cursor::hosts::scroll(),
         );
         cursor::viewport::reovim_validate_cursor(*w.current_win(), viewport);
         window::reovim_restore_win(
@@ -718,7 +718,7 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
             invalid(e, b"'start_vcol' is higher than 'end_vcol'");
             return r;
         }
-        let text = crate::host_tables::plines();
+        let text = crate::cursor::hosts::plines();
         let mut fill = 0;
         let mut all = cursor::plines::reovim_win_text_height(
             p, start, sc, &mut end, &mut ec, &mut fill, max, text,

@@ -5,8 +5,8 @@
 use super::path::PathHost;
 use super::state::StateHost;
 use super::*;
-use crate::cursor::retired::entry_check_cursor as dn_check_cursor;
 use crate::startup::globals_retired as globals;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::Value;
 use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::value::mbyte::Position;
@@ -348,7 +348,7 @@ pub(super) unsafe extern "C" fn reovim_path_prepare(kind: i32) {
             }
             2 => check_cursor(curwin),
             3 => {
-                crate::cursor::viewport::retired::entry_validate_cursor(curwin);
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(curwin);
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin, UPD_VALID);
             }
             _ => {}

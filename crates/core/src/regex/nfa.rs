@@ -2128,7 +2128,13 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
                         _ => {
                             if current {
                                 let mut col = 0;
-                                (*h.cursor_host()).vvcol(w, cursor, ptr::null_mut(), &mut col);
+                                crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol(
+                                    w,
+                                    cursor,
+                                    ptr::null_mut(),
+                                    ptr::null_mut(),
+                                    &mut col,
+                                );
                                 number = i64::from(col) + 1;
                             }
                             limit = i32::MAX / 21;

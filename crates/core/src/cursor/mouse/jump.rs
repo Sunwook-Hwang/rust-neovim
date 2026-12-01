@@ -46,7 +46,7 @@ pub(super) unsafe fn advance(_v: &ViewportHost, w: *mut c_void, col: i32) -> i32
             w,
             col,
             scratch.as_mut_ptr().cast(),
-            crate::host_tables::cursor(),
+            crate::cursor::hosts::cursor(),
         )
     }
 }
@@ -259,11 +259,11 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     let w = *wh.current_win();
                     let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
                     count += if load::<i32>(w, crate::value::window::WIN_TOPFILL)
-                        < plines::reovim_win_get_fill(w, top, crate::host_tables::plines())
+                        < plines::reovim_win_get_fill(w, top, crate::cursor::hosts::plines())
                     {
                         1
                     } else {
-                        plines::reovim_plines_win(w, top - 1, true, crate::host_tables::plines())
+                        plines::reovim_plines_win(w, top - 1, true, crate::cursor::hosts::plines())
                     };
                     if !first && count > -row {
                         break;
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     );
                     let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
                     if load::<i32>(w, crate::value::window::WIN_TOPFILL)
-                        < plines::reovim_win_get_fill(w, top, crate::host_tables::plines())
+                        < plines::reovim_win_get_fill(w, top, crate::cursor::hosts::plines())
                     {
                         *field::<i32>(w, crate::value::window::WIN_TOPFILL) += 1;
                     } else {
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     count += if load::<i32>(w, crate::value::window::WIN_TOPFILL) > 0 {
                         1
                     } else {
-                        plines::reovim_plines_win(w, top, true, crate::host_tables::plines())
+                        plines::reovim_plines_win(w, top, true, crate::cursor::hosts::plines())
                     };
                     if !first
                         && count > row - load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) + 1
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                             plines::reovim_win_get_fill(
                                 w,
                                 load(w, crate::value::window::WIN_TOPLINE),
-                                crate::host_tables::plines(),
+                                crate::cursor::hosts::plines(),
                             );
                     }
                 }

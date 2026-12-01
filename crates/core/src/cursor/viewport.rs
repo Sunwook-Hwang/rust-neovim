@@ -57,7 +57,7 @@ const B_MOD_SET: usize = 273;
 const B_MOD_TOP: usize = 276;
 pub(crate) const W_P_STC: usize = 1072;
 pub(crate) const W_VALID: usize = 540;
-pub(crate) const W_VALID_CURSOR: usize = 544;
+pub(crate) use crate::value::abi_types::W_VALID_CURSOR;
 pub(crate) const W_VALID_LEFTCOL: usize = 556;
 pub(crate) const W_VALID_SKIPCOL: usize = 560;
 pub(crate) const W_VIEWPORT_INVALID: usize = 564;
@@ -642,15 +642,15 @@ pub unsafe extern "C" fn reovim_viewport_layout(out: *mut usize, capacity: usize
 }
 
 pub(crate) unsafe fn set_topline(w: *mut c_void, n: i32) {
-    unsafe { reovim_set_topline(w, n, crate::host_tables::viewport()) }
+    unsafe { reovim_set_topline(w, n, crate::cursor::hosts::viewport()) }
 }
 
 pub(crate) unsafe fn validate_cursor(w: *mut c_void) {
-    unsafe { reovim_validate_cursor(w, crate::host_tables::viewport()) }
+    unsafe { reovim_validate_cursor(w, crate::cursor::hosts::viewport()) }
 }
 
 pub unsafe fn win_col_off(w: *mut c_void) -> i32 {
-    unsafe { reovim_win_col_off(w, crate::host_tables::viewport()) }
+    unsafe { reovim_win_col_off(w, crate::cursor::hosts::viewport()) }
 }
 
 pub mod retired;

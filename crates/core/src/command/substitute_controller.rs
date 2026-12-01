@@ -639,9 +639,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     }
                                     (*(&raw mut crate::startup::globals_retired::highlight_match).cast::<bool>()) = true;
                                     super::ex_docmd_retired::update_topline(*r.window());
-                                    crate::cursor::viewport::reovim_validate_cursor(
+                                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
                                         *r.window(),
-                                        &raw const crate::cursor::viewport::retired::reovim_viewport_host,
                                     );
                                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
                                         *r.window(),

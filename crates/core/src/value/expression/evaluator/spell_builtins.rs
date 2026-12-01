@@ -2,7 +2,6 @@
 #[allow(unused_imports)]
 use self::spell_builtins_funcs_retired::*;
 use super::*;
-const CURSOR_OWNER: *const crate::cursor::CursorHost = &raw const reovim_cursor_host;
 const WINDOW: *const *mut u8 = (&raw const curwin).cast();
 const BUFFER: *const *mut u8 = (&raw const curbuf).cast();
 const OFFSETS: [usize; 5] = [1036, 152, 16, 1104, 12368];
@@ -50,7 +49,7 @@ if *language()==0{(crate::value::typval_retired::reovim_value_message)(c"E756: S
 
 #[inline]
 unsafe fn cursor_text() -> *mut u8 {
-    unsafe { crate::cursor::reovim_get_cursor_pos_ptr(CURSOR_OWNER) }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr() }
 }
 
 #[path = "spell_builtins_funcs_retired.rs"]

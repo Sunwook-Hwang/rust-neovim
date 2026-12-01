@@ -54,18 +54,18 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             if matches!(chr, 0 | 9) {
                 let mut context =
                     core::mem::MaybeUninit::<edit::text::CharacterSizeContext>::uninit();
-                let col = cursor::reovim_getviscol(crate::host_tables::cursor());
+                let col = cursor::reovim_getviscol(crate::cursor::hosts::cursor());
                 cursor::reovim_coladvance_force(
                     if chr == 0 { col + count } else { col },
                     context.as_mut_ptr().cast(),
-                    crate::host_tables::cursor(),
+                    crate::cursor::hosts::cursor(),
                 );
                 if chr == 0 {
                     (*cursor(h)).col -= count;
                 }
             }
         }
-        if (cursor::reovim_get_cursor_pos_len(crate::host_tables::cursor()) as usize)
+        if (cursor::reovim_get_cursor_pos_len(crate::cursor::hosts::cursor()) as usize)
             < count as u32 as usize
             || crate::value::normal_mode::retired::mb_charlen(
                 crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),

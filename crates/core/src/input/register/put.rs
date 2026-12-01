@@ -1082,7 +1082,7 @@ pub(crate) unsafe fn virtual_position(a0: *mut c_void, a1: *mut Position, a2: i3
             a1,
             a2,
             scratch.as_mut_ptr().cast(),
-            crate::host_tables::cursor(),
+            crate::cursor::hosts::cursor(),
         )
     }
 }

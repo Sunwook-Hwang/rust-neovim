@@ -84,9 +84,6 @@ pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};
 pub(super) use crate::completion::ex_getln_retired::{
     c_text_locked as text_locked, c_text_locked_msg as text_locked_msg,
 };
-pub(super) use crate::cursor::retired::{
-    entry_check_cursor_lnum as check_cursor_lnum, entry_check_pos as check_pos,
-};
 use crate::extmark::native::extmark_apply_undo;
 use crate::filesystem::attributes::{
     reovim_os_free_acl as os_free_acl, reovim_os_get_acl as os_get_acl,
@@ -112,6 +109,10 @@ pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::storage::change::retired::{change_warning, changed};
 #[cfg(unix)]
 use crate::storage::memline::native::resolve_symlink;
+pub(super) use crate::upcalls_l5_cursor::{
+    reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum,
+    reovim_upcall_l5c_check_pos as check_pos,
+};
 use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
 /// `FileInfo` (a libuv `uv_stat_t`): only the owner fields are read.

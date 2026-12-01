@@ -159,8 +159,6 @@ unsafe fn shorten_dir(text: *mut u8) {
     unsafe { crate::paths::native_paths().shorten_dir(text, 0) }
 }
 
-pub(super) use crate::cursor::retired::entry_check_cursor as check_cursor;
-pub(crate) use crate::cursor::retired::entry_coladvance as coladvance;
 pub(crate) use crate::environment::home::home_replace_c as home_replace;
 pub(crate) use crate::environment::identity::{os_get_hostname, reovim_os_get_pid as os_get_pid};
 pub(super) use crate::filesystem::descriptors::reovim_os_open as os_open;
@@ -190,6 +188,8 @@ pub(super) use crate::paths::retired::{
 pub(super) use crate::startup::globals_retired::NameBuff;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(super) use crate::value::expression::evaluator::vars::retired::{

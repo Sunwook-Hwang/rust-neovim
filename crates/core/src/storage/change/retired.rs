@@ -38,7 +38,6 @@ pub(super) unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool)
     unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history, MSG) }
 }
 
-pub(super) use crate::cursor::retired::entry_coladvance_force as coladvance_force;
 pub(super) use crate::startup::globals_retired::{
     Insstart, State, ai_col, can_si, can_si_back, cmdmod, curbuf, curbuf_splice_pending, did_ai,
     did_si, end_comment_pending, inhibit_delete_count, last_cursormoved, last_cursormoved_win,
@@ -46,22 +45,8 @@ pub(super) use crate::startup::globals_retired::{
     vr_lines_changed,
 };
 pub(super) use crate::storage::updates::reovim_storage_update_host;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance_force as coladvance_force;
 
-pub(super) use crate::cursor::plines::retired::{
-    entry_getvcol as getvcol, entry_linetabsize_eol as linetabsize_eol,
-    entry_win_chartabsize as win_chartabsize,
-};
-pub(super) use crate::cursor::retired::{
-    entry_check_cursor_lnum as check_cursor_lnum, entry_check_visual_pos as check_visual_pos,
-    entry_getviscol as getviscol,
-};
-pub(super) use crate::cursor::viewport::retired::{
-    entry_approximate_botline_win as approximate_botline_win,
-    entry_changed_cline_bef_curs as changed_cline_bef_curs,
-    entry_changed_line_abv_curs_win as changed_line_abv_curs_win,
-    entry_invalidate_botline_win as invalidate_botline_win, entry_set_topline as set_topline,
-    entry_sms_marker_overlap as sms_marker_overlap,
-};
 pub(super) use crate::diff::retired::{diff_internal, diff_lnum_win, diff_update_line};
 pub(super) use crate::extmark::native::{extmark_adjust, extmark_splice, extmark_splice_cols};
 pub(super) use crate::fold::retired::{
@@ -77,6 +62,23 @@ pub(super) use crate::upcalls_l3::{
     reovim_upcall_l3_check_linecomment as check_linecomment,
     reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
     reovim_upcall_l3_spell_check_window as spell_check_window,
+};
+pub(super) use crate::upcalls_l5_cursor::{
+    reovim_upcall_l5c_approximate_botline_win as approximate_botline_win,
+    reovim_upcall_l5c_changed_cline_bef_curs as changed_cline_bef_curs,
+    reovim_upcall_l5c_changed_line_abv_curs_win as changed_line_abv_curs_win,
+    reovim_upcall_l5c_invalidate_botline_win as invalidate_botline_win,
+    reovim_upcall_l5c_set_topline as set_topline,
+    reovim_upcall_l5c_sms_marker_overlap as sms_marker_overlap,
+};
+pub(super) use crate::upcalls_l5_cursor::{
+    reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum,
+    reovim_upcall_l5c_check_visual_pos as check_visual_pos,
+    reovim_upcall_l5c_getviscol as getviscol,
+};
+pub(super) use crate::upcalls_l5_cursor::{
+    reovim_upcall_l5c_getvcol as getvcol, reovim_upcall_l5c_linetabsize_eol as linetabsize_eol,
+    reovim_upcall_l5c_win_chartabsize as win_chartabsize,
 };
 pub(super) use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_ci_cin_is_cinword as cin_is_cinword,

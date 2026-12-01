@@ -8,7 +8,6 @@ use crate::{
     allocation::reovim_xfree,
     autocmd::dispatch::reovim_autocmd_apply,
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
-    cursor::{reovim_check_cursor_lnum, retired::reovim_cursor_host},
     diff::reovim_diff_invalidate,
     ex_eval::reovim_aborting,
     filesystem::operations::reovim_os_remove,
@@ -175,7 +174,7 @@ impl Reader {
                 reovim_undo_clear_line(*w.current_buf(), &raw const reovim_storage_undo_host);
                 (*field::<Position>(*w.current_win(), w.win_cursor())).line =
                     i.from + if *m.exmode() { lines } else { 1 };
-                reovim_check_cursor_lnum(*w.current_win(), &raw const reovim_cursor_host);
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(*w.current_win());
                 reovim_beginline(5, &raw const reovim_insert_motion_host);
                 if super::retired::cmdmod() & crate::value::window::LOCK_MARKS_FLAG == 0 {
                     let b = *w.current_buf();

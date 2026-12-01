@@ -350,8 +350,8 @@ unsafe fn open(e: *mut Exarg) {
         let p = field::<Position>(*w.current_win(), w.win_cursor());
         (*p).line = line;
         (*p).col = 0;
-        crate::cursor::reovim_check_cursor(*w.current_win(), crate::host_tables::cursor());
-        crate::cursor::viewport::scroll::update_topline(*w.current_win());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*w.current_win());
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{

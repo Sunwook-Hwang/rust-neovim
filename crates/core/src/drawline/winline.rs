@@ -84,7 +84,7 @@ pub(super) unsafe fn spell_attributes() -> *const i32 {
 unsafe fn columns(a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) {
     unsafe {
         let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, crate::host_tables::plines())
+        crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, crate::cursor::hosts::plines())
     }
 }
 #[inline]
@@ -97,7 +97,7 @@ unsafe fn virtual_columns(
 ) {
     unsafe {
         let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4, crate::host_tables::plines())
+        crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4, crate::cursor::hosts::plines())
     }
 }
 #[inline]
@@ -105,7 +105,7 @@ unsafe fn cursor_block(a0: bool) -> bool {
     unsafe {
         crate::cursor::shape::reovim_cursor_is_block_during_visual(
             a0,
-            crate::host_tables::cursor_shape(),
+            crate::cursor::hosts::cursor_shape(),
         )
     }
 }

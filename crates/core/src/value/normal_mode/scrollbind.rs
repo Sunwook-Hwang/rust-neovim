@@ -27,7 +27,7 @@ unsafe fn get_vtopline(_h: &NormalHost, win: *mut c_void) -> i32 {
             win,
             1,
             load(win, crate::value::window::WIN_TOPLINE),
-            crate::host_tables::plines(),
+            crate::cursor::hosts::plines(),
         ) - load::<i32>(win, crate::value::window::WIN_TOPFILL)
     }
 }
@@ -66,7 +66,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                                 win,
                                 load::<i32>(win, crate::value::window::WIN_TOPLINE) + 1,
                                 line_count(h),
-                                crate::host_tables::plines(),
+                                crate::cursor::hosts::plines(),
                             );
                         let delta = load::<i32>(win, bind_pos).min(max).max(1) - current;
                         if delta > 0 {
@@ -74,16 +74,21 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                                 win,
                                 delta,
                                 false,
-                                crate::host_tables::scroll(),
+                                crate::cursor::hosts::scroll(),
                             );
                         } else {
-                            scroll::reovim_scrolldown(win, -delta, 0, crate::host_tables::scroll());
+                            scroll::reovim_scrolldown(
+                                win,
+                                -delta,
+                                0,
+                                crate::cursor::hosts::scroll(),
+                            );
                         }
                     }
                     // diff_set_topline may update diffs and run editor callbacks.
                     let current = *h.current_win();
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(current, 10);
-                    scroll::reovim_cursor_correct(current, crate::host_tables::scroll());
+                    scroll::reovim_cursor_correct(current, crate::cursor::hosts::scroll());
                     *field::<bool>(*h.current_win(), 700_usize) = true;
                 }
                 if sync_h {
@@ -93,7 +98,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                     crate::cursor::reovim_set_leftcol(
                         left,
                         context.as_mut_ptr().cast(),
-                        crate::host_tables::cursor(),
+                        crate::cursor::hosts::cursor(),
                     );
                 }
             }

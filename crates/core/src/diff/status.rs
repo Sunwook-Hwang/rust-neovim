@@ -9,7 +9,6 @@ pub(super) use crate::fold::retired::{
     reovim_fold_host, reovim_fold_mutation_host, reovim_fold_query_host,
 };
 use crate::{
-    cursor::viewport,
     decoration::reovim_decor_conceal_line,
     fold,
     options::{field, load},
@@ -259,7 +258,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
                             max_other = true;
                         }
                     }
-                    viewport::reovim_check_topfill(win, false, tabs.view);
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(win, false);
                 }
             }
             win = load(win, crate::value::window::WIN_NEXT);

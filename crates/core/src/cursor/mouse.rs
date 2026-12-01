@@ -9,7 +9,7 @@ use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 #[repr(transparent)]
 pub struct Host(pub u8);
-pub(crate) const BUFFER_CHARTAB: usize = 5592;
+pub(crate) use crate::value::abi_types::BUFFER_CHARTAB;
 #[inline(always)]
 pub(super) fn viewport() -> &'static ViewportHost {
     &crate::cursor::viewport::retired::reovim_viewport_host
@@ -64,7 +64,7 @@ unsafe fn column(h: &ViewportHost, w: *mut c_void, n: i32, target: i32, add: *mu
             core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
         let context = scratch.as_mut_ptr();
         let typ =
-            plines::reovim_init_charsize_arg(context, w, n, line, crate::host_tables::plines());
+            plines::reovim_init_charsize_arg(context, w, n, line, crate::cursor::hosts::plines());
         let mut ci = crate::render::char_info(line);
         let mut col = 0;
         while col < target && *ci.ptr != 0 {
@@ -74,7 +74,7 @@ unsafe fn column(h: &ViewportHost, w: *mut c_void, n: i32, target: i32, add: *mu
                     ci.ptr,
                     col,
                     ci.chr.value,
-                    crate::host_tables::plines(),
+                    crate::cursor::hosts::plines(),
                 )
             } else {
                 plines::reovim_charsize_regular(
@@ -82,7 +82,7 @@ unsafe fn column(h: &ViewportHost, w: *mut c_void, n: i32, target: i32, add: *mu
                     ci.ptr,
                     col,
                     ci.chr.value,
-                    crate::host_tables::plines(),
+                    crate::cursor::hosts::plines(),
                 )
             };
             let after = col + size.width;
@@ -114,15 +114,15 @@ unsafe fn compose(
         }
         let mut n = load::<i32>(w, crate::value::window::WIN_TOPLINE);
         while row > 0 {
-            let mut count = if plines::reovim_win_may_fill(w, crate::host_tables::plines()) {
+            let mut count = if plines::reovim_win_may_fill(w, crate::cursor::hosts::plines()) {
                 row -= if n == load::<i32>(w, crate::value::window::WIN_TOPLINE) {
                     load::<i32>(w, crate::value::window::WIN_TOPFILL)
                 } else {
-                    plines::reovim_win_get_fill(w, n, crate::host_tables::plines())
+                    plines::reovim_win_get_fill(w, n, crate::cursor::hosts::plines())
                 };
-                plines::reovim_plines_win_nofill(w, n, false, crate::host_tables::plines())
+                plines::reovim_plines_win_nofill(w, n, false, crate::cursor::hosts::plines())
             } else {
-                plines::reovim_plines_win(w, n, false, crate::host_tables::plines())
+                plines::reovim_plines_win(w, n, false, crate::cursor::hosts::plines())
             };
             if load::<i32>(w, crate::value::window::WIN_SKIPCOL) > 0
                 && n == load::<i32>(w, crate::value::window::WIN_TOPLINE)
@@ -198,7 +198,7 @@ unsafe fn line_len(_h: &ViewportHost, n: i32) -> i32 {
                     *(*crate::host_tables::window()).current_win(),
                     line,
                     col,
-                    crate::host_tables::plines(),
+                    crate::cursor::hosts::plines(),
                 );
                 line = line.add(crate::grapheme::reovim_utfc_ptr2len(
                     line,
@@ -476,7 +476,7 @@ unsafe fn horizontal(left: i32) -> bool {
         super::reovim_set_leftcol(
             left,
             scratch.as_mut_ptr().cast(),
-            crate::host_tables::cursor(),
+            crate::cursor::hosts::cursor(),
         )
     }
 }
@@ -603,9 +603,9 @@ pub(crate) unsafe fn mouse_find_win_inner(
     row: *mut i32,
     col: *mut i32,
 ) -> *mut c_void {
-    unsafe { reovim_mouse_find_win_inner(grid, row, col, crate::host_tables::mouse()) }
+    unsafe { reovim_mouse_find_win_inner(grid, row, col, crate::cursor::hosts::mouse()) }
 }
 
 pub(crate) unsafe fn setmouse() {
-    unsafe { reovim_setmouse(crate::host_tables::mouse()) }
+    unsafe { reovim_setmouse(crate::cursor::hosts::mouse()) }
 }

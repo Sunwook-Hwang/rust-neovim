@@ -205,7 +205,7 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
             }
             (*field::<Position>(
                 *windows.current_win(),
-                crate::cursor::viewport::W_VALID_CURSOR,
+                crate::value::abi_types::W_VALID_CURSOR,
             ))
             .line = 0;
         }

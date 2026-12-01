@@ -244,7 +244,7 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         {
             crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), viewport);
             crate::cursor::viewport::scroll::reovim_do_check_cursorbind(
-                crate::host_tables::scroll(),
+                crate::cursor::hosts::scroll(),
             );
         }
         let resume_edit =

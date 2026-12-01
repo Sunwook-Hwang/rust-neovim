@@ -2,6 +2,37 @@
 pub mod mouse;
 pub mod plines;
 pub mod retired;
+pub(crate) mod upcall_exports;
+pub(crate) mod hosts {
+    #[inline(always)]
+    pub(crate) fn cursor() -> *const super::CursorHost {
+        &raw const super::retired::reovim_cursor_host
+    }
+    #[inline(always)]
+    pub(crate) fn cursor_shape() -> *const super::shape::Host {
+        &raw const super::shape_retired::reovim_cursor_shape_host
+    }
+    #[inline(always)]
+    pub(crate) fn plines() -> *const super::plines::Host {
+        &raw const super::plines::retired::reovim_plines_host
+    }
+    #[inline(always)]
+    pub(crate) fn scroll() -> *const super::viewport::scroll::ScrollHost {
+        &raw const super::viewport::retired::reovim_scroll_host
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn mouse() -> *const super::mouse::Host {
+        &raw const super::mouse::retired::reovim_mouse_host
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn mouse_control() -> *const super::mouse::control::Host {
+        &raw const super::mouse::retired::reovim_mouse_control_host
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn viewport() -> *const super::viewport::Host {
+        &raw const super::viewport::retired::reovim_viewport_host
+    }
+}
 pub mod shape;
 pub(crate) mod shape_retired;
 pub mod viewport;
@@ -608,24 +639,6 @@ export!(reovim_getviscol2,getviscol2,(column:i32,extra:i32)->i32);
 export!(reovim_getvpos,getvpos,(window:*mut c_void,position:*mut Position,column:i32,context:*mut c_void)->i32);
 
 impl CursorHost {
-    pub(crate) unsafe fn vvcol(
-        &self,
-        window: *mut c_void,
-        position: *mut Position,
-        start: *mut i32,
-        end: *mut i32,
-    ) {
-        unsafe {
-            plines::vvcol(
-                &*plines_host(),
-                window,
-                position,
-                start,
-                ptr::null_mut(),
-                end,
-            )
-        }
-    }
     pub(crate) unsafe fn init_size(
         &self,
         context: *mut c_void,

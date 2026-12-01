@@ -316,7 +316,7 @@ pub(crate) unsafe extern "C" fn win_valid(win: *const c_void) -> bool {
 }
 #[inline]
 pub(crate) unsafe extern "C" fn validate_cursor(win: *mut c_void) {
-    unsafe { crate::cursor::viewport::validate_cursor(win) }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(win) }
 }
 pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
 pub(crate) use crate::completion::ex_getln_retired::c_text_locked as text_locked;
@@ -327,7 +327,7 @@ pub(crate) use crate::value::window::retired::win_setwidth_win;
 pub(crate) use crate::value::window::retired::window_layout_locked;
 #[inline]
 pub(super) unsafe extern "C" fn update_topline(wp: *mut c_void) {
-    unsafe { crate::cursor::viewport::scroll::update_topline(wp) }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(wp) }
 }
 use crate::command::ex_cmds_retired::retired_check_fname as check_fname;
 pub(super) use crate::completion::ex_getln_retired::c_allbuf_locked as allbuf_locked;
@@ -395,7 +395,7 @@ pub(super) use crate::input::buffer::retired::typebuf_typed;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 #[inline]
 pub(crate) unsafe extern "C" fn setmouse() {
-    unsafe { crate::cursor::mouse::setmouse() }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse() }
 }
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit;
@@ -491,7 +491,7 @@ pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf 
 pub(crate) use crate::value::normal_mode::retired::entry_set_cursor_for_append_to_line as set_cursor_for_append_to_line;
 #[inline]
 unsafe extern "C" fn check_cursor(wp: *mut c_void) {
-    unsafe { crate::cursor::retired::entry_check_cursor(wp.cast()) }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
 }
 pub(super) use crate::autocmd::retired::check_nomodeline;
 #[inline]
@@ -2508,13 +2508,6 @@ use crate::command::ranges::{
 use crate::command::redirection::reovim_cmd_dialog_message;
 use crate::completion::retired::ExpandOne as dn_ExpandOne;
 use crate::completion::user::reovim_ends_excmd;
-pub(super) use crate::cursor::plines::retired::entry_plines_m_win_fill as plines_m_win_fill;
-use crate::cursor::viewport::retired::entry_check_cursor_moved as dn_check_cursor_moved;
-use crate::cursor::viewport::retired::entry_cursor_correct as dn_cursor_correct;
-pub(crate) use crate::cursor::viewport::retired::entry_cursor_valid as cursor_valid;
-pub(super) use crate::cursor::viewport::retired::entry_scrolldown as scrolldown;
-pub(super) use crate::cursor::viewport::retired::entry_scrollup as scrollup;
-use crate::cursor::viewport::retired::entry_update_curswant as dn_update_curswant;
 use crate::event::multiqueue::entry_multiqueue_process_events as dn_multiqueue_process_events;
 use crate::event::rpc_channel::retired::rpc_send_call as dn_rpc_send_call;
 use crate::fold::retired::entry_foldCreate as dn_foldCreate;
@@ -2544,6 +2537,13 @@ use crate::storage::undo::retired::entry_u_undo_and_forget as dn_u_undo_and_forg
 use crate::storage::undo::retired::entry_undo_time as dn_undo_time;
 use crate::upcalls::ex_lua as dn_ex_lua;
 use crate::upcalls::nlua_exec as dn_nlua_exec;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_moved as dn_check_cursor_moved;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_correct as dn_cursor_correct;
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_valid as cursor_valid;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_m_win_fill as plines_m_win_fill;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrolldown as scrolldown;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrollup as scrollup;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant as dn_update_curswant;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_checkpcmark as dn_checkpcmark;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_visual as dn_mark_get_visual;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_move_to as dn_mark_move_to;

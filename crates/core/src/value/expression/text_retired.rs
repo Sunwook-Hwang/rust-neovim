@@ -23,7 +23,6 @@ fn p_tbidi() -> *mut i32 {
 #[cfg(windows)]
 use crate::autocmd::retired::p_ssl;
 use crate::command::ex_docmd_retired::find_cmdline_var;
-use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
 #[cfg(target_os = "linux")]
 use crate::ffi::libc_ext::__errno_location;
 #[cfg(target_os = "macos")]
@@ -37,6 +36,7 @@ use crate::options::option_retired::c_fish_like_shell as fish_like_shell;
 use crate::options::option_retired::c_get_fileformat as get_fileformat;
 pub(super) use crate::options::option_retired::c_skip_to_option_part as skip_to_option_part;
 pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildcard;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr as get_cursor_line_ptr;
 pub(super) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_tv2echo as encode_tv2echo;
 use crate::value::expression::evaluator::retired::hosts::xmalloc;
 pub(super) use crate::value::mbyte::retired::mb_islower;

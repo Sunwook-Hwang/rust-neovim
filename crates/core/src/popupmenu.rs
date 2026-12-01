@@ -122,7 +122,7 @@ unsafe fn validate_column(a0: *mut c_void) {
 #[inline]
 unsafe fn line_height(a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 {
     unsafe {
-        crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, crate::host_tables::plines())
+        crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, crate::cursor::hosts::plines())
     }
 }
 const EXARG_SIZE: usize = 192;

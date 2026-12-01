@@ -3363,7 +3363,7 @@ impl CompleteHost {
             crate::cursor::viewport::scroll::reovim_curs_columns(
                 a0,
                 a1,
-                crate::host_tables::scroll(),
+                crate::cursor::hosts::scroll(),
             )
         }
     }

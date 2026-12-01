@@ -41,7 +41,7 @@ unsafe fn scroll(cap: *mut Command) {
                     false,
                     op.as_mut_ptr().cast(),
                     cmd.as_mut_ptr().cast(),
-                    crate::host_tables::scroll(),
+                    crate::cursor::hosts::scroll(),
                 );
             } else {
                 let w = *wh.current_win();
@@ -203,5 +203,5 @@ pub unsafe extern "C" fn reovim_move_tab_to_mouse(_host: *const Host) {
 }
 
 pub(crate) unsafe fn do_mousescroll(cap: *mut Command) {
-    unsafe { reovim_do_mousescroll(cap, crate::host_tables::mouse_control()) }
+    unsafe { reovim_do_mousescroll(cap, crate::cursor::hosts::mouse_control()) }
 }

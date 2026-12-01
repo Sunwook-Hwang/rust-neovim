@@ -11,9 +11,6 @@ use crate::{
 };
 use core::ffi::c_char;
 
-pub(super) use crate::cursor::plines::retired::entry_plines_win_nofold as plines_win_nofold;
-pub(super) use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
-pub(super) use crate::cursor::viewport::retired::entry_changed_window_setting as changed_window_setting;
 pub(super) use crate::diff::retired::diff_infold;
 pub(super) use crate::diff::retired::diff_lnum_win;
 pub(super) use crate::extmark::native::extmark_splice_cols;
@@ -27,6 +24,9 @@ pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel as syn_get_foldlevel;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting as changed_window_setting;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as check_cursor_col;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_nofold as plines_win_nofold;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_skip_comment as skip_comment;
 pub(super) use crate::upcalls_l5_edit::{

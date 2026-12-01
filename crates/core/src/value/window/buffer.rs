@@ -162,7 +162,7 @@ unsafe fn buflist_getfpos(h: &WindowHost) {
         let position = load::<crate::value::mbyte::Position>(mark, crate::value::window::FMARK_POSITION);
         (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).line =
             position.line;
-        crate::cursor::reovim_check_cursor_lnum(*h.current_win(), crate::host_tables::cursor());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(*h.current_win());
         if *h.start_of_line() != 0 {
             (*field::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor())).col = 0;
         } else {

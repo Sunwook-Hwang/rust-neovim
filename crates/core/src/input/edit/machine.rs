@@ -653,6 +653,6 @@ pub(crate) unsafe fn cursorbind() {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_do_check_cursorbind(crate::host_tables::scroll())
+        crate::cursor::viewport::scroll::reovim_do_check_cursorbind(crate::cursor::hosts::scroll())
     }
 }

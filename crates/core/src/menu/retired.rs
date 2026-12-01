@@ -67,7 +67,6 @@ pub(super) unsafe fn str2special_save(
     unsafe { crate::message::reovim_str2special_save(text, replace_spaces, replace_lt, MSG) }
 }
 pub(super) use crate::autocmd::retired::apply_autocmds;
-pub(super) use crate::cursor::retired::reovim_cursor_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::foundations::state_retired::entry_get_real_state as get_real_state;
 pub(super) use crate::input::buffer::retired::ins_typebuf;

@@ -180,7 +180,7 @@ pub unsafe fn highlight_group() -> *const crate::highlight_group::GroupHost {
 }
 
 pub unsafe fn mouse() -> *const crate::cursor::mouse::Host {
-    unsafe { (*window()).mouse() }
+    (&raw const crate::cursor::mouse::retired::reovim_mouse_host).cast()
 }
 
 pub unsafe fn mouse_control() -> *const crate::cursor::mouse::control::Host {

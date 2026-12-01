@@ -127,7 +127,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                     *(*u.window()).current_win(),
                 ) && (*cursor(u)).extra > 0
                 {
-                    crate::cursor::retired::entry_getviscol()
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_getviscol()
                 } else {
                     -1
                 };

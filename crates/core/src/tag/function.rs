@@ -159,10 +159,7 @@ pub(crate) unsafe fn reovim_tag_function(
             .cast::<u8>()
             .add(WINDOW_CURSOR)
             .cast::<Position>() = saved;
-        crate::cursor::reovim_check_cursor(
-            *super::retired::curwin_ptr(),
-            &raw const super::retired::reovim_cursor_host,
-        );
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*super::retired::curwin_ptr());
         (*dict).refs -= 1;
         if !called {
             return 0;

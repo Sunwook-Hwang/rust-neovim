@@ -8,7 +8,6 @@ use super::{
 use crate::{
     command::settings::{filetype_maybe_enable, filetype_plugin_enable},
     compositor::ui_comp_syn_init,
-    cursor::{mouse::setmouse, viewport::scroll::update_topline},
     diff::windows::diff_win_options,
     environment::stdpaths::appname_is_valid,
     event::server::server_init,
@@ -19,6 +18,9 @@ use crate::{
     syntax::direct::syn_maybe_enable,
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
     upcalls_l6_api::reovim_upcall_l6a_remote_ui_wait_for_attach as remote_ui_wait_for_attach,
+    upcalls_l5_cursor::{
+        reovim_upcall_l5c_setmouse as setmouse, reovim_upcall_l5c_update_topline as update_topline,
+    },
     upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark,
     upcalls_l6_screen::{
         reovim_upcall_l6s_default_grid_alloc as default_grid_alloc,

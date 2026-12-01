@@ -2763,7 +2763,7 @@ unsafe fn do_search(
                 *cursor() = pos;
                 *(*h.current_win())
                     .cast::<u8>()
-                    .add(crate::cursor::WIN_SET_CURSWANT)
+                    .add(crate::value::window::WIN_SET_CURSWANT)
                     .cast::<i32>() = 1;
                 break 'command result;
             }
@@ -3325,7 +3325,7 @@ export_abi!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Valu
 impl SearchHost {
     #[inline]
     pub(crate) unsafe fn setmouse(&self) {
-        unsafe { crate::cursor::mouse::reovim_setmouse(crate::host_tables::mouse()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse() }
     }
 }
 
@@ -3334,13 +3334,12 @@ impl SearchHost {
     pub(crate) unsafe fn match_col(&self, a0: *mut crate::value::mbyte::Position) -> i32 {
         unsafe {
             let mut column = 0;
-            crate::cursor::plines::reovim_getvcol(
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol(
                 *(*crate::host_tables::window()).current_win(),
                 a0,
                 core::ptr::null_mut(),
                 &mut column,
                 core::ptr::null_mut(),
-                crate::host_tables::plines(),
             );
             column
         }

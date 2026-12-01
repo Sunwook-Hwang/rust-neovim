@@ -106,7 +106,7 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
                             wh.visual(),
                             &mut left,
                             &mut right,
-                            crate::host_tables::plines(),
+                            crate::cursor::hosts::plines(),
                         );
                         plines::reovim_getvcol(
                             *wh.current_win(),
@@ -114,7 +114,7 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
                             ptr::null_mut(),
                             ptr::addr_of_mut!(pos.col),
                             ptr::null_mut(),
-                            crate::host_tables::plines(),
+                            crate::cursor::hosts::plines(),
                         );
                         if pos.col < left || pos.col > right {
                             flags = 0x10;
@@ -547,7 +547,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             super::super::viewport::scroll::reovim_scroll_redraw(
                 0,
                 1,
-                crate::host_tables::scroll(),
+                crate::cursor::hosts::scroll(),
             );
             *mouse_row() = 0;
         }
@@ -565,7 +565,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     &mut end,
                     &mut left,
                     &mut right,
-                    crate::host_tables::plines(),
+                    crate::cursor::hosts::plines(),
                 );
                 end.col = if load::<i32>(*wh.current_win(), crate::value::window::WIN_CURSWANT)
                     > (left + right) / 2

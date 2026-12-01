@@ -4129,11 +4129,10 @@ impl Host {
     #[inline]
     pub(crate) unsafe fn mouse_position(&self) {
         unsafe {
-            let _ = crate::cursor::mouse::jump::reovim_jump_to_mouse(
+            let _ = crate::upcalls_l5_cursor::reovim_upcall_l5c_jump_to_mouse(
                 8,
                 core::ptr::null_mut(),
                 0,
-                self.jump_owner(),
             );
         }
     }

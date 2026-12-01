@@ -28,7 +28,6 @@ pub(crate) fn dump_regcomp_stats_if_requested() {
 }
 pub(crate) use substitute::{reovim_vim_regsub, reovim_vim_regsub_multi};
 
-use crate::cursor::retired::reovim_cursor_host;
 use crate::decoration_provider::reovim_message_core_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::reovim_os_input_host;
@@ -859,10 +858,6 @@ impl RegexHost {
     #[inline(always)]
     pub(crate) fn current_win(&self) -> *mut *mut c_void {
         (&raw mut globals_retired::curwin).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn cursor_host(&self) -> *const crate::cursor::CursorHost {
-        &raw const reovim_cursor_host
     }
     #[inline(always)]
     pub(crate) fn visual_pos(&self) -> *const crate::value::mbyte::Position {
@@ -5001,9 +4996,20 @@ unsafe fn reg_match_visual(h: &RegexHost) -> bool {
             let mut end = 0;
             let mut start2 = 0;
             let mut end2 = 0;
-            let cursor = &*h.cursor_host();
-            cursor.vvcol(win, &mut top, &mut start, &mut end);
-            cursor.vvcol(win, &mut bottom, &mut start2, &mut end2);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol(
+                win,
+                &mut top,
+                &mut start,
+                ptr::null_mut(),
+                &mut end,
+            );
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol(
+                win,
+                &mut bottom,
+                &mut start2,
+                ptr::null_mut(),
+                &mut end2,
+            );
             start = start.min(start2);
             end = end.max(end2);
             if top.col == i32::MAX || bottom.col == i32::MAX || want == i32::MAX {
@@ -6007,16 +6013,24 @@ pub(crate) unsafe extern "C" fn reovim_regex_virtual_width(
 ) -> i32 {
     unsafe {
         let mut csarg: crate::input::edit::text::CharacterSizeContext = core::mem::zeroed();
-        let cstype = crate::cursor::plines::retired::entry_init_charsize_arg(
-            &raw mut csarg,
+        let cstype = crate::upcalls_l5_cursor::reovim_upcall_l5c_init_charsize_arg(
+            (&raw mut csarg).cast(),
             win,
             line,
             text.cast_mut(),
         );
         if cstype == 1 {
-            crate::cursor::plines::retired::entry_linesize_fast(&raw const csarg, 0, col)
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_linesize_fast(
+                (&raw const csarg).cast(),
+                0,
+                col,
+            )
         } else {
-            crate::cursor::plines::retired::entry_linesize_regular(&raw mut csarg, 0, col)
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_linesize_regular(
+                (&raw mut csarg).cast(),
+                0,
+                col,
+            )
         }
     }
 }

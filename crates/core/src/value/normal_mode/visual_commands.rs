@@ -199,7 +199,7 @@ pub(super) unsafe fn nv_object(h: &NormalHost, cap: *mut Command) {
             clearopbeep(h, op);
         }
         let _view = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        crate::cursor::reovim_adjust_cursor_col(crate::host_tables::cursor());
+        crate::cursor::reovim_adjust_cursor_col(crate::cursor::hosts::cursor());
         set_curswant_later(h, true);
     }
 }

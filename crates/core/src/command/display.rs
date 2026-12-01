@@ -83,7 +83,7 @@ impl DisplayHost {
     }
     #[inline(always)]
     pub(crate) unsafe fn check_cursor(&self, wp: *mut c_void) {
-        unsafe { crate::cursor::retired::entry_check_cursor(wp.cast()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
     }
 }
 unsafe fn field<T>(p: *mut c_void, i: usize, h: &DisplayHost) -> *mut T {

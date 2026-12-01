@@ -512,7 +512,7 @@ pub(crate) unsafe fn visual_column() -> i32 {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::reovim_getviscol(crate::host_tables::cursor())
+        crate::cursor::reovim_getviscol(crate::cursor::hosts::cursor())
     }
 }
 #[inline]
@@ -526,7 +526,7 @@ pub(crate) unsafe fn virtual_column(
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, crate::host_tables::plines())
+        crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, crate::cursor::hosts::plines())
     }
 }
 #[inline]
@@ -534,6 +534,6 @@ pub(crate) unsafe fn cell_width(a0: *mut core::ffi::c_void, a1: *mut u8, a2: i32
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, crate::host_tables::plines())
+        crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, crate::cursor::hosts::plines())
     }
 }

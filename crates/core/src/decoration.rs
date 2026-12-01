@@ -3338,20 +3338,14 @@ unsafe fn provider_call(
 impl DecorationHost {
     #[inline]
     pub(crate) unsafe fn changed_window(&self, a0: *mut c_void) {
-        unsafe {
-            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-            crate::cursor::viewport::reovim_changed_window_setting(a0, v)
-        }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(a0) }
     }
 }
 
 impl ProviderHost {
     #[inline]
     pub(crate) unsafe fn validate_botline(&self, a0: *mut c_void) {
-        unsafe {
-            let v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-            crate::cursor::viewport::reovim_validate_botline_win(a0, v)
-        }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(a0) }
     }
 }
 

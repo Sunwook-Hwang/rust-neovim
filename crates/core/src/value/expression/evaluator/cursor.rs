@@ -142,10 +142,6 @@ cursor!(f_shiftwidth,reovim_f_shiftwidth,(h,args:*mut Value,ret:*mut Value)->(),
 
 impl CursorHost {
     #[inline(always)]
-    pub(crate) fn viewport(&self) -> *const crate::cursor::viewport::Host {
-        &raw const funcs_retired::native::reovim_viewport_host
-    }
-    #[inline(always)]
     fn evaluator(&self) -> *const EvaluatorHost {
         &raw const funcs_retired::native::reovim_evaluator_host
     }
@@ -179,22 +175,16 @@ impl CursorHost {
     }
     #[inline]
     pub(crate) unsafe fn update_wanted(&self) {
-        unsafe { crate::cursor::viewport::reovim_update_curswant(self.viewport()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant() }
     }
     #[inline]
     pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::reovim_check_cursor(a0, crate::host_tables::cursor()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(a0) }
     }
     #[inline]
     pub(crate) unsafe fn chartab_size(&self, a0: *mut u8, a1: *mut u8, a2: i32) -> i32 {
-        unsafe {
-            crate::cursor::plines::reovim_win_chartabsize(
-                a0.cast(),
-                a1,
-                a2,
-                crate::host_tables::plines(),
-            )
-        }
+        // SAFETY: Caller obeys L5 plines win_chartabsize ABI contract.
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(a0.cast(), a1, a2) }
     }
     #[inline]
     pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut u8 {

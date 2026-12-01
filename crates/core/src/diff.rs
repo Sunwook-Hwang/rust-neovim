@@ -23,7 +23,6 @@ pub(crate) use status::reovim_diff_redraw;
 pub(crate) use transfer::storage_buffer_host;
 
 use crate::allocation::{xcalloc, xfree};
-use crate::cursor::viewport;
 use crate::garray::{GArray, ga_clear, ga_init};
 use crate::linematch::{File, linematch_nbuffers};
 use crate::options::{field, load};
@@ -316,7 +315,6 @@ extern "C" fn reovim_diff_buf_idx(buffer: *mut c_void, buffers: &Buffers) -> i32
 
 unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) {
     unsafe {
-        let view = &*tabs.view;
         let windows = &*crate::host_tables::window();
         let from_buffer = load(from, crate::value::window::WIN_BUFFER);
         let tab = *windows.current_tab();
@@ -364,7 +362,7 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
         } else {
             *to_line = last - (load::<i32>(from_buffer, crate::value::window::BUF_LINES) - line);
         }
-        let botfill = field::<bool>(to, crate::cursor::viewport::scroll::W_BOTFILL);
+        let botfill = field::<bool>(to, crate::value::abi_types::W_BOTFILL);
         *botfill = *to_line > last;
         if *botfill {
             *to_line = last;
@@ -373,9 +371,9 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
             *to_line = 1;
             *to_fill = 0;
         }
-        viewport::reovim_invalidate_botline_win(to, view);
-        viewport::reovim_changed_line_abv_curs_win(to, view);
-        viewport::reovim_check_topfill(to, false, view);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(to);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs_win(to);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(to, false);
         crate::value::window::eval_retired::reovim_window_folding(
             to,
             *to_line,
@@ -398,7 +396,6 @@ unsafe extern "C" fn reovim_diff_check_sanity(
 
 #[repr(C)]
 pub(crate) struct DiffTabs {
-    pub(super) view: *const viewport::Host,
     pub(super) buffers: usize,
     pub(super) invalid: usize,
     pub(super) update: usize,

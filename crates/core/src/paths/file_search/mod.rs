@@ -109,7 +109,6 @@ pub(crate) unsafe fn free_findfile() {
 }
 
 use crate::autocmd::apply_autocmds;
-use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
 use crate::ffi::libc_ext::{isalpha, strtol};
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
@@ -121,6 +120,10 @@ use crate::paths::retired::{
     entry_pathcmp as pathcmp, entry_simplify_filename as simplify_filename,
     entry_vim_full_name as vim_FullName,
 };
+unsafe extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
+    // SAFETY: Delegates to L5 get_cursor_line_ptr link-time downcall.
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr() }
+}
 use crate::value::expression::evaluator::retired::eval_to_string_safe;
 use crate::value::expression::evaluator::vars::retired::{
     entry_set_vim_var_string as set_vim_var_string, reovim_evaluator_host,
@@ -323,7 +326,7 @@ static CURSOR_HOST: cursor::CursorCfg = cursor::CursorCfg {
         .cast::<crate::value::expression::evaluator::parser::ScriptContext>(),
     visual: (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),
     file: fs_buffer_name,
-    line: get_cursor_line_ptr,
+    line: get_cursor_line_ptr_c,
     column: fs_column,
     selection: get_visual_text,
     expr: fs_expr,

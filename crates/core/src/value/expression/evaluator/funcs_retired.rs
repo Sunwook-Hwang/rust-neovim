@@ -133,8 +133,6 @@ pub(crate) mod native {
     pub(crate) use crate::completion::retired::ExpandCleanup;
     pub(crate) use crate::completion::retired::ExpandInit;
     pub(crate) use crate::completion::retired::ExpandOne;
-    pub(crate) use crate::cursor::retired::reovim_cursor_host;
-    pub(crate) use crate::cursor::viewport::retired::reovim_viewport_host;
     use crate::decoration::{ApiDict, ApiError};
     pub(crate) use crate::event::channel::reovim_channel_close_native;
     pub(crate) use crate::event::channel::reovim_channel_find_native;
@@ -355,7 +353,7 @@ pub(crate) mod native {
     }
     #[inline]
     pub(crate) unsafe fn check_cursor(wp: *mut u8) {
-        unsafe { crate::cursor::retired::entry_check_cursor(wp.cast()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn ctx_free(ctx: *mut Context) {
@@ -441,7 +439,7 @@ pub(crate) mod native {
         end: *mut i32,
     ) {
         unsafe {
-            crate::cursor::plines::retired::entry_getvvcol(wp.cast(), pos, start, cursor, end)
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_getvvcol(wp.cast(), pos, start, cursor, end)
         }
     }
     #[inline]
@@ -587,7 +585,7 @@ pub(crate) mod native {
     }
     #[inline]
     pub(crate) unsafe fn win_col_off(wp: *mut u8) -> i32 {
-        unsafe { crate::cursor::viewport::retired::entry_win_col_off(wp.cast()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn cursor_pos_info(dict: *mut Dict) {

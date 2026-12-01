@@ -3272,7 +3272,7 @@ impl ScreenHost {
     pub(crate) unsafe fn fill_lines(&self, a0: *mut c_void, a1: i32) -> i32 {
         unsafe {
             let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-            crate::cursor::plines::reovim_win_get_fill(a0, a1, crate::host_tables::plines())
+            crate::cursor::plines::reovim_win_get_fill(a0, a1, crate::cursor::hosts::plines())
         }
     }
     #[inline]
@@ -3286,21 +3286,34 @@ impl ScreenHost {
     ) {
         unsafe {
             let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-            crate::cursor::plines::reovim_getvcols(a0, a1, a2, a3, a4, crate::host_tables::plines())
+            crate::cursor::plines::reovim_getvcols(
+                a0,
+                a1,
+                a2,
+                a3,
+                a4,
+                crate::cursor::hosts::plines(),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn range_height(&self, a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 {
         unsafe {
             let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-            crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, crate::host_tables::plines())
+            crate::cursor::plines::reovim_plines_m_win(
+                a0,
+                a1,
+                a2,
+                a3,
+                crate::cursor::hosts::plines(),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn may_fill(&self, a0: *mut c_void) -> bool {
         unsafe {
             let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-            crate::cursor::plines::reovim_win_may_fill(a0, crate::host_tables::plines())
+            crate::cursor::plines::reovim_win_may_fill(a0, crate::cursor::hosts::plines())
         }
     }
     #[inline]
@@ -3339,7 +3352,10 @@ impl ScreenHost {
     pub(crate) unsafe fn update_topline(&self, a0: *mut c_void) {
         unsafe {
             let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-            crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
+            crate::cursor::viewport::scroll::reovim_update_topline(
+                a0,
+                crate::cursor::hosts::scroll(),
+            )
         }
     }
     #[inline]
@@ -3353,7 +3369,7 @@ impl ScreenHost {
     pub(crate) unsafe fn physical_lines(&self, a0: *mut c_void, a1: i32) -> i32 {
         unsafe {
             let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-            crate::cursor::plines::reovim_plines_win(a0, a1, true, crate::host_tables::plines())
+            crate::cursor::plines::reovim_plines_win(a0, a1, true, crate::cursor::hosts::plines())
         }
     }
     #[inline]
@@ -3404,7 +3420,7 @@ impl ScreenHost {
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
                 a2,
-                crate::host_tables::plines(),
+                crate::cursor::hosts::plines(),
             )
         }
     }
@@ -3417,7 +3433,7 @@ impl ScreenHost {
             crate::cursor::viewport::scroll::reovim_curs_columns(
                 a0,
                 i32::from(a1),
-                crate::host_tables::scroll(),
+                crate::cursor::hosts::scroll(),
             )
         }
     }

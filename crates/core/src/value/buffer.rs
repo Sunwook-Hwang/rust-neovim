@@ -42,7 +42,6 @@ trait BufferOps {
     fn cob_visual(&self) -> usize;
     fn ref_buffer(&self) -> usize;
     fn cob_size(&self) -> usize;
-    fn cursor(&self) -> *const crate::cursor::CursorHost;
     fn sync_once(&self) -> *mut i32;
     fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost;
     fn expression(&self) -> *const expression::ExpressionHost;
@@ -209,10 +208,6 @@ impl BufferOps for BufferHost {
         retired::COB_SIZE
     }
     #[inline(always)]
-    fn cursor(&self) -> *const crate::cursor::CursorHost {
-        (&raw const crate::cursor::retired::reovim_cursor_host).cast()
-    }
-    #[inline(always)]
     fn sync_once(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::u_sync_once).cast()
     }
@@ -256,9 +251,7 @@ impl BufferOps for BufferHost {
     }
     #[inline]
     unsafe fn topline(&self, a0: *mut c_void) {
-        unsafe {
-            crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
-        }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(a0) }
     }
 }
 macro_rules! export {
@@ -750,7 +743,7 @@ unsafe fn f_deletebufline(
                     }
                 }
             });
-            crate::cursor::reovim_check_cursor_col(*h.current_win(), h.cursor());
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(*h.current_win());
             retired::deleted_lines_mark(first, count);
             (*ret).data.number = 0;
         }
@@ -846,7 +839,9 @@ unsafe fn set_buffer_lines(
                         if current
                             && line_number == load::<i32>(*h.current_win(), h.win_cursor_line())
                         {
-                            crate::cursor::reovim_check_cursor_col(*h.current_win(), h.cursor());
+                            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(
+                                *h.current_win(),
+                            );
                         }
                         (*result).data.number = 0;
                     }
@@ -874,7 +869,7 @@ unsafe fn set_buffer_lines(
                         *cursor = (*cursor).wrapping_add(added);
                     }
                 });
-                crate::cursor::reovim_check_cursor_col(*h.current_win(), h.cursor());
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(*h.current_win());
                 h.topline(*h.current_win());
             }
         }
@@ -1227,7 +1222,7 @@ unsafe fn f_prompt_setprompt(
                 && load::<i32>(*h.current_win(), h.win_cursor_line()) == number
             {
                 *field::<i32>(*h.current_win(), h.win_cursor_column()) = column;
-                crate::cursor::reovim_check_cursor_col(*h.current_win(), h.cursor());
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(*h.current_win());
             }
             retired::native_changed_lines(buffer, number, 0, number.wrapping_add(1), 0, true);
             retired::native_clear_undo(buffer);

@@ -306,10 +306,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         {
                             crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(saved);
                         }
-                        crate::cursor::reovim_check_cursor(
-                            *w.current_win(),
-                            &raw const super::retired::reovim_cursor_host,
-                        );
+                        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
                         if *super::retired::reovim_search_host.fold_flags() & super::jump::FOLD_TAG
                             != 0
                             && typed

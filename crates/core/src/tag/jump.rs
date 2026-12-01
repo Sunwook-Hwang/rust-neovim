@@ -274,10 +274,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                     *s.wrapscan().cast_mut() = i32::from(old_wrap);
                     *s.ignorecase().cast_mut() = old_ic;
                     *s.smartcase().cast_mut() = old_scs;
-                    crate::cursor::reovim_check_cursor(
-                        *w.current_win(),
-                        &raw const super::retired::reovim_cursor_host,
-                    );
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
                 } else {
                     let secure = super::retired::reovim_write_host.secure();
                     let old_secure = *secure;
@@ -313,10 +310,9 @@ pub(crate) unsafe fn reovim_tag_jump(
                         let line =
                             (*slot::<Position>(*w.current_win(), super::function::WINDOW_CURSOR))
                                 .line;
-                        crate::cursor::viewport::reovim_set_topline(
+                        crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(
                             *w.current_win(),
                             line,
-                            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
                         );
                     }
                     if *s.fold_flags() & FOLD_TAG != 0 && old_typed {
@@ -332,10 +328,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         &raw const super::retired::reovim_window_control_host,
                     )
                 {
-                    crate::cursor::viewport::reovim_validate_cursor(
-                        *w.current_win(),
-                        (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
-                    );
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*w.current_win());
                     crate::value::window::eval_retired::reovim_window_redraw_level(
                         *w.current_win(),
                         VALID_REDRAW,

@@ -8,7 +8,6 @@ use super::{
 };
 use crate::{
     autocmd::{context, dispatch},
-    cursor::{self, viewport},
     fold,
     options::load,
     storage::{buffer, change::notify, undo},
@@ -118,8 +117,8 @@ unsafe fn finish(tabs: &DiffTabs) {
         if *update.pending {
             reovim_ex_diffupdate(false);
         }
-        cursor::reovim_check_cursor(*w.current_win(), crate::host_tables::cursor());
-        viewport::reovim_changed_line_abv_curs(tabs.view);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs();
         if tabs.current_head().is_null() {
             let mut win = *w.first_win();
             while !win.is_null() {

@@ -75,20 +75,6 @@ pub(super) use crate::command::ex_docmd_retired::reovim_ex_range_host;
 use crate::command::ex_docmd_retired::reovim_ex_service_host;
 use crate::command::ex_docmd_retired::reovim_ex_setting_host;
 use crate::command::help::retired::reovim_help_host;
-use crate::cursor::plines::retired::entry_getvcol as dn_getvcol;
-pub(super) use crate::cursor::plines::retired::entry_plines_m_win_fill as plines_m_win_fill;
-use crate::cursor::retired::entry_check_cursor as dn_check_cursor;
-use crate::cursor::retired::entry_check_cursor_col as dn_check_cursor_col;
-use crate::cursor::retired::entry_check_cursor_lnum as dn_check_cursor_lnum;
-use crate::cursor::retired::entry_check_pos as dn_check_pos;
-pub(super) use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
-pub(super) use crate::cursor::retired::entry_get_cursor_pos_ptr as get_cursor_pos_ptr;
-use crate::cursor::viewport::retired::entry_changed_line_abv_curs as dn_changed_line_abv_curs;
-use crate::cursor::viewport::retired::entry_changed_window_setting as dn_changed_window_setting;
-use crate::cursor::viewport::retired::entry_do_check_cursorbind as dn_do_check_cursorbind;
-use crate::cursor::viewport::retired::entry_invalidate_botline_win as dn_invalidate_botline_win;
-use crate::cursor::viewport::retired::entry_scrolldown_clamp as dn_scrolldown_clamp;
-use crate::cursor::viewport::retired::entry_scrollup_clamp as dn_scrollup_clamp;
 use crate::filesystem::operations::os_file_mkdir;
 use crate::fold::retired::entry_foldMoveRange as dn_foldMoveRange;
 use crate::fold::retired::entry_foldUpdate as dn_foldUpdate;
@@ -98,6 +84,20 @@ use crate::paths::retired::entry_invocation_path_tail as dn_invocation_path_tail
 use crate::paths::retired::entry_vim_full_name as dn_vim_FullName;
 use crate::storage::buffer_retired::bt_dontwrite_msg as dn_bt_dontwrite_msg;
 pub(super) use crate::storage::undo::retired::entry_bufIsChanged as bufIsChanged;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs as dn_changed_line_abv_curs;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting as dn_changed_window_setting;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as dn_check_cursor_col;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum as dn_check_cursor_lnum;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos as dn_check_pos;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_do_check_cursorbind as dn_do_check_cursorbind;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr as get_cursor_line_ptr;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr as get_cursor_pos_ptr;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_getvcol as dn_getvcol;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win as dn_invalidate_botline_win;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_m_win_fill as plines_m_win_fill;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrolldown_clamp as dn_scrolldown_clamp;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_scrollup_clamp as dn_scrollup_clamp;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_set_indent as set_indent;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust as dn_mark_adjust;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_nofold as dn_mark_adjust_nofold;
@@ -364,7 +364,6 @@ pub(super) unsafe fn re_multiline(prog: *const crate::regex::Prog) -> i32 {
 pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
 
 pub(super) use crate::autocmd::retired::augroup_exists;
-pub(super) use crate::cursor::retired::entry_coladvance as coladvance;
 pub(super) use crate::foundations::cmdhist_retired::entry_add_to_history as add_to_history;
 pub(super) use crate::input::digraph::retired::get_digraph_for_char;
 pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
@@ -375,6 +374,7 @@ pub(super) use crate::search::patterns::retired::entry_last_search_pat as last_s
 pub(super) use crate::search::patterns::retired::entry_save_re_pat as save_re_pat;
 pub(super) use crate::storage::buffer_retired::bt_help;
 pub(super) use crate::storage::memline::native::makeswapname;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
@@ -635,7 +635,7 @@ pub(crate) mod substitution_native {
 }
 
 pub(super) unsafe extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
-    unsafe { crate::cursor::plines::retired::entry_linetabsize_col(0, s) }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(0, s) }
 }
 
 pub static reovim_printing_host: PrintingHost = PrintingHost(0);

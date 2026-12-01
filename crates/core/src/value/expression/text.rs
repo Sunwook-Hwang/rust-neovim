@@ -15,10 +15,6 @@ pub struct StringBuilder {
 pub struct TextHost(pub u8);
 impl TextHost {
     #[inline(always)]
-    pub fn plines_owner(&self) -> *const crate::cursor::plines::Host {
-        &raw const crate::cursor::plines::retired::reovim_plines_host
-    }
-    #[inline(always)]
     fn expression(&self) -> *const ExpressionHost {
         &raw const crate::value::expression::reovim_expression_host
     }
@@ -1989,8 +1985,6 @@ text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,option
 impl TextHost {
     #[inline]
     pub(crate) unsafe fn display_width(&self, a0: i32, a1: *const u8) -> i32 {
-        unsafe {
-            crate::cursor::plines::reovim_linetabsize_col(a0, a1.cast_mut(), self.plines_owner())
-        }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(a0, a1.cast_mut()) }
     }
 }

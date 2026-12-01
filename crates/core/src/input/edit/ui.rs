@@ -116,7 +116,7 @@ pub(crate) unsafe fn update_top(a0: *mut c_void) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
+        crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::cursor::hosts::scroll())
     }
 }
 #[inline]
@@ -132,7 +132,7 @@ pub(crate) unsafe fn columns(a0: *mut c_void, a1: i32) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1, crate::host_tables::scroll())
+        crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1, crate::cursor::hosts::scroll())
     }
 }
 #[inline]

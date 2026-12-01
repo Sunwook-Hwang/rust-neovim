@@ -115,7 +115,6 @@ unsafe fn usable_window(number: i32, new: bool, opened: *mut bool) -> i32 {
 unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
     unsafe {
         let w = retired::window_host();
-        let cursor = crate::host_tables::cursor();
         if pattern.is_null() {
             if line > 0 {
                 let lines = field::<Lines>(*w.current_buf(), crate::storage::memline::LINES_OFFSET);
@@ -130,7 +129,7 @@ unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
                     (*field::<Position>(*w.current_win(), w.win_cursor())).col = column - 1;
                 }
                 *field::<bool>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) = true;
-                crate::cursor::reovim_check_cursor(*w.current_win(), cursor);
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
             } else {
                 motion::reovim_beginline(1 | 4, &raw const retired::reovim_insert_motion_host);
             }

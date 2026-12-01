@@ -36,7 +36,7 @@ pub(super) unsafe fn nv_screengo(
         let at_end = width != 0 && *want == MAXCOL;
         (*oa).motion = 0;
         (*oa).inclusive = *want == MAXCOL;
-        let mut length = plines::reovim_linetabsize(w, (*pos).line, crate::host_tables::plines());
+        let mut length = plines::reovim_linetabsize(w, (*pos).line, crate::cursor::hosts::plines());
         let mut success = true;
         let folded = |line| {
             crate::fold::reovim_fold_has(
@@ -78,7 +78,7 @@ pub(super) unsafe fn nv_screengo(
                         length = plines::reovim_linetabsize(
                             w,
                             (*pos).line,
-                            crate::host_tables::plines(),
+                            crate::cursor::hosts::plines(),
                         );
                         *want += row_end(length, first, cont) - first;
                     }
@@ -99,7 +99,7 @@ pub(super) unsafe fn nv_screengo(
                         *want -= cont;
                     }
                     length =
-                        plines::reovim_linetabsize(w, (*pos).line, crate::host_tables::plines());
+                        plines::reovim_linetabsize(w, (*pos).line, crate::cursor::hosts::plines());
                 }
             }
         }
@@ -259,7 +259,7 @@ pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
                     ptr::null_mut(),
                     ptr::null_mut(),
                     &mut col,
-                    crate::host_tables::plines(),
+                    crate::cursor::hosts::plines(),
                 );
                 if col >= load::<i32>(w, crate::value::window::WIN_LEFTCOL) + first {
                     (*pos).col -= 1;
@@ -330,7 +330,7 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
             if (*cap).character == i32::from(b'M') {
                 let height = load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
                 let mut used = load::<i32>(w, crate::value::window::WIN_TOPFILL)
-                    - plines::reovim_win_get_fill(w, top(), crate::host_tables::plines());
+                    - plines::reovim_win_get_fill(w, top(), crate::cursor::hosts::plines());
                 vp::reovim_validate_botline_win(w, v);
                 let half = (height - load::<i32>(w, crate::cursor::viewport::W_EMPTY_ROWS) + 1) / 2;
                 n = 0;
@@ -340,15 +340,19 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
                             + plines::reovim_win_get_fill(
                                 w,
                                 top() + n,
-                                crate::host_tables::plines(),
+                                crate::cursor::hosts::plines(),
                             ) / 2
                             >= half
                     {
                         n -= 1;
                         break;
                     }
-                    used +=
-                        plines::reovim_plines_win(w, top() + n, true, crate::host_tables::plines());
+                    used += plines::reovim_plines_win(
+                        w,
+                        top() + n,
+                        true,
+                        crate::cursor::hosts::plines(),
+                    );
                     if used >= half {
                         break;
                     }
@@ -377,7 +381,7 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
             (*pos).line = (top() + n).min(line_count(h));
         }
         if (*oa).operation == OP_NOP {
-            vp::scroll::reovim_cursor_correct(w, crate::host_tables::scroll());
+            vp::scroll::reovim_cursor_correct(w, crate::cursor::hosts::scroll());
         }
         crate::value::normal_mode::retired::beginline(BL_SOL | BL_FIX);
     }

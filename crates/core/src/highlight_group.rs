@@ -2438,12 +2438,7 @@ pub unsafe extern "C" fn reovim_render_layout_group(out: *mut usize, capacity: u
 impl GroupHost {
     #[inline]
     pub(crate) unsafe fn cursor_uses_group(&self, a0: i32) -> bool {
-        unsafe {
-            crate::cursor::shape::reovim_cursor_mode_uses_syn_id(
-                a0,
-                crate::host_tables::cursor_shape(),
-            )
-        }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_cursor_mode_uses_syn_id(a0) }
     }
 }
 

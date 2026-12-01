@@ -1,6 +1,6 @@
 //! Line/filler stepping and screen coordinates share viewport/text owners.
 use super::*;
-pub(crate) const W_BOTFILL: usize = 380;
+pub(crate) use crate::value::abi_types::W_BOTFILL;
 #[repr(C)]
 pub struct ScrollHost(pub u8);
 #[inline]
@@ -2230,9 +2230,9 @@ pub unsafe extern "C" fn reovim_scroll_layout(out: *mut usize, capacity: usize) 
 }
 
 pub(crate) unsafe fn curs_columns(w: *mut c_void, may_scroll: i32) {
-    unsafe { reovim_curs_columns(w, may_scroll, crate::host_tables::scroll()) }
+    unsafe { reovim_curs_columns(w, may_scroll, crate::cursor::hosts::scroll()) }
 }
 
 pub(crate) unsafe fn update_topline(w: *mut c_void) {
-    unsafe { reovim_update_topline(w, crate::host_tables::scroll()) }
+    unsafe { reovim_update_topline(w, crate::cursor::hosts::scroll()) }
 }

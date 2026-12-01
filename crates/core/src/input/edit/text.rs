@@ -346,7 +346,7 @@ pub(crate) unsafe fn scroll_down() {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_scrolldown_clamp(crate::host_tables::scroll())
+        crate::cursor::viewport::scroll::reovim_scrolldown_clamp(crate::cursor::hosts::scroll())
     }
 }
 #[inline]
@@ -354,6 +354,6 @@ pub(crate) unsafe fn scroll_up() {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_scrollup_clamp(crate::host_tables::scroll())
+        crate::cursor::viewport::scroll::reovim_scrollup_clamp(crate::cursor::hosts::scroll())
     }
 }

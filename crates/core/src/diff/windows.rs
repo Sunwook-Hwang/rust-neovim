@@ -8,7 +8,6 @@ use super::{
 use crate::{
     allocation::xstrdup,
     command::services,
-    cursor::viewport,
     fold,
     options::{self, OptionData, OptionString, OptionValue, field, load, strings},
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
@@ -183,7 +182,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         *field::<i32>(win, folds.enabled()) = 1;
         *field::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) = 0;
         fold::reovim_fold_update_all(win, &raw const reovim_fold_mutation_host);
-        viewport::reovim_changed_window_setting(win, tabs.view);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
         horizontal_scroll(true);
         *field::<i32>(win, h.saved) = 1;
         reovim_set_diff_option(win, true);
@@ -253,7 +252,7 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
                     restore_options(win);
                 }
                 *field::<i32>(win, crate::value::window::WIN_TOPFILL) = 0;
-                viewport::reovim_changed_window_setting(win, tabs.view);
+                crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
                 if !reovim_diff_buf_adjust(win, tabs) {
                     ((*diff_update_host().files).error)(4);
                 }
@@ -298,7 +297,7 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
             *w.current_buf(),
             (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
         );
-        viewport::reovim_validate_cursor(old, tabs.view);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(old);
         window::reovim_set_fraction(*w.current_win(), w);
         if !split_window() {
             return;

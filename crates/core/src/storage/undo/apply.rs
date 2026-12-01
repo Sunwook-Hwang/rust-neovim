@@ -242,10 +242,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             (*cursor(u)).col = 0;
             (*cursor(u)).extra = 0;
         }
-        crate::cursor::reovim_check_cursor(
-            *(*u.window()).current_win(),
-            crate::host_tables::cursor(),
-        );
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*(*u.window()).current_win());
         *field::<i32>(current(u), save::B_U_SEQ_CUR) = (*header).sequence;
         if undo {
             *field::<i32>(current(u), save::B_U_SEQ_CUR) = if (*header).next.pointer.is_null() {

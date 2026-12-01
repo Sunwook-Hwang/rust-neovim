@@ -384,5 +384,5 @@ pub unsafe extern "C" fn reovim_shape_layout(out: *mut usize, capacity: usize) -
 }
 
 pub(crate) unsafe fn parse_shape_opt(what: i32) -> *const u8 {
-    unsafe { reovim_parse_shape_opt(what, crate::host_tables::cursor_shape()) }
+    unsafe { reovim_parse_shape_opt(what, crate::cursor::hosts::cursor_shape()) }
 }

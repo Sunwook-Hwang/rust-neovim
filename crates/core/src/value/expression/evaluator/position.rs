@@ -148,25 +148,13 @@ pub unsafe extern "C" fn reovim_var2fpos(
 
 #[inline]
 unsafe fn check_cursor(a0: *mut c_void) {
-    unsafe {
-        crate::cursor::viewport::reovim_check_cursor_moved(
-            a0,
-            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
-        )
-    }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_moved(a0) }
 }
 #[inline]
 unsafe fn update_top(a0: *mut c_void) {
-    unsafe {
-        crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::host_tables::scroll())
-    }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(a0) }
 }
 #[inline]
 unsafe fn validate_bottom(a0: *mut c_void) {
-    unsafe {
-        crate::cursor::viewport::reovim_validate_botline_win(
-            a0,
-            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
-        )
-    }
+    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(a0) }
 }

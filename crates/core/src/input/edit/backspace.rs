@@ -465,7 +465,7 @@ pub(crate) unsafe fn nowrap(
             a2,
             a3,
             a4,
-            crate::host_tables::plines(),
+            crate::cursor::hosts::plines(),
         )
     }
 }

@@ -428,7 +428,7 @@ unsafe fn update_normal_cursor(h: &NormalHost) {
         let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         crate::cursor::viewport::scroll::reovim_update_topline(
             *h.current_win(),
-            crate::host_tables::scroll(),
+            crate::cursor::hosts::scroll(),
         );
         crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), viewport);
     }

@@ -132,10 +132,6 @@ impl Host {
         (&raw const retired::reovim_window_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn cursor(&self) -> *const crate::cursor::CursorHost {
-        (&raw const retired::reovim_cursor_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn motion(&self) -> *const crate::input::edit::motion::MotionHost {
         (&raw const retired::reovim_insert_motion_host).cast()
     }
@@ -1167,7 +1163,7 @@ unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) ->
                 .add((*h.windows()).win_cursor())
                 .cast::<value::mbyte::Position>())
             .line = line;
-            crate::cursor::reovim_check_cursor_lnum(window, h.cursor());
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(window);
             crate::input::edit::motion::reovim_beginline(1, h.motion());
         } else {
             let name = *buffer.cast::<u8>().add(BUFFER_NAME).cast::<*const u8>();

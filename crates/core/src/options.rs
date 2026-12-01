@@ -4007,13 +4007,11 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn parse_cursor_shape(&self, a0: i32) -> *const u8 {
-        unsafe {
-            crate::cursor::shape::reovim_parse_shape_opt(a0, crate::host_tables::cursor_shape())
-        }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_parse_shape_opt(a0) }
     }
     #[inline]
     pub(crate) unsafe fn set_mouse(&self) {
-        unsafe { crate::cursor::mouse::reovim_setmouse((*self.windows()).mouse()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse() }
     }
     #[inline]
     pub(crate) unsafe fn set_winbar(&self, a0: bool) {
@@ -4025,27 +4023,19 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn search_cursor_character(&self) -> i32 {
-        unsafe { crate::cursor::reovim_gchar_cursor(crate::host_tables::cursor()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor() }
     }
     #[inline]
     pub(crate) unsafe fn search_cursor_text(&self) -> *mut u8 {
-        unsafe { crate::cursor::reovim_get_cursor_pos_ptr(crate::host_tables::cursor()) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr() }
     }
     #[inline]
     pub(crate) unsafe fn equalize_window(&self, a0: *mut c_void) {
         unsafe { crate::value::window::reovim_win_equal(a0, false, 0, self.windows()) }
     }
     pub(crate) unsafe fn advance_column(&self, a0: *mut c_void, a1: i32) -> bool {
-        unsafe {
-            let mut scratch =
-                core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-            crate::cursor::reovim_coladvance(
-                a0,
-                a1,
-                scratch.as_mut_ptr().cast(),
-                crate::host_tables::cursor(),
-            ) != 0
-        }
+        // SAFETY: Caller obeys L5 cursor coladvance ABI contract.
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(a0, a1) != 0 }
     }
     #[inline]
     pub(crate) unsafe fn minimum_rows(&self, a0: *mut c_void) -> i32 {
@@ -4053,12 +4043,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn search_changed_line(&self, a0: *mut c_void) {
-        unsafe {
-            crate::cursor::viewport::reovim_changed_cline_bef_curs(
-                a0,
-                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_cline_bef_curs(a0) }
     }
 }
 
@@ -4075,28 +4060,15 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn changed_window_settings(&self, a0: *mut c_void) {
-        unsafe {
-            crate::cursor::viewport::reovim_changed_window_setting(
-                a0,
-                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
-            )
-        }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(a0) }
     }
     #[inline]
     pub(crate) unsafe fn default_scroll(&self, a0: *mut c_void) -> i64 {
         unsafe { crate::value::window::control::default_scroll(&*self.windows(), a0) }
     }
     pub(crate) unsafe fn search_column_advance(&self, a0: *mut c_void, a1: i32) -> i32 {
-        unsafe {
-            let mut scratch =
-                core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-            crate::cursor::reovim_coladvance(
-                a0,
-                a1,
-                scratch.as_mut_ptr().cast(),
-                crate::host_tables::cursor(),
-            )
-        }
+        // SAFETY: Caller obeys L5 cursor coladvance ABI contract.
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(a0, a1) }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_valid_window(&self, a0: *mut c_void) -> bool {

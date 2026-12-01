@@ -14,7 +14,6 @@ use super::{
 };
 use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::{
-    cursor::viewport,
     options::{OptionHost, field, option_variable},
     storage::memfile,
     value::abi_types::Exarg,
@@ -197,7 +196,6 @@ pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
         let buffers = invalid - SLOTS * size_of::<*mut c_void>();
         let first = buffers - size_of::<*mut c_void>();
         DiffTabs {
-            view: &raw const crate::cursor::viewport::retired::reovim_viewport_host,
             buffers,
             invalid,
             update,

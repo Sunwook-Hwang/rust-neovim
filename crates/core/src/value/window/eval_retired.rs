@@ -848,7 +848,6 @@ builtins! {
     f_winwidth => reovim_f_winwidth;
 }
 
-use crate::cursor::mouse::retired::reovim_mouse_host;
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::startup::globals_retired::Columns;
 pub(crate) use crate::startup::globals_retired::IObuff;
@@ -1324,10 +1323,6 @@ impl WindowHost {
     #[inline(always)]
     pub(crate) fn values(&self) -> *const crate::value::ValueHost {
         (&raw const reovim_value_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn mouse(&self) -> *const crate::cursor::mouse::Host {
-        (&raw const reovim_mouse_host).cast()
     }
     #[inline(always)]
     pub(crate) fn current_win(&self) -> *mut *mut c_void {

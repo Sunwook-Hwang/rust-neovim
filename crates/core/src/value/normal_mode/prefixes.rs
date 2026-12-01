@@ -96,7 +96,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
                 let length = plines::reovim_linetabsize(
                     *h.current_win(),
                     (*cursor(h)).line,
-                    crate::host_tables::plines(),
+                    crate::cursor::hosts::plines(),
                 );
                 let count = (*cap).count;
                 crate::value::normal_mode::retired::callbacks::col_advance(
@@ -297,7 +297,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                             win(),
                             0,
                             true,
-                            crate::host_tables::scroll(),
+                            crate::cursor::hosts::scroll(),
                         );
                         (*cursor(h)).line = load(win(), crate::value::window::WIN_TOPLINE);
                     } else {
@@ -313,19 +313,19 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                         win(),
                         true,
                         false,
-                        crate::host_tables::scroll(),
+                        crate::cursor::hosts::scroll(),
                     ),
                     Some(b'^' | b'-' | b'b') => viewport::scroll::reovim_scroll_cursor_bot(
                         win(),
                         0,
                         true,
-                        crate::host_tables::scroll(),
+                        crate::cursor::hosts::scroll(),
                     ),
                     _ => viewport::scroll::reovim_scroll_cursor_top(
                         win(),
                         0,
                         1,
-                        crate::host_tables::scroll(),
+                        crate::cursor::hosts::scroll(),
                     ),
                 }
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win(), 10);
@@ -363,7 +363,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                             if start { out } else { ptr::null_mut() },
                             ptr::null_mut(),
                             if start { ptr::null_mut() } else { out },
-                            crate::host_tables::plines(),
+                            crate::cursor::hosts::plines(),
                         );
                     }
                     let col = if start {

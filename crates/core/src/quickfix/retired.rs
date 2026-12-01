@@ -42,7 +42,6 @@ pub(super) use crate::command::ex_cmds_retired::{
 };
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_lookup_host;
 pub(super) use crate::command::help::retired::reovim_help_host;
-pub(super) use crate::cursor::retired::entry_coladvance as coladvance;
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 pub(super) use crate::ex_eval::retired::reovim_ex_cleanup_host;
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
@@ -51,6 +50,7 @@ pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
 pub(super) use crate::regex::reovim_regex_boundary_host;
 pub(super) use crate::search::patterns::retired::{reovim_search_host, reovim_search_state_host};
 pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
+pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
     reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,

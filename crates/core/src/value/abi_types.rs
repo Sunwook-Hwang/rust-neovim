@@ -405,3 +405,7 @@ pub(crate) const B_P_LISP: usize = 10544;
 pub(crate) const B_P_PI: usize = 10600;
 pub(crate) const B_P_TS: usize = 10696;
 pub(crate) const B_P_VTS_ARRAY: usize = 10784;
+
+pub(crate) const BUFFER_CHARTAB: usize = 5592;
+pub(crate) const W_VALID_CURSOR: usize = 544;
+pub(crate) const W_BOTFILL: usize = 380;

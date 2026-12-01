@@ -91,7 +91,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         *field::<i32>(window, crate::value::window::WIN_HEIGHT) = load::<i32>(config, crate::value::window::CONFIG_HEIGHT).max(1);
         let relative = load::<i32>(config, super::CONFIG_RELATIVE);
         if relative == super::RELATIVE_CURSOR {
-            crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), (&raw const crate::cursor::viewport::retired::reovim_viewport_host));
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*h.current_win());
             *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
             *field::<f64>(config, crate::value::window::CONFIG_ROW) +=
                 f64::from(load::<i32>(*h.current_win(), crate::value::window::WIN_WROW));
@@ -100,7 +100,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
             *field::<i32>(config, super::CONFIG_WINDOW) = load(*h.current_win(), crate::value::window::WIN_HANDLE);
         } else if relative == super::RELATIVE_MOUSE {
             let (mut grid, mut row, mut col) = (*super::MOUSE_GRID, *h.mouse_row(), *h.mouse_col());
-            let mouse = crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid, &mut row, &mut col, h.mouse());
+            let mouse = crate::upcalls_l5_cursor::reovim_upcall_l5c_mouse_find_win_inner(&mut grid, &mut row, &mut col);
             if !mouse.is_null() {
                 *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
                 *field::<f64>(config, crate::value::window::CONFIG_ROW) += f64::from(row);

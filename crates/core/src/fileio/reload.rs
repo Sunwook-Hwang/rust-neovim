@@ -3,11 +3,6 @@ use super::retired;
 use crate::{
     allocation::reovim_xfree,
     autocmd::{context, retired::reovim_autocmd_context_host},
-    cursor::{
-        self,
-        retired::reovim_cursor_host,
-        viewport::{retired::reovim_scroll_host, scroll},
-    },
     diff,
     fold::{
         self,
@@ -166,8 +161,8 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         diff::reovim_diff_invalidate(*current, diff::diff_tabs());
         *field::<i32>(*win, crate::value::window::WIN_TOPLINE) = old_top.min(lines(*current));
         *field::<Position>(*win, w.win_cursor()) = old_cursor;
-        cursor::reovim_check_cursor(*win, &raw const reovim_cursor_host);
-        scroll::reovim_update_topline(*win, &raw const reovim_scroll_host);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*win);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*win);
         *field::<bool>(*current, retired::keep_filetype_offset()) = false;
         let mut tab = *w.first_tab();
         while !tab.is_null() {

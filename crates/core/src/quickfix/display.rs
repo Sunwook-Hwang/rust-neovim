@@ -219,7 +219,7 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
         let m = messages();
         let a = render::reovim_qf_render_get();
         if *(*m).scrolled() == 0 {
-            crate::cursor::viewport::scroll::update_topline(*w.current_win());
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*w.current_win());
             if *retired::must_redraw_ptr() != 0 {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             }

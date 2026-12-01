@@ -144,20 +144,27 @@ impl IndentEditOps for IndentEditHost {
     }
     #[inline]
     unsafe fn vcol_nolist(&self, a0: *mut Position) -> i32 {
-        unsafe { crate::cursor::plines::reovim_getvcol_nolist(a0, crate::host_tables::plines()) }
+        unsafe { crate::cursor::plines::reovim_getvcol_nolist(a0, crate::cursor::hosts::plines()) }
     }
     #[inline]
     unsafe fn col_off(&self, a0: *mut c_void) -> i32 {
-        unsafe { crate::cursor::viewport::reovim_win_col_off(a0, crate::host_tables::viewport()) }
+        unsafe { crate::cursor::viewport::reovim_win_col_off(a0, crate::cursor::hosts::viewport()) }
     }
     #[inline]
     unsafe fn col_off2(&self, a0: *mut c_void) -> i32 {
-        unsafe { crate::cursor::viewport::reovim_win_col_off2(a0, crate::host_tables::viewport()) }
+        unsafe {
+            crate::cursor::viewport::reovim_win_col_off2(a0, crate::cursor::hosts::viewport())
+        }
     }
     #[inline]
     unsafe fn chartabsize(&self, a0: *mut c_void, a1: *mut u8, a2: i32) -> i32 {
         unsafe {
-            crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, crate::host_tables::plines())
+            crate::cursor::plines::reovim_win_chartabsize(
+                a0,
+                a1,
+                a2,
+                crate::cursor::hosts::plines(),
+            )
         }
     }
     #[inline]
@@ -170,7 +177,7 @@ impl IndentEditOps for IndentEditHost {
                 &mut col,
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
-                crate::host_tables::plines(),
+                crate::cursor::hosts::plines(),
             );
             col
         }
@@ -180,7 +187,7 @@ impl IndentEditOps for IndentEditHost {
         unsafe {
             crate::cursor::viewport::reovim_changed_cline_bef_curs(
                 a0,
-                crate::host_tables::viewport(),
+                crate::cursor::hosts::viewport(),
             )
         }
     }

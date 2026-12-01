@@ -317,7 +317,7 @@ pub(crate) unsafe fn start_column(a0: *mut Position) -> i32 {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let _v = super::viewport(e);
-        crate::cursor::plines::reovim_getvcol_nolist(a0, crate::host_tables::plines())
+        crate::cursor::plines::reovim_getvcol_nolist(a0, crate::cursor::hosts::plines())
     }
 }
 #[inline]
@@ -334,7 +334,7 @@ pub(crate) unsafe fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
             a2,
             op.as_mut_ptr().cast(),
             cmd.as_mut_ptr().cast(),
-            crate::host_tables::scroll(),
+            crate::cursor::hosts::scroll(),
         )
     }
 }
