@@ -113,14 +113,6 @@ fn main() {
     if steel_enabled {
         println!("cargo:rerun-if-changed=../../vendor/steel");
         println!("cargo:rerun-if-changed=../../Cargo.lock");
-        let built = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("build clock is after the Unix epoch");
-        println!(
-            "cargo:rustc-env=REOVIM_STEEL_IMAGE_BUILD_ID={}-{}",
-            built.as_nanos(),
-            std::process::id()
-        );
     }
     let api_dir = upstream_neovim_dir().join("src/nvim/api");
     let api_model = if api_dir.is_dir() {
@@ -147,6 +139,92 @@ fn main() {
     eval_funcs(&out_dir, api_model.as_ref(), &resolver);
     let utf8proc_data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/utf8proc_2_12_0.bin");
     build_codegen::utf8proc::generate_utf8proc_tables(&utf8proc_data, &out_dir);
+    if steel_enabled {
+        println!(
+            "cargo:rustc-env=REOVIM_STEEL_CACHE_ABI={}",
+            steel_cache_abi(&src_dir, &out_dir)
+        );
+    }
+}
+
+/// Identity of everything a cached Steel image depends on besides the Scheme sources it
+/// records itself: the vendored Steel crates, every core file that touches the engine API,
+/// the Scheme those files embed, the generated API bindings, `Cargo.lock`, and the enabled
+/// features. Paths are hashed relative to the repo root, so two checkouts or two builds of
+/// the same inputs share one id and keep each other's `~/.cache/rvim/steel` images.
+fn steel_cache_abi(src_dir: &Path, out_dir: &Path) -> String {
+    use std::hash::Hasher;
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_name().as_encoded_bytes().starts_with(b".") {
+                continue;
+            } else if path.is_dir() {
+                walk(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let root = src_dir.join("../../..").canonicalize().expect("repo root");
+    let mut files = Vec::new();
+    walk(&root.join("vendor/steel"), &mut files);
+    let mut core = Vec::new();
+    walk(src_dir, &mut core);
+    for path in core
+        .into_iter()
+        .filter(|p| p.extension() == Some("rs".as_ref()))
+    {
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if !path.starts_with(src_dir.join("steel"))
+            && !["steel::", "SteelVal", "BuiltInModule"]
+                .iter()
+                .any(|needle| text.contains(needle))
+        {
+            continue;
+        }
+        for embedded in text.split("include_str!(\"").skip(1) {
+            let rel = embedded.split('"').next().unwrap_or_default();
+            if rel.ends_with(".scm") {
+                let scm = path.parent().expect("source dir").join(rel);
+                println!("cargo:rerun-if-changed={}", scm.display());
+                files.push(scm);
+            }
+        }
+        files.push(path);
+    }
+    files.push(root.join("Cargo.lock"));
+    let mut keyed: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .map(|p| {
+            let p = p.canonicalize().unwrap_or(p);
+            let rel = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
+            (rel, p)
+        })
+        .collect();
+    keyed.push((
+        "OUT_DIR/steel_api_bindings.rs".to_owned(),
+        out_dir.join("steel_api_bindings.rs"),
+    ));
+    keyed.sort();
+    keyed.dedup_by(|a, b| a.0 == b.0);
+    let mut hasher = std::hash::DefaultHasher::new();
+    for (rel, path) in &keyed {
+        hasher.write(rel.as_bytes());
+        hasher.write(&fs::read(path).unwrap_or_default());
+    }
+    let mut features: Vec<String> = env::vars()
+        .map(|(k, _)| k)
+        .filter(|k| k.starts_with("CARGO_FEATURE_"))
+        .collect();
+    features.sort();
+    for name in features
+        .iter()
+        .chain(&[env::var("TARGET").unwrap_or_default()])
+    {
+        hasher.write(name.as_bytes());
+    }
+    format!("{:016x}", hasher.finish())
 }
 
 fn native_test_link_search() {

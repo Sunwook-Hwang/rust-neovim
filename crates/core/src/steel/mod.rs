@@ -9,6 +9,7 @@
 
 pub(crate) mod api;
 mod bridge;
+mod cache_gc;
 mod callbacks;
 pub(crate) mod commands;
 mod config_cache;

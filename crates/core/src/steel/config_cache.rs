@@ -20,6 +20,7 @@ use steel::steel_vm::engine::{
 };
 use xxhash_rust::xxh3::xxh3_128;
 
+use super::cache_gc;
 use super::{SteelErr, runtime};
 
 const MAGIC: &[u8] = b"RVISCMA";
@@ -34,6 +35,9 @@ const SOURCED_MAGIC: &[u8] = b"RVISRC1";
 // SOURCED_MAGIC (7) + init_key (16) + content_hash (16) + base_sym (8) + base_const (8) + payload_xxh3 (16) = 71 bytes.
 const SOURCED_HEADER_LEN: usize = 7 + 16 + 16 + 8 + 8 + 16;
 const MAX_SOURCED_BYTES: u64 = 4 * 1024 * 1024;
+/// Content-derived id of the Steel compiler, image formats and engine bindings (`build.rs`).
+/// It keys every image in place of the binary, so an update that leaves them alone keeps hits.
+const CACHE_ABI: &str = env!("REOVIM_STEEL_CACHE_ABI");
 
 type RecordedSourced = (Vec<StartupSourcedFile>, Vec<StartupRequire>);
 
@@ -46,7 +50,7 @@ thread_local! {
 }
 
 fn sourced_cache_path(path: &Path) -> Option<PathBuf> {
-    let dir = cache_path()?.parent()?.join("sourced");
+    let dir = steel_cache_dir()?.join("sourced");
     let path_hash = xxh3_128(path.as_os_str().as_encoded_bytes());
     Some(dir.join(format!("{path_hash:032x}.img")))
 }
@@ -239,12 +243,8 @@ fn cache_subpath(subpath: &CStr) -> Option<PathBuf> {
     }
 }
 
-fn cache_path() -> Option<PathBuf> {
-    cache_subpath(c"steel/init.image")
-}
-
-fn prelude_cache_path() -> Option<PathBuf> {
-    cache_subpath(c"steel/prelude.image")
+fn steel_cache_dir() -> Option<PathBuf> {
+    cache_subpath(c"steel")
 }
 
 fn append_compiler_env(inputs: &mut Vec<u8>) {
@@ -273,7 +273,7 @@ const RVIM_PRELUDE_BINDERS: &str = "\n\
 fn prelude_cache_key() -> [u8; 16] {
     let mut inputs = Vec::new();
     for item in [
-        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
+        CACHE_ABI.as_bytes(),
         b"steel::PRELUDE".as_slice(),
         steel::PRELUDE.as_bytes(),
         RVIM_PRELUDE_BINDERS.as_bytes(),
@@ -289,7 +289,7 @@ fn cache_key(path: &Path, source: &str) -> Option<[u8; 16]> {
     let resolved = path.canonicalize().ok()?;
     let mut inputs = Vec::new();
     for item in [
-        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
+        CACHE_ABI.as_bytes(),
         path.as_os_str().as_bytes(),
         resolved.as_os_str().as_bytes(),
         source.as_bytes(),
@@ -452,6 +452,7 @@ fn read_split_hot_inner(path: &Path, key: [u8; 16], lazy_spans: bool) -> Option<
     if &header[..7] != MAGIC || header[7..23] != key {
         return None;
     }
+    cache_gc::mark_used(&file, &meta);
     let hot_len = u64::from_le_bytes(header[23..31].try_into().ok()?);
     let hot_xxh3: [u8; 16] = header[31..47].try_into().ok()?;
     let cold_xxh3: [u8; 16] = header[47..63].try_into().ok()?;
@@ -699,12 +700,13 @@ fn prelude_source() -> &'static str {
 }
 
 pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Result<(), SteelErr> {
-    let Some(cache) = prelude_cache_path() else {
+    let Some(dir) = steel_cache_dir() else {
         return engine
             .compile_and_run_raw_program(prelude_source())
             .map(drop);
     };
     let key = prelude_cache_key();
+    let cache = cache_gc::slot_path(&dir, "prelude", key);
     if let Some(SplitHotRead {
         file,
         hot,
@@ -729,6 +731,7 @@ pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Resu
         && HEADER_LEN + hot.len() as u64 + cold.len() as u64 <= MAX_IMAGE_BYTES
     {
         let _ = write_image(&cache, key, &hot, &cold);
+        cache_gc::evict_slots(&dir, "prelude");
     }
     Ok(())
 }
@@ -736,10 +739,7 @@ pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Resu
 fn runtime_image_key() -> [u8; 16] {
     let mut inputs = Vec::new();
     let tag = b"rvim-runtime-base-v1";
-    for item in [
-        tag.as_slice(),
-        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
-    ] {
+    for item in [tag.as_slice(), CACHE_ABI.as_bytes()] {
         inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
         inputs.extend_from_slice(item);
     }
@@ -792,10 +792,7 @@ fn runtime_image_path() -> Option<PathBuf> {
 
 fn mod_cache_key(canonical_mod: &Path) -> [u8; 16] {
     let mut inputs = Vec::new();
-    for item in [
-        env!("REOVIM_STEEL_IMAGE_BUILD_ID").as_bytes(),
-        canonical_mod.as_os_str().as_bytes(),
-    ] {
+    for item in [CACHE_ABI.as_bytes(), canonical_mod.as_os_str().as_bytes()] {
         inputs.extend_from_slice(&(item.len() as u64).to_le_bytes());
         inputs.extend_from_slice(item);
     }
@@ -881,6 +878,7 @@ fn read_mod_hot(path: &Path, key: [u8; 16]) -> Option<ModHotRead> {
     if &header[..7] != MOD_MAGIC || header[7..23] != key {
         return None;
     }
+    cache_gc::mark_used(&file, &meta);
     let hot_len = u64::from_le_bytes(header[23..31].try_into().ok()?);
     let cold_offset = (MOD_HEADER_LEN as u64).checked_add(hot_len)?;
     if cold_offset > file_len {
@@ -1442,9 +1440,10 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     }
     let uses_rvim_modules = source.contains("\"rvim/") || source.len() > 1024;
     let source = with_builtin_plugins(source);
-    let (Some(cache), Some(key)) = (cache_path(), cache_key(path, &source)) else {
+    let (Some(dir), Some(key)) = (steel_cache_dir(), cache_key(path, &source)) else {
         return runtime::eval(&source, Some(path)).map(drop);
     };
+    let cache = cache_gc::slot_path(&dir, "init", key);
     ACTIVE_INIT_KEY.set(Some(key));
     let image = read_image(&cache, key);
     let rt_image = if image.is_none() && uses_rvim_modules {
@@ -1453,7 +1452,7 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     } else {
         None
     };
-    let mods_dir = cache.parent().map(|dir| dir.join("mods"));
+    let mods_dir = Some(dir.join("mods"));
     let mod_cache_enabled =
         std::env::var_os("REOVIM_STEEL_MOD_CACHE").as_deref() != Some(OsStr::new("0"));
     runtime::with_engine(|engine| {
@@ -1484,6 +1483,20 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
             result
         })
     })
+}
+
+fn available_cpus() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get())
+}
+
+/// Worker engines for a cold start's parallel module compile on `cpus` CPUs; 0 compiles on
+/// the main thread, since on one or two CPUs workers only take cores from it.
+fn cold_compile_workers(cpus: usize) -> usize {
+    if cpus <= 2 {
+        0
+    } else {
+        cpus.saturating_sub(2).clamp(2, 8)
+    }
 }
 
 static PAR_IMAGES_REJECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1548,8 +1561,10 @@ fn eval_cold_miss(
         None
     };
 
-    let parallel_enabled =
-        std::env::var_os("REOVIM_STEEL_COLD_PARALLEL").as_deref() != Some(OsStr::new("0"));
+    let parallel_enabled = std::env::var_os("REOVIM_STEEL_COLD_PARALLEL").as_deref()
+        != Some(OsStr::new("0"))
+        && (std::env::var_os("RVI_STEEL_COLD_WORKERS").is_some()
+            || cold_compile_workers(available_cpus()) > 0);
     let mut pending_mods: Vec<(PathBuf, [u8; 16], RelocatableModuleImage)> = Vec::new();
     let mut deferred = DeferredColdState::default();
     let program = if let (Some(units), Some(mods_dir)) = (split_units, mods_dir) {
@@ -1909,12 +1924,7 @@ fn eval_cold_miss(
                                 .ok()
                                 .and_then(|s| s.parse::<usize>().ok())
                                 .map(|n| n.clamp(1, 8))
-                                .unwrap_or_else(|| {
-                                    std::thread::available_parallelism()
-                                        .map_or(4, |n| n.get())
-                                        .saturating_sub(2)
-                                        .clamp(2, 8)
-                                });
+                                .unwrap_or_else(|| cold_compile_workers(available_cpus()));
                             let w = if stale_early {
                                 stale.len()
                             } else {
@@ -2120,6 +2130,10 @@ fn eval_cold_miss(
                             let _ = write_mod_image(&mpath, mkey, &mhot, &mcold);
                         }
                     }
+                    if let Some(dir) = cache_bg.parent() {
+                        cache_gc::evict_slots(dir, "init");
+                        cache_gc::prune_mods(&dir.join("mods"));
+                    }
                 }) {
                 Ok(handle) => {
                     PENDING_IMAGE_WRITE.with(|cell| *cell.borrow_mut() = Some(handle));
@@ -2137,6 +2151,27 @@ fn eval_cold_miss(
 fn trace_cache_skip(reason: &dyn std::fmt::Display) {
     if let Ok(message) = CString::new(format!("Steel init image skipped: {reason}")) {
         crate::startup::trace_steel_startup(&message);
+    }
+}
+
+#[cfg(test)]
+mod cold_worker_tests {
+    use super::cold_compile_workers;
+
+    /// On one or two CPUs, worker engines only fight the main thread for the same cores
+    /// (Linux 1 CPU: 704 ms for 31 modules with 2 workers): a cold start compiles serially.
+    #[test]
+    fn cold_compile_is_serial_on_two_cpus_or_fewer() {
+        assert_eq!(cold_compile_workers(1), 0);
+        assert_eq!(cold_compile_workers(2), 0);
+        for cpus in 3..=64 {
+            let workers = cold_compile_workers(cpus);
+            assert!(
+                (1..=8).contains(&workers),
+                "{cpus} CPUs -> {workers} workers"
+            );
+            assert!(workers < cpus, "{cpus} CPUs -> {workers} workers");
+        }
     }
 }
 
@@ -2365,8 +2400,7 @@ mod bytecode_dump_tests {
 
     #[test]
     fn unit_tests_never_use_user_cache_dir() {
-        assert!(cache_path().is_none());
-        assert!(prelude_cache_path().is_none());
+        assert!(steel_cache_dir().is_none());
     }
 
     /// Dump compiled VM instructions for `runtime/scm/rvim/*.scm` and (optionally)
