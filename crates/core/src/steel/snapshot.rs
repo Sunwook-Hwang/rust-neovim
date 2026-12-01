@@ -136,8 +136,23 @@ const ALL_MODULE_NAMES: &[&str] = &[
     "steel/bytevectors",
 ];
 
+/// `rvim.image` names the core `rvim/*` modules relative to `$VIMRUNTIME/scm`, so it loads
+/// wherever the runtime is installed. Runs before the image is read or any module compiles.
+pub(super) fn set_portable_root() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Some(rt) = std::env::var_os("VIMRUNTIME").map(PathBuf::from)
+            && rt.is_absolute()
+            && let Ok(scm) = rt.join("scm").canonicalize()
+        {
+            steel::steel_vm::portable::set_portable_root(&scm);
+        }
+    });
+}
+
 /// Ready-to-use engine compiled from source (or restored from `prelude.image`).
 pub(crate) fn create_engine() -> Result<Engine, SteelErr> {
+    set_portable_root();
     let mut engine = base_engine();
     engine.register_module_exports_bulk(ALL_MODULE_NAMES);
     super::config_cache::eval_prelude(&mut engine)?;

@@ -243,8 +243,44 @@ fn cache_subpath(subpath: &CStr) -> Option<PathBuf> {
     }
 }
 
+/// `$XDG_CACHE_HOME/rvim/steel`, or a private per-user directory when that one cannot be
+/// written (a read-only home), so only the first launch compiles the config.
 fn steel_cache_dir() -> Option<PathBuf> {
-    cache_subpath(c"steel")
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = cache_subpath(c"steel")?;
+        if writable_dir(&dir) {
+            return Some(dir);
+        }
+        fallback_cache_dir().or(Some(dir))
+    })
+    .clone()
+}
+
+/// Whether `dir`, or the nearest existing directory above it, accepts new files.
+fn writable_dir(dir: &Path) -> bool {
+    const W_OK_X_OK: i32 = 2 | 1;
+    let Some(existing) = dir.ancestors().find(|p| p.is_dir()) else {
+        return false;
+    };
+    CString::new(existing.as_os_str().as_bytes())
+        .is_ok_and(|c_path| crate::runtime_rs::uv::fs::access(&c_path, W_OK_X_OK).is_ok())
+}
+
+/// `$XDG_RUNTIME_DIR/rvim-<uid>/steel`, else `$TMPDIR/rvim-<uid>/steel`. The `rvim-<uid>`
+/// directory must be a real directory owned by this user and closed to others, since images
+/// hold code that startup runs.
+fn fallback_cache_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    let uid = crate::runtime_rs::uv::os::getuid();
+    let private = base.join(format!("rvim-{uid}"));
+    let _ = fs::DirBuilder::new().mode(0o700).create(&private);
+    let meta = fs::symlink_metadata(&private).ok()?;
+    (meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0).then(|| private.join("steel"))
 }
 
 fn append_compiler_env(inputs: &mut Vec<u8>) {
@@ -699,6 +735,33 @@ fn prelude_source() -> &'static str {
     })
 }
 
+/// Restore the prelude from the image at `path`, or `None` when it is missing or stale.
+fn run_prelude_image(
+    engine: &mut steel::steel_vm::engine::Engine,
+    path: &Path,
+    key: [u8; 16],
+    trace: &CStr,
+) -> Option<Result<(), SteelErr>> {
+    let SplitHotRead {
+        file,
+        hot,
+        cold_offset,
+        cold_len,
+        cold_xxh3,
+        ..
+    } = read_split_hot(path, key)?;
+    if !engine.prepare_startup_hot_image(&hot) {
+        return None;
+    }
+    crate::startup::trace_steel_startup(trace);
+    let cold_loader = make_cold_loader(file, cold_offset, cold_len, cold_xxh3, Vec::new());
+    Some(
+        engine
+            .run_prepared_prelude_hot_image(hot, cold_loader)
+            .map(drop),
+    )
+}
+
 pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Result<(), SteelErr> {
     let Some(dir) = steel_cache_dir() else {
         return engine
@@ -707,21 +770,15 @@ pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Resu
     };
     let key = prelude_cache_key();
     let cache = cache_gc::slot_path(&dir, "prelude", key);
-    if let Some(SplitHotRead {
-        file,
-        hot,
-        cold_offset,
-        cold_len,
-        cold_xxh3,
-        ..
-    }) = read_split_hot(&cache, key)
-        && engine.prepare_startup_hot_image(&hot)
+    if let Some(ran) = run_prelude_image(engine, &cache, key, c"Steel prelude image hit") {
+        return ran;
+    }
+    // `make build` writes `prelude.image` next to `rvim.image`; its key must match this binary.
+    if let Some(bundled) = runtime_image_path().map(|p| p.with_file_name("prelude.image"))
+        && let Some(ran) =
+            run_prelude_image(engine, &bundled, key, c"Steel prelude runtime image hit")
     {
-        crate::startup::trace_steel_startup(c"Steel prelude image hit");
-        let cold_loader = make_cold_loader(file, cold_offset, cold_len, cold_xxh3, Vec::new());
-        return engine
-            .run_prepared_prelude_hot_image(hot, cold_loader)
-            .map(drop);
+        return ran;
     }
     crate::startup::trace_steel_startup(c"Steel prelude compile");
     let program = engine.compile_startup_source(prelude_source())?;
@@ -760,6 +817,7 @@ fn runtime_image_key() -> [u8; 16] {
 }
 
 fn runtime_image_path() -> Option<PathBuf> {
+    super::snapshot::set_portable_root();
     if let Some(val) = std::env::var_os("REOVIM_STEEL_RUNTIME_IMAGE") {
         if val == "0" || val.is_empty() {
             return None;
@@ -1429,6 +1487,8 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
                 let program = engine.compile_startup_program(source, path.to_path_buf())?;
                 engine.run_compiled_startup_ref(&program)?;
                 let (hot, cold) = engine.encode_startup_program_split(&program)?;
+                let (hot, cold) =
+                    steel::steel_vm::portable::portable_startup_image_split(&hot, &cold)?;
                 write_image(&dump_path, rt_key, &hot, &cold).map_err(|err| {
                     SteelErr::new(
                         steel::rerrs::ErrorKind::Generic,
