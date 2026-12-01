@@ -585,7 +585,8 @@ impl CompleteHost {
             let name = if name.is_null() {
                 crate::value::window::reovim_buf_spname(
                     buffer,
-                    (*(*crate::input::input_hf::messages()).screen()).windows(),
+                    (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                        .cast::<crate::value::window::WindowHost>(),
                 )
             } else if short.is_null() {
                 name
@@ -707,7 +708,8 @@ impl CompleteHost {
     pub(crate) unsafe fn preview_window(&self) -> *mut c_void {
         unsafe {
             crate::value::window::reovim_win_float_find_preview(
-                (*(*crate::input::input_hf::messages()).screen()).windows(),
+                (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                    .cast::<crate::value::window::WindowHost>(),
             )
         }
     }
@@ -762,13 +764,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn redraw_line(&self, window: *mut c_void, line: i32) {
-        unsafe {
-            crate::screen::reovim_redraw_winline(
-                window,
-                line,
-                (*crate::input::input_hf::messages()).screen(),
-            )
-        }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(window, line) }
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_string(&self, text: *mut u8, pattern: *const u8) -> i32 {
@@ -870,10 +866,11 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn separator(&self, c: i32) -> bool {
-        unsafe {
-            let m = crate::input::input_hf::messages();
-            crate::paths::reovim_path_separator(c, (*(*(*m).screen()).status()).path_flags(), false)
-        }
+        crate::paths::reovim_path_separator(
+            c,
+            crate::statusline::retired::reovim_status_host.path_flags(),
+            false,
+        )
     }
     #[inline]
     pub(crate) unsafe fn printable(&self, c: i32) -> bool {
@@ -982,7 +979,8 @@ impl CompleteHost {
     #[inline]
     pub(crate) unsafe fn window_valid(&self, window: *const c_void) -> bool {
         unsafe {
-            let owner = (*(*crate::input::input_hf::messages()).screen()).windows();
+            let owner = (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                .cast::<crate::value::window::WindowHost>();
             crate::value::window::reovim_tabpage_win_valid(
                 *(*owner).current_tab(),
                 window.cast_mut(),
@@ -993,7 +991,7 @@ impl CompleteHost {
     #[inline]
     pub(crate) unsafe fn path_tail(&self, text: *const u8) -> *mut u8 {
         unsafe {
-            let owner = &*(*(*crate::input::input_hf::messages()).screen()).status();
+            let owner = &crate::statusline::retired::reovim_status_host;
             crate::paths::reovim_path_tail(text, owner.path_flags(), owner.path_alpha())
         }
     }
@@ -1044,10 +1042,9 @@ impl CompleteHost {
     #[inline]
     pub(crate) unsafe fn redraw_valid(&self, window: *mut c_void) {
         unsafe {
-            crate::screen::reovim_redraw_later(
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
                 window,
                 self.redraw_valid_kind(),
-                (*crate::input::input_hf::messages()).screen(),
             )
         }
     }
@@ -1109,7 +1106,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn show_mode(&self) -> i32 {
-        unsafe { crate::screen::reovim_showmode((*crate::input::input_hf::messages()).screen()) }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_showmode() }
     }
     #[inline]
     pub(crate) unsafe fn buffer_line(&self, buffer: *mut c_void, line: i32) -> *mut u8 {
@@ -1130,7 +1127,8 @@ impl CompleteHost {
         unsafe {
             crate::value::window::reovim_buf_valid(
                 buffer,
-                (*(*crate::input::input_hf::messages()).screen()).windows(),
+                (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                    .cast::<crate::value::window::WindowHost>(),
             )
         }
     }

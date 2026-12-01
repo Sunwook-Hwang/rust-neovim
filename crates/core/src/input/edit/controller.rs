@@ -108,14 +108,14 @@ pub(crate) unsafe fn indent_on() -> bool {
 pub(crate) unsafe fn show_mode() -> i32 {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_showmode((*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_showmode()
     }
 }
 #[inline]
 pub(crate) unsafe fn status_buffer() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_status_redraw_curbuf((*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf()
     }
 }
 #[inline]
@@ -148,7 +148,7 @@ pub(crate) unsafe fn cursor_shape() {
 pub(crate) unsafe fn set_cursor() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_setcursor((*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor()
     }
 }
 

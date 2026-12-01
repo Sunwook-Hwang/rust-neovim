@@ -201,7 +201,7 @@ pub unsafe fn register() -> *const crate::input::register::RegisterHost {
 }
 
 pub unsafe fn screen() -> *const crate::screen::ScreenHost {
-    unsafe { (*option()).screen() }
+    (&raw const crate::screen::retired::reovim_screen_host).cast()
 }
 
 pub unsafe fn state() -> *const crate::input::state::StateHost {

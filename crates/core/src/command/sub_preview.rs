@@ -111,7 +111,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
                 break;
             }
         }
-        (*crate::host_tables::screen()).update_topline(*r.window());
+        crate::cursor::viewport::scroll::reovim_update_topline(
+            *r.window(),
+            crate::host_tables::scroll(),
+        );
         let preview = **(&raw const crate::startup::globals_retired::p_icm).cast::<*mut u8>()
             == b's'
             && ((*e).line1 != old.line || (*e).line2 != old.line);

@@ -352,7 +352,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     restore_cursor = true;
                     break 'filter;
                 }
-                crate::screen::reovim_redraw_curbuf_later(id(6), crate::host_tables::screen());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(id(6));
             }
             let mut read_count = lines(r);
             crate::os_shell::reovim_call_shell(command, id(7) | shell_flags, ptr::null_mut());

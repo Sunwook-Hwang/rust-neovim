@@ -178,7 +178,9 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
             b'p' | b'P' => visual_commands::nv_put_opt(h, cap, true),
             b'\'' | b'`' => {
                 use crate::value::marks;
-                let marks = (*(*(*h.messages()).screen()).windows()).marks_host();
+                let marks = (*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                    .cast::<crate::value::window::WindowHost>())
+                .marks_host();
                 let beginning = key == b'\'';
                 let mut mark =
                     marks::reovim_pos_to_mark(*h.current_buf(), ptr::null_mut(), *cursor(h), marks);

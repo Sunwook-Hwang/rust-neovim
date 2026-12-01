@@ -39,7 +39,7 @@ unsafe fn goto(w: *mut c_void, n: i32) {
         (*pos).extra = 0;
         *field::<i32>(*wh.current_win(), crate::value::window::WIN_CURSWANT) = 0;
         crate::cursor::viewport::scroll::update_topline(*wh.current_win());
-        crate::screen::redraw_later(*wh.current_win(), 10);
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(*wh.current_win(), 10);
         *field::<bool>(*wh.current_win(), crate::value::window::WIN_REDR_STATUS) = true;
         *wh.current_win() = old;
         *wh.current_buf() = *field(*wh.current_win(), crate::value::window::WIN_BUFFER);

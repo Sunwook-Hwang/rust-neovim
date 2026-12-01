@@ -228,7 +228,7 @@ pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool, host: *const Setting
 pub unsafe extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         reovim_set_no_hlsearch(true, host);
-        crate::screen::reovim_redraw_all_later(*(*host).ids().add(1), crate::host_tables::screen());
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(*(*host).ids().add(1));
     }
 }
 /// # Safety

@@ -6,7 +6,7 @@ use super::dictionary::OFF_BUF_LANGP;
 use super::language::OFF_B_P_SPF;
 use super::retired::{
     SPELL_ADD_BAD, SPELL_ADD_RARE, curbuf_ptr, curwin_ptr, int_wordlist, option_host,
-    reovim_screen_host, reovim_spell_wordlist_changed, reovim_spell_wordlist_find_buffer,
+    reovim_spell_wordlist_changed, reovim_spell_wordlist_find_buffer,
     reovim_spell_wordlist_message, reovim_spell_wordlist_reload, reovim_spell_wordlist_set,
 };
 use core::{ffi::CStr, ffi::c_void, ptr};
@@ -281,7 +281,7 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
             if !buffer.is_null() {
                 reovim_spell_wordlist_reload(buffer);
             }
-            crate::screen::reovim_redraw_all_later(35, &raw const reovim_screen_host);
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
         }
     }
 }

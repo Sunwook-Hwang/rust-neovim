@@ -2417,7 +2417,7 @@ unsafe fn hit_return(newline: bool, h: &Host) {
 unsafe fn wait_return(redraw: i32, h: &Host) {
     unsafe {
         if redraw == 1 {
-            crate::screen::reovim_redraw_all_later(retired::REDRAW_KINDS[1], h.screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(retired::REDRAW_KINDS[1]);
         }
         if *(*h.ui()).extensions().add(4) {
             crate::input::prompt::reovim_prompt_for_input(
@@ -2567,10 +2567,9 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
         if temporary_state == retired::MODE_SETWSIZE {
             crate::ui::reovim_ui_refresh(h.ui());
         } else if !*h.skip_redraw() && (redraw == 1 || (*h.scrolled() != 0 && redraw != -1)) {
-            crate::screen::reovim_redraw_later(
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
                 *(*(*h.grids()).windows()).current_win(),
                 retired::REDRAW_KINDS[0],
-                h.screen(),
             );
         }
     }
@@ -2905,7 +2904,7 @@ unsafe fn increment_scrolled(h: &Host) {
             (*h.allocation()).free(owned.cast());
         }
         *h.scrolled() += 1;
-        crate::screen::reovim_set_must_redraw(retired::REDRAW_KINDS[0], h.screen());
+        crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(retired::REDRAW_KINDS[0]);
     }
 }
 export!(reovim_message_filtered,(text:*const u8)->bool,h,{filtered(text,h)});

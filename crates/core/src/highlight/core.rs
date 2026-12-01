@@ -418,9 +418,7 @@ pub unsafe fn clear_hl_tables(reinit: bool, h: &Host) {
             ptr::write_bytes(h.last_attributes(), 0xff, retired::HLF_COUNT as usize);
             highlight_group::reovim_highlight_attr_set_all(h.groups());
             highlight_group::reovim_highlight_changed(h.groups());
-            crate::screen::reovim_screen_invalidate_highlights(
-                (*(*h.groups()).messages()).screen(),
-            );
+            crate::upcalls_l6_screen::reovim_upcall_l6s_screen_invalidate_highlights();
         } else {
             maps::reovim_set_destroy(h.entries(), h.arrays());
             maps::reovim_map_destroy(h.combine(), h.arrays());

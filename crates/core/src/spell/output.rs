@@ -7,9 +7,9 @@ use super::{
         BUF_ML_LINE_COUNT, IOSIZE, OPT_SPELL, OPT_SPELLLANG, UPD_NOT_VALID, UTF8PROC_CASEFOLD,
         curbuf_ptr, curwin_ptr, got_int_ptr, hash_host, iobuff_ptr, memline_host, option_host,
         p_ws_ptr, reovim_allocation_host, reovim_complete_host, reovim_ex_service_host,
-        reovim_message_core_host, reovim_os_input_host, reovim_printing_host, reovim_screen_host,
-        reovim_search_host, reovim_storage_change_host, reovim_storage_undo_host, repl_from,
-        repl_to, storage_buffer_host, utf8proc_decompose_char,
+        reovim_message_core_host, reovim_os_input_host, reovim_printing_host, reovim_search_host,
+        reovim_storage_change_host, reovim_storage_undo_host, repl_from, repl_to,
+        storage_buffer_host, utf8proc_decompose_char,
     },
 };
 use crate::{
@@ -20,7 +20,6 @@ use crate::{
     input::{complete, os},
     message,
     options::{self, OptionData, OptionValue},
-    screen,
     search::patterns,
     storage::{buffer, change, memline, undo},
     text, text_unicode,
@@ -526,7 +525,7 @@ unsafe fn ex_dump(e: *mut Exarg) {
         if line_count() > 1 {
             memline::reovim_ml_delete_current(line_count(), 0, memline_host() as *const _);
         }
-        screen::reovim_redraw_later(window(), UPD_NOT_VALID, &raw const reovim_screen_host);
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window(), UPD_NOT_VALID);
     }
 }
 unsafe fn replace(_e: *mut Exarg) {

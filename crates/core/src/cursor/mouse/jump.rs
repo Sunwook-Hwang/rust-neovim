@@ -32,10 +32,7 @@ unsafe fn no_move(flags: i32) -> i32 {
         }
         if flags & 0x10 != 0 {
             crate::value::window::eval_retired::end_visual_mode();
-            crate::screen::reovim_redraw_curbuf_later(
-                20,
-                (&raw const crate::screen::retired::reovim_screen_host),
-            );
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
         }
         1
     }
@@ -128,7 +125,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         if (*st).status && (*st).separator {
             if crate::statusline::reovim_stl_connected(
                 wp,
-                crate::screen::retired::reovim_screen_host.status(),
+                &raw const crate::statusline::retired::reovim_status_host,
             ) {
                 (*st).separator = false;
             } else {
@@ -169,7 +166,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 if (*st).status_offset != 0 && (*st).separator_offset != 0 {
                     if crate::statusline::reovim_stl_connected(
                         wp,
-                        crate::screen::retired::reovim_screen_host.status(),
+                        &raw const crate::statusline::retired::reovim_status_host,
                     ) {
                         (*st).separator_offset = 0;
                     } else {
@@ -188,10 +185,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                             && flags & 0x10 != 0))
                 {
                     crate::value::window::eval_retired::end_visual_mode();
-                    crate::screen::reovim_redraw_curbuf_later(
-                        20,
-                        (&raw const crate::screen::retired::reovim_screen_host),
-                    );
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
                 }
                 if *wh.cmdwin_type() != 0 && wp != *wh.command_win() {
                     (*st).separator_offset = 0;
@@ -250,10 +244,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         } else {
             if flags & 0x10 != 0 {
                 crate::value::window::eval_retired::end_visual_mode();
-                crate::screen::reovim_redraw_curbuf_later(
-                    20,
-                    (&raw const crate::screen::retired::reovim_screen_host),
-                );
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
             }
             let w = *wh.current_win();
             let view =
@@ -302,11 +293,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 let w = *wh.current_win();
                 super::super::viewport::reovim_check_topfill(w, false, v);
                 *field::<i32>(w, crate::cursor::viewport::W_VALID) &= !(1 | 0x10 | 0x20 | 0x40);
-                crate::screen::reovim_redraw_later(
-                    w,
-                    10,
-                    (&raw const crate::screen::retired::reovim_screen_host),
-                );
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, 10);
                 row = 0;
             } else if row >= load::<i32>(*wh.current_win(), crate::value::window::WIN_VIEW_HEIGHT) {
                 let mut count = 0;
@@ -351,11 +338,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 }
                 let w = *wh.current_win();
                 super::super::viewport::reovim_check_topfill(w, false, v);
-                crate::screen::reovim_redraw_later(
-                    w,
-                    10,
-                    (&raw const crate::screen::retired::reovim_screen_host),
-                );
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, 10);
                 *field::<i32>(w, crate::cursor::viewport::W_VALID) &= !(1 | 0x10 | 0x20 | 0x40);
                 row = load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) - 1;
             } else if row == 0 {

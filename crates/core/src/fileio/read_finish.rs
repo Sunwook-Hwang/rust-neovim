@@ -15,7 +15,6 @@ use crate::{
     fold::{reovim_fold_update_all, retired::reovim_fold_mutation_host},
     input::edit::{motion::reovim_beginline, retired::reovim_insert_motion_host},
     options::{OptionData, OptionString, OptionValue, field, reovim_set_option_direct},
-    screen::reovim_redraw_curbuf_later,
     storage::{
         change::{reovim_change_line_marks, reovim_change_save_format},
         memline::{reovim_ml_append_current, reovim_ml_delete_current},
@@ -25,6 +24,7 @@ use crate::{
         },
     },
     text::length,
+    upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
     value::mbyte::Position,
 };
 use core::ptr;
@@ -133,7 +133,7 @@ impl Reader {
                     *field::<i32>(*w.current_buf(), crate::value::window::BUF_LINES) - before
                 };
                 if i.newfile() || i.buffer() {
-                    reovim_redraw_curbuf_later(super::retired::UPD_NOT_VALID, m.screen());
+                    reovim_upcall_l6s_redraw_curbuf_later(super::retired::UPD_NOT_VALID);
                     reovim_diff_invalidate(*w.current_buf(), crate::diff::diff_tabs());
                     reovim_fold_update_all(*w.current_win(), &raw const reovim_fold_mutation_host);
                 } else if lines != 0 {

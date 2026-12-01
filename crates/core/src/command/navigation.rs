@@ -258,7 +258,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_back_window(
         let r = range(h);
         if *r.window() != saved && super::ex_docmd_retired::win_valid(saved) {
             super::ex_docmd_retired::validate_cursor(*r.window());
-            crate::screen::redraw_later(*r.window(), id(h, 17));
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(*r.window(), id(h, 17));
             super::ex_docmd_retired::win_enter(saved, true);
         }
         *h.tag_preview() = 0;

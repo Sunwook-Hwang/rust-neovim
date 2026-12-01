@@ -7,8 +7,8 @@ use super::{
         EVENT_SPELLFILEMISSING, UPD_NOT_VALID, UTF8PROC_CASEFOLD, curbuf_ptr, curwin_ptr,
         first_lang, firstwin_ptr, int_wordlist, option_host, reovim_allocation_host,
         reovim_autocmd_dispatch_host, reovim_ex_service_host, reovim_regex_boundary_host,
-        reovim_screen_host, reovim_spell_language_recursive, reovim_text_host, reovim_value_host,
-        starting_ptr, storage_buffer_host, utf8proc_decompose_char, window_host,
+        reovim_spell_language_recursive, reovim_text_host, reovim_value_host, starting_ptr,
+        storage_buffer_host, utf8proc_decompose_char, window_host,
     },
 };
 use crate::{
@@ -18,7 +18,6 @@ use crate::{
     garray::{self, GArray},
     options,
     regex::{self, Prog, boundaries},
-    screen,
     storage::buffer,
     text, text_unicode,
     value::{expression::text as value_text, window},
@@ -543,7 +542,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
                 }
                 i += 1;
             }
-            screen::reovim_redraw_later(w, UPD_NOT_VALID, &raw const reovim_screen_host);
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, UPD_NOT_VALID);
             ptr::null_mut()
         };
         crate::allocation::xfree(copy.cast());

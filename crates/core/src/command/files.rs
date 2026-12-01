@@ -190,7 +190,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
                     super::ex_docmd_retired::deleted_lines_mark(line, 1);
                 }
             }
-            crate::screen::reovim_redraw_curbuf_later(id(h, 7), crate::host_tables::screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(id(h, 7));
         }
     }
 }

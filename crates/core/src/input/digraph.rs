@@ -123,9 +123,7 @@ pub(crate) unsafe fn command(text: *const u8) -> i32 {
 }
 #[inline]
 pub(crate) unsafe fn redraw() {
-    unsafe {
-        crate::screen::reovim_status_redraw_curbuf((*crate::input::input_hf::messages()).screen())
-    }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf() }
 }
 #[inline]
 pub(crate) unsafe fn evaluate_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {

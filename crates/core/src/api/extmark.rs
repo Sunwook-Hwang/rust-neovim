@@ -787,8 +787,7 @@ unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
         decoration::reovim_decor_provider_clear(p, ph);
         crate::screen::reovim_redraw_all_later(
             40,
-            (*(&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>())
-                .screen(),
+            &raw const crate::screen::retired::reovim_screen_host,
         );
         let offsets = [
             mem::offset_of!(Provider, start),

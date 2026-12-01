@@ -13,7 +13,7 @@ use crate::{
     decoration::reovim_decor_conceal_line,
     fold,
     options::{field, load},
-    screen::reovim_redraw_later,
+    upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
     value::window::reovim_buf_valid,
 };
 use core::{ffi::c_void, ptr};
@@ -238,7 +238,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
             if load::<i32>(win, crate::value::window::WIN_DIFF) != 0
                 && reovim_buf_valid(load(win, crate::value::window::WIN_BUFFER), windows)
             {
-                reovim_redraw_later(win, 35, crate::host_tables::screen());
+                reovim_upcall_l6s_redraw_later(win, 35);
                 if win != *windows.current_win() {
                     other = win;
                 }

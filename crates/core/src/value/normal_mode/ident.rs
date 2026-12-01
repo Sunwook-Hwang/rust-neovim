@@ -53,13 +53,9 @@ unsafe fn find_ident_at_pos(
 ) -> usize {
     unsafe {
         let messages = &*h.messages();
-        let screen = &*messages.screen();
         let buffer = load(win, crate::value::window::WIN_BUFFER);
-        let line = crate::storage::memline::reovim_ml_get_buf(
-            buffer,
-            lnum,
-            (*(*screen.status()).storage_buffer()).memline(),
-        );
+        let line =
+            crate::storage::memline::reovim_ml_get_buf(buffer, lnum, crate::host_tables::memline());
         // 'iskeyword' always comes from the current buffer, even for another window.
         let chartab = field::<u64>(*h.current_buf(), 5592_usize);
         let class = |p| {

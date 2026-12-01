@@ -154,7 +154,7 @@ pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end
                         *redraw = views::UPD_VALID;
                     }
                     if extra != 0 && *field::<i32>(win, REDRAW_TOP) != 0 {
-                        crate::screen::retired::redraw_later(win, NOT_VALID);
+                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win, NOT_VALID);
                     }
                     let mut last = end + extra - 1;
                     let top = *field::<i32>(win, crate::value::window::WIN_TOPLINE);

@@ -400,12 +400,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_new_script(sid: *mut i32) {
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_redraw_some() {
-    unsafe {
-        crate::screen::reovim_redraw_all_later(
-            UPD_SOME_VALID,
-            &raw const crate::screen::retired::reovim_screen_host,
-        )
-    }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(UPD_SOME_VALID) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_sourcing(eap: *const c_void) -> bool {

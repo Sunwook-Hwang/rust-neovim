@@ -2479,7 +2479,6 @@ use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::highlight_group::retired::reovim_highlight_group_host;
 use crate::input::os::retired::reovim_os_input_host;
 use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
-use crate::screen::retired::reovim_screen_host;
 use crate::startup::globals_retired;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
 use crate::value::{
@@ -2626,10 +2625,10 @@ unsafe extern "C" fn reovim_syntax_list_header(
     }
 }
 unsafe extern "C" fn reovim_syntax_redraw(window: *mut c_void, kind: i32) {
-    unsafe { crate::screen::reovim_redraw_later(window, kind, &raw const reovim_screen_host) }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, kind) }
 }
 unsafe extern "C" fn reovim_syntax_redraw_buffer(kind: i32) {
-    unsafe { crate::screen::reovim_redraw_curbuf_later(kind, &raw const reovim_screen_host) }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(kind) }
 }
 unsafe extern "C" fn reovim_syntax_init_highlight(both: bool, reset: bool) {
     unsafe { crate::highlight_group::init_highlight(both, reset) }

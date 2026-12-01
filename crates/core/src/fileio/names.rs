@@ -4,9 +4,9 @@ use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
     options::field,
     paths::reovim_path_with_url,
-    screen::reovim_status_redraw_all,
     storage::memfile::{MemFile, reovim_mf_fullname},
     text::length,
+    upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::{mbyte::reovim_utf_head_off, window::bt_nofilename},
 };
 use core::{
@@ -83,7 +83,7 @@ pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
             );
             buf = *field::<*mut c_void>(buf, crate::value::window::BUFFER_NEXT);
         }
-        reovim_status_redraw_all(retired::screen());
+        reovim_upcall_l6s_status_redraw_all();
         *w.redraw_tabline() = true;
     }
 }

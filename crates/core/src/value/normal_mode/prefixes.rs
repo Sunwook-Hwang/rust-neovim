@@ -233,7 +233,6 @@ export!(reovim_nv_g_cmd,nv_g_cmd,(cap:*mut Command)->());
 unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let oa = (*cap).operator;
-        let m = &*h.messages();
         let v = screen_motion::viewport(h);
         let w = &*crate::host_tables::window();
         let q = &crate::fold::retired::reovim_fold_query_host;
@@ -329,7 +328,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                         crate::host_tables::scroll(),
                     ),
                 }
-                crate::screen::reovim_redraw_later(win(), 10, m.screen());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win(), 10);
                 crate::value::window::reovim_set_fraction(win(), w);
             }
             Some(b'H' | b'L' | b'h' | b'l') => {
@@ -380,7 +379,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
                     };
                     if load::<i32>(win(), crate::value::window::WIN_LEFTCOL) != col {
                         *field(win(), crate::value::window::WIN_LEFTCOL) = col;
-                        crate::screen::reovim_redraw_later(win(), 40, m.screen());
+                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(win(), 40);
                     }
                 }
             }

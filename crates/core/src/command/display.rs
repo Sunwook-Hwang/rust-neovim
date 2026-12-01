@@ -124,7 +124,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg, host: *cons
             *field::<i32>(window(h), 1, h) = 0;
         }
         if *h.visual() {
-            crate::screen::showmode();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
         }
     }
 }
@@ -153,12 +153,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const Dis
         super::ex_docmd_retired::validate_cursor(window(h));
         super::ex_docmd_retired::update_topline(window(h));
         if (*e).forceit != 0 {
-            crate::screen::reovim_redraw_all_later(id(h, 3), crate::host_tables::screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(h, 3));
             *h.redraw_command() = true;
         } else if *h.visual() {
             super::ex_docmd_retired::redraw_curbuf_later(id(h, 4));
         }
-        crate::screen::update_screen();
+        crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         if *h.need_title() {
             super::ex_docmd_retired::maketitle();
         }
@@ -181,19 +181,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *con
         let disabled = *h.disabled();
         let lazy = *h.lazy();
         if (*e).forceit != 0 {
-            crate::screen::reovim_status_redraw_all(crate::host_tables::screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all();
         } else {
             super::ex_docmd_retired::status_redraw_curbuf();
         }
         *h.disabled() = 0;
         *h.lazy() = 0;
         if *h.state() & h.command_mode() != 0 {
-            crate::screen::redraw_statuslines();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
         } else {
             if *h.visual() {
                 super::ex_docmd_retired::redraw_curbuf_later(id(h, 4));
             }
-            crate::screen::update_screen();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         }
         *h.disabled() = disabled;
         *h.lazy() = lazy;

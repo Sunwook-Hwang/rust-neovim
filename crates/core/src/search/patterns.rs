@@ -913,9 +913,9 @@ unsafe fn showmatch(h: &SearchHost, c: i32) {
             .cast::<crate::value::mbyte::Position>() = matched;
         *so = 0;
         *siso = 0;
-        crate::screen::retired::show_cursor_info_later(false);
+        crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(false);
         self::retired::reovim_search_update_screen();
-        crate::screen::retired::setcursor();
+        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
         h.flush();
         *h.dollar_col() = dollar;
         let mut p = *h.cpo();

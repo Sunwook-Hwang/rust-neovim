@@ -42,7 +42,11 @@ pub(crate) unsafe fn forward_word(count: i32, bigword: bool, eol: bool) -> i32 {
 pub(crate) unsafe fn tab(count: i32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::value::window::reovim_goto_tabpage(count, (*(*m).screen()).windows())
+        crate::value::window::reovim_goto_tabpage(
+            count,
+            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                .cast::<crate::value::window::WindowHost>(),
+        )
     }
 }
 
@@ -50,7 +54,7 @@ pub(crate) unsafe fn tab(count: i32) {
 pub(crate) unsafe fn redraw(window: *mut c_void, kind: i32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_redraw_later(window, kind, (*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, kind)
     }
 }
 #[inline]

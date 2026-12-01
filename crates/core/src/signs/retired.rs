@@ -21,7 +21,6 @@ pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::highlight_group::retired::reovim_highlight_group_host;
 pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
 pub(super) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
-pub(super) use crate::screen::retired::reovim_screen_host;
 pub(super) use crate::startup::globals_retired::{
     decor_items, e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq,
     e_trailing_arg, firstbuf, namespace_ids,

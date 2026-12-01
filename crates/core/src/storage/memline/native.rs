@@ -222,7 +222,7 @@ unsafe fn set_fileformat(format: i32, flags: i32) {
 use crate::autocmd::retired::has_autocmd;
 use crate::input::prompt::retired::prompt_for_input as dn_prompt_for_input;
 use crate::options::option_retired::c_set_option_value_give_err as dn_set_option_value_give_err;
-use crate::screen::retired::redraw_curbuf_later;
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 
 #[inline]
 unsafe fn prompt_for_input(

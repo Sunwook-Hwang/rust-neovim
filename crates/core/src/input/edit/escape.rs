@@ -23,7 +23,7 @@ pub(crate) unsafe fn mouse() {
 pub(crate) unsafe fn skip_mode() -> bool {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_skip_showmode((*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_skip_showmode()
     }
 }
 #[inline]
@@ -37,7 +37,7 @@ pub(crate) unsafe fn external_messages() -> bool {
 pub(crate) unsafe fn unshow(force: bool) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_unshowmode(force, (*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode(force)
     }
 }
 

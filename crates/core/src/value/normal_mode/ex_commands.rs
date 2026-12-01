@@ -96,7 +96,8 @@ pub(super) unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut
                     break;
                 }
             } else if c == 13 {
-                let win = &*(*(*h.messages()).screen()).windows();
+                let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                    .cast::<crate::value::window::WindowHost>();
                 crate::value::window::reovim_win_setheight_win(count, *h.current_win(), win);
                 break;
             } else if matches!(c, 104 | 108)
@@ -126,8 +127,8 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             return;
         }
         let m = &*h.messages();
-        let screen = &*m.screen();
-        let windows = &*screen.windows();
+        let windows = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<crate::value::window::WindowHost>();
         if !crate::value::window::reovim_check_can_set_curbuf_disabled(windows) {
             return;
         }

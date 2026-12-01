@@ -7,10 +7,10 @@ use crate::{
     message::{reovim_msg_ext_set_kind, reovim_msg_puts},
     os_shell::message_host,
     os_shell::utfc_ptr2len,
-    screen::clear as screenclear,
     storage::buffer::is_empty as buf_is_empty,
     text::vim_strsize,
     ui::has as ui_has,
+    upcalls_l6_screen::reovim_upcall_l6s_clear as screenclear,
     utf8::reovim_utf_ptr2char as utf_ptr2char,
     value::window::one_window_native as one_window,
 };

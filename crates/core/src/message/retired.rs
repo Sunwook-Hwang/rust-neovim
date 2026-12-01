@@ -156,7 +156,6 @@ use crate::options::retired::REOVIM_OPTION_HOST;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 pub(super) use crate::runtime::retired::c_estack_sfile as estack_sfile;
 use crate::runtime::retired::exestack;
-use crate::screen::retired::reovim_screen_host;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, called_emsg, capture_ga, clear_cmdline, cmd_silent, cmdline_row,
     cmdline_was_last_drawn, cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, do_redraw,
@@ -809,10 +808,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn message_entered(&self) -> *mut i32 {
         &raw mut MESSAGE_KEEP_ENTERED
-    }
-    #[inline(always)]
-    pub(crate) fn screen(&self) -> *const crate::screen::ScreenHost {
-        &raw const reovim_screen_host
     }
     #[inline(always)]
     pub(crate) fn message_flags(&self) -> *mut i32 {

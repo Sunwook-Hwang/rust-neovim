@@ -1013,13 +1013,13 @@ pub(crate) unsafe fn msg_start() {
     unsafe { crate::message::reovim_msg_start(crate::ui::retired::message_core_host().cast()) }
 }
 unsafe extern "C" fn redraw_later(a0: *mut c_void, a1: i32) {
-    unsafe { crate::screen::retired::redraw_later(a0, a1) }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(a0, a1) }
 }
 unsafe extern "C" fn redraw_all_later(a0: i32) {
-    unsafe { crate::screen::retired::redraw_all_later(a0) }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(a0) }
 }
 unsafe extern "C" fn redrawWinline(a0: *mut c_void, a1: i32) {
-    unsafe { crate::screen::retired::redrawWinline(a0, a1) }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(a0, a1) }
 }
 unsafe extern "C" fn xfree(a0: *mut c_void) {
     unsafe { crate::allocation::xfree(a0) }

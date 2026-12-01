@@ -298,7 +298,11 @@ impl RegisterHost {
     pub(crate) unsafe fn buffer_number(&self, number: i32) -> *mut c_void {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::value::window::reovim_buflist_findnr(number, (*(*m).screen()).windows())
+            crate::value::window::reovim_buflist_findnr(
+                number,
+                (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                    .cast::<crate::value::window::WindowHost>(),
+            )
         }
     }
     #[inline]
@@ -318,7 +322,8 @@ impl RegisterHost {
                 unlisted,
                 diff,
                 current_tab,
-                (*(*m).screen()).windows(),
+                (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                    .cast::<crate::value::window::WindowHost>(),
             )
         }
     }
@@ -376,7 +381,7 @@ impl RegisterHost {
     pub(crate) unsafe fn show_mode(&self) -> i32 {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_showmode((*m).screen())
+            crate::upcalls_l6_screen::reovim_upcall_l6s_showmode()
         }
     }
     #[inline]
@@ -394,7 +399,11 @@ impl RegisterHost {
     pub(crate) unsafe fn alternate_filename(&self, message: bool) -> *mut u8 {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::value::window::reovim_getaltfname(message, (*(*m).screen()).windows())
+            crate::value::window::reovim_getaltfname(
+                message,
+                (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                    .cast::<crate::value::window::WindowHost>(),
+            )
         }
     }
     #[inline]

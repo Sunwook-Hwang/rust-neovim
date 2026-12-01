@@ -74,14 +74,16 @@ pub(super) use crate::input::edit::retired::{
     entry_prompt_text as prompt_text, entry_replace_push as replace_push,
     entry_replace_push_nul as replace_push_nul,
 };
-pub(super) use crate::screen::retired::{
-    redraw_buf_status_later, redraw_later, set_must_redraw, showmode,
-};
 pub(super) use crate::ui::retired::{ui_active, ui_has};
 pub(super) use crate::upcalls_l3::{
     reovim_upcall_l3_check_linecomment as check_linecomment,
     reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
     reovim_upcall_l3_spell_check_window as spell_check_window,
+};
+pub(super) use crate::upcalls_l6_screen::{
+    reovim_upcall_l6s_redraw_buf_status_later as redraw_buf_status_later,
+    reovim_upcall_l6s_redraw_later as redraw_later,
+    reovim_upcall_l6s_set_must_redraw as set_must_redraw, reovim_upcall_l6s_showmode as showmode,
 };
 pub(super) use crate::value::cindent::retired::{
     native_cin_is_cinword as cin_is_cinword, native_do_c_expr_indent as do_c_expr_indent,

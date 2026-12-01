@@ -187,10 +187,7 @@ unsafe fn invoke(
                 (*p).state = DISABLED;
             }
         }
-        clear_api_error(
-            &mut error,
-            (*(*(*h.decorations()).screen()).messages()).allocation(),
-        );
+        clear_api_error(&mut error, (*(*h.decorations()).messages()).allocation());
         crate::api::incoming::reovim_api_direct_api_free_object(ret);
         false
     }
@@ -646,7 +643,7 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
             if *reference != LUA_NOREF {
                 crate::upcalls::reovim_lua_free_ref(
                     *reference,
-                    (*(*(*(*h.decorations()).screen()).messages()).ui()).lua_runtime(),
+                    (*(*(*h.decorations()).messages()).ui()).lua_runtime(),
                 );
                 *reference = LUA_NOREF;
             }
@@ -664,7 +661,7 @@ pub unsafe extern "C" fn reovim_decor_free_all_mem(host: *const ProviderHost) {
         }
         crate::allocation::reovim_xfree(
             (*h.providers()).items.cast(),
-            (*(*(*h.decorations()).screen()).messages()).allocation(),
+            (*(*h.decorations()).messages()).allocation(),
         );
         (*h.providers()).items = ptr::null_mut();
         (*h.providers()).size = 0;
@@ -843,8 +840,8 @@ impl DecorationHost {
         (&raw const crate::decoration_retired::reovim_grid_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn screen(&self) -> *const crate::screen::ScreenHost {
-        (&raw const crate::screen::retired::reovim_screen_host).cast()
+    pub(crate) fn messages(&self) -> *const crate::message::Host {
+        (&raw const crate::message::retired::reovim_message_core_host).cast()
     }
     #[inline(always)]
     pub(crate) fn marktree(&self) -> *const crate::marktree::TreeHost {
@@ -885,13 +882,10 @@ unsafe fn clear_text(h: &DecorationHost, text: *mut NativeVec<VirtChunk>) {
         for i in 0..(*text).size {
             crate::allocation::reovim_xfree(
                 (*(*text).items.add(i)).text.cast(),
-                (*(*h.screen()).messages()).allocation(),
+                (*h.messages()).allocation(),
             );
         }
-        crate::allocation::reovim_xfree(
-            (*text).items.cast(),
-            (*(*h.screen()).messages()).allocation(),
-        );
+        crate::allocation::reovim_xfree((*text).items.cast(), (*h.messages()).allocation());
         (*text).items = ptr::null_mut();
         (*text).size = 0;
         (*text).capacity = 0;
@@ -902,10 +896,7 @@ unsafe fn clear_lines(h: &DecorationHost, lines: *mut NativeVec<VirtLine>) {
         for i in 0..(*lines).size {
             clear_text(h, ptr::addr_of_mut!((*(*lines).items.add(i)).line));
         }
-        crate::allocation::reovim_xfree(
-            (*lines).items.cast(),
-            (*(*h.screen()).messages()).allocation(),
-        );
+        crate::allocation::reovim_xfree((*lines).items.cast(), (*h.messages()).allocation());
         (*lines).items = ptr::null_mut();
         (*lines).size = 0;
         (*lines).capacity = 0;
@@ -941,7 +932,7 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
             }
             let old = vt;
             vt = (*vt).next;
-            crate::allocation::reovim_xfree(old.cast(), (*(*h.screen()).messages()).allocation());
+            crate::allocation::reovim_xfree(old.cast(), (*h.messages()).allocation());
         }
         let mut index = first;
         while index != INVALID_DECOR {
@@ -949,7 +940,7 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
             if (*sh).flags & 1 != 0 {
                 crate::allocation::reovim_xfree(
                     (*sh).sign_name.cast(),
-                    (*(*h.screen()).messages()).allocation(),
+                    (*h.messages()).allocation(),
                 );
                 (*sh).sign_name = ptr::null_mut();
             }
@@ -957,7 +948,7 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
             if !(*sh).url.is_null() {
                 crate::allocation::reovim_xfree(
                     (*sh).url.cast_mut().cast(),
-                    (*(*h.screen()).messages()).allocation(),
+                    (*h.messages()).allocation(),
                 );
                 (*sh).url = ptr::null();
             }
@@ -1154,7 +1145,11 @@ unsafe fn redraw_sign(
         if (sh.highlight != 0 || !sh.url.is_null() || sh.flags & (1 | 16 | 32 | 64) != 0)
             && row2 >= row1
         {
-            crate::screen::reovim_redraw_buf_range_later(buffer, row1 + 1, row2 + 1, h.screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_range_later(
+                buffer,
+                row1 + 1,
+                row2 + 1,
+            );
         }
         if sh.flags & 128 != 0 {
             let w = &*h.windows();
@@ -1167,7 +1162,11 @@ unsafe fn redraw_sign(
             }
         }
         if sh.flags & 4 != 0 {
-            crate::screen::reovim_redraw_buf_line_later(buffer, row1 + 1, false, h.screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
+                buffer,
+                row1 + 1,
+                false,
+            );
         }
     }
 }
@@ -1200,7 +1199,9 @@ unsafe fn redraw(
                 let lines = (*vt).flags & 1 != 0;
                 let below = lines && (*vt).flags & 4 == 0;
                 let lnum = row1 + 1 + i32::from(below);
-                crate::screen::reovim_redraw_buf_line_later(buffer, lnum, true, h.screen());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_line_later(
+                    buffer, lnum, true,
+                );
                 if lines || (*vt).position == 2 {
                     crate::storage::change::views::reovim_change_invalidate_buffer(
                         buffer,
@@ -1836,15 +1837,12 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
                 if (*range).owned && (*range).kind == 0 && !(*range).data.sign.url.is_null() {
                     crate::allocation::reovim_xfree(
                         (*range).data.sign.url.cast_mut().cast(),
-                        (*(*h.screen()).messages()).allocation(),
+                        (*h.messages()).allocation(),
                     );
                 } else if (*range).owned && (*range).kind == 2 {
                     let vt = (*range).data.virtual_text;
                     clear_text(h, ptr::addr_of_mut!((*vt).data.text));
-                    crate::allocation::reovim_xfree(
-                        vt.cast(),
-                        (*(*h.screen()).messages()).allocation(),
-                    );
+                    crate::allocation::reovim_xfree(vt.cast(), (*h.messages()).allocation());
                 }
             }
         }
@@ -2232,14 +2230,11 @@ unsafe fn redraw_col(
                     if (*range).kind == 2 {
                         let vt = (*range).data.virtual_text;
                         clear_text(h, ptr::addr_of_mut!((*vt).data.text));
-                        crate::allocation::reovim_xfree(
-                            vt.cast(),
-                            (*(*h.screen()).messages()).allocation(),
-                        );
+                        crate::allocation::reovim_xfree(vt.cast(), (*h.messages()).allocation());
                     } else if (*range).kind == 0 {
                         crate::allocation::reovim_xfree(
                             (*range).data.sign.url.cast_mut().cast(),
-                            (*(*h.screen()).messages()).allocation(),
+                            (*h.messages()).allocation(),
                         );
                     }
                 }
@@ -2346,7 +2341,7 @@ unsafe fn conceal_line(
             || (!check_cursor
                 && window == *w.current_win()
                 && row + 1 == load::<i32>(window, w.win_cursor())
-                && !crate::screen::reovim_conceal_cursor_line(window, h.screen()))
+                && !crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(window))
         {
             return false;
         }
@@ -3355,7 +3350,7 @@ unsafe fn provider_call(
             if multi { 3 } else { 1 },
             core::ptr::null_mut(),
             error,
-            (*(*(*(*h.decorations()).screen()).messages()).ui()).lua_runtime(),
+            (*(*(*h.decorations()).messages()).ui()).lua_runtime(),
         )
     }
 }

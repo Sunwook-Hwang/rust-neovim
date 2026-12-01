@@ -30,7 +30,6 @@ pub(super) use crate::regex::{
     entry_vim_regcomp as vim_regcomp, entry_vim_regexec as vim_regexec,
     entry_vim_regfree as vim_regfree,
 };
-use crate::screen::retired::redraw_curbuf_later;
 use crate::startup::globals_retired::{IObuff, e_interr, e_modifiable, e_resulting_text_too_long};
 pub(super) use crate::storage::change::retired::{changed_bytes, ins_bytes, ins_str};
 use crate::storage::change::retired::{changed_lines, get_leader_len};
@@ -44,6 +43,7 @@ pub(super) use crate::storage::undo::retired::{
     entry_u_save as u_save, entry_u_savesub as u_savesub,
 };
 pub(super) use crate::text::vim_strsize;
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 use crate::value::cindent::retired::native_in_cinkeys as in_cinkeys;
 pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_do_c_expr_indent as do_c_expr_indent,

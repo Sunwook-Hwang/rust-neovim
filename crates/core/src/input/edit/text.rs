@@ -97,17 +97,13 @@ pub(crate) unsafe fn show_character(character: i32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
         crate::input::edit::edit_hf::show_command(character);
-        crate::screen::reovim_setcursor((*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor()
     }
 }
 
 #[inline]
 pub(crate) unsafe fn redrawing() -> bool {
-    unsafe {
-        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        let s = (*m).screen();
-        crate::screen::reovim_redrawing((*s).lazyredraw(), (*s).do_redraw(), s)
-    }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing() }
 }
 
 macro_rules! text {

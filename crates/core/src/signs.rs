@@ -8,7 +8,6 @@ use crate::{
     highlight_group::{self, GroupHost},
     maps::{self, Map},
     options::OptionHost,
-    screen::{self, ScreenHost},
     value::{self, Dict, List, ValueHost},
 };
 use core::{
@@ -69,10 +68,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn groups(&self) -> *const GroupHost {
         (&raw const retired::reovim_highlight_group_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn screen(&self) -> *const ScreenHost {
-        (&raw const retired::reovim_screen_host).cast()
     }
     #[inline(always)]
     pub(crate) fn options(&self) -> *const OptionHost {
@@ -300,14 +295,14 @@ unsafe fn sign_cmd_idx(begin: *const u8, end: *mut u8) -> i32 {
         index as i32
     }
 }
-unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32, h: &Host) -> usize {
+unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32, _h: &Host) -> usize {
     unsafe {
         let mut position = 0;
         for i in 0..2 {
             let len = crate::grid::controller::abi::reovim_grid_schar_get(
                 buffer.add(position),
                 *text.add(i),
-                (*(*h.screen()).messages()).grids(),
+                (&raw const crate::grid::retired::reovim_grid_host).cast(),
             );
             if len == 0 {
                 break;
@@ -359,7 +354,7 @@ unsafe fn init_sign_text(
                     crate::grid::controller::abi::reovim_grid_schar_from_buf(
                         p,
                         len,
-                        (*(*h.screen()).messages()).grids(),
+                        (&raw const crate::grid::retired::reovim_grid_host).cast(),
                     )
                 },
             );
@@ -468,7 +463,9 @@ unsafe fn sign_define_by_name(
                     (*sh).number_highlight = (*sp).number;
                     (*sh).cursorline_highlight = (*sp).cursorline;
                     if !redrawn {
-                        let windows = &*(*h.screen()).windows();
+                        let windows =
+                            &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                                .cast::<crate::value::window::WindowHost>();
                         let mut w = *windows.first_win();
                         while !w.is_null() {
                             let buffer = *w
@@ -476,7 +473,10 @@ unsafe fn sign_define_by_name(
                                 .add(crate::value::window::WIN_BUFFER)
                                 .cast::<*mut c_void>();
                             if buf_has_signs(buffer, h) {
-                                screen::reovim_redraw_buf_later(buffer, REDRAW_INVALID, h.screen());
+                                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(
+                                    buffer,
+                                    REDRAW_INVALID,
+                                );
                             }
                             w = *w
                                 .cast::<u8>()
@@ -1208,7 +1208,8 @@ const MESSAGE_END: value::Value = value::Value {
 };
 unsafe fn report_sign_error(code: i32, text: *const u8, h: &Host) {
     unsafe {
-        let m = &*(*h.screen()).messages();
+        let m = &*(&raw const crate::message::retired::reovim_message_core_host)
+            .cast::<crate::message::Host>();
         let format = *h.error_texts().add(code as usize);
         if matches!(code, 2 | 4..=8 | 13) {
             crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(format), m);
@@ -1223,7 +1224,8 @@ unsafe fn report_invalid_id(id: i32, h: &Host) {
             *h.message_formats().add(6),
             message_number(id as i64),
             false,
-            &*(*h.screen()).messages(),
+            &*(&raw const crate::message::retired::reovim_message_core_host)
+                .cast::<crate::message::Host>(),
         );
     }
 }
@@ -1254,7 +1256,8 @@ unsafe fn show_message(
     h: &Host,
 ) {
     unsafe {
-        let m = &*(*h.screen()).messages();
+        let m = &*(&raw const crate::message::retired::reovim_message_core_host)
+            .cast::<crate::message::Host>();
         let translated = |index: usize| {
             (crate::input::prompt::prompt_hf::translate)(*h.message_formats().add(index))
         };

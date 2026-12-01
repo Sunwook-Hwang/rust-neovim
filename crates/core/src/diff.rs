@@ -493,10 +493,9 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
                 tabs.set_slot(tab, slot, ptr::null_mut());
                 if tab == *windows.current_tab() {
                     *redraw = true;
-                    crate::screen::reovim_redraw_later(
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
                         *windows.current_win(),
                         valid,
-                        crate::host_tables::screen(),
                     );
                 }
             }

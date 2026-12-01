@@ -42,11 +42,6 @@ unsafe fn ui_host() -> *const crate::ui::UiHost {
 }
 
 #[inline]
-unsafe fn screen_host() -> *const crate::screen::ScreenHost {
-    unsafe { (*opt_host()).screen() }
-}
-
-#[inline]
 unsafe fn normal_host() -> *const crate::value::normal_mode::NormalHost {
     &raw const super::reovim_normal_mode_host
 }
@@ -1002,30 +997,28 @@ impl WindowHost {
     pub(crate) unsafe fn redraw(&self, w: *mut c_void) {
         unsafe {
             if !w.is_null() {
-                crate::screen::reovim_redraw_later(
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
                     w,
                     crate::value::window::UPDATE_INVALID,
-                    screen_host(),
                 );
             } else {
-                crate::screen::reovim_redraw_all_later(
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
                     crate::value::window::UPDATE_INVALID,
-                    screen_host(),
                 );
             }
         }
     }
     #[inline]
     pub(crate) unsafe fn comp_col(&self) {
-        unsafe { crate::screen::reovim_comp_col(screen_host()) }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col() }
     }
     #[inline]
     pub(crate) unsafe fn showmode(&self) -> i32 {
-        unsafe { crate::screen::reovim_showmode(screen_host()) }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_showmode() }
     }
     #[inline]
     pub(crate) unsafe fn must_redraw(&self, kind: i32) {
-        unsafe { crate::screen::reovim_set_must_redraw(kind, screen_host()) }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(kind) }
     }
     #[inline]
     pub(crate) unsafe fn remove_grid(&self, grid: *mut c_void) {
@@ -1980,7 +1973,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn status_redraw_all(&self) {
-        unsafe { crate::screen::reovim_status_redraw_all(screen_host()) }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all() }
     }
     #[inline]
     pub(crate) unsafe fn edit_filename(&self, name: *const u8) -> i32 {
@@ -2188,10 +2181,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn title_redrawing(&self) -> bool {
-        unsafe {
-            let scr = screen_host();
-            crate::screen::reovim_redrawing((*scr).lazyredraw(), (*scr).do_redraw(), scr)
-        }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing() }
     }
     #[inline]
     pub(crate) unsafe fn list_message_filtered(&self, name: *mut u8) -> bool {
@@ -2346,7 +2336,7 @@ impl WindowHost {
             *(*m).message_row() = rows - 1;
             *(*m).column() = *(*m).ruler_column();
             crate::message::reovim_msg_clr_eos_force(m);
-            crate::screen::reovim_comp_col(screen_host());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
             *(*m).message_row() = rows - 1;
             *(*m).column() = 0;
         }

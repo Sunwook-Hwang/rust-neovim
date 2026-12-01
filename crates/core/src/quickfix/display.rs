@@ -221,7 +221,7 @@ unsafe fn jump_message(s: *mut Stack, index: i32, e: *mut Entry, old: *mut c_voi
         if *(*m).scrolled() == 0 {
             crate::cursor::viewport::scroll::update_topline(*w.current_win());
             if *retired::must_redraw_ptr() != 0 {
-                crate::screen::update_screen();
+                crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             }
         }
         let io = retired::iobuff_ptr();

@@ -49,9 +49,12 @@ pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
 pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
 pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
 pub(super) use crate::regex::reovim_regex_boundary_host;
-pub(super) use crate::screen::retired::{redraw_buf_later, redraw_curbuf_later};
 pub(super) use crate::search::patterns::retired::{reovim_search_host, reovim_search_state_host};
 pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
+pub(super) use crate::upcalls_l6_screen::{
+    reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
+    reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
+};
 pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_set_internal_string_var as set_internal_string_var, reovim_evaluator_host,
 };

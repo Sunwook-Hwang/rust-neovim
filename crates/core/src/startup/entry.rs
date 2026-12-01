@@ -16,12 +16,15 @@ use crate::{
     highlight_group::init_highlight,
     input::{buffer::open_scriptin, os::input_start, register::get_default_register_name},
     runtime::pack::load_plugins,
-    screen::{default_grid_alloc, screenclear},
     shada::shada_read_everything,
     syntax::direct::syn_maybe_enable,
     ui::do_autocmd_uienter_all,
     ui_client::retired::{ui_client_run, ui_client_start_server},
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
+    upcalls_l6_screen::{
+        reovim_upcall_l6s_default_grid_alloc as default_grid_alloc,
+        reovim_upcall_l6s_screenclear as screenclear,
+    },
     value::{
         expression::evaluator::{parser::direct::set_reg_var, provider::direct::eval_has_provider},
         marks::direct::setpcmark,

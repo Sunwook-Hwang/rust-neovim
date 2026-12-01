@@ -20,7 +20,6 @@ use crate::{
     garray::{GArray, reovim_ga_grow, reovim_ga_init},
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     paths::{NativePathHost, retired::reovim_native_path_host},
-    screen::{ScreenHost, retired::reovim_screen_host},
     startup::globals_retired,
     storage::memfile::{Host as MemfileHost, reovim_memfile_host},
     value::abi_types::Exarg,
@@ -509,10 +508,6 @@ pub(super) fn memfile() -> *const MemfileHost {
 
 pub(super) fn mbyte() -> *const MbyteHost {
     &raw const reovim_mbyte_host
-}
-
-pub(super) fn screen() -> *const ScreenHost {
-    &raw const reovim_screen_host
 }
 
 pub(super) fn read_host() -> &'static ReadHost {

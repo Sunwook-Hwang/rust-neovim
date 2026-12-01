@@ -17,8 +17,8 @@ pub(crate) use crate::cursor::viewport::retired::entry_adjust_skipcol as adjust_
 pub(crate) use crate::fold::retired::entry_hasFolding as hasFolding;
 pub(crate) use crate::os_shell::utfc_ptr2len;
 pub(crate) use crate::input::edit::retired::entry_oneleft as oneleft;
-pub(crate) use crate::screen::retired::redraw_curbuf_later;
-pub(crate) use crate::screen::showmode;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
 pub(crate) use crate::search::patterns::retired::{
     entry_findmatch as findmatch, entry_findmatchlimit as findmatchlimit,
     entry_linewhite as linewhite,

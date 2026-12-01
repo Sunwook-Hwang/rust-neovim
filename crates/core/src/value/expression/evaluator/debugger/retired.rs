@@ -23,7 +23,7 @@ pub(super) use crate::input::buffer::retired::reovim_input_buffer_host;
 use crate::message::emsg;
 pub(super) use crate::paths::retired::entry_fix_fname as fix_fname;
 use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
-use crate::screen::retired::redraw_all_later;
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 pub(super) use crate::value::expression::text::retired::reovim_text_host;
 

@@ -552,10 +552,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     (*cursor(&*normal_native::operations())).col =
                                         (*m).start[0].col;
                                     if FLAGS.do_number || *field::<i32>(*r.window(), 4) != 0 {
-                                        let width = crate::screen::reovim_number_width(
-                                            *r.window(),
-                                            crate::host_tables::screen(),
-                                        ) + 1;
+                                        let width =
+                                            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(
+                                                *r.window(),
+                                            ) + 1;
                                         sc += width;
                                         ec += width;
                                     }
@@ -639,11 +639,20 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     }
                                     (*(&raw mut crate::startup::globals_retired::highlight_match).cast::<bool>()) = true;
                                     super::ex_docmd_retired::update_topline(*r.window());
-                                    (*crate::host_tables::screen()).validate_cursor(*r.window());
-                                    crate::screen::redraw_later(*r.window(), IDS[8]);
-                                    crate::screen::show_cursor_info_later(true);
-                                    crate::screen::update_screen();
-                                    crate::screen::redraw_later(*r.window(), IDS[8]);
+                                    crate::cursor::viewport::reovim_validate_cursor(
+                                        *r.window(),
+                                        &raw const crate::cursor::viewport::retired::reovim_viewport_host,
+                                    );
+                                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
+                                        *r.window(),
+                                        IDS[8],
+                                    );
+                                    crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(true);
+                                    crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
+                                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
+                                        *r.window(),
+                                        IDS[8],
+                                    );
                                     *field::<i32>(*r.window(), 5) = fold;
                                     let sub_bytes =
                                         core::slice::from_raw_parts(sub, string_len(sub));

@@ -8,7 +8,6 @@ use crate::{
     highlight_group::{self, GroupHost, boundary},
     profile,
     regex::{self, MultiMatch, Prog, RegexHost},
-    screen::{self, ScreenHost},
     storage::memline,
     value::{self, List, ValueHost},
 };
@@ -79,10 +78,6 @@ pub(crate) fn highlight_host() -> *const HighlightHost {
 #[inline(always)]
 pub(crate) fn memline_host() -> *const memline::Host {
     (&raw const retired::reovim_memline_host).cast()
-}
-#[inline(always)]
-pub(crate) fn screen_host() -> *const ScreenHost {
-    (&raw const retired::reovim_screen_host).cast()
 }
 #[inline(always)]
 pub(crate) fn settings_host() -> *const SettingHost {
@@ -266,12 +261,16 @@ pub unsafe fn match_delete(w: *mut c_void, id: i32, report: bool) -> i32 {
         allocation::reovim_xfree((*item).pattern.cast(), allocation_host());
         let mut redraw = UPD_SOME_VALID;
         if (*item).top != 0 {
-            screen::reovim_redraw_win_range_later(w, (*item).top, (*item).bottom, screen_host());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later(
+                w,
+                (*item).top,
+                (*item).bottom,
+            );
             redraw = UPD_VALID
         }
         allocation::reovim_xfree((*item).positions.cast(), allocation_host());
         allocation::reovim_xfree(item.cast(), allocation_host());
-        screen::reovim_redraw_later(w, redraw, screen_host());
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, redraw);
         0
     }
 }
@@ -288,7 +287,7 @@ pub unsafe fn clear_matches(w: *mut c_void) {
             allocation::reovim_xfree(item.cast(), allocation_host());
             *field::<*mut Item>(w, 0) = next;
         }
-        screen::reovim_redraw_later(w, UPD_SOME_VALID, screen_host())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, UPD_SOME_VALID)
     }
 }
 /// # Safety
@@ -987,7 +986,7 @@ pub unsafe fn match_add(
                 li = next;
             }
             if !failed && top != 0 {
-                screen::reovim_redraw_win_range_later(w, top, bottom, screen_host());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later(w, top, bottom);
                 (*item).top = top;
                 (*item).bottom = bottom;
                 redraw = UPD_VALID
@@ -1012,14 +1011,15 @@ pub unsafe fn match_add(
             (*previous).next = item
         }
         (*item).next = current;
-        screen::reovim_redraw_later(w, redraw, screen_host());
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, redraw);
         id
     }
 }
 
 unsafe fn report_match_error(code: i32, value: i64, text: *const u8) {
     unsafe {
-        let messages = &*(*screen_host()).messages();
+        let messages = &*(&raw const crate::message::retired::reovim_message_core_host)
+            .cast::<crate::message::Host>();
         let format = *error_texts().add(code as usize);
         if matches!(code, 7..=9 | 15) {
             let text = if code == 15 {

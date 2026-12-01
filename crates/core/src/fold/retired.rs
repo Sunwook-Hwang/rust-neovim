@@ -19,8 +19,6 @@ pub(super) use crate::diff::retired::diff_lnum_win;
 pub(super) use crate::extmark::native::extmark_splice_cols;
 pub(super) use crate::input::os::retired::line_breakcheck;
 use crate::message::emsg;
-pub(super) use crate::screen::retired::redraw_win_range_later;
-pub(super) use crate::screen::retired::{redraw_buf_later, redraw_curbuf_later, redraw_later};
 pub(super) use crate::storage::change::retired::changed_lines;
 pub(super) use crate::storage::memline::native::{
     ml_get_buf, ml_get_buf_len, ml_get_len, ml_replace_buf,
@@ -29,6 +27,12 @@ pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel as syn_get_foldlevel;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_win_range_later as redraw_win_range_later;
+pub(super) use crate::upcalls_l6_screen::{
+    reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
+    reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
+    reovim_upcall_l6s_redraw_later as redraw_later,
+};
 pub(super) use crate::value::expression::evaluator::retired::eval_foldexpr;
 use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_nr as get_vim_var_nr, entry_get_vim_var_str as get_vim_var_str,

@@ -14,7 +14,7 @@ pub(crate) unsafe fn open_fold() {
 pub(crate) unsafe fn redraw_line(window: *mut c_void, line: i32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_redraw_winline(window, line, (*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(window, line)
     }
 }
 

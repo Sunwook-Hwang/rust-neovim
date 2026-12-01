@@ -80,7 +80,7 @@ pub(crate) unsafe fn autocommands() {
 pub(crate) unsafe fn update_screen() -> i32 {
     unsafe {
         let m = crate::input::input_hf::messages();
-        crate::screen::reovim_update_screen((*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen()
     }
 }
 #[inline]
@@ -169,8 +169,13 @@ pub(crate) unsafe fn alternate_name(name: *mut *mut u8) -> bool {
     unsafe {
         let m = crate::input::input_hf::messages();
         let mut line = 0;
-        crate::value::window::reovim_buflist_name_nr(0, name, &mut line, (*(*m).screen()).windows())
-            != 0
+        crate::value::window::reovim_buflist_name_nr(
+            0,
+            name,
+            &mut line,
+            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                .cast::<crate::value::window::WindowHost>(),
+        ) != 0
     }
 }
 unsafe fn buf() -> *mut u8 {

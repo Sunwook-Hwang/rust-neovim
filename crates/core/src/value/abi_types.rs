@@ -213,3 +213,14 @@ pub struct UpdateCallbacks {
     /// Engine owning the five refs above (one listener never mixes engines).
     pub(crate) engine: crate::script::ScriptEngine,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WindowLine {
+    pub line: i32,
+    pub rows: u16,
+    pub valid: bool,
+    pub folded: bool,
+    pub fold_end: i32,
+    pub last_line: i32,
+}

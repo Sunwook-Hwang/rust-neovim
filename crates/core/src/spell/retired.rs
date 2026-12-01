@@ -64,7 +64,6 @@ pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::input::complete::retired::reovim_complete_host;
 pub(super) use crate::input::os::retired::reovim_os_input_host;
 pub(super) use crate::regex::reovim_regex_boundary_host;
-pub(super) use crate::screen::retired::reovim_screen_host;
 pub(super) use crate::search::patterns::retired::reovim_search_host;
 pub(super) use crate::syntax::reovim_syntax_host;
 pub(super) use crate::value::expression::text::retired::reovim_text_host;

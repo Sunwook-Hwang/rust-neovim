@@ -132,19 +132,12 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
                 button,
                 &raw const super::retired::reovim_mouse_jump_host,
             );
-            crate::screen::reovim_redraw_curbuf_later(
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(
                 if *wh.visual_active() { 20 } else { 10 },
-                (&raw const crate::screen::retired::reovim_screen_host),
             );
-            crate::screen::reovim_update_screen(
-                (&raw const crate::screen::retired::reovim_screen_host),
-            );
-            crate::screen::reovim_setcursor(
-                (&raw const crate::screen::retired::reovim_screen_host),
-            );
-            crate::ui::reovim_ui_flush(
-                (*crate::screen::retired::reovim_screen_host.messages()).ui(),
-            );
+            crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
+            crate::ui::reovim_ui_flush((&raw const crate::ui::retired::reovim_ui_host).cast());
         }
         crate::menu::execution::reovim_show_popupmenu(
             *(&raw const crate::startup::globals_retired::State).cast::<i32>(),
@@ -424,7 +417,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
         let mut start = end;
         let mouse_visual = crate::ui::reovim_ui_mouse_has(
             118,
-            (*crate::screen::retired::reovim_screen_host.messages()).ui(),
+            (&raw const crate::ui::retired::reovim_ui_host).cast(),
         );
         if *state & (1 | 0x10) != 0 && *modifiers & 6 == 0 {
             if button == 0 && mouse_visual {
@@ -770,10 +763,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 *field::<i32>(*wh.current_win(), crate::value::window::WIN_SET_CURSWANT) = 1;
             }
             if is_click {
-                crate::screen::reovim_redraw_curbuf_later(
-                    20,
-                    (&raw const crate::screen::retired::reovim_screen_host),
-                );
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
             }
         } else if *wh.visual_active() && !old_active {
             *mode = if *modifiers & 8 != 0 { 22 } else { 118 };
@@ -868,8 +858,6 @@ pub unsafe extern "C" fn reovim_ins_mouse(c: i32, host: *const Host) {
                 &raw const crate::input::edit::retired::reovim_edit_host,
             );
         }
-        crate::screen::reovim_redraw_statuslines(
-            (&raw const crate::screen::retired::reovim_screen_host),
-        );
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
     }
 }

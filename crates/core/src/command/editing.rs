@@ -278,8 +278,8 @@ pub unsafe extern "C-unwind" fn reovim_do_exmode() {
         }
         *display.disabled() -= 1;
         *b.no_wait() -= 1;
-        crate::screen::reovim_redraw_all_later(id(9), crate::host_tables::screen());
-        crate::screen::update_screen();
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
+        crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         *display.wait_return() = false;
         *normal_native::scroll() = saved;
     }
@@ -382,7 +382,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                     *display.wait_return() = false;
                     let scroll = *normal_native::scroll();
                     *normal_native::scroll() = 0;
-                    crate::screen::reovim_redraw_all_later(id(9), crate::host_tables::screen());
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
                     *editing_native::pending_exmode() = true;
                     super::ex_docmd_retired::normal_enter(false, true);
                     *editing_native::pending_exmode() = false;

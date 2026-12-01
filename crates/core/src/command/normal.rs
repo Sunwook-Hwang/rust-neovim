@@ -14,7 +14,7 @@ use crate::{
     garray::string_len,
     message::{FormatArg, emsg, smsg_fmt},
     os_shell::utfc_ptr2len,
-    screen::redraw_later,
+    upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later,
     value::abi_types::SavedTypeahead,
 };
 use core::{ffi::c_void, mem, ptr};

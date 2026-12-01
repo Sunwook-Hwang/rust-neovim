@@ -14,7 +14,6 @@ pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::highlight::core::retired::reovim_highlight_core_host;
 pub(super) use crate::highlight_group::retired::reovim_highlight_group_host;
 pub(super) use crate::regex::reovim_regex_host;
-pub(super) use crate::screen::retired::reovim_screen_host;
 pub(super) use crate::startup::globals_retired::{
     called_emsg, curwin, e_dictreq, e_invalwindow, e_invarg2, e_invcmd, e_listarg, e_listreq,
     e_trailing_arg, got_int, p_cpo, p_rdt, search_first_line, search_hl_has_cursor_lnum,

@@ -110,7 +110,7 @@ unsafe fn help_error(kind: i32, a: *const u8, b: *const u8) {
                     c"lua_error".as_ptr().cast(),
                     6,
                     true,
-                    (*crate::host_tables::screen()).messages(),
+                    (&raw const crate::message::retired::reovim_message_core_host).cast(),
                 );
             }
             1 => {
@@ -411,7 +411,7 @@ pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer(host: *const HelpHost
             retired::reovim_help_native_set_option(id(h, 4), keyword, id(h, 6), 0);
             crate::options::reovim_check_buf_options(buffer(h), crate::host_tables::option());
             crate::value::expression::text::reovim_buf_init_chartab(
-                (*(*crate::host_tables::screen()).messages()).text(),
+                crate::message::retired::reovim_message_core_host.text(),
                 buffer(h),
                 false,
             );

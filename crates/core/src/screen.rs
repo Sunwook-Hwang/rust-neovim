@@ -17,13 +17,6 @@ unsafe fn fold_info_direct(win: *mut c_void, line: i32) -> FoldInfo {
         lines: info.lines,
     }
 }
-pub(crate) unsafe fn clear_showcmd() {
-    unsafe {
-        crate::value::normal_mode::showcmd::reovim_clear_showcmd(
-            &raw const reovim_normal_mode_host,
-        );
-    }
-}
 /// `FR_COL`
 pub(crate) const FRAME_COL: i32 = 2;
 /// `offsetof(win_T, w_nrwidth_line_count)`
@@ -1532,16 +1525,7 @@ screen_export!(reovim_showmode, () -> i32, h, {
     length
 });
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct WindowLine {
-    pub line: i32,
-    pub rows: u16,
-    pub valid: bool,
-    pub folded: bool,
-    pub fold_end: i32,
-    pub last_line: i32,
-}
+pub use crate::value::abi_types::WindowLine;
 /// # Safety
 /// Window/buffer and output state reference live native redraw storage.
 /// This is a region of win_update, not a separately counted original function.
@@ -3484,4 +3468,5 @@ pub(crate) unsafe fn update_screen() -> i32 {
 }
 mod consts;
 pub mod retired;
+pub(crate) mod upcall_exports;
 pub(crate) use consts::*;

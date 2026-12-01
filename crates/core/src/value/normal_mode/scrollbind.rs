@@ -20,9 +20,8 @@ static mut PREVIOUS: PreviousView = PreviousView {
     left: 0,
 };
 
-unsafe fn get_vtopline(h: &NormalHost, win: *mut c_void) -> i32 {
+unsafe fn get_vtopline(_h: &NormalHost, win: *mut c_void) -> i32 {
     unsafe {
-        let _windows = &*(*(*h.messages()).screen()).windows();
         let _viewport = &crate::cursor::viewport::retired::reovim_viewport_host;
         plines::reovim_plines_m_win_fill(
             win,
@@ -36,8 +35,8 @@ export!(reovim_get_vtopline,get_vtopline,(win:*mut c_void) -> i32);
 
 pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal: i32) {
     unsafe {
-        let screen = &*(*h.messages()).screen();
-        let windows = &*screen.windows();
+        let windows = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<crate::value::window::WindowHost>();
         let _view = &crate::cursor::viewport::retired::reovim_viewport_host;
         let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
         let original = *h.current_win();
@@ -83,7 +82,7 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                     }
                     // diff_set_topline may update diffs and run editor callbacks.
                     let current = *h.current_win();
-                    crate::screen::reovim_redraw_later(current, 10, screen);
+                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(current, 10);
                     scroll::reovim_cursor_correct(current, crate::host_tables::scroll());
                     *field::<bool>(*h.current_win(), 700_usize) = true;
                 }

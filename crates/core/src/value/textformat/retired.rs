@@ -29,7 +29,6 @@ pub(super) use crate::input::edit::retired::{
     entry_set_can_cindent as set_can_cindent, entry_undisplay_dollar as undisplay_dollar,
 };
 pub(super) use crate::input::os::line_breakcheck;
-pub(super) use crate::screen::retired::redraw_curbuf_later;
 pub(super) use crate::search::patterns::retired::entry_check_linecomment as check_linecomment;
 pub(super) use crate::storage::change::retired::{
     del_bytes, del_char, get_leader_len, ins_bytes, ins_str, open_line,
@@ -41,6 +40,7 @@ pub(super) use crate::storage::undo::retired::{
 pub(super) use crate::text::strings_retired::xstrnsave;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(super) use crate::ui::ui_cursor_shape;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_get_c_indent as get_c_indent,
 };

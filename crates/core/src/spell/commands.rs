@@ -4,8 +4,7 @@ use super::affix::strlen;
 use super::retired::{
     CMD_SPELLRARE, CMD_SPELLUNDO, CMD_SPELLWRONG, SPELL_ADD_BAD, SPELL_ADD_GOOD, SPELL_ADD_RARE,
     compress_added, compress_inc, compress_start, curwin_ptr, first_lang, p_msm_ptr,
-    reovim_screen_host, reovim_spell_command_add_word, reovim_spell_command_arglist,
-    reovim_spell_command_mkspell,
+    reovim_spell_command_add_word, reovim_spell_command_arglist, reovim_spell_command_mkspell,
 };
 use core::{ffi::c_void, ptr};
 
@@ -76,7 +75,7 @@ pub(super) unsafe fn reload_one(fname: *const u8, added_word: bool) {
                     // reloading failed, clear the language
                     super::dictionary::reovim_spell_dictionary_clear(slang);
                 }
-                crate::screen::reovim_redraw_all_later(35, &raw const reovim_screen_host);
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
                 didit = true;
             }
             slang = (*slang).sl_next;

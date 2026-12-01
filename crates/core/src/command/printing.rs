@@ -42,8 +42,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(
         let msg_host = (*crate::host_tables::ui()).messages();
         let mut text = [0u8; 30];
         if field::<i32>(window(h), 0, h) != 0 || number {
-            let width = crate::screen::reovim_number_width(window(h), crate::host_tables::screen())
-                .max(0) as usize;
+            let width =
+                crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(window(h)).max(0) as usize;
             let formatted = format!("{line:>width$} ");
             let n = formatted.len().min(text.len() - 1);
             text[..n].copy_from_slice(&formatted.as_bytes()[..n]);

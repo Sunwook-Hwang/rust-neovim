@@ -141,12 +141,7 @@ static mut reovim_search_match_position: Position = Position {
 };
 
 pub(super) unsafe extern "C" fn reovim_search_redraw() {
-    unsafe {
-        crate::screen::reovim_redraw_all_later(
-            UPD_SOME_VALID,
-            &raw const crate::screen::retired::reovim_screen_host,
-        )
-    }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(UPD_SOME_VALID) }
 }
 
 pub(super) unsafe extern "C" fn reovim_search_set_highlight(flag: bool) {
@@ -163,22 +158,17 @@ pub(super) unsafe extern "C" fn reovim_search_infercase() -> bool {
 
 pub(super) unsafe extern "C" fn reovim_search_update_screen() {
     unsafe {
-        let _ = crate::screen::retired::update_screen();
+        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
     }
 }
 
 pub(super) unsafe extern "C" fn reovim_search_redraw_inverted() {
-    unsafe {
-        crate::screen::reovim_redraw_curbuf_later(
-            UPD_INVERTED,
-            &raw const crate::screen::retired::reovim_screen_host,
-        )
-    }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(UPD_INVERTED) }
 }
 
 pub(super) unsafe extern "C" fn reovim_search_showmode() {
     unsafe {
-        let _ = crate::screen::retired::showmode();
+        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
     }
 }
 
@@ -359,7 +349,7 @@ pub(super) unsafe extern "C" fn reovim_path_prepare(kind: i32) {
             2 => check_cursor(curwin),
             3 => {
                 crate::cursor::viewport::retired::entry_validate_cursor(curwin);
-                crate::screen::redraw_later(curwin, UPD_VALID);
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(curwin, UPD_VALID);
             }
             _ => {}
         }

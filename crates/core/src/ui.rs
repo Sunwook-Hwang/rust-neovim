@@ -212,7 +212,11 @@ unsafe fn refresh(h: &UiHost) {
         default_colors();
         let saved = *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>();
         *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>() = 0;
-        crate::screen::reovim_screen_resize(width, height, (*h.messages()).screen());
+        crate::screen::reovim_screen_resize(
+            width,
+            height,
+            &raw const crate::screen::retired::reovim_screen_host,
+        );
         *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>() = saved;
         reovim_ui_mode_info_set(h);
         *(&raw mut crate::ui::retired::pending_mode_update).cast::<bool>() = true;
@@ -1089,9 +1093,13 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
     host: *const UiHost,
 ) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         if handle == 1 {
-            crate::screen::reovim_screen_resize(width, height, (*h.messages()).screen());
+            crate::screen::reovim_screen_resize(
+                width,
+                height,
+                &raw const crate::screen::retired::reovim_screen_host,
+            );
             return;
         }
         let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
@@ -1278,7 +1286,7 @@ core_export!(reovim_ui_check_cursor_grid,(grid:i32)->(),_h,{if *(&raw mut crate:
 core_export!(reovim_ui_current_col,()->i32,_h,{*(&raw mut crate::ui::retired::cursor_col).cast::<i32>()});
 core_export!(reovim_ui_current_row,()->i32,_h,{*(&raw mut crate::ui::retired::cursor_row).cast::<i32>()});
 core_export!(reovim_ui_cursor_goto,(row:i32,col:i32)->(),h,{reovim_ui_grid_cursor_goto(1,row,col,h);});
-core_export!(reovim_ui_cursor_shape,()->(),h,{reovim_ui_cursor_shape_no_check_conceal(h);crate::screen::reovim_conceal_check_cursor_line((*h.messages()).screen());});
+core_export!(reovim_ui_cursor_shape,()->(),h,{reovim_ui_cursor_shape_no_check_conceal(h);crate::screen::reovim_conceal_check_cursor_line(&raw const crate::screen::retired::reovim_screen_host);});
 core_export!(reovim_ui_busy_start,()->(),_h,{let before=*(&raw mut crate::ui::retired::busy).cast::<i32>();*(&raw mut crate::ui::retired::busy).cast::<i32>()+=1;if before==0 {retired::ui_call_busy_start();}});
 core_export!(reovim_ui_busy_stop,()->(),_h,{*(&raw mut crate::ui::retired::busy).cast::<i32>()-=1;if *(&raw mut crate::ui::retired::busy).cast::<i32>()==0 {retired::ui_call_busy_stop();}});
 core_export!(reovim_ui_default_colors_set,()->(),_h,{default_colors()});

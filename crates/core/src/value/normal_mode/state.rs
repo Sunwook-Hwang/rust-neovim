@@ -360,13 +360,14 @@ unsafe fn normal_need_redraw_mode_message(h: &NormalHost, s: *mut NormalState) -
         let same_visual_pos = *h.visual_active()
             && (*s).old_pos.line == (*pos).line
             && (*s).old_pos.col == (*pos).col;
-        let mode_overwrites_message = *(*m.screen()).show_mode_option() != 0
-            && *m.silent() == 0
-            && (restart || same_visual_pos)
-            && (*h.clear_cmdline() || *m.redraw_command())
-            && (*m.did_out() || (*m.did_any() && *m.scroll() != 0))
-            && !*m.nowait()
-            && crate::value::normal_mode::retired::callbacks::key_typed();
+        let mode_overwrites_message =
+            *(&raw const crate::startup::globals_retired::p_smd).cast::<i32>() != 0
+                && *m.silent() == 0
+                && (restart || same_visual_pos)
+                && (*h.clear_cmdline() || *m.redraw_command())
+                && (*m.did_out() || (*m.did_any() && *m.scroll() != 0))
+                && !*m.nowait()
+                && crate::value::normal_mode::retired::callbacks::key_typed();
         (mode_overwrites_message
             || (restart && !*h.visual_active() && *m.scroll() != 0 && *m.error_displayed()))
             && (*s).oa.register == 0
@@ -394,19 +395,21 @@ unsafe fn display_kept_message(m: &crate::message::Host) {
 unsafe fn normal_redraw_mode_message(h: &NormalHost, _s: *mut NormalState) {
     unsafe {
         let m = &*h.messages();
-        let screen = &*m.screen();
         let saved = *h.state();
         if *h.restart_edit() != 0 {
             *h.state() = 0x10;
         }
-        if *screen.must_redraw() != 0 && !(*m.kept()).is_null() && !*m.error_displayed() {
+        if *(&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>() != 0
+            && !(*m.kept()).is_null()
+            && !*m.error_displayed()
+        {
             let kept = m.kept().replace(ptr::null_mut());
-            crate::screen::reovim_setcursor(screen);
-            crate::screen::reovim_update_screen(screen);
+            crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
+            crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             *m.kept() = kept;
             display_kept_message(m);
         }
-        crate::screen::reovim_setcursor(screen);
+        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
         crate::ui::reovim_ui_cursor_shape(m.ui());
         crate::ui::reovim_ui_flush(m.ui());
         if *m.scroll() != 0 || *m.error_displayed() {
@@ -434,16 +437,16 @@ unsafe fn update_normal_cursor(h: &NormalHost) {
 unsafe fn normal_redraw(h: &NormalHost, _s: *mut NormalState) {
     unsafe {
         let m = &*h.messages();
-        let screen = &*m.screen();
-        let w = &*screen.windows();
+        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<crate::value::window::WindowHost>();
         update_normal_cursor(h);
-        crate::screen::reovim_show_cursor_info_later(false, screen);
-        if *screen.must_redraw() != 0 {
-            crate::screen::reovim_update_screen(screen);
+        crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(false);
+        if *(&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>() != 0 {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         } else {
-            crate::screen::reovim_redraw_statuslines(screen);
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
             if *m.redraw_command() || *h.clear_cmdline() || *h.redraw_mode() {
-                crate::screen::reovim_showmode(screen);
+                crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
             }
         }
         *field::<i64>(*h.current_buf(), crate::value::window::BUFFER_LAST_USED) =
@@ -461,7 +464,7 @@ unsafe fn normal_redraw(h: &NormalHost, _s: *mut NormalState) {
         *m.did_error() = 0;
         *m.did_any() = false;
         crate::message::reovim_may_clear_sb_text(m);
-        crate::screen::reovim_setcursor(screen);
+        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
     }
 }
 export!(reovim_normal_redraw,normal_redraw,(s:*mut NormalState)->());
@@ -470,7 +473,8 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
     unsafe {
         let s = state.cast::<NormalState>();
         let m = &*h.messages();
-        let w = &*(*m.screen()).windows();
+        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<crate::value::window::WindowHost>();
         normal_check_stuff_buffer(h, s);
         normal_check_interrupt(h, s);
         let exceptions = &*(*m.pending()).lifecycle();
@@ -484,7 +488,7 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
         crate::input::state::reovim_state_no_longer_safe(ptr::null(), h.input_state());
         if *m.skip_redraw() || *h.exmode() {
             *m.skip_redraw() = false;
-            crate::screen::reovim_setcursor(m.screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
         } else if *m.do_redraw() || crate::value::normal_mode::retired::callbacks::stuff_is_empty()
         {
             crate::value::normal_mode::retired::terminal_check_refresh();

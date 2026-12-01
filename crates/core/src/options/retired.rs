@@ -22,7 +22,6 @@ use crate::keycodes::retired::reovim_key_host;
 pub(crate) use crate::options::option_retired::p_vfile;
 use crate::runtime::retired::exestack;
 use crate::runtime::retired::script_items;
-use crate::screen::retired::reovim_screen_host;
 use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::KeyStuffed;
 use crate::startup::globals_retired::KeyTyped;
@@ -2663,11 +2662,6 @@ impl OptionHost {
     pub(crate) fn star_literal_contexts(&self) -> *const i32 {
         STAR_LITERAL_CONTEXTS.as_ptr()
     }
-    #[inline(always)]
-    pub(crate) fn screen(&self) -> *const crate::screen::ScreenHost {
-        (&raw const reovim_screen_host).cast()
-    }
-
     #[inline(always)]
     pub(crate) fn completion_error_off(&self) -> *mut i32 {
         (&raw mut emsg_off).cast()

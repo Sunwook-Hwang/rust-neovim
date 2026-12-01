@@ -77,7 +77,7 @@ pub(super) unsafe fn verbose_leave() {
     unsafe { crate::message::reovim_verbose_leave(MSG) }
 }
 
-pub(super) use crate::screen::retired::redrawWinline;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as redrawWinline;
 
 use crate::allocation::xfree;
 pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};

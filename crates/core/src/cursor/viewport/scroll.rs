@@ -1754,7 +1754,10 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
         if *wh.skip_update_topline() {
             return;
         }
-        if (*(*screen_host()).default_grid()).chars.is_null()
+        if (*(&raw mut crate::startup::globals_retired::default_grid)
+            .cast::<crate::compositor::Grid>())
+        .chars
+        .is_null()
             || load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) == 0
         {
             crate::cursor::reovim_check_cursor_lnum(w, cursor_host());
@@ -2192,7 +2195,7 @@ unsafe fn columns(s: &ScrollHost, w: *mut c_void, may_scroll: bool) {
                 .target
                 .is_null()
             {
-                screen::reovim_win_scroll_lines(w, 0, extra, screen_host());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_win_scroll_lines(w, 0, extra);
             }
         } else if load::<i32>(w, super::W_P_SMS) == 0 {
             *field::<i32>(w, crate::value::window::WIN_SKIPCOL) = 0;

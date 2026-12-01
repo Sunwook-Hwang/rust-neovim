@@ -1,10 +1,7 @@
 //! Cursor validity and viewport dimensions compose canonical text and redraw owners.
 pub mod scroll;
 use super::{CursorHost, field, load, plines};
-use crate::{
-    screen,
-    value::{mbyte::Position, window::WindowHost},
-};
+use crate::value::{mbyte::Position, window::WindowHost};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct Host(pub u8);
@@ -19,10 +16,6 @@ pub(super) fn cursor_host() -> *const CursorHost {
 #[inline]
 pub(super) fn plines_host() -> *const plines::Host {
     &raw const plines::retired::reovim_plines_host
-}
-#[inline]
-pub(super) fn screen_host() -> *const screen::ScreenHost {
-    (&raw const crate::screen::retired::reovim_screen_host).cast()
 }
 #[inline]
 pub(super) fn options_host() -> *const crate::options::OptionHost {
@@ -91,14 +84,14 @@ unsafe fn flags(_h: &Host, w: *mut c_void) -> *mut i32 {
     unsafe { field(w, W_VALID) }
 }
 unsafe fn redraw(_h: &Host, w: *mut c_void, kind: i32) {
-    unsafe { screen::reovim_redraw_later(w, kind, screen_host()) }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, kind) }
 }
 pub(crate) unsafe fn col_off(_h: &Host, w: *mut c_void) -> i32 {
     unsafe {
         let wh = &*windows_host();
         let status = load::<*mut u8>(w, W_P_STC);
         (if load::<i32>(w, W_P_NU) != 0 || load::<i32>(w, W_P_RNU) != 0 || *status != 0 {
-            screen::reovim_number_width(w, screen_host()) + i32::from(*status == 0)
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w) + i32::from(*status == 0)
         } else {
             0
         }) + i32::from(w == *wh.command_win())
@@ -111,12 +104,12 @@ pub(crate) unsafe fn col_off2(_h: &Host, w: *mut c_void) -> i32 {
         let status = load::<*mut u8>(w, W_P_STC);
         if (load::<i32>(w, W_P_NU) != 0 || load::<i32>(w, W_P_RNU) != 0 || *status != 0)
             && !crate::text_unicode::reovim_text_strchr(
-                *(*screen_host()).compatibility(),
+                *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
                 i32::from(b'n'),
             )
             .is_null()
         {
-            screen::reovim_number_width(w, screen_host()) + i32::from(*status == 0)
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w) + i32::from(*status == 0)
         } else {
             0
         }
@@ -134,7 +127,7 @@ pub(crate) unsafe fn col_offsets(h: &Host, w: *mut c_void) -> (i32, i32) {
         let status = load::<*mut u8>(w, W_P_STC);
         let number = if load::<i32>(w, W_P_NU) != 0 || load::<i32>(w, W_P_RNU) != 0 || *status != 0
         {
-            screen::reovim_number_width(w, screen_host()) + i32::from(*status == 0)
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(w) + i32::from(*status == 0)
         } else {
             0
         };
@@ -144,7 +137,7 @@ pub(crate) unsafe fn col_offsets(h: &Host, w: *mut c_void) -> (i32, i32) {
             + load::<i32>(w, W_SCWIDTH) * 2;
         let continuation = if number != 0
             && !crate::text_unicode::reovim_text_strchr(
-                *(*screen_host()).compatibility(),
+                *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
                 i32::from(b'n'),
             )
             .is_null()
@@ -161,9 +154,9 @@ unsafe fn redraw_column(h: &Host, w: *mut c_void) {
         let wh = &*windows_host();
         if w == *wh.current_win()
             && load::<i32>(w, crate::value::window::WIN_CONCEAL) > 0
-            && screen::reovim_conceal_cursor_line(w, screen_host())
+            && crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(w)
         {
-            screen::reovim_redraw_winline(w, (*position(h, w)).line, screen_host());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline(w, (*position(h, w)).line);
         }
         if *flags(h, w) & 4 != 0 {
             return;
@@ -174,7 +167,7 @@ unsafe fn redraw_column(h: &Host, w: *mut c_void) {
             redraw(h, w, 10);
         }
         if *visual_active_ptr() && buffer(h, w) == *current_buf_ptr() {
-            screen::reovim_redraw_buf_later(*current_buf_ptr(), 20, screen_host());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_later(*current_buf_ptr(), 20);
         }
     }
 }
@@ -183,7 +176,8 @@ unsafe fn redraw_line(h: &Host, w: *mut c_void) {
         if *flags(h, w) & 16 != 0 {
             return;
         }
-        if load::<i32>(w, W_P_RNU) != 0 || screen::reovim_win_cursorline_standout(w, screen_host())
+        if load::<i32>(w, W_P_RNU) != 0
+            || crate::upcalls_l6_screen::reovim_upcall_l6s_win_cursorline_standout(w)
         {
             redraw(h, w, 10);
         }
@@ -206,7 +200,7 @@ pub(crate) unsafe fn check_moved(h: &Host, w: *mut c_void) {
             if w == *wh.current_win()
                 && (*old).line > 0
                 && load::<i32>(w, crate::value::window::WIN_CONCEAL) >= 2
-                && !screen::reovim_conceal_cursor_line(w, screen_host())
+                && !crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(w)
                 && (crate::decoration::reovim_decor_conceal_line(
                     w,
                     (*p).line - 1,
@@ -496,16 +490,13 @@ unsafe fn adjust_skip(h: &Host) {
         }
     }
 }
-unsafe fn cache(_h: &Host, w: *mut c_void, index: i32) -> *mut screen::WindowLine {
-    unsafe { load::<*mut screen::WindowLine>(w, W_LINES).add(index as usize) }
+unsafe fn cache(_h: &Host, w: *mut c_void, index: i32) -> *mut crate::value::abi_types::WindowLine {
+    unsafe { load::<*mut crate::value::abi_types::WindowLine>(w, W_LINES).add(index as usize) }
 }
 unsafe fn cursor_rows(h: &Host, w: *mut c_void) {
     unsafe {
-        let invalid = !screen::reovim_redrawing(
-            (*screen_host()).lazyredraw(),
-            (*screen_host()).do_redraw(),
-            screen_host(),
-        ) || load::<i32>(w, W_LINES_VALID) == 0
+        let invalid = !crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing()
+            || load::<i32>(w, W_LINES_VALID) == 0
             || (*cache(h, w, 0)).line > load::<i32>(w, crate::value::window::WIN_TOPLINE);
         let mut i = 0;
         *field::<i32>(w, W_CLINE_ROW) = 0;

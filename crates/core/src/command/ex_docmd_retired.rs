@@ -482,9 +482,9 @@ unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 pub(crate) use crate::input::edit::retired::entry_beginline as beginline;
-pub(super) use crate::screen::retired::clearmode;
-pub(super) use crate::screen::retired::redraw_curbuf_later;
-pub(super) use crate::screen::retired::status_redraw_curbuf;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_clearmode as clearmode;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
+pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as status_redraw_curbuf;
 pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(crate) use crate::value::normal_mode::retired::entry_set_cursor_for_append_to_line as set_cursor_for_append_to_line;
 #[inline]
@@ -503,12 +503,12 @@ pub(crate) unsafe extern "C" fn hasFolding(
 }
 pub(super) use crate::filesystem::operations::reovim_os_mkdir as os_mkdir;
 use crate::options::retired::get_fileformat_name;
-pub(crate) use crate::screen::retired::setcursor_mayforce;
 pub(super) use crate::storage::buffer_retired::bt_prompt;
 pub(crate) use crate::storage::memline::native::goto_byte;
 pub(super) use crate::storage::memline::native::ml_clearmarked;
 pub(super) use crate::storage::memline::native::ml_delete;
 pub(super) use crate::storage::memline::native::ml_setmarked;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor_mayforce as setcursor_mayforce;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 #[inline]
 pub(super) unsafe extern "C-unwind" fn msg_make(arg: *const u8) {
@@ -707,7 +707,7 @@ pub(crate) unsafe extern "C-unwind" fn goto_buffer(
 }
 pub(crate) use crate::autocmd::retired::do_doautocmd;
 pub(crate) use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
-pub(crate) use crate::screen::retired::screen_resize;
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize as screen_resize;
 #[inline]
 pub(super) unsafe extern "C-unwind" fn eval_to_string(
     arg: *mut u8,

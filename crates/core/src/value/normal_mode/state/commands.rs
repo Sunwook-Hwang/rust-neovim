@@ -103,7 +103,8 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
             (*s).need_flushbuf |= showcmd::add_to_showcmd(h, *key);
             if !literal {
                 if *key == 11 && ((*h.commands().add((*s).idx as usize)).flags & 8 != 0 || g) {
-                    let w = &*(*m.screen()).windows();
+                    let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                        .cast::<crate::value::window::WindowHost>();
                     if !core::ffi::CStr::from_ptr((*w.buffer_cpoptions()).cast())
                         .to_bytes()
                         .contains(&b'D')
@@ -179,7 +180,8 @@ unsafe fn reset_register(h: &NormalHost) {
 unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let m = &*h.messages();
-        let w = &*(*m.screen()).windows();
+        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<crate::value::window::WindowHost>();
         let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
         let mut visual_op = false;
         if !(*s).command_finished {

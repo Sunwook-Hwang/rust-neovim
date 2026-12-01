@@ -930,7 +930,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
             crate::ui::reovim_ui_mode_info_set((*h.messages()).ui());
         }
         if !*h.updating_screen() {
-            crate::screen::reovim_redraw_all_later(40, (*h.messages()).screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
         }
         *h.need_changed() = true;
     }
@@ -1014,7 +1014,7 @@ unsafe fn apply_init_link(h: &GroupHost, entry: &init_tables::InitLink, force: b
                 (*g).link = to_id;
                 update_script(h, ptr::addr_of_mut!((*g).script_context));
                 (*g).cleared = false;
-                crate::screen::reovim_redraw_all_later(35, (*h.messages()).screen());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
                 *h.need_changed() = true;
             }
         }
@@ -1219,7 +1219,7 @@ unsafe fn apply_init_def(h: &GroupHost, entry: &init_tables::InitDef, force: boo
                 crate::ui::reovim_ui_default_colors_set((*h.messages()).ui());
             }
             changed_highlight = true;
-            crate::screen::reovim_redraw_all_later(40, (*h.messages()).screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
         } else {
             set_attr(h, index);
         }
@@ -1227,7 +1227,7 @@ unsafe fn apply_init_def(h: &GroupHost, entry: &init_tables::InitDef, force: boo
         let after = core::slice::from_raw_parts(group(h, index).cast::<u8>(), before.len());
         if (did_change || after != before) && !changed_highlight {
             if !*h.updating_screen() {
-                crate::screen::reovim_redraw_all_later(40, (*h.messages()).screen());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
             }
             *h.need_changed() = true;
         }
@@ -1579,7 +1579,7 @@ unsafe fn list_argument(
         list_header(
             h,
             did_header,
-            crate::statusline::string_width(value, &*(*(*h.messages()).screen()).status())
+            crate::statusline::string_width(value, &crate::statusline::retired::reovim_status_host)
                 + name_length
                 + 1,
             id,
@@ -2036,7 +2036,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                         (*g).link = to_id;
                         update_script(h, ptr::addr_of_mut!((*g).script_context));
                         (*g).cleared = false;
-                        crate::screen::reovim_redraw_all_later(35, (*h.messages()).screen());
+                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
                         *h.need_changed() = true;
                     }
                 }
@@ -2060,7 +2060,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                 }
                 reovim_init_highlight(true, true, h);
                 reovim_highlight_changed(h);
-                crate::screen::reovim_redraw_all_later(40, (*h.messages()).screen());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
                 return;
             }
             name_end = skip_to_white(line);
@@ -2362,7 +2362,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                 crate::ui::reovim_ui_default_colors_set((*h.messages()).ui());
             }
             changed_highlight = true;
-            crate::screen::reovim_redraw_all_later(40, (*h.messages()).screen());
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
         } else {
             set_attr(h, index);
         }
@@ -2370,7 +2370,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
         let after = core::slice::from_raw_parts(group(h, index).cast::<u8>(), before.len());
         if (did_change || after != before) && !changed_highlight {
             if !*h.updating_screen() {
-                crate::screen::reovim_redraw_all_later(40, (*h.messages()).screen());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
             }
             *h.need_changed() = true;
         }

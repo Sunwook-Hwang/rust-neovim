@@ -11,7 +11,7 @@ use crate::{
     cursor::viewport,
     fold,
     options::{self, OptionData, OptionString, OptionValue, field, load, strings},
-    screen::reovim_redraw_later,
+    upcalls_l6_screen::reovim_upcall_l6s_redraw_later,
 };
 use crate::{
     command::{editing, ranges::Exarg},
@@ -190,7 +190,7 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         if add_buffer && !reovim_diff_buf_add(load(win, crate::value::window::WIN_BUFFER), tabs) {
             ((*diff_update_host().files).error)(4);
         }
-        reovim_redraw_later(win, 40, crate::host_tables::screen());
+        reovim_upcall_l6s_redraw_later(win, 40);
     }
 }
 

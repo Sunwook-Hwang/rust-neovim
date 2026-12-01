@@ -32,7 +32,10 @@ pub(crate) unsafe fn restore(save: *mut AutoCommandSave) {
 pub(crate) unsafe fn scrolled_resized() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::value::window::reovim_may_trigger_win_scrolled_resized((*(*m).screen()).windows())
+        crate::value::window::reovim_may_trigger_win_scrolled_resized(
+            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                .cast::<crate::value::window::WindowHost>(),
+        )
     }
 }
 
@@ -40,14 +43,14 @@ pub(crate) unsafe fn scrolled_resized() {
 pub(crate) unsafe fn syntax(window: *mut c_void) -> bool {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::syntax::reovim_syntax_present(window, (*(*m).screen()).syntax())
+        crate::syntax::reovim_syntax_present(window, &raw const crate::syntax::reovim_syntax_host)
     }
 }
 #[inline]
 pub(crate) unsafe fn screen() -> i32 {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_update_screen((*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen()
     }
 }
 #[inline]
@@ -58,14 +61,14 @@ pub(crate) unsafe fn clear_popup() {
 pub(crate) unsafe fn cursor_info(force: bool) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_show_cursor_info_later(force, (*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(force)
     }
 }
 #[inline]
 pub(crate) unsafe fn status() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::screen::reovim_redraw_statuslines((*m).screen())
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines()
     }
 }
 

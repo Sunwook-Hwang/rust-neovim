@@ -61,7 +61,7 @@ pub(crate) unsafe fn conceal_line(window: *mut c_void, row: i32, check_cursor: b
             window,
             row,
             check_cursor,
-            (*(*m).screen()).decorations(),
+            &raw const crate::decoration_retired::reovim_decoration_host,
         )
     }
 }

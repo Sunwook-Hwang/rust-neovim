@@ -178,10 +178,10 @@ use crate::options::option_retired::{
     c_set_option_value_give_err as set_option_value_give_err, c_set_options_bin as set_options_bin,
 };
 use crate::runtime_rs::uv::error::UvError;
-use crate::screen::retired::redraw_all_later;
 use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_bufref_valid as bufref_valid, reovim_upcall_l2s_set_bufref as set_bufref,
 };
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::value::normal_mode::retired::entry_normal_enter as normal_enter;
 
@@ -596,7 +596,7 @@ unsafe fn init_oldfiles_list() {
     }
 }
 unsafe fn redraw_later(wp: *mut c_void, kind: c_int) {
-    unsafe { crate::screen::redraw_later(wp, kind) }
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(wp, kind) }
 }
 
 pub(super) unsafe fn entry_oldfiles_missing() -> bool {

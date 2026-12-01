@@ -40,7 +40,6 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
         }
         let ops = &*h.ops();
         if (*cap).count > 0 && *ops.resel_visual_mode() != 0 {
-            let screen = &*(*h.messages()).screen();
             let view = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
             *h.visual() = *cursor(h);
             *h.visual_active() = true;
@@ -49,8 +48,10 @@ pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
                 may_start_select(h, i32::from(b'c'));
             }
             crate::value::normal_mode::retired::setmouse();
-            if *screen.show_mode_option() != 0 && *(*h.messages()).silent() == 0 {
-                *screen.redraw_cmdline() = true;
+            if *(&raw const crate::startup::globals_retired::p_smd).cast::<i32>() != 0
+                && *(*h.messages()).silent() == 0
+            {
+                *(&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>() = true;
             }
             let count = (*cap).count;
             let lines = *ops.resel_visual_line_count();

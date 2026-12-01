@@ -615,14 +615,14 @@ impl ReaderHost {
     pub(crate) unsafe fn hide_mode(&self, force: bool) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_unshowmode(force, (*m).screen())
+            crate::upcalls_l6_screen::reovim_upcall_l6s_unshowmode(force)
         }
     }
     #[inline]
     pub(crate) unsafe fn display_mode(&self) -> i32 {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_showmode((*m).screen())
+            crate::upcalls_l6_screen::reovim_upcall_l6s_showmode()
         }
     }
     #[inline]

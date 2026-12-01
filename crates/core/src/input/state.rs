@@ -94,14 +94,14 @@ impl StateHost {
     pub(crate) unsafe fn update_screen(&self) -> i32 {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_update_screen((*m).screen())
+            crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen()
         }
     }
     #[inline]
     pub(crate) unsafe fn set_cursor(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::screen::reovim_setcursor((*m).screen())
+            crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor()
         }
     }
     #[inline]
