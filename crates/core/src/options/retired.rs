@@ -353,7 +353,7 @@ pub(crate) unsafe extern "C" fn transchar(a0: i32) -> *mut u8 {
     unsafe { crate::value::expression::text::retired::entry_transchar(a0) }
 }
 pub(crate) unsafe extern "C" fn u_undo_and_forget(a0: i32, a1: bool) -> bool {
-    unsafe { crate::storage::undo::retired::entry_u_undo_and_forget(a0, a1) }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget(a0, a1) }
 }
 pub(crate) unsafe extern "C" fn vim_isprintc(a0: i32) -> bool {
     unsafe { crate::value::expression::text::retired::entry_vim_isprintc(a0) }

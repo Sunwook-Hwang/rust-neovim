@@ -69,11 +69,11 @@ lifecycle!(reovim_redraw_titles,()->(),h,{*super::NEED_TITLE=true;*h.tabline_red
 lifecycle!(reovim_check_blending,(window:*mut c_void)->(),h,{let _=h;*field::<bool>(window,WINDOW_BLENDING)=load::<i64>(window,WINDOW_BLEND)>0 || (load::<bool>(window,WINDOW_FLOATING)&&load::<bool>(window,WINDOW_SHADOW))});
 lifecycle!(reovim_check_win_options,(window:*mut c_void)->(),h,{reovim_check_winopt(field::<c_void>(window,WINDOW_OPTIONS),h);reovim_check_winopt(field::<c_void>(window,WINDOW_ALL_OPTIONS),h)});
 lifecycle!(reovim_win_copy_options,(from:*mut c_void,to:*mut c_void)->(),h,{reovim_copy_winopt(field::<c_void>(from,WINDOW_OPTIONS),field::<c_void>(to,WINDOW_OPTIONS),h);reovim_copy_winopt(field::<c_void>(from,WINDOW_ALL_OPTIONS),field::<c_void>(to,WINDOW_ALL_OPTIONS),h);reovim_didset_window_options(to,true,h)});
-lifecycle!(reovim_did_set_title,()->(),h,{if *super::STARTUP!=NO_SCREEN {crate::storage::buffer_retired::maketitle()}});
+lifecycle!(reovim_did_set_title,()->(),h,{if *super::STARTUP!=NO_SCREEN {crate::upcalls_l2_storage::reovim_upcall_l2s_maketitle()}});
 lifecycle!(reovim_did_set_title_icon,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);reovim_did_set_title();ptr::null()});
 lifecycle!(reovim_did_set_modifiable,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);reovim_redraw_titles();ptr::null()});
 lifecycle!(reovim_did_set_eof_eol_fixeol_bomb,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);reovim_redraw_titles();ptr::null()});
-lifecycle!(reovim_did_set_autochdir,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);crate::storage::buffer_retired::do_autochdir();ptr::null()});
+lifecycle!(reovim_did_set_autochdir,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);crate::upcalls_l2_storage::reovim_upcall_l2s_do_autochdir();ptr::null()});
 lifecycle!(reovim_did_set_hlsearch,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);crate::command::ex_docmd_retired::set_no_hlsearch(false);ptr::null()});
 lifecycle!(reovim_did_set_langremap,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);*(&raw mut crate::startup::globals_retired::p_lnr).cast::<i32>()=i32::from(*(&raw mut crate::startup::globals_retired::p_lrm).cast::<i32>()==0);ptr::null()});
 lifecycle!(reovim_did_set_langnoremap,(args:*mut OptionSet)->*const u8,h,{let _=(args,h);*(&raw mut crate::startup::globals_retired::p_lrm).cast::<i32>()=i32::from(*(&raw mut crate::startup::globals_retired::p_lnr).cast::<i32>()==0);ptr::null()});

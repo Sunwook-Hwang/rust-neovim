@@ -197,3 +197,19 @@ pub struct SyncWrap<T>(pub T);
 
 // SAFETY: Neovim editor state tables wrapped in `SyncWrap` are accessed on the main editor thread.
 unsafe impl<T> Sync for SyncWrap<T> {}
+
+// --- L2 (`storage::updates`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct UpdateCallbacks {
+    pub lines: i32,
+    pub bytes: i32,
+    pub tick: i32,
+    pub detach: i32,
+    pub reload: i32,
+    pub utf_sizes: bool,
+    pub preview: bool,
+    /// Engine owning the five refs above (one listener never mixes engines).
+    pub(crate) engine: crate::script::ScriptEngine,
+}

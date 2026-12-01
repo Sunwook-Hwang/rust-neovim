@@ -7,8 +7,11 @@ use crate::{
     os_shell::message_host,
     os_signal::reovim_signal_reject_deadly as signal_reject_deadly,
     profile::time_finish,
-    storage::memline::lifecycle as memline_lifecycle,
     upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file,
+    upcalls_l2_storage::{
+        reovim_upcall_l2s_ml_close_all, reovim_upcall_l2s_ml_close_notmod,
+        reovim_upcall_l2s_ml_sync_all,
+    },
     value::{
         expression::evaluator::{
             gc::collect as garbage_collect, userfunc::invoke_all_defer_native as invoke_all_defer,
@@ -170,19 +173,19 @@ pub unsafe extern "C" fn reovim_preserve_exit(message: *const c_char) -> ! {
         if super::ui_client_channel_id() != 0 {
             os_exit(1);
         }
-        memline_lifecycle::close_notmod();
+        reovim_upcall_l2s_ml_close_notmod();
         let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Handle>();
         while !buf.is_null() {
             if reovim_exit_buffer_has_swap(buf) {
                 if !message.is_null() {
                     reovim_exit_stderr(c"Nvim: preserving files...\n".as_ptr());
                 }
-                memline_lifecycle::sync_all(0, 0, true);
+                reovim_upcall_l2s_ml_sync_all(0, 0, true);
                 break;
             }
             buf = reovim_exit_next_buffer(buf);
         }
-        memline_lifecycle::close_all(false);
+        reovim_upcall_l2s_ml_close_all(false);
         if !message.is_null() {
             reovim_exit_stderr(c"Nvim: Finished.\n".as_ptr());
         }

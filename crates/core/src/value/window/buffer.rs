@@ -17,7 +17,7 @@ unsafe fn buf_valid(_h: &WindowHost, buffer: *mut c_void) -> bool {
 export!(reovim_buf_valid,buf_valid,(buffer:*mut c_void)->bool);
 unsafe fn bufref_valid(h: &WindowHost, reference: *mut BufferRef) -> bool {
     unsafe {
-        (*reference).free_count == *crate::storage::buffer_retired::reovim_buffer_free_count()
+        (*reference).free_count == *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count()
             || (buf_valid(h, (*reference).buffer)
                 && (*reference).number == load::<i32>((*reference).buffer, crate::value::window::BUF_NUMBER))
     }
@@ -1499,7 +1499,7 @@ unsafe fn buf_freeall(h: &WindowHost, buffer: *mut c_void, flags: i32) {
         let mut reference = BufferRef {
             buffer,
             number: load(buffer, crate::value::window::BUF_NUMBER),
-            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         if !load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null() {
             buf_close_terminal(h, buffer);
@@ -1578,7 +1578,7 @@ export!(reovim_buf_freeall,buf_freeall,(buffer:*mut c_void,flags:i32)->());
 unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
     unsafe {
         eval_retired::reovim_buffer_unregister(load(buffer, crate::value::window::BUF_NUMBER));
-        let epoch = crate::storage::buffer_retired::reovim_buffer_free_count();
+        let epoch = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count();
         *epoch = (*epoch).wrapping_add(1);
         free_buffer_stuff(h, buffer, 1);
         let dictionary = load::<*mut Dict>(buffer, crate::value::window::BUFFER_VARS);
@@ -1654,7 +1654,7 @@ unsafe fn empty_curbuf(h: &WindowHost, close_others: bool, force: i32, action: i
         let mut reference = BufferRef {
             buffer,
             number: load(buffer, crate::value::window::BUF_NUMBER),
-            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         if close_others {
             let mut keep_current = true;
@@ -1894,12 +1894,12 @@ unsafe fn set_curbuf(h: &WindowHost, buffer: *mut c_void, action: i32, update_ju
         let mut previous_ref = BufferRef {
             buffer: previous,
             number: load(previous, crate::value::window::BUF_NUMBER),
-            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         let mut new_ref = BufferRef {
             buffer,
             number: load(buffer, crate::value::window::BUF_NUMBER),
-            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         let previous_windows = load::<i32>(previous, crate::value::window::BUF_WINDOWS);
         if !crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFLEAVE, ptr::null_mut(), *h.current_buf())
@@ -2038,7 +2038,7 @@ unsafe fn goto_buffer(h: &WindowHost, args: *mut c_void, start: i32, direction: 
         let mut reference = BufferRef {
             buffer: *h.current_buf(),
             number: load(*h.current_buf(), crate::value::window::BUF_NUMBER),
-            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         if *h.swap_action() == super::SWAP_NONE {
             *h.swap_action() = super::SWAP_DIALOG;
@@ -2286,7 +2286,7 @@ unsafe fn open_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, mut flags:
         let mut reference = BufferRef {
             buffer: *h.current_buf(),
             number: load(*h.current_buf(), crate::value::window::BUF_NUMBER),
-            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         *field::<bool>(*h.current_buf(), crate::value::window::BUFFER_MODIFIED_SET) = false;
         *field::<i32>(*h.current_win(), crate::value::window::WIN_VALID) = 0;
@@ -2438,7 +2438,7 @@ unsafe fn buflist_new(
                     let mut reference = BufferRef {
                         buffer,
                         number: load(buffer, crate::value::window::BUF_NUMBER),
-                        free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+                        free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
                     };
                     if flags & crate::value::window::DUMMY_BUFFER_CREATION_FLAG == 0
                         && crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFADD, ptr::null_mut(), buffer)
@@ -2456,7 +2456,7 @@ unsafe fn buflist_new(
             let mut reference = BufferRef {
                 buffer,
                 number: load(buffer, crate::value::window::BUF_NUMBER),
-                free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+                free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
             };
             trigger_undo_ftplugin(h, buffer, *h.current_win());
             buf_freeall(h, buffer, 3);
@@ -2504,11 +2504,11 @@ unsafe fn buflist_new(
                 *field::<*mut c_void>(buffer, super::BUFFER_PREV) = *super::LAST_BUFFER;
             }
             *super::LAST_BUFFER = buffer;
-            let next = crate::storage::buffer_retired::reovim_buffer_next_number();
+            let next = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_next_number();
             let number = *next;
             *field::<i32>(buffer, crate::value::window::BUF_NUMBER) = number;
             *next = number.wrapping_add(1);
-            crate::storage::buffer_retired::reovim_buffer_register(buffer, number);
+            crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_register(buffer, number);
             if *next < 0 {
                 h.buffer_number_overflow();
                 *next = 1;
@@ -2562,7 +2562,7 @@ unsafe fn buflist_new(
             let mut reference = BufferRef {
                 buffer,
                 number: load(buffer, crate::value::window::BUF_NUMBER),
-                free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+                free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
             };
             if crate::value::window::eval_retired::reovim_buffer_apply_event(super::EVENT_BUFNEW, ptr::null_mut(), buffer)
                 && !bufref_valid(h, &mut reference)
@@ -2612,7 +2612,7 @@ unsafe fn close_buffer(
             && load::<*mut c_void>(*h.current_win(), crate::value::window::WIN_BUFFER) == buffer;
         let original_window = *h.current_win();
         let original_tab = *h.current_tab();
-        crate::storage::buffer_retired::reovim_buffer_check_current();
+        crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_check_current();
         if load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null() {
             match *load::<*mut u8>(buffer, crate::value::window::BUFFER_HIDDEN) {
                 b'd' => {
@@ -2654,7 +2654,7 @@ unsafe fn close_buffer(
         let mut reference = BufferRef {
             buffer,
             number: load(buffer, crate::value::window::BUF_NUMBER),
-            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         if load::<i32>(buffer, crate::value::window::BUF_WINDOWS) == 1 {
             *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
@@ -2804,8 +2804,8 @@ unsafe fn maketitle(h: &WindowHost) {
             return;
         }
         *super::NEED_TITLE = false;
-        let previous_title = crate::storage::buffer_retired::reovim_buffer_last_title_value(false);
-        let previous_icon = crate::storage::buffer_retired::reovim_buffer_last_title_value(true);
+        let previous_title = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title_value(false);
+        let previous_icon = crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_last_title_value(true);
         if *super::TITLE_ENABLED == 0
             && *super::ICON_ENABLED == 0
             && (*previous_title).is_null()
@@ -3007,7 +3007,7 @@ unsafe fn ex_buffer_all(h: &WindowHost, args: *mut c_void) {
                 let mut reference = BufferRef {
                     buffer,
                     number: load(buffer, crate::value::window::BUF_NUMBER),
-                    free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+                    free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
                 };
                 let saved_equal = *h.equal_always() != 0;
                 *h.equal_always().cast_mut() = 1;
@@ -3513,7 +3513,7 @@ unsafe fn do_buffer_ext(
             let mut reference = BufferRef {
                 buffer,
                 number: load(buffer, crate::value::window::BUF_NUMBER),
-                free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+                free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
             };
             if action != super::WIPE_ACTION
                 && load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null()
@@ -3751,7 +3751,7 @@ unsafe fn do_buffer_ext(
                 let mut reference = BufferRef {
                     buffer,
                     number: load(buffer, crate::value::window::BUF_NUMBER),
-                    free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+                    free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
                 };
                 h.dialog_changed(*h.current_buf());
                 if !bufref_valid(h, &mut reference) {

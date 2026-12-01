@@ -985,7 +985,7 @@ use crate::startup::globals_retired::vgetc_busy;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
-use crate::storage::buffer_retired::bt_help;
+use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as bt_help;
 use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::marks::retired::reovim_mark_host;
 use crate::value::typval_retired::reovim_value_host;
@@ -1028,16 +1028,16 @@ unsafe extern "C" fn xrealloc(a0: *mut c_void, a1: usize) -> *mut c_void {
     unsafe { crate::allocation::xrealloc(a0, a1) }
 }
 unsafe extern "C" fn ml_get_buf(a0: *mut c_void, a1: i32) -> *mut u8 {
-    unsafe { crate::storage::memline::native::ml_get_buf(a0, a1) }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(a0, a1) }
 }
 unsafe extern "C" fn ml_get_buf_len(a0: *mut c_void, a1: i32) -> i32 {
-    unsafe { crate::storage::memline::native::ml_get_buf_len(a0, a1) }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf_len(a0, a1) }
 }
 unsafe extern "C" fn ml_recover(a0: bool) {
-    unsafe { crate::storage::memline::native::ml_recover(a0) }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_recover(a0) }
 }
 unsafe extern "C" fn ml_open(a0: *mut c_void) -> i32 {
-    unsafe { crate::storage::memline::native::ml_open(a0) }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_open(a0) }
 }
 pub(crate) unsafe extern "C" fn reovim_api_indirect_reovim_window_create_preview_buffer(
     a0: *mut c_void,
@@ -1107,7 +1107,7 @@ unsafe extern "C" fn hasFolding(a0: *mut c_void, a1: i32, a2: *mut i32, a3: *mut
 }
 use crate::terminal::retired::c_terminal_check_size as terminal_check_size;
 unsafe extern "C" fn bufIsChanged(a0: *mut c_void) -> bool {
-    unsafe { crate::storage::undo::retired::entry_bufIsChanged(a0) }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buf_is_changed(a0) }
 }
 unsafe extern "C" fn has_event(a0: i32) -> bool {
     unsafe { crate::autocmd::retired::has_event(a0) }
@@ -1137,7 +1137,7 @@ unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
     unsafe { crate::terminal::retired::c_terminal_running(a0.cast_mut().cast()) }
 }
 unsafe extern "C" fn undo_fmt_time(a0: *mut u8, a1: usize, a2: i64) {
-    unsafe { crate::storage::undo::retired::entry_undo_fmt_time(a0, a1, a2) }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_fmt_time(a0, a1, a2) }
 }
 pub(crate) unsafe extern "C" fn end_visual_mode() {
     unsafe { crate::value::normal_mode::retired::entry_end_visual_mode() }
@@ -1151,7 +1151,7 @@ pub(crate) unsafe extern "C" fn reset_VIsual_and_resel() {
 use crate::ui::retired::ui_has;
 use crate::upcalls_l2::reovim_upcall_l2_diff_clear as diff_clear;
 unsafe extern "C" fn set_bufref(a0: *mut c_void, a1: *mut c_void) {
-    unsafe { crate::storage::buffer_retired::set_bufref(a0.cast(), a1) }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(a0.cast(), a1) }
 }
 unsafe extern "C" fn do_autocmd_dirchanged(a0: *mut u8, a1: i32, a2: i32, a3: bool) {
     unsafe { crate::paths::file_search::do_autocmd_dirchanged(a0, a1, a2, a3) }

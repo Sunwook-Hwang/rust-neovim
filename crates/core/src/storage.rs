@@ -5,4 +5,5 @@ pub mod change;
 pub use reovim_storage::memfile;
 pub mod memline;
 pub mod undo;
+pub(crate) mod upcall_exports;
 pub mod updates;

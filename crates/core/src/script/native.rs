@@ -237,7 +237,7 @@ pub fn live_count() -> usize {
 /// buffer.
 pub fn buf_attach_native(buf: i32, opts: NativeAttach, f: NativeRef) -> bool {
     let slot = |wanted: bool| if wanted { copy(f).0 } else { -2 };
-    let cb = crate::storage::updates::Callbacks {
+    let cb = crate::value::abi_types::UpdateCallbacks {
         lines: slot(opts.lines),
         bytes: slot(opts.bytes),
         tick: slot(opts.changedtick),
@@ -248,5 +248,6 @@ pub fn buf_attach_native(buf: i32, opts: NativeAttach, f: NativeRef) -> bool {
         engine: super::ScriptEngine::Native,
     };
     free(f);
-    crate::storage::updates::attach_listener(buf, cb)
+    // SAFETY: `cb` is a valid `UpdateCallbacks` value passed to the link-time storage upcall.
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_attach_listener(buf, cb) }
 }

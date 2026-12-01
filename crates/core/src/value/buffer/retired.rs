@@ -12,25 +12,29 @@ pub(super) use crate::autocmd::block_autocmds;
 use crate::autocmd::unblock_autocmds;
 pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
 use crate::paths::retired::entry_path_with_url as path_with_url;
-use crate::storage::buffer_retired::{
-    bt_nofilename, bt_prompt, buf_ensure_loaded, buflist_add, buflist_findlnum,
-    buflist_findname_exp, buflist_findnr, buflist_new, bufref_valid, set_bufref,
-};
-use crate::storage::change::retired::changed_lines;
-pub(super) use crate::storage::change::retired::{
-    appended_lines_mark, deleted_lines_mark, inserted_bytes,
-};
-use crate::storage::memline::native::{ml_delete_flags, ml_get_buf_len};
-use crate::storage::undo::retired::{
-    entry_bufIsChanged as bufIsChanged, entry_u_clearallandblockfree as u_clearallandblockfree,
-};
-pub(super) use crate::storage::undo::retired::{
-    entry_u_save as u_save, entry_u_savesub as u_savesub, entry_u_sync as u_sync,
-};
 use crate::upcalls_l2::{
     reovim_upcall_l2_buf_has_signs as buf_has_signs,
     reovim_upcall_l2_extmark_splice_cols as extmark_splice_cols,
     reovim_upcall_l2_get_buffer_signs as get_buffer_signs,
+};
+pub(super) use crate::upcalls_l2_storage::{
+    reovim_upcall_l2s_appended_lines_mark as appended_lines_mark,
+    reovim_upcall_l2s_deleted_lines_mark as deleted_lines_mark,
+    reovim_upcall_l2s_inserted_bytes as inserted_bytes, reovim_upcall_l2s_u_save as u_save,
+    reovim_upcall_l2s_u_savesub as u_savesub, reovim_upcall_l2s_undo_sync as u_sync,
+};
+use crate::upcalls_l2_storage::{
+    reovim_upcall_l2s_bt_nofilename as bt_nofilename, reovim_upcall_l2s_bt_prompt as bt_prompt,
+    reovim_upcall_l2s_buf_ensure_loaded as buf_ensure_loaded,
+    reovim_upcall_l2s_buf_is_changed as bufIsChanged, reovim_upcall_l2s_buflist_add as buflist_add,
+    reovim_upcall_l2s_buflist_findlnum as buflist_findlnum,
+    reovim_upcall_l2s_buflist_findname_exp as buflist_findname_exp,
+    reovim_upcall_l2s_buflist_findnr as buflist_findnr,
+    reovim_upcall_l2s_buflist_new as buflist_new, reovim_upcall_l2s_bufref_valid as bufref_valid,
+    reovim_upcall_l2s_changed_lines as changed_lines,
+    reovim_upcall_l2s_ml_delete_current as ml_delete_flags,
+    reovim_upcall_l2s_ml_get_buf_len as ml_get_buf_len, reovim_upcall_l2s_set_bufref as set_bufref,
+    reovim_upcall_l2s_undo_clear_and_free as u_clearallandblockfree,
 };
 use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::{
     get_buf_arg, tv_get_buf, tv_get_buf_from_arg,
@@ -51,15 +55,24 @@ unsafe fn aucmd_restbuf(aco: *mut c_void) {
 }
 #[inline]
 unsafe fn ml_get_buf(buf: *mut c_void, line: i32) -> *const u8 {
-    unsafe { crate::storage::memline::native::ml_get_buf(buf, line).cast_const() }
+    unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get_buf(buf, line).cast_const() }
 }
 #[inline]
 unsafe fn ml_replace(line: i32, text: *const u8, copy: bool) -> i32 {
-    unsafe { crate::storage::memline::native::ml_replace(line, text.cast_mut(), copy) }
+    unsafe {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(line, text.cast_mut(), copy)
+    }
 }
 #[inline]
 unsafe fn ml_append(line: i32, text: *const u8, length: i32, newfile: bool) -> i32 {
-    unsafe { crate::storage::memline::native::ml_append(line, text.cast_mut(), length, newfile) }
+    unsafe {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current(
+            line,
+            text.cast_mut(),
+            length,
+            i32::from(newfile),
+        )
+    }
 }
 #[inline]
 unsafe fn buf_prompt_text(buf: *mut c_void) -> *const u8 {
@@ -73,7 +86,15 @@ unsafe fn ml_replace_buf(
     copy: bool,
     noalloc: bool,
 ) -> i32 {
-    unsafe { crate::storage::memline::ml_replace_buf(buf, line, text.cast_mut(), copy, noalloc) }
+    unsafe {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_buf(
+            buf,
+            line,
+            text.cast_mut(),
+            copy,
+            noalloc,
+        )
+    }
 }
 
 /// `ML_DEL_MESSAGE` (memline.h) and `kExtmarkNoUndo` (extmark_defs.h).

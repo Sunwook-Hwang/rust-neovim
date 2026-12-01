@@ -7,8 +7,8 @@ use crate::{
     command::file_edit::do_ecmd,
     garray::GArray,
     input::{buffer::vgetc, os::os_breakcheck},
-    storage::memline::native::ml_recover,
     ui::retired::ui_call_error_exit,
+    upcalls_l2_storage::reovim_upcall_l2s_ml_recover as ml_recover,
     value::window::{
         control::{only_one_window, win_enter},
         frame::direct::{

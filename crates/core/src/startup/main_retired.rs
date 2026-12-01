@@ -179,7 +179,9 @@ use crate::options::option_retired::{
 };
 use crate::runtime_rs::uv::error::UvError;
 use crate::screen::retired::redraw_all_later;
-use crate::storage::buffer_retired::{bufref_valid, set_bufref};
+use crate::upcalls_l2_storage::{
+    reovim_upcall_l2s_bufref_valid as bufref_valid, reovim_upcall_l2s_set_bufref as set_bufref,
+};
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::value::normal_mode::retired::entry_normal_enter as normal_enter;
 
@@ -562,7 +564,7 @@ pub(super) unsafe fn entry_mark_init() {
 
 pub(super) unsafe fn entry_list_swap_files() {
     unsafe {
-        crate::storage::memline::native::recover_names(
+        crate::upcalls_l2_storage::reovim_upcall_l2s_recover_names(
             ptr::null_mut(),
             true,
             ptr::null_mut(),

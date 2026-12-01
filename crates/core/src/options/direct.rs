@@ -1609,121 +1609,59 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn prompt_buffer(&self, b: *mut c_void) -> bool {
-        unsafe {
-            crate::storage::buffer::reovim_buffer_type(
-                b,
-                4,
-                (*self.completion_status()).storage_buffer(),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(b, 4) }
     }
     #[inline]
     pub(crate) unsafe fn save_file_format(&self, b: *mut c_void) {
-        unsafe {
-            crate::storage::change::reovim_change_save_format(
-                b,
-                &raw const reovim_storage_change_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(b) }
     }
     #[inline]
     pub(crate) unsafe fn open_swap(&self, b: *mut c_void) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_open_file(
-                b,
-                &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_open_file(b) }
     }
     #[inline]
     pub(crate) unsafe fn open_swapfiles(&self) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_all(
-                0,
-                false,
-                &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_all(0, false) }
     }
     #[inline]
     pub(crate) unsafe fn memline_flags(&self, b: *mut c_void) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_set_flags(
-                b,
-                &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_flags(b) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_is_changed(&self) -> bool {
-        unsafe {
-            crate::storage::undo::reovim_undo_current_changed(
-                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed() }
     }
     #[inline]
     pub(crate) unsafe fn undo_sync(&self, force: bool) {
-        unsafe {
-            crate::storage::undo::reovim_undo_sync(
-                force,
-                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(force) }
     }
     #[inline]
     pub(crate) unsafe fn undo_hash(&self, b: *mut c_void, hash: *mut u8) {
-        unsafe {
-            crate::storage::undo::metadata::reovim_undo_hash(
-                b,
-                hash,
-                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_hash(b, hash) }
     }
     #[inline]
     pub(crate) unsafe fn read_undo(&self, name: *mut u8, hash: *const u8, orig: *const u8) {
-        unsafe { crate::storage::undo::file::reovim_undo_read_file(name, hash, orig) }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_read_file(name, hash, orig) }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_clear_undo(&self, b: *mut c_void) {
-        unsafe {
-            crate::storage::undo::reovim_undo_clear(
-                b,
-                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear(b) }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_free_blocks(&self, b: *mut c_void) {
-        unsafe {
-            crate::storage::undo::reovim_undo_block_free(
-                b,
-                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_block_free(b) }
     }
     #[inline]
     pub(crate) unsafe fn completion_current_line(&self, line: i32) -> *mut u8 {
-        unsafe { crate::storage::memline::reovim_ml_get(line, &raw const REOVIM_MEMLINE_HOST.0) }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_get(line) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_position_increase(&self, lp: *mut Position) -> i32 {
-        unsafe {
-            crate::storage::memline::reovim_ml_increment_skip(
-                lp.cast(),
-                &raw const REOVIM_MEMLINE_HOST.0,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_increment_skip(lp) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_position_decrease(&self, lp: *mut Position) -> i32 {
-        unsafe {
-            crate::storage::memline::reovim_ml_decrement_skip(
-                lp.cast(),
-                &raw const REOVIM_MEMLINE_HOST.0,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_decrement_skip(lp) }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_append_line(
@@ -1734,25 +1672,18 @@ impl OptionHost {
         newfile: bool,
     ) -> i32 {
         unsafe {
-            crate::storage::memline::reovim_ml_append_current(
+            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_append_current(
                 lnum,
                 line,
                 len,
                 i32::from(newfile),
-                &raw const REOVIM_MEMLINE_HOST.0,
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_replace_line(&self, lnum: i32, line: *mut u8, copy: bool) -> i32 {
-        unsafe {
-            crate::storage::memline::reovim_ml_replace_current(
-                lnum,
-                line,
-                copy,
-                &raw const REOVIM_MEMLINE_HOST.0,
-            )
-        }
+        // SAFETY: caller upholds valid line number and C string preconditions of `ml_replace_current`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_ml_replace_current(lnum, line, copy) }
     }
     #[inline]
     pub(crate) unsafe fn check_scrollbind(&self, check: bool) {
@@ -2045,11 +1976,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn close_swap(&self, buffer: *mut c_void, force: bool) {
         unsafe {
-            crate::storage::memfile::reovim_mf_close_file(
-                buffer,
-                force,
-                &raw const reovim_memfile_host,
-            );
+            crate::upcalls_l2_storage::reovim_upcall_l2s_mf_close_file(buffer, force);
         }
     }
     #[inline]

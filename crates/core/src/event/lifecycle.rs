@@ -5,9 +5,9 @@ use crate::{
     environment::reovim_env_init,
     input::os as os_input,
     os_signal::{reovim_signal_init, reovim_signal_teardown},
-    storage::memline::lifecycle as memline_lifecycle,
     terminal::{reovim_terminal_init, reovim_terminal_teardown},
     ui,
+    upcalls_l2_storage::reovim_upcall_l2s_ml_close_all,
 };
 use core::{ffi::c_void, ptr};
 
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn reovim_os_exit(
         if ui_client_channel_id() != 0 {
             drain_output();
         } else {
-            memline_lifecycle::close_all(true);
+            reovim_upcall_l2s_ml_close_all(true);
         }
         if used_stdin() {
             stream::set_blocking(0, true);

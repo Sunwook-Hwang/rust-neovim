@@ -97,22 +97,15 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn buffer_type(&self, b: *mut c_void, terminal: bool) -> bool {
         unsafe {
-            crate::storage::buffer::reovim_buffer_type(
+            crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(
                 b,
                 if terminal { 3 } else { 2 },
-                (&raw const super::reovim_storage_buffer_host).cast(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn prompt(&self, b: *mut c_void) -> bool {
-        unsafe {
-            crate::storage::buffer::reovim_buffer_type(
-                b,
-                4,
-                (&raw const super::reovim_storage_buffer_host).cast(),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(b, 4) }
     }
     #[inline]
     pub(crate) unsafe fn autochdir(&self) {
@@ -167,20 +160,11 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn init_changedtick(&self, b: *mut c_void) {
-        unsafe {
-            crate::storage::buffer::reovim_storage_buffer_init_tick(
-                b,
-                (&raw const super::reovim_storage_buffer_host).cast(),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick(b) }
     }
     #[inline]
     pub(crate) unsafe fn reset_title(&self) {
-        unsafe {
-            crate::storage::buffer::reovim_buffer_reset_title(
-                (&raw const super::reovim_storage_buffer_host).cast(),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title() }
     }
 
     // --- Pure Rust / Filesystem / Paths / SHA256 / Environment / Time / Allocation ---
@@ -1328,103 +1312,54 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn delete_first_line(&self) {
         unsafe {
-            crate::storage::memline::reovim_ml_delete_current(1, 0, crate::host_tables::memline());
+            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(1, 0);
         }
     }
     #[inline]
     pub(crate) unsafe fn delete_buffer_line(&self, line: i32) {
         unsafe {
-            crate::storage::memline::reovim_ml_delete_current(
-                line,
-                0,
-                crate::host_tables::memline(),
-            );
+            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(line, 0);
         }
     }
     #[inline]
     pub(crate) unsafe fn deleted_lines(&self, count: i32) {
-        unsafe {
-            crate::storage::change::reovim_change_line_marks(
-                1,
-                count,
-                true,
-                &raw const super::reovim_storage_change_host,
-            )
-        }
+        // SAFETY: caller upholds current-buffer state preconditions of `change_line_marks`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_line_marks(1, count, true) }
     }
     #[inline]
     pub(crate) unsafe fn unchanged_buffer(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::change::reovim_change_unchanged(
-                buffer,
-                true,
-                true,
-                &raw const super::reovim_storage_change_host,
-            )
-        }
+        // SAFETY: caller upholds non-null buffer pointer preconditions of `change_unchanged`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_unchanged(buffer, true, true) }
     }
     #[inline]
     pub(crate) unsafe fn unchanged_buffer_full(&self, buffer: *mut c_void, ff: bool, always: bool) {
-        unsafe {
-            crate::storage::change::reovim_change_unchanged(
-                buffer,
-                ff,
-                always,
-                &raw const super::reovim_storage_change_host,
-            )
-        }
+        // SAFETY: caller upholds non-null buffer pointer preconditions of `change_unchanged`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_unchanged(buffer, ff, always) }
     }
     #[inline]
     pub(crate) unsafe fn mark_buffer_changed(&self, buffer: *mut c_void) {
-        unsafe { crate::storage::change::notify::reovim_change_modified(buffer) }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_modified(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_save_ff(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::change::reovim_change_save_format(
-                buffer,
-                &raw const super::reovim_storage_change_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn memline_setname(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_set_name(
-                buffer,
-                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_name(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn close_memline(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_close(
-                buffer,
-                1,
-                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_close(buffer, 1) }
     }
     #[inline]
     pub(crate) unsafe fn memline_timestamp(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_update_header(
-                buffer,
-                0,
-                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_update_header(buffer, 0) }
     }
     #[inline]
     pub(crate) unsafe fn write_preserve(&self, buffer: *mut c_void, sync: bool) {
         unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_preserve(
-                buffer,
-                false,
-                sync,
-                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
-            )
+            crate::upcalls_l2_storage::reovim_upcall_l2s_storage_preserve(buffer, false, sync)
         }
     }
     #[inline]
@@ -1434,85 +1369,49 @@ impl WindowHost {
         end: *mut u8,
         name: *const u8,
     ) -> *mut u8 {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_percent_name(
-                dir,
-                end,
-                name,
-                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
-            )
-        }
+        // SAFETY: caller upholds valid C buffer and path pointer preconditions of `storage_percent_name`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_percent_name(dir, end, name) }
     }
     #[inline]
     pub(crate) unsafe fn file_in_directory(&self, fname: *mut u8, dname: *mut u8) -> *mut u8 {
         unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_file_in_directory(
-                fname,
-                dname,
-                (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST.0),
-            )
+            crate::upcalls_l2_storage::reovim_upcall_l2s_storage_file_in_directory(fname, dname)
         }
     }
     #[inline]
     pub(crate) unsafe fn sync_undo(&self) {
-        unsafe {
-            crate::storage::undo::reovim_undo_sync(
-                false,
-                &raw const super::reovim_storage_undo_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(false) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_undo(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::undo::reovim_undo_clear_and_free(
-                buffer,
-                &raw const super::reovim_storage_undo_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear_and_free(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn write_undo_unchanged(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::undo::reovim_undo_unchanged(
-                buffer,
-                &raw const super::reovim_storage_undo_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_unchanged(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn write_undo_save_number(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::undo::reovim_undo_save_number(
-                buffer,
-                &raw const super::reovim_storage_undo_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_save_number(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn write_undo(&self, buffer: *mut c_void, hash: *mut u8) {
         unsafe {
-            crate::storage::undo::file::reovim_undo_write_file(ptr::null(), false, buffer, hash)
+            crate::upcalls_l2_storage::reovim_upcall_l2s_undo_write_file(
+                ptr::null(),
+                false,
+                buffer,
+                hash,
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn notify_buffer_unload(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::updates::reovim_update_unload(
-                buffer,
-                false,
-                &raw const super::reovim_storage_update_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_update_unload(buffer, false) }
     }
     #[inline]
     pub(crate) unsafe fn free_buffer_callbacks(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::updates::reovim_update_free(
-                buffer,
-                &raw const super::reovim_storage_update_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_update_free(buffer) }
     }
 
     // --- Completion / Input / Normal mode / Motion ---
@@ -2099,9 +1998,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn buffer_empty(&self, b: *mut c_void) -> bool {
-        unsafe {
-            crate::storage::buffer::reovim_buffer_empty(b, crate::host_tables::storage_buffer())
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_empty(b) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_in_use_error(&self, name: *mut u8) {

@@ -12,10 +12,6 @@ use crate::command::ex_cmds_retired::reovim_write_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::reovim_os_input_host;
-use crate::storage::change::retired::reovim_storage_change_host;
-use crate::storage::memfile::reovim_memfile_host;
-use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
-use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST;
 use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
 // Module declarations stay at file depth 0 so the build-time symbol resolver

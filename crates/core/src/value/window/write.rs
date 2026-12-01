@@ -505,7 +505,7 @@ unsafe fn buf_write_do_autocmds(
         let mut reference = BufferRef {
             buffer,
             number: load(buffer, crate::value::window::BUF_NUMBER),
-            free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
+            free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
         let mut did_command = false;
         let mut nofile_error = false;

@@ -184,7 +184,7 @@ unsafe fn prepare(_h: &ContextHost, save: *mut AutoCommandSave, buf: *mut c_void
         }
         *current_buffer = buf;
         (*save).new_window = *field::<i32>(*current, WINDOW[0]);
-        crate::storage::buffer_retired::set_bufref(
+        crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(
             ptr::addr_of_mut!((*save).buffer).cast(),
             *current_buffer,
         );
@@ -325,7 +325,10 @@ unsafe fn all(h: &ContextHost, eap: *mut c_void) {
         while !buf.is_null() {
             if !(*field::<*mut c_void>(buf, BUFFER[2])).is_null() && buf != *super::CURRENT_BUFFER {
                 prepare(h, save.as_mut_ptr(), buf);
-                crate::storage::buffer_retired::set_bufref(reference.as_mut_ptr().cast(), buf);
+                crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(
+                    reference.as_mut_ptr().cast(),
+                    buf,
+                );
                 result = dispatch::reovim_autocmd_do(
                     arg,
                     false,

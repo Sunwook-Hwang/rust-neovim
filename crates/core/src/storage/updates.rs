@@ -5,6 +5,7 @@ use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::script::{
     BufUpdateEvent, NativeEvent, NativeRef, Object, ScriptEngine, api_object, native,
 };
+pub use crate::value::abi_types::UpdateCallbacks as Callbacks;
 use crate::{
     allocation::{self, AllocationHost, Arena},
     decoration::{ApiArray, ApiData, ApiObject},
@@ -13,19 +14,6 @@ use crate::{
     value::{Value, mbyte::Position, window::WindowHost},
 };
 use core::{ffi::c_void, mem, ptr};
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Callbacks {
-    pub lines: i32,
-    pub bytes: i32,
-    pub tick: i32,
-    pub detach: i32,
-    pub reload: i32,
-    pub utf_sizes: bool,
-    pub preview: bool,
-    /// Engine owning the five refs above (one listener never mixes engines).
-    pub(crate) engine: ScriptEngine,
-}
 #[repr(C)]
 pub struct Vector<T> {
     pub size: usize,
