@@ -1,20 +1,44 @@
 //! Word characters, capitalization and spelling copies retain dictionary case tables.
-use super::retired::{
-    UTF8PROC_CASEFOLD, curbuf_ptr, curwin_ptr, did_set_spelltab, option_host, p_arshape_ptr,
-    p_enc_ptr, p_tbidi_ptr, reovim_mbyte_host, reovim_text_host, reovim_unicode_property, spelltab,
-    utf8proc_decompose_char, utf8proc_grapheme_break_stateful,
+use crate::upcalls::{
+    reovim_upcall_l3_copy_option_part as copy_option_part,
+    reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
+    reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_mb_islower as mb_islower,
+    reovim_upcall_l3_mb_isupper as mb_isupper, reovim_upcall_l3_mb_toupper as mb_toupper,
+    reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
+    reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr, reovim_upcall_l3_text_fname as text_fname,
+    reovim_upcall_l3_utf_class as utf_class, reovim_upcall_l3_utf_head_off as utf_head_off,
+    reovim_upcall_l3_valid_name as valid_name,
 };
-use crate::{garray::GArray, grapheme, options, text, text_unicode, unicode, utf8, value::mbyte};
 use core::{ffi::c_void, ptr};
+use reovim_base::{
+    garray::GArray,
+    grapheme::{self, utf8proc_grapheme_break_stateful},
+    render, text,
+    text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
+    unicode, utf8,
+};
+
+const UTF8PROC_CASEFOLD: i32 = 1024;
+
+#[allow(non_upper_case_globals)]
+pub static mut spelltab: Table = Table {
+    word: [false; 256],
+    upper: [false; 256],
+    fold: [0; 256],
+    capitals: [0; 256],
+};
+
+#[allow(non_upper_case_globals)]
+pub static mut did_set_spelltab: bool = false;
 
 pub const OFF_W_S: usize = 16;
 pub const OFF_W_P_SPELL: usize = 1036;
 pub const OFF_B_P_SPL: usize = 1104;
-pub(super) const OFF_B_LANGP: usize = 792;
-pub(super) const OFF_B_SPELL_ISMW: usize = 816;
-pub(super) const OFF_B_SPELL_ISMW_MB: usize = 1072;
-pub(super) const OFF_B_CJK: usize = 1124;
-pub(super) const OFF_B_CHARTAB: usize = 5592;
+pub const OFF_B_LANGP: usize = 792;
+pub const OFF_B_SPELL_ISMW: usize = 816;
+pub const OFF_B_SPELL_ISMW_MB: usize = 1072;
+pub const OFF_B_CJK: usize = 1124;
+pub const OFF_B_CHARTAB: usize = 5592;
 
 #[repr(C)]
 pub struct Table {
@@ -24,12 +48,14 @@ pub struct Table {
     pub capitals: [u8; 256],
 }
 unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
+    // SAFETY: caller guarantees `p` is a valid buffer/window pointer and `offset` is within bounds.
     unsafe { p.cast::<u8>().add(offset).cast_mut().cast() }
 }
-pub(super) unsafe fn syntax(w: *const c_void) -> *mut c_void {
+pub unsafe fn syntax(w: *const c_void) -> *mut c_void {
+    // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe { *field(w, OFF_W_S) }
 }
-pub(super) unsafe fn advance(p: *const u8) -> *const u8 {
+pub unsafe fn advance(p: *const u8) -> *const u8 {
     unsafe {
         p.add(grapheme::reovim_cluster_len(
             p,
@@ -40,16 +66,18 @@ pub(super) unsafe fn advance(p: *const u8) -> *const u8 {
         ) as usize)
     }
 }
-pub(super) unsafe fn upper(c: i32) -> bool {
+pub unsafe fn upper(c: i32) -> bool {
+    // SAFETY: `spelltab` is initialized for ASCII and `mb_isupper` handles non-ASCII codepoints.
     unsafe {
         if c >= 128 {
-            mbyte::reovim_mb_isupper(c, &raw const reovim_mbyte_host)
+            mb_isupper(c)
         } else {
             spelltab.upper[c as usize]
         }
     }
 }
 unsafe fn fold(c: i32) -> i32 {
+    // SAFETY: `spelltab` is initialized for ASCII and `reovim_text_fold` handles non-ASCII codepoints.
     unsafe {
         if c >= 128 {
             text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char)
@@ -58,10 +86,11 @@ unsafe fn fold(c: i32) -> i32 {
         }
     }
 }
-pub(super) unsafe fn capital(c: i32) -> i32 {
+pub unsafe fn capital(c: i32) -> i32 {
+    // SAFETY: `spelltab` is initialized for ASCII and `mb_toupper` handles non-ASCII codepoints.
     unsafe {
         if c >= 128 {
-            mbyte::reovim_mb_toupper(c, &raw const reovim_mbyte_host)
+            mb_toupper(c)
         } else {
             spelltab.capitals[c as usize].into()
         }
@@ -87,23 +116,19 @@ unsafe fn word_class(class: i32, w: *const c_void) -> bool {
         }
     }
 }
-pub(super) unsafe fn class(c: i32) -> i32 {
-    unsafe {
-        unicode::reovim_utf_class(
-            c,
-            field(*curbuf_ptr(), OFF_B_CHARTAB),
-            reovim_unicode_property,
-        )
-    }
+pub unsafe fn class(c: i32) -> i32 {
+    // SAFETY: `curbuf_ptr` points to the active buffer with a valid `OFF_B_CHARTAB`.
+    unsafe { utf_class(c, field(*curbuf_ptr(), OFF_B_CHARTAB)) }
 }
 unsafe fn is_word(p: *const u8, w: *const c_void) -> bool {
+    // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe {
         let s = syntax(w);
         let mid = field::<bool>(s, OFF_B_SPELL_ISMW);
         if (*p).is_ascii() && !*mid.add(*p as usize) {
             return spelltab.word[*p as usize];
         }
-        let decoded = crate::render::decode_bounded(p, usize::MAX).unwrap();
+        let decoded = render::decode_bounded(p, usize::MAX).unwrap();
         let l = if *p == 0 {
             0
         } else {
@@ -184,11 +209,7 @@ unsafe fn camel(start: *mut u8, w: *mut c_void, result: *mut bool) -> *mut u8 {
             let current = character_type(utf8::reovim_utf_ptr2char(end));
             if previous == 1 && last == 1 && current == 0 {
                 *result = true;
-                end = end.sub(
-                    mbyte::reovim_utf_head_off(start, end.sub(1), &raw const reovim_mbyte_host)
-                        as usize
-                        + 1,
-                );
+                end = end.sub(utf_head_off(start, end.sub(1)) as usize + 1);
                 break;
             } else if (current == 1 && last == 0)
                 || (current != last && (current == 2 || last == 2))
@@ -203,7 +224,7 @@ unsafe fn camel(start: *mut u8, w: *mut c_void, result: *mut bool) -> *mut u8 {
         end.cast_mut()
     }
 }
-pub(super) fn valid_case(word: i32, tree: i32) -> bool {
+pub fn valid_case(word: i32, tree: i32) -> bool {
     (word == 4 && tree & 0x40 == 0) || (tree & (4 | 0x80) == 0 && (tree & 2 == 0 || word & 2 != 0))
 }
 unsafe fn check_window(w: *mut c_void) -> bool {
@@ -221,8 +242,9 @@ unsafe fn check_window(w: *mut c_void) -> bool {
     }
 }
 pub unsafe extern "C-unwind" fn no_spell_error() {
+    // SAFETY: static NUL-terminated error message literal.
     unsafe {
-        crate::message::emsg(c"E756: Spell checking is not possible".as_ptr().cast());
+        emsg(c"E756: Spell checking is not possible".as_ptr().cast());
     }
 }
 unsafe fn no_spell(w: *mut c_void) -> bool {
@@ -254,7 +276,8 @@ unsafe fn cat_line(buf: *mut u8, line: *mut u8, max: i32) {
         }
     }
 }
-pub(super) unsafe fn encoding() -> *mut u8 {
+pub unsafe fn encoding() -> *mut u8 {
+    // SAFETY: `p_enc_ptr` yields the live NUL-terminated encoding option string.
     unsafe {
         let p = *p_enc_ptr();
         if text::length(p) < 60 && core::ffi::CStr::from_ptr(p.cast()).to_bytes() != b"iso-8859-15"
@@ -266,7 +289,7 @@ pub(super) unsafe fn encoding() -> *mut u8 {
     }
 }
 unsafe fn byte_in_string(p: *mut u8, n: i32) -> bool {
-    use crate::ffi::libc_ext::strchr;
+    use reovim_base::libc_ext::strchr;
     unsafe {
         let first = *p;
         first != 0
@@ -301,10 +324,9 @@ unsafe fn initialize_table() {
         clear_table(&raw mut spelltab);
         for i in 128..256 {
             let f = fold(i as i32);
-            let u = mbyte::reovim_mb_toupper(i as i32, &raw const reovim_mbyte_host);
-            spelltab.upper[i] = mbyte::reovim_mb_isupper(i as i32, &raw const reovim_mbyte_host);
-            spelltab.word[i] = spelltab.upper[i]
-                || mbyte::reovim_mb_islower(i as i32, &raw const reovim_mbyte_host);
+            let u = mb_toupper(i as i32);
+            spelltab.upper[i] = mb_isupper(i as i32);
+            spelltab.word[i] = spelltab.upper[i] || mb_islower(i as i32);
             spelltab.fold[i] = if f < 256 { f as u8 } else { i as u8 };
             spelltab.capitals[i] = if u < 256 { u as u8 } else { i as u8 };
         }
@@ -482,28 +504,27 @@ unsafe fn word_end(start: *mut u8, w: *mut c_void) -> *mut u8 {
     }
 }
 unsafe fn valid_language(value: *const u8) -> bool {
-    unsafe {
-        options::reovim_valid_name(value, c".-_,@".as_ptr().cast(), option_host() as *const _)
-    }
+    // SAFETY: caller guarantees `value` is NUL-terminated.
+    unsafe { valid_name(value, c".-_,@".as_ptr().cast()) }
 }
 unsafe fn valid_file(value: *const u8) -> bool {
+    // SAFETY: caller guarantees `value` is NUL-terminated.
     unsafe {
         let mut name = [0; 4096];
         let mut p = value.cast_mut();
         while *p != 0 {
-            let n = options::reovim_copy_option_part(
+            let n = copy_option_part(
                 &mut p,
                 name.as_mut_ptr(),
                 4096,
                 c",".as_ptr().cast_mut().cast(),
-                option_host() as *const _,
             );
             if !(4..4092).contains(&n) || &name[n - 4..n] != b".add" {
                 return false;
             }
             let mut s = name.as_ptr();
             while *s != 0 {
-                if !text::reovim_text_fname((*s).into(), reovim_text_host.chartab()) {
+                if !text_fname((*s).into()) {
                     return false;
                 }
                 s = s.add(1);

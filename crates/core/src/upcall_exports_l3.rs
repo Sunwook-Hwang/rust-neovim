@@ -83,31 +83,168 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugtable_append(
 }
 
 /// # Safety
-/// Forwards `reovim_spell_casefold` for `reovim-text::spell_wordtree`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_casefold")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_casefold(
-    w: *const c_void,
-    p: *const u8,
-    n: i32,
-    b: *mut u8,
-    z: i32,
-) -> i32 {
-    // SAFETY: caller guarantees valid window pointer and input/output buffers.
-    unsafe { crate::spell::characters::reovim_spell_casefold(w, p, n, b, z) }
-}
-
-/// # Safety
-/// Forwards `reovim_spell_caps` for `reovim-text::spell_wordtree`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_caps")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_caps(w: *const u8, e: *const u8) -> i32 {
-    // SAFETY: caller guarantees `[w, e)` is a valid readable UTF-8 slice.
-    unsafe { crate::spell::characters::reovim_spell_caps(w, e) }
-}
-
-/// # Safety
 /// Forwards `reovim_spell_dictionary_open` for `reovim-text::spell_sugtable`.
 #[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_open")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_open() -> *mut c_void {
     // SAFETY: editor buffer table is initialized before building suggestion tables.
     unsafe { crate::spell::dictionary::reovim_spell_dictionary_open() }
+}
+
+/// # Safety
+/// Returns the live global `curbuf` pointer for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_curbuf_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void {
+    crate::spell::retired::curbuf_ptr()
+}
+
+/// # Safety
+/// Returns the live global `p_enc` pointer for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_p_enc_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_enc_ptr() -> *mut *mut u8 {
+    crate::spell::retired::p_enc_ptr()
+}
+
+/// # Safety
+/// Returns the live global `p_arshape` pointer for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_p_arshape_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_arshape_ptr() -> *mut i32 {
+    crate::spell::retired::p_arshape_ptr()
+}
+
+/// # Safety
+/// Returns the live global `p_tbidi` pointer for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_p_tbidi_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_tbidi_ptr() -> *mut i32 {
+    crate::spell::retired::p_tbidi_ptr()
+}
+
+/// # Safety
+/// Forwards `reovim_mb_isupper` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_mb_isupper")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_isupper(c: i32) -> bool {
+    // SAFETY: `reovim_mbyte_host` is a static live host table.
+    unsafe {
+        crate::value::mbyte::reovim_mb_isupper(
+            c,
+            &raw const crate::value::mbyte::retired::reovim_mbyte_host,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_mb_islower` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_mb_islower")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_islower(c: i32) -> bool {
+    // SAFETY: `reovim_mbyte_host` is a static live host table.
+    unsafe {
+        crate::value::mbyte::reovim_mb_islower(
+            c,
+            &raw const crate::value::mbyte::retired::reovim_mbyte_host,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_mb_toupper` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_mb_toupper")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_mb_toupper(c: i32) -> i32 {
+    // SAFETY: `reovim_mbyte_host` is a static live host table.
+    unsafe {
+        crate::value::mbyte::reovim_mb_toupper(
+            c,
+            &raw const crate::value::mbyte::retired::reovim_mbyte_host,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_utf_head_off` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_utf_head_off")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_head_off(
+    base: *const u8,
+    p: *const u8,
+) -> i32 {
+    // SAFETY: caller guarantees `base <= p` within a live UTF-8 buffer.
+    unsafe {
+        crate::value::mbyte::reovim_utf_head_off(
+            base,
+            p,
+            &raw const crate::value::mbyte::retired::reovim_mbyte_host,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_utf_class` with `reovim_unicode_property` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_utf_class")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_class(c: i32, chartab: *const u64) -> i32 {
+    // SAFETY: caller guarantees `chartab` points to the active buffer's character table.
+    unsafe {
+        reovim_base::unicode::reovim_utf_class(
+            c,
+            chartab,
+            crate::value::mbyte::retired::reovim_unicode_property,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `message::emsg` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_emsg")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_emsg(s: *const u8) {
+    // SAFETY: caller guarantees `s` is a valid NUL-terminated error message.
+    unsafe {
+        crate::message::emsg(s);
+    }
+}
+
+/// # Safety
+/// Forwards `options::reovim_valid_name` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_valid_name")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_valid_name(
+    val: *const u8,
+    list: *const u8,
+) -> bool {
+    // SAFETY: caller guarantees NUL-terminated `val` and `list`.
+    unsafe {
+        crate::options::reovim_valid_name(
+            val,
+            list,
+            &raw const crate::options::retired::REOVIM_OPTION_HOST.0,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `options::reovim_copy_option_part` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_copy_option_part")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_copy_option_part(
+    option: *mut *mut u8,
+    buf: *mut u8,
+    maxlen: usize,
+    sep_chars: *mut u8,
+) -> usize {
+    // SAFETY: caller guarantees valid option pointer, output buffer of `maxlen` bytes, and `sep_chars`.
+    unsafe {
+        crate::options::reovim_copy_option_part(
+            option,
+            buf,
+            maxlen,
+            sep_chars,
+            &raw const crate::options::retired::REOVIM_OPTION_HOST.0,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `text::reovim_text_fname` using `reovim_text_host` for `reovim-text::spell_characters`.
+#[unsafe(export_name = "reovim_upcall_l3_text_fname")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_text_fname(c: i32) -> bool {
+    // SAFETY: `reovim_text_host` is a static live host table.
+    unsafe {
+        reovim_base::text::reovim_text_fname(
+            c,
+            crate::value::expression::text::retired::reovim_text_host.chartab(),
+        )
+    }
 }

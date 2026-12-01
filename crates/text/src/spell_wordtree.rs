@@ -1,10 +1,9 @@
 //! Word-tree block storage, insertion and compression for building spell files.
 //! Nodes live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
+use crate::spell_characters::{reovim_spell_caps, reovim_spell_casefold};
 use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
-    reovim_upcall_l3_spell_caps as reovim_spell_caps,
-    reovim_upcall_l3_spell_casefold as reovim_spell_casefold,
     reovim_upcall_l3_spell_wordtree_compressed as reovim_spell_wordtree_compressed,
     reovim_upcall_l3_spell_wordtree_compressing as reovim_spell_wordtree_compressing,
     reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,

@@ -68,7 +68,7 @@ pub(super) use crate::screen::retired::reovim_screen_host;
 pub(super) use crate::search::patterns::retired::reovim_search_host;
 pub(super) use crate::syntax::reovim_syntax_host;
 pub(super) use crate::value::expression::text::retired::reovim_text_host;
-pub(super) use crate::value::mbyte::retired::{reovim_mbyte_host, reovim_unicode_property};
+pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 
 #[inline]
@@ -263,14 +263,7 @@ pub static mut first_lang: *mut Slang = ptr::null_mut();
 
 pub static mut int_wordlist: *mut u8 = ptr::null_mut();
 
-pub static mut spelltab: Table = Table {
-    word: [false; 256],
-    upper: [false; 256],
-    fold: [0; 256],
-    capitals: [0; 256],
-};
-
-pub static mut did_set_spelltab: bool = false;
+pub use reovim_text::spell_characters::{did_set_spelltab, spelltab};
 
 pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr().cast();
 

@@ -23,13 +23,23 @@ unsafe extern "C-unwind" {
         line: *mut u8,
         len: i32,
     ) -> bool;
-    pub fn reovim_upcall_l3_spell_casefold(
-        w: *const c_void,
-        p: *const u8,
-        n: i32,
-        b: *mut u8,
-        z: i32,
-    ) -> i32;
-    pub fn reovim_upcall_l3_spell_caps(w: *const u8, e: *const u8) -> i32;
     pub fn reovim_upcall_l3_spell_dictionary_open() -> *mut c_void;
+    pub fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void;
+    pub fn reovim_upcall_l3_p_enc_ptr() -> *mut *mut u8;
+    pub fn reovim_upcall_l3_p_arshape_ptr() -> *mut i32;
+    pub fn reovim_upcall_l3_p_tbidi_ptr() -> *mut i32;
+    pub fn reovim_upcall_l3_mb_isupper(c: i32) -> bool;
+    pub fn reovim_upcall_l3_mb_islower(c: i32) -> bool;
+    pub fn reovim_upcall_l3_mb_toupper(c: i32) -> i32;
+    pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
+    pub fn reovim_upcall_l3_utf_class(c: i32, chartab: *const u64) -> i32;
+    pub fn reovim_upcall_l3_emsg(s: *const u8);
+    pub fn reovim_upcall_l3_valid_name(val: *const u8, list: *const u8) -> bool;
+    pub fn reovim_upcall_l3_copy_option_part(
+        option: *mut *mut u8,
+        buf: *mut u8,
+        maxlen: usize,
+        sep_chars: *mut u8,
+    ) -> usize;
+    pub fn reovim_upcall_l3_text_fname(c: i32) -> bool;
 }

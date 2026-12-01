@@ -1,11 +1,14 @@
 //! SAL/SOFO phonetic rules retain dictionary ordering and Native output bounds.
-use super::{
-    characters::{self, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
-    models::{Language, SalItem, Slang},
-    retired::{curwin_ptr, reovim_allocation_host},
+use crate::{
+    spell_characters::{self as characters, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
+    spell_models::{Language, SalItem, Slang},
+    upcalls::reovim_upcall_l3_curwin_ptr as curwin_ptr,
 };
-use crate::{allocation, text, text_unicode, unicode};
 use core::{ffi::c_void, ptr};
+use reovim_base::{
+    allocation, garray::GArray, memory_retired::reovim_allocation_host, text, text_unicode,
+    unicode, utf8,
+};
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
@@ -20,7 +23,7 @@ unsafe fn word_wide(p: *const i32) -> bool {
 }
 unsafe fn char_advance(p: &mut *const u8) -> i32 {
     unsafe {
-        let (length, code) = crate::utf8::decode_with_length(*p);
+        let (length, code) = utf8::decode_with_length(*p);
         let length = if **p == 0 { 0 } else { length };
         *p = (*p).add(length);
         code
@@ -70,7 +73,7 @@ unsafe fn sofo(p: *mut Slang, input: *const u8, res: *mut u8) {
         *res.add(ri) = 0;
     }
 }
-use crate::ffi::libc_ext::strstr;
+use reovim_base::libc_ext::strstr;
 // Both rule searches compare the same two leading scalars before the remaining tail.
 #[inline]
 unsafe fn lead_matches(word: *const i32, lead: *const i32, len: usize) -> bool {
@@ -340,7 +343,7 @@ unsafe fn eval(word: *const u8) -> *mut u8 {
         let w = window();
         let syn = characters::syntax(w);
         if *field::<i32>(w, OFF_W_P_SPELL) != 0 && **field::<*const u8>(syn, OFF_B_P_SPL) != 0 {
-            let languages = field::<crate::garray::GArray>(syn, OFF_B_LANGP);
+            let languages = field::<GArray>(syn, OFF_B_LANGP);
             let mut i = 0;
             while i < (*languages).len {
                 let language = (*languages).data.cast::<Language>().add(i as usize);

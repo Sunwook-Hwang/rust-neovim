@@ -1,7 +1,7 @@
 //! Spell checking owners share the existing Unicode and option contracts.
 pub mod affix;
 pub mod builder;
-pub mod characters;
+pub use reovim_text::spell_characters as characters;
 pub mod commands;
 pub mod dictionary;
 pub mod file_read;
@@ -11,7 +11,7 @@ pub mod lookup;
 pub use reovim_text::spell_models as models;
 pub mod navigation;
 pub mod output;
-pub mod phonetic;
+pub use reovim_text::spell_phonetic as phonetic;
 pub mod retired;
 pub mod sugfile;
 pub mod suggest_command;
