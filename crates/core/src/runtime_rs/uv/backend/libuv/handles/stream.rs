@@ -21,21 +21,21 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct TcpId(pub(in crate::runtime_rs::uv) HandleId);
+pub struct TcpId(pub(in crate::runtime_rs::uv) HandleId);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct PipeId(pub(in crate::runtime_rs::uv) HandleId);
+pub struct PipeId(pub(in crate::runtime_rs::uv) HandleId);
 
-pub(crate) type StreamCompletion = Box<dyn FnOnce(UvResult<()>)>;
+pub type StreamCompletion = Box<dyn FnOnce(UvResult<()>)>;
 #[derive(Clone)]
-pub(crate) struct StreamRequest(Rc<Cell<bool>>);
+pub struct StreamRequest(Rc<Cell<bool>>);
 
 impl StreamRequest {
-    pub(crate) fn is_pending(&self) -> bool {
+    pub fn is_pending(&self) -> bool {
         self.0.get()
     }
 
-    pub(crate) fn same_request(&self, other: &Self) -> bool {
+    pub fn same_request(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
 }
@@ -212,7 +212,7 @@ impl Buffer {
     }
 }
 
-pub(crate) fn tcp_new() -> UvResult<TcpId> {
+pub fn tcp_new() -> UvResult<TcpId> {
     register_handle(HandleKind::Tcp, |loop_, tcp| {
         // SAFETY: register_handle provides a live loop and stable TCP storage.
         unsafe { ffi::uv_tcp_init(loop_, tcp) }
@@ -220,7 +220,7 @@ pub(crate) fn tcp_new() -> UvResult<TcpId> {
     .map(TcpId)
 }
 
-pub(crate) fn tcp_new_with_flags(flags: u32) -> UvResult<TcpId> {
+pub fn tcp_new_with_flags(flags: u32) -> UvResult<TcpId> {
     register_handle(HandleKind::Tcp, |loop_, tcp| {
         // SAFETY: register_handle supplies stable storage on the live main loop.
         unsafe { ffi::uv_tcp_init_ex(loop_, tcp, flags) }
@@ -228,7 +228,7 @@ pub(crate) fn tcp_new_with_flags(flags: u32) -> UvResult<TcpId> {
     .map(TcpId)
 }
 
-pub(crate) fn tcp_family_flag(name: &str) -> Option<u32> {
+pub fn tcp_family_flag(name: &str) -> Option<u32> {
     Some(match name {
         "unix" => 1,
         "inet" => 2,
@@ -257,7 +257,7 @@ pub(crate) fn tcp_family_flag(name: &str) -> Option<u32> {
     })
 }
 
-pub(crate) fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
+pub fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> {
     let mut storage = SocketStorage([0; 128]);
     let address = storage.0.as_mut_ptr().cast();
     // SAFETY: the host is a C string and the buffer is valid for either sockaddr type.
@@ -273,7 +273,7 @@ pub(crate) fn parse_tcp_address(host: &CStr, port: i32) -> UvResult<SocketAddr> 
     unsafe { decode_sockaddr(storage.ptr(), len) }.ok_or(INVALID)
 }
 
-pub(crate) fn tcp_bind(id: TcpId, address: SocketAddr) -> UvResult<()> {
+pub fn tcp_bind(id: TcpId, address: SocketAddr) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     let address = SocketStorage::for_address(address)?;
     // SAFETY: the registry keeps handle live, and address lives through bind.
@@ -292,21 +292,21 @@ fn tcp_name(
     unsafe { decode_sockaddr(address.ptr(), len as usize) }.ok_or(INVALID)
 }
 
-pub(crate) fn tcp_getsockname(id: TcpId) -> UvResult<SocketAddr> {
+pub fn tcp_getsockname(id: TcpId) -> UvResult<SocketAddr> {
     tcp_name(id, |handle, address, len| {
         // SAFETY: tcp_name validates the handle and supplies a sockaddr_storage output.
         unsafe { ffi::uv_tcp_getsockname(handle, address, len) }
     })
 }
 
-pub(crate) fn tcp_getpeername(id: TcpId) -> UvResult<SocketAddr> {
+pub fn tcp_getpeername(id: TcpId) -> UvResult<SocketAddr> {
     tcp_name(id, |handle, address, len| {
         // SAFETY: tcp_name validates the handle and supplies a sockaddr_storage output.
         unsafe { ffi::uv_tcp_getpeername(handle, address, len) }
     })
 }
 
-pub(crate) fn tcp_get_write_queue_size(id: TcpId) -> UvResult<usize> {
+pub fn tcp_get_write_queue_size(id: TcpId) -> UvResult<usize> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     // SAFETY: the registry validated a live TCP stream on the main loop.
     Ok(unsafe { ffi::uv_stream_get_write_queue_size(handle) })
@@ -350,7 +350,7 @@ fn listen(
     )
 }
 
-pub(crate) fn tcp_listen(
+pub fn tcp_listen(
     id: TcpId,
     backlog: i32,
     callback: impl FnMut(UvResult<()>) + 'static,
@@ -358,7 +358,7 @@ pub(crate) fn tcp_listen(
     listen(id.0, HandleKind::Tcp, backlog, callback)
 }
 
-pub(crate) fn pipe_listen(
+pub fn pipe_listen(
     id: PipeId,
     backlog: i32,
     callback: impl FnMut(UvResult<()>) + 'static,
@@ -381,15 +381,15 @@ fn accept(
     status(unsafe { ffi::uv_accept(server, client) })
 }
 
-pub(crate) fn tcp_accept(server: TcpId, client: TcpId) -> UvResult<()> {
+pub fn tcp_accept(server: TcpId, client: TcpId) -> UvResult<()> {
     accept(server.0, HandleKind::Tcp, client.0, HandleKind::Tcp)
 }
 
-pub(crate) fn pipe_accept(server: PipeId, client: PipeId) -> UvResult<()> {
+pub fn pipe_accept(server: PipeId, client: PipeId) -> UvResult<()> {
     accept(server.0, HandleKind::Pipe, client.0, HandleKind::Pipe)
 }
 
-pub(crate) fn pipe_accept_tcp(server: PipeId, client: TcpId) -> UvResult<()> {
+pub fn pipe_accept_tcp(server: PipeId, client: TcpId) -> UvResult<()> {
     accept(server.0, HandleKind::Pipe, client.0, HandleKind::Tcp)
 }
 
@@ -410,7 +410,7 @@ fn connect(id: TcpId, address: SocketAddr, completion: Completion) -> UvResult<(
     })
 }
 
-pub(crate) fn tcp_connect(
+pub fn tcp_connect(
     id: TcpId,
     address: SocketAddr,
     callback: impl FnOnce(UvResult<()>) + 'static,
@@ -418,7 +418,7 @@ pub(crate) fn tcp_connect(
     connect(id, address, Completion::untracked(Some(Box::new(callback))))
 }
 
-pub(crate) fn tcp_connect_tracked(
+pub fn tcp_connect_tracked(
     id: TcpId,
     address: SocketAddr,
     callback: StreamCompletion,
@@ -428,11 +428,11 @@ pub(crate) fn tcp_connect_tracked(
     })
 }
 
-pub(crate) fn pipe_new() -> UvResult<PipeId> {
+pub fn pipe_new() -> UvResult<PipeId> {
     pipe_new_with_ipc(false)
 }
 
-pub(crate) fn pipe_new_with_ipc(ipc: bool) -> UvResult<PipeId> {
+pub fn pipe_new_with_ipc(ipc: bool) -> UvResult<PipeId> {
     register_handle(HandleKind::Pipe, |loop_, pipe| {
         // SAFETY: register_handle provides a live loop and stable pipe storage.
         unsafe { ffi::uv_pipe_init(loop_, pipe, i32::from(ipc)) }
@@ -440,13 +440,13 @@ pub(crate) fn pipe_new_with_ipc(ipc: bool) -> UvResult<PipeId> {
     .map(PipeId)
 }
 
-pub(crate) fn pipe_open(id: PipeId, fd: i32) -> UvResult<()> {
+pub fn pipe_open(id: PipeId, fd: i32) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: the registry keeps handle live. Libuv validates and takes the descriptor on success.
     status(unsafe { ffi::uv_pipe_open(handle, fd) })
 }
 
-pub(crate) fn pipe_bind(id: PipeId, name: &CStr) -> UvResult<()> {
+pub fn pipe_bind(id: PipeId, name: &CStr) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: the registry retains the live pipe, and bind borrows the name for this call.
     status(unsafe { ffi::uv_pipe_bind2(handle, name.as_ptr().cast(), name.to_bytes().len(), 0) })
@@ -469,7 +469,7 @@ fn connect_pipe(id: PipeId, name: &CStr, flags: u32, completion: Completion) -> 
     })
 }
 
-pub(crate) fn pipe_connect(
+pub fn pipe_connect(
     id: PipeId,
     name: &CStr,
     callback: impl FnOnce(UvResult<()>) + 'static,
@@ -482,7 +482,7 @@ pub(crate) fn pipe_connect(
     )
 }
 
-pub(crate) fn pipe_connect_tracked(
+pub fn pipe_connect_tracked(
     id: PipeId,
     name: &CStr,
     callback: Option<StreamCompletion>,
@@ -623,33 +623,29 @@ fn shutdown(id: HandleId, kind: HandleKind, completion: Completion) -> UvResult<
     })
 }
 
-pub(crate) fn tcp_read_start(
+pub fn tcp_read_start(
     id: TcpId,
     callback: impl FnMut(UvResult<Option<&[u8]>>) + 'static,
 ) -> UvResult<()> {
     read_start(id.0, HandleKind::Tcp, callback)
 }
 
-pub(crate) fn pipe_read_start(
+pub fn pipe_read_start(
     id: PipeId,
     callback: impl FnMut(UvResult<Option<&[u8]>>) + 'static,
 ) -> UvResult<()> {
     read_start(id.0, HandleKind::Pipe, callback)
 }
 
-pub(crate) fn tcp_read_stop(id: TcpId) -> UvResult<()> {
+pub fn tcp_read_stop(id: TcpId) -> UvResult<()> {
     read_stop(id.0, HandleKind::Tcp)
 }
 
-pub(crate) fn pipe_read_stop(id: PipeId) -> UvResult<()> {
+pub fn pipe_read_stop(id: PipeId) -> UvResult<()> {
     read_stop(id.0, HandleKind::Pipe)
 }
 
-pub(crate) fn tcp_write(
-    id: TcpId,
-    bytes: &[u8],
-    callback: Option<StreamCompletion>,
-) -> UvResult<()> {
+pub fn tcp_write(id: TcpId, bytes: &[u8], callback: Option<StreamCompletion>) -> UvResult<()> {
     write(
         id.0,
         HandleKind::Tcp,
@@ -658,7 +654,7 @@ pub(crate) fn tcp_write(
     )
 }
 
-pub(crate) fn tcp_write_tracked(
+pub fn tcp_write_tracked(
     id: TcpId,
     bytes: &[u8],
     callback: Option<StreamCompletion>,
@@ -668,7 +664,7 @@ pub(crate) fn tcp_write_tracked(
     })
 }
 
-pub(crate) fn pipe_write_tracked(
+pub fn pipe_write_tracked(
     id: PipeId,
     bytes: &[u8],
     callback: Option<StreamCompletion>,
@@ -678,11 +674,7 @@ pub(crate) fn pipe_write_tracked(
     })
 }
 
-pub(crate) fn pipe_write(
-    id: PipeId,
-    bytes: &[u8],
-    callback: Option<StreamCompletion>,
-) -> UvResult<()> {
+pub fn pipe_write(id: PipeId, bytes: &[u8], callback: Option<StreamCompletion>) -> UvResult<()> {
     write(
         id.0,
         HandleKind::Pipe,
@@ -691,10 +683,7 @@ pub(crate) fn pipe_write(
     )
 }
 
-pub(crate) fn tcp_shutdown(
-    id: TcpId,
-    callback: impl FnOnce(UvResult<()>) + 'static,
-) -> UvResult<()> {
+pub fn tcp_shutdown(id: TcpId, callback: impl FnOnce(UvResult<()>) + 'static) -> UvResult<()> {
     shutdown(
         id.0,
         HandleKind::Tcp,
@@ -702,7 +691,7 @@ pub(crate) fn tcp_shutdown(
     )
 }
 
-pub(crate) fn tcp_shutdown_tracked(
+pub fn tcp_shutdown_tracked(
     id: TcpId,
     callback: Option<StreamCompletion>,
 ) -> UvResult<StreamRequest> {
@@ -711,7 +700,7 @@ pub(crate) fn tcp_shutdown_tracked(
     })
 }
 
-pub(crate) fn pipe_shutdown_tracked(
+pub fn pipe_shutdown_tracked(
     id: PipeId,
     callback: Option<StreamCompletion>,
 ) -> UvResult<StreamRequest> {
@@ -720,10 +709,7 @@ pub(crate) fn pipe_shutdown_tracked(
     })
 }
 
-pub(crate) fn pipe_shutdown(
-    id: PipeId,
-    callback: impl FnOnce(UvResult<()>) + 'static,
-) -> UvResult<()> {
+pub fn pipe_shutdown(id: PipeId, callback: impl FnOnce(UvResult<()>) + 'static) -> UvResult<()> {
     shutdown(
         id.0,
         HandleKind::Pipe,
@@ -731,47 +717,47 @@ pub(crate) fn pipe_shutdown(
     )
 }
 
-pub(crate) fn tcp_is_closing(id: TcpId) -> bool {
+pub fn tcp_is_closing(id: TcpId) -> bool {
     is_closing_handle(id.0, HandleKind::Tcp)
 }
 
-pub(crate) fn pipe_is_closing(id: PipeId) -> bool {
+pub fn pipe_is_closing(id: PipeId) -> bool {
     is_closing_handle(id.0, HandleKind::Pipe)
 }
 
-pub(crate) fn tcp_close(id: TcpId) {
+pub fn tcp_close(id: TcpId) {
     close_handle(id.0, HandleKind::Tcp);
 }
 
-pub(crate) fn pipe_close(id: PipeId) {
+pub fn pipe_close(id: PipeId) {
     close_handle(id.0, HandleKind::Pipe);
 }
 
-pub(crate) fn tcp_open(id: TcpId, sock: i32) -> UvResult<()> {
+pub fn tcp_open(id: TcpId, sock: i32) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
     status(unsafe { ffi::uv_tcp_open(handle, sock) })
 }
 
-pub(crate) fn tcp_nodelay(id: TcpId, enable: bool) -> UvResult<()> {
+pub fn tcp_nodelay(id: TcpId, enable: bool) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
     status(unsafe { ffi::uv_tcp_nodelay(handle, i32::from(enable)) })
 }
 
-pub(crate) fn tcp_keepalive(id: TcpId, enable: bool, delay: u32) -> UvResult<()> {
+pub fn tcp_keepalive(id: TcpId, enable: bool, delay: u32) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
     status(unsafe { ffi::uv_tcp_keepalive(handle, i32::from(enable), delay) })
 }
 
-pub(crate) fn tcp_simultaneous_accepts(id: TcpId, enable: bool) -> UvResult<()> {
+pub fn tcp_simultaneous_accepts(id: TcpId, enable: bool) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry.
     status(unsafe { ffi::uv_tcp_simultaneous_accepts(handle, i32::from(enable)) })
 }
 
-pub(crate) fn tcp_close_reset(id: TcpId) -> UvResult<()> {
+pub fn tcp_close_reset(id: TcpId) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     // SAFETY: `handle` is a live `uv_tcp_t` owned by the registry; passing None avoids
     // double-freeing since the registry's `close_handle` frees storage on normal drop.
@@ -779,37 +765,37 @@ pub(crate) fn tcp_close_reset(id: TcpId) -> UvResult<()> {
     status(rc)
 }
 
-pub(crate) fn tcp_set_blocking(id: TcpId, blocking: bool) -> UvResult<()> {
+pub fn tcp_set_blocking(id: TcpId, blocking: bool) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Tcp)?;
     // SAFETY: `handle` is a live `uv_tcp_t` (subtype of `uv_stream_t`).
     status(unsafe { ffi::uv_stream_set_blocking(handle, i32::from(blocking)) })
 }
 
-pub(crate) fn pipe_set_blocking(id: PipeId, blocking: bool) -> UvResult<()> {
+pub fn pipe_set_blocking(id: PipeId, blocking: bool) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: `handle` is a live `uv_pipe_t` (subtype of `uv_stream_t`).
     status(unsafe { ffi::uv_stream_set_blocking(handle, i32::from(blocking)) })
 }
 
-pub(crate) fn pipe_get_write_queue_size(id: PipeId) -> UvResult<usize> {
+pub fn pipe_get_write_queue_size(id: PipeId) -> UvResult<usize> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: `handle` is a live `uv_pipe_t` (subtype of `uv_stream_t`).
     Ok(unsafe { ffi::uv_stream_get_write_queue_size(handle) })
 }
 
-pub(crate) fn pipe_bind2(id: PipeId, name: &[u8], flags: u32) -> UvResult<()> {
+pub fn pipe_bind2(id: PipeId, name: &[u8], flags: u32) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: `handle` is a live `uv_pipe_t` and `name` is a readable byte slice.
     status(unsafe { ffi::uv_pipe_bind2(handle, name.as_ptr().cast(), name.len(), flags) })
 }
 
-pub(crate) fn pipe_chmod(id: PipeId, flags: i32) -> UvResult<()> {
+pub fn pipe_chmod(id: PipeId, flags: i32) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
     status(unsafe { ffi::uv_pipe_chmod(handle, flags) })
 }
 
-pub(crate) fn pipe_connect2(
+pub fn pipe_connect2(
     id: PipeId,
     name: &[u8],
     flags: u32,
@@ -821,7 +807,7 @@ pub(crate) fn pipe_connect2(
     })
 }
 
-pub(crate) fn pipe_getsockname(id: PipeId) -> UvResult<Vec<u8>> {
+pub fn pipe_getsockname(id: PipeId) -> UvResult<Vec<u8>> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     let mut buf = [0u8; 2048];
     let mut len = buf.len();
@@ -830,7 +816,7 @@ pub(crate) fn pipe_getsockname(id: PipeId) -> UvResult<Vec<u8>> {
     Ok(buf[..len].to_vec())
 }
 
-pub(crate) fn pipe_getpeername(id: PipeId) -> UvResult<Vec<u8>> {
+pub fn pipe_getpeername(id: PipeId) -> UvResult<Vec<u8>> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     let mut buf = [0u8; 2048];
     let mut len = buf.len();
@@ -839,20 +825,20 @@ pub(crate) fn pipe_getpeername(id: PipeId) -> UvResult<Vec<u8>> {
     Ok(buf[..len].to_vec())
 }
 
-pub(crate) fn pipe_pending_count(id: PipeId) -> UvResult<i32> {
+pub fn pipe_pending_count(id: PipeId) -> UvResult<i32> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
     Ok(unsafe { ffi::uv_pipe_pending_count(handle) })
 }
 
-pub(crate) fn pipe_pending_instances(id: PipeId, count: i32) -> UvResult<()> {
+pub fn pipe_pending_instances(id: PipeId, count: i32) -> UvResult<()> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
     unsafe { ffi::uv_pipe_pending_instances(handle, count) };
     Ok(())
 }
 
-pub(crate) fn pipe_pending_type(id: PipeId) -> UvResult<Option<&'static str>> {
+pub fn pipe_pending_type(id: PipeId) -> UvResult<Option<&'static str>> {
     let handle = handle_ptr(id.0, HandleKind::Pipe)?;
     // SAFETY: `handle` is a live `uv_pipe_t` owned by the registry.
     let kind = unsafe { ffi::uv_pipe_pending_type(handle) };

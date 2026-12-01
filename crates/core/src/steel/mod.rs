@@ -47,7 +47,7 @@ pub(crate) use steel::{SteelErr, SteelVal};
 
 /// Link-time upcall target invoked once by `startup::entry` before sourcing `init.scm`.
 #[unsafe(export_name = "reovim_upcall_l10_register_editor_hooks")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l10_register_editor_hooks() {
+pub unsafe extern "C-unwind" fn reovim_upcall_l10_register_editor_hooks() {
     register_editor_hooks();
 }
 

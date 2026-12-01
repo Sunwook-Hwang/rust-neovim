@@ -11,26 +11,26 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct FsEventId(HandleId);
+pub struct FsEventId(HandleId);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct FsEventFlags {
-    pub(crate) watch_entry: bool,
-    pub(crate) stat: bool,
-    pub(crate) recursive: bool,
+pub struct FsEventFlags {
+    pub watch_entry: bool,
+    pub stat: bool,
+    pub recursive: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct FsEventKind {
-    pub(crate) rename: bool,
-    pub(crate) change: bool,
+pub struct FsEventKind {
+    pub rename: bool,
+    pub change: bool,
 }
 
-pub(crate) type FsEventResult = UvResult<(Option<OsString>, FsEventKind)>;
+pub type FsEventResult = UvResult<(Option<OsString>, FsEventKind)>;
 
 const KIND: HandleKind = HandleKind::FsEvent;
 
-pub(crate) fn fs_event_new() -> UvResult<FsEventId> {
+pub fn fs_event_new() -> UvResult<FsEventId> {
     register_handle(KIND, |loop_, handle| {
         // SAFETY: register_handle provides a live loop and stable watcher storage.
         unsafe { ffi::uv_fs_event_init(loop_, handle) }
@@ -92,7 +92,7 @@ unsafe extern "C" fn changed(handle: *mut c_void, filename: *const c_char, event
     });
 }
 
-pub(crate) fn fs_event_start(
+pub fn fs_event_start(
     id: FsEventId,
     path: &Path,
     flags: FsEventFlags,
@@ -112,14 +112,14 @@ pub(crate) fn fs_event_start(
     )
 }
 
-pub(crate) fn fs_event_stop(id: FsEventId) -> UvResult<()> {
+pub fn fs_event_stop(id: FsEventId) -> UvResult<()> {
     let handle = handle_ptr(id.0, KIND)?;
     // SAFETY: the registry owns the active handle.
     status(unsafe { ffi::uv_fs_event_stop(handle) })?;
     update_callback(id.0, KIND, |entry| &mut entry.event, None)
 }
 
-pub(crate) fn fs_event_getpath(id: FsEventId) -> UvResult<Vec<u8>> {
+pub fn fs_event_getpath(id: FsEventId) -> UvResult<Vec<u8>> {
     let handle = handle_ptr(id.0, KIND)?;
     let mut size = 4096usize;
     let mut buf = vec![0u8; size];
@@ -130,10 +130,10 @@ pub(crate) fn fs_event_getpath(id: FsEventId) -> UvResult<Vec<u8>> {
     Ok(buf)
 }
 
-pub(crate) fn fs_event_is_closing(id: FsEventId) -> bool {
+pub fn fs_event_is_closing(id: FsEventId) -> bool {
     is_closing_handle(id.0, KIND)
 }
 
-pub(crate) fn fs_event_close(id: FsEventId) {
+pub fn fs_event_close(id: FsEventId) {
     close_handle(id.0, KIND);
 }

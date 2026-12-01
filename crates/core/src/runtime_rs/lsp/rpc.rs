@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::json::{Json, JsonMap};
 
 /// `vim.lsp.protocol.ErrorCodes`.
-pub(crate) const ERROR_CODES: &[(&str, i64)] = &[
+pub const ERROR_CODES: &[(&str, i64)] = &[
     ("ParseError", -32700),
     ("InvalidRequest", -32600),
     ("MethodNotFound", -32601),
@@ -19,11 +19,11 @@ pub(crate) const ERROR_CODES: &[(&str, i64)] = &[
     ("RequestFailed", -32803),
 ];
 
-pub(crate) const METHOD_NOT_FOUND: i64 = -32601;
-pub(crate) const INTERNAL_ERROR: i64 = -32603;
-pub(crate) const REQUEST_CANCELLED: i64 = -32800;
+pub const METHOD_NOT_FOUND: i64 = -32601;
+pub const INTERNAL_ERROR: i64 = -32603;
+pub const REQUEST_CANCELLED: i64 = -32800;
 
-pub(crate) fn error_code_name(code: i64) -> Option<&'static str> {
+pub fn error_code_name(code: i64) -> Option<&'static str> {
     ERROR_CODES
         .iter()
         .find(|(_, c)| *c == code)
@@ -32,7 +32,7 @@ pub(crate) fn error_code_name(code: i64) -> Option<&'static str> {
 
 /// `vim.lsp.client_errors`: `rpc.lua` kinds 1..=7 plus the four `lsp.lua` adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClientErrorKind {
+pub enum ClientErrorKind {
     InvalidServerMessage = 1,
     InvalidServerJson = 2,
     NoResultCallbackFound = 3,
@@ -47,7 +47,7 @@ pub(crate) enum ClientErrorKind {
 }
 
 impl ClientErrorKind {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::InvalidServerMessage => "INVALID_SERVER_MESSAGE",
             Self::InvalidServerJson => "INVALID_SERVER_JSON",
@@ -65,7 +65,7 @@ impl ClientErrorKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum RequestId {
+pub enum RequestId {
     Int(i64),
     Str(String),
 }
@@ -88,15 +88,15 @@ impl RequestId {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ResponseError {
-    pub(crate) code: i64,
-    pub(crate) message: String,
-    pub(crate) data: Option<Json>,
+pub struct ResponseError {
+    pub code: i64,
+    pub message: String,
+    pub data: Option<Json>,
 }
 
 impl ResponseError {
     /// `vim.lsp.rpc.rpc_response_error`: the message defaults to the code name.
-    pub(crate) fn new(code: i64, message: Option<String>) -> ResponseError {
+    pub fn new(code: i64, message: Option<String>) -> ResponseError {
         let name = error_code_name(code).unwrap_or("UnknownErrorCode");
         ResponseError {
             code,
@@ -105,7 +105,7 @@ impl ResponseError {
         }
     }
 
-    pub(crate) fn to_json(&self) -> Json {
+    pub fn to_json(&self) -> Json {
         self.clone().into_json()
     }
 
@@ -143,7 +143,7 @@ impl ResponseError {
 
 /// One decoded JSON-RPC message. `params: None` means the key was absent.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Message {
+pub enum Message {
     Request {
         id: RequestId,
         method: String,
@@ -168,7 +168,7 @@ fn take_field(pairs: &mut Vec<(String, Json)>, key: &str) -> Option<Json> {
 impl Message {
     /// Classifies a decoded body the way `Client:handle_body` does.
     /// `Err` hands the value back for `INVALID_SERVER_MESSAGE`.
-    pub(crate) fn from_json(value: Json) -> Result<Message, Json> {
+    pub fn from_json(value: Json) -> Result<Message, Json> {
         let Json::Object(_) = &value else {
             return Err(value);
         };
@@ -232,7 +232,7 @@ impl Message {
         Err(value)
     }
 
-    pub(crate) fn to_json(&self) -> Json {
+    pub fn to_json(&self) -> Json {
         self.clone().into_json()
     }
 
@@ -264,17 +264,16 @@ impl Message {
     }
 
     /// The message as `Content-Length` framed bytes.
-    pub(crate) fn framed(self) -> Framed {
+    pub fn framed(self) -> Framed {
         Framed::json(&self.into_json())
     }
 }
 
 /// Test hook: document-sized copies made on the outgoing path (full text built,
 /// params cloned, body encoded, frame assembled, LspNotify data converted).
-pub(crate) static TEXT_COPIES: core::sync::atomic::AtomicU64 =
-    core::sync::atomic::AtomicU64::new(0);
+pub static TEXT_COPIES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-pub(crate) fn count_copy(n: u64) {
+pub fn count_copy(n: u64) {
     TEXT_COPIES.fetch_add(n, core::sync::atomic::Ordering::Relaxed);
 }
 
@@ -292,19 +291,19 @@ pub fn dump_send_stats() {
 const HEADER_ROOM: usize = "Content-Length: 18446744073709551615\r\n\r\n".len();
 
 /// A framed message: header and body in one buffer, encoded in place.
-pub(crate) struct Framed {
+pub struct Framed {
     buf: String,
     start: usize,
 }
 
 impl Framed {
     /// Encodes `value` once, after room for the header, then writes the header in front.
-    pub(crate) fn json(value: &Json) -> Self {
+    pub fn json(value: &Json) -> Self {
         Self::build(&mut |out| value.encode_into(out))
     }
 
     /// A notification framed from borrowed params (no `Message`, no params copy).
-    pub(crate) fn notification(method: &str, params: Option<&Json>) -> Self {
+    pub fn notification(method: &str, params: Option<&Json>) -> Self {
         Self::build(&mut |out| {
             out.push_str("{\"jsonrpc\":\"2.0\",\"method\":");
             Json::encode_str_into(method, out);
@@ -327,20 +326,20 @@ impl Framed {
         Self { buf, start }
     }
 
-    pub(crate) fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8] {
         &self.buf.as_bytes()[self.start..]
     }
 }
 
 /// `format_message_with_content_length`.
-pub(crate) fn frame(body: &str) -> Vec<u8> {
+pub fn frame(body: &str) -> Vec<u8> {
     let mut out = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
     out.extend_from_slice(body.as_bytes());
     out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FrameError {
+pub enum FrameError {
     NoContentLength(String),
     BadContentLength(String),
 }
@@ -348,7 +347,7 @@ pub(crate) enum FrameError {
 /// Incremental reader for `Content-Length` framed bodies (`request_parser_loop`).
 /// After a header error it yields nothing more, like upstream's dead coroutine.
 #[derive(Default)]
-pub(crate) struct Framer {
+pub struct Framer {
     buf: Vec<u8>,
     /// Bytes before `start` are consumed; compacted once per `feed`.
     start: usize,
@@ -359,7 +358,7 @@ pub(crate) struct Framer {
 impl Framer {
     /// Feeds one chunk and returns every body it completed, in order.
     /// An `Err` is always last.
-    pub(crate) fn feed(&mut self, chunk: &[u8]) -> Vec<Result<Vec<u8>, FrameError>> {
+    pub fn feed(&mut self, chunk: &[u8]) -> Vec<Result<Vec<u8>, FrameError>> {
         let mut out = Vec::new();
         if self.dead {
             return out;
@@ -437,7 +436,7 @@ fn content_length(header: &[u8]) -> Result<usize, FrameError> {
 
 /// What the owner must do with one framed body, decided by `RpcClient::on_body`.
 #[derive(Debug)]
-pub(crate) enum Incoming<C> {
+pub enum Incoming<C> {
     Request {
         id: RequestId,
         method: String,
@@ -464,7 +463,7 @@ pub(crate) enum Incoming<C> {
 
 /// Request id counter and pending-callback table of one connection.
 /// `C` is whatever the owner wants back when the reply arrives.
-pub(crate) struct RpcClient<C> {
+pub struct RpcClient<C> {
     message_index: i64,
     callbacks: HashMap<i64, C>,
 }
@@ -480,16 +479,16 @@ impl<C> Default for RpcClient<C> {
 
 impl<C> RpcClient<C> {
     /// Allocates the next id. Upstream bumps the index even when the send then fails.
-    pub(crate) fn next_id(&mut self) -> i64 {
+    pub fn next_id(&mut self) -> i64 {
         self.message_index += 1;
         self.message_index
     }
 
-    pub(crate) fn register(&mut self, id: i64, callback: C) {
+    pub fn register(&mut self, id: i64, callback: C) {
         self.callbacks.insert(id, callback);
     }
 
-    pub(crate) fn on_body(&mut self, body: &[u8]) -> Incoming<C> {
+    pub fn on_body(&mut self, body: &[u8]) -> Incoming<C> {
         let decoded = match Json::parse(body) {
             Ok(value) => value,
             Err(err) => {

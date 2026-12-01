@@ -5,7 +5,7 @@ use crate::runtime_rs::lsp::inspect::inspect;
 use crate::runtime_rs::lsp::log;
 
 /// Bytes, EOF or a read error from a client's server. Call at a safe point.
-pub(crate) fn on_read(id: ClientId, event: ReadEvent) {
+pub fn on_read(id: ClientId, event: ReadEvent) {
     match event {
         ReadEvent::Data(bytes) => {
             let Some(frames) = with_client(id, |c| c.framer.feed(&bytes)) else {
@@ -210,7 +210,7 @@ fn run_server_request(id: ClientId, request_id: RequestId, method: &str, params:
 }
 
 /// `Client:write_error`.
-pub(super) fn write_error(id: ClientId, kind: ClientErrorKind, err: &Json) {
+pub fn write_error(id: ClientId, kind: ClientErrorKind, err: &Json) {
     let Some(name) = with_client(id, |c| c.name.clone()) else {
         return;
     };
@@ -228,7 +228,7 @@ pub(super) fn write_error(id: ClientId, kind: ClientErrorKind, err: &Json) {
 }
 
 /// `Client:_on_error`.
-pub(super) fn on_error(id: ClientId, kind: ClientErrorKind, err: &Json) {
+pub fn on_error(id: ClientId, kind: ClientErrorKind, err: &Json) {
     write_error(id, kind, err);
     let Some((name, cb)) = with_client(id, |c| (c.name.clone(), c.config.on_error.clone())) else {
         return;
@@ -247,7 +247,7 @@ pub(super) fn on_error(id: ClientId, kind: ClientErrorKind, err: &Json) {
 }
 
 /// The server process exited (`Client:_on_exit`). Call at a safe point.
-pub(crate) fn on_exit(id: ClientId, code: i64, signal: i32) {
+pub fn on_exit(id: ClientId, code: i64, signal: i32) {
     let Some((callbacks, name)) = with_client(id, |c| {
         c.shutdown_timer = None;
         (c.config.on_exit.clone().unwrap_or_default(), c.name.clone())

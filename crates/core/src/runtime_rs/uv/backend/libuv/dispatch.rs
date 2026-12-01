@@ -28,7 +28,7 @@ unsafe extern "C" fn dispatch(args: *mut *mut c_void) {
     });
 }
 
-pub(crate) fn schedule(callback: impl FnOnce() + 'static) -> UvResult<()> {
+pub fn schedule(callback: impl FnOnce() + 'static) -> UvResult<()> {
     handles::with_loop(|_| {
         let id = SCHEDULED.with(|scheduled| {
             let mut scheduled = scheduled.borrow_mut();
@@ -58,13 +58,13 @@ pub(crate) fn schedule(callback: impl FnOnce() + 'static) -> UvResult<()> {
     })
 }
 
-pub(crate) fn discard_scheduled() {
+pub fn discard_scheduled() {
     let callbacks =
         SCHEDULED.with(|scheduled| std::mem::take(&mut scheduled.borrow_mut().callbacks));
     drop(callbacks);
 }
 
-pub(crate) fn poll_main(timeout_ms: i64) -> UvResult<bool> {
+pub fn poll_main(timeout_ms: i64) -> UvResult<bool> {
     handles::with_loop(|_| {
         let editor_loop = raw_main_loop();
         // SAFETY: the live main-loop registry guarantees access on this thread. Recursive poll
@@ -100,6 +100,6 @@ pub(crate) fn poll_main(timeout_ms: i64) -> UvResult<bool> {
     })
 }
 
-pub(crate) fn ensure_main_loop() -> UvResult<()> {
+pub fn ensure_main_loop() -> UvResult<()> {
     handles::with_loop(|_| Ok(()))
 }

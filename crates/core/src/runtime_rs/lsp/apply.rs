@@ -73,7 +73,7 @@ fn with_count(text: String, count: i64) -> String {
 }
 
 /// `vim.lsp.util.apply_text_edits(text_edits, bufnr, position_encoding, change_annotations)`.
-pub(crate) fn apply_text_edits(
+pub fn apply_text_edits(
     text_edits: &[Json],
     buf: i64,
     enc: OffsetEncoding,
@@ -551,7 +551,7 @@ fn set_listed(buf: i64) -> Result<(), String> {
 }
 
 /// `vim.lsp.util.apply_workspace_edit(workspace_edit, position_encoding)`.
-pub(crate) fn apply_workspace_edit(edit: &Json, enc: Option<OffsetEncoding>) -> Result<(), String> {
+pub fn apply_workspace_edit(edit: &Json, enc: Option<OffsetEncoding>) -> Result<(), String> {
     let Some(enc) = enc else {
         notify_once(
             "apply_workspace_edit must be called with valid position encoding",

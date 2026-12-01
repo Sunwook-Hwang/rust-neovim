@@ -3,7 +3,7 @@
 use super::json::Json;
 
 /// `protocol.SymbolKind`, indexed by value - 1.
-pub(crate) const SYMBOL_KIND: &[&str] = &[
+pub const SYMBOL_KIND: &[&str] = &[
     "File",
     "Module",
     "Namespace",
@@ -33,7 +33,7 @@ pub(crate) const SYMBOL_KIND: &[&str] = &[
 ];
 
 /// `protocol.CompletionItemKind`, indexed by value - 1.
-pub(crate) const COMPLETION_ITEM_KIND: &[&str] = &[
+pub const COMPLETION_ITEM_KIND: &[&str] = &[
     "Text",
     "Method",
     "Function",
@@ -61,11 +61,11 @@ pub(crate) const COMPLETION_ITEM_KIND: &[&str] = &[
     "TypeParameter",
 ];
 
-pub(crate) fn symbol_kind_name(kind: i64) -> Option<&'static str> {
+pub fn symbol_kind_name(kind: i64) -> Option<&'static str> {
     table_name(SYMBOL_KIND, kind)
 }
 
-pub(crate) fn completion_item_kind_name(kind: i64) -> Option<&'static str> {
+pub fn completion_item_kind_name(kind: i64) -> Option<&'static str> {
     table_name(COMPLETION_ITEM_KIND, kind)
 }
 
@@ -149,7 +149,7 @@ const CLIENT_CAPABILITIES_JSON: &str = client_capabilities_json!("true");
 const CLIENT_CAPABILITIES_JSON: &str = client_capabilities_json!("false");
 
 /// `vim.lsp.protocol.make_client_capabilities()`.
-pub(crate) fn make_client_capabilities() -> Json {
+pub fn make_client_capabilities() -> Json {
     Json::parse(CLIENT_CAPABILITIES_JSON.as_bytes()).expect("valid static client capabilities JSON")
 }
 
@@ -158,7 +158,7 @@ const TEXT_DOCUMENT_SYNC_KINDS: std::ops::RangeInclusive<i64> = 0..=2;
 
 /// `vim.lsp.protocol.resolve_capabilities`: normalizes `textDocumentSync`.
 /// `Err` is the message upstream passes to `vim.notify` at ERROR level.
-pub(crate) fn resolve_capabilities(mut caps: Json) -> Result<Json, String> {
+pub fn resolve_capabilities(mut caps: Json) -> Result<Json, String> {
     let sync = |open_close: bool, change: i64| {
         obj(vec![
             ("openClose", Json::Bool(open_close)),
@@ -202,18 +202,18 @@ fn lua_type(value: &Json) -> &'static str {
 
 /// `vim.tbl_get(value, ...keys)`. A JSON `null` is returned as-is: upstream
 /// sees `vim.NIL`, which is truthy.
-pub(crate) fn tbl_get<'a>(value: &'a Json, keys: &[&str]) -> Option<&'a Json> {
+pub fn tbl_get<'a>(value: &'a Json, keys: &[&str]) -> Option<&'a Json> {
     keys.iter().try_fold(value, |v, k| v.get(k))
 }
 
 /// Lua truthiness of an optional value: absent and `false` are falsy;
 /// `vim.NIL` (JSON null) is truthy.
-pub(crate) fn truthy(value: Option<&Json>) -> bool {
+pub fn truthy(value: Option<&Json>) -> bool {
     !matches!(value, None | Some(Json::Bool(false)))
 }
 
 /// `protocol._provider_to_client_registration`.
-pub(crate) fn provider_to_client_registration(provider: &str) -> Option<&'static [&'static str]> {
+pub fn provider_to_client_registration(provider: &str) -> Option<&'static [&'static str]> {
     const TABLE: &[(&str, &[&str])] = &[
         ("callHierarchyProvider", &["textDocument", "callHierarchy"]),
         ("codeActionProvider", &["textDocument", "codeAction"]),
@@ -322,7 +322,7 @@ pub(crate) fn provider_to_client_registration(provider: &str) -> Option<&'static
 
 /// `protocol._request_name_to_server_capability`. Self-mapped methods
 /// (where the path is just the method) return `[method]`.
-pub(crate) fn request_name_to_server_capability(method: &str) -> Option<Vec<&str>> {
+pub fn request_name_to_server_capability(method: &str) -> Option<Vec<&str>> {
     const SELF_MAPPED: &[&str] = &[
         "client/registerCapability",
         "client/unregisterCapability",
@@ -517,7 +517,7 @@ pub(crate) fn request_name_to_server_capability(method: &str) -> Option<Vec<&str
 }
 
 /// `protocol._method_supports_dynamic_registration`.
-pub(crate) fn method_supports_dynamic_registration(method: &str) -> bool {
+pub fn method_supports_dynamic_registration(method: &str) -> bool {
     const METHODS: &[&str] = &[
         "notebookDocument/didChange",
         "notebookDocument/didClose",
@@ -579,7 +579,7 @@ pub(crate) fn method_supports_dynamic_registration(method: &str) -> bool {
 }
 
 /// `protocol._method_supports_static_registration`.
-pub(crate) const STATIC_REGISTRATION_METHODS: &[&str] = &[
+pub const STATIC_REGISTRATION_METHODS: &[&str] = &[
     "textDocument/codeAction",
     "textDocument/codeLens",
     "textDocument/colorPresentation",
@@ -616,7 +616,7 @@ pub(crate) const STATIC_REGISTRATION_METHODS: &[&str] = &[
 ];
 
 /// `protocol._methods_with_no_registration_options`.
-pub(crate) fn method_has_no_registration_options(method: &str) -> bool {
+pub fn method_has_no_registration_options(method: &str) -> bool {
     method == "workspace/didChangeWorkspaceFolders"
 }
 
@@ -625,7 +625,7 @@ mod tests {
     use super::*;
 
     /// Structural equality: object key order is ignored, `{}` and `[]` are not.
-    pub(crate) fn same(a: &Json, b: &Json) -> bool {
+    pub fn same(a: &Json, b: &Json) -> bool {
         match (a, b) {
             (Json::Object(x), Json::Object(y)) => {
                 x.len() == y.len() && x.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w)))

@@ -38,9 +38,9 @@ impl Buffer {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct DirEntry {
-    pub(crate) name: CString,
-    pub(crate) kind: i32,
+pub struct DirEntry {
+    pub name: CString,
+    pub kind: i32,
 }
 
 unsafe fn entries(req: *mut c_void) -> UvResult<Vec<DirEntry>> {
@@ -97,7 +97,7 @@ unsafe fn created_path(req: *mut c_void) -> UvResult<CString> {
     }
 }
 
-pub(crate) fn mkdtemp_owned(template: &CStr) -> UvResult<CString> {
+pub fn mkdtemp_owned(template: &CStr) -> UvResult<CString> {
     // SAFETY: the path is copied before the completed request is cleaned up.
     unsafe {
         with_request(|req| {
@@ -127,7 +127,7 @@ fn read_buffer(len: usize) -> UvResult<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) fn read(fd: i32, len: usize, offset: i64) -> UvResult<Vec<u8>> {
+pub fn read(fd: i32, len: usize, offset: i64) -> UvResult<Vec<u8>> {
     let mut bytes = read_buffer(len)?;
     let buf = Buffer::new(bytes.as_mut_ptr(), len)?;
     // SAFETY: buf points to writable bytes that stay live through the synchronous operation.
@@ -149,7 +149,7 @@ pub(crate) fn read(fd: i32, len: usize, offset: i64) -> UvResult<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) fn write(fd: i32, bytes: &[u8], offset: i64) -> UvResult<usize> {
+pub fn write(fd: i32, bytes: &[u8], offset: i64) -> UvResult<usize> {
     let buf = Buffer::new(bytes.as_ptr().cast_mut(), bytes.len())?;
     // SAFETY: uv_fs_write reads but does not modify bytes during this synchronous operation.
     unsafe {
@@ -168,7 +168,7 @@ pub(crate) fn write(fd: i32, bytes: &[u8], offset: i64) -> UvResult<usize> {
     }
 }
 
-pub(crate) fn link(from: &CStr, to: &CStr) -> UvResult<i32> {
+pub fn link(from: &CStr, to: &CStr) -> UvResult<i32> {
     // SAFETY: both paths remain live for the synchronous operation.
     sync_status(|req| unsafe {
         ffi::uv_fs_link(
@@ -181,7 +181,7 @@ pub(crate) fn link(from: &CStr, to: &CStr) -> UvResult<i32> {
     })
 }
 
-pub(crate) fn symlink(from: &CStr, to: &CStr, flags: i32) -> UvResult<i32> {
+pub fn symlink(from: &CStr, to: &CStr, flags: i32) -> UvResult<i32> {
     // SAFETY: both paths remain live for the synchronous operation.
     sync_status(|req| unsafe {
         ffi::uv_fs_symlink(
@@ -195,7 +195,7 @@ pub(crate) fn symlink(from: &CStr, to: &CStr, flags: i32) -> UvResult<i32> {
     })
 }
 
-pub(crate) fn readlink(path: &CStr) -> UvResult<CString> {
+pub fn readlink(path: &CStr) -> UvResult<CString> {
     // SAFETY: path is NUL-terminated and the result is copied before request cleanup.
     unsafe {
         with_request(|req| {
@@ -205,12 +205,12 @@ pub(crate) fn readlink(path: &CStr) -> UvResult<CString> {
     }
 }
 
-pub(crate) fn fchmod(fd: i32, mode: i32) -> UvResult<i32> {
+pub fn fchmod(fd: i32, mode: i32) -> UvResult<i32> {
     // SAFETY: fd and mode are validated by libuv.
     sync_status(|req| unsafe { ffi::uv_fs_fchmod(ptr::null_mut(), req, fd, mode, None) })
 }
 
-pub(crate) fn scan(path: &CStr) -> UvResult<Vec<DirEntry>> {
+pub fn scan(path: &CStr) -> UvResult<Vec<DirEntry>> {
     // SAFETY: path is NUL-terminated. Entries are copied before request cleanup.
     unsafe {
         with_request(|req| {
@@ -237,10 +237,10 @@ impl Drop for Cleanup {
 
 /// Identity of a submitted filesystem request. Copies observe the same completion.
 #[derive(Clone)]
-pub(crate) struct FsRequest(Rc<Cell<bool>>);
+pub struct FsRequest(Rc<Cell<bool>>);
 
 impl FsRequest {
-    pub(crate) fn is_pending(&self) -> bool {
+    pub fn is_pending(&self) -> bool {
         self.0.get()
     }
 }
@@ -310,7 +310,7 @@ fn queue<T: 'static>(
     })
 }
 
-pub(crate) fn open_async(
+pub fn open_async(
     path: &CStr,
     flags: i32,
     mode: i32,
@@ -335,7 +335,7 @@ pub(crate) fn open_async(
     )
 }
 
-pub(crate) fn read_async(
+pub fn read_async(
     fd: i32,
     len: usize,
     offset: i64,
@@ -364,7 +364,7 @@ pub(crate) fn read_async(
     )
 }
 
-pub(crate) fn write_async(
+pub fn write_async(
     fd: i32,
     bytes: &[u8],
     offset: i64,
@@ -407,7 +407,7 @@ macro_rules! fs_request {
         $name:ident($($arg:ident: $ty:ty),+) -> $result:ty,
         $decode:ident, $native:path, $($value:expr),+
     ) => {
-        pub(crate) fn $name(
+        pub fn $name(
             $($arg: $ty,)+
             callback: impl FnOnce(UvResult<$result>) + 'static,
         ) -> UvResult<FsRequest> {

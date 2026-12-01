@@ -20,7 +20,7 @@ use crate::script::{Object, ScriptError, ScriptFn};
 
 /// Options passed to [`select`], matching Neovim's `vim.ui.select.Opts`.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct UiSelectOpts {
+pub struct UiSelectOpts {
     pub(crate) prompt: Option<String>,
     pub(crate) format_item: Option<ScriptFn>,
     pub(crate) preview_item: Option<ScriptFn>,
@@ -45,7 +45,7 @@ impl UiSelectOpts {
         Object::Dict(pairs)
     }
 
-    pub(crate) fn from_object(obj: &Object) -> Self {
+    pub fn from_object(obj: &Object) -> Self {
         let Object::Dict(pairs) = obj else {
             return Self::default();
         };
@@ -65,7 +65,7 @@ impl UiSelectOpts {
 
 /// Options passed to [`open`], matching Neovim's `vim.ui.open.Opts`.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct UiOpenOpts {
+pub struct UiOpenOpts {
     pub(crate) cmd: Option<Vec<String>>,
 }
 
@@ -81,7 +81,7 @@ impl UiOpenOpts {
         Object::Dict(pairs)
     }
 
-    pub(crate) fn from_object(obj: &Object) -> Self {
+    pub fn from_object(obj: &Object) -> Self {
         let Object::Dict(pairs) = obj else {
             return Self::default();
         };
@@ -109,7 +109,7 @@ impl UiOpenOpts {
 /// Outcome of [`open`]: either a detached OS/custom command or the value returned
 /// by a configured `vim.ui.open` override handler.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum UiOpenResult {
+pub enum UiOpenResult {
     Spawned { pid: u32, cmd: Vec<String> },
     Override(Object),
 }
@@ -125,7 +125,7 @@ thread_local! {
 }
 
 /// Install or clear (`None`) the custom `vim.ui.select` handler.
-pub(crate) fn set_select_handler(handler: Option<ScriptFn>) {
+pub fn set_select_handler(handler: Option<ScriptFn>) {
     HANDLERS.with(|h| {
         h.borrow_mut().select = handler;
     });
@@ -137,7 +137,7 @@ pub(crate) fn has_select_handler() -> bool {
 }
 
 /// Install or clear (`None`) the custom `vim.ui.open` handler.
-pub(crate) fn set_open_handler(handler: Option<ScriptFn>) {
+pub fn set_open_handler(handler: Option<ScriptFn>) {
     HANDLERS.with(|h| {
         h.borrow_mut().open = handler;
     });
@@ -222,7 +222,7 @@ fn call_inputlist(choices: &[String]) -> Result<i64, ScriptError> {
 /// synchronously or asynchronously. Otherwise falls back to Neovim's default
 /// `inputlist()` prompt and calls `on_choice(item, idx_1based)` or
 /// `on_choice(nil, nil)` on cancel.
-pub(crate) fn select(
+pub fn select(
     items: Vec<Object>,
     opts: UiSelectOpts,
     on_choice: ScriptFn,
@@ -409,7 +409,7 @@ fn resolve_default_open_cmd() -> Result<Vec<String>, String> {
 /// When a custom handler is configured via [`set_open_handler`], invokes
 /// `handler(path, opt)` and returns [`UiOpenResult::Override`]. Otherwise
 /// resolves `opt.cmd` or the platform opener and spawns it detached.
-pub(crate) fn open(path: &str, opt: UiOpenOpts) -> Result<UiOpenResult, String> {
+pub fn open(path: &str, opt: UiOpenOpts) -> Result<UiOpenResult, String> {
     let custom = HANDLERS.with(|h| h.borrow().open.clone());
     if let Some(handler) = custom {
         return handler

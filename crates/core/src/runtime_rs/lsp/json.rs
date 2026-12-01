@@ -6,7 +6,7 @@
 use std::fmt::Write as _;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Json {
+pub enum Json {
     Null,
     Bool(bool),
     Int(i64),
@@ -19,34 +19,34 @@ pub(crate) enum Json {
 pub(crate) type JsonMap = Vec<(String, Json)>;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ParseError {
+pub struct ParseError {
     pub(crate) offset: usize,
     pub(crate) message: &'static str,
 }
 
 impl Json {
-    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
+    pub fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Object(map) => map.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
 
-    pub(crate) fn as_str(&self) -> Option<&str> {
+    pub fn as_str(&self) -> Option<&str> {
         match self {
             Json::Str(s) => Some(s),
             _ => None,
         }
     }
 
-    pub(crate) fn as_i64(&self) -> Option<i64> {
+    pub fn as_i64(&self) -> Option<i64> {
         match self {
             Json::Int(n) => Some(*n),
             _ => None,
         }
     }
 
-    pub(crate) fn as_array(&self) -> Option<&[Json]> {
+    pub fn as_array(&self) -> Option<&[Json]> {
         match self {
             Json::Array(items) => Some(items),
             _ => None,
@@ -57,7 +57,7 @@ impl Json {
         matches!(self, Json::Null)
     }
 
-    pub(crate) fn parse(text: &[u8]) -> Result<Json, ParseError> {
+    pub fn parse(text: &[u8]) -> Result<Json, ParseError> {
         let mut parser = Parser { text, pos: 0 };
         parser.skip_ws();
         let value = parser.value(0)?;

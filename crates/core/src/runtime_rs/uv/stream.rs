@@ -1,6 +1,6 @@
 //! Buffered TCP and pipe streams on the main event loop.
 
-pub(crate) use super::backend::libuv::handles::stream::{
+pub use super::backend::libuv::handles::stream::{
     PipeId, StreamCompletion, StreamRequest, TcpId, parse_tcp_address, pipe_accept,
     pipe_accept_tcp, pipe_bind, pipe_bind2, pipe_chmod, pipe_close, pipe_connect,
     pipe_connect_tracked, pipe_connect2, pipe_get_write_queue_size, pipe_getpeername,

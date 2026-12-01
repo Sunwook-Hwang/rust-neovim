@@ -61,7 +61,7 @@ unsafe extern "C" fn work_complete<T: Send + 'static>(request: *mut c_void, code
     });
 }
 
-pub(crate) fn queue_work<T: Send + 'static>(
+pub fn queue_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     after: impl FnOnce(UvResult<T>) + 'static,
 ) -> UvResult<()> {

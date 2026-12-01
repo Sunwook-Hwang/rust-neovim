@@ -22,7 +22,7 @@ struct RealEditor {
     enable_autocmd: Cell<Option<i64>>,
 }
 
-pub(crate) fn install() {
+pub fn install() {
     let editor = Rc::new(RealEditor::default());
     state::install(editor.clone(), Rc::new(UvSpawner));
     if let Err(err) = create_autocmd(
@@ -51,7 +51,7 @@ fn string(v: Object) -> String {
 /// Reads 0-based `[start, end)` lines directly from `memline`, bypassing
 /// `reovim_api_dispatch_native` and `ApiArena`/`Object::Array` boxing.
 #[cfg(not(test))]
-pub(crate) fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option<Vec<String>> {
+pub fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option<Vec<String>> {
     let mut out = Vec::with_capacity(end.saturating_sub(start).min(1 << 16));
     visit_memline(buf, start, end, &mut |line| out.push(line.to_owned()))?;
     Some(out)
@@ -59,7 +59,7 @@ pub(crate) fn read_memline_range(buf: Bufnr, start: usize, end: usize) -> Option
 
 /// The whole buffer as one string, lines joined by `sep`, read straight from memline.
 #[cfg(not(test))]
-pub(super) fn read_memline_text(buf: Bufnr, sep: &str) -> Option<String> {
+pub fn read_memline_text(buf: Bufnr, sep: &str) -> Option<String> {
     let mut text = String::new();
     let mut first = true;
     visit_memline(buf, 0, usize::MAX, &mut |line| {

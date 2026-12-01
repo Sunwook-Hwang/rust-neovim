@@ -63,7 +63,7 @@ fn decode(s: &[u8], i: usize) -> i32 {
 
 /// C `utf_ptr2char` at `i`: the decoded code point, or the byte itself for
 /// ASCII and invalid sequences.
-pub(super) fn utf_ptr2char(s: &[u8], i: usize) -> i32 {
+pub fn utf_ptr2char(s: &[u8], i: usize) -> i32 {
     if lead_len(s[i]) > 1 {
         decode(s, i)
     } else {
@@ -109,13 +109,13 @@ fn in_units(enc: OffsetEncoding, (points, units): (usize, usize), bytes: usize) 
 }
 
 /// Length of `line` in `enc` units: `vim.str_utfindex(line, enc)`.
-pub(crate) fn utf_len(line: &[u8], enc: OffsetEncoding) -> usize {
+pub fn utf_len(line: &[u8], enc: OffsetEncoding) -> usize {
     in_units(enc, utflen(line, line.len()), line.len())
 }
 
 /// `vim.str_utfindex(line, enc, byte)`. `None` where upstream raises
 /// "index out of range" (byte past the end).
-pub(crate) fn utf_index(line: &[u8], enc: OffsetEncoding, byte: usize) -> Option<usize> {
+pub fn utf_index(line: &[u8], enc: OffsetEncoding, byte: usize) -> Option<usize> {
     if byte == 0 {
         return Some(0);
     }
@@ -127,12 +127,12 @@ pub(crate) fn utf_index(line: &[u8], enc: OffsetEncoding, byte: usize) -> Option
 
 /// `vim.str_utfindex(line, enc, byte, false)`: past the end clamps to the
 /// line length. `make_position_params` uses this for the cursor column.
-pub(crate) fn utf_index_lax(line: &[u8], enc: OffsetEncoding, byte: usize) -> usize {
+pub fn utf_index_lax(line: &[u8], enc: OffsetEncoding, byte: usize) -> usize {
     utf_index(line, enc, byte).unwrap_or_else(|| utf_len(line, enc))
 }
 
 /// `vim.str_byteindex(line, enc, index)`. `None` where upstream raises.
-pub(crate) fn byte_index(line: &[u8], enc: OffsetEncoding, index: usize) -> Option<usize> {
+pub fn byte_index(line: &[u8], enc: OffsetEncoding, index: usize) -> Option<usize> {
     if index == 0 || line.is_empty() {
         return Some(0);
     }
@@ -154,14 +154,14 @@ pub(crate) fn byte_index(line: &[u8], enc: OffsetEncoding, index: usize) -> Opti
 
 /// `vim.str_byteindex(line, enc, index, false)`: past the end clamps to the
 /// byte length. For a known line this is `util._get_line_byte_from_position`.
-pub(crate) fn byte_index_lax(line: &[u8], enc: OffsetEncoding, index: usize) -> usize {
+pub fn byte_index_lax(line: &[u8], enc: OffsetEncoding, index: usize) -> usize {
     byte_index(line, enc, index).unwrap_or(line.len())
 }
 
 /// C `utf_cp_bounds_len` at 0-based `byte` (< `line.len()`): bytes back to the
 /// code point's first byte, and bytes forward to one past its last byte.
 /// `vim.str_utf_start` is `-back`, `vim.str_utf_end` is `forward - 1`.
-pub(crate) fn cp_bounds(line: &[u8], byte: usize) -> (usize, usize) {
+pub fn cp_bounds(line: &[u8], byte: usize) -> (usize, usize) {
     const INVALID: (usize, usize) = (0, 1);
     if line[byte] < 0x80 {
         return INVALID;
@@ -186,19 +186,19 @@ pub(crate) fn cp_bounds(line: &[u8], byte: usize) -> (usize, usize) {
 }
 
 #[cfg(test)]
-pub(super) mod golden {
+pub mod golden {
     //! Helpers for tests that replay goldens written by
     //! `tests/lsp_rs/make_goldens.lua` under the C oracle.
 
     use super::super::OffsetEncoding;
     use super::super::json::Json;
 
-    pub(crate) fn load(text: &str) -> Json {
+    pub fn load(text: &str) -> Json {
         Json::parse(text.as_bytes()).expect("golden parses")
     }
 
     /// A byte string: a JSON string, or `{"hex": ".."}` for invalid UTF-8.
-    pub(crate) fn bytes(value: &Json) -> Vec<u8> {
+    pub fn bytes(value: &Json) -> Vec<u8> {
         match value {
             Json::Str(s) => s.as_bytes().to_vec(),
             Json::Object(_) => {
@@ -212,11 +212,11 @@ pub(super) mod golden {
         }
     }
 
-    pub(crate) fn lines(value: &Json) -> Vec<Vec<u8>> {
+    pub fn lines(value: &Json) -> Vec<Vec<u8>> {
         value.as_array().unwrap_or(&[]).iter().map(bytes).collect()
     }
 
-    pub(crate) fn int(value: &Json) -> i64 {
+    pub fn int(value: &Json) -> i64 {
         match value {
             Json::Int(n) => *n,
             Json::Float(f) if f.fract() == 0.0 => *f as i64,
@@ -224,20 +224,20 @@ pub(super) mod golden {
         }
     }
 
-    pub(crate) fn field<'a>(value: &'a Json, key: &str) -> &'a Json {
+    pub fn field<'a>(value: &'a Json, key: &str) -> &'a Json {
         value
             .get(key)
             .unwrap_or_else(|| panic!("missing {key} in {}", value.encode()))
     }
 
-    pub(crate) fn encoding(value: &Json) -> OffsetEncoding {
+    pub fn encoding(value: &Json) -> OffsetEncoding {
         OffsetEncoding::from_name(value.as_str().unwrap()).unwrap()
     }
 
     /// Structural equality as Lua sees it: object key order is ignored, a
     /// null field equals a missing one, and an empty array equals an empty
     /// object (both are `{}` in Lua).
-    pub(crate) fn same(a: &Json, b: &Json) -> bool {
+    pub fn same(a: &Json, b: &Json) -> bool {
         match (a, b) {
             (Json::Int(x), Json::Float(y)) | (Json::Float(y), Json::Int(x)) => *x as f64 == *y,
             (Json::Array(x), Json::Object(y)) | (Json::Object(y), Json::Array(x)) => {

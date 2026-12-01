@@ -27,13 +27,13 @@ pub(crate) fn notify_once(msg: &str, level: i64) {
 }
 
 /// `vim.uri_from_bufnr`.
-pub(crate) fn uri_from_bufnr(buf: i64) -> String {
+pub fn uri_from_bufnr(buf: i64) -> String {
     let name = api::str_of("nvim_buf_get_name", &[Object::Int(buf)]).unwrap_or_default();
     uri_from_bufname(&name)
 }
 
 /// `vim.uri_to_bufnr`: `bufadd(uri_to_fname(uri))`.
-pub(crate) fn uri_to_bufnr(uri: &str) -> i64 {
+pub fn uri_to_bufnr(uri: &str) -> i64 {
     api::call_function("bufadd", vec![Object::Str(uri_to_fname(uri))])
         .map(|v| int(&v))
         .unwrap_or(0)
@@ -51,7 +51,7 @@ fn buf_clients(buf: i64) -> Vec<ClientId> {
 }
 
 /// `util._get_offset_encoding(bufnr)`.
-pub(crate) fn get_offset_encoding(buf: i64) -> Option<OffsetEncoding> {
+pub fn get_offset_encoding(buf: i64) -> Option<OffsetEncoding> {
     let mut found: Option<OffsetEncoding> = None;
     for id in buf_clients(buf) {
         let this = client_encoding(id);
@@ -103,10 +103,7 @@ fn text_document(buf: i64) -> Json {
 }
 
 /// `vim.lsp.util.make_position_params(win, position_encoding)`.
-pub(crate) fn make_position_params(
-    win: Option<i64>,
-    enc: Option<OffsetEncoding>,
-) -> Result<Json, String> {
+pub fn make_position_params(win: Option<i64>, enc: Option<OffsetEncoding>) -> Result<Json, String> {
     let win = win.unwrap_or(0);
     let buf = api::int_of("nvim_win_get_buf", &[Object::Int(win)])?;
     let enc = match enc {
@@ -138,7 +135,7 @@ fn effective_tabstop() -> Result<i64, String> {
 
 /// `vim.lsp.util.make_formatting_params(options)`: `tbl_extend('keep')`, so
 /// caller keys win.
-pub(crate) fn make_formatting_params(options: Option<Json>) -> Result<Json, String> {
+pub fn make_formatting_params(options: Option<Json>) -> Result<Json, String> {
     let mut options = match options {
         Some(Json::Object(map)) => map,
         Some(Json::Array(items)) if items.is_empty() => Vec::new(),
@@ -225,7 +222,7 @@ fn pos_of(range: &Json, key: &str) -> (i64, i64) {
 }
 
 /// `vim.lsp.util.locations_to_items(locations, position_encoding)`.
-pub(crate) fn locations_to_items(
+pub fn locations_to_items(
     locations: &[Json],
     enc: Option<OffsetEncoding>,
 ) -> Result<Vec<Object>, String> {
@@ -303,7 +300,7 @@ fn create_window_without_focus() -> Result<i64, String> {
 }
 
 /// `vim.lsp.util.show_document(location, position_encoding, opts)`.
-pub(crate) fn show_document(
+pub fn show_document(
     location: &Json,
     enc: Option<OffsetEncoding>,
     reuse_win: bool,
@@ -429,10 +426,7 @@ fn resolve_encoding(
 }
 
 /// `vim.lsp.util.make_range_params(win, position_encoding)`.
-pub(crate) fn make_range_params(
-    win: Option<i64>,
-    enc: Option<OffsetEncoding>,
-) -> Result<Json, String> {
+pub fn make_range_params(win: Option<i64>, enc: Option<OffsetEncoding>) -> Result<Json, String> {
     let win = win.unwrap_or(0);
     let buf = api::int_of("nvim_win_get_buf", &[Object::Int(win)])?;
     let enc = resolve_encoding(buf, enc, "make_range_params")?;
@@ -450,19 +444,14 @@ pub(crate) fn make_range_params(
 }
 
 /// `vim.lsp.util.character_offset(buf, row, col, offset_encoding)`.
-pub(crate) fn character_offset(
-    buf: i64,
-    row: i64,
-    col: i64,
-    enc: OffsetEncoding,
-) -> Result<i64, String> {
+pub fn character_offset(buf: i64, row: i64, col: i64, enc: OffsetEncoding) -> Result<i64, String> {
     let line = get_lines(buf, &[row])?.remove(&row).unwrap_or_default();
     Ok(utf_index_lax(line.as_bytes(), enc, usize::try_from(col).unwrap_or(0)) as i64)
 }
 
 /// `vim.lsp.util.make_given_range_params(start_pos, end_pos, bufnr, position_encoding)`.
 /// Positions are `(row, col)` mark-indexed.
-pub(crate) fn make_given_range_params(
+pub fn make_given_range_params(
     start_pos: Option<(i64, i64)>,
     end_pos: Option<(i64, i64)>,
     buf: Option<i64>,

@@ -13,7 +13,7 @@ use std::{
 
 type Completion = Box<dyn FnOnce(UvResult<TcpId>)>;
 
-pub(crate) fn tcp_connect_host(
+pub fn tcp_connect_host(
     host: &CStr,
     port: u16,
     callback: impl FnOnce(UvResult<TcpId>) + 'static,

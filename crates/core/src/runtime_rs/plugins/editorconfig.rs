@@ -390,9 +390,7 @@ pub(crate) fn parse_content(filepath: &str, dir: &str, content: &str) -> ParsedF
 
 /// Walks parent directories of `filepath`, collecting `.editorconfig` properties
 /// and optional `root` boolean until `root = true` or the filesystem root is reached.
-pub(crate) fn resolve_for_path_with_root(
-    filepath: &Path,
-) -> (BTreeMap<String, String>, Option<bool>) {
+pub fn resolve_for_path_with_root(filepath: &Path) -> (BTreeMap<String, String>, Option<bool>) {
     let filepath_str = filepath.to_string_lossy().replace('\\', "/");
     let mut opts = BTreeMap::new();
     let mut root_val = None;
@@ -848,7 +846,7 @@ fn config(buf: i64) {
 /// applies it without booting Steel (`--clean`, `-u NONE`, no `init.scm`).
 #[cold]
 #[inline(never)]
-pub(crate) fn register_native() {
+pub fn register_native() {
     use crate::api::autocmd::{AutocmdOptions, create_autocmd};
     use crate::script::{NativeEvent, NativeResult, ScriptFn, native};
 

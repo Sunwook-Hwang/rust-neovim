@@ -9,7 +9,7 @@ use crate::script::{Object, ScriptFn};
 
 /// `vim.lsp.util.open_floating_preview.Opts`, as the script passed it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PreviewOpts {
+pub struct PreviewOpts {
     pub(crate) height: Option<i64>,
     pub(crate) width: Option<i64>,
     pub(crate) wrap: Option<bool>,
@@ -34,7 +34,7 @@ pub(crate) struct PreviewOpts {
 }
 
 impl PreviewOpts {
-    pub(crate) fn from_object(opts: &Object) -> Result<PreviewOpts, String> {
+    pub fn from_object(opts: &Object) -> Result<PreviewOpts, String> {
         let int_of = |key: &str| -> Result<Option<i64>, String> {
             match field(opts, key) {
                 None => Ok(None),
@@ -492,7 +492,7 @@ fn find_window_by_var(name: &str, value: i64) -> Option<i64> {
 
 /// `vim.lsp.util.open_floating_preview(contents, syntax, opts)`:
 /// `(floating_bufnr, floating_winnr)`.
-pub(crate) fn open_floating_preview(
+pub fn open_floating_preview(
     contents: &[String],
     syntax: Option<&str>,
     mut opts: PreviewOpts,

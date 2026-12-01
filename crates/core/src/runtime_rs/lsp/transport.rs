@@ -15,7 +15,7 @@ use std::rc::Rc;
 use super::ClientId;
 
 /// Write side of one connection (`vim.lsp.rpc.Transport`).
-pub(crate) trait Transport {
+pub trait Transport {
     /// Queues framed bytes. Never blocks; a dead peer is not an error here.
     fn write(&mut self, bytes: &[u8]);
     /// `TransportRun:is_closing`: the process handle is gone or closing.
@@ -26,7 +26,7 @@ pub(crate) trait Transport {
 
 /// One chunk from the server, as D delivers it.
 #[derive(Debug)]
-pub(crate) enum ReadEvent {
+pub enum ReadEvent {
     Data(Vec<u8>),
     Eof,
     Error(String),
@@ -34,35 +34,35 @@ pub(crate) enum ReadEvent {
 
 /// `vim.lsp.rpc.start(cmd, dispatchers, extra_spawn_params)` arguments.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct SpawnSpec {
-    pub(crate) argv: Vec<String>,
-    pub(crate) cwd: Option<PathBuf>,
+pub struct SpawnSpec {
+    pub argv: Vec<String>,
+    pub cwd: Option<PathBuf>,
     /// `vim.system{env=}`: `Some` merges into the inherited environment
     /// (and sets `NVIM`); `None` inherits it unchanged.
-    pub(crate) env: Option<Vec<(String, String)>>,
+    pub env: Option<Vec<(String, String)>>,
     /// Defaults to true off Windows, as `_transport.lua` does.
-    pub(crate) detached: bool,
+    pub detached: bool,
 }
 
 /// Starts server processes. The editor installs the D-backed one; tests
 /// install [`test_support::ProcessSpawner`].
-pub(crate) trait Spawner {
+pub trait Spawner {
     fn spawn(&self, client: ClientId, spec: &SpawnSpec) -> Result<Box<dyn Transport>, String>;
 }
 
 /// A `cmd` function: returns a connected transport for the new client.
-pub(crate) type Connect = Rc<dyn Fn(ClientId) -> Result<Box<dyn Transport>, String>>;
+pub type Connect = Rc<dyn Fn(ClientId) -> Result<Box<dyn Transport>, String>>;
 
 /// `config.cmd`: an argv to spawn, or a function returning a connected
 /// transport (`vim.lsp.rpc.connect(...)` or an in-process server).
 #[derive(Clone)]
-pub(crate) enum Cmd {
+pub enum Cmd {
     Argv(Vec<String>),
     Connect(Connect),
 }
 
 #[cfg(test)]
-pub(crate) mod test_support {
+pub mod test_support {
     //! Transports for `cargo test`: an in-memory one and a `std::process` one.
 
     use std::cell::RefCell;
@@ -79,13 +79,13 @@ pub(crate) mod test_support {
 
     /// Everything a [`MemoryTransport`] saw; the test plays the server.
     #[derive(Default)]
-    pub(crate) struct MemoryWire {
-        pub(crate) written: Vec<u8>,
-        pub(crate) terminated: bool,
-        pub(crate) closing: bool,
+    pub struct MemoryWire {
+        pub written: Vec<u8>,
+        pub terminated: bool,
+        pub closing: bool,
     }
 
-    pub(crate) struct MemoryTransport(pub(crate) Rc<RefCell<MemoryWire>>);
+    pub struct MemoryTransport(pub Rc<RefCell<MemoryWire>>);
 
     impl Transport for MemoryTransport {
         fn write(&mut self, bytes: &[u8]) {
@@ -101,7 +101,7 @@ pub(crate) mod test_support {
 
     impl MemoryWire {
         /// Drains and decodes every framed message written so far.
-        pub(crate) fn take_messages(&mut self) -> Vec<crate::runtime_rs::lsp::json::Json> {
+        pub fn take_messages(&mut self) -> Vec<crate::runtime_rs::lsp::json::Json> {
             let mut framer = crate::runtime_rs::lsp::rpc::Framer::default();
             let bytes = std::mem::take(&mut self.written);
             framer
@@ -112,17 +112,17 @@ pub(crate) mod test_support {
         }
     }
 
-    pub(crate) enum Event {
+    pub enum Event {
         Read(ClientId, ReadEvent),
         Exit(ClientId, i64, i32),
     }
 
     /// Spawns real processes; reader threads post events that [`pump`] delivers.
-    pub(crate) struct ProcessSpawner {
-        pub(crate) events: Sender<Event>,
+    pub struct ProcessSpawner {
+        pub events: Sender<Event>,
     }
 
-    pub(crate) fn process_spawner() -> (ProcessSpawner, Receiver<Event>) {
+    pub fn process_spawner() -> (ProcessSpawner, Receiver<Event>) {
         let (events, rx) = channel();
         (ProcessSpawner { events }, rx)
     }
@@ -210,11 +210,7 @@ pub(crate) mod test_support {
 
     /// Delivers events to the LSP state until `done()` holds or `timeout` passes.
     /// Returns whether `done()` held.
-    pub(crate) fn pump(
-        rx: &Receiver<Event>,
-        timeout: Duration,
-        mut done: impl FnMut() -> bool,
-    ) -> bool {
+    pub fn pump(rx: &Receiver<Event>, timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
             crate::runtime_rs::lsp::state::test_support::run_scheduled();

@@ -16,7 +16,7 @@ const TAG_EOL: &[u8] = b"\n";
 
 /// Write the merged tag index to the caller's temporary target.
 /// A full index is already sorted by ctags and keeps the producer's order.
-pub(crate) fn merge_tags(
+pub fn merge_tags(
     content: &[u8],
     path: &Path,
     target: &Path,
@@ -94,13 +94,13 @@ fn tag_filename(line: &[u8]) -> Cow<'_, [u8]> {
 }
 
 #[derive(Default)]
-pub(crate) struct GitMarks {
-    pub(crate) marks: Vec<(usize, &'static str, &'static str)>,
-    pub(crate) hunks: Vec<[usize; 4]>,
+pub struct GitMarks {
+    pub marks: Vec<(usize, &'static str, &'static str)>,
+    pub hunks: Vec<[usize; 4]>,
 }
 
 /// Compute zero-based sign rows and vim.text.diff-style hunk indices.
-pub(crate) fn compute_git_marks(
+pub fn compute_git_marks(
     base: &[u8],
     current: &[u8],
     count: usize,

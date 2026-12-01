@@ -259,7 +259,7 @@ pub unsafe fn closedir(dir: *mut c_void) {
 
 pub(in crate::runtime_rs::uv) mod dispatch;
 pub(in crate::runtime_rs::uv) mod fs_extra;
-pub(in crate::runtime_rs::uv) mod handles;
+pub mod handles;
 pub mod legacy;
 pub mod luv_fs;
 pub mod luv_handle;

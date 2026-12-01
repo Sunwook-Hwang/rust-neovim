@@ -8,13 +8,13 @@ pub(crate) const DA1_REQUEST: &str = "\x1b[c";
 
 /// Clipboard selection target for OSC 52 (`+` -> `c`, `*` -> `p`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ClipboardTarget {
+pub enum ClipboardTarget {
     Clipboard,
     Primary,
 }
 
 impl ClipboardTarget {
-    pub(crate) fn from_register(reg: &str) -> Self {
+    pub fn from_register(reg: &str) -> Self {
         if reg == "+" {
             Self::Clipboard
         } else {
@@ -48,7 +48,7 @@ pub(crate) fn parse_da1_response(seq: &str) -> Option<Vec<u32>> {
 /// Returns `Some(true)` if `seq` is a DA1 response advertising parameter `52`
 /// (OSC 52 support), `Some(false)` if it is a DA1 response without `52`, or
 /// `None` if `seq` is not a DA1 response.
-pub(crate) fn da1_supports_osc52(seq: &str) -> Option<bool> {
+pub fn da1_supports_osc52(seq: &str) -> Option<bool> {
     parse_da1_response(seq).map(|params| params.contains(&52))
 }
 
@@ -155,7 +155,7 @@ pub(crate) fn parse_xtgettcap_response(seq: &str) -> Option<(String, Option<Stri
 }
 
 /// Checks whether an XTGETTCAP response for `Ms` advertises an OSC 52 sequence.
-pub(crate) fn xtgettcap_ms_supports_osc52(seq: &str) -> Option<bool> {
+pub fn xtgettcap_ms_supports_osc52(seq: &str) -> Option<bool> {
     let (cap, val) = parse_xtgettcap_response(seq)?;
     if cap != "Ms" {
         return None;
@@ -242,7 +242,7 @@ pub(crate) fn base64_decode(input: &str) -> Option<Vec<u8>> {
 }
 
 /// Builds an OSC 52 copy escape sequence `\x1b]52;{c|p};{b64}\x1b\\`.
-pub(crate) fn build_copy_sequence(target: ClipboardTarget, text: &str) -> String {
+pub fn build_copy_sequence(target: ClipboardTarget, text: &str) -> String {
     format!(
         "\x1b]52;{};{}\x1b\\",
         target.code(),
@@ -258,7 +258,7 @@ pub(crate) fn build_paste_request(target: ClipboardTarget) -> String {
 /// Parses an OSC 52 paste response matching `\x1b]52;\w?;([A-Za-z0-9+/=]*)`
 /// and returns the decoded clipboard contents. Bytes that are not UTF-8 become
 /// U+FFFD, so a binary clipboard still answers the paste instead of timing out.
-pub(crate) fn parse_paste_response(seq: &str) -> Option<String> {
+pub fn parse_paste_response(seq: &str) -> Option<String> {
     let start = seq.find("\x1b]52;")?;
     let rest = &seq[start + 5..];
     let bytes = rest.as_bytes();
@@ -376,7 +376,7 @@ fn term_response_sequence(data: &crate::script::Object) -> Option<&str> {
 /// so interactive `--clean` startups never boot the Steel VM on `UIEnter`.
 #[cold]
 #[inline(never)]
-pub(crate) fn register_live_autocmds() {
+pub fn register_live_autocmds() {
     use crate::api::autocmd::{AutocmdOptions, create_autocmd};
     use crate::script::{NativeEvent, NativeResult, Object, ScriptFn, native};
 

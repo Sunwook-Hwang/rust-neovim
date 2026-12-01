@@ -85,7 +85,7 @@ fn with_client<T>(id: ClientId, buf: Bufnr, f: impl FnOnce(&mut ClientTokens) ->
     HIGHLIGHTER.with_borrow_mut(|state| state.buffers.get_mut(&buf)?.clients.get_mut(&id).map(f))
 }
 
-pub(super) fn is_enabled(buf: Option<Bufnr>) -> bool {
+pub fn is_enabled(buf: Option<Bufnr>) -> bool {
     let global = api::global_var(ENABLED);
     let global = matches!(global, Object::Nil) || global.is_truthy();
     global
@@ -123,7 +123,7 @@ fn install_provider() -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn attach(id: ClientId, buf: Bufnr) -> Result<(), String> {
+pub fn attach(id: ClientId, buf: Bufnr) -> Result<(), String> {
     if !state::buf_is_attached(buf, id)
         || !state::supports_method(id, METHOD, Some(buf))
         || !is_enabled(Some(buf))
@@ -211,7 +211,7 @@ fn cancel(id: ClientId, pending: [Option<i64>; 2]) {
     }
 }
 
-pub(super) fn detach(id: ClientId, buf: Bufnr) {
+pub fn detach(id: ClientId, buf: Bufnr) {
     let (client, buffer) = HIGHLIGHTER.with_borrow_mut(|state| {
         let Some(buffer) = state.buffers.get_mut(&buf) else {
             return (None, None);
@@ -290,7 +290,7 @@ fn windows(buf: Bufnr) -> Vec<Object> {
     }
 }
 
-pub(super) fn refresh(err: Option<&rpc::ResponseError>, ctx: &HandlerContext) -> HandlerOutcome {
+pub fn refresh(err: Option<&rpc::ResponseError>, ctx: &HandlerContext) -> HandlerOutcome {
     if err.is_none() {
         let id = ctx.client_id;
         let buffers = state::with_client_ref(id, |c| {
@@ -740,7 +740,7 @@ mod host {
     /// Upstream `EVENT_LSPTOKENUPDATE`.
     const LSP_TOKEN_UPDATE: i32 = 81;
 
-    pub(super) fn buffer(buf: Bufnr) -> *mut c_void {
+    pub fn buffer(buf: Bufnr) -> *mut c_void {
         let mut err = ApiError {
             kind: -1,
             message: ptr::null_mut(),
@@ -755,27 +755,27 @@ mod host {
         }
     }
 
-    pub(super) fn has_token_update() -> bool {
+    pub fn has_token_update() -> bool {
         // SAFETY: the autocmd tables live for the process (editor main thread).
         unsafe { crate::autocmd::dispatch::direct::has_event(LSP_TOKEN_UPDATE) }
     }
 
     /// `foldclosed(lnum)`, `foldclosedend(lnum)`: upstream asks `vim.fn`,
     /// which reads the current window.
-    pub(super) fn closed_fold(lnum: i32) -> Option<(i32, i32)> {
+    pub fn closed_fold(lnum: i32) -> Option<(i32, i32)> {
         // SAFETY: fold hosts and the current window are live on the main thread.
         unsafe { crate::fold::finish::closed_fold(lnum) }
     }
 
     /// The id `nvim_buf_set_extmark` gives `hl_group = name` (creates the group).
-    pub(super) fn hl_id(name: &str) -> i32 {
+    pub fn hl_id(name: &str) -> i32 {
         // SAFETY: `name` is `len` readable bytes.
         unsafe { crate::highlight_group::retired::syn_check_group(name.as_ptr(), name.len()) }
     }
 
     /// `nvim_buf_set_extmark(buf, ns, line, start_col, { end_line, end_col,
     /// hl_group, priority, strict = false })` with the clamping it applies.
-    pub(super) fn set_mark(b: *mut c_void, ns: u32, token: &TokenRange, hl: i32, priority: u16) {
+    pub fn set_mark(b: *mut c_void, ns: u32, token: &TokenRange, hl: i32, priority: u16) {
         let storage = crate::api::helpers::helpers_hf::storage();
         // SAFETY: `b` is a live buffer (looked up this redraw); rows passed to
         // the memline are within its line count.
@@ -832,19 +832,19 @@ mod host {
     use super::super::state::Bufnr;
     use super::TokenRange;
 
-    pub(super) fn buffer(_: Bufnr) -> *mut core::ffi::c_void {
+    pub fn buffer(_: Bufnr) -> *mut core::ffi::c_void {
         core::ptr::null_mut()
     }
-    pub(super) fn has_token_update() -> bool {
+    pub fn has_token_update() -> bool {
         false
     }
-    pub(super) fn closed_fold(_: i32) -> Option<(i32, i32)> {
+    pub fn closed_fold(_: i32) -> Option<(i32, i32)> {
         None
     }
-    pub(super) fn hl_id(_: &str) -> i32 {
+    pub fn hl_id(_: &str) -> i32 {
         0
     }
-    pub(super) fn set_mark(_: *mut core::ffi::c_void, _: u32, _: &TokenRange, _: i32, _: u16) {}
+    pub fn set_mark(_: *mut core::ffi::c_void, _: u32, _: &TokenRange, _: i32, _: u16) {}
 }
 
 #[cfg(test)]

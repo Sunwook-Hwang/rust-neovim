@@ -3,7 +3,7 @@ use super::backend::libuv;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UvError(pub i32);
 
-pub(crate) type UvResult<T> = Result<T, UvError>;
+pub type UvResult<T> = Result<T, UvError>;
 
 impl UvError {
     pub const INVALID: Self = Self(if cfg!(windows) { -4071 } else { -22 });
@@ -11,7 +11,7 @@ impl UvError {
     pub(crate) const NO_MEMORY: Self = Self(if cfg!(windows) { -4057 } else { -12 });
     pub(crate) const BROKEN_PIPE: Self = Self(if cfg!(windows) { -4047 } else { -32 });
 
-    pub(crate) fn from_status(status: i32) -> UvResult<i32> {
+    pub fn from_status(status: i32) -> UvResult<i32> {
         if status < 0 {
             Err(Self(status))
         } else {
@@ -32,7 +32,7 @@ impl UvError {
         libuv::os::error_name(self.0)
     }
 
-    pub(crate) fn from_sys_error(error: i32) -> Self {
+    pub fn from_sys_error(error: i32) -> Self {
         Self(libuv::translate_sys_error(error))
     }
 }

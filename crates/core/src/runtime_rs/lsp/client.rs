@@ -18,7 +18,7 @@ use super::{ClientId, OffsetEncoding};
 
 /// What a handler (Lua `fun(err, result, ctx)`) returned.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum HandlerOutcome {
+pub enum HandlerOutcome {
     /// Returned nothing (`nil, nil`).
     Nothing,
     Result(Json),
@@ -33,37 +33,37 @@ pub(crate) enum HandlerOutcome {
 
 /// `lsp.HandlerContext`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct HandlerContext {
-    pub(crate) method: String,
-    pub(crate) client_id: ClientId,
-    pub(crate) request_id: Option<i64>,
-    pub(crate) bufnr: Option<Bufnr>,
-    pub(crate) params: Option<Json>,
-    pub(crate) version: Option<i64>,
+pub struct HandlerContext {
+    pub method: String,
+    pub client_id: ClientId,
+    pub request_id: Option<i64>,
+    pub bufnr: Option<Bufnr>,
+    pub params: Option<Json>,
+    pub version: Option<i64>,
 }
 
-pub(crate) type Handler =
+pub type Handler =
     Rc<dyn Fn(Option<&ResponseError>, Option<&Json>, &HandlerContext) -> HandlerOutcome>;
-pub(crate) type OnInit = Rc<dyn Fn(ClientId, &Json) -> Result<(), String>>;
-pub(crate) type OnAttach = Rc<dyn Fn(ClientId, Bufnr) -> Result<(), String>>;
-pub(crate) type OnExit = Rc<dyn Fn(i64, i32, ClientId) -> Result<(), String>>;
-pub(crate) type OnError = Rc<dyn Fn(ClientErrorKind, &Json) -> Result<(), String>>;
-pub(crate) type BeforeInit = Rc<dyn Fn(&Json, &ClientConfig) -> Result<Option<Json>, String>>;
-pub(crate) type GetLanguageId = Rc<dyn Fn(Bufnr, &str) -> String>;
-pub(crate) type ReuseClient = Rc<dyn Fn(ClientId, &ClientConfig, Bufnr) -> bool>;
+pub type OnInit = Rc<dyn Fn(ClientId, &Json) -> Result<(), String>>;
+pub type OnAttach = Rc<dyn Fn(ClientId, Bufnr) -> Result<(), String>>;
+pub type OnExit = Rc<dyn Fn(i64, i32, ClientId) -> Result<(), String>>;
+pub type OnError = Rc<dyn Fn(ClientErrorKind, &Json) -> Result<(), String>>;
+pub type BeforeInit = Rc<dyn Fn(&Json, &ClientConfig) -> Result<Option<Json>, String>>;
+pub type GetLanguageId = Rc<dyn Fn(Bufnr, &str) -> String>;
+pub type ReuseClient = Rc<dyn Fn(ClientId, &ClientConfig, Bufnr) -> bool>;
 /// A `client.commands` / `vim.lsp.commands` entry: `fun(command, ctx)`.
-pub(crate) type Command = Rc<dyn Fn(&Json, &HandlerContext) -> Result<(), String>>;
+pub type Command = Rc<dyn Fn(&Json, &HandlerContext) -> Result<(), String>>;
 
 /// `vim.lsp.Client.Flags`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct ClientFlags {
-    pub(crate) allow_incremental_sync: Option<bool>,
-    pub(crate) debounce_text_changes: Option<u64>,
+pub struct ClientFlags {
+    pub allow_incremental_sync: Option<bool>,
+    pub debounce_text_changes: Option<u64>,
 }
 
 /// `exit_timeout` and the `force` argument of `Client:stop`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(crate) enum StopMode {
+pub enum StopMode {
     /// `false`: shutdown + exit, never force.
     #[default]
     Graceful,
@@ -75,12 +75,12 @@ pub(crate) enum StopMode {
 
 /// `vim.lsp.Config`'s root markers: each entry is a group of names with
 /// equal priority (a string is a group of one).
-pub(crate) type RootMarkers = Vec<Vec<String>>;
+pub type RootMarkers = Vec<Vec<String>>;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct WorkspaceFolder {
-    pub(crate) uri: String,
-    pub(crate) name: String,
+pub struct WorkspaceFolder {
+    pub uri: String,
+    pub name: String,
 }
 
 impl WorkspaceFolder {
@@ -92,17 +92,17 @@ impl WorkspaceFolder {
     }
 }
 
-pub(crate) type OnDir = Rc<dyn Fn(Option<String>)>;
-pub(crate) type ResolveRoot = Rc<dyn Fn(Bufnr, OnDir) -> Result<(), String>>;
+pub type OnDir = Rc<dyn Fn(Option<String>)>;
+pub type ResolveRoot = Rc<dyn Fn(Bufnr, OnDir) -> Result<(), String>>;
 
 #[derive(Clone)]
-pub(crate) enum RootDir {
+pub enum RootDir {
     Path(String),
     Fn(ResolveRoot),
 }
 
 impl RootDir {
-    pub(crate) fn path(&self) -> Option<&str> {
+    pub fn path(&self) -> Option<&str> {
         match self {
             Self::Path(path) => Some(path),
             Self::Fn(_) => None,
@@ -113,40 +113,40 @@ impl RootDir {
 /// `vim.lsp.Config` / `vim.lsp.ClientConfig`. `None` means the key is absent,
 /// so [`ClientConfig::extend`] can follow `vim.tbl_deep_extend('force')`.
 #[derive(Clone, Default)]
-pub(crate) struct ClientConfig {
-    pub(crate) name: Option<String>,
-    pub(crate) cmd: Option<Cmd>,
-    pub(crate) cmd_cwd: Option<PathBuf>,
+pub struct ClientConfig {
+    pub name: Option<String>,
+    pub cmd: Option<Cmd>,
+    pub cmd_cwd: Option<PathBuf>,
     /// A Lua table of strings, merged by key.
-    pub(crate) cmd_env: Option<Json>,
-    pub(crate) detached: Option<bool>,
-    pub(crate) filetypes: Option<Vec<String>>,
-    pub(crate) root_markers: Option<RootMarkers>,
-    pub(crate) root_dir: Option<RootDir>,
-    pub(crate) workspace_folders: Option<Vec<WorkspaceFolder>>,
-    pub(crate) workspace_required: Option<bool>,
-    pub(crate) settings: Option<Json>,
-    pub(crate) init_options: Option<Json>,
-    pub(crate) capabilities: Option<Json>,
-    pub(crate) handlers: Option<HashMap<String, Handler>>,
-    pub(crate) offset_encoding: Option<String>,
-    pub(crate) trace: Option<String>,
-    pub(crate) exit_timeout: Option<StopMode>,
-    pub(crate) before_init: Option<BeforeInit>,
-    pub(crate) on_init: Option<Vec<OnInit>>,
-    pub(crate) on_attach: Option<Vec<OnAttach>>,
-    pub(crate) on_exit: Option<Vec<OnExit>>,
-    pub(crate) on_error: Option<OnError>,
-    pub(crate) get_language_id: Option<GetLanguageId>,
-    pub(crate) reuse_client: Option<ReuseClient>,
-    pub(crate) flags: Option<ClientFlags>,
-    pub(crate) commands: Option<HashMap<String, Command>>,
-    pub(crate) script_options: Option<crate::script::Object>,
+    pub cmd_env: Option<Json>,
+    pub detached: Option<bool>,
+    pub filetypes: Option<Vec<String>>,
+    pub root_markers: Option<RootMarkers>,
+    pub root_dir: Option<RootDir>,
+    pub workspace_folders: Option<Vec<WorkspaceFolder>>,
+    pub workspace_required: Option<bool>,
+    pub settings: Option<Json>,
+    pub init_options: Option<Json>,
+    pub capabilities: Option<Json>,
+    pub handlers: Option<HashMap<String, Handler>>,
+    pub offset_encoding: Option<String>,
+    pub trace: Option<String>,
+    pub exit_timeout: Option<StopMode>,
+    pub before_init: Option<BeforeInit>,
+    pub on_init: Option<Vec<OnInit>>,
+    pub on_attach: Option<Vec<OnAttach>>,
+    pub on_exit: Option<Vec<OnExit>>,
+    pub on_error: Option<OnError>,
+    pub get_language_id: Option<GetLanguageId>,
+    pub reuse_client: Option<ReuseClient>,
+    pub flags: Option<ClientFlags>,
+    pub commands: Option<HashMap<String, Command>>,
+    pub script_options: Option<crate::script::Object>,
 }
 
 /// `vim.tbl_deep_extend('force', base, over)` on wire values: tables that
 /// are dicts (or empty) merge key by key, anything else is replaced.
-pub(crate) fn deep_extend(base: &Json, over: &Json) -> Json {
+pub fn deep_extend(base: &Json, over: &Json) -> Json {
     let can_merge = |v: &Json| match v {
         Json::Object(_) => true,
         Json::Array(items) => items.is_empty(),
@@ -207,7 +207,7 @@ fn merge_script_options(
 
 impl ClientConfig {
     /// `vim.tbl_deep_extend('force', self, other)`.
-    pub(crate) fn extend(&mut self, other: &ClientConfig) {
+    pub fn extend(&mut self, other: &ClientConfig) {
         macro_rules! force {
             ($($field:ident),*) => {$(
                 if other.$field.is_some() {
@@ -270,7 +270,7 @@ impl ClientConfig {
     }
 
     /// `lsp._get_workspace_folders(config.workspace_folders or config.root_dir)`.
-    pub(crate) fn folders(&self) -> Option<Vec<WorkspaceFolder>> {
+    pub fn folders(&self) -> Option<Vec<WorkspaceFolder>> {
         if let Some(folders) = &self.workspace_folders {
             return Some(folders.clone());
         }
@@ -284,7 +284,7 @@ impl ClientConfig {
 }
 
 /// Why a reply is awaited; resolved by the owner when it arrives.
-pub(crate) enum Reply {
+pub enum Reply {
     Initialize,
     Shutdown,
     Handler {
@@ -294,13 +294,13 @@ pub(crate) enum Reply {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RequestKind {
+pub enum RequestKind {
     Pending,
     Cancel,
 }
 
 impl RequestKind {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             RequestKind::Pending => "pending",
             RequestKind::Cancel => "cancel",
@@ -310,55 +310,55 @@ impl RequestKind {
 
 /// An entry of `client.requests`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RequestInfo {
-    pub(crate) kind: RequestKind,
-    pub(crate) bufnr: Bufnr,
-    pub(crate) method: String,
+pub struct RequestInfo {
+    pub kind: RequestKind,
+    pub bufnr: Bufnr,
+    pub method: String,
 }
 
 /// What `_get_registrations` needs to know about a buffer.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BufDoc {
-    pub(crate) language: String,
-    pub(crate) uri: String,
+pub struct BufDoc {
+    pub language: String,
+    pub uri: String,
 }
 
-pub(crate) struct Client {
-    pub(crate) id: ClientId,
-    pub(crate) name: String,
-    pub(crate) config: ClientConfig,
-    pub(crate) handlers: HashMap<String, Handler>,
-    pub(crate) offset_encoding: OffsetEncoding,
-    pub(crate) requests: BTreeMap<i64, RequestInfo>,
+pub struct Client {
+    pub id: ClientId,
+    pub name: String,
+    pub config: ClientConfig,
+    pub handlers: HashMap<String, Handler>,
+    pub offset_encoding: OffsetEncoding,
+    pub requests: BTreeMap<i64, RequestInfo>,
     /// Buffer -> language id it was opened with.
-    pub(crate) attached_buffers: BTreeMap<Bufnr, String>,
-    pub(crate) progress: VecDeque<Json>,
-    pub(crate) progress_titles: Vec<(Json, Json)>,
-    pub(crate) server_capabilities: Json,
-    pub(crate) server_info: Option<Json>,
-    pub(crate) registrations: BTreeMap<String, Vec<Json>>,
-    pub(crate) settings: Json,
-    pub(crate) capabilities: Json,
-    pub(crate) workspace_folders: Option<Vec<WorkspaceFolder>>,
-    pub(crate) root_dir: Option<String>,
-    pub(crate) exit_timeout: StopMode,
-    pub(crate) trace: &'static str,
-    pub(crate) initialized: bool,
-    pub(crate) is_stopping: bool,
-    pub(crate) graceful_shutdown_failed: bool,
+    pub attached_buffers: BTreeMap<Bufnr, String>,
+    pub progress: VecDeque<Json>,
+    pub progress_titles: Vec<(Json, Json)>,
+    pub server_capabilities: Json,
+    pub server_info: Option<Json>,
+    pub registrations: BTreeMap<String, Vec<Json>>,
+    pub settings: Json,
+    pub capabilities: Json,
+    pub workspace_folders: Option<Vec<WorkspaceFolder>>,
+    pub root_dir: Option<String>,
+    pub exit_timeout: StopMode,
+    pub trace: &'static str,
+    pub initialized: bool,
+    pub is_stopping: bool,
+    pub graceful_shutdown_failed: bool,
     /// `client.request = f` monkeypatch (see `state::set_request_overrides`).
-    pub(crate) request_override: Option<super::state::RequestOverride>,
+    pub request_override: Option<super::state::RequestOverride>,
     /// `client.cancel_request = f` monkeypatch.
-    pub(crate) cancel_override: Option<super::state::CancelOverride>,
+    pub cancel_override: Option<super::state::CancelOverride>,
     /// Generation of the pending `exit_timeout` force-stop timer.
-    pub(crate) shutdown_timer: Option<u64>,
-    pub(crate) rpc: RpcClient<Reply>,
-    pub(crate) framer: Framer,
-    pub(crate) transport: Box<dyn Transport>,
+    pub shutdown_timer: Option<u64>,
+    pub rpc: RpcClient<Reply>,
+    pub framer: Framer,
+    pub transport: Box<dyn Transport>,
 }
 
 /// `validate_encoding`.
-pub(crate) fn validate_encoding(encoding: Option<&str>) -> Result<OffsetEncoding, String> {
+pub fn validate_encoding(encoding: Option<&str>) -> Result<OffsetEncoding, String> {
     let Some(encoding) = encoding else {
         return Ok(OffsetEncoding::Utf16);
     };
@@ -376,7 +376,7 @@ pub(crate) fn validate_encoding(encoding: Option<&str>) -> Result<OffsetEncoding
 }
 
 /// `get_name`.
-pub(crate) fn client_name(id: ClientId, config: &ClientConfig) -> String {
+pub fn client_name(id: ClientId, config: &ClientConfig) -> String {
     if let Some(name) = &config.name {
         return name.clone();
     }
@@ -390,7 +390,7 @@ pub(crate) fn client_name(id: ClientId, config: &ClientConfig) -> String {
 
 impl Client {
     /// `Client.create` minus starting the RPC (the caller owns the spawn).
-    pub(crate) fn new(
+    pub fn new(
         id: ClientId,
         config: ClientConfig,
         transport: Box<dyn Transport>,
@@ -453,12 +453,7 @@ impl Client {
     }
 
     /// `rpc.request`: returns the id when the request went out.
-    pub(crate) fn rpc_request(
-        &mut self,
-        method: &str,
-        params: Option<Json>,
-        reply: Reply,
-    ) -> Option<i64> {
+    pub fn rpc_request(&mut self, method: &str, params: Option<Json>, reply: Reply) -> Option<i64> {
         let id = self.rpc.next_id();
         let sent = self.send(Message::Request {
             id: RequestId::Int(id),
@@ -473,7 +468,7 @@ impl Client {
     }
 
     /// `rpc.notify`.
-    pub(crate) fn rpc_notify(&mut self, method: &str, params: Option<&Json>) -> bool {
+    pub fn rpc_notify(&mut self, method: &str, params: Option<&Json>) -> bool {
         if super::log::enabled(super::state::LogLevel::Debug) {
             log_send(&Message::Notification {
                 method: method.to_string(),
@@ -489,20 +484,16 @@ impl Client {
     }
 
     /// `Client:send_response`.
-    pub(crate) fn send_response(
-        &mut self,
-        id: RequestId,
-        result: Result<Json, ResponseError>,
-    ) -> bool {
+    pub fn send_response(&mut self, id: RequestId, result: Result<Json, ResponseError>) -> bool {
         self.send(Message::Response { id, result })
     }
 
-    pub(crate) fn is_stopped(&self) -> bool {
+    pub fn is_stopped(&self) -> bool {
         self.transport.is_closing() || self.is_stopping
     }
 
     /// The `initialize` params `Client:initialize` builds, before `before_init`.
-    pub(crate) fn init_params(&self, pid: u32, version: &str) -> Json {
+    pub fn init_params(&self, pid: u32, version: &str) -> Json {
         let (root_uri, root_path) = match self.workspace_folders.as_ref().and_then(|f| f.first()) {
             Some(first) => (
                 Json::Str(first.uri.clone()),
@@ -538,7 +529,7 @@ impl Client {
 
     /// The part of the `initialize` reply callback that runs before `on_init`.
     /// `Err` is the message upstream's failed `assert` raises.
-    pub(crate) fn on_initialize_result(
+    pub fn on_initialize_result(
         &mut self,
         result: Result<Option<Json>, ResponseError>,
     ) -> Result<(), String> {
@@ -602,7 +593,7 @@ impl Client {
     }
 
     /// `Client:_supports_registration`.
-    pub(crate) fn supports_registration(&self, method: &str) -> bool {
+    pub fn supports_registration(&self, method: &str) -> bool {
         if protocol::method_has_no_registration_options(method) {
             return true;
         }
@@ -617,7 +608,7 @@ impl Client {
     }
 
     /// `Client:_register_dynamic`.
-    pub(crate) fn register_dynamic(&mut self, registrations: &[Json]) {
+    pub fn register_dynamic(&mut self, registrations: &[Json]) {
         self.unregister_dynamic(registrations);
         for reg in registrations {
             let method = reg.get("method").and_then(Json::as_str).unwrap_or_default();
@@ -629,7 +620,7 @@ impl Client {
     }
 
     /// `Client:_unregister_dynamic`.
-    pub(crate) fn unregister_dynamic(&mut self, unregistrations: &[Json]) {
+    pub fn unregister_dynamic(&mut self, unregistrations: &[Json]) {
         for unreg in unregistrations {
             let method = unreg
                 .get("method")
@@ -649,7 +640,7 @@ impl Client {
 
     /// `Client:_get_registrations`. `doc` describes the buffer; it is only
     /// read when a registration has a document selector.
-    pub(crate) fn get_registrations(&self, provider: &str, doc: &BufDoc) -> Option<Vec<&Json>> {
+    pub fn get_registrations(&self, provider: &str, doc: &BufDoc) -> Option<Vec<&Json>> {
         let mut matched = Vec::new();
         for reg in self.registrations.get(provider).into_iter().flatten() {
             let selector = reg
@@ -680,7 +671,7 @@ impl Client {
 
     /// `Client:_provider_foreach(method, fn)`: the capability values `fn`
     /// would receive, in call order.
-    pub(crate) fn provider_foreach(&self, method: &str, doc: &BufDoc) -> Vec<Json> {
+    pub fn provider_foreach(&self, method: &str, doc: &BufDoc) -> Vec<Json> {
         let provider = Self::registration_provider(method);
         let required = protocol::request_name_to_server_capability(method);
         let sub: Vec<&str> = required
@@ -717,7 +708,7 @@ impl Client {
     }
 
     /// `Client:supports_method`.
-    pub(crate) fn supports_method(&self, method: &str, doc: &BufDoc) -> bool {
+    pub fn supports_method(&self, method: &str, doc: &BufDoc) -> bool {
         let required = protocol::request_name_to_server_capability(method);
         let is_self_mapping = required
             .as_ref()
@@ -766,7 +757,7 @@ impl Client {
     /// Built-in server-request handlers this module can answer itself
     /// (`handlers.lua` RSC entries that only touch client state). `None`
     /// means no built-in handler exists for `method`.
-    pub(crate) fn builtin_server_request(
+    pub fn builtin_server_request(
         &mut self,
         method: &str,
         params: Option<&Json>,
@@ -844,7 +835,7 @@ fn table_nonempty(value: &Json) -> bool {
 }
 
 /// `vim.lsp.rpc.format_rpc_error`.
-pub(crate) fn format_rpc_error(err: &ResponseError) -> String {
+pub fn format_rpc_error(err: &ResponseError) -> String {
     let code = match super::rpc::error_code_name(err.code) {
         Some(name) => format!("code_name = {name},"),
         None => format!("code_name = unknown, code = {},", err.code),
@@ -858,7 +849,7 @@ pub(crate) fn format_rpc_error(err: &ResponseError) -> String {
 }
 
 /// Lua's `string.format('%q', s)`.
-pub(crate) fn lua_quote(s: &str) -> String {
+pub fn lua_quote(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = vec![b'"'];
     for (i, &b) in bytes.iter().enumerate() {
@@ -879,7 +870,7 @@ pub(crate) fn lua_quote(s: &str) -> String {
 }
 
 /// `vim.uri_from_fname` (non-Windows paths).
-pub(crate) fn uri_from_fname(path: &str) -> String {
+pub fn uri_from_fname(path: &str) -> String {
     let mut out = String::from("file://");
     for &b in path.as_bytes() {
         let keep = b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&b);
@@ -893,7 +884,7 @@ pub(crate) fn uri_from_fname(path: &str) -> String {
 }
 
 /// `vim.uri_from_bufnr` given the buffer name: names with a scheme pass through.
-pub(crate) fn uri_from_bufname(name: &str) -> String {
+pub fn uri_from_bufname(name: &str) -> String {
     let scheme_len = name
         .bytes()
         .take_while(|b| b.is_ascii_alphanumeric() || b"+.-".contains(b))
@@ -909,7 +900,7 @@ pub(crate) fn uri_from_bufname(name: &str) -> String {
 }
 
 /// `vim.uri_to_fname` for `file:` URIs; other schemes pass through.
-pub(crate) fn uri_to_fname(uri: &str) -> String {
+pub fn uri_to_fname(uri: &str) -> String {
     let Some(rest) = uri.strip_prefix("file:") else {
         return uri.to_string();
     };

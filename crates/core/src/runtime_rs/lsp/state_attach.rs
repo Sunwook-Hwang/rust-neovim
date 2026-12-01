@@ -5,7 +5,7 @@ use super::*;
 use crate::runtime_rs::lsp::{changetracking, diagnostics, handlers, log, semantic_tokens_editor};
 
 /// `client:_get_language_id(bufnr)`.
-pub(crate) fn language_id(id: ClientId, buf: Bufnr) -> String {
+pub fn language_id(id: ClientId, buf: Bufnr) -> String {
     let ed = editor();
     let filetype = ed.filetype(buf);
     match with_client(id, |c| c.config.get_language_id.clone()).flatten() {
@@ -14,7 +14,7 @@ pub(crate) fn language_id(id: ClientId, buf: Bufnr) -> String {
     }
 }
 
-pub(crate) fn buf_doc(id: ClientId, buf: Bufnr) -> BufDoc {
+pub fn buf_doc(id: ClientId, buf: Bufnr) -> BufDoc {
     BufDoc {
         language: language_id(id, buf),
         uri: uri_from_bufname(&editor().buf_name(buf)),
@@ -22,12 +22,12 @@ pub(crate) fn buf_doc(id: ClientId, buf: Bufnr) -> BufDoc {
 }
 
 /// `lsp._buf_get_line_ending`.
-pub(crate) fn buf_line_ending(buf: Bufnr) -> &'static str {
+pub fn buf_line_ending(buf: Bufnr) -> &'static str {
     editor().line_ending(buf)
 }
 
 /// `lsp._buf_get_full_text`.
-pub(crate) fn buf_full_text(buf: Bufnr) -> String {
+pub fn buf_full_text(buf: Bufnr) -> String {
     let ed = editor();
     let line_ending = buf_line_ending(buf);
     crate::runtime_rs::lsp::rpc::count_copy(1);
@@ -49,7 +49,7 @@ fn text_document_uri(buf: Bufnr) -> Json {
 }
 
 /// `Client:_text_document_did_open_handler`.
-pub(crate) fn did_open(id: ClientId, buf: Bufnr) {
+pub fn did_open(id: ClientId, buf: Bufnr) {
     let lang = language_id(id, buf);
     did_open_with_lang(id, buf, &lang);
 }
@@ -78,7 +78,7 @@ fn did_open_with_lang(id: ClientId, buf: Bufnr, lang: &str) {
 }
 
 /// `Client:_text_document_did_close_handler`.
-pub(crate) fn did_close(id: ClientId, buf: Bufnr) {
+pub fn did_close(id: ClientId, buf: Bufnr) {
     if !supports_method(id, "textDocument/didClose", None) {
         return;
     }
@@ -182,7 +182,7 @@ fn set_defaults(id: ClientId, buf: Bufnr) {
 }
 
 /// `Client:on_attach`.
-pub(crate) fn client_on_attach(id: ClientId, buf: Bufnr) {
+pub fn client_on_attach(id: ClientId, buf: Bufnr) {
     let lang = language_id(id, buf);
     did_open_with_lang(id, buf, &lang);
     set_defaults(id, buf);
@@ -205,7 +205,7 @@ pub(crate) fn client_on_attach(id: ClientId, buf: Bufnr) {
 }
 
 /// `Client:_on_detach`.
-pub(crate) fn on_detach(id: ClientId, buf: Bufnr) {
+pub fn on_detach(id: ClientId, buf: Bufnr) {
     let attached = with_client(id, |c| c.attached_buffers.contains_key(&buf)) == Some(true);
     if attached && editor().buf_is_valid(buf) {
         editor().exec_autocmds("LspDetach", Some(buf), client_data(id));
@@ -255,7 +255,7 @@ fn buf_attach(buf: Bufnr) {
 }
 
 /// `BufWritePre` of `nvim.lsp.b_<buf>_save`.
-pub(crate) fn on_buf_write_pre(buf: Bufnr) {
+pub fn on_buf_write_pre(buf: Bufnr) {
     let params = Json::Object(vec![
         (
             "textDocument".into(),
@@ -293,12 +293,12 @@ pub(crate) fn on_buf_write_pre(buf: Bufnr) {
 }
 
 /// `BufWritePost` of `nvim.lsp.b_<buf>_save`.
-pub(crate) fn on_buf_write_post(buf: Bufnr) {
+pub fn on_buf_write_post(buf: Bufnr) {
     changetracking::send_did_save(buf);
 }
 
 /// `on_lines` of the buffer listener. Returns true to detach.
-pub(crate) fn on_lines(buf: Bufnr, changedtick: i64, first: i64, last: i64, new_last: i64) -> bool {
+pub fn on_lines(buf: Bufnr, changedtick: i64, first: i64, last: i64, new_last: i64) -> bool {
     let filter = ClientFilter {
         bufnr: Some(buf),
         ..Default::default()
@@ -317,7 +317,7 @@ pub(crate) fn on_lines(buf: Bufnr, changedtick: i64, first: i64, last: i64, new_
 }
 
 /// `on_reload` of the buffer listener.
-pub(crate) fn on_reload(buf: Bufnr) {
+pub fn on_reload(buf: Bufnr) {
     let clients = get_clients(&ClientFilter {
         bufnr: Some(buf),
         ..Default::default()
@@ -339,7 +339,7 @@ pub(crate) fn on_reload(buf: Bufnr) {
 }
 
 /// `on_detach` of the buffer listener.
-pub(crate) fn on_buf_detach(buf: Bufnr) {
+pub fn on_buf_detach(buf: Bufnr) {
     for id in get_clients(&ClientFilter {
         bufnr: Some(buf),
         uninitialized: true,
@@ -355,7 +355,7 @@ pub(crate) fn on_buf_detach(buf: Bufnr) {
 }
 
 /// `vim.lsp.buf_attach_client`.
-pub(crate) fn buf_attach_client(buf: Bufnr, id: ClientId) -> bool {
+pub fn buf_attach_client(buf: Bufnr, id: ClientId) -> bool {
     if !editor().buf_is_loaded(buf) {
         log::warn(&[(&format!(
             "buf_attach_client called on unloaded buffer (id: {}): ",
@@ -387,7 +387,7 @@ pub(crate) fn buf_attach_client(buf: Bufnr, id: ClientId) -> bool {
 }
 
 /// `vim.lsp.buf_detach_client`.
-pub(crate) fn buf_detach_client(buf: Bufnr, id: ClientId) {
+pub fn buf_detach_client(buf: Bufnr, id: ClientId) {
     if with_client(id, |c| c.attached_buffers.contains_key(&buf)) == Some(true) {
         on_detach(id, buf);
     } else {
@@ -402,7 +402,7 @@ pub(crate) fn buf_detach_client(buf: Bufnr, id: ClientId) {
 }
 
 /// `vim.lsp.buf_is_attached`.
-pub(crate) fn buf_is_attached(buf: Bufnr, id: ClientId) -> bool {
+pub fn buf_is_attached(buf: Bufnr, id: ClientId) -> bool {
     !get_clients(&ClientFilter {
         id: Some(id),
         bufnr: Some(buf),
@@ -413,7 +413,7 @@ pub(crate) fn buf_is_attached(buf: Bufnr, id: ClientId) -> bool {
 }
 
 /// The `nvim.lsp.enable` FileType callback (`lsp_enable_callback`).
-pub(crate) fn on_filetype(buf: Bufnr) {
+pub fn on_filetype(buf: Bufnr) {
     let ed = editor();
     let buftype = ed.buftype(buf);
     if !buftype.is_empty() && buftype != "help" {
@@ -481,6 +481,6 @@ pub(crate) fn on_filetype(buf: Bufnr) {
 }
 
 /// `vim.lsp.util.buf_versions[buf] = changedtick` (set by change tracking).
-pub(crate) fn set_buf_version(buf: Bufnr, version: i64) {
+pub fn set_buf_version(buf: Bufnr, version: i64) {
     with(|s| s.buf_versions.insert(buf, version));
 }

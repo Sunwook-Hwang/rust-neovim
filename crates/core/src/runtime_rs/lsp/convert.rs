@@ -6,7 +6,7 @@
 use super::json::Json;
 use crate::script::Object;
 
-pub(crate) fn json_to_object(value: &Json) -> Object {
+pub fn json_to_object(value: &Json) -> Object {
     match value {
         Json::Null => Object::Nil,
         Json::Bool(b) => Object::Bool(*b),
@@ -23,7 +23,7 @@ pub(crate) fn json_to_object(value: &Json) -> Object {
 }
 
 /// Functions have no wire form; like `vim.json.encode` they are an error.
-pub(crate) fn object_to_json(value: &Object) -> Result<Json, String> {
+pub fn object_to_json(value: &Object) -> Result<Json, String> {
     Ok(match value {
         Object::Nil => Json::Null,
         Object::Bool(b) => Json::Bool(*b),

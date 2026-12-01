@@ -60,11 +60,11 @@ unsafe fn reovim_lua_poll_events(timeout: i64) -> bool {
 }
 
 /// Return code when `vim.wait` times out before the predicate becomes true.
-pub(crate) const WAIT_TIMEOUT: i32 = -1;
+pub const WAIT_TIMEOUT: i32 = -1;
 /// Return code when `vim.wait` is interrupted by `got_int` (`<C-c>`).
-pub(crate) const WAIT_INTERRUPTED: i32 = -2;
+pub const WAIT_INTERRUPTED: i32 = -2;
 /// Return code when `vim.wait` fails (called in a fast callback, or predicate errored/panicked).
-pub(crate) const WAIT_ERROR: i32 = -3;
+pub const WAIT_ERROR: i32 = -3;
 
 /// Rust `vim.wait(timeout_ms, interval_ms, predicate)` polling the normal editor event queue.
 ///
@@ -73,7 +73,7 @@ pub(crate) const WAIT_ERROR: i32 = -3;
 /// - `Err(-1)` on timeout
 /// - `Err(-2)` on user interrupt (`got_int`)
 /// - `Err(-3)` on error (invoked inside a fast callback, or predicate panicked)
-pub(crate) fn wait(
+pub fn wait(
     timeout_ms: u64,
     interval_ms: u64,
     predicate: &mut dyn FnMut() -> bool,
@@ -84,7 +84,7 @@ pub(crate) fn wait(
 
 /// Full `vim.wait(timeout_ms, interval_ms, fast_only, predicate)` variant supporting
 /// `fast_only` and fallible predicates.
-pub(crate) fn wait_ex(
+pub fn wait_ex(
     timeout_ms: u64,
     interval_ms: u64,
     fast_only: bool,

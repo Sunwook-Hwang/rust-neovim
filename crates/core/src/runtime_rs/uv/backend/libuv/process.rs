@@ -26,15 +26,15 @@ thread_local! {
 }
 
 #[repr(C)]
-pub(super) union StdioData {
-    pub(super) stream: *mut c_void,
-    pub(super) fd: i32,
+pub union StdioData {
+    pub stream: *mut c_void,
+    pub fd: i32,
 }
 
 #[repr(C)]
 pub struct Stdio {
-    pub(super) flags: u32,
-    pub(super) data: StdioData,
+    pub flags: u32,
+    pub data: StdioData,
 }
 
 #[repr(C)]
@@ -251,7 +251,7 @@ fn live_to_reap() -> Vec<(ProcessId, bool)> {
 /// Terminate and reap live non-detached (and already-signaled detached) `runtime_rs::uv` child
 /// processes during `reovim_event_teardown` so grandchildren (e.g. LSP servers) never outlive
 /// the editor.
-pub fn teardown(main_loop: *mut c_void) {
+pub(crate) fn teardown(main_loop: *mut c_void) {
     crate::upcalls_l8_l9::lsp_terminate_remaining();
     let mut ids = live_to_reap();
     if ids.is_empty() {

@@ -19,23 +19,23 @@ use super::{ClientId, OffsetEncoding};
 use crate::script::Object;
 
 /// `params`: a table, or `fun(client, bufnr): table?`.
-pub(crate) enum Params {
+pub enum Params {
     Value(Option<Json>),
     PerClient(Rc<dyn Fn(ClientId, Bufnr) -> Result<Option<Json>, String>>),
 }
 
 /// One entry of the `buf_request_all` results map.
 #[derive(Clone)]
-pub(crate) struct ResultEntry {
-    pub(crate) err: Option<ResponseError>,
-    pub(crate) result: Option<Json>,
-    pub(crate) context: HandlerContext,
+pub struct ResultEntry {
+    pub err: Option<ResponseError>,
+    pub result: Option<Json>,
+    pub context: HandlerContext,
 }
 
-pub(crate) type MultiHandler = Rc<dyn Fn(&BTreeMap<ClientId, ResultEntry>, &HandlerContext)>;
+pub type MultiHandler = Rc<dyn Fn(&BTreeMap<ClientId, ResultEntry>, &HandlerContext)>;
 
 /// `lsp._unsupported_method(method)`.
-pub(crate) fn unsupported_method(method: &str) -> String {
+pub fn unsupported_method(method: &str) -> String {
     let msg = format!(
         "vim.lsp: method {} is not supported by any server activated for this buffer",
         super::client::lua_quote(method)
@@ -50,7 +50,7 @@ fn offset_encoding(id: ClientId) -> OffsetEncoding {
 
 /// `vim.lsp.buf_request(bufnr, method, params, handler, on_unsupported)`:
 /// the request ids per client.
-pub(crate) fn buf_request(
+pub fn buf_request(
     buf: Option<i64>,
     method: &str,
     params: &Params,
@@ -89,7 +89,7 @@ pub(crate) fn buf_request(
 }
 
 /// The `_cancel_all_requests` closure `buf_request` returns.
-pub(crate) fn cancel_all(ids: &BTreeMap<ClientId, i64>) {
+pub fn cancel_all(ids: &BTreeMap<ClientId, i64>) {
     for (&id, &request_id) in ids {
         let pending = state::with_client_ref(id, |c| c.requests.contains_key(&request_id));
         if pending == Some(true) {
@@ -100,7 +100,7 @@ pub(crate) fn cancel_all(ids: &BTreeMap<ClientId, i64>) {
 
 /// `vim.lsp.buf_request_all(bufnr, method, params, handler)`: the ids to
 /// pass to [`cancel_all`].
-pub(crate) fn buf_request_all(
+pub fn buf_request_all(
     buf: Option<i64>,
     method: &str,
     params: &Params,
@@ -144,19 +144,19 @@ pub(crate) fn buf_request_all(
     buf_request(buf, method, params, Some(each), None)
 }
 
-pub(crate) type OnList = Rc<dyn Fn(Object) -> Result<(), String>>;
-pub(crate) type ActionFilter = Rc<dyn Fn(&Json, ClientId) -> Result<bool, String>>;
-pub(crate) type BufferRange = ((i64, i64), (i64, i64));
+pub type OnList = Rc<dyn Fn(Object) -> Result<(), String>>;
+pub type ActionFilter = Rc<dyn Fn(&Json, ClientId) -> Result<bool, String>>;
+pub type BufferRange = ((i64, i64), (i64, i64));
 
 /// `vim.lsp.ListOpts`.
 #[derive(Default)]
-pub(crate) struct ListOpts {
-    pub(crate) on_list: Option<OnList>,
-    pub(crate) loclist: bool,
+pub struct ListOpts {
+    pub on_list: Option<OnList>,
+    pub loclist: bool,
 }
 
 /// `vim.lsp.buf.references(context, opts)`.
-pub(crate) fn references(context: Option<Json>, opts: ListOpts) -> Result<(), String> {
+pub fn references(context: Option<Json>, opts: ListOpts) -> Result<(), String> {
     let bufnr = api::current_buf();
     let win = api::current_win();
     let context = context
@@ -221,10 +221,10 @@ fn references_done(
 
 /// `vim.lsp.buf.LocationOpts` (`definition`/`declaration`/`implementation`/`type_definition`).
 #[derive(Default)]
-pub(crate) struct LocationOpts {
-    pub(crate) on_list: Option<OnList>,
-    pub(crate) loclist: bool,
-    pub(crate) reuse_win: bool,
+pub struct LocationOpts {
+    pub on_list: Option<OnList>,
+    pub loclist: bool,
+    pub reuse_win: bool,
 }
 
 fn dispatch_list(
@@ -301,7 +301,7 @@ fn collect_markdown_lines(contents: &Json, out: &mut Vec<String>) -> &'static st
     }
 }
 
-pub(crate) fn show_hover_result(
+pub fn show_hover_result(
     result: Option<&Json>,
     bufnr: Option<Bufnr>,
     mut preview: super::float::PreviewOpts,
@@ -339,7 +339,7 @@ pub(crate) fn show_hover_result(
 }
 
 /// `vim.lsp.buf.hover(config)`.
-pub(crate) fn hover(preview: super::float::PreviewOpts, silent: bool) -> Result<(), String> {
+pub fn hover(preview: super::float::PreviewOpts, silent: bool) -> Result<(), String> {
     let bufnr = api::current_buf();
     let win = api::current_win();
     let params = Params::PerClient(Rc::new(move |id, _| {
@@ -438,24 +438,24 @@ fn location_request(
     buf_request_all(Some(bufnr), method, &params, handler).map(drop)
 }
 
-pub(crate) fn declaration(opts: LocationOpts) -> Result<(), String> {
+pub fn declaration(opts: LocationOpts) -> Result<(), String> {
     location_request("textDocument/declaration", "Declarations", opts)
 }
 
-pub(crate) fn definition(opts: LocationOpts) -> Result<(), String> {
+pub fn definition(opts: LocationOpts) -> Result<(), String> {
     location_request("textDocument/definition", "Definitions", opts)
 }
 
-pub(crate) fn implementation(opts: LocationOpts) -> Result<(), String> {
+pub fn implementation(opts: LocationOpts) -> Result<(), String> {
     location_request("textDocument/implementation", "Implementations", opts)
 }
 
-pub(crate) fn type_definition(opts: LocationOpts) -> Result<(), String> {
+pub fn type_definition(opts: LocationOpts) -> Result<(), String> {
     location_request("textDocument/typeDefinition", "Type Definitions", opts)
 }
 
 /// `vim.lsp.buf.rename(new_name)`.
-pub(crate) fn rename(new_name: Option<String>) -> Result<(), String> {
+pub fn rename(new_name: Option<String>) -> Result<(), String> {
     let bufnr = api::current_buf();
     let win = api::current_win();
     // Like `vim.lsp.buf.rename`: without a client there is nothing to ask the name for.
@@ -573,7 +573,7 @@ fn flatten_symbols(symbols: &[Json], default_filename: &str, out: &mut Vec<Objec
 }
 
 /// `vim.lsp.buf.document_symbol(opts)`.
-pub(crate) fn document_symbol(opts: ListOpts) -> Result<(), String> {
+pub fn document_symbol(opts: ListOpts) -> Result<(), String> {
     let bufnr = api::current_buf();
     let uri = super::util::uri_from_bufnr(bufnr);
     let filename = super::client::uri_to_fname(&uri);
@@ -608,19 +608,19 @@ pub(crate) fn document_symbol(opts: ListOpts) -> Result<(), String> {
 
 /// An action offered by `code_action`: `{action, ctx}`.
 #[derive(Clone)]
-pub(crate) struct ActionItem {
-    pub(crate) action: Json,
-    pub(crate) ctx: HandlerContext,
+pub struct ActionItem {
+    pub action: Json,
+    pub ctx: HandlerContext,
 }
 
 /// `vim.lsp.buf.code_action.Opts`.
 #[derive(Default)]
-pub(crate) struct CodeActionOpts {
-    pub(crate) context: Option<Json>,
-    pub(crate) filter: Option<ActionFilter>,
-    pub(crate) apply: bool,
+pub struct CodeActionOpts {
+    pub context: Option<Json>,
+    pub filter: Option<ActionFilter>,
+    pub apply: bool,
     /// `{start = {row, col}, end = {row, col}}`, mark-indexed.
-    pub(crate) range: Option<BufferRange>,
+    pub range: Option<BufferRange>,
 }
 
 const TRIGGER_INVOKED: i64 = 1;
@@ -703,7 +703,7 @@ fn contains_cursor(d: &crate::runtime_rs::diagnostic::Diagnostic, lnum: i64, col
 }
 
 /// `vim.lsp.buf.code_action(opts)`.
-pub(crate) fn code_action(opts: CodeActionOpts) -> Result<(), String> {
+pub fn code_action(opts: CodeActionOpts) -> Result<(), String> {
     let mut context = match &opts.context {
         Some(Json::Object(map)) => map.clone(),
         _ => Vec::new(),
@@ -977,7 +977,7 @@ fn on_code_action_results(
 }
 
 /// `HandlerContext` as the table a script handler receives.
-pub(crate) fn ctx_to_object(ctx: &HandlerContext) -> Object {
+pub fn ctx_to_object(ctx: &HandlerContext) -> Object {
     let mut out = vec![
         ("method".to_owned(), Object::Str(ctx.method.clone())),
         (
@@ -1001,7 +1001,7 @@ pub(crate) fn ctx_to_object(ctx: &HandlerContext) -> Object {
 }
 
 /// Implements `'omnifunc'` (`vim.lsp.omnifunc` / `vim.lsp.completion._omnifunc`).
-pub(crate) fn omnifunc(args: &[Object]) -> Result<Object, String> {
+pub fn omnifunc(args: &[Object]) -> Result<Object, String> {
     let findstart = args.first().map(int).unwrap_or(0);
     let buf = Bufnr(api::resolve_buf(None) as i32);
     let clients = state::get_clients(&ClientFilter {
@@ -1021,7 +1021,7 @@ pub(crate) fn omnifunc(args: &[Object]) -> Result<Object, String> {
 }
 
 /// Implements `'formatexpr'` (`vim.lsp.formatexpr`).
-pub(crate) fn formatexpr(args: &[Object]) -> Result<Object, String> {
+pub fn formatexpr(args: &[Object]) -> Result<Object, String> {
     let timeout_ms = args
         .first()
         .and_then(|obj| match obj {
@@ -1157,7 +1157,7 @@ fn push_definition_tags(pattern: &str, result: &Json, enc: OffsetEncoding, out: 
 }
 
 /// Implements `'tagfunc'` (`vim.lsp.tagfunc` / `vim.lsp._tagfunc`).
-pub(crate) fn tagfunc(args: &[Object]) -> Result<Object, String> {
+pub fn tagfunc(args: &[Object]) -> Result<Object, String> {
     let pattern = match args.first() {
         Some(Object::Str(s)) => s.as_str(),
         _ => "",

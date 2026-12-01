@@ -35,7 +35,7 @@ fn pulls_document(buf: Bufnr) -> bool {
     DIAGNOSTICS.with_borrow(|state| state.pull_kind.get(&buf) == Some(&PullKind::Document))
 }
 
-pub(crate) fn enable(buf: Bufnr) -> Result<(), String> {
+pub fn enable(buf: Bufnr) -> Result<(), String> {
     let previous =
         DIAGNOSTICS.with_borrow_mut(|state| state.pull_kind.insert(buf, PullKind::Document));
     if previous == Some(PullKind::Document) {
@@ -54,7 +54,7 @@ pub(crate) fn enable(buf: Bufnr) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn disable(buf: Bufnr) {
+pub fn disable(buf: Bufnr) {
     let namespaces = DIAGNOSTICS.with_borrow_mut(|state| {
         if let Some(kind) = state.pull_kind.get_mut(&buf) {
             *kind = PullKind::Disabled;
@@ -70,7 +70,7 @@ pub(crate) fn disable(buf: Bufnr) {
     }
 }
 
-pub(crate) fn notify(buf: Bufnr, data: &Object) -> Result<(), String> {
+pub fn notify(buf: Bufnr, data: &Object) -> Result<(), String> {
     let Some(Object::Str(method)) = convert::field(data, "method") else {
         return Ok(());
     };
@@ -86,14 +86,14 @@ pub(crate) fn notify(buf: Bufnr, data: &Object) -> Result<(), String> {
     refresh(buf, id, true)
 }
 
-pub(crate) fn reload(buf: Bufnr) -> Result<(), String> {
+pub fn reload(buf: Bufnr) -> Result<(), String> {
     if pulls_document(buf) {
         refresh(buf, None, false)?;
     }
     Ok(())
 }
 
-pub(crate) fn detach(buf: Bufnr, data: &Object) {
+pub fn detach(buf: Bufnr, data: &Object) {
     let id = convert::field(data, "client_id").map(|id| ClientId(api::int(id) as u32));
     let remaining = state::get_clients(&ClientFilter {
         bufnr: Some(buf),
@@ -105,7 +105,7 @@ pub(crate) fn detach(buf: Bufnr, data: &Object) {
     }
 }
 
-pub(crate) fn diagnostic_namespace(id: ClientId, pull: bool, identifier: Option<&str>) -> i64 {
+pub fn diagnostic_namespace(id: ClientId, pull: bool, identifier: Option<&str>) -> i64 {
     let key = (id, pull.then(|| identifier.unwrap_or("nil").to_owned()));
     if let Some(ns) = DIAGNOSTICS.with_borrow(|state| state.namespaces.get(&key).copied()) {
         return i64::from(ns);
@@ -121,12 +121,12 @@ pub(crate) fn diagnostic_namespace(id: ClientId, pull: bool, identifier: Option<
     i64::from(ns)
 }
 
-pub(crate) fn diagnostic_show(id: ClientId, buf: Bufnr) {
+pub fn diagnostic_show(id: ClientId, buf: Bufnr) {
     let ns = diagnostic_namespace(id, false, None) as u32;
     diagnostic::show_in_editor(ns, buf.0, None);
 }
 
-pub(crate) fn diagnostic_reset(id: ClientId, buf: Bufnr) {
+pub fn diagnostic_reset(id: ClientId, buf: Bufnr) {
     let namespaces = DIAGNOSTICS.with_borrow_mut(|state| {
         state
             .result_ids
@@ -316,7 +316,7 @@ fn handle(
     Ok(())
 }
 
-pub(crate) fn on_publish(params: Option<&Json>, ctx: &HandlerContext) -> HandlerOutcome {
+pub fn on_publish(params: Option<&Json>, ctx: &HandlerContext) -> HandlerOutcome {
     let run = || {
         let params = params.ok_or("missing publishDiagnostics parameters")?;
         let uri = params
@@ -335,7 +335,7 @@ pub(crate) fn on_publish(params: Option<&Json>, ctx: &HandlerContext) -> Handler
     }
 }
 
-pub(crate) fn on_diagnostic(
+pub fn on_diagnostic(
     err: Option<&ResponseError>,
     result: Option<&Json>,
     ctx: &HandlerContext,
@@ -419,7 +419,7 @@ fn save_result_id(buf: Bufnr, id: ClientId, identifier: Option<&str>, report: &J
     });
 }
 
-pub(crate) fn refresh(buf: Bufnr, id: Option<ClientId>, only_visible: bool) -> Result<(), String> {
+pub fn refresh(buf: Bufnr, id: Option<ClientId>, only_visible: bool) -> Result<(), String> {
     if only_visible {
         let wins = api::call("nvim_list_wins", &[])?;
         if !matches!(wins, Object::Array(wins) if wins.iter().any(|win|
@@ -481,7 +481,7 @@ pub(crate) fn refresh(buf: Bufnr, id: Option<ClientId>, only_visible: bool) -> R
     Ok(())
 }
 
-pub(crate) fn on_registration(id: ClientId, params: Option<&Json>) -> Result<(), String> {
+pub fn on_registration(id: ClientId, params: Option<&Json>) -> Result<(), String> {
     let buffers = state::with_client_ref(id, |client| {
         client.attached_buffers.keys().copied().collect::<Vec<_>>()
     })
@@ -610,7 +610,7 @@ fn request_workspace(id: ClientId) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn on_refresh(err: Option<&ResponseError>, ctx: &HandlerContext) -> HandlerOutcome {
+pub fn on_refresh(err: Option<&ResponseError>, ctx: &HandlerContext) -> HandlerOutcome {
     if err.is_some() || state::get_client_by_id(ctx.client_id).is_none() {
         return HandlerOutcome::Result(Json::Null);
     }

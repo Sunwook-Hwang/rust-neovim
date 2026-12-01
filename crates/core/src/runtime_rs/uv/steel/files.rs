@@ -22,9 +22,15 @@ use std::{
     vec::IntoIter,
 };
 
-impl Custom for FsRequest {
+#[allow(dead_code)]
+struct SteelFsRequest(FsRequest);
+fn steel_fs_req(req: FsRequest) -> Result<SteelVal> {
+    SteelFsRequest(req).into_steelval()
+}
+
+impl Custom for SteelFsRequest {
     fn fmt(&self) -> Option<std::result::Result<String, std::fmt::Error>> {
-        let status = if self.is_pending() {
+        let status = if self.0.is_pending() {
             "pending"
         } else {
             "complete"
@@ -172,9 +178,9 @@ fn operation_with<T: 'static>(
                 callback.luv_result(result, &paths, convert);
             }));
             if triple_error {
-                luv_result(submitted, paths, IntoSteelVal::into_steelval)
+                luv_result(submitted, paths, steel_fs_req)
             } else {
-                luv_result_or_false(submitted, IntoSteelVal::into_steelval)
+                luv_result_or_false(submitted, steel_fs_req)
             }
         }
     }

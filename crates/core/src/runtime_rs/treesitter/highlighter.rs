@@ -260,12 +260,12 @@ pub(crate) fn remove_active(bufnr: i32) -> Option<Highlighter> {
 }
 
 /// Returns true if `bufnr` has an active highlighter.
-pub(crate) fn is_active(bufnr: i32) -> bool {
+pub fn is_active(bufnr: i32) -> bool {
     ACTIVE_HIGHLIGHTERS.with(|map| map.borrow().get(&bufnr).is_some_and(Highlighter::is_active))
 }
 
 /// Borrows the active highlighter for `bufnr` if present.
-pub(crate) fn with_active<F, R>(bufnr: i32, f: F) -> Option<R>
+pub fn with_active<F, R>(bufnr: i32, f: F) -> Option<R>
 where
     F: FnOnce(&Highlighter) -> R,
 {

@@ -27,11 +27,11 @@ use crate::script::Object;
 
 /// A buffer handle as the editor API numbers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct Bufnr(pub(crate) i32);
+pub struct Bufnr(pub i32);
 
 /// `vim.log.levels`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum LogLevel {
+pub enum LogLevel {
     Trace = 0,
     Debug = 1,
     Info = 2,
@@ -40,12 +40,12 @@ pub(crate) enum LogLevel {
     Off = 5,
 }
 
-pub(crate) type FormatChoice = Rc<dyn Fn(&Object) -> String>;
-pub(crate) type Choose = Box<dyn FnOnce(Option<(Object, usize)>)>;
+pub type FormatChoice = Rc<dyn Fn(&Object) -> String>;
+pub type Choose = Box<dyn FnOnce(Option<(Object, usize)>)>;
 
 /// What the client needs from the editor. The real impl wraps the buffer
 /// API, autocmds and D's loop; tests use a fake.
-pub(crate) trait EditorPort {
+pub trait EditorPort {
     fn current_buf(&self) -> Bufnr;
     fn buf_is_valid(&self, buf: Bufnr) -> bool;
     fn buf_is_loaded(&self, buf: Bufnr) -> bool;
@@ -164,7 +164,7 @@ pub(crate) trait EditorPort {
 }
 
 /// Stops and closes a timer from [`EditorPort::start_timer`].
-pub(crate) type CancelTimer = Box<dyn FnOnce()>;
+pub type CancelTimer = Box<dyn FnOnce()>;
 
 struct LspState {
     editor: Rc<dyn EditorPort>,
@@ -191,7 +191,7 @@ thread_local! {
 }
 
 /// Installs the editor and process seams. Replaces any previous state.
-pub(crate) fn install(editor: Rc<dyn EditorPort>, spawner: Rc<dyn Spawner>) {
+pub fn install(editor: Rc<dyn EditorPort>, spawner: Rc<dyn Spawner>) {
     let log_dir = editor.stdpath_log();
     mkdir_p(&log_dir);
     super::log::install(editor.clone(), joinpath(&log_dir, "lsp.log"));
@@ -245,12 +245,12 @@ fn joinpath(a: &str, b: &str) -> String {
     out
 }
 
-pub(crate) fn is_installed() -> bool {
+pub fn is_installed() -> bool {
     STATE.with_borrow(Option::is_some)
 }
 
 /// Whether the state is borrowed right now (a caller is inside `with`).
-pub(crate) fn is_busy() -> bool {
+pub fn is_busy() -> bool {
     STATE.with(|s| s.try_borrow_mut().is_err())
 }
 
@@ -263,11 +263,11 @@ fn with_client<R>(id: ClientId, f: impl FnOnce(&mut Client) -> R) -> Option<R> {
 }
 
 /// Read access to a client for the facade. `f` must not call out.
-pub(crate) fn with_client_ref<R>(id: ClientId, f: impl FnOnce(&Client) -> R) -> Option<R> {
+pub fn with_client_ref<R>(id: ClientId, f: impl FnOnce(&Client) -> R) -> Option<R> {
     with(|s| s.clients.get(&id).map(f))
 }
 
-pub(crate) fn record_progress(
+pub fn record_progress(
     id: ClientId,
     mut params: Json,
     create: bool,
@@ -315,7 +315,7 @@ pub(crate) fn record_progress(
     })
 }
 
-pub(crate) fn extend_completion_triggers(id: ClientId, chars: Vec<String>) -> Result<(), String> {
+pub fn extend_completion_triggers(id: ClientId, chars: Vec<String>) -> Result<(), String> {
     with_client(id, |client| {
         let Json::Object(capabilities) = &mut client.server_capabilities else {
             return Err("missing completionProvider".into());
@@ -352,7 +352,7 @@ pub(crate) fn extend_completion_triggers(id: ClientId, chars: Vec<String>) -> Re
     .unwrap_or_else(|| Err("invalid client ID".into()))
 }
 
-pub(crate) fn editor() -> Rc<dyn EditorPort> {
+pub fn editor() -> Rc<dyn EditorPort> {
     with(|s| s.editor.clone())
 }
 
@@ -366,7 +366,7 @@ fn validate_config_name(name: &str) -> Result<(), String> {
 }
 
 /// `vim.lsp.config(name, cfg)`: deep-extends the stored config.
-pub(crate) fn config(name: &str, cfg: &ClientConfig) -> Result<(), String> {
+pub fn config(name: &str, cfg: &ClientConfig) -> Result<(), String> {
     validate_config_name(name)?;
     with(|s| s.configs.entry(name.to_string()).or_default().extend(cfg));
     Ok(())
@@ -374,7 +374,7 @@ pub(crate) fn config(name: &str, cfg: &ClientConfig) -> Result<(), String> {
 
 /// `vim.lsp.config[name]`: `'*'` defaults, then the named config.
 /// Runtime-path `lsp/<name>.lua` configs are not consulted.
-pub(crate) fn resolved_config(name: &str) -> Result<Option<ClientConfig>, String> {
+pub fn resolved_config(name: &str) -> Result<Option<ClientConfig>, String> {
     validate_config_name(name)?;
     Ok(with(|s| {
         let star = s.configs.get("*").cloned().unwrap_or_default();
@@ -389,12 +389,12 @@ pub(crate) fn resolved_config(name: &str) -> Result<Option<ClientConfig>, String
     }))
 }
 
-pub(crate) fn is_enabled(name: &str) -> bool {
+pub fn is_enabled(name: &str) -> bool {
     with(|s| s.enabled.contains(name))
 }
 
 /// `vim.lsp.enable(names, enable)`.
-pub(crate) fn enable(names: &[&str], enable: bool) -> Result<(), String> {
+pub fn enable(names: &[&str], enable: bool) -> Result<(), String> {
     for name in names {
         if name.contains('*') {
             return Err("LSP config name cannot contain wildcard (\"*\")".to_string());
@@ -435,13 +435,13 @@ pub(crate) fn enable(names: &[&str], enable: bool) -> Result<(), String> {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ConfigFilter {
-    pub(crate) enabled: Option<bool>,
-    pub(crate) filetype: Option<String>,
+pub struct ConfigFilter {
+    pub enabled: Option<bool>,
+    pub filetype: Option<String>,
 }
 
 /// `vim.lsp.get_configs(filter)`, sorted by name.
-pub(crate) fn get_configs(filter: &ConfigFilter) -> Vec<ClientConfig> {
+pub fn get_configs(filter: &ConfigFilter) -> Vec<ClientConfig> {
     let names: Vec<String> = with(|s| {
         if filter.enabled == Some(true) {
             s.enabled.iter().cloned().collect()
@@ -499,7 +499,7 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 /// `vim.fs.root(buf, markers)`.
-pub(crate) fn fs_root(buf: Bufnr, markers: &RootMarkers) -> Option<String> {
+pub fn fs_root(buf: Bufnr, markers: &RootMarkers) -> Option<String> {
     let ed = editor();
     let cwd = ed.cwd();
     let path = if ed.buftype(buf).is_empty() {
@@ -523,13 +523,13 @@ pub(crate) fn fs_root(buf: Bufnr, markers: &RootMarkers) -> Option<String> {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct StartOpts {
-    pub(crate) bufnr: Option<Bufnr>,
-    pub(crate) reuse_client: Option<ReuseClient>,
+pub struct StartOpts {
+    pub bufnr: Option<Bufnr>,
+    pub reuse_client: Option<ReuseClient>,
     /// `attach = false` returns the client without attaching.
-    pub(crate) no_attach: bool,
-    pub(crate) silent: bool,
-    pub(crate) root_markers: Option<RootMarkers>,
+    pub no_attach: bool,
+    pub silent: bool,
+    pub root_markers: Option<RootMarkers>,
 }
 
 /// `reuse_client_default`.
@@ -551,7 +551,7 @@ fn reuse_client_default(id: ClientId, config: &ClientConfig) -> bool {
 }
 
 /// `vim.lsp.start(config, opts)`.
-pub(crate) fn start(config: &ClientConfig, opts: &StartOpts) -> Option<ClientId> {
+pub fn start(config: &ClientConfig, opts: &StartOpts) -> Option<ClientId> {
     let ed = editor();
     let buf = opts.bufnr.unwrap_or_else(|| ed.current_buf());
     let mut config = config.clone();
@@ -724,22 +724,22 @@ fn initialize_reply(id: ClientId, result: Result<Option<Json>, ResponseError>) {
 
 #[path = "state_attach.rs"]
 mod attach;
-pub(crate) use attach::*;
+pub use attach::*;
 
 // ---------------------------------------------------------------- queries
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ClientFilter {
-    pub(crate) id: Option<ClientId>,
-    pub(crate) bufnr: Option<Bufnr>,
-    pub(crate) name: Option<String>,
-    pub(crate) method: Option<String>,
+pub struct ClientFilter {
+    pub id: Option<ClientId>,
+    pub bufnr: Option<Bufnr>,
+    pub name: Option<String>,
+    pub method: Option<String>,
     /// `_uninitialized = true`.
-    pub(crate) uninitialized: bool,
+    pub uninitialized: bool,
 }
 
 /// `vim.lsp.get_clients(filter)`, in id order.
-pub(crate) fn get_clients(filter: &ClientFilter) -> Vec<ClientId> {
+pub fn get_clients(filter: &ClientFilter) -> Vec<ClientId> {
     let candidates: Vec<ClientId> = with(|s| {
         s.clients
             .values()
@@ -763,23 +763,23 @@ pub(crate) fn get_clients(filter: &ClientFilter) -> Vec<ClientId> {
     }
 }
 
-pub(crate) fn get_client_by_id(id: ClientId) -> Option<ClientId> {
+pub fn get_client_by_id(id: ClientId) -> Option<ClientId> {
     with(|s| s.clients.contains_key(&id).then_some(id))
 }
 
 /// `Client:supports_method(method, bufnr)`.
-pub(crate) fn supports_method(id: ClientId, method: &str, bufnr: Option<Bufnr>) -> bool {
+pub fn supports_method(id: ClientId, method: &str, bufnr: Option<Bufnr>) -> bool {
     let buf = bufnr.unwrap_or_else(|| editor().current_buf());
     let doc = buf_doc(id, buf);
     with_client(id, |c| c.supports_method(method, &doc)) == Some(true)
 }
 
-pub(crate) fn is_stopped(id: ClientId) -> bool {
+pub fn is_stopped(id: ClientId) -> bool {
     with_client(id, |c| c.is_stopped()).unwrap_or(true)
 }
 
 /// Overrides (or restores) a `vim.lsp.handlers` entry.
-pub(crate) fn set_handler(method: &str, handler: Option<Handler>) {
+pub fn set_handler(method: &str, handler: Option<Handler>) {
     with(|s| match handler {
         Some(h) => s.handlers.insert(method.to_string(), h),
         None => s.handlers.remove(method),
@@ -787,7 +787,7 @@ pub(crate) fn set_handler(method: &str, handler: Option<Handler>) {
 }
 
 /// `client.handlers[method] or vim.lsp.handlers[method]`.
-pub(crate) fn resolve_handler(id: ClientId, method: &str) -> Option<Handler> {
+pub fn resolve_handler(id: ClientId, method: &str) -> Option<Handler> {
     with(|s| {
         s.clients
             .get(&id)
@@ -798,22 +798,21 @@ pub(crate) fn resolve_handler(id: ClientId, method: &str) -> Option<Handler> {
 }
 
 /// `util.buf_versions[buf]`, 0 when unset.
-pub(crate) fn buf_version(buf: Bufnr) -> i64 {
+pub fn buf_version(buf: Bufnr) -> i64 {
     with(|s| s.buf_versions.get(&buf).copied().unwrap_or(0))
 }
 
 /// `client.settings = settings`.
-pub(crate) fn set_settings(id: ClientId, settings: Json) {
+pub fn set_settings(id: ClientId, settings: Json) {
     with_client(id, |c| c.settings = settings);
 }
 
 #[path = "state_requests.rs"]
 mod requests;
-use requests::complete_request;
-pub(crate) use requests::*;
+pub use requests::*;
 
 /// The LSP `VimLeavePre` hook waits for transports to close.
-pub(crate) fn shutdown() {
+pub fn shutdown() {
     let clients = get_clients(&ClientFilter {
         uninitialized: true,
         ..ClientFilter::default()
@@ -864,7 +863,7 @@ pub(crate) fn shutdown() {
 
 /// Terminate any LSP client transports still open during `reovim_event_teardown`
 /// (including clients spawned by scheduled callbacks drained after `VimLeavePre`).
-pub(crate) fn terminate_remaining() {
+pub fn terminate_remaining() {
     if !is_installed() {
         return;
     }
@@ -881,7 +880,7 @@ pub(crate) fn terminate_remaining() {
 }
 
 /// `Client:stop(force)`.
-pub(crate) fn stop(id: ClientId, force: Option<StopMode>) {
+pub fn stop(id: ClientId, force: Option<StopMode>) {
     enum Next {
         Done,
         Shutdown(Option<(u64, u64)>),
@@ -950,11 +949,11 @@ fn shutdown_reply(id: ClientId, result: Result<Option<Json>, ResponseError>) {
 #[path = "state_events.rs"]
 mod events;
 use events::{on_error, write_error};
-pub(crate) use events::{on_exit, on_read};
+pub use events::{on_exit, on_read};
 
 #[cfg(test)]
 #[path = "state_test_support.rs"]
-pub(crate) mod test_support;
+pub mod test_support;
 
 #[cfg(test)]
 #[path = "state_tests.rs"]

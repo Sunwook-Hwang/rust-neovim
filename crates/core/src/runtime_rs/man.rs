@@ -546,7 +546,7 @@ fn find_man_window() -> bool {
 }
 
 /// Implements `BufReadCmd man://*`: loads and renders `ref_str` into the current buffer.
-pub(crate) fn read_page(ref_str: &str) -> Result<(), String> {
+pub fn read_page(ref_str: &str) -> Result<(), String> {
     let (name, sect) = parse_ref(ref_str)?;
     let path =
         find_path(&name, sect.as_deref()).ok_or_else(|| format!("no manual entry for {name}"))?;
@@ -607,7 +607,7 @@ pub(crate) fn read_page(ref_str: &str) -> Result<(), String> {
 }
 
 /// Implements `BufWinEnter man://*`: refreshes if window width changed.
-pub(crate) fn refresh_page() -> Result<(), String> {
+pub fn refresh_page() -> Result<(), String> {
     let is_man = matches!(
         api::call(
             "nvim_get_option_value",
@@ -639,7 +639,7 @@ pub(crate) fn refresh_page() -> Result<(), String> {
 }
 
 /// Implements `:Man!`: formats the current buffer as a manpage pager.
-pub(crate) fn init_pager() -> Result<(), String> {
+pub fn init_pager() -> Result<(), String> {
     let first_line = match api::call(
         "nvim_buf_get_lines",
         &[
@@ -735,7 +735,7 @@ pub(crate) fn init_pager() -> Result<(), String> {
 }
 
 /// Implements `:Man [sect] [page]` with split / `smods` / `man://<name>(<sect>)` parity.
-pub(crate) fn open_page(count: i64, mods: &str, args: &[String]) -> Result<(), String> {
+pub fn open_page(count: i64, mods: &str, args: &[String]) -> Result<(), String> {
     let ref_str = match ref_from_args(args) {
         Some(r) => r,
         None => {
@@ -806,7 +806,7 @@ pub(crate) fn open_page(count: i64, mods: &str, args: &[String]) -> Result<(), S
 }
 
 /// Implements `gO` in man buffers (exact upstream `show_toc` heuristic).
-pub(crate) fn show_toc() -> Result<(), String> {
+pub fn show_toc() -> Result<(), String> {
     let bufnr = match api::call("nvim_get_current_buf", &[]) {
         Ok(Object::Int(b)) => b,
         _ => 0,
@@ -912,7 +912,7 @@ fn report_man_err(err: &str) {
 
 /// Registers `BufReadCmd man://*`, `BufWinEnter man://*`, and `FileType man` as native
 /// Rust `ScriptFn::native` autocmds so `:Man` never re-enters the Steel VM during `split man://...`.
-pub(crate) fn register_autocmds() -> Result<(), String> {
+pub fn register_autocmds() -> Result<(), String> {
     let group = api::call(
         "nvim_create_augroup",
         &[

@@ -38,18 +38,18 @@ const NONBLOCK: u32 = 64;
 const INHERIT_FD: u32 = 2;
 const IGNORE: u32 = 0;
 
-pub(crate) unsafe fn process_slot(process: *mut c_void) -> *mut c_void {
+pub unsafe fn process_slot(process: *mut c_void) -> *mut c_void {
     // SAFETY: The caller provides an editor LibuvProc with an inline native process handle.
     unsafe { process.byte_add(1456) }
 }
 
-pub(crate) unsafe fn process_env(process: *mut c_void) -> *mut *mut c_void {
+pub unsafe fn process_env(process: *mut c_void) -> *mut *mut c_void {
     // SAFETY: the caller owns initialized process options with a synchronous native env array.
     unsafe { read(process.byte_add(OPTIONS), OPTION_ENV) }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn stdio(
+pub unsafe fn stdio(
     p: *mut c_void,
     index: i32,
     parent: *mut c_void,
@@ -97,10 +97,7 @@ pub(crate) unsafe fn stdio(
         open_pipe(parent, parent_fd);
     }
 }
-pub(crate) unsafe fn spawn(
-    p: *mut c_void,
-    on_exit: unsafe extern "C" fn(*mut c_void, i64, i32),
-) -> i32 {
+pub unsafe fn spawn(p: *mut c_void, on_exit: unsafe extern "C" fn(*mut c_void, i64, i32)) -> i32 {
     // SAFETY: The caller owns the editor process and the associated native storage.
     unsafe {
         let options = p.byte_add(OPTIONS);

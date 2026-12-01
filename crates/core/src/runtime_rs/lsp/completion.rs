@@ -10,30 +10,30 @@ use super::sync::lua_sub;
 
 /// The 'ignorecase' / 'smartcase' options at request time.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MatchOptions {
-    pub(crate) ignorecase: bool,
-    pub(crate) smartcase: bool,
-    pub(crate) fuzzy_score: Option<FuzzyScore>,
-    pub(crate) nosort: bool,
-    pub(crate) custom_comparator: bool,
+pub struct MatchOptions {
+    pub ignorecase: bool,
+    pub smartcase: bool,
+    pub fuzzy_score: Option<FuzzyScore>,
+    pub nosort: bool,
+    pub custom_comparator: bool,
 }
 
 type FuzzyScore = fn(&[u8], &[u8]) -> Option<i64>;
 
 /// One `complete-items` entry. `icase`, `dup` and `empty` are always 1.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct CompleteItem {
-    pub(crate) word: Vec<u8>,
-    pub(crate) abbr: String,
-    pub(crate) kind: Option<String>,
-    pub(crate) menu: String,
-    pub(crate) info: String,
-    pub(crate) abbr_hlgroup: &'static str,
-    pub(crate) kind_hlgroup: Option<String>,
+pub struct CompleteItem {
+    pub word: Vec<u8>,
+    pub abbr: String,
+    pub kind: Option<String>,
+    pub menu: String,
+    pub info: String,
+    pub abbr_hlgroup: &'static str,
+    pub kind_hlgroup: Option<String>,
     /// `user_data.nvim.lsp.completion_item`: the item with list defaults applied.
-    pub(crate) completion_item: Json,
-    pub(crate) client_id: Option<i64>,
-    pub(crate) fuzzy_score: Option<i64>,
+    pub completion_item: Json,
+    pub client_id: Option<i64>,
+    pub fuzzy_score: Option<i64>,
 }
 
 const KINDS: [&str; 25] = [
@@ -394,11 +394,11 @@ fn generate_kind(item: &Json) -> (Option<String>, Option<String>) {
 
 /// Where the server's edits start, for prefixing words with skipped text.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct WordContext<'a> {
-    pub(crate) server_start_boundary: usize,
-    pub(crate) line: &'a [u8],
-    pub(crate) lnum: i64,
-    pub(crate) encoding: OffsetEncoding,
+pub struct WordContext<'a> {
+    pub server_start_boundary: usize,
+    pub line: &'a [u8],
+    pub lnum: i64,
+    pub encoding: OffsetEncoding,
 }
 
 /// The start character of `item.textEdit` when it starts on `lnum`.
@@ -526,7 +526,7 @@ fn lsp_to_complete_items(
 /// `vim.lsp.completion._convert_results`: the complete-items and the server
 /// start boundary to remember for the next request.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn convert_results(
+pub fn convert_results(
     line: &[u8],
     lnum: i64,
     cursor_col: usize,
@@ -563,7 +563,7 @@ pub(crate) fn convert_results(
 }
 
 /// LuaJIT's `table.sort` (Lua 5.1 `auxsort`), so ties land where upstream puts them.
-pub(crate) fn lua_sort<T>(a: &mut [T], lt: &impl Fn(&T, &T) -> bool) {
+pub fn lua_sort<T>(a: &mut [T], lt: &impl Fn(&T, &T) -> bool) {
     if a.len() > 1 {
         auxsort(a, lt, 1, a.len());
     }
@@ -630,7 +630,7 @@ mod snippet {
 
     type Parsed = Option<(usize, Vec<u8>)>;
 
-    pub(super) fn to_text(input: &[u8]) -> Vec<u8> {
+    pub fn to_text(input: &[u8]) -> Vec<u8> {
         snippet(input).unwrap_or_else(|| input.to_vec())
     }
 

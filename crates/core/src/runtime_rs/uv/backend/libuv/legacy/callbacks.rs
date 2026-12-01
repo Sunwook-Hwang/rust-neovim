@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 macro_rules! trampoline {
     ($name:ident($($arg:ident: $ty:ty),* $(,)?) => $handler:path) => {
-        pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) {
+        pub unsafe extern "C" fn $name($($arg: $ty),*) {
             if catch_unwind(AssertUnwindSafe(|| {
                 // SAFETY: libuv passes this operation's arguments while the editor-owned
                 // handle or request and its data are still live.

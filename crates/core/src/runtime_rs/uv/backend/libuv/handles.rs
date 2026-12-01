@@ -21,15 +21,15 @@ use std::{
 };
 
 #[cfg(unix)]
-pub(super) const INVALID: UvError = UvError(-22);
+pub const INVALID: UvError = UvError(-22);
 #[cfg(windows)]
-pub(super) const INVALID: UvError = UvError(-4071);
+pub const INVALID: UvError = UvError(-4071);
 #[cfg(unix)]
 const NO_SLOTS: UvError = UvError(-28);
 #[cfg(windows)]
 const NO_SLOTS: UvError = UvError(-4055);
 
-pub(super) fn status(code: i32) -> UvResult<()> {
+pub fn status(code: i32) -> UvResult<()> {
     UvError::from_status(code).map(|_| ())
 }
 
@@ -169,9 +169,7 @@ pub fn close_if_main(editor_loop: *mut c_void) {
     }
 }
 
-pub(in crate::runtime_rs::uv) fn with_loop<T>(
-    call: impl FnOnce(*mut c_void) -> UvResult<T>,
-) -> UvResult<T> {
+pub fn with_loop<T>(call: impl FnOnce(*mut c_void) -> UvResult<T>) -> UvResult<T> {
     if MAIN.with_borrow(|state| state.attached && !state.closing) {
         call(raw_main_loop())
     } else {
@@ -179,7 +177,7 @@ pub(in crate::runtime_rs::uv) fn with_loop<T>(
     }
 }
 
-pub(super) fn can_dispatch() -> bool {
+pub fn can_dispatch() -> bool {
     MAIN.with_borrow(|state| state.attached && !state.closing)
 }
 
@@ -201,7 +199,7 @@ pub(in crate::runtime_rs::uv) fn callback_boundary(callback: impl FnOnce()) {
     }
 }
 
-pub(super) fn fast_callback_boundary(callback: impl FnOnce()) {
+pub fn fast_callback_boundary(callback: impl FnOnce()) {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let _fast = crate::script::FastCallbackGuard::enter();
         callback();
@@ -369,17 +367,13 @@ fn dispatch<T>(
     });
 }
 
-pub(super) struct Request<T> {
+pub struct Request<T> {
     _raw: Storage,
-    pub(super) data: T,
+    pub data: T,
 }
 
 impl<T: 'static> Request<T> {
-    pub(super) fn submit(
-        kind: i32,
-        data: T,
-        call: impl FnOnce(*mut c_void) -> i32,
-    ) -> UvResult<()> {
+    pub fn submit(kind: i32, data: T, call: impl FnOnce(*mut c_void) -> i32) -> UvResult<()> {
         // SAFETY: each request kind below is a valid libuv request type.
         let raw = Storage::new(unsafe { ffi::uv_req_size(kind) });
         let req = raw.ptr();
@@ -394,7 +388,7 @@ impl<T: 'static> Request<T> {
         result
     }
 
-    pub(super) unsafe fn take(req: *mut c_void) -> Box<Self> {
+    pub unsafe fn take(req: *mut c_void) -> Box<Self> {
         // SAFETY: the caller is the unique consumer, and submit wrote this exact box pointer.
         unsafe { Box::from_raw(ffi::uv_req_get_data(req).cast()) }
     }

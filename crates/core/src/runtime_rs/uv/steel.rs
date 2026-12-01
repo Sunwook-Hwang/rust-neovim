@@ -325,7 +325,9 @@ fn dns_address(info: os::AddrInfo) -> Result<SteelVal> {
     record(fields)
 }
 
-impl ::steel::rvals::Custom for os::DnsRequest {}
+#[allow(dead_code)]
+struct SteelDnsRequest(os::DnsRequest);
+impl ::steel::rvals::Custom for SteelDnsRequest {}
 
 fn string(value: &CStr) -> SteelVal {
     match value.to_str() {
@@ -525,7 +527,7 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
                 },
             ),
             &[],
-            IntoSteelVal::into_steelval,
+            |req| SteelDnsRequest(req).into_steelval(),
         )
     });
     bind!(module, "uv-interface-addresses", 0, 0, |args| {

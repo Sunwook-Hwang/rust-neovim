@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Default)]
-pub(crate) enum SystemInput {
+pub enum SystemInput {
     #[default]
     Disabled,
     Pipe,
@@ -20,7 +20,7 @@ pub(crate) enum SystemInput {
 }
 
 #[derive(Default)]
-pub(crate) enum SystemOutput {
+pub enum SystemOutput {
     #[default]
     Capture,
     Disabled,
@@ -28,24 +28,24 @@ pub(crate) enum SystemOutput {
 }
 
 #[derive(Default)]
-pub(crate) struct SystemOptions {
-    pub(crate) cwd: Option<PathBuf>,
-    pub(crate) env: Option<Vec<(String, String)>>,
-    pub(crate) clear_env: bool,
-    pub(crate) stdin: SystemInput,
-    pub(crate) stdout: SystemOutput,
-    pub(crate) stderr: SystemOutput,
-    pub(crate) text: bool,
-    pub(crate) timeout_ms: Option<u64>,
-    pub(crate) detached: bool,
+pub struct SystemOptions {
+    pub cwd: Option<PathBuf>,
+    pub env: Option<Vec<(String, String)>>,
+    pub clear_env: bool,
+    pub stdin: SystemInput,
+    pub stdout: SystemOutput,
+    pub stderr: SystemOutput,
+    pub text: bool,
+    pub timeout_ms: Option<u64>,
+    pub detached: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SystemCompleted {
-    pub(crate) code: i64,
-    pub(crate) signal: i32,
-    pub(crate) stdout: Option<Vec<u8>>,
-    pub(crate) stderr: Option<Vec<u8>>,
+pub struct SystemCompleted {
+    pub code: i64,
+    pub signal: i32,
+    pub stdout: Option<Vec<u8>>,
+    pub stderr: Option<Vec<u8>>,
 }
 
 struct State {
@@ -57,31 +57,31 @@ struct State {
 }
 
 #[derive(Clone)]
-pub(crate) struct System {
+pub struct System {
     id: ProcessId,
-    pub(crate) pid: u32,
-    pub(crate) has_stdin: bool,
+    pub pid: u32,
+    pub has_stdin: bool,
     timeout_ms: Option<u64>,
     state: Rc<RefCell<State>>,
 }
 
 impl System {
-    pub(crate) fn kill(&self, signal: i32) -> UvResult<()> {
+    pub fn kill(&self, signal: i32) -> UvResult<()> {
         process_kill(self.id, signal)
     }
 
-    pub(crate) fn write(&self, bytes: Option<&[u8]>) -> UvResult<()> {
+    pub fn write(&self, bytes: Option<&[u8]>) -> UvResult<()> {
         match bytes {
             Some(bytes) => process_write(self.id, bytes),
             None => process_close_stdin(self.id),
         }
     }
 
-    pub(crate) fn is_closing(&self) -> bool {
+    pub fn is_closing(&self) -> bool {
         uv::process::is_closing(self.id)
     }
 
-    pub(crate) fn wait(&self, timeout_ms: Option<u64>) -> UvResult<Option<SystemCompleted>> {
+    pub fn wait(&self, timeout_ms: Option<u64>) -> UvResult<Option<SystemCompleted>> {
         let timeout = timeout_ms.or(self.timeout_ms).map(Duration::from_millis);
         if let Some(result) = self.wait_for(timeout)? {
             return Ok(Some(result));
@@ -144,7 +144,7 @@ fn collector(
     }
 }
 
-pub(crate) fn system(
+pub fn system(
     argv: Vec<OsString>,
     options: SystemOptions,
     on_exit: Option<Box<dyn FnOnce(SystemCompleted)>>,

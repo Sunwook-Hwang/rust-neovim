@@ -11,12 +11,12 @@ use super::position::{cp_bounds, utf_index_lax, utf_len};
 
 /// `lsp.TextDocumentContentChangeEvent` for an incremental change.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ContentChange {
-    pub(crate) start: Position,
-    pub(crate) end: Position,
-    pub(crate) range_length: i64,
+pub struct ContentChange {
+    pub start: Position,
+    pub end: Position,
+    pub range_length: i64,
     /// Raw buffer bytes; upstream sends them as-is.
-    pub(crate) text: Vec<u8>,
+    pub text: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -28,7 +28,7 @@ struct Range {
 
 /// Read-only view over a buffer's lines, allowing incremental diffing against
 /// a spliced `[first..last -> changed]` view without cloning unchanged lines.
-pub(crate) trait LineSeq {
+pub trait LineSeq {
     fn line_count(&self) -> usize;
     fn line_at(&self, idx_0based: usize) -> Option<&[u8]>;
 }
@@ -52,7 +52,7 @@ impl<L: AsRef<[u8]>> LineSeq for Vec<L> {
 }
 
 /// Zero-allocation virtual view of `prev` with `prev[first..last]` replaced by `changed`.
-pub(crate) struct SplicedLines<'a> {
+pub struct SplicedLines<'a> {
     prev: &'a [String],
     first: usize,
     last: usize,
@@ -60,12 +60,7 @@ pub(crate) struct SplicedLines<'a> {
 }
 
 impl<'a> SplicedLines<'a> {
-    pub(crate) fn new(
-        prev: &'a [String],
-        first: usize,
-        last: usize,
-        changed: &'a [String],
-    ) -> Self {
+    pub fn new(prev: &'a [String], first: usize, last: usize, changed: &'a [String]) -> Self {
         let first = first.min(prev.len());
         let last = last.clamp(first, prev.len());
         Self {
@@ -116,7 +111,7 @@ fn lua_byte(s: &[u8], i: i64) -> Option<u8> {
 }
 
 /// Lua `string.sub(s, i, j)`.
-pub(super) fn lua_sub(s: &[u8], i: i64, j: i64) -> &[u8] {
+pub fn lua_sub(s: &[u8], i: i64, j: i64) -> &[u8] {
     let rel = |p: i64| if p < 0 { len(s) + p + 1 } else { p };
     let start = rel(i).max(1);
     let end = rel(j).min(len(s));
@@ -350,7 +345,7 @@ fn compute_range_length<P: LineSeq + ?Sized>(
 /// the 0-based `on_lines` arguments; `line_ending` is `"\n"`, `"\r\n"` or `"\r"`.
 /// `None` where upstream raises (an `assert` on a missing line, e.g. an
 /// `on_lines` event that empties an already empty buffer).
-pub(crate) fn compute_diff<L: AsRef<[u8]>>(
+pub fn compute_diff<L: AsRef<[u8]>>(
     prev_lines: &[L],
     curr_lines: &[L],
     firstline: usize,
@@ -372,7 +367,7 @@ pub(crate) fn compute_diff<L: AsRef<[u8]>>(
 
 /// Generic version of [`compute_diff`] operating over any [`LineSeq`] without
 /// requiring a cloned full-buffer `Vec<String>`.
-pub(crate) fn compute_diff_seq<P: LineSeq + ?Sized, C: LineSeq + ?Sized>(
+pub fn compute_diff_seq<P: LineSeq + ?Sized, C: LineSeq + ?Sized>(
     prev_lines: &P,
     curr_lines: &C,
     firstline: usize,

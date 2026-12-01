@@ -17,14 +17,14 @@ use super::rpc::ResponseError;
 use super::state::{self, Bufnr, CancelTimer};
 use super::{ClientId, api, apply, buf, convert, util};
 
-pub(crate) type ConvertItem = Rc<dyn Fn(&Json) -> Result<Object, String>>;
-pub(crate) type CompareItems = Rc<dyn Fn(&Object, &Object) -> Result<bool, String>>;
+pub type ConvertItem = Rc<dyn Fn(&Json) -> Result<Object, String>>;
+pub type CompareItems = Rc<dyn Fn(&Object, &Object) -> Result<bool, String>>;
 
 #[derive(Clone, Default)]
-pub(crate) struct CompletionOpts {
-    pub(crate) autotrigger: bool,
-    pub(crate) convert: Option<ConvertItem>,
-    pub(crate) compare: Option<CompareItems>,
+pub struct CompletionOpts {
+    pub autotrigger: bool,
+    pub convert: Option<ConvertItem>,
+    pub compare: Option<CompareItems>,
 }
 
 #[derive(Default)]
@@ -115,7 +115,7 @@ fn trigger_chars(id: ClientId) -> Option<Vec<String>> {
     })
 }
 
-pub(crate) fn extend_triggers(id: ClientId, chars: Vec<String>) -> Result<(), String> {
+pub fn extend_triggers(id: ClientId, chars: Vec<String>) -> Result<(), String> {
     state::extend_completion_triggers(id, chars)?;
     let chars = trigger_chars(id).unwrap_or_default();
     BUFFERS.with_borrow_mut(|buffers| {
@@ -128,7 +128,7 @@ pub(crate) fn extend_triggers(id: ClientId, chars: Vec<String>) -> Result<(), St
     Ok(())
 }
 
-pub(crate) fn enable(
+pub fn enable(
     enabled: bool,
     id: ClientId,
     buf: Bufnr,
@@ -195,7 +195,7 @@ pub(crate) fn enable(
     Ok(())
 }
 
-pub(crate) fn detach(id: ClientId, buf: Bufnr) -> Result<(), String> {
+pub fn detach(id: ClientId, buf: Bufnr) -> Result<(), String> {
     let removed = BUFFERS.with_borrow_mut(|buffers| {
         let buffer = buffers.get_mut(&buf)?;
         buffer.clients.remove(&id);
@@ -316,7 +316,7 @@ fn on_insert_char_pre(buf: Bufnr) {
     }
 }
 
-pub(crate) fn get(opts: Option<&Json>) -> Result<(), String> {
+pub fn get(opts: Option<&Json>) -> Result<(), String> {
     let buf = state::editor().current_buf();
     let context = opts
         .and_then(|v| v.get("ctx"))

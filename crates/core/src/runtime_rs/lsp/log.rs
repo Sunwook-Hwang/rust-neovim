@@ -16,7 +16,7 @@ use super::state::{EditorPort, LogLevel};
 const LEVEL_NAMES: [&str; 6] = ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF"];
 
 /// One argument of a log call, as `format_func` renders it.
-pub(crate) enum Arg<'a> {
+pub enum Arg<'a> {
     Nil,
     Str(&'a str),
     Int(i64),
@@ -85,7 +85,7 @@ pub(crate) fn install(editor: Rc<dyn EditorPort>, filename: String) {
 }
 
 /// `log.get_filename()`.
-pub(crate) fn get_filename() -> String {
+pub fn get_filename() -> String {
     LOG.with_borrow(|l| l.filename.clone())
 }
 
@@ -95,12 +95,12 @@ pub(crate) fn set_filename(s: &str) {
 }
 
 /// `log.get_level()`.
-pub(crate) fn get_level() -> LogLevel {
+pub fn get_level() -> LogLevel {
     LOG.with_borrow(|l| l.level)
 }
 
 /// `log.set_level(level)` with a level name (any case).
-pub(crate) fn set_level_name(level: &str) -> Result<(), String> {
+pub fn set_level_name(level: &str) -> Result<(), String> {
     let upper = level.to_ascii_uppercase();
     let found = LEVEL_NAMES.iter().position(|n| *n == upper);
     let Some(index) = found else {
@@ -111,7 +111,7 @@ pub(crate) fn set_level_name(level: &str) -> Result<(), String> {
 }
 
 /// `log.set_level(level)` with a number.
-pub(crate) fn set_level_number(level: i64) -> Result<(), String> {
+pub fn set_level_number(level: i64) -> Result<(), String> {
     let index = usize::try_from(level)
         .ok()
         .filter(|i| *i < LEVEL_NAMES.len())
@@ -298,27 +298,27 @@ pub(crate) fn log(level: LogLevel, args: &[Arg<'_>]) {
 }
 
 #[track_caller]
-pub(crate) fn trace(args: &[Arg<'_>]) {
+pub fn trace(args: &[Arg<'_>]) {
     log(LogLevel::Trace, args);
 }
 
 #[track_caller]
-pub(crate) fn debug(args: &[Arg<'_>]) {
+pub fn debug(args: &[Arg<'_>]) {
     log(LogLevel::Debug, args);
 }
 
 #[track_caller]
-pub(crate) fn info(args: &[Arg<'_>]) {
+pub fn info(args: &[Arg<'_>]) {
     log(LogLevel::Info, args);
 }
 
 #[track_caller]
-pub(crate) fn warn(args: &[Arg<'_>]) {
+pub fn warn(args: &[Arg<'_>]) {
     log(LogLevel::Warn, args);
 }
 
 #[track_caller]
-pub(crate) fn error(args: &[Arg<'_>]) {
+pub fn error(args: &[Arg<'_>]) {
     log(LogLevel::Error, args);
 }
 

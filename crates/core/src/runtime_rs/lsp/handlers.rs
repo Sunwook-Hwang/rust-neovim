@@ -9,7 +9,7 @@ use super::state::{self, Bufnr, LogLevel};
 use super::{ClientId, api, apply, diagnostics, log, util};
 use crate::script::Object;
 
-pub(crate) fn default_handler(method: &str) -> Option<Handler> {
+pub fn default_handler(method: &str) -> Option<Handler> {
     type Run = fn(Option<&ResponseError>, Option<&Json>, &HandlerContext) -> HandlerOutcome;
     let run: Run = match method {
         "$/progress" => |_, params, ctx| progress(params, ctx, false),

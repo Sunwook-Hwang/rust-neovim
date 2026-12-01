@@ -21,7 +21,7 @@ fn fire_lsp_request(id: ClientId, request_id: i64, kind: &str, info: &RequestInf
 }
 
 /// A replacement `client.request` (FLASH assigns `client.request = wrapped`).
-pub(crate) type RequestOverride = Rc<
+pub type RequestOverride = Rc<
     dyn Fn(
         ClientId,
         &str,
@@ -31,12 +31,12 @@ pub(crate) type RequestOverride = Rc<
     ) -> Result<Option<i64>, String>,
 >;
 /// A replacement `client.cancel_request`.
-pub(crate) type CancelOverride = Rc<dyn Fn(ClientId, i64) -> bool>;
+pub type CancelOverride = Rc<dyn Fn(ClientId, i64) -> bool>;
 
 /// Installs (or clears) the `client.request` / `client.cancel_request`
 /// replacements. Every internal caller goes through [`request`] and
 /// [`cancel_request`], so the override sees them too.
-pub(crate) fn set_request_overrides(
+pub fn set_request_overrides(
     id: ClientId,
     request: Option<RequestOverride>,
     cancel: Option<CancelOverride>,
@@ -49,14 +49,14 @@ pub(crate) fn set_request_overrides(
 
 /// `{ err, result }` of `Client:request_sync`.
 #[derive(Clone, Debug)]
-pub(crate) struct SyncResult {
-    pub(crate) err: Option<ResponseError>,
-    pub(crate) result: Option<Json>,
+pub struct SyncResult {
+    pub err: Option<ResponseError>,
+    pub result: Option<Json>,
 }
 
 /// `Client:request_sync(method, params, timeout_ms, bufnr)`. `Ok(None)` when
 /// the request could not be sent; `Err(reason)` on timeout / interrupt / error.
-pub(crate) fn request_sync(
+pub fn request_sync(
     id: ClientId,
     method: &str,
     params: Option<Json>,
@@ -95,7 +95,7 @@ pub(crate) fn request_sync(
 }
 
 /// `vim.lsp.commands[name] = f` (or `nil`).
-pub(crate) fn set_command(name: &str, f: Option<Command>) {
+pub fn set_command(name: &str, f: Option<Command>) {
     with(|s| match f {
         Some(f) => s.commands.insert(name.to_string(), f),
         None => s.commands.remove(name),
@@ -103,12 +103,12 @@ pub(crate) fn set_command(name: &str, f: Option<Command>) {
 }
 
 /// `vim.notify(msg, level)` through the installed editor.
-pub(crate) fn notify_editor(msg: &str, level: Option<LogLevel>) {
+pub fn notify_editor(msg: &str, level: Option<LogLevel>) {
     editor().notify(msg, level);
 }
 
 /// `Client:_provider_foreach(method, fn)`: the values `fn` receives.
-pub(crate) fn provider_foreach(id: ClientId, method: &str, bufnr: Option<Bufnr>) -> Vec<Json> {
+pub fn provider_foreach(id: ClientId, method: &str, bufnr: Option<Bufnr>) -> Vec<Json> {
     let buf = bufnr.unwrap_or_else(|| editor().current_buf());
     let doc = buf_doc(id, buf);
     with_client(id, |c| c.provider_foreach(method, &doc)).unwrap_or_default()
@@ -116,7 +116,7 @@ pub(crate) fn provider_foreach(id: ClientId, method: &str, bufnr: Option<Bufnr>)
 
 /// `Client:exec_cmd(cmd, context, handler)`. `Err` carries a command
 /// function's error, which upstream raises to the caller.
-pub(crate) fn exec_cmd(
+pub fn exec_cmd(
     id: ClientId,
     cmd: &Json,
     ctx: &HandlerContext,
@@ -179,7 +179,7 @@ pub(crate) fn exec_cmd(
 }
 
 /// `client:request(...)`: the override when one is set, else [`request_raw`].
-pub(crate) fn request(
+pub fn request(
     id: ClientId,
     method: &str,
     params: Option<Json>,
@@ -193,7 +193,7 @@ pub(crate) fn request(
 }
 
 /// `client:cancel_request(id)`: the override when one is set, else [`cancel_request_raw`].
-pub(crate) fn cancel_request(id: ClientId, request_id: i64) -> bool {
+pub fn cancel_request(id: ClientId, request_id: i64) -> bool {
     match with_client(id, |c| c.cancel_override.clone()).flatten() {
         Some(f) => f(id, request_id),
         None => cancel_request_raw(id, request_id),
@@ -201,7 +201,7 @@ pub(crate) fn cancel_request(id: ClientId, request_id: i64) -> bool {
 }
 
 /// `Client:request`. `Err` when no handler is given or registered.
-pub(crate) fn request_raw(
+pub fn request_raw(
     id: ClientId,
     method: &str,
     params: Option<Json>,
@@ -250,17 +250,12 @@ pub(crate) fn request_raw(
 }
 
 /// `Client:notify`.
-pub(crate) fn notify(
-    id: ClientId,
-    method: &str,
-    params: Option<Json>,
-    bufnr: Option<Bufnr>,
-) -> bool {
+pub fn notify(id: ClientId, method: &str, params: Option<Json>, bufnr: Option<Bufnr>) -> bool {
     notify_shared(id, method, params.map(std::rc::Rc::new), bufnr)
 }
 
 /// [`notify`] with params shared between clients and the LspNotify data.
-pub(crate) fn notify_shared(
+pub fn notify_shared(
     id: ClientId,
     method: &str,
     params: Option<std::rc::Rc<Json>>,
@@ -292,7 +287,7 @@ pub(crate) fn notify_shared(
 }
 
 /// `Client:cancel_request`.
-pub(crate) fn cancel_request_raw(id: ClientId, request_id: i64) -> bool {
+pub fn cancel_request_raw(id: ClientId, request_id: i64) -> bool {
     let info = with_client(id, |c| {
         c.requests.get_mut(&request_id).map(|info| {
             info.kind = RequestKind::Cancel;
@@ -308,7 +303,7 @@ pub(crate) fn cancel_request_raw(id: ClientId, request_id: i64) -> bool {
 }
 
 /// The `notify_reply_callback`: the request is no longer pending.
-pub(super) fn complete_request(id: ClientId, request_id: i64) {
+pub fn complete_request(id: ClientId, request_id: i64) {
     if let Some(Some(info)) = with_client(id, |c| c.requests.remove(&request_id)) {
         fire_lsp_request(id, request_id, "complete", &info);
     }

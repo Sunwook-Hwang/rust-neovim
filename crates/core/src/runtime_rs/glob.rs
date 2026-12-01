@@ -12,7 +12,7 @@
 /// - `[abc]`, `[a-z]`, `[!x]`, `[^x]`: character class (never matches `/`)
 /// - `{a,b,c}`: nested brace alternation
 /// - `\x`: literal character `x`
-pub(crate) fn glob_match(pattern: &str, path: &str) -> bool {
+pub fn glob_match(pattern: &str, path: &str) -> bool {
     let expanded = expand_braces(pattern);
     expanded
         .iter()

@@ -45,19 +45,14 @@ impl Buffer {
     }
 }
 
-pub(crate) unsafe fn fill_buffer(buf: *mut c_void, data: *mut u8, size: usize) {
+pub unsafe fn fill_buffer(buf: *mut c_void, data: *mut u8, size: usize) {
     // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
     unsafe {
         buf.cast::<Buffer>().write(Buffer::new(data.cast(), size));
     }
 }
 
-pub(crate) unsafe fn read_file(
-    loop_: *mut c_void,
-    fd: i32,
-    buf: *mut c_void,
-    position: i64,
-) -> isize {
+pub unsafe fn read_file(loop_: *mut c_void, fd: i32, buf: *mut c_void, position: i64) -> isize {
     // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
     unsafe {
         let mut req = [0u64; 55];
@@ -79,7 +74,7 @@ pub(crate) unsafe fn read_file(
     }
 }
 
-pub(crate) unsafe fn write_stream(
+pub unsafe fn write_stream(
     req: *mut c_void,
     stream: *mut c_void,
     data: *mut c_void,
@@ -93,7 +88,7 @@ pub(crate) unsafe fn write_stream(
     }
 }
 
-pub(crate) unsafe fn try_write_stream(stream: *mut c_void, data: *mut c_void, size: usize) -> i32 {
+pub unsafe fn try_write_stream(stream: *mut c_void, data: *mut c_void, size: usize) -> i32 {
     // SAFETY: The caller provides an initialized `uv_stream_t` and readable `data[..size]`.
     unsafe {
         let buf = Buffer::new(data, size);
@@ -101,7 +96,7 @@ pub(crate) unsafe fn try_write_stream(stream: *mut c_void, data: *mut c_void, si
     }
 }
 
-pub(crate) unsafe fn write_file(
+pub unsafe fn write_file(
     loop_: *mut c_void,
     fd: i32,
     data: *mut c_void,
@@ -132,7 +127,7 @@ pub(crate) unsafe fn write_file(
     }
 }
 
-pub(crate) unsafe fn resolve_socket(
+pub unsafe fn resolve_socket(
     loop_: *mut c_void,
     host: *const u8,
     port: *const u8,
@@ -181,7 +176,7 @@ pub(crate) unsafe fn resolve_socket(
     }
 }
 
-pub(crate) unsafe fn socket_port(tcp: *mut c_void) -> u16 {
+pub unsafe fn socket_port(tcp: *mut c_void) -> u16 {
     // SAFETY: The caller provides initialized native objects and buffers of the indicated size.
     unsafe {
         let mut sas = [0u8; 128];
@@ -192,7 +187,7 @@ pub(crate) unsafe fn socket_port(tcp: *mut c_void) -> u16 {
     }
 }
 
-pub(crate) unsafe fn flush_terminal_output(
+pub unsafe fn flush_terminal_output(
     loop_: *mut c_void,
     stream: *mut c_void,
     parts: &[crate::decoration::ApiString],
@@ -221,7 +216,7 @@ pub(crate) unsafe fn flush_terminal_output(
     unsafe { run_loop(loop_, 0) };
 }
 
-pub(crate) unsafe fn socket_address(info: *mut c_void) -> *mut c_void {
+pub unsafe fn socket_address(info: *mut c_void) -> *mut c_void {
     // SAFETY: info is a live addrinfo entry returned from resolve_socket.
     unsafe {
         info.byte_add(AI_ADDRESS_OFFSET)
@@ -230,7 +225,7 @@ pub(crate) unsafe fn socket_address(info: *mut c_void) -> *mut c_void {
     }
 }
 
-pub(crate) unsafe fn next_socket_address(info: *mut c_void) -> *mut c_void {
+pub unsafe fn next_socket_address(info: *mut c_void) -> *mut c_void {
     // SAFETY: info is a live addrinfo entry returned from resolve_socket.
     unsafe { info.byte_add(AI_NEXT_OFFSET).cast::<*mut c_void>().read() }
 }

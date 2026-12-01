@@ -7,25 +7,25 @@
 use core::cell::RefCell;
 
 /// `{ start_row, start_col, end_row, end_col }`, end exclusive (`Range4`).
-pub(crate) type Range4 = [usize; 4];
+pub type Range4 = [usize; 4];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SelNode {
+pub struct SelNode {
     /// Stable within one parse of the same text (pre-order number).
-    pub(crate) id: usize,
-    pub(crate) range: Range4,
-    pub(crate) parent: Option<usize>,
-    pub(crate) children: Vec<usize>,
+    pub id: usize,
+    pub range: Range4,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
 }
 
 /// Named nodes of one tree; index 0 is the root.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SelTree {
-    pub(crate) nodes: Vec<SelNode>,
+pub struct SelTree {
+    pub nodes: Vec<SelNode>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Op {
+pub enum Op {
     Parent,
     Child,
     Next,
@@ -35,7 +35,7 @@ pub(crate) enum Op {
 }
 
 impl Op {
-    pub(crate) fn parse(name: &str) -> Option<Self> {
+    pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "parent" => Self::Parent,
             "child" => Self::Child,
@@ -51,7 +51,7 @@ impl Op {
 /// `history` in `_select.lua`: the children `select_parent` walked out of, so `select_child`
 /// returns to them. Valid only for the same buffer and changedtick.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct History {
+pub struct History {
     key: Option<(i64, i64)>,
     current: Option<usize>,
     stack: Vec<(usize, Range4)>,
@@ -256,7 +256,7 @@ impl SelTree {
     }
 
     /// One step of `op` from `range`; `None` stops the repetition (`repeate_apply_range`).
-    pub(crate) fn step(
+    pub fn step(
         &self,
         op: Op,
         range: Range4,
@@ -280,7 +280,7 @@ thread_local! {
 
 /// Runs `op` `count` times on the Visual selection of the current buffer and reselects the
 /// result. Returns `false` when the buffer has no tree-sitter parser.
-pub(crate) fn run(op: Op, count: usize, tree: impl FnOnce(&str, &str) -> Option<SelTree>) -> bool {
+pub fn run(op: Op, count: usize, tree: impl FnOnce(&str, &str) -> Option<SelTree>) -> bool {
     use crate::runtime_rs::lsp::api;
     let buf = api::current_buf();
     let ft = match api::buf_option(buf, "filetype") {

@@ -9,7 +9,7 @@ pub type NamespaceId = u32;
 pub type BufHandle = i32;
 
 /// Engine-neutral owned `Object` shared with Chunk A (`crate::script::Object`) and Chunk E (LSP).
-pub(crate) type OwnedObject = crate::script::Object;
+pub type OwnedObject = crate::script::Object;
 
 /// Diagnostic severity matching `vim.diagnostic.severity` (1-based).
 #[repr(u8)]

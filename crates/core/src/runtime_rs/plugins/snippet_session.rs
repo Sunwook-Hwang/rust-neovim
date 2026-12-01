@@ -374,7 +374,7 @@ fn clear_snippet_editor_ui() {
     }
 }
 
-pub(crate) fn clear_snippet_editor_session() {
+pub fn clear_snippet_editor_session() {
     clear_snippet_editor_ui();
     SNIPPET_SESSION.with(|cell| cell.borrow_mut().stop());
 }
@@ -557,7 +557,7 @@ pub(crate) fn activate_snippet_editor_session(
     Ok(())
 }
 
-pub(crate) fn expand_snippet_session(
+pub fn expand_snippet_session(
     input: &str,
     row: usize,
     col: usize,
@@ -568,12 +568,12 @@ pub(crate) fn expand_snippet_session(
         .map_err(|e| e.to_string())
 }
 
-pub(crate) fn snippet_is_active(direction: Option<i32>) -> bool {
+pub fn snippet_is_active(direction: Option<i32>) -> bool {
     SNIPPET_SESSION.with(|cell| cell.borrow().active(direction))
 }
 
 /// Jumps to the next/previous snippet tabstop and synchronizes editor extmarks.
-pub(crate) fn jump_snippet_session(direction: i32) -> Result<Option<snippet::SnippetSpan>, String> {
+pub fn jump_snippet_session(direction: i32) -> Result<Option<snippet::SnippetSpan>, String> {
     let res = SNIPPET_SESSION.with(|cell| cell.borrow_mut().jump(direction));
     match res {
         Some(mut span) => {
@@ -604,6 +604,6 @@ pub(crate) fn jump_snippet_session(direction: i32) -> Result<Option<snippet::Sni
 }
 
 /// Jumps to the next/previous snippet tabstop directly from Rust (used by `<Tab>`/`<S-Tab>`).
-pub(crate) fn snippet_jump_in_editor(direction: i32) {
+pub fn snippet_jump_in_editor(direction: i32) {
     let _ = jump_snippet_session(direction);
 }

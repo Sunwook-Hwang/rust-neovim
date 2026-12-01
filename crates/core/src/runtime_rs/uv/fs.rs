@@ -1,11 +1,11 @@
 //! Filesystem operations on native C path bytes.
 
-pub(crate) use super::backend::libuv::{
+pub use super::backend::libuv::{
     access, chmod, chown, close, closedir, copyfile, fchown, fstat, fsync, lstat, mkdir, mkdtemp,
     open, realpath, rename, rmdir, scandir, scandir_next, stat, unlink, utime,
 };
 
-pub(crate) use super::backend::libuv::fs_extra::{
+pub use super::backend::libuv::fs_extra::{
     DirEntry, FsRequest, access_async, chmod_async, close_async, copyfile_async, fchmod,
     fchmod_async, fchown_async, fstat_async, link, link_async, lstat_async, mkdir_async,
     mkdtemp_async, mkdtemp_owned, open_async, read, read_async, readlink, readlink_async,
