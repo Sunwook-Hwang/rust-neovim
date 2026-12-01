@@ -374,7 +374,7 @@ impl RegisterHost {
     pub(crate) unsafe fn ui_messages(&self) -> bool {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_has(4, (*m).ui())
+            crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
         }
     }
     #[inline]

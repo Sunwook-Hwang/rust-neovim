@@ -80,7 +80,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         let p = &*native::printing();
         let r = &*p.range();
         let _b = &*w.buffers();
-        let msg_host = (*crate::host_tables::ui()).messages();
+        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
         if reovim_write_secure(w) {
             crate::message::reovim_msg_end(msg_host);
             return;
@@ -221,7 +221,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
                 free = true;
             }
             if addresses == 0 {
-                let msg_host = (*crate::host_tables::ui()).messages();
+                let msg_host =
+                    (&raw const crate::message::retired::reovim_message_core_host).cast();
                 crate::message::reovim_msg_start(msg_host);
                 crate::message::reovim_msg_ext_set_kind(c"shell_cmd".as_ptr().cast(), msg_host);
                 crate::message::msg_putchar(58);
@@ -326,7 +327,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     true,
                 ) == 0
             {
-                if !*(*crate::host_tables::ui()).extensions().add(4) {
+                if !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4) {
                     crate::message::msg_putchar(10);
                 }
                 *b.no_wait() -= 1;
@@ -433,7 +434,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                 crate::command::ex_docmd_retired::beginline(id(12));
                 *b.no_wait() -= 1;
                 if i64::from(count) > *p.report() {
-                    let msg_host = (*crate::host_tables::ui()).messages();
+                    let msg_host =
+                        (&raw const crate::message::retired::reovim_message_core_host).cast();
                     if input {
                         let formatted = format!("{} lines filtered", i64::from(count));
                         let dst = core::slice::from_raw_parts_mut(
@@ -457,7 +459,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
         if restore_cursor {
             *cursor(&*p.operations()) = saved_cursor;
             *b.no_wait() -= 1;
-            crate::message::reovim_wait_return(0, (*crate::host_tables::ui()).messages());
+            crate::message::reovim_wait_return(
+                0,
+                (&raw const crate::message::retired::reovim_message_core_host).cast(),
+            );
         }
         *modifier = saved_modifiers;
         if *r.buffer() != original {

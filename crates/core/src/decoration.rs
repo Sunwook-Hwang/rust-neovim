@@ -629,7 +629,7 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
         if p.is_null() {
             return;
         }
-        let h = &*host;
+        let _h = &*host;
         for reference in [
             ptr::addr_of_mut!((*p).start),
             ptr::addr_of_mut!((*p).buffer),
@@ -643,7 +643,7 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
             if *reference != LUA_NOREF {
                 crate::upcalls::reovim_lua_free_ref(
                     *reference,
-                    (*(*(*h.decorations()).messages()).ui()).lua_runtime(),
+                    crate::host_tables::lua_runtime(),
                 );
                 *reference = LUA_NOREF;
             }
@@ -3332,7 +3332,7 @@ unsafe fn provider_call(
     args: ApiArray,
     multi: bool,
     error: *mut ApiError,
-    h: &ProviderHost,
+    _h: &ProviderHost,
 ) -> ApiObject {
     unsafe {
         crate::upcalls::reovim_lua_call_ref(
@@ -3342,7 +3342,7 @@ unsafe fn provider_call(
             if multi { 3 } else { 1 },
             core::ptr::null_mut(),
             error,
-            (*(*(*h.decorations()).messages()).ui()).lua_runtime(),
+            crate::host_tables::lua_runtime(),
         )
     }
 }

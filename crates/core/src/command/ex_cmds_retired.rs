@@ -292,7 +292,7 @@ pub(super) use crate::storage::buffer_retired::buflist_findname;
 pub(super) use crate::storage::buffer_retired::fileinfo;
 pub(super) use crate::storage::buffer_retired::fname_expand;
 pub(super) use crate::storage::buffer_retired::otherfile;
-pub(super) use crate::ui::retired::ui_cursor_goto;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto as ui_cursor_goto;
 pub(super) use crate::value::indent_options::get_indent;
 pub(super) use crate::value::indent_options::get_indent_lnum;
 #[inline]

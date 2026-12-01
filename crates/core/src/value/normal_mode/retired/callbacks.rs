@@ -577,13 +577,13 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exit_hint() {
                     .as_ptr()
                     .cast(),
                 0,
-                crate::ui::retired::message_core_host(),
+                (&raw const crate::message::retired::reovim_message_core_host).cast(),
             );
         } else {
             crate::message::reovim_msg(
                 c"Type  :qa  and press <Enter> to exit Nvim".as_ptr().cast(),
                 0,
-                crate::ui::retired::message_core_host(),
+                (&raw const crate::message::retired::reovim_message_core_host).cast(),
             );
         }
     }
@@ -755,8 +755,9 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn comment_leader(
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_search_count() -> bool {
     unsafe {
-        crate::message::reovim_messaging(crate::ui::retired::message_core_host())
-            && *(&raw const globals::msg_silent).cast::<i32>() == 0
+        crate::message::reovim_messaging(
+            (&raw const crate::message::retired::reovim_message_core_host).cast(),
+        ) && *(&raw const globals::msg_silent).cast::<i32>() == 0
             && !crate::options::reovim_shortmess(SHM_SEARCHCOUNT, crate::host_tables::option())
     }
 }

@@ -3,7 +3,10 @@ use super::ex_getln_retired;
 use super::*;
 use crate::autocmd::retired::apply_autocmds;
 use crate::startup::globals_retired;
-use crate::ui::retired::{ui_call_cmdline_block_hide, ui_call_cmdline_hide};
+use crate::upcalls_l6_ui::{
+    reovim_upcall_l6u_c_cmdline_block_hide as ui_call_cmdline_block_hide,
+    reovim_upcall_l6u_c_cmdline_hide as ui_call_cmdline_hide,
+};
 use crate::value::{Value, mbyte::Position};
 pub type BoundaryHost = u8;
 #[inline]

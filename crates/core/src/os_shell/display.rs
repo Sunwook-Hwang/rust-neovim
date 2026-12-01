@@ -9,7 +9,6 @@ use crate::{
     },
     message,
     os_time::reovim_os_hrtime,
-    ui,
     value::mbyte::retired::utf8len_tab_zero,
 };
 use core::{ffi::c_void, ptr};
@@ -83,7 +82,7 @@ pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> 
         message::reovim_msg_putchar(13, h);
         message::reovim_msg_puts(pulse.as_ptr(), h);
         message::reovim_msg_putchar(13, h);
-        ui::reovim_ui_flush(h.ui());
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         true
     }
 }
@@ -130,7 +129,7 @@ unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
             h,
         );
         xfree(text);
-        ui::reovim_ui_flush(h.ui());
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 unsafe extern "C" fn reovim_out_data_append_to_screen(
@@ -160,7 +159,7 @@ unsafe extern "C" fn reovim_out_data_append_to_screen(
         args[0] = copy;
         args[1] = ptr::without_provenance_mut(*count);
         args[2] = ptr::without_provenance_mut(fd as usize);
-        if ui::reovim_ui_has(UI_MESSAGES, reovim_message_core_host.ui()) {
+        if crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
             let fast_events = *proc_host::proc_hf::main_loop()
                 .byte_add(runtime::LOOP_FAST_EVENTS)
                 .cast::<*mut Queue>();

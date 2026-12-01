@@ -235,7 +235,7 @@ impl BufferHost {
                     1,
                     ptr::null_mut(),
                     error,
-                    (*(*m).ui()).lua_runtime(),
+                    crate::host_tables::lua_runtime(),
                 );
             }
         }
@@ -274,16 +274,18 @@ impl BufferHost {
     pub(crate) unsafe fn flush_ui(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_flush((*m).ui())
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush()
         }
     }
     #[inline]
     pub(crate) unsafe fn on_key(&self, key: i32, typed: *mut u8) -> bool {
         unsafe {
-            let m = crate::input::input_hf::messages();
             #[allow(unused_mut)]
-            let mut discard =
-                crate::upcalls::reovim_lua_execute_on_key(key, typed, (*(*m).ui()).lua_runtime());
+            let mut discard = crate::upcalls::reovim_lua_execute_on_key(
+                key,
+                typed,
+                crate::host_tables::lua_runtime(),
+            );
             #[cfg(feature = "steel")]
             if crate::script::steel_hooks::execute_on_key(key, typed) {
                 discard = true;
@@ -311,9 +313,9 @@ impl BufferHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             if busy {
-                crate::ui::reovim_ui_busy_start((*m).ui());
+                crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start();
             } else {
-                crate::ui::reovim_ui_busy_stop((*m).ui());
+                crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
             }
         }
     }
@@ -321,7 +323,7 @@ impl BufferHost {
     pub(crate) unsafe fn cursor(&self, row: i32, column: i32) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_cursor_goto(row, column, (*m).ui())
+            crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_goto(row, column)
         }
     }
     #[inline]

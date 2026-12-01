@@ -84,9 +84,9 @@ enum Status {
 }
 
 use crate::ffi::libc_ext::atoi;
+pub(crate) use crate::message::retired::msg::{verbose_enter, verbose_leave};
 use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
 use crate::runtime_rs::uv::error::UvError;
-pub(crate) use crate::ui::retired::msg::{verbose_enter, verbose_leave};
 /// `&p_verbose`
 const P_VERBOSE: *const i64 = (&raw const crate::startup::globals_retired::p_verbose).cast();
 /// `&curbuf`

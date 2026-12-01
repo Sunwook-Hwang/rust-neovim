@@ -37,7 +37,10 @@ use crate::command::commandline::do_cmdline;
 use crate::command::ex_docmd_retired::{parse_cmd_address, parse_command_modifiers};
 use crate::input::buffer::retired::getcmdkeycmd;
 use crate::input::state::state_enter;
-use crate::ui::retired::{ui_call_cmdline_special_char, ui_has};
+use crate::upcalls_l6_ui::{
+    reovim_upcall_l6u_c_cmdline_special_char as ui_call_cmdline_special_char,
+    reovim_upcall_l6u_has as ui_has,
+};
 use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_char as set_vim_var_char;
 
 // Verified C struct sizes, offsets, and enum constants (probed against Neovim headers).

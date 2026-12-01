@@ -413,7 +413,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
         let p = &reovim_printing_host;
         let r = &*p.range();
         let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
-        let msg_host = (*crate::host_tables::ui()).messages();
+        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
         let data = get_cursor_pos_ptr();
         let len = crate::os_shell::utfc_ptr2len(data) as usize;
         if len == 0 {

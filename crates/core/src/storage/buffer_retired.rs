@@ -21,7 +21,10 @@ use crate::value::window::{BufferRef, frame};
 use core::{ffi::c_void, ptr};
 
 use crate::decoration::ApiString;
-use crate::ui::retired::{ui_call_set_icon, ui_call_set_title};
+use crate::upcalls_l6_ui::{
+    reovim_upcall_l6u_c_set_icon as ui_call_set_icon,
+    reovim_upcall_l6u_c_set_title as ui_call_set_title,
+};
 
 /// `cstr_as_string()`
 unsafe fn cstr_as_string(text: *const u8) -> ApiString {

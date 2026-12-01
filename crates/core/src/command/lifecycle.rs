@@ -8,7 +8,10 @@ use crate::{
     api::ui::may_trigger_vim_suspend_resume,
     autocmd::apply_autocmds,
     message::{FormatArg, semsg_fmt},
-    ui::{ui_busy_start, ui_busy_stop, ui_flush},
+    upcalls_l6_ui::{
+        reovim_upcall_l6u_busy_start as ui_busy_start, reovim_upcall_l6u_busy_stop as ui_busy_stop,
+        reovim_upcall_l6u_flush as ui_flush,
+    },
     value::{expression::evaluator::direct::set_vim_var_string, window::control::only_one_window},
 };
 use core::{ffi::c_void, ptr};

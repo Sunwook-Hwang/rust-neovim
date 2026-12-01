@@ -19,7 +19,7 @@ use crate::api::{helpers, incoming, ui};
 use crate::api::dispatch_retired::{
     KeyDict_highlight_cterm_get_field, KeyDict_highlight_get_field,
 };
-use crate::ui::retired::ui_call_hl_attr_define;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_c_hl_attr_define as ui_call_hl_attr_define;
 
 /// `HLF_COUNT` and `MAX_TYPENR` (highlight_defs.h, vim_defs.h).
 pub(super) const HLF_COUNT: i32 = 76;

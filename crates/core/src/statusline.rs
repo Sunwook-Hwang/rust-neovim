@@ -503,7 +503,7 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), h, {
     let s = &*h.screen();
     let w = &*h.windows();
     let global = crate::value::window::reovim_global_stl_height(s.windows()) > 0;
-    if *h.status_busy() || (*h.wildmenu_showing() != 0 && !crate::ui::reovim_ui_has(3, (*h.messages()).ui())) { return; }
+    if *h.status_busy() || (*h.wildmenu_showing() != 0 && !crate::ui::reovim_ui_has(3, &raw const crate::ui::retired::reovim_ui_host)) { return; }
     *h.status_busy() = true;
     *field::<bool>(win, crate::value::window::WIN_REDR_STATUS) = false;
     if load::<i32>(win, crate::value::window::WIN_STATUS_HEIGHT) == 0 && !(global && win == *w.current_win()) {
@@ -867,7 +867,7 @@ export!(reovim_draw_tabline, () -> (), h, {
     let separators = *h.terminal_colors() < 8;
     if (*s.default_grid()).chars.is_null() { return; }
     *h.redraw_tabline() = false;
-    if crate::ui::reovim_ui_has(2, (*h.messages()).ui()) { reovim_ui_ext_tabline_update(h); return; }
+    if crate::ui::reovim_ui_has(2, &raw const crate::ui::retired::reovim_ui_host) { reovim_ui_ext_tabline_update(h); return; }
     if crate::value::window::reovim_tabline_height(h.windows()) < 1 { return; }
     debug_assert!(*s.tab_click_count() >= *s.columns() as usize);
     reovim_stl_clear_click_defs((*s.tab_click_definitions()).cast(), *s.tab_click_count(), h);
@@ -962,8 +962,8 @@ export!(reovim_redraw_ruler, () -> (), h, {
     } else { crate::value::window::reovim_lastwin_nofloating(ptr::null_mut(), h.windows()) };
     let global = crate::value::window::reovim_global_stl_height(s.windows()) > 0;
     if *s.ruler() == 0 || load::<i32>(win, crate::value::window::WIN_STATUS_HEIGHT) > 0 || global
-        || (*w.command_height() == 0 && !crate::ui::reovim_ui_has(4, (*h.messages()).ui())) {
-        if *h.external_ruler() && crate::ui::reovim_ui_has(4, (*h.messages()).ui()) {
+        || (*w.command_height() == 0 && !crate::ui::reovim_ui_has(4, &raw const crate::ui::retired::reovim_ui_host)) {
+        if *h.external_ruler() && crate::ui::reovim_ui_has(4, &raw const crate::ui::retired::reovim_ui_host) {
             crate::ui::retired::ui_call_msg_ruler(ApiArray { size: 0, capacity: 0, items: ptr::null_mut() });
             *h.external_ruler() = false;
         } else if *h.ruler_column_drawn() > 0 {
@@ -978,8 +978,8 @@ export!(reovim_redraw_ruler, () -> (), h, {
     if *cursor > load::<i32>(load(win, crate::value::window::WIN_BUFFER), crate::value::window::BUF_LINES) { return; }
     if load::<i32>(win, crate::value::window::WIN_STATUS_HEIGHT) == 0 && !global && !(*s.edit_submode()).is_null() { return; }
     let part_of_status = load::<i32>(win, crate::value::window::WIN_STATUS_HEIGHT) != 0 || global;
-    if **h.ruler_format() != 0 && (*w.command_height() > 0 || (crate::ui::reovim_ui_has(4, (*h.messages()).ui()) && !part_of_status)) {
-        reovim_win_redr_custom(win, false, true, crate::ui::reovim_ui_has(4, (*h.messages()).ui()), h);
+    if **h.ruler_format() != 0 && (*w.command_height() > 0 || (crate::ui::reovim_ui_has(4, &raw const crate::ui::retired::reovim_ui_host) && !part_of_status)) {
+        reovim_win_redr_custom(win, false, true, crate::ui::reovim_ui_has(4, &raw const crate::ui::retired::reovim_ui_host), h);
         return;
     }
     let mut group = h.groups()[3];
@@ -1011,7 +1011,7 @@ export!(reovim_redraw_ruler, () -> (), h, {
         }
         crate::text::reovim_text_strlcpy(buffer.as_mut_ptr().add(length as usize), relative.as_ptr(), buffer.len() - length as usize);
     }
-    if crate::ui::reovim_ui_has(4, (*h.messages()).ui()) && !part_of_status {
+    if crate::ui::reovim_ui_has(4, &raw const crate::ui::retired::reovim_ui_host) && !part_of_status {
         let length = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
         let mut chunk = [
             ApiObject { kind: 2, data: ApiData { integer: attribute as i64 } },

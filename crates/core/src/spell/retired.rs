@@ -314,7 +314,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressing() {
         msg_clr_eos();
         *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
         *(&raw mut globals_retired::msg_col).cast::<i32>() = 0;
-        crate::ui::ui_flush();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 
@@ -443,7 +443,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
         msg_clr_eos();
         *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
         *(&raw mut globals_retired::msg_col).cast::<i32>() = 0;
-        crate::ui::ui_flush();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 
@@ -490,7 +490,7 @@ pub(super) unsafe extern "C" fn reovim_spell_sugfile_line(
 pub(super) unsafe extern "C-unwind" fn reovim_spell_sugfile_show(text: *const u8) {
     unsafe {
         msg(text, 0);
-        crate::ui::ui_flush();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 

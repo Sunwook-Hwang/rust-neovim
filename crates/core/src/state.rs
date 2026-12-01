@@ -124,6 +124,7 @@ mod upcall_checks_l2_storage;
 mod upcall_checks_l3;
 mod upcall_checks_l6_grid;
 mod upcall_checks_l6_screen;
+mod upcall_checks_l6_ui;
 pub mod upcall_exports_l0;
 pub mod upcall_exports_l2;
 pub mod upcall_exports_l3;
@@ -133,6 +134,7 @@ pub(crate) mod upcalls_l2_storage;
 pub(crate) mod upcalls_l3;
 pub(crate) mod upcalls_l6_grid;
 pub(crate) mod upcalls_l6_screen;
+pub(crate) mod upcalls_l6_ui;
 pub mod upcalls_l8_l9;
 
 pub mod tag;

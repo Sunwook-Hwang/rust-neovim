@@ -37,11 +37,6 @@ unsafe fn msg_host() -> *const crate::message::Host {
 }
 
 #[inline]
-unsafe fn ui_host() -> *const crate::ui::UiHost {
-    &raw const super::reovim_ui_host
-}
-
-#[inline]
 unsafe fn normal_host() -> *const crate::value::normal_mode::NormalHost {
     &raw const super::reovim_normal_mode_host
 }
@@ -852,7 +847,7 @@ impl WindowHost {
     pub(crate) unsafe fn write_interrupt_message(&self) {
         unsafe {
             crate::message::reovim_msg(c"Interrupted".as_ptr().cast(), 0, msg_host());
-            crate::ui::reovim_ui_flush(ui_host());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
     }
     #[inline]
@@ -983,15 +978,15 @@ impl WindowHost {
     // --- UI / Screen / Compositor / Grid ---
     #[inline]
     pub(crate) unsafe fn ui_tabline(&self) -> bool {
-        unsafe { crate::ui::reovim_ui_has(K_UI_TABLINE, ui_host()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(K_UI_TABLINE) }
     }
     #[inline]
     pub(crate) unsafe fn multigrid(&self) -> bool {
-        unsafe { crate::ui::reovim_ui_has(K_UI_MULTIGRID, ui_host()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(K_UI_MULTIGRID) }
     }
     #[inline]
     pub(crate) unsafe fn check_cursor_grid(&self, grid: i32) {
-        unsafe { crate::ui::reovim_ui_check_cursor_grid(grid, ui_host()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_check_cursor_grid(grid) }
     }
     #[inline]
     pub(crate) unsafe fn redraw(&self, w: *mut c_void) {
@@ -1827,7 +1822,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn destroy_grid(&self, handle: i32) {
         unsafe {
-            crate::ui::retired::ui_call_grid_destroy(handle.into());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());
         }
     }
     #[inline]
@@ -1940,7 +1935,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn close_grid(&self, grid: i32) {
         unsafe {
-            crate::ui::retired::ui_call_win_close(grid.into());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_close(grid.into());
         }
     }
     #[inline]

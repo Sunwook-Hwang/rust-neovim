@@ -57,10 +57,6 @@ fn commandline_host() -> *const crate::completion::boundary::BoundaryHost {
     (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast()
 }
 #[inline]
-fn ui_host() -> *const crate::ui::UiHost {
-    (&raw const crate::ui::retired::reovim_ui_host).cast()
-}
-#[inline]
 fn options_host() -> *const crate::options::OptionHost {
     (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
         .cast()
@@ -95,7 +91,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
             if round == 2 || **option_ptr() == 0 {
                 clear(h);
                 if **option_ptr() == 0 {
-                    crate::ui::reovim_ui_mode_info_set(ui_host());
+                    crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
                     return ptr::null();
                 }
             }
@@ -257,7 +253,7 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
             (*dest).id = (*source).id;
             (*dest).language_id = (*source).language_id;
         }
-        crate::ui::reovim_ui_mode_info_set(ui_host());
+        crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
         ptr::null()
     }
 }

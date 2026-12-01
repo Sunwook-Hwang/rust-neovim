@@ -15,8 +15,8 @@ pub(crate) const KEEP_JUMPS: i32 = 1024;
 pub(crate) unsafe fn mouse() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::ui::reovim_ui_cursor_shape((*m).ui());
-        crate::ui::reovim_ui_check_mouse((*m).ui())
+        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse()
     }
 }
 #[inline]
@@ -30,7 +30,7 @@ pub(crate) unsafe fn skip_mode() -> bool {
 pub(crate) unsafe fn external_messages() -> bool {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::ui::reovim_ui_has(4, (*m).ui())
+        crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
     }
 }
 #[inline]

@@ -435,9 +435,9 @@ pub(crate) unsafe extern "C" fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8 {
     unsafe { crate::command::ex_docmd_retired::skip_cmd_arg(a0, a1) }
 }
 use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
-pub(crate) use crate::ui::retired::ui_call_cmdline_block_append;
-pub(crate) use crate::ui::retired::ui_call_cmdline_block_show;
-pub(crate) use crate::ui::retired::ui_call_cmdline_show;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show;
 pub(crate) unsafe extern "C" fn undo_cmdmod(a0: *mut c_void) {
     unsafe { crate::command::ex_docmd_retired::undo_cmdmod(a0.cast()) }
 }
@@ -1679,23 +1679,25 @@ pub(crate) unsafe extern "C" fn eval_expression(expression: *mut u8) -> *mut cra
 }
 /// `vim_beep(kOptBoFlagWildmode)`
 pub(crate) unsafe extern "C" fn completion_beep() {
-    unsafe { crate::ui::retired::vim_beep(524288) }
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(524288) }
 }
 /// `vim_beep(kOptBoFlagError)`
 pub(crate) unsafe extern "C" fn cmdline_error_beep() {
-    unsafe { crate::ui::retired::vim_beep(64) }
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(64) }
 }
 /// `ui_has(kUICmdline)`
 pub(crate) unsafe extern "C" fn cmdline_external_ui() -> bool {
-    unsafe { crate::ui::retired::ui_has(0) }
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(0) }
 }
 /// `ui_has(kUIWildmenu)`
 pub(crate) unsafe extern "C" fn completion_external_wildmenu() -> bool {
-    unsafe { crate::ui::retired::ui_has(3) }
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(3) }
 }
 /// `ui_call_cmdline_pos(position, level)`
 pub(crate) unsafe extern "C" fn cmdline_ui_position(position: i32, level: i32) {
-    unsafe { crate::ui::retired::ui_call_cmdline_pos(i64::from(position), i64::from(level)) }
+    unsafe {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_pos(i64::from(position), i64::from(level))
+    }
 }
 /// `semsg(_(e_nomatch2), pattern)`
 pub(crate) unsafe extern "C" fn completion_no_match(pattern: *const u8) {

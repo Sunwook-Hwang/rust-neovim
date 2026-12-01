@@ -35,14 +35,14 @@ pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
 pub(crate) unsafe extern "C" fn nlua_funcref_str(luaref: i32, arena: *mut c_void) -> *mut u8 {
     unsafe { crate::upcalls::nlua_funcref_str(luaref, arena.cast()) }
 }
-pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
-use crate::ui::retired::msg::{
+use crate::message::retired::msg::{
     emsg_multiline, msg_end, msg_puts_len, verb_msg, verbose_enter_scroll, verbose_leave_scroll,
 };
-pub(crate) use crate::ui::retired::msg::{
+pub(crate) use crate::message::retired::msg::{
     internal_error, msg, msg_clr_eos, msg_ext_set_append, msg_ext_set_kind, msg_outnum, msg_puts,
     msg_puts_hl, msg_sb_eol, msg_start, verbose_enter, verbose_leave,
 };
+pub(crate) use crate::options::option_retired::c_is_option_hidden as is_option_hidden;
 
 pub(crate) use crate::runtime::retired::exestack;
 pub(crate) use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::reovim_buffer_builtin_host;
@@ -166,7 +166,7 @@ pub(crate) use crate::os_shell::process::entry_os_system as os_system;
 pub(crate) use crate::runtime::retired::c_get_scriptname as get_scriptname;
 pub(crate) use crate::runtime::retired::c_script_is_lua as script_is_lua;
 pub(crate) use crate::storage::buffer_retired::buflist_findnr;
-use crate::ui::retired::ui_has;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_expression_seed;
 pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_list_write as encode_list_write;
 pub(crate) use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_tv2echo as encode_tv2echo;

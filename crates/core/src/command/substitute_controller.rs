@@ -577,7 +577,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         false,
                                         ptr::null_mut(),
                                     );
-                                    if !*(*crate::host_tables::ui()).extensions().add(4) {
+                                    if !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4) {
                                         crate::message::msg_putchar(10);
                                     }
                                     reovim_xfree(prompt.cast(), alloc);
@@ -1107,7 +1107,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         if FLAGS.do_count {
             *cursor(&*normal_native::operations()) = old_cursor;
         }
-        let msg_host = (*crate::host_tables::ui()).messages();
+        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
         if *p.substitutions() > start_substitutions {
             if (*dispatch_native::modifiers()).flags & IDS[12] == 0 {
                 let start = field::<crate::value::mbyte::Position>(*r.buffer(), 6);
@@ -1149,7 +1149,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 sub_error(7, ptr::null(), 0);
             } else if got_match {
                 if (*(&raw const crate::startup::globals_retired::p_ch).cast::<i64>()) > 0
-                    && !*(*crate::host_tables::ui()).extensions().add(4)
+                    && !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4)
                 {
                     crate::message::reovim_msg(c"".as_ptr().cast(), 0, msg_host);
                 }

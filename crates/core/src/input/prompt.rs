@@ -36,8 +36,8 @@ impl PromptHost {
     pub(crate) unsafe fn set_mouse(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_cursor_shape((*m).ui());
-            crate::ui::reovim_ui_check_mouse((*m).ui())
+            crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+            crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse()
         }
     }
 
@@ -45,14 +45,14 @@ impl PromptHost {
     pub(crate) unsafe fn flush(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_flush((*m).ui())
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush()
         }
     }
     #[inline]
     pub(crate) unsafe fn external_messages(&self) -> bool {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_has(4, (*m).ui())
+            crate::upcalls_l6_ui::reovim_upcall_l6u_has(4)
         }
     }
     #[inline]

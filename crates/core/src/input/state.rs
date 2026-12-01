@@ -87,7 +87,7 @@ impl StateHost {
     pub(crate) unsafe fn flush(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_ui_flush((*m).ui())
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush()
         }
     }
     #[inline]

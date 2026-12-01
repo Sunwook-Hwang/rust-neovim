@@ -40,11 +40,21 @@ const MOTION_BLOCK: i32 = 2;
 
 #[inline]
 unsafe fn redirecting() -> i32 {
-    unsafe { crate::message::reovim_redirecting(crate::ui::retired::message_core_host()) }
+    unsafe {
+        crate::message::reovim_redirecting(
+            (&raw const crate::message::retired::reovim_message_core_host).cast(),
+        )
+    }
 }
 #[inline]
 unsafe fn msg(s: *const u8, hl_id: i32) -> bool {
-    unsafe { crate::message::reovim_msg(s, hl_id, crate::ui::retired::message_core_host()) }
+    unsafe {
+        crate::message::reovim_msg(
+            s,
+            hl_id,
+            (&raw const crate::message::retired::reovim_message_core_host).cast(),
+        )
+    }
 }
 
 unsafe fn clipboard_available() -> bool {

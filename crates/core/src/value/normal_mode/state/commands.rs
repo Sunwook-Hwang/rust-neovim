@@ -86,7 +86,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
         if !key.is_null() {
             if replace {
                 *h.state() = 0x110;
-                crate::ui::reovim_ui_cursor_shape_no_check_conceal(m.ui());
+                crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape_no_check_conceal();
             }
             let mapped = lang && load::<i64>(*h.current_buf(), 7840_usize) == 1;
             if mapped {
@@ -224,7 +224,7 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
             || (*s).ca.character == i32::from(b'r')
             || ((*s).ca.character == i32::from(b'g') && (*s).ca.next == i32::from(b'r'))
         {
-            crate::ui::reovim_ui_cursor_shape(m.ui());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
         }
         if (*s).oa.operation == OP_NOP
             && (*s).oa.register == 0
@@ -302,7 +302,7 @@ unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
             normal_get_additional_char(h, s);
         }
         if (*s).need_flushbuf {
-            crate::ui::reovim_ui_flush(m.ui());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
         if (*s).ca.character != *h.keys().add(K_IGNORE)
             && (*s).ca.character != crate::input::state::EVENT_KEY

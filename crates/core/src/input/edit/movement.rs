@@ -61,7 +61,7 @@ pub(crate) unsafe fn redraw(window: *mut c_void, kind: i32) {
 pub(crate) unsafe fn beep(flags: u32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::ui::reovim_vim_beep(flags, (*m).ui())
+        crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(flags)
     }
 }
 

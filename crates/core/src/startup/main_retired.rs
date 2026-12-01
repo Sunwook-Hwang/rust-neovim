@@ -891,7 +891,7 @@ pub unsafe extern "C" fn reovim_exit_restore_title() {
     unsafe {
         let p_titleold = *(&raw const globals_retired::p_titleold).cast::<*const c_char>();
         let title = crate::api::helpers::entry_cstr_as_string(p_titleold.cast());
-        crate::ui::retired::ui_call_set_title(title);
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_set_title(title);
     }
 }
 

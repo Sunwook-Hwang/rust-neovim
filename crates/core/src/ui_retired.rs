@@ -45,53 +45,6 @@ pub const fn message_core_host() -> *const MessageHost {
 /// The `message.c` entry points (`msg_wrap!` in the private `message::retired`) with their exact
 /// C signatures: each calls the same `message.rs` kernel with the same host, so callers reach
 /// the kernel directly instead of through an `extern` declaration of the exported symbol.
-pub(crate) mod msg {
-    use crate::message as m;
-    macro_rules! wrap {
-        ($($c:ident, $k:ident, ($($a:ident: $t:ty),*) -> $r:ty;)*) => {$(
-            /// # Safety
-            /// Arguments obey the original `src/nvim/message.c` ABI contract.
-            pub(crate) unsafe extern "C-unwind" fn $c($($a: $t),*) -> $r {
-                unsafe { m::$k($($a,)* super::message_core_host()) }
-            }
-        )*};
-    }
-    wrap! {
-        do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *const u8, buttons: *const u8, default: i32, field: *const u8, ex_command: i32) -> i32;
-        emsg_multiline, reovim_emsg_multiline, (text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool;
-        give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ();
-        internal_error, reovim_internal_error, (where_: *const u8) -> ();
-        msg, reovim_msg, (text: *const u8, highlight: i32) -> bool;
-        msg_advance, reovim_msg_advance, (column: i32) -> ();
-        msg_clr_eos, reovim_msg_clr_eos, () -> ();
-        msg_end, reovim_msg_end, () -> bool;
-        msg_ext_set_append, reovim_msg_ext_set_append, (append: bool) -> ();
-        msg_ext_set_kind, reovim_msg_ext_set_kind, (kind: *const u8) -> ();
-        msg_outnum, reovim_msg_outnum, (number: i32) -> ();
-        msg_outtrans, reovim_msg_outtrans, (text: *const u8, highlight: i32, history: bool) -> i32;
-        msg_puts, reovim_msg_puts, (text: *const u8) -> ();
-        msg_puts_hl, reovim_msg_puts_hl, (text: *const u8, highlight: i32, history: bool) -> ();
-        msg_puts_len, reovim_msg_puts_len, (text: *const u8, length: isize, highlight: i32, history: bool) -> ();
-        msg_puts_title, reovim_msg_puts_title, (text: *const u8) -> ();
-        msg_sb_eol, reovim_msg_sb_eol, () -> ();
-        msg_scroll_flush, reovim_msg_scroll_flush, () -> ();
-        msg_start, reovim_msg_start, () -> ();
-        str2special_save, reovim_str2special_save, (text: *const u8, spaces: bool, less: bool) -> *mut u8;
-        verb_msg, reovim_verb_msg, (text: *const u8) -> i32;
-        verbose_enter, reovim_verbose_enter, () -> ();
-        verbose_enter_scroll, reovim_verbose_enter_scroll, () -> ();
-        verbose_leave, reovim_verbose_leave, () -> ();
-        verbose_leave_scroll, reovim_verbose_leave_scroll, () -> ();
-        emsg, reovim_emsg, (text: *const u8) -> bool;
-        msg_keep, reovim_msg_keep, (text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool;
-        msg_progress, reovim_msg_progress, (text: *mut u8, id: *const u8, status: *const u8, highlight: i32, history: bool, trunc: bool) -> *mut u8;
-        msg_reset_scroll, reovim_msg_reset_scroll, () -> ();
-        msg_starthere, reovim_msg_starthere, () -> ();
-        msgmore, reovim_msgmore, (n: i32) -> ();
-        trunc_string, reovim_trunc_string, (text: *const u8, output: *mut u8, room: i32, capacity: i32) -> ();
-    }
-}
-
 pub(super) use crate::autocmd::retired::do_autocmd_uienter;
 use crate::event::multiqueue::{Event, entry_multiqueue_put_event as multiqueue_put_event};
 use crate::foundations::map_retired::u32_key::v_ptr::{

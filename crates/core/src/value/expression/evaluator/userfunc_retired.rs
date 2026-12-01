@@ -21,9 +21,9 @@ const fn reovim_gc_host() -> *const gc::GcHost {
 const fn reovim_lvalue_host() -> *const lvalue::LValueHost {
     (&raw const crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host).cast()
 }
+use crate::message::retired::msg::internal_error;
 use crate::runtime::retired::exestack;
 use crate::runtime::retired::script_items;
-use crate::ui::retired::msg::internal_error;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
 use crate::value::expression::evaluator::debugger::retired::entry_has_profiling as has_profiling;
 /// `get_sourced_lnum()`: the getter keeps the C ABI of the command line reader.
@@ -42,10 +42,10 @@ pub(super) unsafe fn get_sourced_lnum(
         )
     }
 }
+pub(super) use crate::message::retired::msg::trunc_string;
+pub(super) use crate::message::retired::msg::verbose_enter_scroll;
+pub(super) use crate::message::retired::msg::verbose_leave_scroll;
 pub(super) use crate::runtime::retired::c_estack_push_ufunc as estack_push_ufunc;
-pub(super) use crate::ui::retired::msg::trunc_string;
-pub(super) use crate::ui::retired::msg::verbose_enter_scroll;
-pub(super) use crate::ui::retired::msg::verbose_leave_scroll;
 pub(super) use crate::value::expression::evaluator::retired::last_set_msg;
 
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
@@ -216,7 +216,7 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
 }
 
 pub(crate) unsafe extern "C" fn reovim_userfunc_command_ui() -> bool {
-    unsafe { crate::ui::retired::ui_has(UI_CMDLINE) }
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_CMDLINE) }
 }
 
 pub(super) unsafe extern "C" fn reovim_userfunc_completion_context(context: *mut c_void) -> i32 {

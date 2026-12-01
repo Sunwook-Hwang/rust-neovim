@@ -277,7 +277,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
                     break;
                 }
             }
-            if *m.column() != 0 && (!*(*m.ui()).extensions().add(4) || i < count - 1) {
+            if *m.column() != 0 && (!*m.ui_ext().add(4) || i < count - 1) {
                 crate::message::reovim_msg_putchar(10, message);
             }
             crate::input::os::reovim_os_breakcheck(crate::input::prompt::prompt_hf::os());

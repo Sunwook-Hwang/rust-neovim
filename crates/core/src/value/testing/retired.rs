@@ -107,7 +107,7 @@ pub(super) fn emsg_assert_fails_context() -> *mut *mut u8 {
 pub(super) fn e_cant_read_file_str() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast()
 }
-pub(super) use crate::ui::retired::msg::msg_reset_scroll;
+pub(super) use crate::message::retired::msg::msg_reset_scroll;
 
 /// `IOSIZE` (`1024 + 1`).
 pub(super) const IOSIZE: usize = 1025;

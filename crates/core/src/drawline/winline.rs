@@ -105,7 +105,7 @@ unsafe fn cursor_block(a0: bool) -> bool {
     unsafe {
         crate::cursor::shape::reovim_cursor_is_block_during_visual(
             a0,
-            (*(*(*screen_host()).messages()).ui()).shape(),
+            crate::host_tables::cursor_shape(),
         )
     }
 }

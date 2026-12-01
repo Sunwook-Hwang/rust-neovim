@@ -96,7 +96,7 @@ pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
         // SAFETY: The editor supplies a C path or the legacy null path.
         let result = os::chdir_legacy(path);
         if result == 0 {
-            crate::ui::retired::ui_call_chdir(ApiString {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_c_chdir(ApiString {
                 data: path.cast_mut(),
                 size: length(path),
             });

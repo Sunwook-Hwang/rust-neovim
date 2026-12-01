@@ -7,8 +7,8 @@ use crate::startup::globals_retired as globals;
 use crate::ffi::libc_ext::snprintf;
 
 use crate::cursor::retired::reovim_cursor_host;
-use crate::ui::retired::msg::msg;
-use crate::ui::retired::msg::msg_outtrans;
+use crate::message::retired::msg::msg;
+use crate::message::retired::msg::msg_outtrans;
 
 const IOSIZE: usize = 1025;
 pub(crate) const MAXPATHL: usize = 4096;

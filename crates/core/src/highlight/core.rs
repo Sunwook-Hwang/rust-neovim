@@ -477,7 +477,7 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
                 position: 0,
                 size: 0,
             };
-            let inspect = if crate::ui::retired::any_ui_has_hlstate() {
+            let inspect = if crate::upcalls_l6_ui::reovim_upcall_l6u_any_ui_has_hlstate() {
                 hl_inspect(index as i32, &mut arena, h)
             } else {
                 ApiArray {
@@ -509,15 +509,16 @@ pub unsafe fn ui_send_all_hls(ui: *mut c_void, h: &Host) {
                 position: 0,
                 size: 0,
             };
-            let inspect = if (*ui.cast::<crate::ui::RemoteUi>()).extensions[7] {
-                hl_inspect(index as i32, &mut arena, h)
-            } else {
-                ApiArray {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                }
-            };
+            let inspect =
+                if crate::upcalls_l6_ui::reovim_upcall_l6u_remote_ui_has_hlstate(ui.cast()) {
+                    hl_inspect(index as i32, &mut arena, h)
+                } else {
+                    ApiArray {
+                        size: 0,
+                        capacity: 0,
+                        items: ptr::null_mut(),
+                    }
+                };
             let attrs = read_entry(h, index as i32).attr;
             crate::highlight::core::retired::hl_remote_define(
                 ui,
@@ -905,7 +906,7 @@ unsafe fn call_definition(
     reference: i32,
     args: ApiArray,
     error: *mut ApiError,
-    h: &Host,
+    _h: &Host,
 ) -> ApiObject {
     unsafe {
         crate::upcalls::reovim_lua_call_ref(
@@ -915,7 +916,7 @@ unsafe fn call_definition(
             0,
             core::ptr::null_mut(),
             error,
-            (*(*(*h.groups()).messages()).ui()).lua_runtime(),
+            crate::host_tables::lua_runtime(),
         )
     }
 }

@@ -171,10 +171,12 @@ use crate::startup::globals_retired::{
     skip_redraw,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
-use crate::ui::retired::reovim_ui_host;
-pub(super) use crate::ui::retired::{
-    ui_call_grid_destroy, ui_call_msg_history_show, ui_call_msg_set_pos, ui_call_msg_show,
-    ui_call_msg_showmode,
+pub(super) use crate::upcalls_l6_ui::{
+    reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
+    reovim_upcall_l6u_c_msg_history_show as ui_call_msg_history_show,
+    reovim_upcall_l6u_c_msg_set_pos as ui_call_msg_set_pos,
+    reovim_upcall_l6u_c_msg_show as ui_call_msg_show,
+    reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
 };
 use crate::value::expression::evaluator::vars::retired::{
     reovim_evaluator_host, reovim_var_runtime_host,
@@ -491,8 +493,14 @@ impl Host {
         (&raw mut mode_displayed).cast()
     }
     #[inline(always)]
-    pub(crate) fn ui(&self) -> *const crate::ui::UiHost {
-        &raw const reovim_ui_host
+    pub(crate) fn ui_ext(&self) -> *mut bool {
+        // SAFETY: Link-time L6 ui downcall returning singleton ui_ext flag pointer.
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_ext() }
+    }
+    #[inline(always)]
+    pub(crate) fn ui_count(&self) -> *mut usize {
+        // SAFETY: Link-time L6 ui downcall returning singleton ui_count pointer.
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_count() }
     }
     #[inline(always)]
     pub(crate) fn highlights(&self) -> [i32; 2] {
@@ -1112,3 +1120,50 @@ msg_wrap!(vim_dialog_yesno, reovim_vim_dialog_yesno, (kind: i32, title: *mut u8,
 msg_wrap!(vim_dialog_yesnoallcancel, reovim_vim_dialog_yesnoallcancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
 msg_wrap!(vim_dialog_yesnocancel, reovim_vim_dialog_yesnocancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
 msg_wrap!(wait_return, reovim_wait_return, (redraw: i32) -> ());
+
+pub(crate) mod msg {
+    use crate::message as m;
+    macro_rules! wrap {
+        ($($c:ident, $k:ident, ($($a:ident: $t:ty),*) -> $r:ty;)*) => {$(
+            /// # Safety
+            /// Arguments obey the original `src/nvim/message.c` ABI contract.
+            pub(crate) unsafe extern "C-unwind" fn $c($($a: $t),*) -> $r {
+                unsafe { m::$k($($a,)* (&raw const super::reovim_message_core_host).cast()) }
+            }
+        )*};
+    }
+    wrap! {
+        do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *const u8, buttons: *const u8, default: i32, field: *const u8, ex_command: i32) -> i32;
+        emsg_multiline, reovim_emsg_multiline, (text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool;
+        give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ();
+        internal_error, reovim_internal_error, (where_: *const u8) -> ();
+        msg, reovim_msg, (text: *const u8, highlight: i32) -> bool;
+        msg_advance, reovim_msg_advance, (column: i32) -> ();
+        msg_clr_eos, reovim_msg_clr_eos, () -> ();
+        msg_end, reovim_msg_end, () -> bool;
+        msg_ext_set_append, reovim_msg_ext_set_append, (append: bool) -> ();
+        msg_ext_set_kind, reovim_msg_ext_set_kind, (kind: *const u8) -> ();
+        msg_outnum, reovim_msg_outnum, (number: i32) -> ();
+        msg_outtrans, reovim_msg_outtrans, (text: *const u8, highlight: i32, history: bool) -> i32;
+        msg_puts, reovim_msg_puts, (text: *const u8) -> ();
+        msg_puts_hl, reovim_msg_puts_hl, (text: *const u8, highlight: i32, history: bool) -> ();
+        msg_puts_len, reovim_msg_puts_len, (text: *const u8, length: isize, highlight: i32, history: bool) -> ();
+        msg_puts_title, reovim_msg_puts_title, (text: *const u8) -> ();
+        msg_sb_eol, reovim_msg_sb_eol, () -> ();
+        msg_scroll_flush, reovim_msg_scroll_flush, () -> ();
+        msg_start, reovim_msg_start, () -> ();
+        str2special_save, reovim_str2special_save, (text: *const u8, spaces: bool, less: bool) -> *mut u8;
+        verb_msg, reovim_verb_msg, (text: *const u8) -> i32;
+        verbose_enter, reovim_verbose_enter, () -> ();
+        verbose_enter_scroll, reovim_verbose_enter_scroll, () -> ();
+        verbose_leave, reovim_verbose_leave, () -> ();
+        verbose_leave_scroll, reovim_verbose_leave_scroll, () -> ();
+        emsg, reovim_emsg, (text: *const u8) -> bool;
+        msg_keep, reovim_msg_keep, (text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool;
+        msg_progress, reovim_msg_progress, (text: *mut u8, id: *const u8, status: *const u8, highlight: i32, history: bool, trunc: bool) -> *mut u8;
+        msg_reset_scroll, reovim_msg_reset_scroll, () -> ();
+        msg_starthere, reovim_msg_starthere, () -> ();
+        msgmore, reovim_msgmore, (n: i32) -> ();
+        trunc_string, reovim_trunc_string, (text: *const u8, output: *mut u8, room: i32, capacity: i32) -> ();
+    }
+}

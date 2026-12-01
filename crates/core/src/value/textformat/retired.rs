@@ -39,8 +39,8 @@ pub(super) use crate::storage::undo::retired::{
 };
 pub(super) use crate::text::strings_retired::xstrnsave;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
-pub(super) use crate::ui::ui_cursor_shape;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_get_c_indent as get_c_indent,
 };
@@ -65,8 +65,8 @@ pub(super) use crate::value::mbyte::retired::{
 pub(super) use crate::value::operators::retired::do_join;
 pub(super) use crate::value::window::retired::win_fdccol_count;
 
+pub(super) use crate::message::retired::msg::msgmore;
 pub(super) use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
-pub(super) use crate::ui::retired::msg::msgmore;
 pub(super) use crate::value::textobject_retired::startPS;
 
 #[inline]

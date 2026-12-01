@@ -1,6 +1,8 @@
 //! UI state and capability negotiation borrow native clients and emit native events.
 #[path = "ui_retired.rs"]
 pub mod retired;
+#[path = "ui_upcall_exports.rs"]
+pub(crate) mod upcall_exports;
 use crate::decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::runtime_rs::uv::os;
 use core::ffi::c_void;

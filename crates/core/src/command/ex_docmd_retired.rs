@@ -345,7 +345,7 @@ pub(super) use crate::os_time::entry_os_hrtime as os_hrtime;
 use crate::paths::file_search::file_name_at_cursor;
 use crate::quickfix::retired::grep_internal;
 pub(super) use crate::storage::buffer_retired::buflist_findnr;
-pub(super) use crate::ui::retired::ui_call_suspend;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_suspend as ui_call_suspend;
 use crate::value::mbyte::retired::get_encoding_name;
 pub(super) use crate::value::mbyte::retired::mb_copy_char;
 pub(super) use crate::value::mbyte::retired::utf_head_off;
@@ -390,13 +390,13 @@ unsafe extern "C" fn restore_typeahead(tp: *mut c_void) {
 pub(super) use crate::input::buffer::retired::ins_typebuf;
 pub(crate) use crate::input::buffer::retired::stuff_empty;
 pub(super) use crate::input::buffer::retired::typebuf_typed;
-pub(super) use crate::ui::retired::ui_cursor_shape;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape as ui_cursor_shape;
 #[inline]
 pub(crate) unsafe extern "C" fn setmouse() {
     unsafe { crate::cursor::mouse::setmouse() }
 }
-pub(crate) use crate::ui::retired::ui_active;
-pub(super) use crate::ui::retired::ui_call_error_exit;
+pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit;
 #[inline]
 pub(super) unsafe extern "C" fn add_win_cmd_modifiers(
     buf: *mut u8,
@@ -441,7 +441,7 @@ pub(super) unsafe extern "C" fn vim_findfile_cleanup(ctx: *mut u8) {
 }
 pub(crate) use crate::arglist::retired::check_arg_idx;
 pub(super) use crate::input::buffer::retired::stuffReadbuff;
-use crate::ui::retired::ui_has;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 #[inline]
 unsafe fn create_environment(
     env: *mut c_void,
@@ -930,7 +930,7 @@ unsafe fn channel_job_start(
     }
 }
 pub(super) use crate::event::proc::entry_proc_wait as proc_wait;
-pub(super) use crate::ui::retired::ui_call_restart;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_restart as ui_call_restart;
 #[inline]
 pub(super) unsafe extern "C-unwind" fn dbg_check_breakpoint(eap: *mut Exarg) {
     unsafe {

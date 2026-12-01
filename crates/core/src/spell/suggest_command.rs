@@ -16,7 +16,7 @@ use crate::{
     input::{buffer as input_buffer, prompt as input_prompt},
     message,
     storage::{change, memline, undo},
-    text, ui,
+    text,
     value::mbyte,
 };
 use core::{ffi::CStr, mem, ptr};
@@ -122,7 +122,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
                 message::reovim_msg_advance(30, normal.messages());
                 put(&mut text, rl.then_some(1));
             }
-            if !ui::reovim_ui_has(4_usize as i32, msg.ui()) || i < count - 1 {
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4_usize as i32) || i < count - 1 {
                 message::reovim_msg_putchar(i32::from(b'\n'), normal.messages());
             }
         }
@@ -184,7 +184,7 @@ unsafe fn suggest(count: i32) {
                 // selection.
                 let visual = *normal.visual().cast::<Pos>();
                 if (*cursor()).lnum != visual.lnum {
-                    ui::reovim_vim_beep(msg.shell_bell() << 1, msg.ui());
+                    crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(msg.shell_bell() << 1);
                     break 'skip;
                 }
                 badlen = (*cursor()).col - visual.col;

@@ -574,7 +574,7 @@ unsafe fn check_grid(col: *mut i32, flags: *mut i32) {
         }
     }
 }
-mouse!(reovim_setmouse,()->(),{let ui=(&raw const crate::ui::retired::reovim_ui_host).cast();crate::ui::reovim_ui_cursor_shape(ui);crate::ui::reovim_ui_check_mouse(ui);});
+mouse!(reovim_setmouse,()->(),{crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();});
 mouse!(reovim_is_mouse_key,(key:i32)->bool,{retired::reovim_mouse_keys.contains(&key)});
 mouse!(reovim_mouse_model_popup,()->bool,{**mouse_model()==b'p'});
 mouse!(reovim_set_mouse_topline,(w:*mut c_void)->(),{retired::orig_topline=load(w,crate::value::window::WIN_TOPLINE);retired::orig_topfill=load(w,crate::value::window::WIN_TOPFILL);});

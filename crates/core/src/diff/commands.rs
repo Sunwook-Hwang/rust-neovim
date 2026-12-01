@@ -12,7 +12,6 @@ use crate::{
     fold,
     options::load,
     storage::{buffer, change::notify, undo},
-    ui,
     value::abi_types::Exarg,
     value::{expression::evaluator::AutoCommandSave, window},
 };
@@ -220,10 +219,7 @@ pub(super) unsafe fn reovim_nv_diffgetput(put: bool, count: usize) {
             4,
             (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
         ) {
-            ui::reovim_vim_beep(
-                h.operator_beep,
-                &raw const crate::ui::retired::reovim_ui_host,
-            );
+            crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(h.operator_beep);
             return;
         }
         let mut arg = if count == 0 {

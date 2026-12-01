@@ -1061,7 +1061,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn beep(&self, flags: u32) {
-        unsafe { crate::ui::reovim_vim_beep(flags, (*crate::input::input_hf::messages()).ui()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(flags) }
     }
     #[inline]
     pub(crate) unsafe fn message_delay(&self, milliseconds: u64, ignore: bool) {

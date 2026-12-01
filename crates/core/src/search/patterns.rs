@@ -4,7 +4,6 @@ use crate::fold::retired::reovim_fold_query_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::input::buffer::retired::reovim_input_buffer_host;
 use crate::input::os::retired::reovim_os_input_host;
-use crate::ui::retired::reovim_ui_host;
 use crate::value::marks::retired::reovim_mark_host;
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
@@ -3504,15 +3503,15 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn beep_match(&self) {
-        unsafe { crate::ui::reovim_vim_beep(0x2000, &raw const reovim_ui_host) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(0x2000) }
     }
     #[inline]
     unsafe fn cursor_shape(&self) {
-        unsafe { crate::ui::reovim_ui_cursor_shape(&raw const reovim_ui_host) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape() }
     }
     #[inline]
     unsafe fn flush(&self) {
-        unsafe { crate::ui::reovim_ui_flush(&raw const reovim_ui_host) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
     }
     #[inline]
     unsafe fn char_available(&self) -> bool {
@@ -3718,7 +3717,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn external_messages(&self) -> bool {
-        unsafe { crate::ui::reovim_ui_has(4, &raw const reovim_ui_host) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
     }
     #[inline]
     unsafe fn command_ui(&self, step: i32, text: *mut u8) {
@@ -3731,7 +3730,7 @@ impl SearchHost {
                         &raw const reovim_message_core_host,
                     );
                 }
-                1 => crate::ui::reovim_ui_busy_start(&raw const reovim_ui_host),
+                1 => crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start(),
                 2 => {
                     crate::message::reovim_msg_outtrans(
                         text,
@@ -3745,8 +3744,8 @@ impl SearchHost {
                         false,
                         (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
                     );
-                    crate::ui::reovim_ui_flush(&raw const reovim_ui_host);
-                    crate::ui::reovim_ui_busy_stop(&raw const reovim_ui_host);
+                    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+                    crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
                     *reovim_message_core_host.nowait() = true;
                 }
                 _ => {}

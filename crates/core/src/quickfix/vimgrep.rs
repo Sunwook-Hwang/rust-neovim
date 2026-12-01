@@ -11,7 +11,7 @@ use crate::{
     regex::{self, MultiMatch},
     search::patterns::state,
     storage::memline,
-    text, ui,
+    text,
     value::{expression::evaluator::AutoCommandSave, window},
 };
 use core::{ffi::c_void, mem, ptr};
@@ -115,7 +115,7 @@ unsafe fn display(name: *mut u8) {
         *(*msg).did_out() = false;
         *(*msg).nowait() = true;
         *(*msg).column() = 0;
-        ui::reovim_ui_flush((*msg).ui());
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 unsafe fn load(name: *mut u8, start: *mut u8, now: *mut u8) -> *mut c_void {

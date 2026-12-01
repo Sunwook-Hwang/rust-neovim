@@ -10,8 +10,8 @@ unsafe fn enabled(_h: &NormalHost) -> bool {
     unsafe { *(&raw const crate::startup::globals_retired::p_sc).cast::<i32>() != 0 }
 }
 
-unsafe fn external(h: &NormalHost) -> bool {
-    unsafe { crate::ui::reovim_ui_has(4_usize as i32, (*h.messages()).ui()) }
+unsafe fn external(_h: &NormalHost) -> bool {
+    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4_usize as i32) }
 }
 
 unsafe fn limit(h: &NormalHost) -> usize {

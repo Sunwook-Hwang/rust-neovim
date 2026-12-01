@@ -11,13 +11,17 @@ use crate::ffi::libc_ext::__error;
 use crate::ffi::libc_ext::{iconv, iconv_close, time};
 use crate::maps::{Map, Set, reovim_set_destroy};
 use crate::script::api_object::ApiString;
-use crate::ui::retired::{
-    ui_call_win_external_pos, ui_call_win_float_pos, ui_call_win_hide, ui_call_win_pos,
-    ui_call_win_viewport, ui_call_win_viewport_margins,
-};
 use crate::upcalls_l3::{
     reovim_upcall_l3_copy_loclist_stack as copy_loclist_stack,
     reovim_upcall_l3_qf_free_all as qf_free_all,
+};
+use crate::upcalls_l6_ui::{
+    reovim_upcall_l6u_c_win_external_pos as ui_call_win_external_pos,
+    reovim_upcall_l6u_c_win_float_pos as ui_call_win_float_pos,
+    reovim_upcall_l6u_c_win_hide as ui_call_win_hide,
+    reovim_upcall_l6u_c_win_pos as ui_call_win_pos,
+    reovim_upcall_l6u_c_win_viewport as ui_call_win_viewport,
+    reovim_upcall_l6u_c_win_viewport_margins as ui_call_win_viewport_margins,
 };
 use core::{ffi::c_void, ptr};
 
@@ -994,7 +998,9 @@ unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mu
 }
 unsafe fn msg_grid_validate() {
     unsafe {
-        crate::message::reovim_msg_grid_validate(crate::ui::retired::message_core_host().cast())
+        crate::message::reovim_msg_grid_validate(
+            (&raw const crate::message::retired::reovim_message_core_host).cast(),
+        )
     }
 }
 unsafe fn cstr_as_string(text: *const u8) -> ApiString {
@@ -1007,10 +1013,19 @@ unsafe fn cstr_as_string(text: *const u8) -> ApiString {
 use crate::input::digraph::reovim_keymap_init as keymap_init;
 use crate::input::mapping::retired::langmap_adjust_mb;
 pub(crate) unsafe fn msg_puts(text: *const u8) {
-    unsafe { crate::message::reovim_msg_puts(text, crate::ui::retired::message_core_host().cast()) }
+    unsafe {
+        crate::message::reovim_msg_puts(
+            text,
+            (&raw const crate::message::retired::reovim_message_core_host).cast(),
+        )
+    }
 }
 pub(crate) unsafe fn msg_start() {
-    unsafe { crate::message::reovim_msg_start(crate::ui::retired::message_core_host().cast()) }
+    unsafe {
+        crate::message::reovim_msg_start(
+            (&raw const crate::message::retired::reovim_message_core_host).cast(),
+        )
+    }
 }
 unsafe extern "C" fn redraw_later(a0: *mut c_void, a1: i32) {
     unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(a0, a1) }
@@ -1148,8 +1163,8 @@ pub(crate) unsafe extern "C" fn fix_fname(a0: *const u8) -> *mut u8 {
 pub(crate) unsafe extern "C" fn reset_VIsual_and_resel() {
     unsafe { crate::value::normal_mode::retired::entry_reset_VIsual_and_resel() }
 }
-use crate::ui::retired::ui_has;
 use crate::upcalls_l2::reovim_upcall_l2_diff_clear as diff_clear;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 unsafe extern "C" fn set_bufref(a0: *mut c_void, a1: *mut c_void) {
     unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_set_bufref(a0.cast(), a1) }
 }

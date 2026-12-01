@@ -18,7 +18,6 @@ use crate::{
         },
     },
     text::length,
-    ui,
     value::{
         expression::evaluator::{reovim_set_vim_var_string, vars::reovim_vars_get_string},
         window::{self, BufferRef},
@@ -103,7 +102,7 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         *retired::need_check_timestamps_ptr() = false;
         if *m.wait_return() && did == 2 {
             message::reovim_msg_puts(c"\n".as_ptr().cast(), m);
-            ui::reovim_ui_flush(m.ui());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
         did
     }
@@ -172,7 +171,7 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
                 message::reovim_msg_end(m);
                 if *m.error_silent() == 0
                     && !*m.assert_fails()
-                    && !ui::reovim_ui_has(retired::K_UI_MESSAGES, m.ui())
+                    && !crate::upcalls_l6_ui::reovim_upcall_l6u_has(retired::K_UI_MESSAGES)
                 {
                     message::reovim_msg_delay(1004, true, m);
                     *w.redraw_cmdline() = false;

@@ -167,7 +167,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const Dis
         *h.message_output() = false;
         *h.message_column() = 0;
         *h.wait_return() = false;
-        crate::ui::ui_flush();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 /// # Safety
@@ -197,7 +197,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *con
         }
         *h.disabled() = disabled;
         *h.lazy() = lazy;
-        crate::ui::ui_flush();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 /// # Safety
@@ -212,7 +212,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg, host: *c
         super::ex_docmd_retired::draw_tabline();
         *h.disabled() = disabled;
         *h.lazy() = lazy;
-        crate::ui::ui_flush();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 /// # Safety

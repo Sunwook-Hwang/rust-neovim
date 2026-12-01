@@ -422,7 +422,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             let deleted = count as i32 - (line - (*e).line2);
             if deleted > 0 {
                 mark_adjust((*e).line2 - deleted, (*e).line2, i32::MAX, -deleted, IDS[5]);
-                crate::message::reovim_msgmore(-deleted, (*crate::host_tables::ui()).messages());
+                crate::message::reovim_msgmore(
+                    -deleted,
+                    (&raw const crate::message::retired::reovim_message_core_host).cast(),
+                );
             } else if deleted < 0 {
                 mark_adjust((*e).line2, i32::MAX, -deleted, 0, IDS[5]);
             }
@@ -645,7 +648,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                 -deleted,
                 IDS[if changed { 6 } else { 5 }],
             );
-            crate::message::reovim_msgmore(-deleted, (*crate::host_tables::ui()).messages());
+            crate::message::reovim_msgmore(
+                -deleted,
+                (&raw const crate::message::retired::reovim_message_core_host).cast(),
+            );
             if changed {
                 crate::storage::change::views::changed_lines(
                     *r.buffer(),

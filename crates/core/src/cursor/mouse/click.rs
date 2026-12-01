@@ -137,7 +137,7 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
             );
             crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
             crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-            crate::ui::reovim_ui_flush((&raw const crate::ui::retired::reovim_ui_host).cast());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
         crate::menu::execution::reovim_show_popupmenu(
             *(&raw const crate::startup::globals_retired::State).cast::<i32>(),
@@ -415,10 +415,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             extra: 0,
         };
         let mut start = end;
-        let mouse_visual = crate::ui::reovim_ui_mouse_has(
-            118,
-            (&raw const crate::ui::retired::reovim_ui_host).cast(),
-        );
+        let mouse_visual = crate::upcalls_l6_ui::reovim_upcall_l6u_mouse_has(118);
         if *state & (1 | 0x10) != 0 && *modifiers & 6 == 0 {
             if button == 0 && mouse_visual {
                 if is_click {

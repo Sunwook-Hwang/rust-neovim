@@ -30,7 +30,7 @@ unsafe fn global_error(kind: i32) {
 
 unsafe fn global_message(kind: i32, pattern: *const u8) {
     unsafe {
-        let msg_host = (*crate::host_tables::ui()).messages();
+        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
         match kind {
             0 => {
                 crate::message::reovim_msg(c"Interrupted".as_ptr().cast(), 0, msg_host);
@@ -180,7 +180,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
     unsafe {
         let range = &reovim_ex_range_host;
         let print = &reovim_printing_host;
-        let msg_host = (*crate::host_tables::ui()).messages();
+        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
         let list = super::ex_docmd_retired::reovim_filename_oldfiles();
         let mut number = 0;
         if list.is_null() {

@@ -13,7 +13,6 @@ use crate::{
     message::{self, Host},
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
     profile::{ProfileHost, reovim_profile_child_enter, reovim_profile_child_exit},
-    ui,
     value::expression::evaluator::vars::reovim_vars_set_number,
 };
 use core::{ffi::CStr, mem, ptr, slice};
@@ -92,7 +91,7 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
             && flags & SHELL_OPT_SILENT == 0
         {
             message::reovim_msg_ext_set_kind(c"shell_ret".as_ptr().cast(), msg);
-            if !ui::reovim_ui_has(UI_MESSAGES, msg.ui()) {
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES) {
                 message::reovim_msg_putchar(10, msg);
             }
             message::reovim_msg_puts(reovim_text_gettext(c"shell returned ".as_ptr().cast()), msg);

@@ -59,7 +59,7 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(count: i32, id: i32) {
             groups.messages(),
         );
         crate::message::reovim_msg_clr_eos(groups.messages());
-        crate::ui::reovim_ui_flush((*groups.messages()).ui());
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         super::retired::os_delay(
             if count == 99 {
                 40

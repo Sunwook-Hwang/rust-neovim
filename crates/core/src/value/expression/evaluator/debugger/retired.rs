@@ -168,8 +168,8 @@ fn e_noname() -> *const u8 {
 pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
 use crate::environment::home::home_replace_c as home_replace;
 use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
-use crate::ui::retired::msg::msg;
-pub(super) use crate::ui::retired::msg::msg_starthere;
+use crate::message::retired::msg::msg;
+pub(super) use crate::message::retired::msg::msg_starthere;
 
 // MAXPATHL
 const MAXPATHL: usize = 4096;

@@ -6,13 +6,12 @@ use crate::{
     input::os as os_input,
     os_signal::{reovim_signal_init, reovim_signal_teardown},
     terminal::{reovim_terminal_init, reovim_terminal_teardown},
-    ui,
     upcalls_l2_storage::reovim_upcall_l2s_ml_close_all,
 };
 use core::{ffi::c_void, ptr};
 
-use crate::ui::retired::ui_call_stop;
 use crate::ui_client::retired::ui_client_stop;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_c_stop as ui_call_stop;
 
 use crate::value::expression::evaluator::retired::timer_teardown;
 
@@ -53,7 +52,7 @@ pub unsafe extern "C" fn reovim_event_init(
         reovim_signal_init();
         channel::reovim_channel_channel_init(channel::native_host());
         reovim_terminal_init();
-        ui::init();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_init();
     }
 }
 
@@ -128,7 +127,7 @@ pub unsafe extern "C" fn reovim_os_exit(
                     .cast::<i32>();
             }
         } else {
-            ui::flush();
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             ui_call_stop();
         }
         if !teardown() && status == 0 {

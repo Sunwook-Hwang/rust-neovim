@@ -73,7 +73,7 @@ pub(super) use crate::foundations::state_retired::entry_get_real_state as get_re
 pub(super) use crate::input::buffer::retired::ins_typebuf;
 pub(super) use crate::keycodes::retired::reovim_key_host;
 pub(super) use crate::message::{emsg, msg_putchar};
-pub(super) use crate::ui::retired::ui_call_update_menu;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_update_menu as ui_call_update_menu;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_del_menutrans_vars as del_menutrans_vars;
 pub(super) use crate::value::expression::text::retired::reovim_text_host;
 pub(super) use crate::value::mbyte::retired::utfc_ptr2len;

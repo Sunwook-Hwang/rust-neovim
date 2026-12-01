@@ -79,7 +79,7 @@ unsafe fn confirm_dialog(text: *mut u8) -> i32 {
             ptr::null_mut(),
             text,
             2,
-            (*crate::host_tables::ui()).messages(),
+            (&raw const crate::message::retired::reovim_message_core_host).cast(),
         )
     }
 }

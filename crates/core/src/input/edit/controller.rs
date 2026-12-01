@@ -141,7 +141,7 @@ pub(crate) unsafe fn set_variable(index: i32, value: *const u8, length: isize) {
 pub(crate) unsafe fn cursor_shape() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::ui::reovim_ui_cursor_shape((*m).ui())
+        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape()
     }
 }
 #[inline]

@@ -66,7 +66,7 @@ unsafe fn normal_prepare(h: &NormalHost, s: *mut NormalState) {
         (*ca).operator_count = *h.opcount();
         let finishing = (*s).oa.operation != OP_NOP;
         if h.finish_op().replace(finishing) != finishing {
-            crate::ui::reovim_ui_cursor_shape((*h.messages()).ui());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
         }
         crate::value::normal_mode::retired::may_trigger_modechanged();
         (*s).set_prevcount = !*h.finish_op() && (*s).oa.register == 0;
@@ -410,8 +410,8 @@ unsafe fn normal_redraw_mode_message(h: &NormalHost, _s: *mut NormalState) {
             display_kept_message(m);
         }
         crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-        crate::ui::reovim_ui_cursor_shape(m.ui());
-        crate::ui::reovim_ui_flush(m.ui());
+        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         if *m.scroll() != 0 || *m.error_displayed() {
             crate::message::reovim_msg_delay(1003, true, m);
         }

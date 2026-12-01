@@ -258,20 +258,20 @@ pub(crate) mod native {
     pub(crate) use crate::text::case_compare::strncasecmp;
     pub(crate) use crate::text::strings_retired::strcase_save;
     pub(crate) use crate::text::strings_retired::vim_strsave_shellescape;
-    pub(crate) use crate::ui::retired::ui_current_col;
-    pub(crate) use crate::ui::retired::ui_current_row;
-    pub(crate) use crate::ui::retired::ui_gui_attached;
-    pub(crate) use crate::ui::retired::ui_has;
-    pub(crate) use crate::ui::retired::ui_rgb_attached;
-    pub(crate) use crate::ui::ui_busy_start;
-    pub(crate) use crate::ui::ui_busy_stop;
-    pub(crate) use crate::ui::ui_flush;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_getchar as grid_getchar;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info as pum_set_event_info;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as pum_visible;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char as schar_from_char;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get as schar_get;
     pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_get_grid_at_coord as ui_comp_get_grid_at_coord;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start as ui_busy_start;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop as ui_busy_stop;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_current_col as ui_current_col;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_current_row as ui_current_row;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_gui_attached as ui_gui_attached;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached as ui_rgb_attached;
     pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_builtin_host;
     pub(crate) use crate::value::context::ctx_size;
     pub(crate) use crate::value::context::kCtxAll;
@@ -630,6 +630,10 @@ pub(crate) mod native {
     }
     pub(crate) use crate::decoration_provider::reovim_message_core_host;
     pub(crate) use crate::input::prompt::retired::prompt_for_input;
+    pub(crate) use crate::message::retired::msg::{
+        do_dialog, msg_clr_eos, msg_ext_set_kind, msg_puts, msg_scroll_flush, msg_start,
+        str2special_save, verb_msg,
+    };
     pub(crate) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
     #[cfg(unix)]
     pub(crate) use crate::os_pty::pty_proc_resize;
@@ -648,10 +652,6 @@ pub(crate) mod native {
     pub(crate) use crate::startup::globals_retired::vgetc_busy;
     pub(crate) use crate::startup::globals_retired::vim_ignored;
     pub(crate) use crate::startup::globals_retired::wild_menu_showing;
-    pub(crate) use crate::ui::retired::msg::{
-        do_dialog, msg_clr_eos, msg_ext_set_kind, msg_puts, msg_scroll_flush, msg_start,
-        str2special_save, verb_msg,
-    };
     /// `STRICMP(a, b)` (`vim_stricmp`, BACKSLASH_IN_FILENAME builds).
     #[cfg(windows)]
     pub(crate) unsafe fn vim_stricmp(a: *const u8, b: *const u8) -> i32 {

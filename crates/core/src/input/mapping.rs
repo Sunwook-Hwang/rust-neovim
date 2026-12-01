@@ -393,7 +393,7 @@ impl MappingHost {
         unsafe {
             crate::upcalls::reovim_lua_set_sctx(
                 context.cast(),
-                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }
@@ -413,7 +413,7 @@ impl MappingHost {
             crate::upcalls::reovim_lua_funcref_str(
                 reference,
                 arena.cast(),
-                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }
@@ -422,7 +422,7 @@ impl MappingHost {
         unsafe {
             crate::upcalls::reovim_lua_copy_ref(
                 reference,
-                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }
@@ -435,7 +435,7 @@ impl MappingHost {
         unsafe {
             crate::upcalls::reovim_lua_free_ref(
                 reference,
-                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }
@@ -457,7 +457,7 @@ impl MappingHost {
                 0,
                 ptr::null_mut(),
                 error,
-                (*(*crate::input::input_hf::messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }

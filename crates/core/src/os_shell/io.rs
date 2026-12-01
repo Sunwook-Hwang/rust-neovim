@@ -7,7 +7,6 @@ use crate::{
     format::output::reovim_vsnprintf_typval,
     message::reovim_msg_schedule_semsg,
     storage::memline,
-    ui::reovim_ui_flush,
     value::{Payload, Value, window},
 };
 use core::{ffi::c_void, ptr};
@@ -130,7 +129,7 @@ pub(super) unsafe extern "C" fn reovim_write_output(
                 .cast::<i32>()
                 .write(lnum);
         }
-        reovim_ui_flush(&raw const crate::ui::retired::reovim_ui_host);
+        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         start
     }
 }

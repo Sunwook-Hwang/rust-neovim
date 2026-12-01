@@ -115,7 +115,7 @@ impl MappingReaderHost {
     pub(crate) unsafe fn beep(&self) {
         unsafe {
             let m = crate::input::input_hf::messages();
-            crate::ui::reovim_vim_beep(BEEP_FLAGS, (*m).ui())
+            crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(BEEP_FLAGS)
         }
     }
 }

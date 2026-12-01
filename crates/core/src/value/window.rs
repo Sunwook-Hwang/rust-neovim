@@ -330,7 +330,6 @@ pub(super) use crate::input::mapping::retired::reovim_mapping_host;
 pub(super) use crate::input::os::retired::reovim_os_input_host;
 pub(super) use crate::message::retired::reovim_message_core_host;
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
-pub(super) use crate::ui::retired::reovim_ui_host;
 pub(super) use crate::value::normal_mode::retired::reovim_normal_mode_host;
 pub(crate) const BUFFER_FULL_NAME: usize = 160;
 pub(crate) use eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;

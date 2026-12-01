@@ -782,19 +782,19 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn cursor_shape(&self) {
-        unsafe { crate::ui::reovim_ui_cursor_shape((*self.messages()).ui()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape() }
     }
     #[inline]
     pub(crate) unsafe fn completion_ui_flush(&self) {
-        unsafe { crate::ui::reovim_ui_flush((*self.messages()).ui()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_flush() }
     }
     #[inline]
     pub(crate) unsafe fn search_busy_start(&self) {
-        unsafe { crate::ui::reovim_ui_busy_start((*self.messages()).ui()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_busy_start() }
     }
     #[inline]
     pub(crate) unsafe fn search_busy_stop(&self) {
-        unsafe { crate::ui::reovim_ui_busy_stop((*self.messages()).ui()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop() }
     }
 
     // ── Options / Completion / Syntax / Search / Mbyte / Text / UTF8 ────────
@@ -1149,7 +1149,7 @@ impl OptionHost {
         unsafe {
             crate::upcalls::reovim_lua_set_sctx(
                 current.cast(),
-                (*(*self.messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }
@@ -1159,7 +1159,7 @@ impl OptionHost {
             crate::upcalls::reovim_lua_user_expand(
                 xp,
                 result,
-                (*(*self.messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }
@@ -1173,7 +1173,7 @@ impl OptionHost {
             crate::upcalls::reovim_lua_expand_get_matches(
                 count,
                 results,
-                (*(*self.messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }
@@ -1182,7 +1182,7 @@ impl OptionHost {
         unsafe {
             crate::upcalls::reovim_lua_expand_pat(
                 xp,
-                (*(*self.messages()).ui()).lua_runtime(),
+                crate::host_tables::lua_runtime(),
             )
         }
     }
@@ -1962,7 +1962,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn ui_option_set(&self, name: OptionString, value: ApiObject) {
         unsafe {
-            crate::ui::retired::ui_call_option_set(
+            crate::upcalls_l6_ui::reovim_upcall_l6u_c_option_set(
                 ApiString {
                     data: name.data,
                     size: name.size,

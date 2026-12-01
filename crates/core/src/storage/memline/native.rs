@@ -135,7 +135,7 @@ pub(super) unsafe fn copy_option_part(
 use crate::paths::after_pathsep;
 pub(super) use crate::startup::main_retired::getout;
 use crate::storage::buffer_retired::{buf_spname, setfname};
-use crate::ui::retired::ui_has;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 
 pub(super) unsafe fn msg_reset_scroll() {
     unsafe { message::reovim_msg_reset_scroll(MESSAGE) }
@@ -189,8 +189,8 @@ pub(super) use crate::paths::retired::{
 };
 pub(super) use crate::startup::globals_retired::NameBuff;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;
-pub(super) use crate::ui::retired::ui_flush;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_str as get_vim_var_str, entry_set_vim_var_string as set_vim_var_string,
 };

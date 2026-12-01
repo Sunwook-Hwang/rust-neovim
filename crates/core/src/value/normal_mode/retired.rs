@@ -392,14 +392,14 @@ use crate::storage::undo::retired::entry_undo_time as undo_time;
 use crate::syntax::entry_syn_stack_free_all as syn_stack_free_all;
 use crate::tag::retired::do_tag;
 use crate::text_unicode::entry_vim_strchr as vim_strchr;
-use crate::ui::retired::ui_call_msg_showcmd;
-use crate::ui::retired::vim_beep;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_refresh as terminal_check_refresh;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_check_cursor_line as conceal_check_cursor_line;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_win_cursorline_standout as win_cursorline_standout;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_c_msg_showcmd as ui_call_msg_showcmd;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_reg_var as set_reg_var;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vcount as set_vcount;
 use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
@@ -1791,7 +1791,7 @@ impl NormalHost {
     }
     #[inline(always)]
     pub(crate) fn messages(&self) -> *const crate::message::Host {
-        crate::ui::retired::message_core_host().cast()
+        (&raw const crate::message::retired::reovim_message_core_host).cast()
     }
     #[inline(always)]
     pub(crate) fn command_line(&self) -> *const crate::completion::boundary::BoundaryHost {

@@ -60,13 +60,13 @@ pub(super) unsafe fn eval_to_number(expr: *mut u8, simple: bool) -> i64 {
     unsafe { crate::value::expression::evaluator::retired::eval_to_number(expr.cast(), simple) }
 }
 
+use crate::message::retired::msg::msg_progress;
 use crate::options::option_retired::c_get_flp_value as get_flp_value;
 use crate::options::option_retired::c_get_showbreak_value as get_showbreak_value;
 use crate::options::option_retired::c_set_option_direct as set_option_direct;
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 use crate::search::patterns::retired::entry_findmatch as findmatch;
 pub(super) use crate::search::patterns::retired::entry_linewhite as linewhite;
-use crate::ui::retired::msg::msg_progress;
 
 /// `kOptIndentexpr` and `kOptVartabstop` (options_enum.generated.h), `OPT_LOCAL`.
 const OPT_INDENTEXPR: i32 = 148;

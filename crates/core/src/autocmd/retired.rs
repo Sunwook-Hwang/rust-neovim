@@ -29,11 +29,11 @@ pub(crate) use crate::startup::globals_retired::p_ssl;
 
 pub(super) use crate::upcalls::{nlua_call_ref, nlua_set_sctx};
 // `forward_slash()` (BACKSLASH_IN_FILENAME) is the fileio kernel itself.
-use crate::ui::retired::msg::{
+use crate::message::retired::msg::{
     give_warning, msg_advance, msg_clr_eos, msg_end, msg_ext_set_kind, msg_outtrans, msg_puts,
     msg_puts_hl, msg_puts_title, msg_start, verbose_enter_scroll, verbose_leave_scroll,
 };
-pub(super) use crate::ui::retired::msg::{verbose_enter, verbose_leave};
+pub(super) use crate::message::retired::msg::{verbose_enter, verbose_leave};
 #[cfg(windows)]
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_fileio_forward_slash as forward_slash;
 
@@ -59,7 +59,6 @@ pub(super) use crate::input::os::retired::line_breakcheck;
 pub(super) use crate::os_time::entry_os_now as os_now;
 pub(super) use crate::runtime::retired::c_estack_pop as estack_pop;
 pub(super) use crate::runtime::retired::c_estack_push as estack_push;
-pub(super) use crate::ui::retired::ui_call_win_hide;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_check_timestamps as check_timestamps;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_file_pat_to_reg_pat as file_pat_to_reg_pat;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_match_file_pat as match_file_pat;
@@ -68,6 +67,7 @@ pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bufref_valid as bufr
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_do_modelines as do_modelines;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regcomp as vim_regcomp;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_vim_regfree as vim_regfree;
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_hide as ui_call_win_hide;
 pub(super) use crate::value::typval_retired::entry_tv_clear as tv_clear;
 pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::check_lnums_nested;

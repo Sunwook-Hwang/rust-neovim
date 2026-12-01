@@ -120,7 +120,9 @@ pub(super) unsafe fn kernel_paint(
                 let groups = &crate::highlight_group::retired::reovim_highlight_group_host;
                 let cur_normal_bg = *groups.normal_bg();
                 let cur_normal_cterm_bg = *groups.normal_cterm_bg();
-                let cur_rgb = crate::ui::reovim_ui_rgb_attached((*screen.messages()).ui());
+                let cur_rgb = crate::ui::reovim_ui_rgb_attached(
+                    &raw const crate::ui::retired::reovim_ui_host,
+                );
                 let cur_epoch = crate::highlight::core::hl_table_epoch();
                 if orig_low == low_cache.low
                     && orig_high == low_cache.high

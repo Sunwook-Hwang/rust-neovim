@@ -643,7 +643,7 @@ unsafe fn set_attr(h: &GroupHost, index: i32) {
         };
         (*g).attr = crate::highlight::core::hl_get_syn_attr(0, index + 1, attrs, &*h.core());
         if h.cursor_uses_group(index + 1) {
-            crate::ui::reovim_ui_mode_info_set((*h.messages()).ui());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
         }
     }
 }
@@ -719,7 +719,7 @@ pub unsafe extern "C" fn reovim_highlight_color(
         }
         let g = group(h, id - 1);
         if mode == b'g' as i32 {
-            if *what.add(2) == b'#' && crate::ui::reovim_ui_rgb_attached((*h.messages()).ui()) {
+            if *what.add(2) == b'#' && crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached() {
                 let color = if fg {
                     (*g).rgb_fg
                 } else if special {
@@ -822,7 +822,7 @@ unsafe fn update_script(h: &GroupHost, context: *mut ScriptContext) {
         *context = *h.script_context();
         let line = context.cast::<u8>().add(h.script_line()).cast::<i32>();
         *line = (*line).wrapping_add(h.source_line());
-        crate::upcalls::reovim_lua_set_sctx(context, (*(*h.messages()).ui()).lua_runtime());
+        crate::upcalls::reovim_lua_set_sctx(context, crate::host_tables::lua_runtime());
     }
 }
 /// # Safety
@@ -925,9 +925,9 @@ pub unsafe extern "C" fn reovim_set_hl_group(
             if changed {
                 reovim_highlight_attr_set_all(h);
             }
-            crate::ui::reovim_ui_default_colors_set((*h.messages()).ui());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_default_colors_set();
         } else if h.cursor_uses_group(id) {
-            crate::ui::reovim_ui_mode_info_set((*h.messages()).ui());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
         }
         if !*h.updating_screen() {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
@@ -1213,10 +1213,10 @@ unsafe fn apply_init_def(h: &GroupHost, entry: &init_tables::InitDef, force: boo
         let mut changed_highlight = false;
         if normal {
             reovim_highlight_attr_set_all(h);
-            if !crate::ui::reovim_ui_has(5, (*h.messages()).ui()) && *h.starting() == 0 {
-                crate::ui::reovim_ui_refresh((*h.messages()).ui());
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(5) && *h.starting() == 0 {
+                crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
             } else {
-                crate::ui::reovim_ui_default_colors_set((*h.messages()).ui());
+                crate::upcalls_l6_ui::reovim_upcall_l6u_default_colors_set();
             }
             changed_highlight = true;
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
@@ -1483,7 +1483,7 @@ unsafe fn list_header(
         let mut name_col = 0;
         let mut adjust = true;
         if !did_header {
-            if !crate::ui::reovim_ui_has(4, (*h.messages()).ui()) || *h.message_column() > 0 {
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) || *h.message_column() > 0 {
                 crate::message::reovim_msg_putchar(10, h.messages());
             }
             if *h.interrupted() {
@@ -1497,7 +1497,7 @@ unsafe fn list_header(
             );
             *h.message_column() = name_col;
             endcol = 15;
-        } else if (crate::ui::reovim_ui_has(4, (*h.messages()).ui()) || *h.message_silent() != 0)
+        } else if (crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) || *h.message_silent() != 0)
             && !force_newline
         {
             crate::message::reovim_msg_putchar(32, h.messages());
@@ -2278,7 +2278,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                 (*group(h, index)).cterm_bg = color.wrapping_add(1);
                                 if normal {
                                     *h.normal_cterm_bg() = color.wrapping_add(1);
-                                    if !crate::ui::reovim_ui_rgb_attached((*h.messages()).ui())
+                                    if !crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached()
                                         && color >= 0
                                     {
                                         let dark = if *h.terminal_colors() < 16 {
@@ -2354,10 +2354,10 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
         let mut changed_highlight = false;
         if !error && normal {
             reovim_highlight_attr_set_all(h);
-            if !crate::ui::reovim_ui_has(5, (*h.messages()).ui()) && *h.starting() == 0 {
-                crate::ui::reovim_ui_refresh((*h.messages()).ui());
+            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(5) && *h.starting() == 0 {
+                crate::upcalls_l6_ui::reovim_upcall_l6u_refresh();
             } else {
-                crate::ui::reovim_ui_default_colors_set((*h.messages()).ui());
+                crate::upcalls_l6_ui::reovim_upcall_l6u_default_colors_set();
             }
             changed_highlight = true;
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
@@ -2441,7 +2441,7 @@ impl GroupHost {
         unsafe {
             crate::cursor::shape::reovim_cursor_mode_uses_syn_id(
                 a0,
-                (*(*self.messages()).ui()).shape(),
+                crate::host_tables::cursor_shape(),
             )
         }
     }
