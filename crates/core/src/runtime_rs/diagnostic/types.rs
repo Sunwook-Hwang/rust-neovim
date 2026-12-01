@@ -158,7 +158,7 @@ pub struct Diagnostic {
     pub tags: DiagnosticTags,
     pub namespace: NamespaceId,
     /// Preserved opaque `Object` (F2/F3: e.g. `user_data.lsp` for `textDocument/codeAction`).
-    pub(crate) user_data: Option<OwnedObject>,
+    pub user_data: Option<OwnedObject>,
 }
 
 impl Diagnostic {

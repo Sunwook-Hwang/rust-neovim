@@ -839,7 +839,7 @@ impl DecorationHost {
         (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn grids(&self) -> *const crate::grid::controller::Host {
+    pub fn grids(&self) -> *const crate::grid::controller::Host {
         (&raw const crate::decoration_retired::reovim_grid_host).cast()
     }
     #[inline(always)]

@@ -42,6 +42,12 @@ pub struct DiagnosticChangedEvent {
 
 #[cfg(not(test))]
 unsafe fn find_buffer_ptr(bufnr: BufHandle) -> *mut c_void {
+    // SAFETY: `curbuf` is an 8-byte aligned pointer slot; null only in headless unit-test binaries.
+    if unsafe { *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>() }
+        .is_null()
+    {
+        return ptr::null_mut();
+    }
     let mut err = crate::decoration::ApiError {
         kind: -1,
         message: ptr::null_mut(),
@@ -273,6 +279,12 @@ thread_local! {
 
 #[cfg(not(test))]
 unsafe fn is_insert_mode() -> bool {
+    // SAFETY: `curbuf` is an 8-byte aligned pointer slot; null only in headless unit-test binaries.
+    if unsafe { *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>() }
+        .is_null()
+    {
+        return false;
+    }
     let mut buf = [0u8; 16];
     // SAFETY: `host_tables::state` returns the process state host; `buf` has 16 bytes (>= `MODE_CAPACITY`).
     unsafe {

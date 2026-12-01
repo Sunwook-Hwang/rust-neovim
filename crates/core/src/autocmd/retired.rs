@@ -184,7 +184,7 @@ const fn name(text: &'static core::ffi::CStr, event: i32) -> EventName {
 
 // `event_names`, `event_hash` (auevents_name_map.generated.h) and
 // `reovim_autocmd_engine_flags` of the retired file, value for value.
-pub(crate) static EVENT_NAMES: [EventName; NUM_EVENTS] = [
+pub static EVENT_NAMES: [EventName; NUM_EVENTS] = [
     name(c"BufAdd", 0),
     name(c"BufCreate", 0),
     name(c"BufDelete", -2),

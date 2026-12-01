@@ -13,7 +13,7 @@ pub struct CharSize {
     pub(crate) head: i32,
 }
 /// `offsetof(buf_T, b_ml.ml_line_count)`
-pub(crate) const BUF_LINES: usize = 8;
+pub const BUF_LINES: usize = 8;
 /// `offsetof(win_T, w_virtcol)`
 pub(crate) const WIN_VIRTCOL: usize = 596;
 /// `offsetof(win_T, w_set_curswant)`

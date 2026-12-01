@@ -833,7 +833,7 @@ pub(crate) const WIN_NEXT: usize = 112;
 /// `offsetof(win_T, handle)`
 pub(crate) const WIN_HANDLE: usize = 0;
 /// `offsetof(win_T, w_buffer)`
-pub(crate) const WIN_BUFFER: usize = 8;
+pub const WIN_BUFFER: usize = 8;
 /// `offsetof(win_T, w_config.hide)`
 pub(crate) const WIN_HIDE: usize = 10894;
 /// `offsetof(win_T, w_config.focusable)`
@@ -895,7 +895,7 @@ pub(crate) const TAB_FRAME: usize = 16;
 /// `offsetof(buf_T, b_fnum)`
 pub(crate) const BUF_NUMBER: usize = 0;
 /// `offsetof(buf_T, b_ml.ml_line_count)`
-pub(crate) const BUF_LINES: usize = 8;
+pub const BUF_LINES: usize = 8;
 /// `offsetof(frame_T, fr_layout)`
 pub(crate) const FRAME_LAYOUT: usize = 0;
 /// `offsetof(frame_T, fr_win)`
@@ -1079,7 +1079,7 @@ pub(crate) const CONFIG_BORDER_CHARS: usize = 66;
 /// `sizeof(((WinConfig *)0)->border_chars[0])`
 pub(crate) const CONFIG_BORDER_CHAR_SIZE: usize = 32;
 /// `offsetof(buf_T,b_ml.ml_mfp)`
-pub(crate) const BUFFER_MEMFILE: usize = 16;
+pub const BUFFER_MEMFILE: usize = 16;
 /// `offsetof(buf_T,b_p_bh)`
 pub(crate) const BUFFER_HIDDEN: usize = 10144;
 /// `offsetof(fmark_T,mark)`
@@ -1101,7 +1101,7 @@ pub(crate) const BUFFER_EOF: usize = 10376;
 /// `offsetof(buf_T,b_start_eof)`
 pub(crate) const BUFFER_START_EOF: usize = 11104;
 /// `offsetof(buf_T,b_p_eol)`
-pub(crate) const BUFFER_EOL: usize = 10380;
+pub const BUFFER_EOL: usize = 10380;
 /// `offsetof(buf_T,b_start_eol)`
 pub(crate) const BUFFER_START_EOL: usize = 11108;
 /// `offsetof(buf_T,b_p_bomb)`
@@ -1111,9 +1111,9 @@ pub(crate) const BUFFER_START_BOM: usize = 11132;
 /// `ML_EMPTY`
 pub(crate) const EMPTY_ML_FLAG: i32 = 1;
 /// `offsetof(buf_T,b_p_bin)`
-pub(crate) const BUFFER_BINARY: usize = 10136;
+pub const BUFFER_BINARY: usize = 10136;
 /// `offsetof(buf_T,b_no_eol_lnum)`
-pub(crate) const BUFFER_NOEOL_LINE: usize = 11100;
+pub const BUFFER_NOEOL_LINE: usize = 11100;
 /// `offsetof(buf_T,b_vars)`
 pub(crate) const BUFFER_VARS: usize = 11160;
 /// `offsetof(buf_T,changedtick_di.di_tv)`

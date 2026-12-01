@@ -66,7 +66,7 @@ unsafe fn closed(args: *mut c_void, result: *mut c_void, end: bool) {
 /// `foldclosed(line)` and `foldclosedend(line)` in the current window.
 /// # Safety
 /// The fold hosts and the current window are live (editor main thread).
-pub(crate) unsafe fn closed_fold(line: i32) -> Option<(i32, i32)> {
+pub unsafe fn closed_fold(line: i32) -> Option<(i32, i32)> {
     unsafe {
         let q = &retired::reovim_fold_query_host;
         let w = *(*q.control()).current();

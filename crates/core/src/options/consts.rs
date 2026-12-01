@@ -443,7 +443,7 @@ pub(crate) const WINDOW_CURSORLINE_FLAGS: usize = 4096;
 /// `offsetof(buf_T,b_p_ff)`
 pub(crate) const BUFFER_FORMAT: usize = 10408;
 /// `offsetof(buf_T,b_p_bin)`
-pub(crate) const BUFFER_BINARY: usize = 10136;
+pub const BUFFER_BINARY: usize = 10136;
 /// `offsetof(win_T,w_scbind_pos)`
 pub(crate) const WINDOW_SCROLLBIND_POS: usize = 4120;
 /// `SID_NONE`

@@ -11,6 +11,7 @@ steel = []
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-lsp-ts = { path = "../lsp-ts", features = ["steel"] }
 reovim-state = { path = "../state", features = ["steel"] }
 steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }

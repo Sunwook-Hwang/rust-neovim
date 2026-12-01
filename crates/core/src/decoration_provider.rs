@@ -41,7 +41,7 @@ thread_local! {
 /// `[ns, win, buf, top, bot]` (0-based inclusive line numbers for `top` and `bot`).
 /// Passing `None` unregisters `ns`.
 #[allow(dead_code)] // Consumed by E-18 LSP semantic tokens follow-up.
-pub(crate) fn set_on_win(ns: u32, callback: Option<ScriptFn>) -> Result<(), String> {
+pub fn set_on_win(ns: u32, callback: Option<ScriptFn>) -> Result<(), String> {
     if ns == 0 {
         return Err("Invalid namespace id: 0".to_string());
     }
@@ -80,7 +80,7 @@ pub(crate) fn has_native_on_win() -> bool {
 }
 
 /// Registers or clears a native `on_range` decoration provider callback for `ns`.
-pub(crate) fn set_on_range(ns: u32, callback: Option<NativeOnRangeFn>) -> Result<(), String> {
+pub fn set_on_range(ns: u32, callback: Option<NativeOnRangeFn>) -> Result<(), String> {
     if ns == 0 {
         return Err("Invalid namespace id: 0".to_string());
     }

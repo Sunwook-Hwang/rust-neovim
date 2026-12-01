@@ -239,7 +239,7 @@ pub(crate) fn steel_replaced_runtime_ftplugin_name(raw: &[u8]) -> Option<&'stati
 }
 
 fn start_steel_ts_ftplugin(lang: &str) {
-    let _ = crate::runtime_rs::treesitter::start_in_editor(0, Some(lang));
+    crate::upcalls_l8_l9::ts_start_in_editor(0, lang);
 }
 
 /// Execute the native Rust/Steel/Vimscript equivalent of an upstream `$VIMRUNTIME/ftplugin/<ft>.lua`

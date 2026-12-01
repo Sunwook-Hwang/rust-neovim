@@ -36,19 +36,31 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l8_discard_processes();
 
     // L9 reovim-lsp-ts
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_lsp_dump_send_stats();
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_ex_lsp(arg_ptr: *const u8, arg_len: usize);
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_lsp_complete(
         line_ptr: *const u8,
         line_len: usize,
         out: *mut Vec<String>,
     );
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_lsp_terminate_remaining();
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_lsp_client_count() -> usize;
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_ts_discard_bg_parses();
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_ts_on_buffer_unload(bufnr: i32);
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_ts_active_highlight_lang(bufnr: i32, out: *mut Option<String>);
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_ts_stop_in_editor(bufnr: i32) -> bool;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l9_ts_start_in_editor(bufnr: i32, lang_ptr: *const u8, lang_len: usize);
+    #[cfg(not(test))]
     pub fn reovim_upcall_l9_ts_get_captures_at_cursor(win: i32, out: *mut Vec<String>);
     #[cfg(not(test))]
     pub fn reovim_upcall_l9_read_memline_line(bufnr: i32, row: usize, out: *mut String);
@@ -81,6 +93,47 @@ unsafe extern "C-unwind" {
         arena: *mut crate::allocation::Arena,
         err: *mut crate::script::api_object::ApiError,
     ) -> crate::script::api_object::ApiObject;
+}
+
+#[cfg(test)]
+pub use l9_test_stubs::*;
+
+#[cfg(test)]
+#[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
+mod l9_test_stubs {
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_lsp_dump_send_stats() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_ex_lsp(_: *const u8, _: usize) {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_lsp_complete(
+        _: *const u8,
+        _: usize,
+        _: *mut Vec<String>,
+    ) {
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_lsp_terminate_remaining() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_lsp_client_count() -> usize {
+        0
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_ts_discard_bg_parses() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_ts_on_buffer_unload(_: i32) {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_ts_active_highlight_lang(
+        _: i32,
+        _: *mut Option<String>,
+    ) {
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_ts_stop_in_editor(_: i32) -> bool {
+        false
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_ts_start_in_editor(
+        _: i32,
+        _: *const u8,
+        _: usize,
+    ) {
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l9_ts_get_captures_at_cursor(
+        _: i32,
+        _: *mut Vec<String>,
+    ) {
+    }
 }
 
 #[cfg(all(feature = "steel", test))]
@@ -320,4 +373,10 @@ pub fn read_memline_line(bufnr: i32, row: usize) -> String {
     // SAFETY: `out` is a valid stack-owned `String` populated by the upcall.
     unsafe { reovim_upcall_l9_read_memline_line(bufnr, row, &raw mut out) };
     out
+}
+
+#[inline]
+pub fn ts_start_in_editor(bufnr: i32, lang: &str) {
+    // SAFETY: `lang` is a valid UTF-8 slice for the duration of the call.
+    unsafe { reovim_upcall_l9_ts_start_in_editor(bufnr, lang.as_ptr(), lang.len()) }
 }

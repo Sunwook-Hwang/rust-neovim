@@ -21,10 +21,10 @@ use crate::script::{Object, ScriptError, ScriptFn};
 /// Options passed to [`select`], matching Neovim's `vim.ui.select.Opts`.
 #[derive(Clone, Debug, Default)]
 pub struct UiSelectOpts {
-    pub(crate) prompt: Option<String>,
-    pub(crate) format_item: Option<ScriptFn>,
-    pub(crate) preview_item: Option<ScriptFn>,
-    pub(crate) kind: Option<String>,
+    pub prompt: Option<String>,
+    pub format_item: Option<ScriptFn>,
+    pub preview_item: Option<ScriptFn>,
+    pub kind: Option<String>,
 }
 
 impl UiSelectOpts {
@@ -264,7 +264,7 @@ pub(crate) type SelectCallback = Box<dyn FnOnce(Option<(Object, usize)>)>;
 
 /// Closure convenience form of [`select`] (E-12): invokes `on_choice` with
 /// `Some((item, idx_1based))` or `None` on cancel, synchronously or asynchronously.
-pub(crate) fn select_cb(
+pub fn select_cb(
     items: Vec<Object>,
     opts: UiSelectOpts,
     on_choice: SelectCallback,
@@ -442,14 +442,14 @@ pub fn open(path: &str, opt: UiOpenOpts) -> Result<UiOpenResult, String> {
 /// Outcome of [`open_system`]: either a `runtime_rs::process::System` handle for
 /// callers that wait/inspect exit status & stderr (such as LSP `showDocument`),
 /// or the value returned by a configured `vim.ui.open` override handler.
-pub(crate) enum UiOpenOutcome {
+pub enum UiOpenOutcome {
     System(crate::runtime_rs::process::System),
     Override(Object),
 }
 
 /// Spawns the configured opener via `runtime_rs::process::system` (E-12) or invokes
 /// the configured `vim.ui.open` override handler (`set_open_handler`).
-pub(crate) fn open_system(uri: &str, opt: UiOpenOpts) -> Result<UiOpenOutcome, String> {
+pub fn open_system(uri: &str, opt: UiOpenOpts) -> Result<UiOpenOutcome, String> {
     use crate::runtime_rs::process::{SystemOptions, SystemOutput, system};
     use std::ffi::OsString;
 

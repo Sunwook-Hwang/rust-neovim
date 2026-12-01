@@ -17,7 +17,7 @@ const B_DELETED_CODEPOINTS: usize = 12728;
 const B_DELETED_CODEUNITS: usize = 12736;
 const B_UPDATE_NEED_CODEPOINTS: usize = 12704;
 const B_UPDATE_CALLBACKS_SIZE: usize = 12680;
-pub(crate) const B_P_FIXEOL: usize = 10384;
+pub const B_P_FIXEOL: usize = 10384;
 pub(crate) const B_P_BIN: usize = 10136;
 pub(crate) const B_P_EOL: usize = 10380;
 #[repr(C)]

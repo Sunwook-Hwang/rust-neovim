@@ -1114,7 +1114,7 @@ fn take_error(e: &mut Error) -> Result<(), std::string::String> {
 /// Safe `nvim_exec_autocmds(event, {buffer, pattern, modeline = false, data})` for
 /// Rust callers. Same validation and error messages as the API.
 #[allow(dead_code)] // consumer: runtime_rs/lsp (E)
-pub(crate) fn exec_autocmds(
+pub fn exec_autocmds(
     event: &str,
     buffer: Option<i32>,
     pattern: Option<&str>,

@@ -1,6 +1,6 @@
 #![allow(unused_variables)]
 //! API ownership, keysets, error state and borrowed editor handles.
-pub(crate) const BUFFER_LINES: usize = 8;
+pub const BUFFER_LINES: usize = 8;
 pub(crate) const BUFFER_HANDLE: usize = 0;
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
 use crate::script::lua_abi::reovim_lua_runtime_host;
@@ -103,7 +103,7 @@ pub mod helpers_hf {
         &raw const crate::event::unpacker_retired::reovim_unpacker_host
     }
     #[inline(always)]
-    pub(crate) fn storage() -> *const crate::storage::memline::Host {
+    pub fn storage() -> *const crate::storage::memline::Host {
         (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST)
             .cast::<crate::storage::memline::Host>()
     }

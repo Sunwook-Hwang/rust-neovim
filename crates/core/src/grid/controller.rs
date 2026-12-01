@@ -1346,7 +1346,7 @@ unsafe fn calloc(h: &Host, n: usize, size: usize) -> *mut c_void {
 ///
 /// # Safety
 /// Text is NUL terminated, `firstc` is writable and the Native glyph/Unicode owners remain live.
-pub(crate) unsafe fn api_schar(p: *const u8, firstc: *mut i32, host: *const Host) -> u32 {
+pub unsafe fn api_schar(p: *const u8, firstc: *mut i32, host: *const Host) -> u32 {
     // SAFETY: caller guarantees `p` is NUL-terminated, `firstc` is writable, and `host` is live.
     unsafe {
         if *p < 0x80 && (*p == 0 || *p.add(1) < 0x80) {

@@ -1,0 +1,15 @@
+[package]
+name = "reovim-lsp-ts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+steel = ["reovim-state/steel"]
+
+[dependencies]
+reovim-base = { path = "../base" }
+reovim-state = { path = "../state" }
+
+[dev-dependencies]
+reovim-lua = { path = "../lua" }

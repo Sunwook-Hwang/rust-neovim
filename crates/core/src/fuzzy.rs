@@ -665,7 +665,7 @@ thread_local! {
     static MATCH_SCRATCH: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
 }
 /// The score `matchfuzzypos([text], pattern)` returns, or `None` when `text` does not match.
-pub(crate) fn match_score(text: &[u8], pattern: &[u8]) -> Option<i64> {
+pub fn match_score(text: &[u8], pattern: &[u8]) -> Option<i64> {
     MATCH_SCRATCH.with_borrow_mut(|buffer| {
         buffer.clear();
         buffer.extend_from_slice(text);

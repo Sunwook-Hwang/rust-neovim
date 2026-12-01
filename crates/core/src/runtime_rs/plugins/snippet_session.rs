@@ -36,7 +36,7 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-pub(crate) fn select_snippet_span(span: &snippet::SnippetSpan) -> Result<(), String> {
+pub fn select_snippet_span(span: &snippet::SnippetSpan) -> Result<(), String> {
     use crate::api::native_call as api;
     use crate::script::Object;
 
@@ -379,7 +379,7 @@ pub fn clear_snippet_editor_session() {
     SNIPPET_SESSION.with(|cell| cell.borrow_mut().stop());
 }
 
-pub(crate) fn activate_snippet_editor_session(
+pub fn activate_snippet_editor_session(
     buf: i64,
     start_row: usize,
     start_col: usize,

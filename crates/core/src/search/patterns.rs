@@ -59,7 +59,7 @@ const SEARCHHOST_OP_MOTION: usize = 8;
 /// `offsetof(win_T, w_p_rl)`.
 pub(crate) const WIN_RIGHTLEFT: usize = 1008;
 /// `offsetof(buf_T, b_ml.ml_line_count)`.
-pub(crate) const BUF_LINES: usize = 8;
+pub const BUF_LINES: usize = 8;
 /// `offsetof(win_T, w_topline)`.
 pub(crate) const WIN_TOPLINE: usize = 364;
 /// `offsetof(win_T, w_p_wrap)`.

@@ -130,10 +130,10 @@ pub(crate) unsafe fn is_autocmd_blocked() -> bool {
     unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
 }
 
-pub(crate) mod direct {
+pub mod direct {
     use super::reovim_autocmd_has_event;
 
-    pub(crate) unsafe fn has_event(event: i32) -> bool {
+    pub unsafe fn has_event(event: i32) -> bool {
         unsafe { reovim_autocmd_has_event(event, crate::host_tables::autocmd_dispatch()) }
     }
 }

@@ -820,6 +820,7 @@ version = "0.1.0"
 dependencies = [
  "mimalloc",
  "reovim-base",
+ "reovim-lsp-ts",
  "reovim-lua",
  "reovim-state",
  "reovim-steel",
@@ -834,6 +835,15 @@ dependencies = [
  "libc",
  "mlua",
  "mlua-sys",
+]
+
+[[package]]
+name = "reovim-lsp-ts"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-lua",
+ "reovim-state",
 ]
 
 [[package]]
@@ -861,6 +871,7 @@ name = "reovim-steel"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-lsp-ts",
  "reovim-lua",
  "reovim-state",
  "steel-core",

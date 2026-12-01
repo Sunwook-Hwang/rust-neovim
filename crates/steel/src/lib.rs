@@ -25,7 +25,7 @@ pub mod runtime_rs {
     }
 
     pub mod lsp {
-        pub(crate) use reovim_state::runtime_rs::lsp::*;
+        pub(crate) use reovim_lsp_ts::runtime_rs::lsp::*;
         pub mod steel;
     }
 
@@ -40,7 +40,7 @@ pub mod runtime_rs {
     }
 
     pub mod treesitter {
-        pub(crate) use reovim_state::runtime_rs::treesitter::*;
+        pub(crate) use reovim_lsp_ts::runtime_rs::treesitter::*;
         pub mod steel;
         pub mod steel_nodes;
     }
