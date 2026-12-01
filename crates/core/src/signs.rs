@@ -299,10 +299,9 @@ unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32, _h: &Host) -> us
     unsafe {
         let mut position = 0;
         for i in 0..2 {
-            let len = crate::grid::controller::abi::reovim_grid_schar_get(
+            let len = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(
                 buffer.add(position),
                 *text.add(i),
-                (&raw const crate::grid::retired::reovim_grid_host).cast(),
             );
             if len == 0 {
                 break;
@@ -350,13 +349,7 @@ unsafe fn init_sign_text(
                         arabic,
                     )
                 },
-                |p, len| {
-                    crate::grid::controller::abi::reovim_grid_schar_from_buf(
-                        p,
-                        len,
-                        (&raw const crate::grid::retired::reovim_grid_host).cast(),
-                    )
-                },
+                |p, len| crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(p, len),
             );
             let width_options = crate::value::mbyte::retired::reovim_width_options();
             if !crate::unicode::reovim_isprint(code, width_options.chartab) {

@@ -13,7 +13,7 @@ fn less(a: Position, b: Position) -> bool {
 fn equal(a: Position, b: Position) -> bool {
     (a.line, a.col, a.extra) == (b.line, b.col, b.extra)
 }
-unsafe fn click(defs: *mut crate::statusline::ClickDefinition, col: i32, button: i32) {
+unsafe fn click(defs: *mut crate::value::abi_types::ClickDefinition, col: i32, button: i32) {
     unsafe {
         let masks = *(&raw const crate::startup::globals_retired::mod_mask).cast::<i32>();
         let mut modifiers = [
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
         let state = (&raw const crate::startup::globals_retired::State).cast::<i32>();
         let modifiers = (&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>();
         let tab_clicks = (&raw const crate::startup::globals_retired::tab_page_click_defs)
-            .cast::<*mut crate::statusline::ClickDefinition>();
+            .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let provider =
             &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host;
         let search = &raw const crate::search::patterns::retired::reovim_search_host;
@@ -477,7 +477,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             if w.is_null() {
                 return false;
             }
-            let mut defs = load::<*mut crate::statusline::ClickDefinition>(
+            let mut defs = load::<*mut crate::value::abi_types::ClickDefinition>(
                 w,
                 if status {
                     crate::value::window::WIN_STATUS_CLICK
@@ -782,7 +782,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
 /// # Safety
 /// Click definitions and callback names are live until synchronous dispatch starts.
 pub unsafe extern "C" fn reovim_call_click_def_func(
-    defs: *mut crate::statusline::ClickDefinition,
+    defs: *mut crate::value::abi_types::ClickDefinition,
     col: i32,
     button: i32,
     _h: *const Host,

@@ -80,19 +80,7 @@ const WO_CULOPT_OFF: usize = 240;
 const WO_SISO_OFF: usize = 344;
 const WO_SO_OFF: usize = 352;
 
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct TerminalOptions {
-    data: *mut c_void,
-    width: u16,
-    height: u16,
-    read_pause_cb: *mut c_void,
-    write_cb: *mut c_void,
-    resize_cb: *mut c_void,
-    resume_cb: *mut c_void,
-    close_cb: *mut c_void,
-    force_crlf: bool,
-}
+pub use crate::value::abi_types::TerminalOptions;
 
 #[repr(C)]
 struct TermCursor {

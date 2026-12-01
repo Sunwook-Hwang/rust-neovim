@@ -4,7 +4,6 @@
 //! tables are resolved via typed pointers inside those root tables.
 
 use crate::cursor::shape_retired::reovim_cursor_shape_host;
-use crate::decoration_provider::reovim_message_core_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::profile_retired::{reovim_profile_host, reovim_startup_host};
 use crate::script::lua_abi::reovim_lua_runtime_host;
@@ -149,7 +148,7 @@ pub unsafe fn command_boundary() -> *const crate::completion::boundary::Boundary
 }
 
 pub unsafe fn compositor() -> *const crate::compositor::CompositorHost {
-    reovim_message_core_host.compositor()
+    (&raw const crate::compositor::retired::reovim_compositor_host).cast()
 }
 
 pub unsafe fn decode() -> *const crate::value::decode::DecodeHost {

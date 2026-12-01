@@ -622,7 +622,7 @@ pub unsafe fn hl_get_ui_attr(
             if attrs.hl_blend == -1 && *h.popup_blend() > 0 {
                 attrs.hl_blend = *h.popup_blend() as i32;
             }
-            if crate::popupmenu::reovim_pum_drawn() {
+            if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() {
                 *h.redraw_popup() = true;
             }
         }

@@ -141,7 +141,6 @@ pub(crate) mod native {
     pub(crate) use crate::completion::retired::ExpandCleanup;
     pub(crate) use crate::completion::retired::ExpandInit;
     pub(crate) use crate::completion::retired::ExpandOne;
-    pub(crate) use crate::compositor::retired::entry_ui_comp_get_grid_at_coord as ui_comp_get_grid_at_coord;
     pub(crate) use crate::cursor::retired::reovim_cursor_host;
     pub(crate) use crate::cursor::viewport::retired::reovim_viewport_host;
     use crate::decoration::{ApiDict, ApiError};
@@ -164,9 +163,6 @@ pub(crate) mod native {
     pub(crate) use crate::foundations::state_retired::entry_get_mode as get_mode;
     pub(crate) use crate::foundations::state_retired::entry_get_was_safe_state as get_was_safe_state;
     pub(crate) use crate::foundations::state_retired::entry_virtual_active as virtual_active;
-    pub(crate) use crate::grid::retired::entry_grid_getchar as grid_getchar;
-    pub(crate) use crate::grid::retired::entry_schar_from_char as schar_from_char;
-    pub(crate) use crate::grid::retired::entry_schar_get as schar_get;
     pub(crate) use crate::highlight_group::boundary::syn_name2id;
     pub(crate) use crate::highlight_group::retired::get_highlight_name_ext;
     pub(crate) use crate::highlight_group::retired::highlight_color;
@@ -194,8 +190,6 @@ pub(crate) mod native {
     pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
     pub(crate) use crate::paths::retired::entry_concat_fnames_realloc as concat_fnames_realloc;
     pub(crate) use crate::paths::retired::entry_vim_full_name as vim_FullName;
-    pub(crate) use crate::popupmenu::retired::pum_set_event_info;
-    pub(crate) use crate::popupmenu::retired::pum_visible;
     pub(crate) use crate::profile_retired::{profile_end, profile_start};
     pub(crate) use crate::search::patterns::retired::entry_last_csearch as last_csearch;
     pub(crate) use crate::search::patterns::retired::entry_last_csearch_forward as last_csearch_forward;
@@ -272,6 +266,12 @@ pub(crate) mod native {
     pub(crate) use crate::ui::ui_busy_start;
     pub(crate) use crate::ui::ui_busy_stop;
     pub(crate) use crate::ui::ui_flush;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_getchar as grid_getchar;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info as pum_set_event_info;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible as pum_visible;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char as schar_from_char;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get as schar_get;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_get_grid_at_coord as ui_comp_get_grid_at_coord;
     pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_builtin_host;
     pub(crate) use crate::value::context::ctx_size;
     pub(crate) use crate::value::context::kCtxAll;
@@ -715,13 +715,13 @@ pub(crate) mod native {
         unsafe { crate::profile_retired::profile_msg(a0) }
     }
     pub(crate) unsafe extern "C" fn terminal_buf(a0: *const u8) -> i32 {
-        unsafe { crate::terminal::retired::c_terminal_buf(a0.cast_mut().cast()) }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_buf(a0.cast_mut().cast()) }
     }
     pub(crate) unsafe extern "C" fn terminal_open(a0: *mut *mut u8, a1: *mut u8) {
-        unsafe { crate::terminal::retired::c_terminal_open(a0.cast(), a1.cast()) }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_open(a0.cast(), a1.cast()) }
     }
     pub(crate) unsafe extern "C" fn terminal_running(a0: *const u8) -> bool {
-        unsafe { crate::terminal::retired::c_terminal_running(a0.cast_mut().cast()) }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut().cast()) }
     }
     pub(crate) unsafe extern "C" fn unadjust_for_sel_inner(
         a0: *mut crate::value::mbyte::Position,

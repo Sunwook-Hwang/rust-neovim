@@ -1105,7 +1105,7 @@ unsafe extern "C" fn event_ignored(a0: i32, a1: *mut u8) -> bool {
 unsafe extern "C" fn hasFolding(a0: *mut c_void, a1: i32, a2: *mut i32, a3: *mut i32) -> bool {
     unsafe { crate::upcalls_l2::reovim_upcall_l2_has_folding(a0, a1, a2, a3) }
 }
-use crate::terminal::retired::c_terminal_check_size as terminal_check_size;
+use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size as terminal_check_size;
 unsafe extern "C" fn bufIsChanged(a0: *mut c_void) -> bool {
     unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buf_is_changed(a0) }
 }
@@ -1119,7 +1119,7 @@ unsafe extern "C" fn virtual_active(a0: *mut c_void) -> bool {
     unsafe { crate::foundations::state_retired::entry_virtual_active(a0) }
 }
 unsafe extern "C" fn grid_clear(a0: *mut c_void, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) {
-    unsafe { crate::grid::retired::entry_grid_clear(a0.cast(), a1, a2, a3, a4, a5) }
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(a0.cast(), a1, a2, a3, a4, a5) }
 }
 unsafe extern "C" fn aucmd_prepbuf(a0: *mut c_void, a1: *mut c_void) {
     unsafe { crate::autocmd::retired::aucmd_prepbuf(a0.cast(), a1) }
@@ -1134,7 +1134,7 @@ unsafe extern "C" fn path_fix_case(a0: *mut u8) {
     unsafe { crate::paths::retired::entry_path_fix_case(a0) }
 }
 unsafe extern "C" fn terminal_running(a0: *const c_void) -> bool {
-    unsafe { crate::terminal::retired::c_terminal_running(a0.cast_mut().cast()) }
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut().cast()) }
 }
 unsafe extern "C" fn undo_fmt_time(a0: *mut u8, a1: usize, a2: i64) {
     unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_fmt_time(a0, a1, a2) }
@@ -1174,7 +1174,7 @@ unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *mut u
 }
 use crate::options::option_retired::c_didset_window_options as didset_window_options;
 unsafe extern "C" fn terminal_close(a0: *mut *mut c_void, a1: i32) {
-    unsafe { crate::terminal::retired::c_terminal_close(a0.cast(), a1) }
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close(a0.cast(), a1) }
 }
 unsafe extern "C" fn vim_chdirfile(a0: *mut u8, a1: i32) -> i32 {
     unsafe { crate::paths::file_search::vim_chdirfile(a0.cast_const().cast(), a1) }

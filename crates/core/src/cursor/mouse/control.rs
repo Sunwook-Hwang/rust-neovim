@@ -137,7 +137,7 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, _host: *const Host) {
             return;
         }
         if *wh.current_win() == old {
-            if crate::popupmenu::reovim_pum_visible() {
+            if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible() {
                 return;
             }
             crate::input::edit::ui::reovim_undisplay_dollar(
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn reovim_move_tab_to_mouse(_host: *const Host) {
     unsafe {
         let wh = &*crate::host_tables::window();
         let tab_clicks = (&raw const crate::startup::globals_retired::tab_page_click_defs)
-            .cast::<*mut crate::statusline::ClickDefinition>();
+            .cast::<*mut crate::value::abi_types::ClickDefinition>();
         let n = (*(*tab_clicks).add(*mouse_col() as usize)).tab;
         crate::value::window::reovim_tabpage_move(
             if n <= 0 {

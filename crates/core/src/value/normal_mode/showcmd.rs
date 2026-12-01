@@ -1,7 +1,7 @@
 //! Normal-mode command display, including Visual selection sizes.
 use super::*;
 use crate::ffi::libc_ext::snprintf;
-use crate::{garray::string_len, grid::controller::abi as grid};
+use crate::garray::string_len;
 
 const COLS: usize = 10;
 const CAPACITY: usize = 41;
@@ -28,20 +28,16 @@ unsafe fn display_showcmd(h: &NormalHost) {
                 if clear {
                     *field::<bool>(*h.current_win(), 700_usize) = true;
                 } else {
-                    crate::statusline::reovim_win_redr_status(
-                        *h.current_win(),
-                        (&raw const crate::statusline::retired::reovim_status_host),
-                    );
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_stl_win_redr_status(*h.current_win());
                     crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
                 }
             }
             b't' => {
                 if clear {
-                    *crate::statusline::retired::reovim_status_host.redraw_tabline() = true;
+                    *(&raw mut crate::startup::globals_retired::redraw_tabline).cast::<bool>() =
+                        true;
                 } else {
-                    crate::statusline::reovim_draw_tabline(
-                        (&raw const crate::statusline::retired::reovim_status_host),
-                    );
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline();
                     crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
                 }
             }
@@ -50,27 +46,25 @@ unsafe fn display_showcmd(h: &NormalHost) {
             }
             _ if *m.command_height() != 0 => {
                 crate::message::reovim_msg_grid_validate(m);
-                grid::reovim_grid_grid_line_start(m.view(), *m.rows() - 1, m.grids());
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(m.view(), *m.rows() - 1);
                 let width = if clear {
                     0
                 } else {
-                    grid::reovim_grid_grid_line_puts(
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                         *m.ruler_column(),
                         h.showcmd(),
                         -1,
                         crate::upcalls_l6_screen::reovim_upcall_l6s_screen_message_highlight(),
-                        m.grids(),
                     )
                 };
                 let spaces = c"          ".as_ptr().cast::<u8>();
-                grid::reovim_grid_grid_line_puts(
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                     *m.ruler_column() + width,
                     spaces.add((width as usize).min(COLS)),
                     -1,
                     crate::upcalls_l6_screen::reovim_upcall_l6s_screen_message_highlight(),
-                    m.grids(),
                 );
-                grid::reovim_grid_grid_line_flush(m.grids());
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush();
             }
             _ => {}
         }

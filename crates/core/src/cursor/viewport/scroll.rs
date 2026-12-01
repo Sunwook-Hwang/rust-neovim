@@ -1755,7 +1755,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
             return;
         }
         if (*(&raw mut crate::startup::globals_retired::default_grid)
-            .cast::<crate::compositor::Grid>())
+            .cast::<crate::value::abi_types::ScreenGrid>())
         .chars
         .is_null()
             || load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) == 0
@@ -2191,7 +2191,7 @@ unsafe fn columns(s: &ScrollHost, w: *mut c_void, may_scroll: bool) {
                 *field::<i32>(w, crate::value::window::WIN_WROW) -= extra;
             }
             extra = (previous - load::<i32>(w, crate::value::window::WIN_SKIPCOL)) / width2;
-            if !(*field::<crate::grid::controller::View>(w, crate::value::window::WIN_GRIDVIEW))
+            if !(*field::<crate::value::abi_types::GridView>(w, crate::value::window::WIN_GRIDVIEW))
                 .target
                 .is_null()
             {

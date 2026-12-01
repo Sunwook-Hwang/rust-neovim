@@ -55,7 +55,7 @@ pub(crate) unsafe fn screen() -> i32 {
 }
 #[inline]
 pub(crate) unsafe fn clear_popup() {
-    unsafe { crate::popupmenu::reovim_pum_check_clear() }
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear() }
 }
 #[inline]
 pub(crate) unsafe fn cursor_info(force: bool) {

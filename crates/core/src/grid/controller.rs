@@ -1,12 +1,7 @@
 //! Grid storage and buffered row controllers borrow Native-owned allocations.
 use crate::compositor::Grid;
+pub use crate::value::abi_types::GridView as View;
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct View {
-    pub target: *mut Grid,
-    pub row: i32,
-    pub col: i32,
-}
 const RDB_INVALID: u32 = 4;
 const RDB_NODELTA: u32 = 8;
 const SLF_RIGHTLEFT: i32 = 1;
@@ -1346,14 +1341,14 @@ unsafe fn calloc(h: &Host, n: usize, size: usize) -> *mut c_void {
 ///
 /// # Safety
 /// Text is NUL terminated, `firstc` is writable and the Native glyph/Unicode owners remain live.
-pub unsafe fn api_schar(p: *const u8, firstc: *mut i32, host: *const Host) -> u32 {
+pub unsafe fn api_schar<T>(p: *const u8, firstc: *mut i32, _host: *const T) -> u32 {
     // SAFETY: caller guarantees `p` is NUL-terminated, `firstc` is writable, and `host` is live.
     unsafe {
         if *p < 0x80 && (*p == 0 || *p.add(1) < 0x80) {
             *firstc = i32::from(*p);
             return u32::from(*p);
         }
-        let h = &*host;
+        let h = &crate::grid::retired::reovim_grid_host;
         let breaks = crate::grapheme::utf8proc_grapheme_break_stateful;
         let arabic = *h.arabic() != 0 && *h.bidi() == 0;
         crate::render::ptr2schar(

@@ -123,10 +123,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                 col < col_off(v, wp)
             });
         if (*st).status && (*st).separator {
-            if crate::statusline::reovim_stl_connected(
-                wp,
-                &raw const crate::statusline::retired::reovim_status_host,
-            ) {
+            if crate::upcalls_l6_grid::reovim_upcall_l6g_stl_connected(wp) {
                 (*st).separator = false;
             } else {
                 (*st).status = false;
@@ -164,10 +161,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
                     (*st).separator_offset = 0;
                 }
                 if (*st).status_offset != 0 && (*st).separator_offset != 0 {
-                    if crate::statusline::reovim_stl_connected(
-                        wp,
-                        &raw const crate::statusline::retired::reovim_status_host,
-                    ) {
+                    if crate::upcalls_l6_grid::reovim_upcall_l6g_stl_connected(wp) {
                         (*st).separator_offset = 0;
                     } else {
                         (*st).status_offset = 0;
@@ -248,9 +242,10 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             }
             let w = *wh.current_win();
             let view =
-                field::<crate::grid::controller::View>(w, crate::value::window::WIN_GRIDVIEW);
+                field::<crate::value::abi_types::GridView>(w, crate::value::window::WIN_GRIDVIEW);
             if grid == 0 {
-                let alloc = field::<crate::compositor::Grid>(w, crate::value::window::WIN_GRID);
+                let alloc =
+                    field::<crate::value::abi_types::ScreenGrid>(w, crate::value::window::WIN_GRID);
                 row -= (*alloc).comp_row + (*view).row;
                 col -= (*alloc).comp_col + (*view).col;
             } else if grid != 1 {

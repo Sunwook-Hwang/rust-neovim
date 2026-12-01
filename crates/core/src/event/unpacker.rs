@@ -3,8 +3,8 @@ use super::unpacker_retired::{
     EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_NONE,
     K_ERROR_TYPE_VALIDATION, grid_line_buf_attr, grid_line_buf_char, grid_line_buf_size,
     handle_ui_client_redraw, mpack_read, mpack_rtoken, mpack_tokbuf_init, parse as mpack_parse,
-    parser_init as mpack_parser_init, reovim_allocation_host, reovim_grid_host,
-    reovim_unpacker_key_error, ui_client_event_grid_line, ui_client_get_redraw_handler,
+    parser_init as mpack_parser_init, reovim_allocation_host, reovim_unpacker_key_error,
+    ui_client_event_grid_line, ui_client_get_redraw_handler,
 };
 use crate::{
     allocation::{
@@ -14,7 +14,6 @@ use crate::{
     api::{
         dispatch::reovim_api_dispatch_native, incoming::reovim_api_indirect_reovim_unpacker_error,
     },
-    grid::controller::schar_from_buf,
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair, ApiString as String,
@@ -161,14 +160,7 @@ pub struct Field {
 }
 pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
 pub type Host = u8;
-pub(crate) mod unpacker_hf {
-    use crate::grid::controller::Host as GridHost;
-
-    #[inline(always)]
-    pub(crate) fn grid() -> *const GridHost {
-        &raw const super::reovim_grid_host
-    }
-}
+pub(crate) mod unpacker_hf {}
 pub(crate) unsafe fn native_host() -> &'static Host {
     &super::unpacker_retired::reovim_unpacker_host
 }
@@ -794,7 +786,8 @@ unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
                             }
                             (*g).column += len as i32;
                         } else {
-                            let sc = schar_from_buf(cell, len, &reovim_grid_host);
+                            let sc =
+                                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(cell, len);
                             for _ in 0..repeat {
                                 if (*g).column >= grid_line_buf_size() as i32 {
                                     return Err(2);

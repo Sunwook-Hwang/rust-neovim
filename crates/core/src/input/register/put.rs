@@ -27,7 +27,9 @@ pub(crate) unsafe fn fold(window: *mut c_void, line: i32, first: *mut i32, last:
 }
 #[inline]
 pub(crate) unsafe fn terminal_paste(count: i32, lines: *mut ApiString, size: usize) {
-    unsafe { crate::terminal::reovim_terminal_paste(count, lines.cast_const(), size) }
+    unsafe {
+        crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_paste(count, lines.cast_const(), size)
+    }
 }
 #[inline]
 pub(crate) unsafe fn preprocessor_left() -> bool {

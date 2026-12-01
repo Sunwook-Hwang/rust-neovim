@@ -39,18 +39,17 @@ pub(super) use crate::event::libuv_proc::retired::{
     pty_proc_close_master, pty_proc_resize, pty_proc_resume, pty_proc_tty_name,
 };
 use crate::runtime_rs::uv::error::UvError;
-pub(super) use crate::terminal::retired::c_terminal_close as terminal_close;
-pub(crate) use crate::terminal::retired::{
-    c_terminal_buf as terminal_buf, c_terminal_destroy as terminal_destroy,
+pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
+pub(crate) use crate::upcalls_l6_grid::{
+    reovim_upcall_l6g_terminal_buf as terminal_buf,
+    reovim_upcall_l6g_terminal_destroy as terminal_destroy,
 };
 
 pub(crate) unsafe fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void {
     unsafe {
-        crate::terminal::retired::c_terminal_alloc(
+        crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_alloc(
             buf,
-            core::mem::transmute::<TerminalOptions, crate::terminal::retired::TerminalOptions>(
-                opts,
-            ),
+            core::mem::transmute::<TerminalOptions, crate::value::abi_types::TerminalOptions>(opts),
         )
     }
 }

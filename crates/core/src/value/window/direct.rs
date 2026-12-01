@@ -1022,19 +1022,11 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn remove_grid(&self, grid: *mut c_void) {
-        unsafe {
-            crate::compositor::reovim_ui_comp_remove_grid(grid.cast(), (*msg_host()).compositor())
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid(grid.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn adjust_layers(&self, index: usize, raise: bool) {
-        unsafe {
-            crate::compositor::reovim_ui_comp_layers_adjust(
-                index,
-                raise,
-                (*msg_host()).compositor(),
-            )
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_layers_adjust(index, raise) }
     }
     #[inline]
     pub(crate) unsafe fn put_grid(
@@ -1047,7 +1039,7 @@ impl WindowHost {
         valid: bool,
     ) {
         unsafe {
-            crate::compositor::reovim_ui_comp_put_grid(
+            crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid(
                 g.cast(),
                 row,
                 col,
@@ -1055,7 +1047,6 @@ impl WindowHost {
                 width,
                 valid,
                 false,
-                (*msg_host()).compositor(),
             );
         }
     }
@@ -1066,7 +1057,7 @@ impl WindowHost {
         r: *mut i32,
         c: *mut i32,
     ) -> *mut c_void {
-        unsafe { crate::grid::controller::grid_adjust(g.cast(), r, c).cast() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(g.cast(), r, c).cast() }
     }
 
     // --- Options ---
@@ -1545,13 +1536,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn clear_click(&self, p: *mut c_void, n: usize) {
-        unsafe {
-            crate::statusline::reovim_stl_clear_click_defs(
-                p.cast(),
-                n,
-                (*opt_host()).completion_status(),
-            )
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_stl_clear_click_defs(p.cast(), n) }
     }
     #[inline]
     pub(crate) unsafe fn build_title(
@@ -1564,7 +1549,7 @@ impl WindowHost {
         width: i32,
     ) {
         unsafe {
-            crate::statusline::reovim_build_stl_str_hl(
+            crate::upcalls_l6_grid::reovim_upcall_l6g_stl_build_stl_str_hl(
                 window,
                 output,
                 size,
@@ -1581,7 +1566,6 @@ impl WindowHost {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                (*opt_host()).completion_status(),
             );
         }
     }
@@ -1849,15 +1833,12 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn free_grid(&self, g: *mut c_void) {
         unsafe {
-            crate::grid::controller::abi::reovim_grid_grid_free(
-                g.cast(),
-                crate::host_tables::grid(),
-            );
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free(g.cast());
         }
     }
     #[inline]
     pub(crate) unsafe fn popup_flush(&self) {
-        unsafe { crate::popupmenu::reovim_pum_ui_flush() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_ui_flush() }
     }
     #[inline]
     pub(crate) unsafe fn layout_error(&self, err: *mut c_void, kind: i32) {
@@ -1893,10 +1874,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn assign_grid(&self, g: *mut c_void) {
         unsafe {
-            crate::grid::controller::abi::reovim_grid_grid_assign_handle(
-                g.cast(),
-                crate::host_tables::grid(),
-            );
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g.cast());
         }
     }
     #[inline]
@@ -1968,7 +1946,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn alloc_window_grid(&self, w: *mut c_void) {
         unsafe {
-            crate::grid::controller::abi::reovim_grid_win_grid_alloc(w, crate::host_tables::grid());
+            crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc(w);
         }
     }
     #[inline]

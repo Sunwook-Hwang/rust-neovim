@@ -1579,9 +1579,7 @@ unsafe fn list_argument(
         list_header(
             h,
             did_header,
-            crate::statusline::string_width(value, &crate::statusline::retired::reovim_status_host)
-                + name_length
-                + 1,
+            crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width(value) + name_length + 1,
             id,
             false,
         );

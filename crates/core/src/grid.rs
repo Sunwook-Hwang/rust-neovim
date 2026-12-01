@@ -1,5 +1,6 @@
 //! Screen cell deltas, including the continuation cell of wide glyphs.
 use std::ffi::c_int;
+pub(crate) mod upcall_exports;
 
 #[repr(C)]
 #[derive(Debug, PartialEq)]

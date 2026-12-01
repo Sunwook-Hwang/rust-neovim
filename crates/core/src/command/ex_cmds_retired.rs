@@ -318,7 +318,7 @@ unsafe fn buflist_findfmark(buf: *mut c_void) -> *mut Position {
 }
 #[inline]
 pub(super) unsafe fn terminal_running(buf: *const c_void) -> bool {
-    unsafe { crate::terminal::retired::c_terminal_running(buf.cast_mut().cast()) }
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(buf.cast_mut().cast()) }
 }
 pub(super) use crate::command::help::retired::prepare_help_buffer;
 pub(super) use crate::diff::retired::diff_buf_add;
@@ -329,7 +329,7 @@ pub(super) use crate::value::window::retired::check_lnums;
 pub(super) use crate::value::window::retired::curwin_init;
 #[inline]
 pub(super) unsafe fn terminal_check_size(buf: *mut c_void) {
-    unsafe { crate::terminal::retired::c_terminal_check_size(buf.cast()) }
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_size(buf.cast()) }
 }
 #[inline]
 pub(super) unsafe fn set_bufref(bufref: *mut BufferReference, buf: *mut c_void) {

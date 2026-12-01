@@ -327,22 +327,20 @@ unsafe fn grid_window(gridp: *mut i32, rowp: *mut i32, colp: *mut i32) -> *mut c
         let wh = &*crate::host_tables::window();
         if *gridp
             == (*(&raw mut crate::startup::globals_retired::msg_grid)
-                .cast::<crate::compositor::Grid>())
+                .cast::<crate::value::abi_types::ScreenGrid>())
             .handle
         {
             *rowp += *(&raw const crate::startup::globals_retired::msg_grid_pos).cast::<i32>();
             *gridp = 1;
         } else if *gridp > 1 {
-            let w = crate::grid::controller::get_win_by_grid_handle(
-                *gridp,
-                &*(*(&raw const crate::decoration_retired::reovim_decoration_host)
-                    .cast::<crate::decoration::DecorationHost>())
-                .grids(),
-            );
+            let w = crate::upcalls_l6_grid::reovim_upcall_l6g_get_win_by_grid_handle(*gridp);
             if !w.is_null()
-                && !(*field::<crate::compositor::Grid>(w, crate::value::window::WIN_GRID))
-                    .chars
-                    .is_null()
+                && !(*field::<crate::value::abi_types::ScreenGrid>(
+                    w,
+                    crate::value::window::WIN_GRID,
+                ))
+                .chars
+                .is_null()
                 && !(load::<bool>(w, crate::value::window::WIN_FLOATING)
                     && !load::<bool>(w, crate::value::window::CONFIG_MOUSE))
             {
@@ -350,24 +348,20 @@ unsafe fn grid_window(gridp: *mut i32, rowp: *mut i32, colp: *mut i32) -> *mut c
                     - load::<i32>(
                         w,
                         crate::value::window::WIN_GRIDVIEW
-                            + core::mem::offset_of!(crate::grid::controller::View, row),
+                            + core::mem::offset_of!(crate::value::abi_types::GridView, row),
                     ))
                 .min(load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) - 1);
                 *colp = (*colp
                     - load::<i32>(
                         w,
                         crate::value::window::WIN_GRIDVIEW
-                            + core::mem::offset_of!(crate::grid::controller::View, col),
+                            + core::mem::offset_of!(crate::value::abi_types::GridView, col),
                     ))
                 .min(load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - 1);
                 return w;
             }
         } else if *gridp == 0 {
-            let grid = crate::compositor::reovim_ui_comp_mouse_focus(
-                *rowp,
-                *colp,
-                (&raw const crate::compositor::retired::reovim_compositor_host),
-            );
+            let grid = crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_mouse_focus(*rowp, *colp);
             if grid == (&raw mut crate::startup::globals_retired::pum_grid).cast() {
                 *gridp = (*grid).handle;
                 *rowp -= (*grid).comp_row;
@@ -376,19 +370,21 @@ unsafe fn grid_window(gridp: *mut i32, rowp: *mut i32, colp: *mut i32) -> *mut c
             }
             let mut w = *wh.first_win();
             while !w.is_null() {
-                if field::<crate::compositor::Grid>(w, crate::value::window::WIN_GRID) == grid {
+                if field::<crate::value::abi_types::ScreenGrid>(w, crate::value::window::WIN_GRID)
+                    == grid
+                {
                     *gridp = (*grid).handle;
                     *rowp -= load::<i32>(w, crate::value::window::WIN_ROW)
                         + load::<i32>(
                             w,
                             crate::value::window::WIN_GRIDVIEW
-                                + core::mem::offset_of!(crate::grid::controller::View, row),
+                                + core::mem::offset_of!(crate::value::abi_types::GridView, row),
                         );
                     *colp -= load::<i32>(w, crate::value::window::WIN_COL)
                         + load::<i32>(
                             w,
                             crate::value::window::WIN_GRIDVIEW
-                                + core::mem::offset_of!(crate::grid::controller::View, col),
+                                + core::mem::offset_of!(crate::value::abi_types::GridView, col),
                         );
                     return w;
                 }
@@ -553,7 +549,7 @@ unsafe fn check_grid(col: *mut i32, flags: *mut i32) {
         }
         let mut sr = 0;
         let mut sc = 0;
-        let grid = crate::grid::controller::grid_adjust(
+        let grid = crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(
             field(w, crate::value::window::WIN_GRIDVIEW),
             &mut sr,
             &mut sc,

@@ -280,14 +280,13 @@ impl CompleteHost {
         cmdline: i32,
     ) {
         unsafe {
-            let mut scratch = core::mem::MaybeUninit::<[u64; 128]>::uninit();
-            crate::popupmenu::reovim_pum_display(
+            let _scratch = core::mem::MaybeUninit::<[u64; 128]>::uninit();
+            crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(
                 items.cast(),
                 count,
                 selected,
                 changed,
                 cmdline,
-                scratch.as_mut_ptr().cast(),
             );
         }
     }
@@ -854,7 +853,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_height(&self) -> i32 {
-        unsafe { crate::popupmenu::reovim_pum_get_height() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height() }
     }
     #[inline]
     pub(crate) unsafe fn identifier(&self, c: i32) -> bool {
@@ -866,11 +865,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn separator(&self, c: i32) -> bool {
-        crate::paths::reovim_path_separator(
-            c,
-            crate::statusline::retired::reovim_status_host.path_flags(),
-            false,
-        )
+        crate::paths::reovim_path_separator(c, crate::value::abi_types::PATH_FLAGS, false)
     }
     #[inline]
     pub(crate) unsafe fn printable(&self, c: i32) -> bool {
@@ -914,7 +909,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn clear_popup(&self) {
-        unsafe { crate::popupmenu::reovim_pum_clear() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear() }
     }
     #[inline]
     pub(crate) unsafe fn highlight(&self, name: *const u8) -> i32 {
@@ -974,7 +969,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_event_info(&self, dict: *mut Dict) {
-        unsafe { crate::popupmenu::reovim_pum_set_event_info(dict) }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_set_event_info(dict) }
     }
     #[inline]
     pub(crate) unsafe fn window_valid(&self, window: *const c_void) -> bool {
@@ -991,8 +986,11 @@ impl CompleteHost {
     #[inline]
     pub(crate) unsafe fn path_tail(&self, text: *const u8) -> *mut u8 {
         unsafe {
-            let owner = &crate::statusline::retired::reovim_status_host;
-            crate::paths::reovim_path_tail(text, owner.path_flags(), owner.path_alpha())
+            crate::paths::reovim_path_tail(
+                text,
+                crate::value::abi_types::PATH_FLAGS,
+                crate::ffi::libc_ext::isalpha,
+            )
         }
     }
     #[inline]
@@ -1019,7 +1017,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn undisplay(&self, immediate: bool) {
-        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate) }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay(immediate) }
     }
     #[inline]
     pub(crate) unsafe fn line_length(&self) -> i32 {
@@ -1050,7 +1048,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_visible(&self) -> bool {
-        unsafe { crate::popupmenu::reovim_pum_visible() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible() }
     }
     #[inline]
     pub(crate) unsafe fn check_cursor(&self, window: *mut c_void) {

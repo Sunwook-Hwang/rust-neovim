@@ -5,7 +5,6 @@ use crate::{
     allocation::xfree,
     cursor::shape::Entry,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
-    event::unpacker,
     grid::controller::abi::reovim_grid_schar_get,
     highlight::HlAttrs,
     input::tui::stream::{boolean, send, string},
@@ -252,7 +251,11 @@ pub(super) unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString)
             for col in 0..(*g).width {
                 let cell = *line.add(col as usize);
                 let mut buf = [0u8; 32];
-                reovim_grid_schar_get(buf.as_mut_ptr(), cell.data, unpacker::unpacker_hf::grid());
+                reovim_grid_schar_get(
+                    buf.as_mut_ptr(),
+                    cell.data,
+                    &raw const crate::grid::retired::reovim_grid_host,
+                );
                 render::reovim_tui_print_cell(tui, buf.as_ptr(), cell.attr);
             }
         }

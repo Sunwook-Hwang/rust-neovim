@@ -440,7 +440,7 @@ impl OptionHost {
             crate::value::indent::reovim_briopt_check(
                 s,
                 w,
-                (*(*self.completion_status()).lines()).indent,
+                (&raw const crate::value::indent::retired::reovim_indent_edit_host).cast(),
             )
         }
     }
@@ -486,21 +486,11 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn glyph_from_char(&self, c: i32) -> u32 {
-        unsafe {
-            crate::grid::controller::abi::reovim_grid_schar_from_char(
-                c,
-                (&raw const crate::api::win_config::reovim_grid_host).cast(),
-            )
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(c) }
     }
     #[inline]
     pub(crate) unsafe fn glyph_from_string(&self, s: *const u8) -> u32 {
-        unsafe {
-            crate::grid::controller::abi::reovim_grid_schar_from_str(
-                s,
-                (&raw const crate::api::win_config::reovim_grid_host).cast(),
-            )
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_str(s) }
     }
     #[inline]
     pub(crate) unsafe fn completion_grid_puts(
@@ -510,15 +500,8 @@ impl OptionHost {
         len: i32,
         attr: i32,
     ) -> i32 {
-        unsafe {
-            crate::grid::controller::abi::reovim_grid_grid_line_puts(
-                col,
-                text,
-                len,
-                attr,
-                (&raw const crate::api::win_config::reovim_grid_host).cast(),
-            )
-        }
+        // SAFETY: caller upholds valid grid column and string slice preconditions of `grid_line_puts`.
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(col, text, len, attr) }
     }
     #[inline]
     pub(crate) unsafe fn invalidate_blends(&self) {
@@ -540,31 +523,31 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn popup_drawn(&self) -> bool {
-        unsafe { crate::popupmenu::reovim_pum_drawn() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() }
     }
     #[inline]
     pub(crate) unsafe fn popup_height(&self) -> i32 {
-        unsafe { crate::popupmenu::reovim_pum_get_height() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_get_height() }
     }
     #[inline]
     pub(crate) unsafe fn popup_clear(&self) {
-        unsafe { crate::popupmenu::reovim_pum_clear() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_clear() }
     }
     #[inline]
     pub(crate) unsafe fn popup_undisplay(&self, immediate: bool) {
-        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate) }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay(immediate) }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_hide_popup(&self, immediate: bool) {
-        unsafe { crate::popupmenu::reovim_pum_undisplay(immediate) }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_undisplay(immediate) }
     }
     #[inline]
     pub(crate) unsafe fn popup_visible(&self) -> bool {
-        unsafe { crate::popupmenu::reovim_pum_visible() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_visible() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_popup_check_clear(&self) {
-        unsafe { crate::popupmenu::reovim_pum_check_clear() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear() }
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_string_match(&self, text: *mut u8, pattern: *const u8) -> i32 {

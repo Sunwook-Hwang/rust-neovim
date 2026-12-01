@@ -18,8 +18,8 @@ use super::translation::ex_menutranslate_impl;
 use super::tree::reovim_menu_find;
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
 use crate::garray::GArray;
-use crate::popupmenu::retired::pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::startup::globals_retired;
+use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::value::{List, Value};
 // passb-adapter:pum_show_popupmenu

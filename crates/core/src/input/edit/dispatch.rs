@@ -277,8 +277,9 @@ unsafe fn popup(s: *mut InsertState) {
     unsafe {
         let c = &crate::input::edit::retired::reovim_insert_controller_host;
         let e = &crate::input::edit::retired::reovim_edit_host;
-        if (*(&raw mut crate::startup::globals_retired::pum_want).cast::<crate::popupmenu::Want>())
-            .active
+        if (*(&raw mut crate::startup::globals_retired::pum_want)
+            .cast::<crate::value::abi_types::PumWant>())
+        .active
         {
             if (*(&raw const crate::input::complete::retired::reovim_complete_host)
                 .cast::<crate::input::complete::CompleteHost>())
@@ -287,7 +288,7 @@ unsafe fn popup(s: *mut InsertState) {
                 *super::retired::edit_submode_extra() = core::ptr::null_mut();
                 super::controller::reovim_insert_do_complete(s, c);
                 if (*(&raw const crate::startup::globals_retired::pum_want)
-                    .cast::<crate::popupmenu::Want>())
+                    .cast::<crate::value::abi_types::PumWant>())
                 .finish
                 {
                     complete::reovim_ins_compl_prep(
@@ -298,7 +299,7 @@ unsafe fn popup(s: *mut InsertState) {
                 }
             }
             (*(&raw mut crate::startup::globals_retired::pum_want)
-                .cast::<crate::popupmenu::Want>())
+                .cast::<crate::value::abi_types::PumWant>())
             .active = false;
         }
         if *super::buffer(e).add(UNDO_SYNCED).cast::<bool>() {

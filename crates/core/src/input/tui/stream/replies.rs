@@ -2,10 +2,11 @@
 use super::super::{Key, termkey::csi::CsiParam};
 use super::*;
 use crate::runtime_rs::uv::legacy;
-use crate::tui::retired::{
-    c_tui_enable_extended_underline as tui_enable_extended_underline,
-    c_tui_handle_term_mode as tui_handle_term_mode, c_tui_query_bg_color as tui_query_bg_color,
-    c_tui_set_size as tui_set_size,
+use crate::upcalls_l6_grid::{
+    reovim_upcall_l6g_tui_enable_extended_underline as tui_enable_extended_underline,
+    reovim_upcall_l6g_tui_handle_term_mode as tui_handle_term_mode,
+    reovim_upcall_l6g_tui_query_bg_color as tui_query_bg_color,
+    reovim_upcall_l6g_tui_set_size as tui_set_size,
 };
 use std::io::Write;
 

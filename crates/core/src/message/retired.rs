@@ -136,7 +136,6 @@ static mut MESSAGE_MULTILINE_BUFFER: [u8; 8192] = [0; 8192];
 use crate::autocmd::dispatch::direct::has_event;
 use crate::autocmd::retired::apply_autocmds_group;
 use crate::command::ex_docmd_retired::reovim_quit_host;
-use crate::compositor::retired::reovim_compositor_host;
 use crate::cursor::mouse::retired::reovim_mouse_jump_host;
 use crate::environment::home::home_replace_save_c;
 use crate::event::loop_state::entry_loop_schedule_deferred;
@@ -149,7 +148,6 @@ use crate::foundations::garray_retired::reovim_array_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 #[cfg(not(test))]
 use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::grid::retired::reovim_grid_host;
 use crate::input::register::retired::reovim_register_host;
 use crate::keycodes::retired::reovim_key_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
@@ -565,7 +563,7 @@ impl Host {
         (&raw const headless_mode).cast()
     }
     #[inline(always)]
-    pub(crate) fn default_grid(&self) -> *const crate::compositor::Grid {
+    pub(crate) fn default_grid(&self) -> *const crate::value::abi_types::ScreenGrid {
         (&raw const default_grid).cast()
     }
     #[inline(always)]
@@ -645,15 +643,23 @@ impl Host {
         (&raw mut msg_didout).cast()
     }
     #[inline(always)]
-    pub(crate) fn grids(&self) -> *const crate::grid::controller::Host {
-        &raw const reovim_grid_host
+    pub(crate) fn message_grid(&self) -> *mut crate::value::abi_types::ScreenGrid {
+        (&raw mut crate::startup::globals_retired::msg_grid).cast()
     }
     #[inline(always)]
-    pub(crate) fn compositor(&self) -> *const crate::compositor::CompositorHost {
-        &raw const reovim_compositor_host
+    pub(crate) fn default_hl(&self) -> *mut *mut i32 {
+        (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
     }
     #[inline(always)]
-    pub(crate) fn view(&self) -> *mut crate::grid::controller::View {
+    pub(crate) fn full_screen(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::full_screen).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
+        (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn view(&self) -> *mut crate::value::abi_types::GridView {
         (&raw mut msg_grid_adj).cast()
     }
     #[inline(always)]

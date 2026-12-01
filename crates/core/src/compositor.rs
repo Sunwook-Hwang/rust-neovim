@@ -4,29 +4,7 @@ use crate::ui::RemoteUi;
 use crate::value::window::WindowHost;
 use core::{ffi::c_void, ptr};
 pub(crate) mod retired;
-#[repr(C)]
-pub struct Grid {
-    pub handle: i32,
-    pub chars: *mut u32,
-    pub attrs: *mut i32,
-    pub vcols: *mut i32,
-    pub line_offset: *mut usize,
-    pub dirty_col: *mut i32,
-    pub rows: i32,
-    pub cols: i32,
-    pub valid: bool,
-    pub throttled: bool,
-    pub blending: bool,
-    pub mouse_enabled: bool,
-    pub zindex: i32,
-    pub comp_row: i32,
-    pub comp_col: i32,
-    pub comp_width: i32,
-    pub comp_height: i32,
-    pub comp_index: usize,
-    pub comp_disabled: bool,
-    pub pending_comp_index_update: bool,
-}
+pub use crate::value::abi_types::ScreenGrid as Grid;
 #[repr(C)]
 pub struct Layers {
     pub size: usize,

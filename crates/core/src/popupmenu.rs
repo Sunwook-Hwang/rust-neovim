@@ -28,13 +28,7 @@ pub struct State {
     pub external: bool,
     pub invalid: bool,
 }
-#[repr(C)]
-pub struct Want {
-    pub active: bool,
-    pub item: i32,
-    pub insert: bool,
-    pub finish: bool,
-}
+pub use crate::value::abi_types::PumWant as Want;
 const TEXT_HIGHLIGHTS: [i32; 4] = [42, 41, 44, 43];
 const WINDOW_CLINE: [usize; 2] = [592, 584];
 const POPUP_ZINDEX: [i32; 2] = [100, 250];

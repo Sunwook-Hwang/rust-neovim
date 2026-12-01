@@ -29,9 +29,9 @@ const WIN_HANDLE_OFFSET: usize = 0;
 const WIN_GRID_OFFSET: usize = 10304;
 const FRAME_HEIGHT_OFFSET: usize = 12;
 
-use crate::grid::retired::entry_grid_line_start as grid_line_start;
 use crate::startup::globals_retired;
 use crate::text::strings_retired::reovim_text_gettext;
+use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start as grid_line_start;
 
 #[unsafe(no_mangle)]
 pub static mut Versions: [*mut u8; 5] = [

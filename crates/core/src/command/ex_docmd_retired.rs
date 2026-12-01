@@ -787,9 +787,9 @@ unsafe extern "C-unwind" fn find_pattern_in_path(
 pub(super) unsafe extern "C-unwind" fn shada_write_file(file: *const u8, nomerge: bool) -> i32 {
     unsafe { crate::shada::retired::c_shada_write_file(file.cast(), nomerge) }
 }
-pub(crate) use crate::popupmenu::retired::pum_make_popup;
 pub(super) use crate::storage::memline::native::ml_preserve;
 pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_start as var_redir_start;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_stop as var_redir_stop;
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
@@ -2532,7 +2532,6 @@ pub(super) use crate::paths::retired::entry_path_has_wildcard as path_has_wildca
 pub(super) use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
 pub(super) use crate::paths::retired::entry_pathcmp as pathcmp;
 use crate::regex::entry_vim_regcomp as dn_vim_regcomp;
-use crate::statusline::retired::draw_tabline as dn_draw_tabline;
 pub(super) use crate::storage::change::retired::deleted_lines_mark;
 use crate::storage::undo::retired::entry_u_clearline as dn_u_clearline;
 use crate::storage::undo::retired::entry_u_compute_hash as dn_u_compute_hash;
@@ -2543,6 +2542,7 @@ use crate::storage::undo::retired::entry_u_undo_and_forget as dn_u_undo_and_forg
 use crate::storage::undo::retired::entry_undo_time as dn_undo_time;
 use crate::upcalls::ex_lua as dn_ex_lua;
 use crate::upcalls::nlua_exec as dn_nlua_exec;
+use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as dn_draw_tabline;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
 use crate::value::expression::evaluator::debugger::retired::entry_do_debug as dn_do_debug;
 pub(super) use crate::value::expression::evaluator::retired::get_copyID;

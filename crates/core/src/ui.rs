@@ -413,9 +413,11 @@ pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal(host: *const Ui
 /// Host points to native current window geometry and compositor grids.
 pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost) -> bool {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         if *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 8 != 0
-            || !crate::compositor::reovim_ui_comp_should_draw((*h.messages()).compositor())
+            || !crate::compositor::reovim_ui_comp_should_draw(
+                &raw const crate::compositor::retired::reovim_compositor_host,
+            )
         {
             return false;
         }
@@ -437,7 +439,7 @@ pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost
         let grid = crate::compositor::reovim_ui_comp_get_grid_at_coord(
             row,
             col,
-            (*h.messages()).compositor(),
+            &raw const crate::compositor::retired::reovim_compositor_host,
         )
         .cast();
         grid != field::<c_void>(window, WIN_ALLOCATED_GRID_OFFSET)
@@ -464,13 +466,16 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
             && *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()
                 == 0
         {
-            crate::compositor::reovim_ui_comp_attach(ui, (*h.messages()).compositor());
+            crate::compositor::reovim_ui_comp_attach(
+                ui,
+                &raw const crate::compositor::retired::reovim_compositor_host,
+            );
         }
         *h.clients().add(*h.count()) = ui;
         *h.count() += 1;
         crate::options::reovim_ui_refresh_options((*h.messages()).options());
         crate::storage::buffer::reovim_buffer_reset_title(
-            (*(*(*h.messages()).options()).completion_status()).storage_buffer(),
+            (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
         );
         let mut cwd = vec![0u8; MAXPATHL];
         let mut length = cwd.len();
@@ -532,7 +537,10 @@ pub unsafe extern "C" fn reovim_ui_detach_impl(
             reovim_ui_schedule_refresh(h);
         }
         if !(*ui).extensions[6] && !(*ui).extensions[9] {
-            crate::compositor::reovim_ui_comp_detach(ui, (*h.messages()).compositor());
+            crate::compositor::reovim_ui_comp_detach(
+                ui,
+                &raw const crate::compositor::retired::reovim_compositor_host,
+            );
         }
         retired::do_autocmd_uienter(channel, false);
     }
@@ -1292,7 +1300,7 @@ core_export!(reovim_ui_busy_stop,()->(),_h,{*(&raw mut crate::ui::retired::busy)
 core_export!(reovim_ui_default_colors_set,()->(),_h,{default_colors()});
 core_export!(reovim_ui_may_set_default_colors,()->(),_h,{may_set_colors()});
 core_export!(reovim_ui_mode_info_set,()->(),_h,{*(&raw mut crate::ui::retired::pending_mode_info_update).cast::<bool>()=true;});
-core_export!(reovim_ui_init,()->(),h,{let message=&*h.messages();(*((&raw const crate::startup::globals_retired::default_grid).cast::<core::ffi::c_void>().cast_mut().cast::<crate::compositor::Grid>())).handle=1;(*message.view()).target=(&raw const crate::startup::globals_retired::default_grid).cast::<core::ffi::c_void>().cast_mut().cast();crate::compositor::reovim_ui_comp_init(message.compositor());});
+core_export!(reovim_ui_init,()->(),h,{let message=&*h.messages();(*((&raw const crate::startup::globals_retired::default_grid).cast::<core::ffi::c_void>().cast_mut().cast::<crate::compositor::Grid>())).handle=1;(*message.view()).target=(&raw const crate::startup::globals_retired::default_grid).cast::<core::ffi::c_void>().cast_mut().cast();crate::compositor::reovim_ui_comp_init(&raw const crate::compositor::retired::reovim_compositor_host);});
 core_export!(reovim_ui_refresh_event,(args:*mut *mut c_void)->(),h,{let _=args;reovim_ui_refresh(h);});
 core_export!(reovim_ui_schedule_refresh,()->(),h,{retired::reovim_ui_enqueue_refresh(reovim_ui_refresh_callback,(h as *const UiHost).cast_mut().cast());});
 core_export!(reovim_ui_attach_error,(namespace:u32,name:*const u8,text:*const u8)->(),h,{let ns=crate::api::incoming::reovim_api_indirect_reovim_ui_namespace_name(namespace);retired::reovim_ui_callback_log(name,ns,text);let mut args=[crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:name.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:ns.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:text.cast_mut()}},crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}}];crate::message::schedule_typed(c"Error in \"%s\" UI event handler (ns=%s):\n%s".as_ptr().cast(),args.as_mut_ptr(),true,&*h.messages());});

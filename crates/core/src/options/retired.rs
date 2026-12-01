@@ -238,7 +238,7 @@ pub(crate) unsafe extern "C" fn pum_display(
     a3: bool,
     a4: i32,
 ) {
-    unsafe { crate::popupmenu::retired::pum_display(a0.cast(), a1, a2, a3, a4) }
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_display(a0.cast(), a1, a2, a3, a4) }
 }
 pub(crate) unsafe extern "C" fn sb_text_start_cmdline() {
     unsafe {
@@ -247,8 +247,8 @@ pub(crate) unsafe extern "C" fn sb_text_start_cmdline() {
         );
     }
 }
-pub(crate) use crate::popupmenu::retired::pum_redraw;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap as reovim_spell_compile_cap_direct;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
 pub(crate) unsafe extern "C" fn viml_pexpr_free_ast(a0: crate::completion::CommandExprAst) {
     unsafe {
         crate::viml::expressions::retired::viml_pexpr_free_ast(core::mem::transmute::<
@@ -327,7 +327,7 @@ pub(crate) unsafe extern "C" fn expand_wildcards_eval(
 pub(crate) unsafe extern "C" fn get_echo_hl_id() -> i32 {
     unsafe { crate::value::expression::evaluator::retired::get_echo_hl_id() }
 }
-pub(crate) use crate::terminal::retired::c_on_scrollback_option_changed as on_scrollback_option_changed;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
 pub(crate) unsafe extern "C" fn ptr2cells(a0: *const u8) -> i32 {
     unsafe { crate::value::expression::text::retired::entry_ptr2cells(a0) }
 }
@@ -347,7 +347,7 @@ pub(crate) unsafe extern "C" fn set_context_for_expression(
         )
     }
 }
-pub(crate) use crate::terminal::retired::c_terminal_notify_theme as terminal_notify_theme;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
 pub(crate) unsafe extern "C" fn transchar(a0: i32) -> *mut u8 {
     unsafe { crate::value::expression::text::retired::entry_transchar(a0) }
 }
@@ -2840,10 +2840,6 @@ impl OptionHost {
     #[inline(always)]
     pub(crate) fn completion_argument_commands(&self) -> *const i32 {
         COMPLETION_ARGUMENT_COMMANDS.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn completion_status(&self) -> *const crate::statusline::StatusHost {
-        (&raw const crate::statusline::retired::reovim_status_host).cast()
     }
     #[inline(always)]
     pub(crate) fn completion_message_grid_view(&self) -> *mut c_void {

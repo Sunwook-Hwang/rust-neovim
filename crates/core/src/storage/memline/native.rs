@@ -206,8 +206,8 @@ pub(super) unsafe fn os_ctime_r(
     unsafe { crate::os_time::entry_os_ctime_r(clock.cast(), out, len, newline) }
 }
 use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
-use crate::statusline::retired::get_trans_bufname as dn_get_trans_bufname;
 use crate::storage::buffer_retired::open_buffer;
+use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_get_trans_bufname as dn_get_trans_bufname;
 // passb-adapter:get_trans_bufname
 #[inline]
 unsafe fn get_trans_bufname(buf: *mut c_void) {

@@ -224,3 +224,74 @@ pub struct WindowLine {
     pub fold_end: i32,
     pub last_line: i32,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ScreenGrid {
+    pub handle: i32,
+    pub chars: *mut u32,
+    pub attrs: *mut i32,
+    pub vcols: *mut i32,
+    pub line_offset: *mut usize,
+    pub dirty_col: *mut i32,
+    pub rows: i32,
+    pub cols: i32,
+    pub valid: bool,
+    pub throttled: bool,
+    pub blending: bool,
+    pub mouse_enabled: bool,
+    pub zindex: i32,
+    pub comp_row: i32,
+    pub comp_col: i32,
+    pub comp_width: i32,
+    pub comp_height: i32,
+    pub comp_index: usize,
+    pub comp_disabled: bool,
+    pub pending_comp_index_update: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GridView {
+    pub target: *mut ScreenGrid,
+    pub row: i32,
+    pub col: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ClickDefinition {
+    pub kind: i32,
+    pub tab: i32,
+    pub function: *mut u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PumWant {
+    pub active: bool,
+    pub item: i32,
+    pub insert: bool,
+    pub finish: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TerminalOptions {
+    pub data: *mut c_void,
+    pub width: u16,
+    pub height: u16,
+    pub read_pause_cb: *mut c_void,
+    pub write_cb: *mut c_void,
+    pub resize_cb: *mut c_void,
+    pub resume_cb: *mut c_void,
+    pub close_cb: *mut c_void,
+    pub force_crlf: bool,
+}
+
+#[cfg(unix)]
+pub const PATH_FLAGS: u32 = 1;
+#[cfg(windows)]
+pub const PATH_FLAGS: u32 = 2 | 4;
+#[cfg(not(any(unix, windows)))]
+pub const PATH_FLAGS: u32 = 0;

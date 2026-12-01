@@ -46,8 +46,6 @@ pub(super) unsafe fn ui_client_get_redraw_handler(
     unsafe { transmute::<crate::ui_client::Handler, UiHandler>(handler) }
 }
 
-pub(super) use crate::grid::retired::reovim_grid_host;
-
 pub(super) unsafe fn mpack_tokbuf_init(reader: *mut super::unpacker::Reader) {
     unsafe { crate::mpack::tokbuf_init(reader.cast()) }
 }

@@ -66,7 +66,8 @@ pub unsafe extern "C" fn reovim_event_teardown(
     // SAFETY: Exit-time L3 stats dump has no preconditions.
     unsafe { crate::upcalls_l3::reovim_upcall_l3_dump_exit_stats() };
     crate::upcalls_l8_l9::lsp_dump_send_stats();
-    crate::popupmenu::dump_pum_width_stats();
+    // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_dump_pum_width_stats() };
     crate::script::lua_abi::dump_lua_hotpath_stats();
     crate::value::indent::dump_breakindent_stats();
     #[cfg(feature = "steel")]

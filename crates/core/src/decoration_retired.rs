@@ -15,7 +15,6 @@ use core::{ffi::c_void, mem, ptr};
 
 use crate::fold::retired::entry_hasFolding as hasFolding;
 use crate::foundations::garray_retired::reovim_array_host;
-pub(crate) use crate::grid::retired::reovim_grid_host;
 
 // Globals of the retired file.
 /// `uint32_t decor_freelist = UINT32_MAX;`

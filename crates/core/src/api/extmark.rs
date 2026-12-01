@@ -1549,7 +1549,7 @@ unsafe fn set_mark(
             } else if line2 >= 0 {
                 col2 = 0;
             }
-            let dh =
+            let _dh =
                 &*(&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>();
             let state = (&raw mut crate::startup::globals_retired::decor_state)
                 .cast::<decoration::DecorState>();
@@ -1699,7 +1699,7 @@ unsafe fn set_mark(
                     || !url.is_null()
                     || crate::grid::controller::abi::reovim_grid_schar_high(
                         hl.conceal_char,
-                        dh.grids(),
+                        &raw const crate::grid::retired::reovim_grid_host,
                     )
                 {
                     if has_hl {
@@ -1783,9 +1783,7 @@ unsafe fn text_width(p: *const u8) -> usize {
         if *p == 0 {
             return 0;
         }
-        let g = &*(*(&raw const reovim_decoration_host)
-            .cast::<crate::decoration::DecorationHost>())
-        .grids();
+        let g = &crate::grid::retired::reovim_grid_host;
         let o = &*g.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(

@@ -203,12 +203,7 @@ impl InputHost {
 
     #[inline]
     pub(crate) unsafe fn string_width(&self, text: *const u8) -> i32 {
-        unsafe {
-            crate::statusline::string_width(
-                text,
-                &*(*(*input_hf::messages()).options()).completion_status(),
-            )
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width(text) }
     }
     #[inline]
     pub(crate) unsafe fn string_copy(
@@ -840,7 +835,7 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), h, {
                     h.put_character(10);
                     let prefix = crate::foundations::cmdhist_retired::reovim_input_native_history_row(if index == newest { 62 } else { 32 },(*entry).number);
                     let output = input_hf::io_buffer().add(prefix as usize);
-                    if crate::statusline::string_width((*entry).string, &*(*(*input_hf::messages()).options()).completion_status()) > *input_hf::columns() - 10 {
+                    if crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width((*entry).string) > *input_hf::columns() - 10 {
                         crate::message::reovim_trunc_string((*entry).string,output,*input_hf::columns()-10,IO_CAPACITY as i32-prefix, input_hf::messages());
                     } else {
                         crate::text::entry_xstrlcpy(output,(*entry).string,IO_CAPACITY-prefix as usize);

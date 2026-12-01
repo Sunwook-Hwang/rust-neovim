@@ -70,7 +70,7 @@ pub(super) unsafe extern "C" fn reovim_status_home_replace(
     }
 }
 /// `HL_ATTR(group)`
-pub(super) unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
     unsafe {
         *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).offset(group as isize)
     }

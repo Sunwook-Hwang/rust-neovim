@@ -530,7 +530,7 @@ pub unsafe extern "C" fn reovim_insert_check(
 }
 #[inline]
 pub(crate) unsafe fn terminal_enter() -> bool {
-    unsafe { crate::terminal::reovim_terminal_enter() }
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_enter() }
 }
 #[inline]
 unsafe fn expression_locked() -> bool {

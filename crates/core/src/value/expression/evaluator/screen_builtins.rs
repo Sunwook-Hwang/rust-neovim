@@ -1,6 +1,6 @@
 //! Screen builtin bounds and UTF-8 traversal are local Rust control.
 use super::*;
-use crate::compositor::Grid;
+use crate::value::abi_types::ScreenGrid as Grid;
 macro_rules! screen_builtin{
  ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}

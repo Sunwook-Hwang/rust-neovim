@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     allocation::xrealloc,
     decoration::ApiString,
-    event::{loop_state, runtime, unpacker},
+    event::{loop_state, runtime},
     grid::{
         controller::abi::reovim_grid_schar_cache_clear_if_full,
         tui::{ugrid_clear, ugrid_clear_chunk, ugrid_resize, ugrid_scroll},
@@ -178,7 +178,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
     unsafe {
         let h = super::super::retired::render_host();
         ugrid_clear(grid(tui));
-        reovim_grid_schar_cache_clear_if_full(unpacker::unpacker_hf::grid());
+        reovim_grid_schar_cache_clear_if_full(&raw const crate::grid::retired::reovim_grid_host);
         (*regions(tui)).size = 0;
         clear_pending_wraps();
         reovim_tui_clear_region(tui, 0, read(tui, h.height), 0, read(tui, h.width), 0);

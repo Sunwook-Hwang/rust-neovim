@@ -50,7 +50,7 @@ unsafe fn tk_mut(input: Input) -> &'static mut TermKey {
 
 #[inline]
 unsafe fn tinput_layout() -> &'static Layout {
-    unsafe { &*(&raw const crate::tui::retired::reovim_tinput_layout).cast::<Layout>() }
+    unsafe { &*crate::upcalls_l6_grid::reovim_upcall_l6g_tui_tinput_layout().cast::<Layout>() }
 }
 
 pub(crate) fn boolean(n: bool) -> ApiObject {

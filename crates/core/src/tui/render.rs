@@ -6,7 +6,6 @@ use super::{
     read, reovim_tui_set_term_mode, write,
 };
 use crate::{
-    event::unpacker,
     grid::{
         controller::{self, abi::reovim_grid_schar_get},
         tui::{Cell, Grid},
@@ -208,7 +207,11 @@ unsafe extern "C" fn reovim_tui_print_cell_at_pos(
             return;
         }
         let mut buf = [0u8; 32];
-        reovim_grid_schar_get(buf.as_mut_ptr(), data, unpacker::unpacker_hf::grid());
+        reovim_grid_schar_get(
+            buf.as_mut_ptr(),
+            data,
+            &raw const crate::grid::retired::reovim_grid_host,
+        );
         let c = reovim_utf_ptr2char(buf.as_ptr());
         let mut ambiguous = reovim_utf_ambiguous(buf.as_ptr(), reovim_input_unicode_property);
         if double && (ambiguous || utf_char2cells(c) == 1) {

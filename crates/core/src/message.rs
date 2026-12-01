@@ -1142,23 +1142,20 @@ export!(reovim_redir_write,(text:*const u8,maximum:isize)->(),h,{redirect(text,m
 export!(reovim_msg_puts_printf,(text:*const u8,maximum:isize)->(),h,{console(text,maximum,h)});
 
 unsafe fn grid_highlight(h: &Host) -> i32 {
-    unsafe { *(*(*h.grids()).default_hl()).add(retired::HLF_MSG as usize) }
+    unsafe { *(*h.default_hl()).add(retired::HLF_MSG as usize) }
 }
 unsafe fn position_event(row: i32, scrolled: bool, h: &Host) {
     unsafe {
-        let g = (*h.grids()).message_grid();
-        let window = *(*(*h.grids()).windows()).current_win();
+        let g = h.message_grid();
+        let window = *(*h.windows()).current_win();
         let separator = window
             .cast::<u8>()
             .add(retired::OFF_WIN_MSGSEP)
             .cast::<u32>()
             .read();
         let mut bytes = [0u8; 32];
-        let size = crate::grid::controller::abi::reovim_grid_schar_get(
-            bytes.as_mut_ptr(),
-            separator,
-            h.grids(),
-        );
+        let size =
+            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(bytes.as_mut_ptr(), separator);
         retired::ui_call_msg_set_pos(
             i64::from((*g).handle),
             i64::from(row),
@@ -1175,7 +1172,7 @@ unsafe fn position_event(row: i32, scrolled: bool, h: &Host) {
 }
 unsafe fn set_position(row: i32, scrolled: bool, h: &Host) {
     unsafe {
-        let g = (*h.grids()).message_grid();
+        let g = h.message_grid();
         if !(*g).throttled {
             position_event(row, scrolled, h);
             *h.position_flushed() = row;
@@ -1191,19 +1188,18 @@ unsafe fn use_grid(h: &Host) -> bool {
 }
 unsafe fn validate_grid(h: &Host) {
     unsafe {
-        let g = (*h.grids()).message_grid();
-        crate::grid::controller::abi::reovim_grid_grid_assign_handle(g, h.grids());
+        let g = h.message_grid();
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g);
         let allocate = use_grid(h);
         let maximum = *h.rows() - *h.command_height() as i32;
         if allocate && ((*g).rows != *h.rows() || (*g).cols != *h.columns() || (*g).chars.is_null())
         {
-            crate::grid::controller::abi::reovim_grid_grid_alloc(
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_alloc(
                 g,
                 *h.rows(),
                 *h.columns(),
                 false,
                 true,
-                h.grids(),
             );
             (*g).zindex = retired::K_ZINDEX_MESSAGES;
             (*h.allocation()).free((*g).dirty_col.cast());
@@ -1217,7 +1213,7 @@ unsafe fn validate_grid(h: &Host) {
             };
             (*g).throttled = false;
             set_position(position, *h.scrolled() != 0, h);
-            crate::compositor::reovim_ui_comp_put_grid(
+            crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid(
                 g,
                 position,
                 0,
@@ -1225,7 +1221,6 @@ unsafe fn validate_grid(h: &Host) {
                 (*g).cols,
                 false,
                 true,
-                h.compositor(),
             );
             crate::ui::retired::ui_call_grid_resize(
                 i64::from((*g).handle),
@@ -1236,27 +1231,26 @@ unsafe fn validate_grid(h: &Host) {
             (*g).mouse_enabled = false;
             (*h.view()).target = g;
         } else if !allocate && !(*g).chars.is_null() {
-            crate::compositor::reovim_ui_comp_remove_grid(g, h.compositor());
-            crate::grid::controller::abi::reovim_grid_grid_free(g, h.grids());
+            crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid(g);
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free(g);
             (*h.allocation()).free((*g).dirty_col.cast());
             (*g).dirty_col = ptr::null_mut();
             retired::ui_call_grid_destroy(i64::from((*g).handle));
             (*g).throttled = false;
             (*h.view()).row = 0;
-            (*h.view()).target = (*h.grids()).default();
+            (*h.view()).target = h.default_grid().cast_mut();
             *h.redraw_command() = true;
         } else if !(*g).chars.is_null() && *h.scrolled() == 0 && *h.position() != maximum {
             let diff = *h.position() - maximum;
             set_position(maximum, false, h);
             if diff > 0 {
-                crate::grid::controller::abi::reovim_grid_grid_clear(
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
                     h.view(),
                     *h.rows() - diff,
                     *h.rows(),
                     0,
                     *h.columns(),
                     grid_highlight(h),
-                    h.grids(),
                 );
             }
         }
@@ -1277,7 +1271,7 @@ unsafe fn throttle(h: &Host) -> bool {
 }
 unsafe fn scroll_up(may_throttle: bool, zero: bool, h: &Host) {
     unsafe {
-        let g = (*h.grids()).message_grid();
+        let g = h.message_grid();
         if may_throttle && throttle(h) {
             (*g).throttled = true;
         }
@@ -1285,23 +1279,21 @@ unsafe fn scroll_up(may_throttle: bool, zero: bool, h: &Host) {
         if *h.position() > 0 {
             set_position(*h.position() - 1, !zero, h);
             if zero && !(*g).chars.is_null() {
-                crate::grid::controller::abi::reovim_grid_grid_clear_line(
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear_line(
                     g,
                     *(*g).line_offset,
                     (*g).cols,
                     false,
-                    h.grids(),
                 );
             }
         } else {
-            crate::grid::controller::abi::reovim_grid_grid_del_lines(
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_del_lines(
                 g,
                 0,
                 1,
                 (*g).rows,
                 0,
                 (*g).cols,
-                h.grids(),
             );
             ptr::copy(
                 (*g).dirty_col.add(1),
@@ -1310,20 +1302,19 @@ unsafe fn scroll_up(may_throttle: bool, zero: bool, h: &Host) {
             );
             *(*g).dirty_col.add(((*g).rows - 1) as usize) = 0;
         }
-        crate::grid::controller::abi::reovim_grid_grid_clear(
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
             h.view(),
             *h.rows() - 1,
             *h.rows(),
             0,
             *h.columns(),
             grid_highlight(h),
-            h.grids(),
         );
     }
 }
 unsafe fn scroll_flush(h: &Host) {
     unsafe {
-        let g = (*h.grids()).message_grid();
+        let g = h.message_grid();
         if (*g).throttled {
             (*g).throttled = false;
             let position_delta = *h.position_flushed() - *h.position();
@@ -1372,18 +1363,17 @@ unsafe fn reset_scroll(h: &Host) {
         if *(*h.ui()).extensions().add(4) {
             return;
         }
-        let g = (*h.grids()).message_grid();
+        let g = h.message_grid();
         (*g).throttled = false;
         set_position(*h.rows() - *h.command_height() as i32, false, h);
         *h.clear_command() = true;
         if !(*g).chars.is_null() {
             for i in 0..scroll_size(h).min((*g).rows) {
-                crate::grid::controller::abi::reovim_grid_grid_clear_line(
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear_line(
                     g,
                     *(*g).line_offset.add(i as usize),
                     (*g).cols,
                     false,
-                    h.grids(),
                 );
             }
         }
@@ -1403,18 +1393,15 @@ export!(reovim_msg_do_throttle,()->bool,h,{throttle(h)});
 export!(reovim_msg_scroll_up,(may_throttle:bool,zero:bool)->(),h,{scroll_up(may_throttle,zero,h)});
 export!(reovim_msg_scroll_flush,()->(),h,{scroll_flush(h)});
 export!(reovim_msg_reset_scroll,()->(),h,{reset_scroll(h)});
-export!(reovim_msg_ui_refresh,()->(),h,{let g=(*h.grids()).message_grid();if *(*h.ui()).extensions().add(6) && !(*g).chars.is_null() {crate::ui::retired::ui_call_grid_resize(i64::from((*g).handle),i64::from((*g).cols),i64::from((*g).rows));position_event(*h.position(),*h.scrolled()!=0,h);}});
-export!(reovim_msg_ui_flush,()->(),h,{let g=(*h.grids()).message_grid();if *(*h.ui()).extensions().add(6) && !(*g).chars.is_null() && (*g).pending_comp_index_update {position_event(*h.position(),*h.scrolled()!=0,h);}});
+export!(reovim_msg_ui_refresh,()->(),h,{let g=h.message_grid();if *(*h.ui()).extensions().add(6) && !(*g).chars.is_null() {crate::ui::retired::ui_call_grid_resize(i64::from((*g).handle),i64::from((*g).cols),i64::from((*g).rows));position_event(*h.position(),*h.scrolled()!=0,h);}});
+export!(reovim_msg_ui_flush,()->(),h,{let g=h.message_grid();if *(*h.ui()).extensions().add(6) && !(*g).chars.is_null() && (*g).pending_comp_index_update {position_event(*h.position(),*h.scrolled()!=0,h);}});
 
 unsafe fn line_flush(h: &Host) {
     unsafe {
         if *h.command_rightleft() {
-            crate::grid::controller::abi::reovim_grid_grid_line_mirror(
-                (*(*h.grids()).message_grid()).cols,
-                h.grids(),
-            );
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_mirror((*h.message_grid()).cols);
         }
-        crate::grid::controller::abi::reovim_grid_grid_line_flush_if_valid_row(h.grids());
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush_if_valid_row();
     }
 }
 unsafe fn cursor_goto(row: i32, col: i32, h: &Host) {
@@ -1425,12 +1412,8 @@ unsafe fn cursor_goto(row: i32, col: i32, h: &Host) {
         } else {
             col
         };
-        let grid = crate::grid::controller::abi::reovim_grid_grid_adjust(
-            h.view(),
-            &mut row,
-            &mut col,
-            h.grids(),
-        );
+        let grid =
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(h.view(), &mut row, &mut col);
         crate::ui::reovim_ui_grid_cursor_goto((*grid).handle, row, col, h.ui());
     }
 }
@@ -1553,10 +1536,9 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                 if pending >= 0 {
                     line_flush(h);
                 }
-                crate::grid::controller::abi::reovim_grid_grid_line_start(
+                crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(
                     h.view(),
                     *h.message_row(),
-                    h.grids(),
                 );
                 pending = *h.message_row();
             }
@@ -1576,22 +1558,20 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                     h,
                 );
                 if cells > 1 && *h.column() == *h.columns() - 1 {
-                    let attr = *(*(*h.grids()).default_hl()).add(retired::HLF_AT as usize);
-                    crate::grid::controller::abi::reovim_grid_grid_line_puts(
+                    let attr = *(*h.default_hl()).add(retired::HLF_AT as usize);
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                         *h.column(),
                         c">".as_ptr().cast(),
                         1,
                         attr,
-                        h.grids(),
                     );
                     cells = 1;
                 } else {
-                    crate::grid::controller::abi::reovim_grid_grid_line_puts(
+                    crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                         *h.column(),
                         cursor,
                         len,
                         print_attr,
-                        h.grids(),
                     );
                     cursor = cursor.add(len as usize);
                 }
@@ -1623,12 +1603,11 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
                         }
                     }
                     b'\t' => loop {
-                        crate::grid::controller::abi::reovim_grid_grid_line_puts(
+                        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                             *h.column(),
                             c" ".as_ptr().cast(),
                             1,
                             print_attr,
-                            h.grids(),
                         );
                         *h.column() += 1;
                         if *h.column() == *h.columns() || *h.column() & 7 == 0 {
@@ -1668,29 +1647,27 @@ unsafe fn clear_eos(h: &Host) {
         } else {
             *h.columns()
         };
-        if !(*(*h.grids()).message_grid()).chars.is_null() && *h.message_row() < *h.position() {
+        if !(*h.message_grid()).chars.is_null() && *h.message_row() < *h.position() {
             validate_grid(h);
             if *h.message_row() < *h.position() {
                 *h.message_row() = *h.position();
             }
         }
-        crate::grid::controller::abi::reovim_grid_grid_clear(
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
             h.view(),
             *h.message_row(),
             *h.message_row() + 1,
             start,
             end,
             grid_highlight(h),
-            h.grids(),
         );
-        crate::grid::controller::abi::reovim_grid_grid_clear(
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
             h.view(),
             *h.message_row() + 1,
             *h.rows(),
             0,
             *h.columns(),
             grid_highlight(h),
-            h.grids(),
         );
         *h.redraw_command() = true;
         if *h.message_row() < *h.rows() - 1 || *h.column() == 0 {
@@ -1749,22 +1726,17 @@ export!(reovim_disp_sb_line,(row:i32,chunk:*mut Scroll)->*mut Scroll,h,{display_
 
 unsafe fn more_message(full: bool, h: &Host) {
     unsafe {
-        let attr = *(*(*h.grids()).default_hl()).add(retired::HLF_M as usize);
+        let attr = *(*h.default_hl()).add(retired::HLF_M as usize);
         let attr = crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(h), attr);
-        crate::grid::controller::abi::reovim_grid_grid_line_start(
-            h.view(),
-            *h.rows() - 1,
-            h.grids(),
-        );
-        let mut len = crate::grid::controller::abi::reovim_grid_grid_line_puts(
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(h.view(), *h.rows() - 1);
+        let mut len = crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
             0,
             (crate::input::prompt::prompt_hf::translate)(c"-- More --".as_ptr().cast()),
             -1,
             attr,
-            h.grids(),
         );
         if full {
-            len += crate::grid::controller::abi::reovim_grid_grid_line_puts(
+            len += crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                 len,
                 (crate::input::prompt::prompt_hf::translate)(
                     c" SPACE/d/j: screen/page/line down, b/u/k: up, q: quit "
@@ -1773,23 +1745,21 @@ unsafe fn more_message(full: bool, h: &Host) {
                 ),
                 -1,
                 attr,
-                h.grids(),
             );
         }
-        crate::grid::controller::abi::reovim_grid_grid_line_cursor_goto(len, h.grids());
-        crate::grid::controller::abi::reovim_grid_grid_line_flush(h.grids());
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_cursor_goto(len);
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush();
     }
 }
 unsafe fn pager_clear(start: i32, end: i32, h: &Host) {
     unsafe {
-        crate::grid::controller::abi::reovim_grid_grid_clear(
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_clear(
             h.view(),
             start,
             end,
             0,
             *h.columns(),
             grid_highlight(h),
-            h.grids(),
         );
     }
 }
@@ -1914,14 +1884,13 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
                             i -= 1;
                         }
                         if scroll == -1 && !redraw {
-                            crate::grid::controller::abi::reovim_grid_grid_ins_lines(
-                                (*h.grids()).message_grid(),
+                            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_ins_lines(
+                                h.message_grid(),
                                 0,
                                 1,
                                 *h.rows(),
                                 0,
                                 *h.columns(),
-                                h.grids(),
                             );
                             pager_clear(0, 1, h);
                             display_scroll_line(0, chunk, h);
@@ -1943,7 +1912,7 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
                         *h.scrolled() += 1;
                     }
                     while scroll > 0 && !last.is_null() {
-                        if throttle(h) && !(*(*h.grids()).message_grid()).throttled {
+                        if throttle(h) && !(*h.message_grid()).throttled {
                             *h.scrolled_flushed() -= 1;
                             *h.scroll_discount() += 1;
                         }
@@ -2004,7 +1973,7 @@ unsafe fn start(h: &Host) {
             *h.scrolled() += 1;
             *h.command_row() = *h.rows() - 1;
         }
-        if *h.scroll() == 0 && *(*h.grids()).full_screen() {
+        if *h.scroll() == 0 && *h.full_screen() {
             *h.message_row() = *h.command_row();
             *h.column() = 0;
         } else if (*h.did_out() || *h.command_height() == 0) && !*(*h.ui()).extensions().add(4) {
@@ -2568,7 +2537,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             crate::ui::reovim_ui_refresh(h.ui());
         } else if !*h.skip_redraw() && (redraw == 1 || (*h.scrolled() != 0 && redraw != -1)) {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                *(*(*h.grids()).windows()).current_win(),
+                *(*h.windows()).current_win(),
                 retired::REDRAW_KINDS[0],
             );
         }
@@ -3648,7 +3617,7 @@ export!(reovim_vim_dialog_yesnoallcancel,(_kind:i32,_title:*mut u8,text:*mut u8,
 
 unsafe fn list_chars(h: &Host) -> *const crate::options::ListChars {
     unsafe {
-        (*(*(*h.grids()).windows()).current_win())
+        (*(*h.windows()).current_win())
             .cast::<u8>()
             .add(retired::LIST_OFFSETS[1])
             .cast()
@@ -3669,7 +3638,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
         let mut spaces = false;
         let mut space_position = 0;
         let mut trail = ptr::null::<u8>();
-        let window = *(*(*h.grids()).windows()).current_win();
+        let window = *(*h.windows()).current_win();
         if window
             .cast::<u8>()
             .add(retired::LIST_OFFSETS[0])
@@ -3728,10 +3697,9 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                         && list
                         && matches!(crate::utf8::reovim_utf_ptr2char(text), 160 | 0x202f)
                     {
-                        crate::grid::controller::abi::reovim_grid_schar_get(
+                        crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(
                             buffer.as_mut_ptr(),
                             chars.nbsp,
-                            h.grids(),
                         );
                     } else {
                         ptr::copy(text, buffer.as_mut_ptr(), length as usize);
@@ -3765,7 +3733,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                 }
                 let chars = &*list_chars(h);
                 if code == b'\t' && (!list || chars.tab1 != 0) {
-                    let buffer = *(*(*h.grids()).windows()).current_buf();
+                    let buffer = *(*h.windows()).current_buf();
                     let ts = buffer
                         .cast::<u8>()
                         .add(retired::LIST_OFFSETS[2])
@@ -3840,7 +3808,7 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                 break;
             }
             let mut buffer = [0u8; 32];
-            crate::grid::controller::abi::reovim_grid_schar_get(buffer.as_mut_ptr(), sc, h.grids());
+            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(buffer.as_mut_ptr(), sc);
             puts(buffer.as_ptr(), highlight, false, h);
             col += 1;
         }

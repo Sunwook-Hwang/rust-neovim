@@ -70,8 +70,10 @@ unsafe fn check_chars_options() -> *const u8 {
 }
 use crate::environment::access::reovim_os_getenv_noalloc as os_getenv_noalloc;
 pub(crate) use crate::foundations::state_retired::entry_virtual_active as virtual_active;
-use crate::grid::retired::entry_schar_from_buf as schar_from_buf;
 pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
+unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
+}
 use crate::value::expression::text::retired::entry_ptr2cells as ptr2cells;
 use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
 use crate::value::expression::text::retired::entry_vim_iswordc_tab as vim_iswordc_tab;

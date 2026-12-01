@@ -836,8 +836,8 @@ impl DecorationHost {
         (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast()
     }
     #[inline(always)]
-    pub fn grids(&self) -> *const crate::grid::controller::Host {
-        (&raw const crate::decoration_retired::reovim_grid_host).cast()
+    pub fn grids(&self) -> *const c_void {
+        ptr::null()
     }
     #[inline(always)]
     pub(crate) fn messages(&self) -> *const crate::message::Host {
@@ -1063,13 +1063,9 @@ pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs(host: *const Decorati
             };
             for j in 0..width {
                 let glyph = (*item).text[j];
-                if crate::grid::controller::abi::reovim_grid_schar_high(glyph, h.grids()) {
-                    (*item).text[j] = crate::grid::controller::abi::reovim_grid_schar_from_char(
-                        crate::grid::controller::abi::reovim_grid_schar_get_first_codepoint(
-                            glyph,
-                            h.grids(),
-                        ),
-                        h.grids(),
+                if crate::upcalls_l6_grid::reovim_upcall_l6g_schar_high(glyph) {
+                    (*item).text[j] = crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_char(
+                        crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get_first_codepoint(glyph),
                     );
                 }
             }
@@ -2892,11 +2888,7 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
         }
         if hl.flags & 64 != 0 {
             let mut buf = [0u8; 32];
-            crate::grid::controller::abi::reovim_grid_schar_get(
-                buf.as_mut_ptr(),
-                hl.text[0],
-                h.grids(),
-            );
+            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_get(buf.as_mut_ptr(), hl.text[0]);
             put(
                 h,
                 dict,

@@ -32,46 +32,35 @@ pub(crate) const ALLOCATED_CHARACTERS: usize = 10328;
 pub(crate) unsafe fn grid_start(view: *mut c_void, row: i32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::grid::controller::abi::reovim_grid_grid_line_start(view.cast(), row, (*m).grids())
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(view.cast(), row)
     }
 }
 #[inline]
 pub(crate) unsafe fn grid_character(column: i32, attribute: *mut i32) -> u32 {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::grid::controller::abi::reovim_grid_grid_line_getchar(column, attribute, (*m).grids())
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_getchar(column, attribute)
     }
 }
 #[inline]
 pub(crate) unsafe fn grid_put(column: i32, character: u32, attribute: i32) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
-            column,
-            character,
-            attribute,
-            (*m).grids(),
-        )
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_put_schar(column, character, attribute)
     }
 }
 #[inline]
 pub(crate) unsafe fn grid_text(column: i32, text: *const u8, length: i32, attribute: i32) -> i32 {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::grid::controller::abi::reovim_grid_grid_line_puts(
-            column,
-            text,
-            length,
-            attribute,
-            (*m).grids(),
-        )
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(column, text, length, attribute)
     }
 }
 #[inline]
 pub(crate) unsafe fn grid_flush() {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::grid::controller::abi::reovim_grid_grid_line_flush((*m).grids())
+        crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_flush()
     }
 }
 
@@ -87,7 +76,7 @@ macro_rules! ui {
  };
 }
 ui!(reovim_edit_putchar,(character:i32,highlight:bool)->(),_h,{
- if (*window().add(ALLOCATED_CHARACTERS).cast::<*mut u32>()).is_null()&&(*(&raw const crate::startup::globals_retired::default_grid).cast::<crate::compositor::Grid>()).chars.is_null(){return;}
+ if (*window().add(ALLOCATED_CHARACTERS).cast::<*mut u32>()).is_null()&&(*(&raw const crate::startup::globals_retired::default_grid).cast::<crate::value::abi_types::ScreenGrid>()).chars.is_null(){return;}
  update_top(window().cast());validate_cursor(window().cast());let attr=if highlight{*(*(&raw const crate::startup::globals_retired::hl_attr_active).cast::<*const i32>()).add(HIGHLIGHT_INDEX as usize)}else{0};
  *(&raw mut crate::input::edit::retired::pc_row).cast::<i32>()= *window().add(ROW).cast::<i32>();*(&raw mut crate::input::edit::retired::pc_status).cast::<i32>()=0;grid_start(window().add(GRID).cast(),*(&raw mut crate::input::edit::retired::pc_row).cast::<i32>());
  if *window().add(RIGHTLEFT).cast::<i32>()!=0{
