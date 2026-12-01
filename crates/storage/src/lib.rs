@@ -14,6 +14,10 @@ pub(crate) mod foundations {
     }
     #[allow(unused_imports)]
     pub(crate) use reovim_base::layout;
+    pub(crate) use reovim_base::memory_retired;
+}
+pub(crate) mod startup {
+    pub(crate) use reovim_base::globals_retired;
 }
 pub(crate) mod garray {
     pub(crate) use reovim_base::array_host::{ArrayHost, GArray};
@@ -46,4 +50,5 @@ pub mod fileio_stdio;
 pub mod highlight_init_tables;
 pub mod linematch;
 pub mod marktree;
+pub mod memfile;
 pub mod upcalls;

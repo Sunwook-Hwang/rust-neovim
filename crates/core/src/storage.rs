@@ -2,7 +2,7 @@
 pub mod buffer;
 pub(crate) mod buffer_retired;
 pub mod change;
-pub mod memfile;
+pub use reovim_storage::memfile;
 pub mod memline;
 pub mod undo;
 pub mod updates;

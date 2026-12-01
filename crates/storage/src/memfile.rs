@@ -11,7 +11,7 @@ const DIRTY: u32 = 1;
 const LOCKED: u32 = 2;
 /// With `4` (fsync): order the swap writes before later writes instead of flushing the device
 /// (`RS-180`). `:w` uses it because the target file's own full fsync follows and makes both durable.
-pub(crate) const MFS_BARRIER: i32 = 0x20;
+pub const MFS_BARRIER: i32 = 0x20;
 
 /// Orders `fd`'s writes before any later write without a full device flush (APFS
 /// `F_BARRIERFSYNC`). Falls back to `os_fsync` where the barrier is missing or refused.
@@ -54,49 +54,49 @@ pub struct MemFile {
 const MEMFILE_HOST_BUFFER_LINES: usize = 8;
 const MEMFILE_HOST_BUFFER_MAY_SWAP: usize = 11168;
 /// `offsetof(buf_T, b_next)`.
-pub(crate) const BUFFER_NEXT: usize = 120;
+pub const BUFFER_NEXT: usize = 120;
 /// `offsetof(buf_T, b_ml.ml_mfp)`.
-pub(crate) const BUFFER_MEMFILE: usize = 16;
+pub const BUFFER_MEMFILE: usize = 16;
 #[repr(C)]
 pub struct Host(pub u8);
 
 impl Host {
     #[inline(always)]
-    pub(crate) fn arrays(&self) -> *const ArrayHost {
+    pub fn arrays(&self) -> *const ArrayHost {
         &raw const reovim_array_host
     }
     #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
+    pub fn allocation(&self) -> *const AllocationHost {
         &raw const crate::foundations::memory_retired::reovim_allocation_host
     }
     #[inline(always)]
-    pub(crate) fn interrupt(&self) -> *mut bool {
+    pub fn interrupt(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::got_int).cast()
     }
     #[inline(always)]
-    pub(crate) fn write_error(&self) -> *mut bool {
+    pub fn write_error(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::did_swapwrite_msg).cast()
     }
     #[inline(always)]
-    pub(crate) fn recursive(&self) -> *const i32 {
+    pub fn recursive(&self) -> *const i32 {
         (&raw const crate::startup::globals_retired::main_loop)
             .cast::<u8>()
             .wrapping_add(1920)
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn first_buffer(&self) -> *mut *mut c_void {
+    pub fn first_buffer(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::firstbuf).cast()
     }
     #[inline(always)]
-    pub(crate) const fn flags(&self) -> [i32; 5] {
+    pub const fn flags(&self) -> [i32; 5] {
         OPEN_FLAGS
     }
 }
 unsafe fn field<T>(base: *mut c_void, offset: usize) -> *mut T {
     unsafe { base.cast::<u8>().add(offset).cast() }
 }
-pub(super) unsafe fn lookup(m: *mut Map, key: i64, h: &Host) -> *mut Block {
+pub unsafe fn lookup(m: *mut Map, key: i64, h: &Host) -> *mut Block {
     unsafe {
         let empty: *mut Block = ptr::null_mut();
         *reovim_map_get(
@@ -804,32 +804,18 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
 
 // The retired memfile.c: its host table and C entry points now live here.
 // `REOVIM_RUST_CORE` has no libintl (`_()` is the identity), so messages are the C literals.
-use crate::ffi::libc_ext::{close, lseek, strerror};
-use crate::fileio::retired::{c_read_eintr as read_eintr, c_write_eintr};
+use crate::ffi::libc_ext::{close, lseek};
 use crate::foundations::garray_retired::reovim_array_host;
-
-unsafe extern "C" fn write_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize {
-    unsafe { c_write_eintr(fd, buf.cast_const(), size) }
-}
-unsafe fn iemsg(text: *const u8) {
-    unsafe {
-        crate::message::reovim_iemsg(
-            text,
-            &raw const crate::decoration_provider::reovim_message_core_host,
-        )
-    }
-}
-
-use crate::filesystem::descriptors::{os_set_cloexec, reovim_os_open as os_open};
-use crate::filesystem::operations::{os_fsync, reovim_os_remove as os_remove};
-use crate::filesystem::reovim_os_fileinfo_link as os_fileinfo_link;
-use crate::filesystem::{
-    reovim_os_fileinfo_blocksize as os_fileinfo_blocksize, reovim_os_fileinfo_fd as os_fileinfo_fd,
+use crate::upcalls::{
+    reovim_upcall_l2_mf_block_size as block_size, reovim_upcall_l2_mf_cloexec as cloexec,
+    reovim_upcall_l2_mf_error as error, reovim_upcall_l2_mf_full_name_save as FullName_save,
+    reovim_upcall_l2_mf_link_exists as link_exists, reovim_upcall_l2_mf_ml_get_buf as ml_get_buf,
+    reovim_upcall_l2_mf_ml_open_file as ml_open_file,
+    reovim_upcall_l2_mf_os_breakcheck as os_breakcheck,
+    reovim_upcall_l2_mf_os_char_avail as os_char_avail, reovim_upcall_l2_mf_os_fsync as os_fsync,
+    reovim_upcall_l2_mf_os_open as os_open, reovim_upcall_l2_mf_os_remove as os_remove,
+    reovim_upcall_l2_mf_read_eintr as read_eintr, reovim_upcall_l2_mf_write_eintr as write_eintr,
 };
-use crate::input::os::retired::{os_breakcheck, os_char_avail};
-use crate::message::emsg;
-use crate::paths::retired::entry_full_name_save as FullName_save;
-use crate::storage::memline::native::{ml_get_buf, ml_open_file};
 /// `{O_TRUNC, O_EXCL, O_RDWR, O_CREAT, O_NOFOLLOW}` of the target C library.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
 const OPEN_FLAGS: [i32; 5] = [0x400, 0x800, 2, 0x200, 0x100];
@@ -846,63 +832,6 @@ const OPEN_FLAGS: [i32; 5] = [0o1000, 0o200, 2, 0o100, 0o400000];
 // win_defs.h defines O_NOFOLLOW as 0.
 #[cfg(windows)]
 const OPEN_FLAGS: [i32; 5] = [0x200, 0x400, 2, 0x100, 0];
-unsafe extern "C" fn block_size(fd: i32) -> u64 {
-    unsafe {
-        let mut info = mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
-        if os_fileinfo_fd(fd, info.as_mut_ptr()) {
-            os_fileinfo_blocksize(info.as_ptr())
-        } else {
-            0
-        }
-    }
-}
-unsafe extern "C" fn link_exists(name: *const u8) -> bool {
-    unsafe {
-        let mut info = mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
-        os_fileinfo_link(name, info.as_mut_ptr())
-    }
-}
-unsafe extern "C" fn cloexec(fd: i32) {
-    unsafe {
-        os_set_cloexec(fd);
-    }
-}
-unsafe fn perror(text: &core::ffi::CStr) {
-    unsafe {
-        let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-        crate::message::semsg_fmt(
-            c"%s: %s".as_ptr().cast(),
-            &[
-                crate::message::FormatArg::Str(text.as_ptr().cast()),
-                crate::message::FormatArg::Str(strerror(code)),
-            ],
-        );
-    }
-}
-unsafe extern "C-unwind" fn error(kind: i32) {
-    unsafe {
-        match kind {
-            0 => {
-                emsg(c"E72: Close error on swap file".as_ptr().cast());
-            }
-            1 => iemsg(c"E293: Block was not locked".as_ptr().cast()),
-            2 => perror(c"E294: Seek error in swap file read"),
-            3 => perror(c"E295: Read error in swap file"),
-            4 => perror(c"E296: Seek error in swap file write"),
-            5 => {
-                emsg(c"E297: Write error in swap file".as_ptr().cast());
-            }
-            6 => {
-                emsg(
-                    c"E300: Swap file already exists (symlink attack?)"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            _ => {}
-        }
-    }
-}
 unsafe impl Sync for Host {}
 /// Every value equals the retired C initializer (checked by `tests/storage_retired_memfile_updates_verify.py`).
 #[allow(non_upper_case_globals)]

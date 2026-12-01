@@ -1,0 +1,180 @@
+//! Link-time upcall targets exported for L2 `reovim-storage` (`R1b`).
+
+use core::ffi::c_void;
+use core::mem;
+
+/// # Safety
+/// Forwards `read_eintr` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_read_eintr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_read_eintr(
+    fd: i32,
+    buf: *mut c_void,
+    size: usize,
+) -> isize {
+    // SAFETY: caller upholds `read_eintr` file-descriptor and buffer contract.
+    unsafe { crate::fileio::retired::c_read_eintr(fd, buf, size) }
+}
+
+/// # Safety
+/// Forwards `write_eintr` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_write_eintr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_write_eintr(
+    fd: i32,
+    buf: *mut c_void,
+    size: usize,
+) -> isize {
+    // SAFETY: caller upholds `write_eintr` file-descriptor and buffer contract.
+    unsafe { crate::fileio::retired::c_write_eintr(fd, buf.cast_const(), size) }
+}
+
+/// # Safety
+/// Forwards `os_open` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_os_open")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_open(
+    path: *const u8,
+    flags: i32,
+    mode: i32,
+) -> i32 {
+    // SAFETY: caller guarantees NUL-terminated path.
+    unsafe { crate::filesystem::descriptors::reovim_os_open(path, flags, mode) }
+}
+
+/// # Safety
+/// Forwards `os_fsync` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_os_fsync")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32 {
+    // SAFETY: caller supplies an open file descriptor.
+    unsafe { crate::filesystem::operations::os_fsync(fd) }
+}
+
+/// # Safety
+/// Forwards `os_remove` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_os_remove")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_remove(path: *const u8) -> i32 {
+    // SAFETY: caller guarantees NUL-terminated path.
+    unsafe { crate::filesystem::operations::reovim_os_remove(path) }
+}
+
+/// # Safety
+/// Returns filesystem block size for open descriptor `fd`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_block_size")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_block_size(fd: i32) -> u64 {
+    // SAFETY: `info` is written by `reovim_os_fileinfo_fd` before reading blocksize.
+    unsafe {
+        let mut info = mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
+        if crate::filesystem::reovim_os_fileinfo_fd(fd, info.as_mut_ptr()) {
+            crate::filesystem::reovim_os_fileinfo_blocksize(info.as_ptr())
+        } else {
+            0
+        }
+    }
+}
+
+/// # Safety
+/// Checks if `name` exists (including symlinks) via `os_fileinfo_link`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_link_exists")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_link_exists(name: *const u8) -> bool {
+    // SAFETY: caller guarantees NUL-terminated `name`.
+    unsafe {
+        let mut info = mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
+        crate::filesystem::reovim_os_fileinfo_link(name, info.as_mut_ptr())
+    }
+}
+
+/// # Safety
+/// Sets `FD_CLOEXEC` on open descriptor `fd`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_cloexec")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_cloexec(fd: i32) {
+    // SAFETY: caller supplies an open file descriptor.
+    unsafe {
+        crate::filesystem::descriptors::os_set_cloexec(fd);
+    }
+}
+
+/// # Safety
+/// Forwards `os_breakcheck` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_os_breakcheck")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_breakcheck() {
+    // SAFETY: forwards to `input::os::retired::os_breakcheck`.
+    unsafe { crate::input::os::retired::os_breakcheck() }
+}
+
+/// # Safety
+/// Forwards `os_char_avail` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_os_char_avail")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_char_avail() -> bool {
+    // SAFETY: forwards to `input::os::retired::os_char_avail`.
+    unsafe { crate::input::os::retired::os_char_avail() }
+}
+
+/// # Safety
+/// Forwards `FullName_save` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_full_name_save")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_full_name_save(
+    fname: *const u8,
+    force: bool,
+) -> *mut u8 {
+    // SAFETY: caller guarantees NUL-terminated `fname`.
+    unsafe { crate::paths::retired::entry_full_name_save(fname, force) }
+}
+
+/// # Safety
+/// Forwards `ml_get_buf` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_ml_get_buf")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_ml_get_buf(
+    buf: *mut c_void,
+    lnum: i32,
+) -> *mut u8 {
+    // SAFETY: caller guarantees valid `buf_T` pointer and line number.
+    unsafe { crate::storage::memline::native::ml_get_buf(buf, lnum) }
+}
+
+/// # Safety
+/// Forwards `ml_open_file` for `reovim-storage::memfile`.
+#[unsafe(export_name = "reovim_upcall_l2_mf_ml_open_file")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_ml_open_file(buf: *mut c_void) {
+    // SAFETY: caller guarantees valid `buf_T` pointer.
+    unsafe { crate::storage::memline::native::ml_open_file(buf) }
+}
+
+/// # Safety
+/// Emits memfile error messages matching the retired `memfile.c` diagnostics.
+#[unsafe(export_name = "reovim_upcall_l2_mf_error")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_error(kind: i32) {
+    // SAFETY: all message literals are static NUL-terminated C strings.
+    unsafe {
+        let perror = |text: &core::ffi::CStr| {
+            let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            crate::message::semsg_fmt(
+                c"%s: %s".as_ptr().cast(),
+                &[
+                    crate::message::FormatArg::Str(text.as_ptr().cast()),
+                    crate::message::FormatArg::Str(crate::ffi::libc_ext::strerror(code)),
+                ],
+            );
+        };
+        match kind {
+            0 => {
+                crate::message::emsg(c"E72: Close error on swap file".as_ptr().cast());
+            }
+            1 => crate::message::reovim_iemsg(
+                c"E293: Block was not locked".as_ptr().cast(),
+                &raw const crate::decoration_provider::reovim_message_core_host,
+            ),
+            2 => perror(c"E294: Seek error in swap file read"),
+            3 => perror(c"E295: Read error in swap file"),
+            4 => perror(c"E296: Seek error in swap file write"),
+            5 => {
+                crate::message::emsg(c"E297: Write error in swap file".as_ptr().cast());
+            }
+            6 => {
+                crate::message::emsg(
+                    c"E300: Swap file already exists (symlink attack?)"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            _ => {}
+        }
+    }
+}

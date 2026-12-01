@@ -119,6 +119,7 @@ mod tui;
 
 mod upcall_checks_l8_l9;
 pub mod upcall_exports_l0;
+pub mod upcall_exports_l2;
 pub mod upcalls;
 pub mod upcalls_l8_l9;
 
