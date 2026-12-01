@@ -61,8 +61,6 @@ mod shada;
 pub mod signs;
 pub mod spell;
 pub mod startup;
-#[cfg(feature = "steel")]
-pub mod steel;
 
 // Upstream Ex IDs remain stable. Steel commands extend the end of the table.
 const EX_COMMAND_COUNT: i32 = 557 + if cfg!(feature = "steel") { 3 } else { 0 };

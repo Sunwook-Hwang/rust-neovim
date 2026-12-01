@@ -8,9 +8,7 @@
 
 mod system;
 
-pub(crate) use system::{
-    System, SystemCompleted, SystemInput, SystemOptions, SystemOutput, system,
-};
+pub use system::{System, SystemCompleted, SystemInput, SystemOptions, SystemOutput, system};
 
 use super::uv::{
     error::{UvError, UvResult},
@@ -25,27 +23,27 @@ use std::{
     rc::Rc,
 };
 
-pub(crate) use super::uv::process::ProcessId;
+pub use super::uv::process::ProcessId;
 
-pub(crate) struct SpawnOptions {
-    pub(crate) argv: Vec<OsString>,
-    pub(crate) cwd: Option<PathBuf>,
-    pub(crate) env: EnvMode,
-    pub(crate) detached: bool,
+pub struct SpawnOptions {
+    pub argv: Vec<OsString>,
+    pub cwd: Option<PathBuf>,
+    pub env: EnvMode,
+    pub detached: bool,
 }
 
-pub(crate) enum EnvMode {
+pub enum EnvMode {
     Inherit,
     Merge(Vec<(String, String)>),
     Replace(Vec<(String, String)>),
 }
 
-pub(crate) type Output = Box<dyn FnMut(UvResult<Option<&[u8]>>)>;
+pub type Output = Box<dyn FnMut(UvResult<Option<&[u8]>>)>;
 
-pub(crate) struct ProcessCallbacks {
-    pub(crate) stdout: Output,
-    pub(crate) stderr: Output,
-    pub(crate) exit: Box<dyn FnOnce(i64, i32)>,
+pub struct ProcessCallbacks {
+    pub stdout: Output,
+    pub stderr: Output,
+    pub exit: Box<dyn FnOnce(i64, i32)>,
 }
 
 struct Process {
@@ -166,10 +164,7 @@ fn start_read(id: ProcessId, pipe: PipeId, state: State, mut output: Output) -> 
     })
 }
 
-pub(crate) fn spawn(
-    options: SpawnOptions,
-    callbacks: ProcessCallbacks,
-) -> UvResult<(ProcessId, u32)> {
+pub fn spawn(options: SpawnOptions, callbacks: ProcessCallbacks) -> UvResult<(ProcessId, u32)> {
     spawn_pipes(
         options,
         true,
@@ -297,11 +292,11 @@ fn input(id: ProcessId) -> UvResult<PipeId> {
     .ok_or(UvError::BROKEN_PIPE)
 }
 
-pub(crate) fn process_write(id: ProcessId, data: &[u8]) -> UvResult<()> {
+pub fn process_write(id: ProcessId, data: &[u8]) -> UvResult<()> {
     stream::pipe_write(input(id)?, data, None)
 }
 
-pub(crate) fn process_close_stdin(id: ProcessId) -> UvResult<()> {
+pub fn process_close_stdin(id: ProcessId) -> UvResult<()> {
     let pipe = input(id)?;
     stream::pipe_shutdown(pipe, move |_| stream::pipe_close(pipe))?;
     LIVE.with(|active| {
@@ -312,25 +307,22 @@ pub(crate) fn process_close_stdin(id: ProcessId) -> UvResult<()> {
     Ok(())
 }
 
-pub(crate) fn process_kill(id: ProcessId, signal: i32) -> UvResult<()> {
+pub fn process_kill(id: ProcessId, signal: i32) -> UvResult<()> {
     if !LIVE.with(|active| active.borrow().contains_key(&id)) {
         return Err(UvError::INVALID);
     }
     process::kill(id, signal)
 }
 
-pub(crate) fn process_close(id: ProcessId) {
+pub fn process_close(id: ProcessId) {
     close_pipes(id);
     // Keep libuv's child watcher until the exit callback reaps the process.
 }
 
-pub(crate) fn discard_processes() {
+pub fn discard_processes() {
     let states = LIVE.with(|active| std::mem::take(&mut *active.borrow_mut()));
     for state in states.into_values() {
         let exit = state.borrow_mut().exit.take();
         drop(exit);
     }
 }
-
-#[cfg(feature = "steel")]
-pub(crate) mod steel;

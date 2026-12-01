@@ -8,11 +8,7 @@ pub mod language;
 pub mod languagetree;
 pub mod query;
 #[cfg(feature = "steel")]
-pub(crate) mod select;
-#[cfg(feature = "steel")]
-pub(crate) mod steel;
-#[cfg(feature = "steel")]
-pub(crate) mod steel_nodes;
+pub mod select;
 
 pub use editor::{
     AppliedSpan, foldexpr_in_editor, get_captures_at_cursor_in_editor, highlights_in_range,

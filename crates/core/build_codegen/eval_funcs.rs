@@ -206,7 +206,7 @@ pub fn render_eval_funcs_rs_with_resolver(
     for entry in &table.entries {
         if declared.insert(entry.function.clone()) {
             if entry.function == super::steel_overlay::EVAL_HANDLER {
-                direct_uses.insert(format!("use crate::steel::commands::{};", entry.function));
+                direct_uses.insert(format!("use crate::upcalls_l8_l9::{};", entry.function));
             } else if let Some(sym) = resolver.resolve_fn_with_sig(
                 &entry.function,
                 "C",

@@ -2,6 +2,8 @@
 #![allow(clippy::missing_safety_doc, clippy::new_without_default)]
 
 pub(crate) use reovim_base::{key_trace, utf8};
+#[cfg(feature = "steel")]
+pub(crate) use reovim_state::upcalls_l8_l9;
 pub(crate) use reovim_state::{
     allocation, api, autocmd, codec, command, completion, cursor, decoration, decoration_provider,
     diff, environment, event, ex_eval, ffi, filesystem, fold, format, foundations, garray, hashtab,
@@ -9,8 +11,6 @@ pub(crate) use reovim_state::{
     os_time, paths, profile_retired, regex, runtime, runtime_rs, screen, script, spell, startup,
     storage, text, text_unicode, ui, value,
 };
-#[cfg(feature = "steel")]
-pub(crate) use reovim_state::{steel, upcalls_l8_l9};
 
 pub mod mpack {
     pub(crate) use reovim_state::mpack::*;

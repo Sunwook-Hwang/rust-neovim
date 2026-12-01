@@ -7,44 +7,42 @@
 // lands; drop this once it does.
 #![allow(dead_code)]
 
-pub(crate) use crate::api::native_call as api;
-pub(crate) mod apply;
-pub(crate) mod buf;
-pub(crate) mod changetracking;
-pub(crate) mod client;
-pub(crate) mod completion;
-mod completion_editor;
-pub(crate) mod convert;
-mod diagnostics;
-pub(crate) mod editor;
-pub(crate) mod edits;
-pub(crate) mod ex_cmd;
-pub(crate) mod float;
-pub(crate) mod handlers;
-pub(crate) mod inspect;
-pub(crate) mod json;
-pub(crate) mod log;
-pub(crate) mod position;
-pub(crate) mod protocol;
-pub(crate) mod rpc;
-pub(crate) mod semantic_tokens;
-mod semantic_tokens_editor;
-pub(crate) mod state;
-#[cfg(feature = "steel")]
-pub(crate) mod steel;
-pub(crate) mod sync;
-pub(crate) mod transport;
-pub(crate) mod transport_uv;
-pub(crate) mod upcall_exports_l9;
-pub(crate) mod util;
+pub use crate::api::native_call as api;
+pub mod apply;
+pub mod buf;
+pub mod changetracking;
+pub mod client;
+pub mod completion;
+pub mod completion_editor;
+pub mod convert;
+pub mod diagnostics;
+pub mod editor;
+pub mod edits;
+pub mod ex_cmd;
+pub mod float;
+pub mod handlers;
+pub mod inspect;
+pub mod json;
+pub mod log;
+pub mod position;
+pub mod protocol;
+pub mod rpc;
+pub mod semantic_tokens;
+pub mod semantic_tokens_editor;
+pub mod state;
+pub mod sync;
+pub mod transport;
+pub mod transport_uv;
+pub mod upcall_exports_l9;
+pub mod util;
 
 /// Client id, 1-based like `vim.lsp`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct ClientId(pub(crate) u32);
+pub struct ClientId(pub u32);
 
 /// Column unit a server negotiated (`positionEncoding` / `offsetEncoding`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(crate) enum OffsetEncoding {
+pub enum OffsetEncoding {
     Utf8,
     #[default]
     Utf16,
@@ -52,7 +50,7 @@ pub(crate) enum OffsetEncoding {
 }
 
 impl OffsetEncoding {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             OffsetEncoding::Utf8 => "utf-8",
             OffsetEncoding::Utf16 => "utf-16",
@@ -60,7 +58,7 @@ impl OffsetEncoding {
         }
     }
 
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
+    pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "utf-8" => Some(OffsetEncoding::Utf8),
             "utf-16" => Some(OffsetEncoding::Utf16),
@@ -72,7 +70,7 @@ impl OffsetEncoding {
 
 /// An LSP position: zero-based line, column in the client's offset encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Position {
-    pub(crate) line: u32,
-    pub(crate) character: u32,
+pub struct Position {
+    pub line: u32,
+    pub character: u32,
 }

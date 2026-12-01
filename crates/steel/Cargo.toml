@@ -1,0 +1,20 @@
+[package]
+name = "reovim-steel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[features]
+default = ["steel"]
+steel = []
+
+[dependencies]
+reovim-base = { path = "../base" }
+reovim-state = { path = "../state", features = ["steel"] }
+steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"] }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+xdiff = { path = "../xdiff" }
+
+[dev-dependencies]
+reovim-lua = { path = "../lua" }

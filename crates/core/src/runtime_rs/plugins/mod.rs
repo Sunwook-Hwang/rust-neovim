@@ -6,25 +6,23 @@
 
 #![allow(dead_code)]
 
-pub(crate) mod comment;
-pub(crate) mod editorconfig;
-pub(crate) mod man;
-pub(crate) mod matchparen;
-pub(crate) mod net;
-pub(crate) mod osc52;
-pub(crate) mod shada;
-pub(crate) mod snippet;
+pub mod comment;
+pub mod editorconfig;
+pub mod man;
+pub mod matchparen;
+pub mod net;
+pub mod osc52;
+pub mod shada;
+pub mod snippet;
 #[cfg(feature = "steel")]
-pub(crate) mod snippet_session;
-pub(crate) mod spellfile;
-#[cfg(feature = "steel")]
-pub(crate) mod steel;
-pub(crate) mod ui_open;
-pub(crate) mod version;
+pub mod snippet_session;
+pub mod spellfile;
+pub mod ui_open;
+pub mod version;
 
 /// Dynamically typed value exchanged with the editor host for variables and options.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum HostValue {
+pub enum HostValue {
     Bool(bool),
     Int(i64),
     Str(String),
@@ -32,7 +30,7 @@ pub(crate) enum HostValue {
 }
 
 impl HostValue {
-    pub(crate) fn is_truthy(&self) -> bool {
+    pub fn is_truthy(&self) -> bool {
         match self {
             Self::Bool(b) => *b,
             Self::Int(n) => *n != 0,
@@ -41,21 +39,21 @@ impl HostValue {
         }
     }
 
-    pub(crate) fn as_bool(&self) -> Option<bool> {
+    pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(b) => Some(*b),
             _ => None,
         }
     }
 
-    pub(crate) fn as_int(&self) -> Option<i64> {
+    pub fn as_int(&self) -> Option<i64> {
         match self {
             Self::Int(n) => Some(*n),
             _ => None,
         }
     }
 
-    pub(crate) fn as_str(&self) -> Option<&str> {
+    pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s.as_str()),
             _ => None,
@@ -65,7 +63,7 @@ impl HostValue {
 
 /// Severity level for host notifications.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LogLevel {
+pub enum LogLevel {
     Debug,
     Info,
     Warn,
@@ -74,7 +72,7 @@ pub(crate) enum LogLevel {
 
 /// Specification for registering an autocommand on a [`PluginHost`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AutocmdSpec {
+pub struct AutocmdSpec {
     pub group: String,
     pub events: Vec<String>,
     pub patterns: Vec<String>,
@@ -87,7 +85,7 @@ pub(crate) struct AutocmdSpec {
 
 /// Specification for registering a user command on a [`PluginHost`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UserCommandSpec {
+pub struct UserCommandSpec {
     pub name: String,
     pub bang: bool,
     pub bar: bool,
@@ -100,7 +98,7 @@ pub(crate) struct UserCommandSpec {
 
 /// Result of running an external command through [`PluginHost::exec_command`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CommandOutput {
+pub struct CommandOutput {
     pub code: i32,
     pub signal: i32,
     pub stdout: String,
@@ -109,12 +107,12 @@ pub(crate) struct CommandOutput {
 
 /// Minimal UI metadata needed by built-in plugins (such as OSC 52 detection).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct UiInfo {
+pub struct UiInfo {
     pub stdout_tty: bool,
 }
 
 /// Host abstraction used by built-in runtime plugins to interact with the editor.
-pub(crate) trait PluginHost {
+pub trait PluginHost {
     fn create_augroup(&mut self, name: &str, clear: bool) -> u32;
     fn create_autocmd(&mut self, spec: AutocmdSpec) -> u32;
     fn clear_autocmds(&mut self, group: &str, event: Option<&str>, buffer: Option<i64>);
@@ -152,7 +150,7 @@ pub(crate) trait PluginHost {
 /// Registers all 6 built-in runtime plugins in alphabetical order, respecting
 /// each plugin's `g:loaded_*` guard (`loaded_man`, `loaded_nvim_net_plugin`,
 /// `loaded_shada_plugin`, `loaded_spellfile_plugin`).
-pub(crate) fn register_builtin_plugins<H: PluginHost>(host: &mut H) {
+pub fn register_builtin_plugins<H: PluginHost>(host: &mut H) {
     editorconfig::register(host);
     man::register(host);
     net::register(host);
@@ -163,7 +161,7 @@ pub(crate) fn register_builtin_plugins<H: PluginHost>(host: &mut H) {
 
 /// Migration status for a runtime `.vim` script that invokes `v:lua` or `luaeval`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HookMigrationStatus {
+pub enum HookMigrationStatus {
     /// Rust replacement is implemented in `runtime_rs::plugins`.
     ReplacedByRust,
     /// Scheduled for a sibling `runtime_rs` subsystem replacement.
@@ -174,7 +172,7 @@ pub(crate) enum HookMigrationStatus {
 
 /// Registry entry for a runtime `.vim` file calling `v:lua` or `luaeval`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RuntimeVimLuaHook {
+pub struct RuntimeVimLuaHook {
     pub runtime_path: &'static str,
     pub lua_hook: &'static str,
     pub target: &'static str,
@@ -183,7 +181,7 @@ pub(crate) struct RuntimeVimLuaHook {
 
 /// Inventory of the 13 runtime `.vim` files that call `v:lua` / `luaeval` and
 /// their Rust replacement target or Lua-ledger status.
-pub(crate) const RUNTIME_VIM_LUA_HOOKS: [RuntimeVimLuaHook; 13] = [
+pub const RUNTIME_VIM_LUA_HOOKS: [RuntimeVimLuaHook; 13] = [
     RuntimeVimLuaHook {
         runtime_path: "ftplugin/man.vim",
         lua_hook: "v:lua.require'man'.show_toc / goto_tag",
@@ -265,13 +263,13 @@ pub(crate) const RUNTIME_VIM_LUA_HOOKS: [RuntimeVimLuaHook; 13] = [
 ];
 
 #[cfg(test)]
-pub(crate) mod test_support {
+pub mod test_support {
     use std::collections::{BTreeMap, HashSet};
 
     use super::*;
 
     #[derive(Default)]
-    pub(crate) struct MockPluginEnv {
+    pub struct MockPluginEnv {
         next_id: u32,
         pub augroups: Vec<(String, bool)>,
         pub autocmds: Vec<AutocmdSpec>,

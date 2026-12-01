@@ -1,7 +1,5 @@
 //! Rust runtime services shared by the editor and script interfaces.
 
-#[cfg(feature = "steel")]
-pub mod breadcrumbs;
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod defaults;
 pub mod diagnostic;
@@ -14,8 +12,6 @@ pub mod lsp;
 pub mod man;
 pub mod plugins;
 pub mod process;
-#[cfg(feature = "steel")]
-pub mod statusline;
 pub mod treesitter;
 pub mod ui;
 pub mod upcall_exports_l8;

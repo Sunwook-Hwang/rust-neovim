@@ -13,8 +13,6 @@
 pub mod editor;
 pub mod float;
 pub mod render;
-#[cfg(feature = "steel")]
-pub(crate) mod steel;
 pub mod types;
 
 #[allow(unused_imports)]
@@ -30,7 +28,7 @@ pub use render::{
     apply_render_plan_extmarks, build_render_plan, hide, is_hidden, show,
 };
 #[allow(unused_imports)]
-pub(crate) use types::OwnedObject;
+pub use types::OwnedObject;
 #[allow(unused_imports)]
 pub use types::{
     BufHandle, Diagnostic, DiagnosticCode, DiagnosticConfig, DiagnosticTags, EnableFilter, GetOpts,
@@ -114,7 +112,7 @@ thread_local! {
 }
 
 #[inline]
-pub(crate) fn store_generation() -> u64 {
+pub fn store_generation() -> u64 {
     STORE_GEN.get()
 }
 
@@ -225,11 +223,7 @@ fn matches_get_opts(d: &Diagnostic, opts: &GetOpts) -> bool {
 }
 
 /// Visits diagnostics matching `bufnr` and `opts` in-place without cloning.
-pub(crate) fn for_each_matching(
-    bufnr: Option<BufHandle>,
-    opts: &GetOpts,
-    mut f: impl FnMut(&Diagnostic),
-) {
+pub fn for_each_matching(bufnr: Option<BufHandle>, opts: &GetOpts, mut f: impl FnMut(&Diagnostic)) {
     STORE.with(|cell| {
         let store = cell.borrow();
         if let (Some(target_ns), Some(target_buf)) = (opts.namespace, bufnr) {
@@ -264,7 +258,7 @@ pub(crate) fn for_each_matching(
 
 /// Calls `f` with the stored diagnostics of `(namespace, bufnr)`, borrowed (empty when
 /// none). `f` must not write to the store.
-pub(crate) fn with_entries<R>(
+pub fn with_entries<R>(
     namespace: NamespaceId,
     bufnr: BufHandle,
     f: impl FnOnce(&[Diagnostic]) -> R,
@@ -279,7 +273,7 @@ pub(crate) fn with_entries<R>(
 }
 
 /// The `(namespace, bufnr)` pairs matching the filters that hold at least one diagnostic.
-pub(crate) fn occupied_pairs(
+pub fn occupied_pairs(
     namespace: Option<NamespaceId>,
     bufnr: Option<BufHandle>,
 ) -> std::collections::BTreeSet<(NamespaceId, BufHandle)> {
@@ -627,7 +621,7 @@ pub fn match_pattern(line: &str, bufnr: BufHandle, source: Option<&str>) -> Opti
 
 /// Stable sort of diagnostic references. Every caller's comparator goes through one `dyn`
 /// type, so the sort is instantiated once instead of once per closure.
-pub(crate) fn sort_diagnostic_refs(
+pub fn sort_diagnostic_refs(
     diagnostics: &mut [&Diagnostic],
     cmp: &mut dyn FnMut(&Diagnostic, &Diagnostic) -> std::cmp::Ordering,
 ) {

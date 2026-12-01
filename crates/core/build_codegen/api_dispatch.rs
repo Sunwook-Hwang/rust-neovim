@@ -1274,7 +1274,7 @@ pub(super) fn render_extern_header_with_resolver(
                 "#[inline(always)]\n\
                  unsafe fn nvim_exec_steel(a0: ApiString, a1: ApiArray, a2: *mut Arena, a3: *mut ApiError) -> ApiObject {{\n\
                  \x20   // SAFETY: Caller upholds the Neovim API dispatch contract.\n\
-                 \x20   unsafe {{ crate::steel::api::nvim_exec_steel(a0, a1, a2, a3) }}\n\
+                 \x20   unsafe {{ crate::upcalls_l8_l9::nvim_exec_steel(a0, a1, a2, a3) }}\n\
                  }}"
             )
             .unwrap();

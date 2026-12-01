@@ -247,7 +247,7 @@ pub fn render_ex_cmds_rs_with_resolver(
             .iter()
             .any(|entry| entry.2 == *f)
         {
-            direct_uses.insert(format!("use crate::steel::commands::{f};"));
+            direct_uses.insert(format!("use crate::upcalls_l8_l9::{f};"));
         } else if let Some(sym) = resolver.resolve_any_fn(f) {
             direct_uses.insert(sym.use_stmt(f));
         } else {

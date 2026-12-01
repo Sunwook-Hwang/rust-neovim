@@ -7,8 +7,6 @@
 pub mod detect;
 pub mod lua_pat;
 pub mod options;
-#[cfg(feature = "steel")]
-pub(crate) mod steel;
 pub mod tables;
 
 use std::cell::RefCell;

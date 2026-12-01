@@ -822,6 +822,7 @@ dependencies = [
  "reovim-base",
  "reovim-lua",
  "reovim-state",
+ "reovim-steel",
  "reovim-storage",
 ]
 
@@ -851,6 +852,16 @@ dependencies = [
  "reovim-base",
  "reovim-storage",
  "reovim-text",
+ "xdiff",
+]
+
+[[package]]
+name = "reovim-steel"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-lua",
+ "reovim-state",
  "steel-core",
  "xdiff",
  "xxhash-rust",

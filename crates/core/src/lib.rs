@@ -13,5 +13,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub use reovim_lua::lua;
 pub use reovim_state::*;
+#[cfg(feature = "steel")]
+pub use reovim_steel::steel;
 
 mod upcall_checks;

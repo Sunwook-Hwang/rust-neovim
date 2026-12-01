@@ -283,3 +283,55 @@ const _: () = {
     let _: unsafe extern "C" fn(*mut GArray, *const u8, usize) =
         crate::foundations::garray_retired::ga_concat_len;
 };
+
+// L10 `reovim-steel` startup & Ex/eval/API upcalls.
+#[cfg(feature = "steel")]
+macro_rules! check_upcall {
+    ($name:ident, $def:path, $ty:ty) => {
+        const _: () = {
+            let _: $ty = reovim_state::upcalls_l8_l9::$name;
+            let _: $ty = $def;
+        };
+    };
+}
+
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l10_register_editor_hooks,
+    reovim_steel::steel::reovim_upcall_l10_register_editor_hooks,
+    unsafe extern "C-unwind" fn()
+);
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l10_ex_steel,
+    reovim_steel::upcall_exports::reovim_upcall_l10_ex_steel,
+    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
+);
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l10_ex_steeldo,
+    reovim_steel::upcall_exports::reovim_upcall_l10_ex_steeldo,
+    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
+);
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l10_ex_steelfile,
+    reovim_steel::upcall_exports::reovim_upcall_l10_ex_steelfile,
+    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
+);
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l10_f_steeleval,
+    reovim_steel::upcall_exports::reovim_upcall_l10_f_steeleval,
+    unsafe extern "C-unwind" fn(
+        *mut crate::value::Value,
+        *mut crate::value::Value,
+        crate::value::expression::evaluator::funcs_retired::Data,
+    )
+);
+#[cfg(feature = "steel")]
+check_upcall!(
+    reovim_upcall_l10_nvim_exec_steel,
+    reovim_steel::upcall_exports::reovim_upcall_l10_nvim_exec_steel,
+    unsafe extern "C-unwind" fn(ApiString, ApiArray, *mut Arena, *mut ApiError) -> ApiObject
+);

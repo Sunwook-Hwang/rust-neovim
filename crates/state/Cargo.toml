@@ -19,7 +19,7 @@ nvim-main = []
 # `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
 alloc-hooks = ["reovim-base/alloc-hooks"]
 # Embedded Steel scripting core (vendored, see vendor/steel/README.md). Off by default.
-steel = ["reovim-base/steel", "dep:steel-core", "dep:xxhash-rust"]
+steel = ["reovim-base/steel"]
 # Test-only `vim._rvi_selftest` hooks for the script-callback tests (tests/steel/). Off by default.
 selftest = []
 
@@ -28,7 +28,5 @@ reovim-base = { path = "../base" }
 reovim-storage = { path = "../storage" }
 reovim-text = { path = "../text" }
 xdiff = { path = "../xdiff" }
-steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"], optional = true }
 memchr = "2.8"
-xxhash-rust = { version = "0.8", features = ["xxh3"], optional = true }
 

@@ -395,7 +395,7 @@ fn parse_query_header(content: &str) -> QueryHeader {
 static QUERY_SOURCE_GEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 
 /// Monotonic generation bumped whenever explicit Tree-sitter query overrides are set or invalidated.
-pub(crate) fn query_source_gen() -> u64 {
+pub fn query_source_gen() -> u64 {
     QUERY_SOURCE_GEN.load(core::sync::atomic::Ordering::Acquire)
 }
 
@@ -2007,7 +2007,7 @@ mod tests {
 
     #[test]
     fn rs_192_captures_at_source_pos_caches_compiled_query() {
-        let src = include_str!("steel_nodes.rs");
+        let src = include_str!("../../../../steel/src/runtime_rs/treesitter/steel_nodes.rs");
         assert!(
             src.contains("CACHED_HIGHLIGHT_QUERIES"),
             "RS-192: live_ts::query_captures_at must cache compiled TSQuery per language"
