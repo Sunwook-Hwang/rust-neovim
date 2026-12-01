@@ -140,14 +140,19 @@ pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_vo
                     function_reference((*cmd).preview_reference),
                 );
             }
-            if (*cmd).steel_reference > 0 {
+            if (*cmd).steel_reference != 0 {
                 use crate::script::{self, ScriptEngine, api_object::script_ref_object};
 
-                let reference = script::copy_ref(ScriptEngine::Steel, (*cmd).steel_reference);
+                let (engine, raw_id) = if (*cmd).steel_reference > 0 {
+                    (ScriptEngine::Steel, (*cmd).steel_reference)
+                } else {
+                    (ScriptEngine::Native, -(*cmd).steel_reference)
+                };
+                let reference = script::copy_ref(engine, raw_id);
                 put(
                     &mut item,
                     c"callback".as_ptr().cast(),
-                    script_ref_object(ScriptEngine::Steel, reference),
+                    script_ref_object(engine, reference),
                 );
             } else if (*cmd).lua_reference != retired::LUA_NOREF {
                 let reference = retired::api_new_luaref((*cmd).lua_reference);

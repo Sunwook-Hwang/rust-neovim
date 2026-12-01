@@ -825,7 +825,7 @@ impl Client {
 fn document_matches(pattern: &str, uri: &str) -> bool {
     #[cfg(feature = "steel")]
     {
-        crate::steel::api::util::glob_match(pattern, &uri_to_fname(uri))
+        crate::runtime_rs::glob::glob_match(pattern, &uri_to_fname(uri))
     }
     #[cfg(not(feature = "steel"))]
     {

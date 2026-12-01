@@ -529,38 +529,25 @@ fn cb_buf_win_enter(_: &NativeEvent<'_>) -> NativeResult {
     NativeResult::Keep
 }
 
-#[cfg(feature = "steel")]
-fn steel_do_mp(_: &[steel::SteelVal]) -> steel::rvals::Result<steel::SteelVal> {
-    do_matchparen();
-    Ok(steel::SteelVal::Void)
-}
-#[cfg(feature = "steel")]
-fn steel_no_mp(_: &[steel::SteelVal]) -> steel::rvals::Result<steel::SteelVal> {
-    no_matchparen();
-    Ok(steel::SteelVal::Void)
-}
-
-#[cfg(feature = "steel")]
 fn register_user_commands() {
-    type SteelFn = fn(&[steel::SteelVal]) -> steel::rvals::Result<steel::SteelVal>;
     for (name, f) in [
-        ("DoMatchParen", steel_do_mp as SteelFn),
-        ("NoMatchParen", steel_no_mp as SteelFn),
+        ("DoMatchParen", do_matchparen as fn()),
+        ("NoMatchParen", no_matchparen as fn()),
     ] {
-        if let Ok(id) = crate::steel::register_ref(steel::SteelVal::FuncV(f)) {
-            let _ = call_api(
-                "nvim_create_user_command",
-                &[
-                    obj_s(name),
-                    Object::Fn(ScriptFn::from_steel_ref(id)),
-                    Object::Dict(vec![("force".into(), Object::Bool(true))]),
-                ],
-            );
-        }
+        let cb = ScriptFn::from_closure(move |_| {
+            f();
+            Ok(Object::Nil)
+        });
+        let _ = call_api(
+            "nvim_create_user_command",
+            &[
+                obj_s(name),
+                Object::Fn(cb),
+                Object::Dict(vec![("force".into(), Object::Bool(true))]),
+            ],
+        );
     }
 }
-#[cfg(not(feature = "steel"))]
-fn register_user_commands() {}
 
 /// Native Steel-mode entry point replacing `plugin/matchparen.vim`.
 #[inline(never)]

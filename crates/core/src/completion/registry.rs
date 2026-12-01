@@ -90,6 +90,8 @@ fn release_steel_reference(reference: &mut i32) {
     let id = core::mem::take(reference);
     if id > 0 {
         crate::script::free_ref(crate::script::ScriptEngine::Steel, id);
+    } else if id < 0 {
+        crate::script::free_ref(crate::script::ScriptEngine::Native, -id);
     }
 }
 

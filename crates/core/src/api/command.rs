@@ -471,6 +471,13 @@ unsafe fn create(
                             fail(e, 1, b"Invalid Steel command callback");
                             break 'validate;
                         }
+                    } else if let Some((ScriptEngine::Native, reference)) = script_ref_parts(&cmd) {
+                        let copied = script::copy_ref(ScriptEngine::Native, reference);
+                        if copied <= 0 {
+                            fail(e, 1, b"Invalid Native command callback");
+                            break 'validate;
+                        }
+                        steel_reference = -copied;
                     } else {
                         expect(e, c"command", c"Function or String", ptr::null());
                         break 'validate;
@@ -509,6 +516,11 @@ unsafe fn create(
                 fail(e, 0, b"Failed to create user command");
             }
             return;
+        }
+        if steel_reference > 0 {
+            script::free_ref(ScriptEngine::Steel, steel_reference);
+        } else if steel_reference < 0 {
+            script::free_ref(ScriptEngine::Native, -steel_reference);
         }
         for ref_ in [reference, completion_reference, preview_reference] {
             if let Some(id) = script::steel_keymap_ref(ref_) {

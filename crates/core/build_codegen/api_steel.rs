@@ -445,7 +445,9 @@ fn emit_steel_api_fn(
         };
         writeln!(code, "        {helper}(arg0, &args[1])").unwrap();
     } else if direct_buffer_lines {
-        code.push_str("        crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, err)\n");
+        code.push_str(
+            "        crate::steel::buffer_lines::get_lines_steel(arg0, arg1, arg2, arg3, err)\n",
+        );
     } else if ret_rust_ty == "()" {
         writeln!(code, "        {call_expr};\n        SteelVal::Void").unwrap();
     } else {

@@ -1552,7 +1552,8 @@ fn steel_overlay_on_and_api_steel_renderer_cover_all_public_apis() {
         .expect("steel_api_nvim_buf_get_lines");
     let get_lines_body = get_lines_tail.split("\nfn ").next().unwrap();
     assert!(
-        get_lines_body.contains("crate::api::buffer::get_lines_steel(arg0, arg1, arg2, arg3, err)"),
+        get_lines_body
+            .contains("crate::steel::buffer_lines::get_lines_steel(arg0, arg1, arg2, arg3, err)"),
         "nvim_buf_get_lines must call the direct Steel buffer reader"
     );
 }

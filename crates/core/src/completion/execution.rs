@@ -244,6 +244,14 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
             assert!((*cmd).preview_reference > 0);
             return retired::nlua_do_ucmd(cmd.cast(), eap, true);
         }
+        if (*cmd).steel_reference < 0 {
+            let id = -(*cmd).steel_reference;
+            let _ = crate::script::native::call(
+                crate::script::native::NativeRef(id),
+                &crate::script::native::NativeEvent::Call(&[]),
+            );
+            return 0;
+        }
         #[cfg(feature = "steel")]
         if (*cmd).steel_reference > 0 {
             // SAFETY: the live command owns these fields through argument construction.

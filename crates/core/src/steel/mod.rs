@@ -9,6 +9,7 @@
 
 pub(crate) mod api;
 mod bridge;
+pub(crate) mod buffer_lines;
 mod cache_gc;
 mod callbacks;
 pub(crate) mod commands;
@@ -25,6 +26,7 @@ mod refs;
 mod runtime;
 pub(crate) mod schedule;
 mod snapshot;
+pub(crate) mod wait_module;
 
 use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt;
