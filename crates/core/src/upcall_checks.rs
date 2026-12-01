@@ -243,3 +243,14 @@ const _: () = {
     let _: unsafe extern "C" fn(*const core::ffi::c_char) -> ! =
         crate::startup::main_retired::preserve_exit;
 };
+
+// L2 `reovim-storage` -> higher layers (`garray_retired` C exports).
+const _: () = {
+    let _: unsafe extern "C" fn(*mut GArray, i32, i32) = reovim_storage::upcalls::ga_init;
+    let _: unsafe extern "C" fn(*mut GArray, i32, i32) =
+        crate::foundations::garray_retired::ga_init;
+    let _: unsafe extern "C" fn(*mut GArray, *const u8, usize) =
+        reovim_storage::upcalls::ga_concat_len;
+    let _: unsafe extern "C" fn(*mut GArray, *const u8, usize) =
+        crate::foundations::garray_retired::ga_concat_len;
+};

@@ -4,15 +4,7 @@ use core::ptr;
 #[cfg(test)]
 use std::ffi::CStr;
 
-#[repr(C)]
-pub struct GArray {
-    pub len: i32,
-    pub maxlen: i32,
-    pub itemsize: i32,
-    pub growsize: i32,
-    pub data: *mut u8,
-}
-pub use reovim_base::array_host::ArrayHost;
+pub use reovim_base::array_host::{ArrayHost, GArray};
 
 trait GArrayHostOps {
     unsafe fn ga_alloc(&self, size: usize) -> *mut c_void;

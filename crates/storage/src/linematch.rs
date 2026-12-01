@@ -4,8 +4,8 @@ use core::slice;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct File {
-    pub(crate) data: *mut u8,
-    pub(crate) size: i32,
+    pub data: *mut u8,
+    pub size: i32,
 }
 
 impl File {
@@ -358,7 +358,7 @@ pub unsafe extern "C" fn reovim_linematch_count_n_matched_chars(
 
 impl File {
     /// Advance through newline-terminated lines while retaining the remainder of the original file.
-    pub(crate) unsafe fn fastforward_buf_to_lnum(mut self, line: i32) -> Self {
+    pub unsafe fn fastforward_buf_to_lnum(mut self, line: i32) -> Self {
         for _ in 1..line {
             let bytes = unsafe { self.bytes() };
             let n = line_len(bytes);
@@ -672,7 +672,7 @@ impl Tensor {
 }
 
 /// The descriptors borrow xdiff input storage for this invocation only.
-pub(crate) unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -> Vec<i32> {
+pub unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: bool) -> Vec<i32> {
     debug_assert_eq!(files.len(), lengths.len());
     if files.len() != lengths.len() || lengths.len() > 8 || lengths.iter().any(|&n| n < 0) {
         return Vec::new();

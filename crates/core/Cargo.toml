@@ -23,6 +23,7 @@ selftest = []
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-storage = { path = "../storage" }
 xdiff = { path = "../xdiff" }
 steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"], optional = true }
 reovim-lpeg = { path = "../lpeg" }

@@ -142,11 +142,11 @@ pub struct TreeHost(pub u8);
 
 impl TreeHost {
     #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
+    pub fn allocation(&self) -> *const AllocationHost {
         crate::allocation::host()
     }
     #[inline(always)]
-    pub(crate) fn arrays(&self) -> *const ArrayHost {
+    pub fn arrays(&self) -> *const ArrayHost {
         &raw const mutation::reovim_array_host
     }
 }

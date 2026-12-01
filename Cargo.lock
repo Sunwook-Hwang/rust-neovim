@@ -822,6 +822,7 @@ dependencies = [
  "mimalloc",
  "reovim-base",
  "reovim-lpeg",
+ "reovim-storage",
  "steel-core",
  "xdiff",
  "xxhash-rust",
@@ -834,6 +835,13 @@ dependencies = [
  "libc",
  "mlua",
  "mlua-sys",
+]
+
+[[package]]
+name = "reovim-storage"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
 ]
 
 [[package]]
