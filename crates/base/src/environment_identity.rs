@@ -3,12 +3,12 @@
 use crate::text::reovim_text_strlcpy;
 
 #[cfg(unix)]
-use crate::ffi::libc_ext::gethostname;
+use crate::libc_ext::gethostname;
 #[cfg(target_vendor = "apple")]
-use crate::ffi::libc_ext::{task_policy_set, task_self_trap};
+use crate::libc_ext::{task_policy_set, task_self_trap};
 
 #[unsafe(export_name = "os_get_pid")]
-pub(crate) extern "C" fn reovim_os_get_pid() -> i64 {
+pub extern "C" fn reovim_os_get_pid() -> i64 {
     i64::from(std::process::id())
 }
 
@@ -34,16 +34,16 @@ unsafe fn windows_hostname(dst: *mut u8, capacity: usize, wide: *mut u16, wide_s
         if GetComputerNameW(wide, &mut size) == 0 {
             *dst = 0;
             let err = GetLastError();
-            crate::message::semsg_bytes(
-                format!("GetComputerNameW failed: {}", err as i32).as_bytes(),
-            );
+            let msg = format!("GetComputerNameW failed: {}", err as i32);
+            crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
             return;
         }
         *wide.add(size as usize) = 0;
         let mut utf8 = core::ptr::null_mut();
-        let status = crate::value::mbyte::utf16_to_utf8(wide, -1, &mut utf8);
+        let status = crate::upcalls::reovim_upcall_l0_utf16_to_utf8(wide, -1, &mut utf8);
         if status != 0 {
-            crate::message::semsg_bytes(format!("utf16_to_utf8 failed: {status}").as_bytes());
+            let msg = format!("utf16_to_utf8 failed: {status}");
+            crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
             return;
         }
         reovim_text_strlcpy(dst, utf8, capacity);
@@ -72,6 +72,6 @@ pub unsafe extern "C" fn os_get_hostname(dst: *mut u8, capacity: usize) {
     }
 }
 
-pub(crate) fn os_get_pid() -> i64 {
+pub fn os_get_pid() -> i64 {
     reovim_os_get_pid()
 }

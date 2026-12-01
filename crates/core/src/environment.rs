@@ -4,17 +4,17 @@ pub(crate) use access::reovim_os_setenv;
 pub mod expand;
 pub mod home;
 pub(crate) use home::{reovim_home_replace, reovim_home_replace_save};
-pub mod identity;
+pub use reovim_base::environment_identity as identity;
 pub mod locale;
 pub mod runtime;
 pub mod stdpaths;
-pub mod users;
 #[cfg(windows)]
 pub(crate) use access::reovim_restore_env_var;
 pub(crate) use access::{reovim_env_init, reovim_os_env_exists, reovim_os_unsetenv};
 pub(crate) use access::{reovim_os_getenv, reovim_os_getenv_noalloc};
 pub(crate) use expand::reovim_expand_env;
 pub(crate) use identity::reovim_os_get_pid;
+pub use reovim_base::environment_users as users;
 pub(crate) use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
 pub(crate) use stdpaths::{
     reovim_get_appname, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var,

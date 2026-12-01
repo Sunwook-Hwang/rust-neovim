@@ -1,5 +1,5 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
-pub(crate) mod attributes;
+pub(crate) use reovim_base::filesystem_attributes as attributes;
 pub mod buffered;
 pub(crate) mod descriptors;
 #[cfg(unix)]

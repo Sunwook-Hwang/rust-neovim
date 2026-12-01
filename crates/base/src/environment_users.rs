@@ -51,9 +51,9 @@ struct Passwd {
     pw_expire: isize,
 }
 
-use crate::ffi::libc_ext::snprintf;
+use crate::libc_ext::snprintf;
 #[cfg(unix)]
-use crate::ffi::libc_ext::{endpwent, getpwent, getpwnam, getpwuid, getuid, setpwent};
+use crate::libc_ext::{endpwent, getpwent, getpwnam, getpwuid, getuid, setpwent};
 
 static mut USERS: GArray = GArray {
     len: 0,
@@ -120,11 +120,11 @@ unsafe fn windows_names(users: *mut GArray) {
         {
             for i in 0..count as usize {
                 let mut name = ptr::null_mut();
-                let status = crate::value::mbyte::utf16_to_utf8(*info.add(i), -1, &mut name);
+                let status =
+                    crate::upcalls::reovim_upcall_l0_utf16_to_utf8(*info.add(i), -1, &mut name);
                 if status != 0 {
-                    crate::message::semsg_bytes(
-                        format!("utf16_to_utf8 failed: {status}").as_bytes(),
-                    );
+                    let msg = format!("utf16_to_utf8 failed: {status}");
+                    crate::upcalls::reovim_upcall_l0_semsg_bytes(msg.as_ptr(), msg.len());
                     break;
                 }
                 reovim_add_user(users, name, false);
@@ -151,7 +151,8 @@ unsafe extern "C" fn reovim_os_get_usernames(users: *mut GArray) -> i32 {
                 reovim_add_user(users, (*user).pw_name, true);
             }
             endpwent();
-            let remote = super::access::reovim_os_getenv_noalloc(c"USER".as_ptr().cast());
+            let remote =
+                crate::upcalls::reovim_upcall_l0_os_getenv_noalloc(c"USER".as_ptr().cast());
             if !remote.is_null() && *remote != 0 {
                 let name = CStr::from_ptr(remote.cast());
                 if !names(&*users)
@@ -194,7 +195,7 @@ static USER_LOOKUP_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::
 
 static CACHED_CURRENT_USER: std::sync::OnceLock<(u32, Vec<u8>, bool)> = std::sync::OnceLock::new();
 
-pub(crate) unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
+pub unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
     if out.is_null() || size == 0 {
         return 0;
     }
@@ -227,7 +228,7 @@ pub(crate) unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize
     unsafe { reovim_os_get_uname(uid, out, size) }
 }
 
-pub(super) unsafe extern "C" fn reovim_os_get_userdir(name: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn reovim_os_get_userdir(name: *const u8) -> *mut u8 {
     unsafe {
         #[cfg(unix)]
         if !name.is_null() && *name != 0 {
@@ -336,7 +337,7 @@ pub unsafe extern "C" fn entry_match_user(name: *const u8) -> i32 {
 mod tests {
     #[test]
     fn rs_176_username_is_cached_once() {
-        let src = include_str!("users.rs")
+        let src = include_str!("environment_users.rs")
             .split("mod tests {")
             .next()
             .unwrap();

@@ -106,3 +106,35 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_exepath(buf: *mut u8, size: 
     // SAFETY: caller upholds `reovim_os_exepath` buffer and size contract.
     unsafe { crate::filesystem::operations::reovim_os_exepath(buf, size) }
 }
+
+/// # Safety
+/// Forwards `reovim_os_getenv_noalloc` for `reovim-base::environment_users`.
+#[unsafe(export_name = "reovim_upcall_l0_os_getenv_noalloc")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_os_getenv_noalloc(name: *const u8) -> *const u8 {
+    // SAFETY: caller upholds NUL-terminated `name` pointer contract.
+    unsafe { crate::environment::access::reovim_os_getenv_noalloc(name) }
+}
+
+/// # Safety
+/// `ptr` must point to `len` readable bytes (UTF-8 error message for `semsg_bytes`).
+#[unsafe(export_name = "reovim_upcall_l0_semsg_bytes")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize) {
+    // SAFETY: caller guarantees `ptr` addresses `len` readable bytes.
+    unsafe {
+        let bytes = core::slice::from_raw_parts(ptr, len);
+        crate::message::semsg_bytes(bytes);
+    }
+}
+
+/// # Safety
+/// Forwards `utf16_to_utf8` for `reovim-base::environment_{identity,users}` on Windows.
+#[cfg(windows)]
+#[unsafe(export_name = "reovim_upcall_l0_utf16_to_utf8")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l0_utf16_to_utf8(
+    input: *const u16,
+    length: i32,
+    output: *mut *mut u8,
+) -> i32 {
+    // SAFETY: caller upholds `utf16_to_utf8` buffer contract.
+    unsafe { crate::value::mbyte::utf16_to_utf8(input, length, output) }
+}

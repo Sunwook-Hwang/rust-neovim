@@ -380,6 +380,14 @@ const _: () = {
         crate::upcall_exports_l2::reovim_upcall_l2_mf_ml_open_file;
     let _: unsafe extern "C-unwind" fn(i32) = reovim_storage::upcalls::reovim_upcall_l2_mf_error;
     let _: unsafe extern "C-unwind" fn(i32) = crate::upcall_exports_l2::reovim_upcall_l2_mf_error;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> *const u8 =
+        reovim_base::upcalls::reovim_upcall_l0_os_getenv_noalloc;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> *const u8 =
+        crate::upcall_exports_l0::reovim_upcall_l0_os_getenv_noalloc;
+    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
+        reovim_base::upcalls::reovim_upcall_l0_semsg_bytes;
+    let _: unsafe extern "C-unwind" fn(*const u8, usize) =
+        crate::upcall_exports_l0::reovim_upcall_l0_semsg_bytes;
 };
 
 // L10 `reovim-steel` startup & Ex/eval/API upcalls.

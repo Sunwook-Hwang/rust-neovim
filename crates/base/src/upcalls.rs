@@ -47,4 +47,15 @@ unsafe extern "C-unwind" {
     );
     /// `reovim_os_exepath(buf, size)` callback for `logging_trace`.
     pub fn reovim_upcall_l0_os_exepath(buf: *mut u8, size: *mut usize) -> i32;
+    /// `reovim_os_getenv_noalloc(name)` callback for `environment_users`.
+    pub fn reovim_upcall_l0_os_getenv_noalloc(name: *const u8) -> *const u8;
+    /// `semsg_bytes(ptr, len)` callback for `environment_{identity,users}` on Windows.
+    pub fn reovim_upcall_l0_semsg_bytes(ptr: *const u8, len: usize);
+    /// `utf16_to_utf8(...)` callback for `environment_{identity,users}` on Windows.
+    #[cfg(windows)]
+    pub fn reovim_upcall_l0_utf16_to_utf8(
+        input: *const u16,
+        length: i32,
+        output: *mut *mut u8,
+    ) -> i32;
 }
