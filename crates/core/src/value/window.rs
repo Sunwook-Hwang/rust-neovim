@@ -334,8 +334,6 @@ pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
 pub(super) use crate::input::mapping::retired::reovim_mapping_host;
 pub(super) use crate::input::os::retired::reovim_os_input_host;
 pub(super) use crate::message::retired::reovim_message_core_host;
-pub(super) use crate::regex::reovim_regex_boundary_host;
-pub(super) use crate::regex::reovim_regex_host;
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
 pub(super) use crate::storage::buffer_retired::reovim_storage_buffer_host;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;

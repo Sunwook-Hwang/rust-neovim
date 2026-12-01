@@ -641,7 +641,7 @@ pub(super) unsafe fn entry_buf_enter() {
 
 pub(super) unsafe fn entry_first_error() {
     unsafe {
-        crate::quickfix::retired::qf_jump(ptr::null_mut(), 0, 0, 0);
+        crate::upcalls_l3::reovim_upcall_l3_qf_jump(ptr::null_mut(), 0, 0, 0);
     }
 }
 

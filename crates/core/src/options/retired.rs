@@ -24,7 +24,6 @@ pub(crate) use crate::options::option_retired::p_vfile;
 use crate::runtime::retired::exestack;
 use crate::runtime::retired::script_items;
 use crate::screen::retired::reovim_screen_host;
-use crate::search::patterns::retired::reovim_search_host;
 use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::KeyStuffed;
 use crate::startup::globals_retired::KeyTyped;
@@ -211,7 +210,6 @@ pub(crate) use crate::startup::globals_retired::ve_flags;
 use crate::startup::globals_retired::wild_menu_showing;
 use crate::startup::globals_retired::wim_flags;
 use crate::startup::globals_retired::wop_flags;
-use crate::syntax::reovim_syntax_host;
 use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
@@ -252,7 +250,7 @@ pub(crate) unsafe extern "C" fn sb_text_start_cmdline() {
     }
 }
 pub(crate) use crate::popupmenu::retired::pum_redraw;
-pub(super) use crate::spell::incoming::reovim_spell_compile_cap_direct;
+pub(super) use crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap as reovim_spell_compile_cap_direct;
 pub(crate) unsafe extern "C" fn viml_pexpr_free_ast(a0: crate::completion::CommandExprAst) {
     unsafe {
         crate::viml::expressions::retired::viml_pexpr_free_ast(core::mem::transmute::<
@@ -282,10 +280,10 @@ pub(crate) unsafe extern "C" fn xmalloc(a0: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(a0).cast() }
 }
 pub(crate) unsafe extern "C" fn last_search_pattern() -> *mut u8 {
-    unsafe { crate::search::patterns::retired::entry_last_search_pattern() }
+    unsafe { crate::upcalls_l3::reovim_upcall_l3_last_search_pattern() }
 }
 pub(crate) unsafe extern "C" fn last_search_pattern_len() -> usize {
-    unsafe { crate::search::patterns::retired::entry_last_search_pattern_len() }
+    unsafe { crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len() }
 }
 pub(crate) unsafe extern "C" fn backslash_halve_save(a0: *const u8) -> *mut u8 {
     unsafe { crate::value::expression::text::retired::entry_backslash_halve_save(a0) }
@@ -409,7 +407,7 @@ pub(crate) unsafe extern "C" fn expand_tags(
     a2: *mut i32,
     a3: *mut *mut *mut u8,
 ) -> i32 {
-    unsafe { crate::tag::retired::expand_tags(a0, a1, a2, a3) }
+    unsafe { crate::upcalls_l3::reovim_upcall_l3_expand_tags(a0, a1, a2, a3) }
 }
 pub(crate) use crate::runtime::retired::c_expand_packadd_dir as ExpandPackAddDir;
 pub(crate) use crate::runtime::retired::c_expand_rt_dir as ExpandRTDir;
@@ -2673,10 +2671,7 @@ impl OptionHost {
     pub(crate) fn screen(&self) -> *const crate::screen::ScreenHost {
         (&raw const reovim_screen_host).cast()
     }
-    #[inline(always)]
-    pub(crate) fn completion_syntax(&self) -> *const crate::syntax::SyntaxHost {
-        (&raw const reovim_syntax_host).cast()
-    }
+
     #[inline(always)]
     pub(crate) fn completion_error_off(&self) -> *mut i32 {
         (&raw mut emsg_off).cast()
@@ -2693,10 +2688,7 @@ impl OptionHost {
     pub(crate) fn completion_smart_case(&self) -> *const i32 {
         ((&raw mut p_scs).cast_const()).cast()
     }
-    #[inline(always)]
-    pub(crate) fn completion_search(&self) -> *const crate::search::patterns::SearchHost {
-        &raw const reovim_search_host
-    }
+
     #[inline(always)]
     pub(crate) fn completion_special_contexts(&self) -> *const i32 {
         COMPLETION_SPECIAL_CONTEXTS.as_ptr()

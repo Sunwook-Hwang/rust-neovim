@@ -209,7 +209,7 @@ pub unsafe fn state() -> *const crate::input::state::StateHost {
 }
 
 pub unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
-    unsafe { (*option()).completion_syntax() }
+    &raw const crate::syntax::reovim_syntax_host
 }
 
 pub unsafe fn user_function()

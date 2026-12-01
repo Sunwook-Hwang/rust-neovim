@@ -5816,7 +5816,7 @@ pub(crate) mod direct {
     use super::reovim_syn_maybe_enable;
 
     pub(crate) unsafe fn syn_maybe_enable() {
-        unsafe { reovim_syn_maybe_enable(crate::host_tables::syntax()) }
+        unsafe { reovim_syn_maybe_enable(&raw const crate::syntax::reovim_syntax_host) }
     }
 }
 

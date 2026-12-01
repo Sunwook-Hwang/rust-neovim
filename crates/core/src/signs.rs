@@ -8,7 +8,6 @@ use crate::{
     highlight_group::{self, GroupHost},
     maps::{self, Map},
     options::OptionHost,
-    regex::RegexHost,
     screen::{self, ScreenHost},
     value::{self, Dict, List, ValueHost},
 };
@@ -78,10 +77,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn options(&self) -> *const OptionHost {
         (&raw const retired::reovim_option_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn regex(&self) -> *const RegexHost {
-        (&raw const retired::reovim_regex_host).cast()
     }
     #[inline(always)]
     pub(crate) fn values(&self) -> *const ValueHost {
@@ -338,8 +333,8 @@ unsafe fn init_sign_text(
             }
             s = s.add(1);
         }
-        let r = &*h.regex();
-        let arabic = *r.arabic_shape() != 0 && *r.terminal_bidi() == 0;
+        let arabic = *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
+            && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0;
         let o = &*h.options();
         let mut cells = 0i32;
         s = text;
@@ -351,7 +346,15 @@ unsafe fn init_sign_text(
                 &mut length,
                 &mut code,
                 |c| !(h.first_break())(32, c),
-                |a, b, state| crate::grapheme::composes(a, b, state, r.grapheme_break(), arabic),
+                |a, b, state| {
+                    crate::grapheme::composes(
+                        a,
+                        b,
+                        state,
+                        crate::grapheme::utf8proc_grapheme_break_stateful,
+                        arabic,
+                    )
+                },
                 |p, len| {
                     crate::grid::controller::abi::reovim_grid_schar_from_buf(
                         p,

@@ -187,10 +187,10 @@ pub(super) use crate::paths::retired::{
     entry_expand_wildcards as expand_wildcards, entry_free_wild as FreeWild,
     entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
 };
-pub(crate) use crate::spell::retired::entry_spell_delete_wordlist as spell_delete_wordlist;
 pub(super) use crate::startup::globals_retired::NameBuff;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;
 pub(super) use crate::ui::retired::ui_flush;
+pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
 pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_str as get_vim_var_str, entry_set_vim_var_string as set_vim_var_string,
 };

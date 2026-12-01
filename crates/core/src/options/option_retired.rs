@@ -106,7 +106,7 @@ pub(super) unsafe extern "C" fn free_operatorfunc_option() {
     }
 }
 #[cfg(feature = "exitfree")]
-pub(super) use crate::tag::retired::free_tagfunc_option;
+pub(super) use crate::upcalls_l3::reovim_upcall_l3_free_tagfunc_option as free_tagfunc_option;
 #[cfg(feature = "exitfree")]
 pub(super) unsafe extern "C" fn free_findfunc_option() {
     unsafe { crate::command::ex_docmd_retired::free_findfunc_option() }
@@ -270,9 +270,9 @@ pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut
             0 => crate::input::complete::retired::set_buflocal_cpt_callbacks(buffer),
             1 => crate::input::complete::retired::set_buflocal_cfu_callback(buffer),
             2 => crate::input::complete::retired::set_buflocal_ofu_callback(buffer),
-            3 => crate::tag::retired::set_buflocal_tfu_callback(buffer),
+            3 => crate::upcalls_l3::reovim_upcall_l3_set_buflocal_tfu_callback(buffer),
             _ => {
-                crate::spell::retired::entry_compile_cap_prog(
+                crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(
                     buffer.cast::<u8>().add(BUFFER_SYNBLOCK).cast(),
                 );
             }

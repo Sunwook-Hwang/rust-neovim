@@ -15,7 +15,6 @@ use crate::fold::retired::reovim_fold_query_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::reovim_os_input_host;
-use crate::regex::reovim_regex_boundary_host;
 use crate::storage::change::retired::reovim_storage_change_host;
 use crate::storage::memfile::reovim_memfile_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
@@ -508,7 +507,7 @@ export!(reovim_did_set_messagesopt, (_args:*mut OptionSet) -> *const u8, h, {
     if h.messages_changed() == 0 { h.invalid_argument() } else { ptr::null() }
 });
 export!(reovim_did_set_mkspellmem, (_args:*mut OptionSet) -> *const u8, h, {
-    if crate::spell::retired::entry_spell_check_msm() == 0 { h.invalid_argument() } else { ptr::null() }
+    if crate::upcalls_l3::reovim_upcall_l3_spell_check_msm() == 0 { h.invalid_argument() } else { ptr::null() }
 });
 export!(reovim_did_set_selection, (args:*mut OptionSet) -> *const u8, h, {
     let error = reovim_did_set_str_generic(args, h);
@@ -557,7 +556,7 @@ export!(reovim_did_set_signcolumn, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 export!(reovim_did_set_spellsuggest, (_args:*mut OptionSet) -> *const u8, h, {
-    if crate::spell::retired::entry_spell_check_sps() == 0 { h.invalid_argument() } else { ptr::null() }
+    if crate::upcalls_l3::reovim_upcall_l3_spell_check_sps() == 0 { h.invalid_argument() } else { ptr::null() }
 });
 export!(reovim_did_set_verbosefile, (_args:*mut OptionSet) -> *const u8, h, {
     h.verbose_stop();
@@ -762,7 +761,7 @@ unsafe fn set_variable_tabstops(
             return h.invalid_argument();
         }
         let old = *slot;
-        if !crate::regex::reovim_tabstop_set(value, slot, INDENT) {
+        if !crate::upcalls_l3::reovim_upcall_l3_tabstop_set(value, slot) {
             return h.invalid_argument();
         }
         crate::allocation::xfree(old.cast());
@@ -2336,11 +2335,11 @@ export!(reovim_didset_options2, () -> (), h, {
     let buffer = *w.current_buf();
     let soft = field::<*mut i32>(buffer,BUFFER_SOFT_TABSTOPS);
     crate::allocation::xfree((*soft).cast());
-    crate::regex::reovim_tabstop_set(load(buffer,BUFFER_SOFT_TABSTOP_TEXT),soft,INDENT);
+    crate::upcalls_l3::reovim_upcall_l3_tabstop_set(load(buffer,BUFFER_SOFT_TABSTOP_TEXT),soft);
     let buffer = *w.current_buf();
     let hard = field::<*mut i32>(buffer,BUFFER_TABSTOPS);
     crate::allocation::xfree((*hard).cast());
-    crate::regex::reovim_tabstop_set(load(buffer,BUFFER_TABSTOP_TEXT),hard,INDENT);
+    crate::upcalls_l3::reovim_upcall_l3_tabstop_set(load(buffer,BUFFER_TABSTOP_TEXT),hard);
 });
 
 export!(reovim_parse_winhl_opt, (value:*const u8, window:*mut c_void) -> bool, h, {
@@ -2865,8 +2864,8 @@ export!(reovim_vimrc_found, (filename:*mut u8, environment:*mut u8) -> (), h, {
 });
 export!(reovim_did_set_xhistory, (args:*mut OptionSet) -> *const u8, h, {
     let variable = (*args).variable.cast::<i64>();
-    if variable == QUICKFIX_HISTORY { crate::quickfix::retired::qf_resize_stack(*QUICKFIX_HISTORY as i32); }
-    else { crate::quickfix::retired::ll_resize_stack((*args).window,*variable as i32); }
+    if variable == QUICKFIX_HISTORY { crate::upcalls_l3::reovim_upcall_l3_qf_resize_stack(*QUICKFIX_HISTORY as i32); }
+    else { crate::upcalls_l3::reovim_upcall_l3_ll_resize_stack((*args).window,*variable as i32); }
     ptr::null()
 });
 export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::value::Callback) -> i32, h, {
@@ -3370,8 +3369,8 @@ export!(reovim_set_tty_option, (name:*const u8,value:*mut u8) -> bool, h, {
 export!(reovim_didset_options, () -> (), h, {
     h.init_chartab();
     reovim_didset_string_options(h);
-    crate::spell::retired::entry_spell_check_msm();
-    crate::spell::retired::entry_spell_check_sps();
+    crate::upcalls_l3::reovim_upcall_l3_spell_check_msm();
+    crate::upcalls_l3::reovim_upcall_l3_spell_check_sps();
     h.compile_spell_cap(load(*(*h.windows()).current_win(),crate::value::window::WIN_SYNTAX));
     h.spell_option();
     reovim_did_set_cedit(ptr::null_mut(),h);
@@ -3489,7 +3488,7 @@ export!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
             *text = if saved.is_null() { h.empty() } else { duplicate_option_text(h,bytes(saved)) };
             let array = field::<*mut i32>(buffer,BUFFER_SOFT_TABSTOPS);
             free((*array).cast());
-            if !(*text).is_null() && *text != h.empty() { crate::regex::reovim_tabstop_set(*text,array,INDENT); }
+            if !(*text).is_null() && *text != h.empty() { crate::upcalls_l3::reovim_upcall_l3_tabstop_set(*text,array); }
             else { *array = ptr::null_mut(); }
             buffer = load(buffer,crate::value::window::BUFFER_NEXT);
         }
@@ -3903,7 +3902,7 @@ unsafe fn apply_buffer_option_operations(h: &OptionHost, buffer: *mut c_void) {
                 7 => {
                     let value = *operation.source.cast::<*mut u8>();
                     if !value.is_null() && value != h.empty() {
-                        crate::regex::reovim_tabstop_set(value, destination.cast(), INDENT);
+                        crate::upcalls_l3::reovim_upcall_l3_tabstop_set(value, destination.cast());
                     } else {
                         *destination.cast::<*mut i32>() = ptr::null_mut();
                     }
@@ -3927,7 +3926,7 @@ unsafe fn copy_buffer_tabstops(buffer: *mut c_void) {
         let value = *VARIABLE_TABSTOPS_GLOBAL;
         let array = field::<*mut i32>(buffer, BUFFER_TABSTOPS);
         if !value.is_null() && *value != 0 && (*array).is_null() {
-            crate::regex::reovim_tabstop_set(value, array, INDENT);
+            crate::upcalls_l3::reovim_upcall_l3_tabstop_set(value, array);
         } else {
             *array = ptr::null_mut();
         }

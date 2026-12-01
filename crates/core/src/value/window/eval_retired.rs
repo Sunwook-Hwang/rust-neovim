@@ -10,11 +10,14 @@ use crate::ffi::libc_ext::__errno_location;
 use crate::ffi::libc_ext::__error;
 use crate::ffi::libc_ext::{iconv, iconv_close, time};
 use crate::maps::{Map, Set, reovim_set_destroy};
-use crate::quickfix::retired::{copy_loclist_stack, qf_free_all};
 use crate::script::api_object::ApiString;
 use crate::ui::retired::{
     ui_call_win_external_pos, ui_call_win_float_pos, ui_call_win_hide, ui_call_win_pos,
     ui_call_win_viewport, ui_call_win_viewport_margins,
+};
+use crate::upcalls_l3::{
+    reovim_upcall_l3_copy_loclist_stack as copy_loclist_stack,
+    reovim_upcall_l3_qf_free_all as qf_free_all,
 };
 use core::{ffi::c_void, ptr};
 
@@ -1160,11 +1163,11 @@ unsafe extern "C" fn alist_unlink(a0: *mut c_void) {
     unsafe { crate::arglist::retired::alist_unlink(a0.cast()) }
 }
 unsafe extern "C" fn tagstack_clear_entry(a0: *mut c_void) {
-    unsafe { crate::tag::retired::tagstack_clear_entry(a0.cast()) }
+    unsafe { crate::upcalls_l3::reovim_upcall_l3_tagstack_clear_entry(a0) }
 }
 use crate::input::buffer::retired::typebuf_maplen;
 unsafe extern "C" fn qf_view_result(a0: bool) {
-    unsafe { crate::quickfix::retired::qf_view_result(a0) }
+    unsafe { crate::upcalls_l3::reovim_upcall_l3_qf_view_result(a0) }
 }
 unsafe extern "C" fn home_replace_save(a0: *mut c_void, a1: *const u8) -> *mut u8 {
     unsafe { crate::environment::home::home_replace_save_c(a0.cast_const().cast(), a1) }
@@ -1207,7 +1210,7 @@ unsafe extern "C" fn buf_check_timestamp(a0: *mut c_void) -> i32 {
     unsafe { crate::fileio::retired::c_buf_check_timestamp(a0) }
 }
 unsafe extern "C" fn parse_spelllang(a0: *mut c_void) -> *mut u8 {
-    unsafe { crate::spell::retired::entry_parse_spelllang(a0) }
+    unsafe { crate::upcalls_l3::reovim_upcall_l3_parse_spelllang(a0) }
 }
 unsafe extern "C" fn prep_exarg(a0: *mut c_void, a1: *const c_void) {
     unsafe { crate::fileio::retired::c_prep_exarg(a0.cast(), a1) }

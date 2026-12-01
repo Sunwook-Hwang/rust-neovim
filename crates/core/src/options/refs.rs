@@ -116,9 +116,6 @@ pub(crate) const MAGIC: *const i32 =
 pub(crate) const NEED_TITLE: *mut bool = (&raw mut crate::options::retired::need_maketitle).cast();
 /// `&stl_syntax`
 pub(crate) const TITLE_SYNTAX: *mut i32 = (&raw mut crate::options::retired::stl_syntax).cast();
-/// `&reovim_indent_host`
-pub(crate) const INDENT: *const crate::regex::IndentHost =
-    (&raw const crate::value::indent::retired::reovim_indent_host).cast();
 /// `&p_ea`
 pub(crate) const EQUALALWAYS: *const i32 =
     ((&raw mut crate::options::retired::p_ea).cast_const()).cast();

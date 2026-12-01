@@ -453,7 +453,7 @@ impl CompleteHost {
                 self.search_options(),
                 self.last_pattern(),
                 ptr::null_mut(),
-                (*self.options()).completion_search(),
+                &raw const crate::search::patterns::retired::reovim_search_host,
             )
         }
     }
@@ -699,7 +699,7 @@ impl CompleteHost {
                 pattern,
                 *self.ignore_case(),
                 *self.smart_case(),
-                (*self.options()).completion_search(),
+                &raw const crate::search::patterns::retired::reovim_search_host,
             )
         }
     }
@@ -841,7 +841,7 @@ impl CompleteHost {
                 position,
                 direction,
                 pattern,
-                (*self.options()).completion_search(),
+                &raw const crate::search::patterns::retired::reovim_search_host,
             )
         }
     }

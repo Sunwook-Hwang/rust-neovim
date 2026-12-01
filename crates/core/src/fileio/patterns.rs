@@ -4,8 +4,11 @@ use crate::{
     foundations::memory_retired::reovim_allocation_host,
     options::reovim_copy_option_part,
     paths::retired::reovim_native_path_host,
-    regex::{reovim_vim_regcomp, reovim_vim_regexec_string},
     text::{length, reovim_text_chartab},
+    upcalls_l3::{
+        reovim_upcall_l3_vim_regcomp as reovim_vim_regcomp,
+        reovim_upcall_l3_vim_regexec_string as reovim_vim_regexec_string,
+    },
     value::abi_types::{Match, Prog},
 };
 use core::{ptr, slice};
@@ -168,21 +171,19 @@ impl PatternHost {
     ) -> bool {
         unsafe {
             let options = &super::retired::REOVIM_OPTION_HOST.0;
-            let regex = &raw const crate::regex::reovim_regex_host;
             let mut m: Match = core::mem::zeroed();
             m.ic = *options.file_ignore_case() != 0;
             m.prog = if prog.is_null() {
-                reovim_vim_regcomp(pat, 1, regex)
+                reovim_vim_regcomp(pat, 1)
             } else {
                 *prog
             };
             let ok = !m.prog.is_null()
                 && if dirs != 0 {
-                    reovim_vim_regexec_string(&mut m, full, 0, false, regex)
-                        || (!short.is_null()
-                            && reovim_vim_regexec_string(&mut m, short, 0, false, regex))
+                    reovim_vim_regexec_string(&mut m, full, 0, false)
+                        || (!short.is_null() && reovim_vim_regexec_string(&mut m, short, 0, false))
                 } else {
-                    reovim_vim_regexec_string(&mut m, tail, 0, false, regex)
+                    reovim_vim_regexec_string(&mut m, tail, 0, false)
                 };
             if prog.is_null() {
                 options.completion_free_regex(m.prog);
@@ -233,7 +234,6 @@ impl PatternHost {
     unsafe fn compile_list(&self, mut list: *mut u8, scratch: *mut u8, cap: usize) -> FilePatList {
         unsafe {
             let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes().to_vec();
-            let regex = &raw const crate::regex::reovim_regex_host;
             let mut progs = Vec::new();
             while *list != 0 {
                 reovim_copy_option_part(
@@ -248,7 +248,7 @@ impl PatternHost {
                 if pat.is_null() {
                     break;
                 }
-                progs.push((reovim_vim_regcomp(pat, 1, regex), i32::from(dirs)));
+                progs.push((reovim_vim_regcomp(pat, 1), i32::from(dirs)));
                 reovim_xfree(pat.cast(), &raw const reovim_allocation_host);
             }
             FilePatList { key, progs }

@@ -41,9 +41,10 @@ pub(super) struct Replacement {
 }
 use crate::command::ex_cmds_retired::retired_sub_get_replacement;
 use crate::ffi::libc_ext::qsort;
-use crate::search::patterns::retired::{
-    entry_get_search_pattern, entry_get_substitute_pattern,
-    entry_search_was_last_used as search_was_last_used,
+use crate::upcalls_l3::{
+    reovim_upcall_l3_get_search_pattern as entry_get_search_pattern,
+    reovim_upcall_l3_get_substitute_pattern as entry_get_substitute_pattern,
+    reovim_upcall_l3_search_was_last_used as search_was_last_used,
 };
 use crate::version::retired::longVersion;
 unsafe extern "C" fn get_search_pattern(p: *mut Pattern) {

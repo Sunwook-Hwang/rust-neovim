@@ -2842,12 +2842,11 @@ unsafe fn filtered(text: *const u8, h: &Host) -> bool {
         if (*h.filter_match()).prog.is_null() {
             return false;
         }
-        let matched = crate::regex::reovim_vim_regexec_string(
+        let matched = crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(
             h.filter_match(),
             text,
             0,
             false,
-            &raw const crate::regex::reovim_regex_host,
         );
         if *h.filter_force() { matched } else { !matched }
     }

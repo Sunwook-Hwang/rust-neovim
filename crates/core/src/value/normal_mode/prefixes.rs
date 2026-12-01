@@ -59,7 +59,7 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
                 if crate::search::patterns::reovim_current_search(
                     (*cap).count_one,
                     key == i32::from(b'n'),
-                    (*m.options()).completion_search(),
+                    &raw const crate::search::patterns::retired::reovim_search_host,
                 ) == 0
                 {
                     clearopbeep(h, oa.cast());

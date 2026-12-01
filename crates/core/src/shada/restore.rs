@@ -49,10 +49,12 @@ pub(super) struct Layout {
 }
 use crate::command::ex_cmds_retired::{retired_sub_get_replacement, retired_sub_set_replacement};
 use crate::paths::retired::entry_path_try_shorten_fname as path_try_shorten_fname;
-use crate::search::patterns::retired::{
-    entry_get_search_pattern, entry_get_substitute_pattern,
-    entry_set_last_used_pattern as set_last_used_pattern, entry_set_search_pattern,
-    entry_set_substitute_pattern,
+use crate::upcalls_l3::{
+    reovim_upcall_l3_get_search_pattern as entry_get_search_pattern,
+    reovim_upcall_l3_get_substitute_pattern as entry_get_substitute_pattern,
+    reovim_upcall_l3_set_last_used_pattern as set_last_used_pattern,
+    reovim_upcall_l3_set_search_pattern as entry_set_search_pattern,
+    reovim_upcall_l3_set_substitute_pattern as entry_set_substitute_pattern,
 };
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::typval_retired::reovim_value_host;

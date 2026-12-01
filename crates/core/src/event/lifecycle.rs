@@ -63,14 +63,11 @@ pub unsafe extern "C" fn reovim_event_teardown(
     main_loop: *mut c_void,
     events: *mut c_void,
 ) -> bool {
-    crate::regex::dump_regcomp_stats_if_requested();
-    crate::search::patterns::dump_search_index_stats();
-    crate::regex::dump_regex_ic_stats();
+    // SAFETY: Exit-time L3 stats dump has no preconditions.
+    unsafe { crate::upcalls_l3::reovim_upcall_l3_dump_exit_stats() };
     crate::upcalls_l8_l9::lsp_dump_send_stats();
-    crate::regex::dump_nfa_prefilter_stats();
     crate::popupmenu::dump_pum_width_stats();
     crate::script::lua_abi::dump_lua_hotpath_stats();
-    crate::fuzzy::dump_fuzzy_stats();
     crate::value::indent::dump_breakindent_stats();
     #[cfg(feature = "steel")]
     crate::runtime::steel_loader::dump_require_stats();

@@ -387,7 +387,8 @@ unsafe fn buf_spname(h: &WindowHost, buffer: *mut c_void) -> *mut u8 {
         let kind = load::<*const u8>(buffer, super::BUFFER_BUFTYPE);
         if *kind == b'q' {
             return h.buffer_label(i32::from(
-                load::<i32>(buffer, crate::value::window::BUF_NUMBER) != crate::quickfix::retired::qf_stack_get_bufnr(),
+                load::<i32>(buffer, crate::value::window::BUF_NUMBER)
+                    != crate::upcalls_l3::reovim_upcall_l3_qf_stack_get_bufnr(),
             ));
         }
         let name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);

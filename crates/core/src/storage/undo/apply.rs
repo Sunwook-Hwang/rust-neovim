@@ -139,8 +139,9 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                     event,
                     c.views(),
                 );
-                if crate::spell::retired::entry_spell_check_window(*(*u.window()).current_win())
-                    && bottom <= (*state(current(u), u)).count
+                if crate::upcalls_l3::reovim_upcall_l3_spell_check_window(
+                    *(*u.window()).current_win(),
+                ) && bottom <= (*state(current(u), u)).count
                 {
                     retired::redrawWinline(*(*u.window()).current_win(), bottom);
                 }

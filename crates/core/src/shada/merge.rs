@@ -35,9 +35,9 @@ pub(super) struct WriterState {
     pub files: Map,
 }
 use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
-use crate::search::patterns::retired::{
-    entry_get_search_pattern_timestamp as get_search_pattern_timestamp,
-    entry_search_pattern_cleared as search_pattern_cleared,
+use crate::upcalls_l3::{
+    reovim_upcall_l3_get_search_pattern_timestamp as get_search_pattern_timestamp,
+    reovim_upcall_l3_search_pattern_cleared as search_pattern_cleared,
 };
 fn same_position(a: Mark, b: Mark) -> bool {
     a.position[..2] == b.position[..2]

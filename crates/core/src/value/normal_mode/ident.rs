@@ -243,7 +243,7 @@ unsafe fn find_decl(
     mut flags: i32,
 ) -> bool {
     unsafe {
-        let search = &*(*(*h.messages()).options()).completion_search();
+        let search = &crate::search::patterns::retired::reovim_search_host;
         // Preserve the spelling before moving the cursor, which can replace the cached line.
         let word_chars = crate::value::normal_mode::retired::vim_iswordp(word);
         let mut pattern = Vec::with_capacity(len + 7);
@@ -510,7 +510,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             }
         }
         let m = &*h.messages();
-        let search = &*(*m.options()).completion_search();
+        let search = &crate::search::patterns::retired::reovim_search_host;
         let local: *const u8 = load(*h.current_buf(), 10536_usize);
         let kp = CStr::from_ptr(if *local == 0 { *h.keywordprg() } else { local }.cast())
             .to_bytes()

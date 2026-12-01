@@ -1062,7 +1062,7 @@ unsafe fn clear_mode(h: &ScreenHost) {
 screen_export!(reovim_end_search_hl, () -> (), h, { end_search(); });
 screen_export!(reovim_start_search_hl, () -> (), h, {
     if *HIGHLIGHT_SEARCH == 0 || *NO_HIGHLIGHT_SEARCH { return; }
-    end_search(); crate::search::patterns::reovim_last_pat_prog(SEARCH_MATCH.cast(), (*(*h.messages()).options()).completion_search());
+    end_search(); crate::search::patterns::reovim_last_pat_prog(SEARCH_MATCH.cast(), &raw const crate::search::patterns::retired::reovim_search_host);
     *SEARCH_TIMEOUT = crate::profile::reovim_profile_setlimit(*REDRAW_TIME, crate::os_time::reovim_os_hrtime);
 });
 screen_export!(reovim_recording_mode, (highlight: i32) -> (), h, { recording_mode(h, highlight); });

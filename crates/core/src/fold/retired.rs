@@ -27,8 +27,8 @@ pub(super) use crate::storage::memline::native::{
 };
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
-pub(super) use crate::syntax::entry_syn_get_foldlevel as syn_get_foldlevel;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
+pub(super) use crate::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel as syn_get_foldlevel;
 pub(super) use crate::value::expression::evaluator::retired::eval_foldexpr;
 use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_nr as get_vim_var_nr, entry_get_vim_var_str as get_vim_var_str,

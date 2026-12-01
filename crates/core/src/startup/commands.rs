@@ -6,8 +6,8 @@ use crate::{
     allocation::xfree,
     command::services::do_cmdline_cmd,
     environment::access::os_getenv,
-    quickfix::retired::qf_jump,
     runtime::{estack_pop, estack_push},
+    upcalls_l3::reovim_upcall_l3_qf_jump as qf_jump,
     value::abi_types::ScriptContext,
 };
 use core::ffi::{c_char, c_int};

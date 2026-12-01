@@ -341,27 +341,27 @@ impl OptionHost {
     // ── Direct Spell & API incoming / native exports ────────────────────────
     #[inline]
     pub(crate) unsafe fn spell_language(&self, window: *mut c_void) -> *const u8 {
-        unsafe { crate::spell::incoming::reovim_spell_option_language_direct(window) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_option_language(window) }
     }
     #[inline]
     pub(crate) unsafe fn valid_spellfile(&self, path: *const u8) -> bool {
-        unsafe { crate::spell::incoming::reovim_spell_valid_file_direct(path) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_valid_file(path) }
     }
     #[inline]
     pub(crate) unsafe fn valid_spelllang(&self, path: *const u8) -> bool {
-        unsafe { crate::spell::incoming::reovim_spell_valid_language_direct(path) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_valid_language(path) }
     }
     #[inline]
     pub(crate) unsafe fn spell_option(&self) -> *const u8 {
-        unsafe { crate::spell::incoming::reovim_spell_option_direct() }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_option() }
     }
     #[inline]
     pub(crate) unsafe fn reload_spell(&self) {
-        unsafe { crate::spell::incoming::reovim_spell_reload_direct() }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_reload() }
     }
     #[inline]
     pub(crate) unsafe fn compile_spell_cap(&self, synblock: *mut c_void) -> *const u8 {
-        unsafe { crate::spell::incoming::reovim_spell_compile_cap_direct(synblock) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(synblock) }
     }
     #[inline]
     pub(crate) unsafe fn clear_error(&self, err: *mut ApiError) {
@@ -577,13 +577,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_string_match(&self, text: *mut u8, pattern: *const u8) -> i32 {
-        unsafe {
-            crate::fuzzy::reovim_fuzzy_match_str(
-                text,
-                pattern,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
-            )
-        }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str(text, pattern) }
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_string_convert(
@@ -594,12 +588,11 @@ impl OptionHost {
         functions: bool,
     ) {
         unsafe {
-            crate::fuzzy::reovim_fuzzymatches_to_strmatches(
+            crate::upcalls_l3::reovim_upcall_l3_fuzzymatches_to_strmatches(
                 fuzzy.cast(),
                 matches,
                 count,
                 functions,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
             )
         }
     }
@@ -940,15 +933,15 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn reset_highlight_expansion(&self) {
-        unsafe { crate::syntax::reovim_reset_expand_highlight(self.completion_syntax()) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_reset_expand_highlight() }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_save_search(&self) {
-        unsafe { crate::search::patterns::reovim_save_search_patterns(self.completion_search()) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_save_search_patterns() }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_restore_search(&self) {
-        unsafe { crate::search::patterns::reovim_restore_search_patterns(self.completion_search()) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns() }
     }
     #[inline]
     pub(crate) unsafe fn character(&self, p: *const u8) -> i32 {
@@ -1922,22 +1915,16 @@ impl OptionHost {
         col: i32,
     ) -> i32 {
         unsafe {
-            i32::from(crate::regex::boundaries::reovim_regex_exec(
+            i32::from(crate::upcalls_l3::reovim_upcall_l3_regex_exec(
                 regmatch.cast(),
                 line,
                 col,
-                &raw const reovim_regex_boundary_host,
             ))
         }
     }
     #[inline]
     pub(crate) unsafe fn completion_free_regex(&self, prog: *mut crate::value::abi_types::Prog) {
-        unsafe {
-            crate::regex::boundaries::reovim_regex_free_program(
-                prog.cast(),
-                &raw const reovim_regex_boundary_host,
-            )
-        }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_regex_free_program(prog) }
     }
     #[inline]
     pub(crate) unsafe fn search_parse_modifiers(

@@ -90,7 +90,7 @@ unsafe fn bounds(line: *mut u8, len: i32, m: *mut Match) -> (i32, i32) {
                 line,
                 0,
                 false,
-                crate::host_tables::regex(),
+                &raw const crate::regex::reovim_regex_host,
             ) {
                 if SORT_RX {
                     start = (*m).start[0].offset_from(line) as i32;
@@ -266,7 +266,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                                 arg.add(1),
                                 i32::from(*arg as i8),
                                 1,
-                                crate::host_tables::regex(),
+                                &raw const crate::regex::reovim_regex_host,
                             );
                             if end.is_null() {
                                 break 'sort;
@@ -284,7 +284,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                             pattern_slot(regexp).write(crate::regex::reovim_vim_regcomp(
                                 source,
                                 IDS[4],
-                                crate::host_tables::regex(),
+                                &raw const crate::regex::reovim_regex_host,
                             ));
                             if pattern(regexp).is_null() {
                                 break 'sort;
@@ -513,7 +513,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                                 arg.add(1),
                                 i32::from(*arg as i8),
                                 1,
-                                crate::host_tables::regex(),
+                                &raw const crate::regex::reovim_regex_host,
                             );
                             if end.is_null() {
                                 break 'uniq;
@@ -531,7 +531,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                             pattern_slot(regexp).write(crate::regex::reovim_vim_regcomp(
                                 source,
                                 IDS[4],
-                                crate::host_tables::regex(),
+                                &raw const crate::regex::reovim_regex_host,
                             ));
                             if pattern(regexp).is_null() {
                                 break 'uniq;

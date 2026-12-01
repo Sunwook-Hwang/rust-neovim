@@ -43,7 +43,7 @@ startup!(reovim_set_init_1,(clean:bool),h,{
     reovim_check_options(h);
     crate::value::window::reovim_last_status(false,h.windows());
     reovim_didset_options(h);
-    crate::spell::incoming::reovim_spell_table_init_direct();
+    crate::upcalls_l3::reovim_upcall_l3_spell_table_init();
     initial::reovim_set_init_expand_env();
     if crate::environment::access::reovim_os_env_exists(c"NVIM_NOTTYFAST".as_ptr().cast(),false) {
         reovim_set_option_value_give_err(*indices.add(6),OptionValue{kind:0,data:OptionData{boolean:0}},0,h);

@@ -260,7 +260,7 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                crate::host_tables::regex(),
+                &raw const crate::regex::reovim_regex_host,
             );
             if i32::from(*p as i8) != c {
                 return ptr::null_mut();

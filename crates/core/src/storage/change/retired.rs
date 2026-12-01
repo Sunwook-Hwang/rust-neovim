@@ -77,12 +77,12 @@ pub(super) use crate::input::edit::retired::{
 pub(super) use crate::screen::retired::{
     redraw_buf_status_later, redraw_later, set_must_redraw, showmode,
 };
-pub(super) use crate::search::patterns::retired::{
-    entry_check_linecomment as check_linecomment, entry_linewhite as linewhite,
-    entry_showmatch as showmatch,
-};
-pub(super) use crate::spell::retired::entry_spell_check_window as spell_check_window;
 pub(super) use crate::ui::retired::{ui_active, ui_has};
+pub(super) use crate::upcalls_l3::{
+    reovim_upcall_l3_check_linecomment as check_linecomment,
+    reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
+    reovim_upcall_l3_spell_check_window as spell_check_window,
+};
 pub(super) use crate::value::cindent::retired::{
     native_cin_is_cinword as cin_is_cinword, native_do_c_expr_indent as do_c_expr_indent,
     native_in_cinkeys as in_cinkeys,

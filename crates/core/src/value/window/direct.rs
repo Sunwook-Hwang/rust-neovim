@@ -1630,23 +1630,22 @@ impl WindowHost {
     // --- Syntax, Regex, Extmark, Statusline, Command, ExEval, Runtime, Event, Search ---
     #[inline]
     pub(crate) unsafe fn reset_syntax(&self, w: *mut c_void) {
-        unsafe { crate::syntax::reovim_reset_synblock(w, (*opt_host()).completion_syntax()) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_reset_synblock(w) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_syntax(&self, buffer: *mut c_void) {
         unsafe {
-            let syn = field::<crate::syntax::SynBlock>(buffer, super::BUF_SYNTAX);
-            crate::syntax::reovim_syntax_clear(syn, (*opt_host()).completion_syntax())
+            let syn = field::<c_void>(buffer, super::BUF_SYNTAX);
+            crate::upcalls_l3::reovim_upcall_l3_syntax_clear(syn)
         }
     }
     #[inline]
     pub(crate) unsafe fn regex_compile(&self, pattern: *mut u8) -> *mut c_void {
         unsafe {
             let magic = crate::options::reovim_magic_isset(opt_host());
-            crate::regex::reovim_vim_regcomp(
+            crate::upcalls_l3::reovim_upcall_l3_vim_regcomp(
                 pattern,
                 if magic { RE_MAGIC } else { 0 },
-                &raw const super::reovim_regex_host,
             )
             .cast()
         }
@@ -1654,13 +1653,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn regex_execute(&self, matched: *mut c_void, name: *mut u8) -> bool {
         unsafe {
-            crate::regex::reovim_vim_regexec_string(
-                matched.cast(),
-                name,
-                0,
-                false,
-                &raw const super::reovim_regex_host,
-            )
+            crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(matched.cast(), name, 0, false)
         }
     }
     #[inline]
@@ -1779,7 +1772,7 @@ impl WindowHost {
         count: i32,
     ) {
         unsafe {
-            crate::search::patterns::path::reovim_find_pattern_in_path(
+            crate::upcalls_l3::reovim_upcall_l3_find_pattern_in_path(
                 text,
                 0,
                 len,
@@ -1792,7 +1785,6 @@ impl WindowHost {
                 MAXLNUM,
                 false,
                 false,
-                (*normal_host()).path_search(),
             )
         }
     }
@@ -2048,7 +2040,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn clear_matches(&self, p: *mut c_void) {
         unsafe {
-            crate::matches::abi::reovim_match_clear_matches(p);
+            crate::upcalls_l3::reovim_upcall_l3_match_clear_matches(p);
         }
     }
     #[inline]
@@ -2167,10 +2159,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn free_regex(&self, regex: *mut c_void) {
         unsafe {
-            crate::regex::boundaries::reovim_regex_free_program(
-                regex.cast(),
-                &raw const super::reovim_regex_boundary_host,
-            );
+            crate::upcalls_l3::reovim_upcall_l3_regex_free_program(regex.cast());
         }
     }
     #[inline]
@@ -2354,13 +2343,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn completion_fuzzy_match(&self, name: *mut u8, pattern: *mut u8) -> i32 {
-        unsafe {
-            crate::fuzzy::reovim_fuzzy_match_str(
-                name,
-                pattern,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
-            )
-        }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str(name, pattern) }
     }
     #[inline]
     pub(crate) unsafe fn completion_fuzzy_strings(
@@ -2370,12 +2353,11 @@ impl WindowHost {
         count: i32,
     ) {
         unsafe {
-            crate::fuzzy::reovim_fuzzymatches_to_strmatches(
+            crate::upcalls_l3::reovim_upcall_l3_fuzzymatches_to_strmatches(
                 matches.cast(),
                 strings,
                 count,
                 false,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
             );
         }
     }

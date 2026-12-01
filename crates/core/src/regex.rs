@@ -10,6 +10,7 @@ use reovim_text::regex_cache as cache;
 use reovim_text::regex_equivalence as equivalence;
 mod nfa;
 mod substitute;
+pub(crate) mod upcall_exports;
 use core::{
     ffi::c_void,
     mem::{offset_of, size_of},
@@ -6471,7 +6472,7 @@ pub(crate) mod direct {
     use super::reovim_regtilde;
 
     pub(crate) unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
-        unsafe { reovim_regtilde(source, magic, preview, crate::host_tables::regex()) }
+        unsafe { reovim_regtilde(source, magic, preview, &raw const crate::regex::reovim_regex_host) }
     }
 }
 

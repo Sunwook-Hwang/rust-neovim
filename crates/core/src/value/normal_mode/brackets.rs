@@ -16,7 +16,7 @@ unsafe fn nv_bracket_block(h: &NormalHost, cap: *mut Command, old: *const Positi
         } else {
             (*cap).next
         };
-        let search = (*(*h.messages()).options()).completion_search();
+        let search = &raw const crate::search::patterns::retired::reovim_search_host;
         let find = || {
             let p = patterns::reovim_findmatchlimit(
                 oa.cast(),

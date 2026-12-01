@@ -97,7 +97,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
                 ptr::addr_of_mut!((*e).arg),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                crate::host_tables::regex(),
+                &raw const crate::regex::reovim_regex_host,
             );
             if *cmd == delimiter {
                 *cmd = 0;
@@ -120,7 +120,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             global_error(3);
             return;
         }
-        let rx = crate::host_tables::regex();
+        let rx = &raw const crate::regex::reovim_regex_host;
         if *print.busy() != 0 {
             let line = (*cursor(&*print.operations())).line;
             let matched = crate::regex::reovim_vim_regexec_multi(
