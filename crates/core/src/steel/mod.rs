@@ -35,17 +35,52 @@ pub(crate) use callbacks::{
     call_autocmd_ref, call_lua_ref_compat, call_ref_discard, call_ref_object, call_user_complete,
     object_to_steel, steel_to_object,
 };
-pub(crate) use config_cache::{BINDER_METHOD_GLOBAL, flush_pending_write, startup_cache_scope};
+pub(crate) use config_cache::{BINDER_METHOD_GLOBAL, flush_pending_write};
 #[allow(unused_imports)]
 pub(crate) use runtime::{VmCoreGuard, call_value, eval, global, push_vm_core, shutdown};
 #[allow(unused_imports)]
 pub(crate) use steel::steel_vm::VmCore;
 pub(crate) use steel::{SteelErr, SteelVal};
 
-/// Install the file dispatch hook before startup can source `init.scm`.
+/// Install the file dispatch hook and R1c Steel hook table before startup can source `init.scm`.
 pub(crate) fn register_editor_hooks() {
     snapshot::register_editor_thread();
     crate::runtime::steel_loader::register_file_executor(source_file);
+    crate::script::steel_hooks::register(crate::script::steel_hooks::SteelHooks {
+        free_ref,
+        copy_ref,
+        ref_is_function: |id| ref_value(id).is_some_and(|v| v.is_function()),
+        call_ref_discard,
+        call_ref_object,
+        call_autocmd_ref,
+        call_lua_ref_compat,
+        call_user_complete: |id, pattern, line, column| {
+            call_user_complete(id, pattern, line, column).map_err(|e| error_text(&e))
+        },
+        call_notify_handler: commands::call_notify_handler,
+        execute_on_key: schedule::execute_on_key,
+        invoke_ui_event: core_bindings::invoke_ui_event,
+        load_builtin_plugins,
+        flush_pending_write,
+        enter_startup_cache_scope: config_cache::enter_startup_cache_scope,
+        exit_startup_cache_scope: config_cache::exit_startup_cache_scope,
+        init_defaults: defaults::init_defaults,
+        dump_defaults_stats: defaults::dump_defaults_stats,
+        eval_native_statusline_fn: defaults::eval_native_statusline_fn,
+        intercept_runtime_filetype_lua: filetype::intercept_runtime_filetype_lua,
+        intercept_runtime_vim_script: filetype::intercept_runtime_vim_script,
+        provider_detect: |p, host_prog_set| provider::detect(p, host_prog_set),
+        provider_define_script: provider::define_script,
+        has_lua_override: |name| commands::lua_override_for(name).is_some(),
+        call_lua_override: |name, args, argc, ret| {
+            if let Some(function) = commands::lua_override_for(name) {
+                // SAFETY: caller owns `argc` initialized arguments and writable `ret`.
+                unsafe { commands::call_function(function, args, argc, ret) };
+            }
+        },
+        call_named: commands::call_named,
+        function_exists: commands::function_exists,
+    });
 }
 
 // SAFETY: the source dispatcher gives the editor thread a live C path string.

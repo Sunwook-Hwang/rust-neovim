@@ -346,7 +346,7 @@ impl BufferHost {
             let mut discard =
                 crate::upcalls::reovim_lua_execute_on_key(key, typed, (*(*m).ui()).lua_runtime());
             #[cfg(feature = "steel")]
-            if crate::steel::schedule::execute_on_key(key, typed) {
+            if crate::script::steel_hooks::execute_on_key(key, typed) {
                 discard = true;
             }
             discard
@@ -1486,7 +1486,7 @@ export!(reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     let reference=atoi(buf.as_ptr());if may_repeat {*buffer_hf::repeat_lua()=reference;}
     #[cfg(feature = "steel")]
     if let Some(id)=crate::script::steel_keymap_ref(reference) {
-        crate::steel::call_ref_discard(id,&[]);
+        crate::script::steel_hooks::call_ref_discard(id,&[]);
         return true;
     }
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};h.call_lua(reference,&mut error);

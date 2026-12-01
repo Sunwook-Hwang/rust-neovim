@@ -248,7 +248,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) 
         if (*cmd).steel_reference > 0 {
             // SAFETY: the live command owns these fields through argument construction.
             let options = steel_options((*cmd).name, (*cmd).flags, state(eap, cmd));
-            crate::steel::call_ref_discard((*cmd).steel_reference, &[options]);
+            crate::script::steel_hooks::call_ref_discard((*cmd).steel_reference, &[options]);
             return 0;
         }
         if (*cmd).lua_reference > 0 {

@@ -380,7 +380,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             #[cfg(feature = "steel")]
             let handled = {
                 // SAFETY: `name` is a non-null NUL-terminated path duplicated from `script_name(item)`.
-                crate::steel::filetype::intercept_runtime_filetype_lua(
+                crate::script::steel_hooks::intercept_runtime_filetype_lua(
                     CStr::from_ptr(name.cast()).to_bytes(),
                 )
             };
@@ -397,7 +397,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             #[cfg(feature = "steel")]
             // SAFETY: `name` is checked non-null and NUL-terminated (duplicated script path).
             let handled = !name.is_null()
-                && crate::steel::filetype::intercept_runtime_vim_script(
+                && crate::script::steel_hooks::intercept_runtime_vim_script(
                     CStr::from_ptr(name.cast()).to_bytes(),
                 );
             #[cfg(not(feature = "steel"))]

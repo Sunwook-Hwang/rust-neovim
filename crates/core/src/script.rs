@@ -12,6 +12,7 @@ pub(crate) mod lua_abi;
 pub(crate) mod native;
 #[cfg(feature = "selftest")]
 pub(crate) mod selftest;
+pub(crate) mod steel_hooks;
 
 use core::fmt;
 
@@ -312,7 +313,7 @@ mod lua_refs {
 
 #[cfg(feature = "steel")]
 fn steel_copy_ref(id: i32) -> i32 {
-    crate::steel::copy_ref(id)
+    crate::script::steel_hooks::copy_ref(id)
 }
 #[cfg(not(feature = "steel"))]
 fn steel_copy_ref(_id: i32) -> i32 {
@@ -320,13 +321,13 @@ fn steel_copy_ref(_id: i32) -> i32 {
 }
 #[cfg(feature = "steel")]
 fn steel_free_ref(id: i32) {
-    crate::steel::free_ref(id)
+    crate::script::steel_hooks::free_ref(id)
 }
 #[cfg(not(feature = "steel"))]
 fn steel_free_ref(_id: i32) {}
 #[cfg(feature = "steel")]
 fn steel_call_ref(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
-    crate::steel::call_ref_object(id, args)
+    crate::script::steel_hooks::call_ref_object(id, args)
 }
 #[cfg(not(feature = "steel"))]
 fn steel_call_ref(_id: i32, _args: &[Object]) -> Result<Object, ScriptError> {

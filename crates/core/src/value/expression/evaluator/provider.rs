@@ -116,8 +116,8 @@ unsafe fn steel_define_provider(provider: *const u8) -> bool {
             set
         }
     };
-    let script = match crate::steel::provider::detect(provider, host_prog_set) {
-        Some(prog) => crate::steel::provider::define_script(provider, &prog),
+    let script = match crate::script::steel_hooks::provider_detect(provider, &host_prog_set) {
+        Some(prog) => crate::script::steel_hooks::provider_define_script(provider, &prog),
         None => Some(format!(
             "let g:loaded_{}_provider = 0\n",
             String::from_utf8_lossy(provider)

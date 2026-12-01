@@ -173,7 +173,7 @@ unsafe fn listener_call(
                 args.extend(api_object::api_array(array));
                 if mode == 0 {
                     #[cfg(feature = "steel")]
-                    crate::steel::call_ref_discard(reference, &args);
+                    crate::script::steel_hooks::call_ref_discard(reference, &args);
                     false
                 } else {
                     crate::script::call_reported(ScriptEngine::Steel, reference, &args)

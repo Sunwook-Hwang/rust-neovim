@@ -77,7 +77,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::value::expression::evaluator::userfunc::dump_userfunc_stats();
     crate::value::window::frame::dump_write_copy_stats();
     #[cfg(feature = "steel")]
-    crate::steel::defaults::dump_defaults_stats();
+    crate::script::steel_hooks::dump_defaults_stats();
     crate::runtime::script_bytes::dump_source_stats();
     #[cfg(feature = "steel")]
     crate::upcalls_l8_l9::dump_filetype_stats();

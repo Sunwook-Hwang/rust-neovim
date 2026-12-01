@@ -133,8 +133,8 @@ unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
             }
             let loaded = {
                 #[cfg(feature = "steel")]
-                let _cache =
-                    (candidate.kind == InitKind::Scm).then(crate::steel::startup_cache_scope);
+                let _cache = (candidate.kind == InitKind::Scm)
+                    .then(crate::script::steel_hooks::startup_cache_scope);
                 if candidate.kind == InitKind::Scm {
                     crate::runtime::steel_loader::set_steel_startup_mode(true);
                 }

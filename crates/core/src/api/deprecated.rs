@@ -788,7 +788,9 @@ unsafe fn echo_notify(msg: String, level: i64, opts: Dict, e: *mut Error) {
 unsafe fn notify(msg: String, level: i64, opts: Dict, a: *mut Arena, e: *mut Error) -> Object {
     #[cfg(feature = "steel")]
     // SAFETY: arguments follow the API dispatch contract for this call.
-    if let Some(result) = unsafe { crate::steel::commands::call_notify_handler(msg, level, opts) } {
+    if let Some(result) =
+        unsafe { crate::script::steel_hooks::call_notify_handler(msg, level, opts) }
+    {
         if let Err(text) = result {
             // SAFETY: `e` is the caller's live error slot.
             unsafe { fail(e, text.as_bytes()) };

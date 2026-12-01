@@ -329,7 +329,7 @@ unsafe fn script_callback(cb: crate::value::Callback, arg: &ApiObject) -> bool {
     #[cfg(feature = "steel")]
     if cb.kind == crate::script::CALLBACK_STEEL {
         // SAFETY: `arg` is the live dict built by `callback`.
-        return unsafe { crate::steel::call_autocmd_ref(id, arg.data.dict) };
+        return unsafe { crate::script::steel_hooks::call_autocmd_ref(id, arg.data.dict) };
     }
     // SAFETY: `arg` is the live dict built by `callback`.
     let table = unsafe { crate::script::api_object::from_api(arg) };

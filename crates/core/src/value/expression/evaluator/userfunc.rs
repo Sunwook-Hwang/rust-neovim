@@ -884,14 +884,12 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                 #[cfg(feature = "steel")]
                 {
                     let key_bytes = core::slice::from_raw_parts(key, length);
-                    if let Some(function) = e
-                        .is_lua_partial(partial)
-                        .then(|| crate::steel::commands::lua_override_for(key_bytes))
-                        .flatten()
+                    if e.is_lua_partial(partial)
+                        && crate::script::steel_hooks::has_lua_override(key_bytes)
                     {
                         argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
                         error = 5;
-                        crate::steel::commands::call_function(function, args, count, result);
+                        crate::script::steel_hooks::call_lua_override(key_bytes, args, count, result);
                         retired::update_force_abort();
                         ret = 1;
                         break 'dispatch;
@@ -905,7 +903,7 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                         argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
                         error = 5;
                         if let Some(stl_str) =
-                            crate::steel::defaults::eval_native_statusline_fn(steel_name)
+                            crate::script::steel_hooks::eval_native_statusline_fn(steel_name)
                         {
                             (*result).kind = STRING;
                             (*result).data.string = crate::allocation::reovim_xmemdupz(
@@ -919,7 +917,7 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                         ) {
                             // Handled directly in Rust without locking the Steel VM.
                         } else {
-                            crate::steel::commands::call_named(steel_name, args, count, result);
+                            crate::script::steel_hooks::call_named(steel_name, args, count, result);
                         }
                         retired::update_force_abort();
                         ret = 1;
@@ -963,7 +961,7 @@ pub(super) unsafe fn call_simple_steel(name: &[u8], ret: *mut Value) {
     unsafe {
         (*ret).kind = NUMBER;
         (*ret).data.number = 0;
-        if let Some(stl_str) = crate::steel::defaults::eval_native_statusline_fn(name) {
+        if let Some(stl_str) = crate::script::steel_hooks::eval_native_statusline_fn(name) {
             (*ret).kind = STRING;
             (*ret).data.string = crate::allocation::reovim_xmemdupz(
                 stl_str.as_ptr().cast(),
@@ -974,7 +972,7 @@ pub(super) unsafe fn call_simple_steel(name: &[u8], ret: *mut Value) {
         } else if crate::upcalls_l8_l9::try_call_native_man_fn(name, ptr::null_mut(), 0, ret) {
             // Handled directly in Rust without locking the Steel VM.
         } else {
-            crate::steel::commands::call_named(name, ptr::null_mut(), 0, ret);
+            crate::script::steel_hooks::call_named(name, ptr::null_mut(), 0, ret);
         }
         retired::update_force_abort();
     }

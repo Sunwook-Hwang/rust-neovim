@@ -197,18 +197,26 @@ pub(crate) struct StartupCacheScope(bool);
 
 impl Drop for StartupCacheScope {
     fn drop(&mut self) {
-        CONFIG_STARTUP.set(self.0);
-        if !self.0 && runtime::is_initialized() {
-            // Warm startup already holds a verified open File handle in `pending_cold_startup`;
-            // cold startup leaves `rvi-image-write` async and preserves live module/macro/source
-            // state while still dropping transient scratch tables and shrinking SymbolMap.
-            runtime::drop_compiler_state_after_init();
-        }
+        exit_startup_cache_scope(self.0);
+    }
+}
+
+pub(crate) fn enter_startup_cache_scope() -> bool {
+    CONFIG_STARTUP.replace(true)
+}
+
+pub(crate) fn exit_startup_cache_scope(prev: bool) {
+    CONFIG_STARTUP.set(prev);
+    if !prev && runtime::is_initialized() {
+        // Warm startup already holds a verified open File handle in `pending_cold_startup`;
+        // cold startup leaves `rvi-image-write` async and preserves live module/macro/source
+        // state while still dropping transient scratch tables and shrinking SymbolMap.
+        runtime::drop_compiler_state_after_init();
     }
 }
 
 pub(crate) fn startup_cache_scope() -> StartupCacheScope {
-    StartupCacheScope(CONFIG_STARTUP.replace(true))
+    StartupCacheScope(enter_startup_cache_scope())
 }
 
 pub(super) fn should_cache() -> bool {

@@ -324,7 +324,7 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
         #[cfg(feature = "steel")]
         {
             if crate::runtime::steel_loader::is_steel_startup_mode() {
-                crate::steel::defaults::init_defaults();
+                crate::script::steel_hooks::init_defaults();
             } else {
                 nlua_init_defaults();
             }

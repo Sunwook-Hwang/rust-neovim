@@ -557,7 +557,7 @@ runtime!(reovim_lua_unref_global,(_h,state:*mut State,ref_:i32)->(),{
 runtime!(reovim_lua_free_ref,(_h,ref_:i32)->(),{
     #[cfg(feature = "steel")]
     if let Some(id) = crate::script::steel_keymap_ref(ref_) {
-        crate::steel::free_ref(id);
+        crate::script::steel_hooks::free_ref(id);
         return;
     }
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
@@ -576,12 +576,12 @@ runtime!(reovim_lua_copy_ref,(_h,original:i32)->i32,{
     }
     #[cfg(feature = "steel")]
     if let Some(id) = crate::script::steel_keymap_ref(original) {
-        let copy = crate::steel::copy_ref(id);
+        let copy = crate::script::steel_hooks::copy_ref(id);
         if copy <= 0 {
             return -2;
         }
         return crate::script::steel_keymap_slot(copy).unwrap_or_else(|| {
-            crate::steel::free_ref(copy);
+            crate::script::steel_hooks::free_ref(copy);
             -2
         });
     }
@@ -699,7 +699,7 @@ runtime!(reovim_lua_table_callable,(_h,value:*const Value)->*mut u8,{
 runtime!(reovim_lua_ref_is_function,(_h,ref_:i32)->bool,{
     #[cfg(feature = "steel")]
     if let Some(id) = crate::script::steel_keymap_ref(ref_) {
-        return crate::steel::ref_value(id).is_some_and(|v| v.is_function());
+        return crate::script::steel_hooks::ref_is_function(id);
     }
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     if state.is_null() {
@@ -818,7 +818,7 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
 runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
     #[cfg(feature = "steel")]
     if let Some(id) = crate::script::steel_keymap_ref(ref_) {
-        return crate::steel::call_lua_ref_compat(fast, id, name, args, mode, arena, error);
+        return crate::script::steel_hooks::call_lua_ref_compat(fast, id, name, args, mode, arena, error);
     }
     entry_trace::record_cstr(if fast { "nlua_call_ref_ctx" } else { "nlua_call_ref" }, name);
     let state = ensure_global_lstate();

@@ -3000,7 +3000,7 @@ evaluation!(f_exists, reovim_f_exists, (e: *const EvaluatorHost, args: *mut Valu
                 let bytes = std::ffi::CStr::from_ptr(p.cast()).to_bytes();
                 #[cfg(feature = "steel")]
                 if let Some(name) = bytes.strip_prefix(b"*v:steel.") {
-                    (*ret).data.number = i64::from(crate::steel::commands::function_exists(name));
+                    (*ret).data.number = i64::from(crate::script::steel_hooks::function_exists(name));
                     return;
                 }
                 i32::from(if bytes.starts_with(b"*v:lua.") {

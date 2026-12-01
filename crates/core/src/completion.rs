@@ -1598,15 +1598,14 @@ unsafe fn steel_user_matches(
     matches: *mut *mut *mut u8,
 ) -> i32 {
     unsafe {
-        let words = match crate::steel::call_user_complete(
+        let words = match crate::script::steel_hooks::call_user_complete(
             id,
             bytes(load::<*const u8>(xp, crate::options::EXPAND_PATTERN)),
             bytes(load::<*const u8>(xp, crate::options::EXPAND_LINE)),
             i64::from(load::<i32>(xp, crate::options::EXPAND_COLUMN)),
         ) {
             Ok(words) => words,
-            Err(error) => {
-                let message = crate::steel::error_text(&error);
+            Err(message) => {
                 crate::script::report_error("Steel complete callback", &message);
                 return 0;
             }

@@ -22,23 +22,11 @@ use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject};
 use crate::steel::convert::{ArenaGuard, api_error_to_steel, object_to_steel, steel_to_object};
 
 const ERROR_NONE: i32 = -1;
-/// Offset encoding for Steel UI event callbacks stored in `EventCallback.reference`.
-/// Lua refs are `>= 1` (`LUA_NOREF = -2`, `LUA_REFNIL = -1`); Steel refs encode as
-/// `-(steel_ref + 1000)` (`<= -1001`), keeping both namespaces completely disjoint.
-pub(crate) const STEEL_UI_REF_OFFSET: i32 = 1000;
+pub(crate) use crate::script::steel_hooks::STEEL_UI_REF_OFFSET;
 
 #[inline]
 pub(crate) fn encode_steel_ui_ref(steel_ref: i32) -> i32 {
     -(steel_ref + STEEL_UI_REF_OFFSET)
-}
-
-#[inline]
-pub(crate) fn decode_steel_ui_ref(raw_ref: i32) -> Option<i32> {
-    if raw_ref <= -STEEL_UI_REF_OFFSET {
-        Some(-(raw_ref + STEEL_UI_REF_OFFSET))
-    } else {
-        None
-    }
 }
 
 // ---------------------------------------------------------------------------
