@@ -53,11 +53,11 @@ struct IntroLines([*const u8; 18]);
 // SAFETY: points only to immutable static C string literals.
 unsafe impl Sync for IntroLines {}
 
-/// `rvi <version>` (from build.rs). Display only: `v:version`, `has('nvim')` and the API
+/// `rvim <version>` (from build.rs). Display only: `v:version`, `has('nvim')` and the API
 /// version stay Neovim's for plugin compatibility.
-static RVI_INTRO_VERSION: &[u8] = concat!("rvi ", env!("RVI_VERSION"), "\0").as_bytes();
+static RVI_INTRO_VERSION: &[u8] = concat!("rvim ", env!("RVI_VERSION"), "\0").as_bytes();
 
-// rvi intro (`:intro`, empty start): rvi name/version and Steel help entry points; the first
+// rvim intro (`:intro`, empty start): rvim name/version and Steel help entry points; the first
 // three entries are the logo rows (left empty: no Neovim logo).
 static INTRO_LINES: IntroLines = IntroLines([
     c"".as_ptr().cast(),
@@ -75,7 +75,7 @@ static INTRO_LINES: IntroLines = IntroLines([
     c"────────────────────────────────────────────"
         .as_ptr()
         .cast(),
-    c"type  :help rvim<Enter>     for rvi, Steel  "
+    c"type  :help rvim<Enter>     for rvim, Steel "
         .as_ptr()
         .cast(),
     c"type  :help init.scm<Enter> to set up Steel "

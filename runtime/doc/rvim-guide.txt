@@ -1,4 +1,4 @@
-*rvim-guide.txt*	rvi: Steel guide to the core modules
+*rvim-guide.txt*	rvim: Steel guide to the core modules
 
 This guide covers the ten modules most configs use, with the Lua call each
 one replaces.  The full export list is in |rvim-modules.txt|; the overview is

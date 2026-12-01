@@ -1,8 +1,8 @@
-*rvim.txt*	rvi: Steel (Scheme) configuration
+*rvim.txt*	rvim: Steel (Scheme) configuration
 
 				RVI REFERENCE
 
-rvi is a Neovim 0.12 compatible editor with a Rust core.  It reads the same
+rvim is a Neovim 0.12 compatible editor with a Rust core.  It reads the same
 `init.lua`, Lua plugins and LuaJIT `ffi` code as Neovim.  It can also be
 configured in Steel, a Scheme dialect, through `init.scm`.  This file
 describes the Steel path.  Everything else in these help files applies to
@@ -16,7 +16,7 @@ Plugin-facing identity is unchanged: `has('nvim')` is 1, and |vim.version()|,
 ==============================================================================
 1. Steel configuration				*rvim* *rvim-steel* *steel*
 
-Steel is a Scheme dialect embedded in rvi.  A Steel config calls the editor
+Steel is a Scheme dialect embedded in rvim.  A Steel config calls the editor
 through the `rvim/*` modules listed in |rvim-modules|.  Each module mirrors
 a Neovim Lua API: `rvim/opt` covers `vim.opt`/`vim.o`/`vim.g`, `rvim/keymap`
 covers `vim.keymap`, and so on.  Steel code does not go through Lua: every
@@ -29,13 +29,13 @@ working when the config file is `init.scm`.
 ==============================================================================
 2. The config file				*init.scm* *rvim-config*
 
-rvi looks for its config in the "rvim" config directory, not "nvim": by
+rvim looks for its config in the "rvim" config directory, not "nvim": by
 default `~/.config/rvim/` (see |base-directories|; |$NVIM_APPNAME| changes
 the name as in Neovim).  When `~/.config/rvim` does not exist but
-`~/.config/nvim` has a config file, rvi prints a hint at startup: >
+`~/.config/nvim` has a config file, rvim prints a hint at startup: >
 	ln -s ~/.config/nvim ~/.config/rvim
 <
-In the config directory rvi uses the first file that exists, in this order:
+In the config directory rvim uses the first file that exists, in this order:
 
 	1. `init.lua`
 	2. `init.scm`
@@ -121,7 +121,7 @@ ten core modules with tested examples.  The source in
 *rvim-diagnostic*	|vim.diagnostic|.
 *rvim-diff*		|vim.text.diff()| through the built-in xdiff engine.
 *rvim-explorer*		Directory scanning, sorting and tree parsing for file
-			explorers.  rvi only, no Lua equivalent.
+			explorers.  rvim only, no Lua equivalent.
 *rvim-f*		`vim.F` helpers.
 *rvim-ffi*		Steel equivalents of the LuaJIT `ffi.C` symbols used by
 			plugins.
@@ -147,7 +147,7 @@ ten core modules with tested examples.  The source in
 			|vim.env|).
 *rvim-pack*		|vim.pack|.
 *rvim-picker*		Fuzzy filtering, sorting and grep output parsing for
-			pickers.  rvi only, no Lua equivalent.
+			pickers.  rvim only, no Lua equivalent.
 *rvim-pos*		`vim.pos`.
 *rvim-range*		`vim.range`.
 *rvim-re*		|vim.re|.
@@ -163,7 +163,7 @@ ten core modules with tested examples.  The source in
 *rvim-system*		|vim.system()|.
 *rvim-text*		|vim.text|.
 *rvim-theme*		Applies a whole colorscheme from JSON in one call.
-			rvi only.
+			rvim only.
 *rvim-treesitter*	|lua-treesitter-core|.
 *rvim-treesitter-language*  |treesitter-language|.
 *rvim-treesitter-nodes*	Tree-sitter parsers, nodes, |LanguageTree| and the
