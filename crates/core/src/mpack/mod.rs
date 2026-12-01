@@ -264,7 +264,8 @@ pub fn pack_number(v: f64) -> Token {
         }
         let length = if tc_lo == 0 && tc_hi == 0 {
             1
-        } else if tc_lo < 0x8000_0000 {
+        } else if tc_hi != 0xffff_ffff || tc_lo < 0x8000_0000 {
+            // Not sign-extended from 32 bits: needs int 64 (Neovim efa6905a20).
             8
         } else if tc_lo < 0xffff_8000 {
             4
@@ -708,7 +709,9 @@ pub fn write_token(tok: &Token, out: &mut Vec<u8>) -> i32 {
         }
         MPACK_TOKEN_SINT => {
             let v = token_value(*tok);
-            if v.lo < 0x8000_0000 {
+            // `hi` is all ones for a negative value that fits in 32 bits, or 0 for tokens
+            // read back from msgpack, which are not sign-extended (Neovim efa6905a20).
+            if (v.hi != 0 && v.hi != 0xffff_ffff) || v.lo < 0x8000_0000 {
                 out.push(0xd3);
                 out.extend_from_slice(&v.hi.to_be_bytes());
                 out.extend_from_slice(&v.lo.to_be_bytes());
