@@ -27,6 +27,7 @@ pub mod allocation;
 pub mod api_string;
 pub mod array_host;
 pub mod codec;
+pub mod format;
 
 pub mod globals_retired;
 pub mod grapheme;

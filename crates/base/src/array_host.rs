@@ -1,7 +1,13 @@
 //! Zero-size host token for C-owned growing arrays and maps (`R1a`).
 #![allow(non_upper_case_globals)]
 
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
+
+#[inline(always)]
+pub unsafe fn string_len(s: *const u8) -> usize {
+    // SAFETY: host strings are terminated; arbitrary non-UTF8 bytes are accepted.
+    unsafe { CStr::from_ptr(s.cast()).count_bytes() }
+}
 
 #[repr(C)]
 pub struct ArrayHost(pub u8);

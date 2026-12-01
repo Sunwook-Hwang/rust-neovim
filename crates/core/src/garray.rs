@@ -1,6 +1,7 @@
 //! C-owned growing arrays. Allocation and path comparison remain host services.
 use core::ffi::c_void;
 use core::ptr;
+#[cfg(test)]
 use std::ffi::CStr;
 
 #[repr(C)]
@@ -65,6 +66,7 @@ mod test_host {
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::alloc::{Layout, alloc, dealloc, realloc};
     use std::collections::HashMap;
+    #[cfg(test)]
     use std::ffi::CStr;
     use std::sync::{LazyLock, Mutex};
 
@@ -261,11 +263,7 @@ pub(crate) unsafe fn ga_append_via_ptr(gap: *mut GArray, item_size: usize) -> *m
 pub(crate) unsafe fn ga_free(ptr: *mut c_void) {
     unsafe { (*array_host()).ga_free(ptr) }
 }
-#[inline(always)]
-pub(crate) unsafe fn string_len(s: *const u8) -> usize {
-    // SAFETY: host strings are terminated; arbitrary non-UTF8 bytes are accepted.
-    unsafe { CStr::from_ptr(s.cast()).count_bytes() }
-}
+pub use reovim_base::array_host::string_len;
 #[inline]
 pub(crate) unsafe fn grow(host: *const ArrayHost, gap: *mut GArray, mut n: i32) {
     // SAFETY: gap is live, exclusively mutable and its buffer follows C's growth contract.
