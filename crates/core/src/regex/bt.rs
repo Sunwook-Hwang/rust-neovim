@@ -1278,6 +1278,7 @@ unsafe fn regatom(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
                 )
             }
             -130 => {
+                *h.uses_prev_sub() = true;
                 let mut p = *h.previous_sub();
                 if p.is_null() {
                     return message(

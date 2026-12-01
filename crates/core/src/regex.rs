@@ -699,6 +699,11 @@ impl RegexHost {
     pub(crate) fn re_has_z(&self) -> *mut i32 {
         &raw mut RE_HAS_Z
     }
+    /// Set when the pattern being compiled embeds the previous substitute string (`~`).
+    #[inline(always)]
+    pub(crate) fn uses_prev_sub(&self) -> *mut bool {
+        &raw mut USES_PREV_SUB
+    }
     #[inline(always)]
     pub(crate) fn had_eol(&self) -> *mut i32 {
         &raw mut HAD_EOL
@@ -2014,6 +2019,7 @@ kernel!(regcomp_start,(h,s:*mut u8,flags:i32)->(), {
     ptr::write_bytes(h.had_endbrace(), 0, 10);
     *h.regnzpar() = 1;
     *h.re_has_z() = 0;
+    *h.uses_prev_sub() = false;
     *h.regsize() = 0;
     *h.reg_toolong() = 0;
     *h.regflags() = 0;
@@ -5085,7 +5091,7 @@ unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Pr
         if !prog.is_null() {
             (*prog).engine_number = *h.compiler_engine() as u32;
             (*prog).re_flags = flags as u32;
-            if can_cache && *h.re_has_z() == 0 {
+            if can_cache && *h.re_has_z() == 0 && !*h.uses_prev_sub() {
                 cache::insert(pat_bytes, flags, opt_engine, cpo_lit, prog, *h.had_eol());
             }
         }
@@ -5782,6 +5788,7 @@ static mut PREV_AT_START: i32 = 0;
 static mut REGNPAR: i32 = 0;
 static mut REGNZPAR: i32 = 0;
 static mut RE_HAS_Z: i32 = 0;
+static mut USES_PREV_SUB: bool = false;
 static mut HAD_EOL: i32 = 0;
 static mut REG_MAGIC: i32 = 0;
 static mut REG_STRING: i32 = 0;

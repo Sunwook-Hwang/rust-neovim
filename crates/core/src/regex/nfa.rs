@@ -1949,6 +1949,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
                 return atom_diagnostic(h, 14, no_Magic(h, c), false);
             }
             -130 => {
+                *h.uses_prev_sub() = true;
                 let mut p = *h.previous_sub();
                 if p.is_null() {
                     h.message(
