@@ -62,4 +62,20 @@ unsafe extern "C-unwind" {
     );
     /// `memline::reovim_ml_get_length` callback for `diff_engine`.
     pub fn reovim_upcall_l2_diff_ml_get_length(buffer: *mut c_void, lnum: i32) -> i32;
+    /// `options::reovim_default_fileformat` callback for `fileio_read_lines`.
+    pub fn reovim_upcall_l2_fileio_default_fileformat(read_host: *const c_void) -> i32;
+    /// `options::reovim_set_fileformat` callback for `fileio_read_lines`.
+    pub fn reovim_upcall_l2_fileio_set_fileformat(
+        format: i32,
+        flags: i32,
+        read_host: *const c_void,
+    );
+    /// `storage::memline::reovim_ml_append_current` callback for `fileio_read_lines`.
+    pub fn reovim_upcall_l2_fileio_ml_append_current(
+        lnum: i32,
+        line: *mut u8,
+        len: i32,
+        newfile: i32,
+        read_host: *const c_void,
+    ) -> i32;
 }

@@ -1,36 +1,36 @@
 //! Detection of file line endings and insertion of one decoded block into memline.
-use super::read_support::ReadHost;
-use crate::{
-    codec::sha256::{Context, reovim_sha256_update},
-    options::{reovim_default_fileformat, reovim_set_fileformat},
-    storage::memline::reovim_ml_append_current,
+use crate::upcalls::{
+    reovim_upcall_l2_fileio_default_fileformat as reovim_default_fileformat,
+    reovim_upcall_l2_fileio_ml_append_current as reovim_ml_append_current,
+    reovim_upcall_l2_fileio_set_fileformat as reovim_set_fileformat,
 };
+use core::ffi::c_void;
 use core::slice;
+use reovim_base::libc_ext::memchr;
+use reovim_base::sha256::{Context, reovim_sha256_update};
 
-pub(super) const UNIX: i32 = 0;
-pub(super) const DOS: i32 = 1;
-pub(super) const MAC: i32 = 2;
-pub(super) const UNKNOWN: i32 = -1;
-use crate::ffi::libc_ext::memchr;
+pub const UNIX: i32 = 0;
+pub const DOS: i32 = 1;
+pub const MAC: i32 = 2;
+pub const UNKNOWN: i32 = -1;
 
 /// The enabled formats are counts while guessing, and boolean options thereafter.
 #[derive(Clone, Copy)]
 #[repr(C)]
-pub(super) struct Formats {
+pub struct Formats {
     pub unix: i32,
     pub dos: i32,
     pub mac: i32,
 }
 impl Formats {
-    pub(super) unsafe fn detect(
+    pub unsafe fn detect(
         &mut self,
         data: *const u8,
         size: usize,
         set: bool,
-        h: &ReadHost,
+        h: *const c_void,
     ) -> i32 {
         unsafe {
-            let options = (*h.messages()).options();
             let bytes = slice::from_raw_parts(data, size);
             let mut format = UNKNOWN;
             if self.dos != 0 || self.unix != 0 {
@@ -70,25 +70,25 @@ impl Formats {
                         }
                     }
                 } else if format == UNKNOWN && self.mac == 1 {
-                    format = reovim_default_fileformat(options);
+                    format = reovim_default_fileformat(h);
                 }
             }
             if format == UNKNOWN {
                 format = if self.mac != 0 {
                     MAC
                 } else {
-                    reovim_default_fileformat(options)
+                    reovim_default_fileformat(h)
                 };
             }
             if set {
-                reovim_set_fileformat(format, 2, options);
+                reovim_set_fileformat(format, 2, h);
             }
             format
         }
     }
 }
 #[repr(C)]
-pub(super) struct LineBlock {
+pub struct LineBlock {
     pub cursor: *mut u8,
     pub start: *mut u8,
     pub size: isize,
@@ -99,7 +99,7 @@ pub(super) struct LineBlock {
     pub format_error: i32,
 }
 #[repr(C)]
-pub(super) struct LineInput {
+pub struct LineInput {
     pub new_file: bool,
     pub try_unix: bool,
     pub stdin: bool,
@@ -110,13 +110,13 @@ pub(super) struct LineInput {
     pub rewind: unsafe extern "C" fn(i32) -> bool,
 }
 #[repr(i32)]
-pub(super) enum ScanResult {
+pub enum ScanResult {
     Continue = 0,
     Stop = 1,
     Retry = 2,
 }
 impl LineBlock {
-    unsafe fn append(&mut self, input: &LineInput, h: &ReadHost) -> ScanResult {
+    unsafe fn append(&mut self, input: &LineInput, h: *const c_void) -> ScanResult {
         unsafe {
             if self.skip != 0 {
                 self.skip -= 1;
@@ -133,20 +133,15 @@ impl LineBlock {
                     {
                         self.format = UNIX;
                         if input.set_options {
-                            reovim_set_fileformat(UNIX, 2, (*h.messages()).options());
+                            reovim_set_fileformat(UNIX, 2, h);
                         }
                         return ScanResult::Retry;
                     }
                     self.format_error = DOS;
                 }
             }
-            if reovim_ml_append_current(
-                self.line,
-                self.start,
-                len,
-                i32::from(input.new_file),
-                h.lines(),
-            ) == 0
+            if reovim_ml_append_current(self.line, self.start, len, i32::from(input.new_file), h)
+                == 0
             {
                 return ScanResult::Stop;
             }
@@ -163,7 +158,7 @@ impl LineBlock {
         }
     }
 
-    pub(super) unsafe fn scan(&mut self, input: &LineInput, h: &ReadHost) -> ScanResult {
+    pub unsafe fn scan(&mut self, input: &LineInput, h: *const c_void) -> ScanResult {
         unsafe {
             if self.format == MAC {
                 while self.size > 0 {

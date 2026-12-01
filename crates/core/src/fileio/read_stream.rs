@@ -644,7 +644,12 @@ impl<'a> Stream<'a> {
             let mut formats_copy = self.input.formats;
             let was_unknown = self.state.format == read_lines::UNKNOWN;
             let mut fmt = if was_unknown {
-                formats_copy.detect(body.as_ptr(), body.len().min(0x10000), false, read)
+                formats_copy.detect(
+                    body.as_ptr(),
+                    body.len().min(0x10000),
+                    false,
+                    (&raw const *read).cast(),
+                )
             } else {
                 self.state.format
             };
@@ -804,7 +809,7 @@ impl<'a> Stream<'a> {
                             b.cursor,
                             b.size as usize,
                             self.input.set_options,
-                            read,
+                            (&raw const *read).cast(),
                         );
                     }
                     let mut lines = LineBlock {
@@ -831,7 +836,7 @@ impl<'a> Stream<'a> {
                         },
                         rewind: super::retired::read_rewind,
                     };
-                    let result = lines.scan(&input, read);
+                    let result = lines.scan(&input, (&raw const *read).cast());
                     b.cursor = lines.cursor;
                     b.start = lines.start;
                     b.size = lines.size;

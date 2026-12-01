@@ -412,6 +412,18 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_diff_ml_get_length;
     let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
         crate::upcall_exports_l2::reovim_upcall_l2_diff_ml_get_length;
+    let _: unsafe extern "C-unwind" fn(*const c_void) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_default_fileformat;
+    let _: unsafe extern "C-unwind" fn(*const c_void) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_default_fileformat;
+    let _: unsafe extern "C-unwind" fn(i32, i32, *const c_void) =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_set_fileformat;
+    let _: unsafe extern "C-unwind" fn(i32, i32, *const c_void) =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_set_fileformat;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32, *const c_void) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_ml_append_current;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32, *const c_void) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_ml_append_current;
 };
 
 // L10 `reovim-steel` startup & Ex/eval/API upcalls.

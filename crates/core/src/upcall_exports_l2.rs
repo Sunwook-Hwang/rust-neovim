@@ -244,3 +244,48 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_get_length(
         )
     }
 }
+
+/// # Safety
+/// `read_host` must point to a valid `crate::fileio::read_support::ReadHost`.
+#[unsafe(export_name = "reovim_upcall_l2_fileio_default_fileformat")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_default_fileformat(
+    read_host: *const c_void,
+) -> i32 {
+    // SAFETY: caller guarantees `read_host` points to a live `ReadHost`.
+    unsafe {
+        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
+        crate::options::reovim_default_fileformat((*h.messages()).options())
+    }
+}
+
+/// # Safety
+/// `read_host` must point to a valid `crate::fileio::read_support::ReadHost`.
+#[unsafe(export_name = "reovim_upcall_l2_fileio_set_fileformat")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_set_fileformat(
+    format: i32,
+    flags: i32,
+    read_host: *const c_void,
+) {
+    // SAFETY: caller guarantees `read_host` points to a live `ReadHost`.
+    unsafe {
+        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
+        crate::options::reovim_set_fileformat(format, flags, (*h.messages()).options());
+    }
+}
+
+/// # Safety
+/// `read_host` must point to a valid `crate::fileio::read_support::ReadHost` and `line` to a valid line buffer.
+#[unsafe(export_name = "reovim_upcall_l2_fileio_ml_append_current")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_ml_append_current(
+    lnum: i32,
+    line: *mut u8,
+    len: i32,
+    newfile: i32,
+    read_host: *const c_void,
+) -> i32 {
+    // SAFETY: caller guarantees `read_host` points to a live `ReadHost`.
+    unsafe {
+        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
+        crate::storage::memline::reovim_ml_append_current(lnum, line, len, newfile, h.lines())
+    }
+}
