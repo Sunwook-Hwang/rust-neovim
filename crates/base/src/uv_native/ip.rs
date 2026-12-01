@@ -57,7 +57,7 @@ use crate::ffi::libc_ext::if_nametoindex;
 
 /// # Safety
 /// `ip` must be a valid NUL-terminated string; `addr` must point to properly aligned, writable `sockaddr_in`.
-pub(crate) unsafe fn uv_ip4_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i32 {
+pub unsafe fn uv_ip4_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i32 {
     if ip.is_null() || addr.is_null() {
         return -EINVAL;
     }
@@ -86,7 +86,7 @@ pub(crate) unsafe fn uv_ip4_addr(ip: *const c_char, port: i32, addr: *mut c_void
 
 /// # Safety
 /// `ip` must be a valid NUL-terminated string; `addr` must point to properly aligned, writable `sockaddr_in6`.
-pub(crate) unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i32 {
+pub unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void) -> i32 {
     if ip.is_null() || addr.is_null() {
         return -EINVAL;
     }
@@ -138,7 +138,7 @@ pub(crate) unsafe fn uv_ip6_addr(ip: *const c_char, port: i32, addr: *mut c_void
 
 /// # Safety
 /// `src` must point to a readable `sockaddr_in`; `dst` must be writable for `size` bytes.
-pub(crate) unsafe fn uv_ip4_name(src: *const c_void, dst: *mut c_char, size: usize) -> i32 {
+pub unsafe fn uv_ip4_name(src: *const c_void, dst: *mut c_char, size: usize) -> i32 {
     if src.is_null() || dst.is_null() || size == 0 {
         return -ENOSPC;
     }
@@ -164,7 +164,7 @@ pub(crate) unsafe fn uv_ip4_name(src: *const c_void, dst: *mut c_char, size: usi
 
 /// # Safety
 /// `src` must point to a readable `sockaddr_in6`; `dst` must be writable for `size` bytes.
-pub(crate) unsafe fn uv_ip6_name(src: *const c_void, dst: *mut c_char, size: usize) -> i32 {
+pub unsafe fn uv_ip6_name(src: *const c_void, dst: *mut c_char, size: usize) -> i32 {
     if src.is_null() || dst.is_null() || size == 0 {
         return -ENOSPC;
     }

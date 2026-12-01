@@ -255,17 +255,17 @@ unsafe fn readlink(path: *const c_char, buf: *mut c_char, bufsiz: usize) -> isiz
 
 // --- Version ---
 
-pub(crate) fn uv_version() -> u32 {
+pub fn uv_version() -> u32 {
     UV_VERSION_HEX
 }
 
-pub(crate) fn uv_version_string() -> *const c_char {
+pub fn uv_version_string() -> *const c_char {
     UV_VERSION_STR.as_ptr()
 }
 
 // --- Time ---
 
-pub(crate) fn uv_hrtime() -> u64 {
+pub fn uv_hrtime() -> u64 {
     #[cfg(target_os = "macos")]
     {
         const CLOCK_UPTIME_RAW: c_int = 8;
@@ -289,13 +289,13 @@ pub(crate) fn uv_hrtime() -> u64 {
     }
 }
 
-pub(crate) fn uv_sleep(msec: u32) {
+pub fn uv_sleep(msec: u32) {
     std::thread::sleep(Duration::from_millis(u64::from(msec)));
 }
 
 /// # Safety
 /// `ts` must point to writable `uv_timespec64_t` (`{ i64, i32 }`).
-pub(crate) unsafe fn uv_clock_gettime(clock_id: i32, ts: *mut c_void) -> i32 {
+pub unsafe fn uv_clock_gettime(clock_id: i32, ts: *mut c_void) -> i32 {
     if ts.is_null() {
         return -EINVAL;
     }
@@ -332,7 +332,7 @@ pub(crate) unsafe fn uv_clock_gettime(clock_id: i32, ts: *mut c_void) -> i32 {
 
 /// # Safety
 /// `tv` must point to writable `uv_timeval64_t` (`{ i64, i32 }`).
-pub(crate) unsafe fn uv_gettimeofday(tv: *mut c_void) -> i32 {
+pub unsafe fn uv_gettimeofday(tv: *mut c_void) -> i32 {
     if tv.is_null() {
         return -EINVAL;
     }
@@ -356,7 +356,7 @@ pub(crate) unsafe fn uv_gettimeofday(tv: *mut c_void) -> i32 {
 
 // --- Memory ---
 
-pub(crate) fn uv_get_total_memory() -> u64 {
+pub fn uv_get_total_memory() -> u64 {
     #[cfg(target_os = "macos")]
     {
         const CTL_HW: c_int = 6;
@@ -394,7 +394,7 @@ pub(crate) fn uv_get_total_memory() -> u64 {
     }
 }
 
-pub(crate) fn uv_get_free_memory() -> u64 {
+pub fn uv_get_free_memory() -> u64 {
     #[cfg(target_os = "macos")]
     {
         const HOST_VM_INFO64: c_int = 4;
@@ -442,7 +442,7 @@ pub(crate) fn uv_get_free_memory() -> u64 {
     }
 }
 
-pub(crate) fn uv_get_constrained_memory() -> u64 {
+pub fn uv_get_constrained_memory() -> u64 {
     #[cfg(target_os = "linux")]
     {
         for path in [
@@ -472,7 +472,7 @@ pub(crate) fn uv_get_constrained_memory() -> u64 {
     }
 }
 
-pub(crate) fn uv_get_available_memory() -> u64 {
+pub fn uv_get_available_memory() -> u64 {
     #[cfg(target_os = "linux")]
     {
         let avail = std::fs::read_to_string("/proc/meminfo")
@@ -500,7 +500,7 @@ pub(crate) fn uv_get_available_memory() -> u64 {
 
 /// # Safety
 /// `rss` must point to writable `usize`.
-pub(crate) unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
+pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
     if rss.is_null() {
         return -EINVAL;
     }
@@ -563,7 +563,7 @@ pub(crate) unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
 
 /// # Safety
 /// `uptime` must point to writable `f64`.
-pub(crate) unsafe fn uv_uptime(uptime: *mut f64) -> i32 {
+pub unsafe fn uv_uptime(uptime: *mut f64) -> i32 {
     if uptime.is_null() {
         return -EINVAL;
     }
@@ -623,7 +623,7 @@ pub(crate) unsafe fn uv_uptime(uptime: *mut f64) -> i32 {
 
 /// # Safety
 /// `avg` must point to 3 writable `f64`s.
-pub(crate) unsafe fn uv_loadavg(avg: *mut f64) {
+pub unsafe fn uv_loadavg(avg: *mut f64) {
     if avg.is_null() {
         return;
     }
@@ -637,13 +637,13 @@ pub(crate) unsafe fn uv_loadavg(avg: *mut f64) {
     }
 }
 
-pub(crate) fn uv_available_parallelism() -> u32 {
+pub fn uv_available_parallelism() -> u32 {
     std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
 /// # Safety
 /// `buf` must be writable for `*size` bytes.
-pub(crate) unsafe extern "C" fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32 {
+pub unsafe extern "C" fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
@@ -663,7 +663,7 @@ pub(crate) unsafe extern "C" fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32 {
 
 /// # Safety
 /// `path` must be a valid NUL-terminated string.
-pub(crate) unsafe fn uv_chdir(path: *const u8) -> i32 {
+pub unsafe fn uv_chdir(path: *const u8) -> i32 {
     if path.is_null() {
         return -EINVAL;
     }
@@ -679,7 +679,7 @@ pub(crate) unsafe fn uv_chdir(path: *const u8) -> i32 {
 
 /// # Safety
 /// `buf` must be writable for `*size` bytes.
-pub(crate) unsafe fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32 {
+pub unsafe fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
@@ -765,7 +765,7 @@ unsafe fn lookup_passwd_r(
 
 /// # Safety
 /// `buf` must be writable for `*size` bytes.
-pub(crate) unsafe extern "C" fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32 {
+pub unsafe extern "C" fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
@@ -794,7 +794,7 @@ pub(crate) unsafe extern "C" fn uv_os_homedir(buf: *mut u8, size: *mut usize) ->
 
 /// # Safety
 /// `buf` must be writable for `*size` bytes.
-pub(crate) unsafe extern "C" fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32 {
+pub unsafe extern "C" fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
@@ -820,7 +820,7 @@ pub(crate) unsafe extern "C" fn uv_os_tmpdir(buf: *mut u8, size: *mut usize) -> 
 
 /// # Safety
 /// `buf` must be writable for `*size` bytes.
-pub(crate) unsafe fn uv_os_gethostname(buf: *mut u8, size: *mut usize) -> i32 {
+pub unsafe fn uv_os_gethostname(buf: *mut u8, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
@@ -836,12 +836,12 @@ pub(crate) unsafe fn uv_os_gethostname(buf: *mut u8, size: *mut usize) -> i32 {
     }
 }
 
-pub(crate) fn uv_os_getpid() -> i32 {
+pub fn uv_os_getpid() -> i32 {
     // SAFETY: Stateless POSIX syscall.
     unsafe { getpid() }
 }
 
-pub(crate) fn uv_os_getppid() -> i32 {
+pub fn uv_os_getppid() -> i32 {
     // SAFETY: Stateless POSIX syscall.
     unsafe { getppid() }
 }
@@ -850,7 +850,7 @@ pub(crate) fn uv_os_getppid() -> i32 {
 
 /// # Safety
 /// `name` must be NUL-terminated; `buf` must be writable for `*size` bytes.
-pub(crate) unsafe fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32 {
+pub unsafe fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32 {
     if name.is_null() || buf.is_null() || size.is_null() {
         return -EINVAL;
     }
@@ -867,7 +867,7 @@ pub(crate) unsafe fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usiz
 
 /// # Safety
 /// `name` and `value` must be NUL-terminated C strings.
-pub(crate) unsafe fn uv_os_setenv(name: *const u8, value: *const u8) -> i32 {
+pub unsafe fn uv_os_setenv(name: *const u8, value: *const u8) -> i32 {
     if name.is_null() || value.is_null() {
         return -EINVAL;
     }
@@ -883,7 +883,7 @@ pub(crate) unsafe fn uv_os_setenv(name: *const u8, value: *const u8) -> i32 {
 
 /// # Safety
 /// `name` must be a NUL-terminated C string.
-pub(crate) unsafe fn uv_os_unsetenv(name: *const u8) -> i32 {
+pub unsafe fn uv_os_unsetenv(name: *const u8) -> i32 {
     if name.is_null() {
         return -EINVAL;
     }
@@ -899,7 +899,7 @@ pub(crate) unsafe fn uv_os_unsetenv(name: *const u8) -> i32 {
 
 /// # Safety
 /// `envitems` and `count` must be writable out-pointers; freed via [`uv_os_free_environ`].
-pub(crate) unsafe fn uv_os_environ(envitems: *mut *mut c_void, count: *mut i32) -> i32 {
+pub unsafe fn uv_os_environ(envitems: *mut *mut c_void, count: *mut i32) -> i32 {
     if envitems.is_null() || count.is_null() {
         return -EINVAL;
     }
@@ -961,7 +961,7 @@ pub(crate) unsafe fn uv_os_environ(envitems: *mut *mut c_void, count: *mut i32) 
 
 /// # Safety
 /// `envitems` must have been returned by [`uv_os_environ`] with `count`.
-pub(crate) unsafe fn uv_os_free_environ(envitems: *mut c_void, count: i32) {
+pub unsafe fn uv_os_free_environ(envitems: *mut c_void, count: i32) {
     if envitems.is_null() {
         return;
     }
@@ -985,7 +985,7 @@ pub(crate) unsafe fn uv_os_free_environ(envitems: *mut c_void, count: i32) {
 
 /// # Safety
 /// `priority` must point to properly aligned, writable `i32`.
-pub(crate) unsafe fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32 {
+pub unsafe fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32 {
     if priority.is_null() {
         return -EINVAL;
     }
@@ -1004,7 +1004,7 @@ pub(crate) unsafe fn uv_os_getpriority(pid: i32, priority: *mut i32) -> i32 {
     0
 }
 
-pub(crate) fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
+pub fn uv_os_setpriority(pid: i32, priority: i32) -> i32 {
     // SAFETY: `setpriority(PRIO_PROCESS=0, pid, priority)`.
     unsafe {
         if setpriority(0, pid as c_uint, priority) != 0 {
@@ -1061,14 +1061,14 @@ unsafe fn fill_rusage(who: c_int, out: *mut c_void) -> i32 {
 
 /// # Safety
 /// `rusage` must point to properly aligned, writable `uv_rusage_t`.
-pub(crate) unsafe fn uv_getrusage(rusage: *mut c_void) -> i32 {
+pub unsafe fn uv_getrusage(rusage: *mut c_void) -> i32 {
     // SAFETY: `RUSAGE_SELF = 0` on both macOS and Linux.
     unsafe { fill_rusage(0, rusage) }
 }
 
 /// # Safety
 /// `rusage` must point to properly aligned, writable `uv_rusage_t`.
-pub(crate) unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
+pub unsafe fn uv_getrusage_thread(rusage: *mut c_void) -> i32 {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: `RUSAGE_THREAD = 1` on Linux.
@@ -1152,7 +1152,7 @@ fn process_title_store() -> &'static Mutex<String> {
 
 /// # Safety
 /// `buf` must be writable for `size` bytes.
-pub(crate) unsafe fn uv_get_process_title(buf: *mut c_char, size: usize) -> i32 {
+pub unsafe fn uv_get_process_title(buf: *mut c_char, size: usize) -> i32 {
     if buf.is_null() || size == 0 {
         return -EINVAL;
     }
@@ -1173,7 +1173,7 @@ pub(crate) unsafe fn uv_get_process_title(buf: *mut c_char, size: usize) -> i32 
 
 /// # Safety
 /// `title` must be a valid NUL-terminated C string.
-pub(crate) unsafe fn uv_set_process_title(title: *const c_char) -> i32 {
+pub unsafe fn uv_set_process_title(title: *const c_char) -> i32 {
     if title.is_null() {
         return -EINVAL;
     }
@@ -1190,7 +1190,7 @@ pub(crate) unsafe fn uv_set_process_title(title: *const c_char) -> i32 {
 
 /// # Safety
 /// `name` must point to writable `uv_utsname_t` (`[[u8; 256]; 4]`).
-pub(crate) unsafe fn uv_os_uname(name: *mut c_void) -> i32 {
+pub unsafe fn uv_os_uname(name: *mut c_void) -> i32 {
     if name.is_null() {
         return -EINVAL;
     }
@@ -1219,7 +1219,7 @@ pub(crate) unsafe fn uv_os_uname(name: *mut c_void) -> i32 {
 
 /// # Safety
 /// `pwd` must point to properly aligned, writable `uv_passwd_t`; freed via [`uv_os_free_passwd`].
-pub(crate) unsafe fn uv_os_get_passwd(pwd: *mut c_void) -> i32 {
+pub unsafe fn uv_os_get_passwd(pwd: *mut c_void) -> i32 {
     if pwd.is_null() {
         return -EINVAL;
     }
@@ -1282,7 +1282,7 @@ pub(crate) unsafe fn uv_os_get_passwd(pwd: *mut c_void) -> i32 {
 
 /// # Safety
 /// `pwd` must have been populated by [`uv_os_get_passwd`].
-pub(crate) unsafe fn uv_os_free_passwd(pwd: *mut c_void) {
+pub unsafe fn uv_os_free_passwd(pwd: *mut c_void) {
     if pwd.is_null() {
         return;
     }
@@ -1300,7 +1300,7 @@ pub(crate) unsafe fn uv_os_free_passwd(pwd: *mut c_void) {
 
 /// # Safety
 /// `buf` must be writable for `*size` bytes.
-pub(crate) unsafe fn uv_if_indextoname(ifindex: u32, buf: *mut c_char, size: *mut usize) -> i32 {
+pub unsafe fn uv_if_indextoname(ifindex: u32, buf: *mut c_char, size: *mut usize) -> i32 {
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
@@ -1317,7 +1317,7 @@ pub(crate) unsafe fn uv_if_indextoname(ifindex: u32, buf: *mut c_char, size: *mu
 
 /// # Safety
 /// `buf` must be writable for `*size` bytes.
-pub(crate) unsafe fn uv_if_indextoiid(ifindex: u32, buf: *mut c_char, size: *mut usize) -> i32 {
+pub unsafe fn uv_if_indextoiid(ifindex: u32, buf: *mut c_char, size: *mut usize) -> i32 {
     // On Unix, `uv_if_indextoiid` is identical to `uv_if_indextoname`.
     // SAFETY: Same preconditions as `uv_if_indextoname`.
     unsafe { uv_if_indextoname(ifindex, buf, size) }

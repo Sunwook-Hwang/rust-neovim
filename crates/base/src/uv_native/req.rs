@@ -11,27 +11,27 @@ const EINVAL: i32 = 22;
 const EBUSY: i32 = 16;
 const ECANCELED: i32 = if cfg!(target_os = "macos") { 89 } else { 125 };
 
-pub(crate) type WorkCb = unsafe extern "C" fn(*mut c_void);
-pub(crate) type AfterWorkCb = unsafe extern "C" fn(*mut c_void, i32);
+pub type WorkCb = unsafe extern "C" fn(*mut c_void);
+pub type AfterWorkCb = unsafe extern "C" fn(*mut c_void, i32);
 
 /// Common `#[repr(C)]` header at offset 0 of every native `uv_*_t` request.
 #[repr(C)]
-pub(crate) struct NativeReqHeader {
-    pub(crate) data: *mut c_void,
-    pub(crate) kind: i32,
-    pub(crate) canceled: AtomicBool,
+pub struct NativeReqHeader {
+    pub data: *mut c_void,
+    pub kind: i32,
+    pub canceled: AtomicBool,
 }
 
 #[repr(C)]
-pub(crate) struct NativeWorkReq {
-    pub(crate) header: NativeReqHeader,
-    pub(crate) loop_: *mut NativeLoop,
-    pub(crate) work_cb: Option<WorkCb>,
-    pub(crate) after_cb: Option<AfterWorkCb>,
-    pub(crate) started: AtomicBool,
+pub struct NativeWorkReq {
+    pub header: NativeReqHeader,
+    pub loop_: *mut NativeLoop,
+    pub work_cb: Option<WorkCb>,
+    pub after_cb: Option<AfterWorkCb>,
+    pub started: AtomicBool,
 }
 
-pub(crate) fn uv_req_size(kind: i32) -> usize {
+pub fn uv_req_size(kind: i32) -> usize {
     match kind {
         7 => core::mem::size_of::<NativeWorkReq>().max(128),
         8 => 160,  // UV_GETADDRINFO
@@ -41,7 +41,7 @@ pub(crate) fn uv_req_size(kind: i32) -> usize {
     }
 }
 
-pub(crate) fn uv_req_type_name(kind: i32) -> *const u8 {
+pub fn uv_req_type_name(kind: i32) -> *const u8 {
     let name: &CStr = match kind {
         1 => c"req",
         2 => c"connect",
@@ -60,21 +60,21 @@ pub(crate) fn uv_req_type_name(kind: i32) -> *const u8 {
 
 /// # Safety
 /// `r` must point to an initialized native request.
-pub(crate) unsafe fn uv_req_get_type(r: *const c_void) -> i32 {
+pub unsafe fn uv_req_get_type(r: *const c_void) -> i32 {
     // SAFETY: Caller supplies an initialized native request.
     unsafe { (*r.cast::<NativeReqHeader>()).kind }
 }
 
 /// # Safety
 /// `r` must point to an initialized native request.
-pub(crate) unsafe fn uv_req_get_data(r: *const c_void) -> *mut c_void {
+pub unsafe fn uv_req_get_data(r: *const c_void) -> *mut c_void {
     // SAFETY: Caller supplies an initialized native request.
     unsafe { (*r.cast::<NativeReqHeader>()).data }
 }
 
 /// # Safety
 /// `r` must point to an initialized native request.
-pub(crate) unsafe fn uv_req_set_data(r: *mut c_void, data: *mut c_void) {
+pub unsafe fn uv_req_set_data(r: *mut c_void, data: *mut c_void) {
     // SAFETY: Caller supplies an initialized native request.
     unsafe { (*r.cast::<NativeReqHeader>()).data = data };
 }
@@ -174,7 +174,7 @@ fn ensure_workers_started() {
 /// # Safety
 /// `loop_` must be an initialized `NativeLoop`; `req` must point to writable `NativeWorkReq`
 /// storage that stays alive until `after_work_cb` finishes.
-pub(crate) unsafe fn uv_queue_work(
+pub unsafe fn uv_queue_work(
     loop_: *mut c_void,
     req: *mut c_void,
     work_cb: WorkCb,
@@ -217,7 +217,7 @@ pub(crate) unsafe fn uv_queue_work(
 
 /// # Safety
 /// `req` must point to an initialized native request.
-pub(crate) unsafe fn uv_cancel(req: *mut c_void) -> i32 {
+pub unsafe fn uv_cancel(req: *mut c_void) -> i32 {
     if req.is_null() {
         return -EINVAL;
     }

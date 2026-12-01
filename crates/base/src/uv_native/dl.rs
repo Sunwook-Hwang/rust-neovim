@@ -34,7 +34,7 @@ unsafe fn set_dlerror(lib: *mut UvLib) -> i32 {
 
 /// # Safety
 /// `filename` must be NUL-terminated; `lib` must point to writable `[handle, errmsg]` storage.
-pub(crate) unsafe fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32 {
+pub unsafe fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32 {
     // SAFETY: Caller supplies a valid NUL-terminated path and `UvLib` storage.
     unsafe {
         let lib = lib.cast::<UvLib>();
@@ -51,7 +51,7 @@ pub(crate) unsafe fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32 {
 
 /// # Safety
 /// `lib` must point to a `UvLib` previously initialized by `uv_dlopen`.
-pub(crate) unsafe fn uv_dlclose(lib: *mut c_void) {
+pub unsafe fn uv_dlclose(lib: *mut c_void) {
     // SAFETY: Caller transfers ownership of `UvLib` for teardown.
     unsafe {
         let lib = lib.cast::<UvLib>();
@@ -68,7 +68,7 @@ pub(crate) unsafe fn uv_dlclose(lib: *mut c_void) {
 
 /// # Safety
 /// `lib` must be opened by `uv_dlopen`; `name` must be NUL-terminated; `ptr_out` writable.
-pub(crate) unsafe fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr_out: *mut *mut c_void) -> i32 {
+pub unsafe fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr_out: *mut *mut c_void) -> i32 {
     // SAFETY: Caller guarantees `lib`, `name`, and `ptr_out` are valid.
     unsafe {
         let lib = lib.cast::<UvLib>();
@@ -80,7 +80,7 @@ pub(crate) unsafe fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr_out: *mut *
 
 /// # Safety
 /// `lib` must point to a valid `UvLib`.
-pub(crate) unsafe fn uv_dlerror(lib: *const c_void) -> *const u8 {
+pub unsafe fn uv_dlerror(lib: *const c_void) -> *const u8 {
     // SAFETY: Caller guarantees `lib` is valid.
     unsafe {
         let lib = &*lib.cast::<UvLib>();

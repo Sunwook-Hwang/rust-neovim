@@ -8,23 +8,23 @@ use super::loop_core::NativeLoop;
 const EINVAL: i32 = 22;
 const UV_TIMER: i32 = 13;
 
-pub(crate) type TimerCb = unsafe extern "C" fn(*mut c_void);
+pub type TimerCb = unsafe extern "C" fn(*mut c_void);
 
 #[repr(C)]
-pub(crate) struct NativeTimer {
-    pub(crate) header: NativeHandleHeader,
-    pub(crate) cb: Option<TimerCb>,
-    pub(crate) expiry_ms: u64,
-    pub(crate) repeat_ms: u64,
-    pub(crate) start_id: u64,
-    pub(crate) generation: u64,
+pub struct NativeTimer {
+    pub header: NativeHandleHeader,
+    pub cb: Option<TimerCb>,
+    pub expiry_ms: u64,
+    pub repeat_ms: u64,
+    pub start_id: u64,
+    pub generation: u64,
 }
 
 const _: () = assert!(core::mem::size_of::<NativeTimer>() <= 152);
 
 /// # Safety
 /// `loop_` must be an initialized `NativeLoop`; `handle` must point to writable `NativeTimer`.
-pub(crate) unsafe fn uv_timer_init(loop_: *mut c_void, handle: *mut c_void) -> i32 {
+pub unsafe fn uv_timer_init(loop_: *mut c_void, handle: *mut c_void) -> i32 {
     if loop_.is_null() || handle.is_null() {
         return -EINVAL;
     }
@@ -43,12 +43,7 @@ pub(crate) unsafe fn uv_timer_init(loop_: *mut c_void, handle: *mut c_void) -> i
 
 /// # Safety
 /// `handle` must point to an initialized `NativeTimer`.
-pub(crate) unsafe fn uv_timer_start(
-    handle: *mut c_void,
-    cb: TimerCb,
-    timeout: u64,
-    repeat: u64,
-) -> i32 {
+pub unsafe fn uv_timer_start(handle: *mut c_void, cb: TimerCb, timeout: u64, repeat: u64) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -76,7 +71,7 @@ pub(crate) unsafe fn uv_timer_start(
 
 /// # Safety
 /// `handle` must point to an initialized `NativeTimer`.
-pub(crate) unsafe fn uv_timer_stop(handle: *mut c_void) -> i32 {
+pub unsafe fn uv_timer_stop(handle: *mut c_void) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -97,7 +92,7 @@ pub(crate) unsafe fn uv_timer_stop(handle: *mut c_void) -> i32 {
 
 /// # Safety
 /// `handle` must point to an initialized `NativeTimer`.
-pub(crate) unsafe fn uv_timer_again(handle: *mut c_void) -> i32 {
+pub unsafe fn uv_timer_again(handle: *mut c_void) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -123,7 +118,7 @@ pub(crate) unsafe fn uv_timer_again(handle: *mut c_void) -> i32 {
 
 /// # Safety
 /// `handle` must point to an initialized `NativeTimer`.
-pub(crate) unsafe fn uv_timer_set_repeat(handle: *mut c_void, repeat: u64) {
+pub unsafe fn uv_timer_set_repeat(handle: *mut c_void, repeat: u64) {
     if handle.is_null() {
         return;
     }
@@ -135,7 +130,7 @@ pub(crate) unsafe fn uv_timer_set_repeat(handle: *mut c_void, repeat: u64) {
 
 /// # Safety
 /// `handle` must point to an initialized `NativeTimer`.
-pub(crate) unsafe fn uv_timer_get_repeat(handle: *const c_void) -> u64 {
+pub unsafe fn uv_timer_get_repeat(handle: *const c_void) -> u64 {
     if handle.is_null() {
         return 0;
     }
@@ -145,7 +140,7 @@ pub(crate) unsafe fn uv_timer_get_repeat(handle: *const c_void) -> u64 {
 
 /// # Safety
 /// `handle` must point to an initialized `NativeTimer`.
-pub(crate) unsafe fn uv_timer_get_due_in(handle: *const c_void) -> u64 {
+pub unsafe fn uv_timer_get_due_in(handle: *const c_void) -> u64 {
     if handle.is_null() {
         return 0;
     }

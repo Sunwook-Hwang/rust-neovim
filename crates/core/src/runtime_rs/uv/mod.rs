@@ -11,7 +11,7 @@ mod connect;
 pub(crate) mod error;
 pub(crate) mod fs;
 pub(crate) mod fs_event;
-pub(crate) mod native;
+pub(crate) use reovim_base::uv_native as native;
 pub(crate) mod os;
 pub(crate) mod process;
 mod registry;

@@ -13,39 +13,39 @@ const UV_CHECK: i32 = 2;
 const UV_IDLE: i32 = 6;
 const UV_PREPARE: i32 = 9;
 
-pub(crate) type SimpleCb = unsafe extern "C" fn(*mut c_void);
+pub type SimpleCb = unsafe extern "C" fn(*mut c_void);
 
 #[repr(C)]
-pub(crate) struct NativeIdle {
-    pub(crate) header: NativeHandleHeader,
-    pub(crate) cb: Option<SimpleCb>,
+pub struct NativeIdle {
+    pub header: NativeHandleHeader,
+    pub cb: Option<SimpleCb>,
 }
 
 #[repr(C)]
-pub(crate) struct NativePrepare {
-    pub(crate) header: NativeHandleHeader,
-    pub(crate) cb: Option<SimpleCb>,
+pub struct NativePrepare {
+    pub header: NativeHandleHeader,
+    pub cb: Option<SimpleCb>,
 }
 
 #[repr(C)]
-pub(crate) struct NativeCheck {
-    pub(crate) header: NativeHandleHeader,
-    pub(crate) cb: Option<SimpleCb>,
+pub struct NativeCheck {
+    pub header: NativeHandleHeader,
+    pub cb: Option<SimpleCb>,
 }
 
 #[repr(C)]
-pub(crate) struct NativeAsync {
-    pub(crate) header: NativeHandleHeader,
-    pub(crate) cb: Option<SimpleCb>,
-    pub(crate) pending: AtomicBool,
-    pub(crate) sync: Mutex<Option<Arc<Mutex<SharedLoopSync>>>>,
+pub struct NativeAsync {
+    pub header: NativeHandleHeader,
+    pub cb: Option<SimpleCb>,
+    pub pending: AtomicBool,
+    pub sync: Mutex<Option<Arc<Mutex<SharedLoopSync>>>>,
 }
 
 const _: () = assert!(core::mem::size_of::<NativeAsync>() <= 128);
 
 /// # Safety
 /// `loop_` must be an initialized `NativeLoop`; `handle` must point to writable `NativeIdle`.
-pub(crate) unsafe fn uv_idle_init(loop_: *mut c_void, handle: *mut c_void) -> i32 {
+pub unsafe fn uv_idle_init(loop_: *mut c_void, handle: *mut c_void) -> i32 {
     if loop_.is_null() || handle.is_null() {
         return -EINVAL;
     }
@@ -60,7 +60,7 @@ pub(crate) unsafe fn uv_idle_init(loop_: *mut c_void, handle: *mut c_void) -> i3
 
 /// # Safety
 /// `handle` must point to an initialized `NativeIdle`.
-pub(crate) unsafe fn uv_idle_start(handle: *mut c_void, cb: SimpleCb) -> i32 {
+pub unsafe fn uv_idle_start(handle: *mut c_void, cb: SimpleCb) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -81,7 +81,7 @@ pub(crate) unsafe fn uv_idle_start(handle: *mut c_void, cb: SimpleCb) -> i32 {
 
 /// # Safety
 /// `handle` must point to an initialized `NativeIdle`.
-pub(crate) unsafe fn uv_idle_stop(handle: *mut c_void) -> i32 {
+pub unsafe fn uv_idle_stop(handle: *mut c_void) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -98,7 +98,7 @@ pub(crate) unsafe fn uv_idle_stop(handle: *mut c_void) -> i32 {
 
 /// # Safety
 /// `loop_` must be an initialized `NativeLoop`; `handle` must point to writable `NativePrepare`.
-pub(crate) unsafe fn uv_prepare_init(loop_: *mut c_void, handle: *mut c_void) -> i32 {
+pub unsafe fn uv_prepare_init(loop_: *mut c_void, handle: *mut c_void) -> i32 {
     if loop_.is_null() || handle.is_null() {
         return -EINVAL;
     }
@@ -113,7 +113,7 @@ pub(crate) unsafe fn uv_prepare_init(loop_: *mut c_void, handle: *mut c_void) ->
 
 /// # Safety
 /// `handle` must point to an initialized `NativePrepare`.
-pub(crate) unsafe fn uv_prepare_start(handle: *mut c_void, cb: SimpleCb) -> i32 {
+pub unsafe fn uv_prepare_start(handle: *mut c_void, cb: SimpleCb) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -134,7 +134,7 @@ pub(crate) unsafe fn uv_prepare_start(handle: *mut c_void, cb: SimpleCb) -> i32 
 
 /// # Safety
 /// `handle` must point to an initialized `NativePrepare`.
-pub(crate) unsafe fn uv_prepare_stop(handle: *mut c_void) -> i32 {
+pub unsafe fn uv_prepare_stop(handle: *mut c_void) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -151,7 +151,7 @@ pub(crate) unsafe fn uv_prepare_stop(handle: *mut c_void) -> i32 {
 
 /// # Safety
 /// `loop_` must be an initialized `NativeLoop`; `handle` must point to writable `NativeCheck`.
-pub(crate) unsafe fn uv_check_init(loop_: *mut c_void, handle: *mut c_void) -> i32 {
+pub unsafe fn uv_check_init(loop_: *mut c_void, handle: *mut c_void) -> i32 {
     if loop_.is_null() || handle.is_null() {
         return -EINVAL;
     }
@@ -166,7 +166,7 @@ pub(crate) unsafe fn uv_check_init(loop_: *mut c_void, handle: *mut c_void) -> i
 
 /// # Safety
 /// `handle` must point to an initialized `NativeCheck`.
-pub(crate) unsafe fn uv_check_start(handle: *mut c_void, cb: SimpleCb) -> i32 {
+pub unsafe fn uv_check_start(handle: *mut c_void, cb: SimpleCb) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -187,7 +187,7 @@ pub(crate) unsafe fn uv_check_start(handle: *mut c_void, cb: SimpleCb) -> i32 {
 
 /// # Safety
 /// `handle` must point to an initialized `NativeCheck`.
-pub(crate) unsafe fn uv_check_stop(handle: *mut c_void) -> i32 {
+pub unsafe fn uv_check_stop(handle: *mut c_void) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }
@@ -204,7 +204,7 @@ pub(crate) unsafe fn uv_check_stop(handle: *mut c_void) -> i32 {
 
 /// # Safety
 /// `loop_` must be an initialized `NativeLoop`; `handle` must point to writable `NativeAsync`.
-pub(crate) unsafe fn uv_async_init(loop_: *mut c_void, handle: *mut c_void, cb: SimpleCb) -> i32 {
+pub unsafe fn uv_async_init(loop_: *mut c_void, handle: *mut c_void, cb: SimpleCb) -> i32 {
     if loop_.is_null() || handle.is_null() {
         return -EINVAL;
     }
@@ -226,7 +226,7 @@ pub(crate) unsafe fn uv_async_init(loop_: *mut c_void, handle: *mut c_void, cb: 
 ///
 /// # Safety
 /// `handle` must point to an initialized, non-closed `NativeAsync`.
-pub(crate) unsafe fn uv_async_send(handle: *mut c_void) -> i32 {
+pub unsafe fn uv_async_send(handle: *mut c_void) -> i32 {
     if handle.is_null() {
         return -EINVAL;
     }

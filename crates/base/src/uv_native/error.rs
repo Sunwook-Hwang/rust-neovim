@@ -349,7 +349,7 @@ fn format_unknown_into(cell: &core::cell::RefCell<[u8; 64]>, err: i32) -> *const
     buf.as_ptr()
 }
 
-pub(crate) fn uv_err_name(err: i32) -> *const u8 {
+pub fn uv_err_name(err: i32) -> *const u8 {
     std::thread_local! {
         static ERR_NAME_BUF: core::cell::RefCell<[u8; 64]> =
             const { core::cell::RefCell::new([0u8; 64]) };
@@ -360,7 +360,7 @@ pub(crate) fn uv_err_name(err: i32) -> *const u8 {
     }
 }
 
-pub(crate) fn uv_strerror(err: i32) -> *const u8 {
+pub fn uv_strerror(err: i32) -> *const u8 {
     std::thread_local! {
         static STRERROR_BUF: core::cell::RefCell<[u8; 64]> =
             const { core::cell::RefCell::new([0u8; 64]) };
@@ -371,7 +371,7 @@ pub(crate) fn uv_strerror(err: i32) -> *const u8 {
     }
 }
 
-pub(crate) fn uv_translate_sys_error(sys_errno: i32) -> i32 {
+pub fn uv_translate_sys_error(sys_errno: i32) -> i32 {
     if sys_errno <= 0 {
         sys_errno
     } else {

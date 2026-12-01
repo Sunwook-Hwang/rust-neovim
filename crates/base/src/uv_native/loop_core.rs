@@ -35,22 +35,22 @@ const F_SETFL: c_int = 4;
 const F_SETFD: c_int = 2;
 const FD_CLOEXEC: c_int = 1;
 
-pub(crate) struct Completion {
-    pub(crate) req: usize,
-    pub(crate) status: i32,
-    pub(crate) after_cb: Option<AfterWorkCb>,
+pub struct Completion {
+    pub req: usize,
+    pub status: i32,
+    pub after_cb: Option<AfterWorkCb>,
 }
 
 /// Thread-safe completion queue and wakeup pipe write-end shared via `Arc<Mutex<_>>`
 /// between `LoopInner`, worker threads, and `NativeAsync` handles so cross-thread
 /// `post_completion` / `uv_async_send` can never UAF `LoopInner` during `uv_loop_close`.
-pub(crate) struct SharedLoopSync {
-    pub(crate) completions: Vec<Completion>,
-    pub(crate) wakeup_wr: c_int,
-    pub(crate) closed: bool,
+pub struct SharedLoopSync {
+    pub completions: Vec<Completion>,
+    pub wakeup_wr: c_int,
+    pub closed: bool,
 }
 
-pub(crate) fn wake_shared(sync: &Arc<Mutex<SharedLoopSync>>) {
+pub fn wake_shared(sync: &Arc<Mutex<SharedLoopSync>>) {
     let guard = sync
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -63,7 +63,7 @@ pub(crate) fn wake_shared(sync: &Arc<Mutex<SharedLoopSync>>) {
     }
 }
 
-pub(crate) fn post_completion_shared(sync: &Arc<Mutex<SharedLoopSync>>, item: Completion) {
+pub fn post_completion_shared(sync: &Arc<Mutex<SharedLoopSync>>, item: Completion) {
     let mut guard = sync
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -77,12 +77,12 @@ pub(crate) fn post_completion_shared(sync: &Arc<Mutex<SharedLoopSync>>, item: Co
     }
 }
 
-pub(crate) type FdReadyCb = unsafe fn(*mut c_void, ReadyEvent);
+pub type FdReadyCb = unsafe fn(*mut c_void, ReadyEvent);
 
-pub(crate) struct FdWatcher {
-    pub(crate) fd: c_int,
-    pub(crate) handle: *mut c_void,
-    pub(crate) cb: FdReadyCb,
+pub struct FdWatcher {
+    pub fd: c_int,
+    pub handle: *mut c_void,
+    pub cb: FdReadyCb,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -117,7 +117,7 @@ struct UvMetrics {
     reserved: [*mut c_void; 13],
 }
 
-pub(crate) struct LoopInner {
+pub struct LoopInner {
     poller: Poller,
     wakeup_rd: c_int,
     now_ms: u64,
@@ -161,9 +161,9 @@ impl Drop for LoopInner {
 
 /// Embedded `uv_loop_t` header (offset 0 = `data`, fits easily within 1072 bytes).
 #[repr(C)]
-pub(crate) struct NativeLoop {
-    pub(crate) data: *mut c_void,
-    pub(crate) state: *mut LoopInner,
+pub struct NativeLoop {
+    pub data: *mut c_void,
+    pub state: *mut LoopInner,
 }
 
 const _: () = assert!(core::mem::size_of::<NativeLoop>() <= 1072);
@@ -192,19 +192,19 @@ impl NativeLoop {
         unsafe { &mut *self.state }
     }
 
-    pub(crate) fn now_ms(&self) -> u64 {
+    pub fn now_ms(&self) -> u64 {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner().now_ms }
     }
 
-    pub(crate) fn update_time(&mut self) {
+    pub fn update_time(&mut self) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe {
             self.inner_mut().now_ms = uv_hrtime() / 1_000_000;
         }
     }
 
-    pub(crate) fn next_timer_id(&mut self) -> u64 {
+    pub fn next_timer_id(&mut self) -> u64 {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe {
             let inner = self.inner_mut();
@@ -213,7 +213,7 @@ impl NativeLoop {
         }
     }
 
-    pub(crate) fn push_timer(
+    pub fn push_timer(
         &mut self,
         expiry_ms: u64,
         start_id: u64,
@@ -231,7 +231,7 @@ impl NativeLoop {
         }
     }
 
-    pub(crate) fn note_stale_timer(&mut self) {
+    pub fn note_stale_timer(&mut self) {
         // SAFETY: `self` is an initialized `NativeLoop`; all handles remaining in `timers`
         // are guaranteed live because `enqueue_closing` eagerly removes closed timers.
         unsafe {
@@ -248,12 +248,12 @@ impl NativeLoop {
     }
 
     #[cfg(test)]
-    pub(crate) fn timer_heap_len(&self) -> usize {
+    pub fn timer_heap_len(&self) -> usize {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner().timers.len() }
     }
 
-    pub(crate) fn inc_active_handles(&mut self) {
+    pub fn inc_active_handles(&mut self) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe {
             let inner = self.inner_mut();
@@ -261,7 +261,7 @@ impl NativeLoop {
         }
     }
 
-    pub(crate) fn dec_active_handles(&mut self) {
+    pub fn dec_active_handles(&mut self) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe {
             let inner = self.inner_mut();
@@ -269,7 +269,7 @@ impl NativeLoop {
         }
     }
 
-    pub(crate) fn inc_active_reqs(&mut self) {
+    pub fn inc_active_reqs(&mut self) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe {
             let inner = self.inner_mut();
@@ -277,12 +277,12 @@ impl NativeLoop {
         }
     }
 
-    pub(crate) fn register_handle(&mut self, h: *mut NativeHandleHeader) {
+    pub fn register_handle(&mut self, h: *mut NativeHandleHeader) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner_mut().handles.push(h) };
     }
 
-    pub(crate) fn enqueue_closing(&mut self, h: *mut NativeHandleHeader) {
+    pub fn enqueue_closing(&mut self, h: *mut NativeHandleHeader) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe {
             let inner = self.inner_mut();
@@ -310,43 +310,43 @@ impl NativeLoop {
         }
     }
 
-    pub(crate) fn add_idle(&mut self, h: *mut c_void) {
+    pub fn add_idle(&mut self, h: *mut c_void) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner_mut().idles.push(h) };
     }
-    pub(crate) fn remove_idle(&mut self, h: *mut c_void) {
+    pub fn remove_idle(&mut self, h: *mut c_void) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner_mut().idles.retain(|&x| x != h) };
     }
-    pub(crate) fn add_prepare(&mut self, h: *mut c_void) {
+    pub fn add_prepare(&mut self, h: *mut c_void) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner_mut().prepares.push(h) };
     }
-    pub(crate) fn remove_prepare(&mut self, h: *mut c_void) {
+    pub fn remove_prepare(&mut self, h: *mut c_void) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner_mut().prepares.retain(|&x| x != h) };
     }
-    pub(crate) fn add_check(&mut self, h: *mut c_void) {
+    pub fn add_check(&mut self, h: *mut c_void) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner_mut().checks.push(h) };
     }
-    pub(crate) fn remove_check(&mut self, h: *mut c_void) {
+    pub fn remove_check(&mut self, h: *mut c_void) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner_mut().checks.retain(|&x| x != h) };
     }
-    pub(crate) fn add_async(&mut self, h: *mut c_void) {
+    pub fn add_async(&mut self, h: *mut c_void) {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { self.inner_mut().asyncs.push(h) };
     }
 
-    pub(crate) fn shared_sync(&self) -> Arc<Mutex<SharedLoopSync>> {
+    pub fn shared_sync(&self) -> Arc<Mutex<SharedLoopSync>> {
         // SAFETY: `self` is an initialized `NativeLoop`.
         unsafe { Arc::clone(&self.inner().sync) }
     }
 
     /// Thread-safe wakeup of the poller via the non-blocking self-pipe.
     #[allow(dead_code)]
-    pub(crate) fn wake(&self) {
+    pub fn wake(&self) {
         if self.state.is_null() {
             return;
         }
@@ -356,7 +356,7 @@ impl NativeLoop {
 
     /// Thread-safe completion push from the worker threadpool.
     #[allow(dead_code)]
-    pub(crate) fn post_completion(&self, item: Completion) {
+    pub fn post_completion(&self, item: Completion) {
         if self.state.is_null() {
             return;
         }
@@ -366,7 +366,7 @@ impl NativeLoop {
 
     /// Register or update an fd watcher on this loop's `Poller`.
     #[allow(dead_code)]
-    pub(crate) fn watch_fd(
+    pub fn watch_fd(
         &mut self,
         fd: c_int,
         token: usize,
@@ -584,13 +584,13 @@ impl NativeLoop {
     }
 }
 
-pub(crate) fn uv_loop_size() -> usize {
+pub fn uv_loop_size() -> usize {
     core::mem::size_of::<NativeLoop>().max(64)
 }
 
 /// # Safety
 /// `loop_` must point to writable `NativeLoop` storage.
-pub(crate) unsafe fn uv_loop_init(loop_: *mut c_void) -> i32 {
+pub unsafe fn uv_loop_init(loop_: *mut c_void) -> i32 {
     if loop_.is_null() {
         return -EINVAL;
     }
@@ -654,7 +654,7 @@ pub(crate) unsafe fn uv_loop_init(loop_: *mut c_void) -> i32 {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_loop_close(loop_: *mut c_void) -> i32 {
+pub unsafe fn uv_loop_close(loop_: *mut c_void) -> i32 {
     if loop_.is_null() {
         return -EINVAL;
     }
@@ -675,7 +675,7 @@ pub(crate) unsafe fn uv_loop_close(loop_: *mut c_void) -> i32 {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_loop_alive(loop_: *const c_void) -> i32 {
+pub unsafe fn uv_loop_alive(loop_: *const c_void) -> i32 {
     if loop_.is_null() {
         return 0;
     }
@@ -685,7 +685,7 @@ pub(crate) unsafe fn uv_loop_alive(loop_: *const c_void) -> i32 {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_stop(loop_: *mut c_void) {
+pub unsafe fn uv_stop(loop_: *mut c_void) {
     if loop_.is_null() {
         return;
     }
@@ -697,7 +697,7 @@ pub(crate) unsafe fn uv_stop(loop_: *mut c_void) {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_now(loop_: *const c_void) -> u64 {
+pub unsafe fn uv_now(loop_: *const c_void) -> u64 {
     if loop_.is_null() {
         return 0;
     }
@@ -707,7 +707,7 @@ pub(crate) unsafe fn uv_now(loop_: *const c_void) -> u64 {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_update_time(loop_: *mut c_void) {
+pub unsafe fn uv_update_time(loop_: *mut c_void) {
     if loop_.is_null() {
         return;
     }
@@ -717,7 +717,7 @@ pub(crate) unsafe fn uv_update_time(loop_: *mut c_void) {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_backend_fd(loop_: *const c_void) -> i32 {
+pub unsafe fn uv_backend_fd(loop_: *const c_void) -> i32 {
     if loop_.is_null() {
         return -1;
     }
@@ -727,7 +727,7 @@ pub(crate) unsafe fn uv_backend_fd(loop_: *const c_void) -> i32 {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_backend_timeout(loop_: *const c_void) -> i32 {
+pub unsafe fn uv_backend_timeout(loop_: *const c_void) -> i32 {
     if loop_.is_null() {
         return 0;
     }
@@ -737,7 +737,7 @@ pub(crate) unsafe fn uv_backend_timeout(loop_: *const c_void) -> i32 {
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_walk(
+pub unsafe fn uv_walk(
     loop_: *mut c_void,
     cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
     arg: *mut c_void,
@@ -756,7 +756,7 @@ pub(crate) unsafe fn uv_walk(
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_loop_configure_option(loop_: *mut c_void, option: i32) -> i32 {
+pub unsafe fn uv_loop_configure_option(loop_: *mut c_void, option: i32) -> i32 {
     if loop_.is_null() {
         return -EINVAL;
     }
@@ -775,7 +775,7 @@ pub(crate) unsafe fn uv_loop_configure_option(loop_: *mut c_void, option: i32) -
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_metrics_idle_time(loop_: *mut c_void) -> u64 {
+pub unsafe fn uv_metrics_idle_time(loop_: *mut c_void) -> u64 {
     if loop_.is_null() {
         return 0;
     }
@@ -785,7 +785,7 @@ pub(crate) unsafe fn uv_metrics_idle_time(loop_: *mut c_void) -> u64 {
 
 /// # Safety
 /// `loop_` must be an initialized `NativeLoop`; `metrics` must point to writable `uv_metrics_t`.
-pub(crate) unsafe fn uv_metrics_info(loop_: *mut c_void, metrics: *mut c_void) -> i32 {
+pub unsafe fn uv_metrics_info(loop_: *mut c_void, metrics: *mut c_void) -> i32 {
     if loop_.is_null() || metrics.is_null() {
         return -EINVAL;
     }
@@ -804,7 +804,7 @@ pub(crate) unsafe fn uv_metrics_info(loop_: *mut c_void, metrics: *mut c_void) -
 
 /// # Safety
 /// `loop_` must point to an initialized `NativeLoop`.
-pub(crate) unsafe fn uv_run(loop_: *mut c_void, mode: i32) -> i32 {
+pub unsafe fn uv_run(loop_: *mut c_void, mode: i32) -> i32 {
     if loop_.is_null() {
         return -EINVAL;
     }

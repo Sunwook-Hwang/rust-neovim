@@ -30,8 +30,6 @@
 //! `unsafe` is confined to thin C-pointer adapters for existing `#[repr(C)]` callers and
 //! the LuaJIT C API boundary in [`lua`].
 
-pub mod lua;
-
 use core::{ffi::c_void, ptr};
 
 pub const MPACK_EXCEPTION: i32 = -1;

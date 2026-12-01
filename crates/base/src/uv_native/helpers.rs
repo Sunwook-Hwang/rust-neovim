@@ -107,7 +107,7 @@ unsafe fn set_nonblock(fd: c_int) -> i32 {
     0
 }
 
-pub(crate) fn uv_kill(pid: i32, signum: i32) -> i32 {
+pub fn uv_kill(pid: i32, signum: i32) -> i32 {
     // SAFETY: POSIX `kill` validates `pid` and `signum`.
     if unsafe { libc_ext::kill(pid, signum) } != 0 {
         last_neg_errno()
@@ -116,7 +116,7 @@ pub(crate) fn uv_kill(pid: i32, signum: i32) -> i32 {
     }
 }
 
-pub(crate) fn uv_disable_stdio_inheritance() {
+pub fn uv_disable_stdio_inheritance() {
     // Matches libuv `src/unix/process.c`: set `FD_CLOEXEC` on contiguous open fds from 0.
     let mut fd: c_int = 0;
     loop {
@@ -130,7 +130,7 @@ pub(crate) fn uv_disable_stdio_inheritance() {
 
 /// # Safety
 /// `fds` must point to writable storage for 2 `i32` file descriptors.
-pub(crate) unsafe fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32 {
+pub unsafe fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32 {
     if fds.is_null()
         || (read_flags & !UV_NONBLOCK_PIPE) != 0
         || (write_flags & !UV_NONBLOCK_PIPE) != 0
@@ -174,7 +174,7 @@ pub(crate) unsafe fn uv_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -
 
 /// # Safety
 /// `socket_vector` must point to writable storage for 2 `i32` file descriptors.
-pub(crate) unsafe fn uv_socketpair(
+pub unsafe fn uv_socketpair(
     kind: i32,
     protocol: i32,
     socket_vector: *mut i32,
@@ -242,7 +242,7 @@ pub(crate) unsafe fn uv_socketpair(
     0
 }
 
-pub(crate) fn uv_guess_handle(fd: i32) -> i32 {
+pub fn uv_guess_handle(fd: i32) -> i32 {
     if fd < 0 {
         return UV_UNKNOWN_HANDLE;
     }
@@ -309,7 +309,7 @@ pub(crate) fn uv_guess_handle(fd: i32) -> i32 {
     UV_UNKNOWN_HANDLE
 }
 
-pub(crate) fn uv_handle_type_name(kind: i32) -> *const u8 {
+pub fn uv_handle_type_name(kind: i32) -> *const u8 {
     match kind {
         1 => c"async".as_ptr().cast(),
         2 => c"check".as_ptr().cast(),
@@ -332,7 +332,7 @@ pub(crate) fn uv_handle_type_name(kind: i32) -> *const u8 {
     }
 }
 
-pub(crate) fn uv_req_type_name(kind: i32) -> *const u8 {
+pub fn uv_req_type_name(kind: i32) -> *const u8 {
     match kind {
         1 => c"req".as_ptr().cast(),
         2 => c"connect".as_ptr().cast(),
@@ -352,7 +352,7 @@ pub(crate) fn uv_req_type_name(kind: i32) -> *const u8 {
 ///
 /// # Safety
 /// `buf` must be writable for `buflen` bytes when `buflen > 0`.
-pub(crate) unsafe fn uv_random_sync(buf: *mut c_void, buflen: usize, flags: u32) -> i32 {
+pub unsafe fn uv_random_sync(buf: *mut c_void, buflen: usize, flags: u32) -> i32 {
     if flags != 0 {
         return -EINVAL;
     }

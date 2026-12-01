@@ -12,12 +12,12 @@ const EINTR: i32 = 4;
 const EINVAL: i32 = 22;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ReadyEvent {
-    pub(crate) token: usize,
-    pub(crate) readable: bool,
-    pub(crate) writable: bool,
-    pub(crate) eof: bool,
-    pub(crate) error: bool,
+pub struct ReadyEvent {
+    pub token: usize,
+    pub readable: bool,
+    pub writable: bool,
+    pub eof: bool,
+    pub error: bool,
 }
 
 fn last_errno() -> i32 {
@@ -62,12 +62,12 @@ mod platform {
         tv_nsec: c_long,
     }
 
-    pub(crate) struct Poller {
+    pub struct Poller {
         kq: c_int,
     }
 
     impl Poller {
-        pub(crate) fn new() -> Result<Self, i32> {
+        pub fn new() -> Result<Self, i32> {
             // SAFETY: `kqueue` + `fcntl(FD_CLOEXEC)` are standard macOS syscalls.
             unsafe {
                 let kq = libc_ext::kqueue();
@@ -79,11 +79,11 @@ mod platform {
             }
         }
 
-        pub(crate) fn backend_fd(&self) -> c_int {
+        pub fn backend_fd(&self) -> c_int {
             self.kq
         }
 
-        pub(crate) fn set_interest(
+        pub fn set_interest(
             &self,
             fd: c_int,
             token: usize,
@@ -135,15 +135,11 @@ mod platform {
             Ok(())
         }
 
-        pub(crate) fn remove(&self, fd: c_int) {
+        pub fn remove(&self, fd: c_int) {
             let _ = self.set_interest(fd, 0, false, false);
         }
 
-        pub(crate) fn poll(
-            &self,
-            timeout_ms: i32,
-            out: &mut Vec<ReadyEvent>,
-        ) -> Result<usize, i32> {
+        pub fn poll(&self, timeout_ms: i32, out: &mut Vec<ReadyEvent>) -> Result<usize, i32> {
             out.clear();
             let mut events = [Kevent {
                 ident: 0,
@@ -232,12 +228,12 @@ mod platform {
     #[cfg(not(target_arch = "x86_64"))]
     const _: () = assert!(core::mem::size_of::<EpollEvent>() == 16);
 
-    pub(crate) struct Poller {
+    pub struct Poller {
         epfd: c_int,
     }
 
     impl Poller {
-        pub(crate) fn new() -> Result<Self, i32> {
+        pub fn new() -> Result<Self, i32> {
             // SAFETY: `epoll_create1(EPOLL_CLOEXEC)` is a standard Linux syscall.
             let epfd = unsafe { libc_ext::epoll_create1(EPOLL_CLOEXEC) };
             if epfd < 0 {
@@ -246,11 +242,11 @@ mod platform {
             Ok(Self { epfd })
         }
 
-        pub(crate) fn backend_fd(&self) -> c_int {
+        pub fn backend_fd(&self) -> c_int {
             self.epfd
         }
 
-        pub(crate) fn set_interest(
+        pub fn set_interest(
             &self,
             fd: c_int,
             token: usize,
@@ -289,18 +285,14 @@ mod platform {
             Ok(())
         }
 
-        pub(crate) fn remove(&self, fd: c_int) {
+        pub fn remove(&self, fd: c_int) {
             // SAFETY: `self.epfd` is live; deleting an unregistered fd is ignored.
             unsafe {
                 let _ = libc_ext::epoll_ctl(self.epfd, EPOLL_CTL_DEL, fd, ptr::null_mut());
             }
         }
 
-        pub(crate) fn poll(
-            &self,
-            timeout_ms: i32,
-            out: &mut Vec<ReadyEvent>,
-        ) -> Result<usize, i32> {
+        pub fn poll(&self, timeout_ms: i32, out: &mut Vec<ReadyEvent>) -> Result<usize, i32> {
             out.clear();
             let mut events = [EpollEvent { events: 0, data: 0 }; 128];
             // SAFETY: `self.epfd` is live and `events` is writable for 128 entries.
@@ -343,7 +335,7 @@ mod platform {
     }
 }
 
-pub(crate) use platform::Poller;
+pub use platform::Poller;
 
 #[cfg(test)]
 mod tests {

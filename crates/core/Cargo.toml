@@ -17,7 +17,7 @@ nvim-main = []
 # `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
 alloc-hooks = []
 # Embedded Steel scripting core (vendored, see vendor/steel/README.md). Off by default.
-steel = ["dep:steel-core", "dep:xxhash-rust", "dep:mimalloc"]
+steel = ["reovim-base/steel", "dep:steel-core", "dep:xxhash-rust", "dep:mimalloc"]
 # Test-only `vim._rvi_selftest` hooks for the script-callback tests (tests/steel/). Off by default.
 selftest = []
 

@@ -41,9 +41,9 @@ const UV_THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
 const UV_THREAD_PRIORITY_LOWEST: i32 = -2;
 
 #[repr(C)]
-pub(crate) struct ThreadOptions {
-    pub(crate) flags: u32,
-    pub(crate) stack_size: usize,
+pub struct ThreadOptions {
+    pub flags: u32,
+    pub stack_size: usize,
 }
 
 #[repr(C, align(8))]
@@ -67,7 +67,7 @@ fn neg_err(rc: c_int) -> i32 {
 /// # Safety
 /// `mutex` must point to writable storage aligned and sized for `pthread_mutex_t`
 /// (64 bytes on macOS, 40 bytes on Linux).
-pub(crate) unsafe fn uv_mutex_init(mutex: *mut c_void) -> i32 {
+pub unsafe fn uv_mutex_init(mutex: *mut c_void) -> i32 {
     if mutex.is_null() {
         return -EINVAL;
     }
@@ -77,7 +77,7 @@ pub(crate) unsafe fn uv_mutex_init(mutex: *mut c_void) -> i32 {
 
 /// # Safety
 /// `mutex` must be initialized by `uv_mutex_init` and unlocked with no active waiters.
-pub(crate) unsafe fn uv_mutex_destroy(mutex: *mut c_void) {
+pub unsafe fn uv_mutex_destroy(mutex: *mut c_void) {
     if mutex.is_null() {
         return;
     }
@@ -90,7 +90,7 @@ pub(crate) unsafe fn uv_mutex_destroy(mutex: *mut c_void) {
 
 /// # Safety
 /// `mutex` must be initialized by `uv_mutex_init`.
-pub(crate) unsafe fn uv_mutex_lock(mutex: *mut c_void) {
+pub unsafe fn uv_mutex_lock(mutex: *mut c_void) {
     // SAFETY: Caller supplies an initialized mutex.
     let rc = unsafe { libc_ext::pthread_mutex_lock(mutex) };
     if rc != 0 {
@@ -100,7 +100,7 @@ pub(crate) unsafe fn uv_mutex_lock(mutex: *mut c_void) {
 
 /// # Safety
 /// `mutex` must be initialized and currently locked by the calling thread.
-pub(crate) unsafe fn uv_mutex_unlock(mutex: *mut c_void) {
+pub unsafe fn uv_mutex_unlock(mutex: *mut c_void) {
     // SAFETY: Caller holds the mutex.
     let rc = unsafe { libc_ext::pthread_mutex_unlock(mutex) };
     if rc != 0 {
@@ -119,7 +119,7 @@ struct NativeSem {
 
 /// # Safety
 /// `sem` must point to writable storage at least `size_of::<*mut c_void>()` bytes, aligned to pointer width.
-pub(crate) unsafe fn uv_sem_init(sem: *mut c_void, value: u32) -> i32 {
+pub unsafe fn uv_sem_init(sem: *mut c_void, value: u32) -> i32 {
     if sem.is_null() {
         return -EINVAL;
     }
@@ -134,7 +134,7 @@ pub(crate) unsafe fn uv_sem_init(sem: *mut c_void, value: u32) -> i32 {
 
 /// # Safety
 /// `sem` must have been initialized by `uv_sem_init` and have no concurrent waiters.
-pub(crate) unsafe fn uv_sem_destroy(sem: *mut c_void) {
+pub unsafe fn uv_sem_destroy(sem: *mut c_void) {
     if sem.is_null() {
         return;
     }
@@ -151,7 +151,7 @@ pub(crate) unsafe fn uv_sem_destroy(sem: *mut c_void) {
 
 /// # Safety
 /// `sem` must be initialized by `uv_sem_init`.
-pub(crate) unsafe fn uv_sem_post(sem: *mut c_void) {
+pub unsafe fn uv_sem_post(sem: *mut c_void) {
     if sem.is_null() {
         return;
     }
@@ -167,7 +167,7 @@ pub(crate) unsafe fn uv_sem_post(sem: *mut c_void) {
 
 /// # Safety
 /// `sem` must be initialized by `uv_sem_init`.
-pub(crate) unsafe fn uv_sem_wait(sem: *mut c_void) {
+pub unsafe fn uv_sem_wait(sem: *mut c_void) {
     if sem.is_null() {
         return;
     }
@@ -188,7 +188,7 @@ pub(crate) unsafe fn uv_sem_wait(sem: *mut c_void) {
 
 /// # Safety
 /// `sem` must be initialized by `uv_sem_init`.
-pub(crate) unsafe fn uv_sem_trywait(sem: *mut c_void) -> i32 {
+pub unsafe fn uv_sem_trywait(sem: *mut c_void) -> i32 {
     if sem.is_null() {
         return -EINVAL;
     }
@@ -228,14 +228,14 @@ unsafe extern "C" fn thread_trampoline(raw: *mut c_void) -> *mut c_void {
     ptr::null_mut()
 }
 
-pub(crate) fn uv_thread_self() -> usize {
+pub fn uv_thread_self() -> usize {
     // SAFETY: `pthread_self` has no preconditions.
     unsafe { libc_ext::pthread_self() }
 }
 
 /// # Safety
 /// `left` and `right` must be valid pointers to `usize` thread IDs.
-pub(crate) unsafe fn uv_thread_equal(left: *const usize, right: *const usize) -> i32 {
+pub unsafe fn uv_thread_equal(left: *const usize, right: *const usize) -> i32 {
     if left.is_null() || right.is_null() {
         return 0;
     }
@@ -245,7 +245,7 @@ pub(crate) unsafe fn uv_thread_equal(left: *const usize, right: *const usize) ->
 
 /// # Safety
 /// `tid` must be writable; `entry` and `arg` must be valid for the spawned thread.
-pub(crate) unsafe fn uv_thread_create_ex(
+pub unsafe fn uv_thread_create_ex(
     tid: *mut usize,
     params: *const c_void,
     entry: unsafe extern "C" fn(*mut c_void),
@@ -308,7 +308,7 @@ pub(crate) unsafe fn uv_thread_create_ex(
 
 /// # Safety
 /// `tid` must be writable; `entry` and `arg` must be valid for the spawned thread.
-pub(crate) unsafe fn uv_thread_create(
+pub unsafe fn uv_thread_create(
     tid: *mut usize,
     entry: unsafe extern "C" fn(*mut c_void),
     arg: *mut c_void,
@@ -319,7 +319,7 @@ pub(crate) unsafe fn uv_thread_create(
 
 /// # Safety
 /// `tid` must point to a joinable thread ID.
-pub(crate) unsafe fn uv_thread_join(tid: *mut usize) -> i32 {
+pub unsafe fn uv_thread_join(tid: *mut usize) -> i32 {
     if tid.is_null() {
         return -EINVAL;
     }
@@ -329,7 +329,7 @@ pub(crate) unsafe fn uv_thread_join(tid: *mut usize) -> i32 {
 
 /// # Safety
 /// `tid` must point to a joinable thread ID.
-pub(crate) unsafe fn uv_thread_detach(tid: *mut usize) -> i32 {
+pub unsafe fn uv_thread_detach(tid: *mut usize) -> i32 {
     if tid.is_null() {
         return -EINVAL;
     }
@@ -343,7 +343,7 @@ pub(crate) unsafe fn uv_thread_detach(tid: *mut usize) -> i32 {
 
 /// # Safety
 /// `priority` must be a valid writable pointer.
-pub(crate) unsafe fn uv_thread_getpriority(tid: usize, priority: *mut i32) -> i32 {
+pub unsafe fn uv_thread_getpriority(tid: usize, priority: *mut i32) -> i32 {
     if priority.is_null() {
         return -EINVAL;
     }
@@ -365,7 +365,7 @@ pub(crate) unsafe fn uv_thread_getpriority(tid: usize, priority: *mut i32) -> i3
 
 /// # Safety
 /// `tid` must identify a live thread.
-pub(crate) unsafe fn uv_thread_setpriority(tid: usize, priority: i32) -> i32 {
+pub unsafe fn uv_thread_setpriority(tid: usize, priority: i32) -> i32 {
     if !(UV_THREAD_PRIORITY_LOWEST..=UV_THREAD_PRIORITY_HIGHEST).contains(&priority) {
         return -EINVAL;
     }
@@ -408,7 +408,7 @@ pub(crate) unsafe fn uv_thread_setpriority(tid: usize, priority: i32) -> i32 {
 #[cfg(target_os = "linux")]
 const LINUX_CPU_SET_BYTES: usize = 128; // CPU_SETSIZE = 1024 bits
 
-pub(crate) fn uv_cpumask_size() -> i32 {
+pub fn uv_cpumask_size() -> i32 {
     #[cfg(target_os = "linux")]
     {
         (LINUX_CPU_SET_BYTES * 8) as i32
@@ -419,7 +419,7 @@ pub(crate) fn uv_cpumask_size() -> i32 {
     }
 }
 
-pub(crate) fn uv_thread_getcpu() -> i32 {
+pub fn uv_thread_getcpu() -> i32 {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: `sched_getcpu` has no preconditions.
@@ -434,11 +434,7 @@ pub(crate) fn uv_thread_getcpu() -> i32 {
 
 /// # Safety
 /// `tid` and `cpumask` (of length `mask_size`) must be valid pointers on Linux.
-pub(crate) unsafe fn uv_thread_getaffinity(
-    tid: *mut usize,
-    cpumask: *mut u8,
-    mask_size: usize,
-) -> i32 {
+pub unsafe fn uv_thread_getaffinity(tid: *mut usize, cpumask: *mut u8, mask_size: usize) -> i32 {
     #[cfg(target_os = "linux")]
     {
         if tid.is_null() || cpumask.is_null() || mask_size < LINUX_CPU_SET_BYTES * 8 {
@@ -474,7 +470,7 @@ pub(crate) unsafe fn uv_thread_getaffinity(
 
 /// # Safety
 /// `tid`, `cpumask`, and optional `oldmask` (of length `mask_size`) must be valid pointers on Linux.
-pub(crate) unsafe fn uv_thread_setaffinity(
+pub unsafe fn uv_thread_setaffinity(
     tid: *mut usize,
     cpumask: *mut u8,
     oldmask: *mut u8,
@@ -518,7 +514,7 @@ pub(crate) unsafe fn uv_thread_setaffinity(
 
 /// # Safety
 /// `tid` must point to a live thread ID; `name` must be writable for `size` bytes.
-pub(crate) unsafe fn uv_thread_getname(tid: *mut usize, name: *mut c_char, size: usize) -> i32 {
+pub unsafe fn uv_thread_getname(tid: *mut usize, name: *mut c_char, size: usize) -> i32 {
     if tid.is_null() || name.is_null() || size == 0 {
         return -EINVAL;
     }
@@ -540,7 +536,7 @@ pub(crate) unsafe fn uv_thread_getname(tid: *mut usize, name: *mut c_char, size:
 
 /// # Safety
 /// `name` must be a valid NUL-terminated C string.
-pub(crate) unsafe fn uv_thread_setname(name: *const c_char) -> i32 {
+pub unsafe fn uv_thread_setname(name: *const c_char) -> i32 {
     if name.is_null() {
         return -EINVAL;
     }
