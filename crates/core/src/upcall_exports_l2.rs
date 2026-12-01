@@ -289,3 +289,62 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_ml_append_current(
         crate::storage::memline::reovim_ml_append_current(lnum, line, len, newfile, h.lines())
     }
 }
+
+/// # Safety
+/// `read_host` must point to a live `ReadHost` and all output pointers must be non-null writable.
+#[unsafe(export_name = "reovim_upcall_l2_fileio_iconv_step")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_iconv_step(
+    read_host: *const c_void,
+    fd: *mut c_void,
+    input: *mut *const u8,
+    left: *mut usize,
+    output: *mut *mut u8,
+    room: *mut usize,
+    incomplete: *mut bool,
+) -> usize {
+    // SAFETY: forwards to `mbyte.iconv` and reads the iconv errno slot.
+    unsafe {
+        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
+        let mbyte = &*(*h.messages()).mbyte();
+        let result = mbyte.iconv(fd, input, left, output, room);
+        *incomplete = result == usize::MAX && mbyte.get_errno() == *mbyte.errnos().add(1);
+        result
+    }
+}
+
+/// # Safety
+/// `read_host` must point to a live `ReadHost` and `base <= p` in a valid UTF-8 buffer.
+#[unsafe(export_name = "reovim_upcall_l2_fileio_utf_head_off")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_utf_head_off(
+    read_host: *const c_void,
+    base: *const u8,
+    p: *const u8,
+) -> i32 {
+    // SAFETY: forwards to `reovim_utf_head_off` using the active `MbyteHost`.
+    unsafe {
+        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
+        let mbyte = &*(*h.messages()).mbyte();
+        crate::value::mbyte::reovim_utf_head_off(base, p, mbyte)
+    }
+}
+
+/// # Safety
+/// `read_host` must point to a live `ReadHost` and `line_count`/`is_binary` must be non-null writable.
+#[unsafe(export_name = "reovim_upcall_l2_fileio_decode_context")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_decode_context(
+    read_host: *const c_void,
+    line_count: *mut i32,
+    is_binary: *mut bool,
+) {
+    // SAFETY: reads `Lines.count` and `BUFFER_BINARY` from the active buffer.
+    unsafe {
+        let h = &*read_host.cast::<crate::fileio::read_support::ReadHost>();
+        let buffer = *h.windows().current_buf();
+        *line_count = (*crate::options::field::<crate::storage::memline::Lines>(
+            buffer,
+            crate::storage::memline::LINES_OFFSET,
+        ))
+        .count;
+        *is_binary = crate::options::load::<i32>(buffer, crate::value::window::BUFFER_BINARY) != 0;
+    }
+}

@@ -78,4 +78,26 @@ unsafe extern "C-unwind" {
         newfile: i32,
         read_host: *const c_void,
     ) -> i32;
+    /// Run one `mbyte.iconv` step and report whether `errno == EINVAL` (incomplete).
+    pub fn reovim_upcall_l2_fileio_iconv_step(
+        read_host: *const c_void,
+        fd: *mut c_void,
+        input: *mut *const u8,
+        left: *mut usize,
+        output: *mut *mut u8,
+        room: *mut usize,
+        incomplete: *mut bool,
+    ) -> usize;
+    /// `value::mbyte::reovim_utf_head_off` callback for `fileio_read_decode`.
+    pub fn reovim_upcall_l2_fileio_utf_head_off(
+        read_host: *const c_void,
+        base: *const u8,
+        p: *const u8,
+    ) -> i32;
+    /// Read current buffer line count and binary flag for `fileio_read_decode`.
+    pub fn reovim_upcall_l2_fileio_decode_context(
+        read_host: *const c_void,
+        line_count: *mut i32,
+        is_binary: *mut bool,
+    );
 }

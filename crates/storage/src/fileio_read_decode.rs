@@ -1,35 +1,57 @@
 //! Decode one readfile input block and preserve incomplete code units across reads.
-use super::{
-    encoding::{LATIN1, LITTLE, UCS2, UCS4, UTF8, UTF16, reovim_fileio_read_linenr},
-    read_block::Block,
-    read_support::ReadHost,
+use crate::allocation::xrealloc;
+use crate::fileio_read_block::Block;
+use crate::upcalls::{
+    reovim_upcall_l2_fileio_decode_context, reovim_upcall_l2_fileio_iconv_step,
+    reovim_upcall_l2_fileio_utf_head_off,
 };
-use crate::{
-    allocation::{AllocationHost, reovim_xrealloc},
+use core::{ffi::c_void, ptr, slice};
+use reovim_base::{
     grapheme::reovim_utf_byte2len,
-    options::{field, load},
-    storage::memline::Lines,
     unicode::reovim_utf_char2bytes,
     utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len_len, reovim_utf_skip_valid},
-    value::mbyte::{MbyteHost, reovim_utf_head_off},
 };
-use core::{ffi::c_void, ptr};
+
+const LATIN1: i32 = 1;
+const UTF8: i32 = 2;
+const UCS2: i32 = 4;
+const UCS4: i32 = 8;
+const UTF16: i32 = 16;
+const LITTLE: i32 = 0x80;
 
 const KEEP: i32 = -1;
 const DROP: i32 = -2;
 
-struct Decoder<'a> {
-    mbyte: &'a MbyteHost,
-    allocation: *const AllocationHost,
+unsafe fn read_linenr(before: i32, start: *const u8, end: *const u8, current: i32) -> i32 {
+    unsafe {
+        let n = if end > start {
+            end.offset_from(start) as usize
+        } else {
+            0
+        };
+        let newlines = if n == 0 {
+            0
+        } else {
+            slice::from_raw_parts(start, n)
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count() as i32
+        };
+        current - before + 1 + newlines
+    }
+}
+
+struct Decoder {
+    read_host: *const c_void,
     lines_before: i32,
     current_line_count: i32,
     retry: bool,
     bad: i32,
 }
 
-impl Decoder<'_> {
+impl Decoder {
     unsafe fn line(&self, base: *const u8, end: *const u8) -> i32 {
-        unsafe { reovim_fileio_read_linenr(self.lines_before, base, end, self.current_line_count) }
+        unsafe { read_linenr(self.lines_before, base, end, self.current_line_count) }
     }
 
     unsafe fn with_iconv(&self, block: &mut Block, fd: *mut c_void) -> bool {
@@ -40,11 +62,16 @@ impl Decoder<'_> {
             let mut output = block.cursor;
             let mut room = block.capacity as usize - left;
             loop {
-                let result = self
-                    .mbyte
-                    .iconv(fd, &mut input, &mut left, &mut output, &mut room);
-                let incomplete =
-                    result == usize::MAX && self.mbyte.get_errno() == *self.mbyte.errnos().add(1);
+                let mut incomplete = false;
+                let result = reovim_upcall_l2_fileio_iconv_step(
+                    self.read_host,
+                    fd,
+                    &mut input,
+                    &mut left,
+                    &mut output,
+                    &mut room,
+                    &mut incomplete,
+                );
                 if (result != usize::MAX || incomplete) && left <= block.carry.len() {
                     break;
                 }
@@ -65,12 +92,7 @@ impl Decoder<'_> {
                         let start_at = block.cursor.offset_from_unsigned(block.buffer);
                         let output_at = output.offset_from_unsigned(block.buffer);
                         room = left.max(64);
-                        block.buffer = reovim_xrealloc(
-                            block.buffer.cast(),
-                            output_at + room + 1,
-                            self.allocation,
-                        )
-                        .cast();
+                        block.buffer = xrealloc(block.buffer.cast(), output_at + room + 1).cast();
                         block.start = block.buffer;
                         block.cursor = block.buffer.add(start_at);
                         input = block.buffer.add(input_at);
@@ -173,7 +195,11 @@ impl Decoder<'_> {
                     if *base.add(end) < 0x80 {
                         u32::from(*base.add(end))
                     } else {
-                        let head = reovim_utf_head_off(base, base.add(end), self.mbyte) as usize;
+                        let head = reovim_upcall_l2_fileio_utf_head_off(
+                            self.read_host,
+                            base,
+                            base.add(end),
+                        ) as usize;
                         end -= head;
                         invalid = head == 0;
                         reovim_utf_ptr2char(base.add(end)) as u32
@@ -266,7 +292,7 @@ unsafe fn word(p: *const u8, little: bool) -> u16 {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn decode(
+pub unsafe fn decode(
     block: &mut Block,
     flags: i32,
     iconv: *mut c_void,
@@ -274,17 +300,16 @@ pub(super) unsafe fn decode(
     bad: i32,
     filesize: i64,
     linecnt: i32,
-    h: &ReadHost,
+    read_host: *const c_void,
 ) -> bool {
     unsafe {
-        let w = h.windows();
-        let buffer = *w.current_buf();
+        let mut current_line_count = 0i32;
+        let mut is_binary = false;
+        reovim_upcall_l2_fileio_decode_context(read_host, &mut current_line_count, &mut is_binary);
         let reader = Decoder {
-            mbyte: &*(*h.messages()).mbyte(),
-            allocation: (*h.messages()).allocation(),
+            read_host,
             lines_before: linecnt,
-            current_line_count: (*field::<Lines>(buffer, crate::storage::memline::LINES_OFFSET))
-                .count,
+            current_line_count,
             retry: can_retry,
             bad,
         };
@@ -294,7 +319,7 @@ pub(super) unsafe fn decode(
         }
         if flags != 0 {
             reader.unicode(block, flags)
-        } else if load::<i32>(buffer, crate::value::window::BUFFER_BINARY) == 0 {
+        } else if !is_binary {
             reader.validate(block, converted, filesize)
         } else {
             false

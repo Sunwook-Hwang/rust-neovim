@@ -195,27 +195,3 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
         reovim_xfree(name.cast(), alloc);
     }
 }
-
-pub(super) unsafe extern "C" fn reovim_fileio_read_linenr(
-    before: i32,
-    start: *const u8,
-    end: *const u8,
-    current: i32,
-) -> i32 {
-    unsafe {
-        let n = if end > start {
-            end.offset_from(start) as usize
-        } else {
-            0
-        };
-        let newlines = if n == 0 {
-            0
-        } else {
-            slice::from_raw_parts(start, n)
-                .iter()
-                .filter(|&&b| b == b'\n')
-                .count() as i32
-        };
-        current - before + 1 + newlines
-    }
-}

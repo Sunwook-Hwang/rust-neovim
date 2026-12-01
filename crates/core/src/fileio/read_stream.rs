@@ -796,7 +796,7 @@ impl<'a> Stream<'a> {
                         self.state.bad,
                         self.state.bytes,
                         self.input.lines_before,
-                        read,
+                        (&raw const *read).cast(),
                     ) {
                         self.retry_encoding();
                         continue 'retry;
