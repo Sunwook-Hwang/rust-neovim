@@ -145,7 +145,7 @@ unsafe fn reovim_extract_hunk_internal(array: &GArray, index: &mut i32) -> Optio
     Some(hunk)
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_xdiff_out(
+pub(crate) unsafe extern "C-unwind" fn reovim_xdiff_out(
     old: i32,
     old_count: i32,
     new: i32,

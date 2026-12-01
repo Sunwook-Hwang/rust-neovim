@@ -46,6 +46,7 @@ pub(crate) mod garray {
 }
 pub(crate) use reovim_base::maps;
 
+pub mod diff_engine;
 pub mod fileio_stdio;
 pub mod highlight_init_tables;
 pub mod linematch;

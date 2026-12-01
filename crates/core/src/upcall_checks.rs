@@ -392,6 +392,26 @@ const _: () = {
         reovim_base::upcalls::reovim_upcall_l0_escape_text;
     let _: unsafe extern "C-unwind" fn(*const u8, *const u8, core::ffi::c_char, bool) -> *mut u8 =
         crate::upcall_exports_l0::reovim_upcall_l0_escape_text;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_diff_cluster;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_diff_cluster;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_diff_fold;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_diff_fold;
+    let _: unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_diff_xdiff_out;
+    let _: unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_diff_xdiff_out;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32) =
+        reovim_storage::upcalls::reovim_upcall_l2_diff_ml_lines_info;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32) =
+        crate::upcall_exports_l2::reovim_upcall_l2_diff_ml_lines_info;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_diff_ml_get_length;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_diff_ml_get_length;
 };
 
 // L10 `reovim-steel` startup & Ex/eval/API upcalls.

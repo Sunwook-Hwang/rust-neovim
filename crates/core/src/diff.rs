@@ -1,12 +1,12 @@
 //! Project line alignment onto the editor's linked diff blocks.
 mod anchors;
 mod commands;
-mod compare;
+pub(crate) mod compare;
 mod edit;
-pub mod engine;
+pub use reovim_storage::diff_engine as engine;
 mod files;
 mod functions;
-mod hunk;
+pub(crate) mod hunk;
 mod inline;
 mod options;
 mod patch;

@@ -9,3 +9,4 @@ crate-type = ["rlib"]
 
 [dependencies]
 reovim-base = { path = "../base" }
+xdiff = { path = "../xdiff" }

@@ -105,14 +105,10 @@ pub unsafe fn xdl_diff(
     }
 }
 
-use crate::allocation::reovim_xmalloc;
+use crate::allocation::xmalloc;
 use crate::garray::GArray;
-use crate::options::field;
-use crate::storage::memline::{
-    self, native::REOVIM_MEMLINE_HOST, reovim_ml_get_buf, reovim_ml_get_length,
-};
-use crate::text_unicode::reovim_text_charlen;
 use core::{ffi::CStr, ptr};
+use reovim_base::text_unicode::reovim_text_charlen;
 
 unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
     let mut i = 0;
@@ -130,15 +126,15 @@ unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
         unsafe {
             // source is an editor string with a readable NUL immediately after the slice.
             let p = source.as_ptr().add(i);
-            let cluster = super::compare::cluster(p) as usize;
+            let cluster = crate::upcalls::reovim_upcall_l2_diff_cluster(p) as usize;
             let code = if byte == b'\n' {
                 0
             } else {
-                crate::utf8::reovim_utf_ptr2char(p)
+                reovim_base::utf8::reovim_utf_ptr2char(p)
             };
             let mut bytes = [0u8; 8];
-            let len = crate::unicode::reovim_utf_char2bytes(
-                super::compare::fold(code),
+            let len = reovim_base::unicode::reovim_utf_char2bytes(
+                crate::upcalls::reovim_upcall_l2_diff_fold(code),
                 bytes.as_mut_ptr(),
             );
             destination[i..i + cluster].copy_from_slice(&source[i..i + cluster]);
@@ -151,7 +147,7 @@ unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
+pub unsafe extern "C" fn reovim_diff_write_buffer(
     buffer: *mut c_void,
     out: *mut File,
     start: i32,
@@ -159,28 +155,35 @@ pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
     ignore_case: bool,
 ) -> bool {
     unsafe {
-        let host = &REOVIM_MEMLINE_HOST.0;
-        let lines = field::<memline::Lines>(buffer, memline::LINES_OFFSET);
-        let end = if end < 0 { (*lines).count } else { end };
+        let mut line_count = 0i32;
+        let mut line_flags = 0i32;
+        crate::upcalls::reovim_upcall_l2_diff_ml_lines_info(
+            buffer,
+            &mut line_count,
+            &mut line_flags,
+        );
+        let end = if end < 0 { line_count } else { end };
         out.write(File {
             data: ptr::null_mut(),
             size: 0,
         });
-        if (*lines).flags & 1 != 0 || end < start {
+        if line_flags & 1 != 0 || end < start {
             return true;
         }
         let mut size = 0i32;
         for n in start..=end {
-            let len = reovim_ml_get_length(buffer, n, host);
+            let len = crate::upcalls::reovim_upcall_l2_diff_ml_get_length(buffer, n);
             let Some(next) = size.checked_add(len).and_then(|s| s.checked_add(1)) else {
                 return false;
             };
             size = next;
         }
-        let data = reovim_xmalloc(size as usize, host.allocation()).cast::<u8>();
+        let data = xmalloc(size as usize).cast::<u8>();
         let mut dest = core::slice::from_raw_parts_mut(data, size as usize);
         for n in start..=end {
-            let src = CStr::from_ptr(reovim_ml_get_buf(buffer, n, host).cast()).to_bytes();
+            let src =
+                CStr::from_ptr(crate::upcalls::reovim_upcall_l2_mf_ml_get_buf(buffer, n).cast())
+                    .to_bytes();
             let (line, rest) = dest.split_at_mut(src.len());
             if ignore_case {
                 folded_line(src, line);
@@ -197,7 +200,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_file_internal(
+pub unsafe extern "C" fn reovim_diff_file_internal(
     a: *mut File,
     b: *mut File,
     result: *mut GArray,
@@ -222,7 +225,7 @@ pub(super) unsafe extern "C" fn reovim_diff_file_internal(
             }
         }
         let mut config: Configuration = core::mem::zeroed();
-        config.hunk = Some(super::hunk::reovim_xdiff_out);
+        config.hunk = Some(crate::upcalls::reovim_upcall_l2_diff_xdiff_out);
         let mut emit: Emit = core::mem::zeroed();
         emit.private = result.cast();
         xdl_diff(a, b, &params, &config, &mut emit) >= 0

@@ -178,3 +178,69 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_error(kind: i32) {
         }
     }
 }
+
+/// # Safety
+/// Forwards `diff::compare::cluster` for `reovim-storage::diff_engine`.
+#[unsafe(export_name = "reovim_upcall_l2_diff_cluster")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_cluster(p: *const u8) -> i32 {
+    // SAFETY: caller guarantees `p` points to a readable NUL-terminated UTF-8 string.
+    unsafe { crate::diff::compare::cluster(p) }
+}
+
+/// # Safety
+/// Forwards `diff::compare::fold` for `reovim-storage::diff_engine`.
+#[unsafe(export_name = "reovim_upcall_l2_diff_fold")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_fold(code: i32) -> i32 {
+    // SAFETY: forwards to `diff::compare::fold`.
+    unsafe { crate::diff::compare::fold(code) }
+}
+
+/// # Safety
+/// Forwards `diff::hunk::reovim_xdiff_out` for `reovim-storage::diff_engine`.
+#[unsafe(export_name = "reovim_upcall_l2_diff_xdiff_out")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_xdiff_out(
+    sa: i32,
+    ca: i32,
+    sb: i32,
+    cb: i32,
+    priv_: *mut c_void,
+) -> i32 {
+    // SAFETY: forwards to `diff::hunk::reovim_xdiff_out` with xdiff callback arguments.
+    unsafe { crate::diff::hunk::reovim_xdiff_out(sa, ca, sb, cb, priv_) }
+}
+
+/// # Safety
+/// `buffer` must be a valid buffer pointer and `count`/`flags` non-null writable pointers.
+#[unsafe(export_name = "reovim_upcall_l2_diff_ml_lines_info")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_lines_info(
+    buffer: *mut c_void,
+    count: *mut i32,
+    flags: *mut i32,
+) {
+    // SAFETY: reads `memline::Lines` at `LINES_OFFSET` from the valid buffer pointer.
+    unsafe {
+        let lines = crate::options::field::<crate::storage::memline::Lines>(
+            buffer,
+            crate::storage::memline::LINES_OFFSET,
+        );
+        *count = (*lines).count;
+        *flags = (*lines).flags;
+    }
+}
+
+/// # Safety
+/// Forwards `memline::reovim_ml_get_length` for `reovim-storage::diff_engine`.
+#[unsafe(export_name = "reovim_upcall_l2_diff_ml_get_length")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_diff_ml_get_length(
+    buffer: *mut c_void,
+    lnum: i32,
+) -> i32 {
+    // SAFETY: forwards to `reovim_ml_get_length` with the active memline host.
+    unsafe {
+        crate::storage::memline::reovim_ml_get_length(
+            buffer,
+            lnum,
+            &crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
+        )
+    }
+}

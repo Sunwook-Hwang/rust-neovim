@@ -42,4 +42,24 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_mf_ml_open_file(buf: *mut c_void);
     /// `error` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_error(kind: i32);
+    /// `diff::compare::cluster` callback for `diff_engine`.
+    pub fn reovim_upcall_l2_diff_cluster(p: *const u8) -> i32;
+    /// `diff::compare::fold` callback for `diff_engine`.
+    pub fn reovim_upcall_l2_diff_fold(code: i32) -> i32;
+    /// `diff::hunk::reovim_xdiff_out` callback for `diff_engine`.
+    pub fn reovim_upcall_l2_diff_xdiff_out(
+        sa: i32,
+        ca: i32,
+        sb: i32,
+        cb: i32,
+        priv_: *mut c_void,
+    ) -> i32;
+    /// Read `memline::Lines.{count, flags}` for `diff_engine`.
+    pub fn reovim_upcall_l2_diff_ml_lines_info(
+        buffer: *mut c_void,
+        count: *mut i32,
+        flags: *mut i32,
+    );
+    /// `memline::reovim_ml_get_length` callback for `diff_engine`.
+    pub fn reovim_upcall_l2_diff_ml_get_length(buffer: *mut c_void, lnum: i32) -> i32;
 }

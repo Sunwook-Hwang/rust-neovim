@@ -25,7 +25,7 @@ use crate::ffi::libc_ext::tolower;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
-pub(super) unsafe fn cluster(p: *const u8) -> i32 {
+pub(crate) unsafe fn cluster(p: *const u8) -> i32 {
     unsafe {
         if (*p).is_ascii() && (*p == 0 || (*p.add(1)).is_ascii()) {
             return i32::from(*p != 0);
@@ -40,7 +40,7 @@ pub(super) unsafe fn cluster(p: *const u8) -> i32 {
     }
 }
 
-pub(super) unsafe fn fold(code: i32) -> i32 {
+pub(crate) unsafe fn fold(code: i32) -> i32 {
     unsafe { reovim_text_fold(code, CASEFOLD, utf8proc_decompose_char) }
 }
 
