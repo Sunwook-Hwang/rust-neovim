@@ -25,5 +25,6 @@ selftest = []
 xdiff = { path = "../xdiff" }
 steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"], optional = true }
 reovim-lpeg = { path = "../lpeg" }
+memchr = "2.8"
 xxhash-rust = { version = "0.8", features = ["xxh3"], optional = true }
 mimalloc = { version = "0.1.48", default-features = false, optional = true }

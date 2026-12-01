@@ -814,6 +814,7 @@ dependencies = [
 name = "reovim-core"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "mimalloc",
  "reovim-lpeg",
  "steel-core",

@@ -557,13 +557,13 @@ impl FirstByteSet {
                 Some(unsafe { hit.cast::<u8>().offset_from(slice.as_ptr()) as usize })
             };
         }
-        if !stop_non_ascii && (len == 2 || len == 3) {
-            return find_two_or_three(
-                slice,
-                bytes[0],
-                bytes[1],
-                if len == 3 { bytes[2] } else { bytes[1] },
-            );
+        if !stop_non_ascii {
+            if len == 2 {
+                return memchr::memchr2(bytes[0], bytes[1], slice);
+            }
+            if len == 3 {
+                return memchr::memchr3(bytes[0], bytes[1], bytes[2], slice);
+            }
         }
         for (i, &b) in slice.iter().enumerate() {
             if b < 128 {
@@ -576,46 +576,6 @@ impl FirstByteSet {
         }
         None
     }
-}
-
-#[inline]
-fn find_two_or_three(haystack: &[u8], b0: u8, b1: u8, b2: u8) -> Option<usize> {
-    let len = haystack.len();
-    let ptr = haystack.as_ptr();
-    let mut i = 0usize;
-
-    #[cfg(target_arch = "aarch64")]
-    {
-        use core::arch::aarch64::{
-            vceqq_u8, vdupq_n_u8, vget_lane_u64, vld1q_u8, vmaxvq_u8, vorrq_u8,
-            vreinterpret_u64_u8, vreinterpretq_u16_u8, vshrn_n_u16,
-        };
-        // SAFETY: NEON is mandatory on aarch64; `i + 16 <= len` guarantees 16 readable bytes.
-        unsafe {
-            let v0 = vdupq_n_u8(b0);
-            let v1 = vdupq_n_u8(b1);
-            let v2 = vdupq_n_u8(b2);
-            while i + 16 <= len {
-                let v = vld1q_u8(ptr.add(i));
-                let eq = vorrq_u8(vorrq_u8(vceqq_u8(v, v0), vceqq_u8(v, v1)), vceqq_u8(v, v2));
-                if vmaxvq_u8(eq) != 0 {
-                    let nibbles = vshrn_n_u16(vreinterpretq_u16_u8(eq), 4);
-                    let mask = vget_lane_u64(vreinterpret_u64_u8(nibbles), 0);
-                    return Some(i + (mask.trailing_zeros() as usize >> 2));
-                }
-                i += 16;
-            }
-        }
-    }
-
-    while i < len {
-        let b = haystack[i];
-        if b == b0 || b == b1 || b == b2 {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
 }
 
 #[repr(C)]
@@ -1811,6 +1771,31 @@ pub fn dump_regex_ic_stats() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn memchr_ic_non_ascii_avx2(haystack: &[u8], lower: u8) -> (usize, Option<usize>) {
+    use core::arch::x86_64::{
+        __m256i, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_or_si256,
+        _mm256_set1_epi8,
+    };
+    let len = haystack.len();
+    let ptr = haystack.as_ptr();
+    let mut i = 0usize;
+    let v_case = _mm256_set1_epi8(0x20);
+    let v_lower = _mm256_set1_epi8(lower as i8);
+    // SAFETY: caller verified AVX2 support; `i + 32 <= len` guarantees 32 readable bytes.
+    while i + 32 <= len {
+        let v = unsafe { _mm256_loadu_si256(ptr.add(i).cast::<__m256i>()) };
+        let eq = _mm256_cmpeq_epi8(_mm256_or_si256(v, v_case), v_lower);
+        let mask = _mm256_movemask_epi8(_mm256_or_si256(eq, v));
+        if mask != 0 {
+            return (i, Some(i + (mask as u32).trailing_zeros() as usize));
+        }
+        i += 32;
+    }
+    (i, None)
+}
+
 /// Find the first byte in `haystack` matching ASCII letter `lower` (`b'a'..=b'z'`)
 /// case-insensitively (`(b | 0x20) == lower`). When `stop_non_ascii` is true (needed
 /// for `b'k'`/`b's'` whose Unicode case-folding has non-ASCII preimages U+212A/U+017F),
@@ -1818,6 +1803,9 @@ pub fn dump_regex_ic_stats() {
 #[inline]
 fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> Option<usize> {
     debug_assert!(lower.is_ascii_lowercase());
+    if !stop_non_ascii {
+        return memchr::memchr2(lower, lower ^ 0x20, haystack);
+    }
     let len = haystack.len();
     let ptr = haystack.as_ptr();
     let mut i = 0usize;
@@ -1835,10 +1823,7 @@ fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> O
             let v_hi = vdupq_n_u8(0x80);
             while i + 16 <= len {
                 let v = vld1q_u8(ptr.add(i));
-                let mut eq = vceqq_u8(vorrq_u8(v, v_case), v_lower);
-                if stop_non_ascii {
-                    eq = vorrq_u8(eq, vcgeq_u8(v, v_hi));
-                }
+                let eq = vorrq_u8(vceqq_u8(vorrq_u8(v, v_case), v_lower), vcgeq_u8(v, v_hi));
                 if vmaxvq_u8(eq) != 0 {
                     let nibbles = vshrn_n_u16(vreinterpretq_u16_u8(eq), 4);
                     let mask = vget_lane_u64(vreinterpret_u64_u8(nibbles), 0);
@@ -1849,7 +1834,37 @@ fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> O
         }
     }
 
-    // Portable 8-byte SWAR loop (handles non-aarch64 and 8..15-byte NEON tails).
+    #[cfg(target_arch = "x86_64")]
+    {
+        if len >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: runtime AVX2 detection succeeded above.
+            let (next_i, found) = unsafe { memchr_ic_non_ascii_avx2(haystack, lower) };
+            if found.is_some() {
+                return found;
+            }
+            i = next_i;
+        }
+        use core::arch::x86_64::{
+            __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128,
+            _mm_set1_epi8,
+        };
+        // SAFETY: SSE2 is mandatory on baseline x86-64; `i + 16 <= len` guarantees 16 readable bytes.
+        unsafe {
+            let v_case = _mm_set1_epi8(0x20);
+            let v_lower = _mm_set1_epi8(lower as i8);
+            while i + 16 <= len {
+                let v = _mm_loadu_si128(ptr.add(i).cast::<__m128i>());
+                let eq = _mm_cmpeq_epi8(_mm_or_si128(v, v_case), v_lower);
+                let mask = _mm_movemask_epi8(_mm_or_si128(eq, v));
+                if mask != 0 {
+                    return Some(i + (mask as u32).trailing_zeros() as usize);
+                }
+                i += 16;
+            }
+        }
+    }
+
+    // Portable 8-byte SWAR loop (handles non-SIMD targets and 8..15-byte SIMD tails).
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
     const CASE: u64 = 0x2020_2020_2020_2020;
@@ -1858,10 +1873,7 @@ fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> O
         // SAFETY: `i + 8 <= len` guarantees 8 readable bytes.
         let word = unsafe { ptr.add(i).cast::<u64>().read_unaligned() };
         let diff = (word | CASE) ^ target;
-        let mut hit = diff.wrapping_sub(LO) & !diff & HI;
-        if stop_non_ascii {
-            hit |= word & HI;
-        }
+        let hit = (diff.wrapping_sub(LO) & !diff & HI) | (word & HI);
         if hit != 0 {
             #[cfg(target_endian = "little")]
             let lane = (hit.trailing_zeros() >> 3) as usize;
@@ -1874,7 +1886,7 @@ fn memchr_ic_ascii_letter(haystack: &[u8], lower: u8, stop_non_ascii: bool) -> O
 
     while i < len {
         let b = haystack[i];
-        if (b | 0x20) == lower || (stop_non_ascii && b >= 0x80) {
+        if (b | 0x20) == lower || b >= 0x80 {
             return Some(i);
         }
         i += 1;
@@ -6689,6 +6701,19 @@ mod rs071_simd_ic_tests {
         let utf8_line = "pre \u{212A}elvin".as_bytes();
         assert_eq!(memchr_ic_ascii_letter(utf8_line, b'k', true), Some(4));
         assert_eq!(memchr_ic_ascii_letter(utf8_line, b'f', false), None);
+        for pos in [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 47, 48, 63, 64, 72] {
+            buf.fill(b'x');
+            buf[pos] = if pos % 3 == 0 {
+                b'k'
+            } else if pos % 3 == 1 {
+                b'K'
+            } else {
+                0xE2
+            };
+            assert_eq!(memchr_ic_ascii_letter(&buf, b'k', true), Some(pos));
+        }
+        buf.fill(b'x');
+        assert_eq!(memchr_ic_ascii_letter(&buf, b'k', true), None);
     }
 
     #[test]
