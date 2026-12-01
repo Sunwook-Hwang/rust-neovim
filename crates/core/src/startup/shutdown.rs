@@ -56,7 +56,6 @@ use crate::{
     drawline::retired::drawline_free_all_mem,
     environment::{home::free_homedir, users::entry_free_users as free_users},
     event::{channel::retired::channel_free_all_mem, rpc_channel::retired::rpc_free_all_mem},
-    foundations::memory_retired::exitfree::entered_free_all_mem,
     grid::retired::entry_grid_free_all_mem as grid_free_all_mem,
     highlight::core::retired::entry_clear_hl_tables as clear_hl_tables,
     highlight_group::{
@@ -90,6 +89,7 @@ use crate::{
     search::patterns::retired::entry_free_search_patterns as free_search_patterns,
     signs::retired::free_signs,
     spell::retired::entry_spell_free_all as spell_free_all,
+    startup::shutdown::exitfree::entered_free_all_mem,
     statusline::retired::stl_clear_click_defs,
     storage::{
         buffer_retired::{bufref_valid, close_buffer, free_titles, set_bufref},
@@ -317,5 +317,25 @@ pub(crate) unsafe fn reovim_free_all_mem() {
         rpc_free_all_mem();
         autocmd_free_all_mem();
         reovim_arena_free_reuse_blks(allocation);
+    }
+}
+
+/// `#if defined(EXITFREE)` part of the retired file. Enabled by the `exitfree` cargo feature,
+/// which CMake passes when `main_lib` carries the `EXITFREE` definition (sanitizer / IWYU
+/// builds); the C functions it names exist only in those builds.
+#[cfg(feature = "exitfree")]
+pub(crate) mod exitfree {
+    use crate::startup::shutdown::reovim_free_all_mem;
+
+    #[unsafe(no_mangle)]
+    pub static mut entered_free_all_mem: bool = false;
+
+    /// Free everything that we allocated (`EXITFREE` builds only).
+    ///
+    /// # Safety
+    /// Called once at exit by `main.c`, on the main thread.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn free_all_mem() {
+        unsafe { reovim_free_all_mem() }
     }
 }

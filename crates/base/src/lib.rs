@@ -6,7 +6,15 @@ pub(crate) mod ffi {
 }
 pub(crate) mod foundations {
     pub(crate) use crate::layout;
+    #[allow(unused_imports)] // only the non-test allocator host uses it
+    pub(crate) use crate::memory_retired;
 }
+pub(crate) mod startup {
+    #[allow(unused_imports)] // only the non-test allocator host uses it
+    pub(crate) use crate::globals_retired;
+}
+
+pub mod allocation;
 
 pub mod globals_retired;
 pub mod grapheme;
@@ -14,10 +22,12 @@ pub mod hash;
 pub mod key_trace;
 pub mod layout;
 pub mod libc_ext;
+pub mod memory_retired;
 pub mod mpack;
 pub mod render;
 pub mod sha256;
 pub mod unicode;
+pub mod upcalls;
 pub mod utf8;
 pub mod utf8proc;
 #[allow(dead_code, unused_imports)]

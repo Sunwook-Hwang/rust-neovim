@@ -20,20 +20,9 @@ use core::ptr;
 
 use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
 #[cfg(not(test))]
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" fn clear_sb_text(all: bool) {
-    unsafe {
-        crate::message::reovim_clear_sb_text(
-            all,
-            &raw const crate::decoration_provider::reovim_message_core_host,
-        )
-    }
-}
-
-#[cfg(not(test))]
 #[inline(always)]
 pub(crate) unsafe fn release_scrollback(all: bool) {
-    unsafe { clear_sb_text(all) }
+    unsafe { crate::upcalls::clear_sb_text(all) }
 }
 
 /// `MemMalloc`/`MemCalloc`/`MemRealloc`/`MemFree` of `memory.h`.
@@ -83,12 +72,34 @@ pub(crate) fn reused_ptr() -> *mut usize {
 /// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
 #[cfg(not(test))]
 pub(crate) unsafe extern "C" fn reovim_allocation_report(size: usize) {
-    let mut buf = [0u8; 96];
-    let len = crate::message::format_into_stack_buf(
-        &mut buf,
-        format_args!("E342: Out of memory!  (allocating {} bytes)", size as u64),
-    );
-    unsafe { crate::message::semsg_bytes(&buf[..len]) };
+    // `semsg` formats into a static buffer before `emsg` sees it; keep that lifetime.
+    // Longest message: 34 + 20 digits + 8 bytes (with NUL) = 62.
+    static mut REPORT: [u8; 96] = [0; 96];
+    let mut digits = [0u8; 20];
+    let mut n = size as u64;
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let parts: [&[u8]; 3] = [
+        b"E342: Out of memory!  (allocating ",
+        &digits[start..],
+        b" bytes)\0",
+    ];
+    let out = (&raw mut REPORT).cast::<u8>();
+    let mut len = 0;
+    for part in parts {
+        // SAFETY: main thread only; the parts total at most 62 of REPORT's 96 bytes.
+        unsafe { core::ptr::copy_nonoverlapping(part.as_ptr(), out.add(len), part.len()) };
+        len += part.len();
+    }
+    // SAFETY: `out` holds the NUL-terminated message; main thread only.
+    unsafe { crate::upcalls::emsg(out) };
 }
 
 #[unsafe(no_mangle)]
@@ -135,24 +146,4 @@ entry! {
     arena_allocz => reovim_arena_allocz(arena: *mut Arena, size: usize) -> *mut u8;
     arena_memdupz => reovim_arena_memdupz(arena: *mut Arena, buf: *const u8, size: usize) -> *mut u8;
     arena_strdup => reovim_arena_strdup(arena: *mut Arena, str: *const u8) -> *mut u8;
-}
-
-/// `#if defined(EXITFREE)` part of the retired file. Enabled by the `exitfree` cargo feature,
-/// which CMake passes when `main_lib` carries the `EXITFREE` definition (sanitizer / IWYU
-/// builds); the C functions it names exist only in those builds.
-#[cfg(feature = "exitfree")]
-pub(crate) mod exitfree {
-    use crate::startup::shutdown::reovim_free_all_mem;
-
-    #[unsafe(no_mangle)]
-    pub static mut entered_free_all_mem: bool = false;
-
-    /// Free everything that we allocated (`EXITFREE` builds only).
-    ///
-    /// # Safety
-    /// Called once at exit by `main.c`, on the main thread.
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn free_all_mem() {
-        unsafe { reovim_free_all_mem() }
-    }
 }

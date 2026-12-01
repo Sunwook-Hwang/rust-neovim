@@ -7,7 +7,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-pub mod allocation;
+pub use reovim_base::allocation;
 pub mod api;
 pub mod arglist;
 pub mod autocmd;

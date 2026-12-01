@@ -22,7 +22,7 @@ pub struct AllocationHost(pub u8);
 #[cfg(not(test))]
 impl AllocationHost {
     #[inline(always)]
-    pub(crate) unsafe fn malloc(&self, n: usize) -> *mut c_void {
+    pub unsafe fn malloc(&self, n: usize) -> *mut c_void {
         #[cfg(feature = "alloc-hooks")]
         unsafe {
             (crate::foundations::memory_retired::mem_malloc)(n)
@@ -34,7 +34,7 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn calloc(&self, n: usize, size: usize) -> *mut c_void {
+    pub unsafe fn calloc(&self, n: usize, size: usize) -> *mut c_void {
         #[cfg(feature = "alloc-hooks")]
         unsafe {
             (crate::foundations::memory_retired::mem_calloc)(n, size)
@@ -46,7 +46,7 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn realloc(&self, p: *mut c_void, n: usize) -> *mut c_void {
+    pub unsafe fn realloc(&self, p: *mut c_void, n: usize) -> *mut c_void {
         #[cfg(feature = "alloc-hooks")]
         unsafe {
             (crate::foundations::memory_retired::mem_realloc)(p, n)
@@ -58,7 +58,7 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn free(&self, p: *mut c_void) {
+    pub unsafe fn free(&self, p: *mut c_void) {
         #[cfg(feature = "alloc-hooks")]
         unsafe {
             (crate::foundations::memory_retired::mem_free)(p)
@@ -70,64 +70,64 @@ impl AllocationHost {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn release_scrollback(&self, force: bool) {
+    pub unsafe fn release_scrollback(&self, force: bool) {
         unsafe { crate::foundations::memory_retired::release_scrollback(force) }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn release_memfiles(&self) -> bool {
-        unsafe { crate::storage::memfile::mf_release_all() }
+    pub unsafe fn release_memfiles(&self) -> bool {
+        unsafe { crate::upcalls::mf_release_all() }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn exit(&self, msg: *const u8) -> ! {
-        unsafe { crate::startup::main_retired::preserve_exit(msg.cast()) }
+    pub unsafe fn exit(&self, msg: *const u8) -> ! {
+        unsafe { crate::upcalls::preserve_exit(msg.cast()) }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn report(&self, size: usize) {
+    pub unsafe fn report(&self, size: usize) {
         unsafe { crate::foundations::memory_retired::reovim_allocation_report(size) }
     }
 
     #[inline(always)]
-    pub(crate) fn out_of_memory(&self) -> *const u8 {
+    pub fn out_of_memory(&self) -> *const u8 {
         (&raw const crate::startup::globals_retired::e_outofmem).cast::<u8>()
     }
 
     #[inline(always)]
-    pub(crate) fn too_large(&self) -> *const u8 {
+    pub fn too_large(&self) -> *const u8 {
         c"Nvim: Data too large to fit into virtual memory space\n"
             .as_ptr()
             .cast()
     }
 
     #[inline(always)]
-    pub(crate) fn trying(&self) -> *mut bool {
+    pub fn trying(&self) -> *mut bool {
         crate::foundations::memory_retired::trying_ptr()
     }
 
     #[inline(always)]
-    pub(crate) fn reported(&self) -> *mut bool {
+    pub fn reported(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::did_outofmem_msg).cast::<bool>()
     }
 
     #[inline(always)]
-    pub(crate) fn silent(&self) -> *mut i32 {
+    pub fn silent(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::emsg_silent).cast::<i32>()
     }
 
     #[inline(always)]
-    pub(crate) fn reuse(&self) -> *mut *mut Block {
+    pub fn reuse(&self) -> *mut *mut Block {
         crate::foundations::memory_retired::reuse_ptr()
     }
 
     #[inline(always)]
-    pub(crate) fn reused(&self) -> *mut usize {
+    pub fn reused(&self) -> *mut usize {
         crate::foundations::memory_retired::reused_ptr()
     }
 
     #[inline(always)]
-    pub(crate) fn allocated(&self) -> *mut usize {
+    pub fn allocated(&self) -> *mut usize {
         (&raw mut crate::startup::globals_retired::arena_alloc_count).cast::<usize>()
     }
 }
@@ -294,7 +294,7 @@ unsafe fn test_host() -> *const AllocationHost {
 }
 
 #[inline]
-pub(crate) fn host() -> *const AllocationHost {
+pub fn host() -> *const AllocationHost {
     #[cfg(not(test))]
     {
         &raw const crate::foundations::memory_retired::reovim_allocation_host
@@ -306,39 +306,39 @@ pub(crate) fn host() -> *const AllocationHost {
 }
 
 #[inline]
-pub(crate) unsafe fn xmalloc(size: usize) -> *mut c_void {
+pub unsafe fn xmalloc(size: usize) -> *mut c_void {
     unsafe { reovim_xmalloc(size, host()) }
 }
 
 #[inline]
-pub(crate) unsafe fn xcalloc(count: usize, size: usize) -> *mut c_void {
+pub unsafe fn xcalloc(count: usize, size: usize) -> *mut c_void {
     unsafe { reovim_xcalloc(count, size, host()) }
 }
 
 #[inline]
-pub(crate) unsafe fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
+pub unsafe fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
     unsafe { reovim_xrealloc(ptr, size, host()) }
 }
 
 #[inline]
-pub(crate) unsafe fn xfree(ptr: *mut c_void) {
+pub unsafe fn xfree(ptr: *mut c_void) {
     if !ptr.is_null() {
         unsafe { reovim_xfree(ptr, host()) };
     }
 }
 
 #[inline]
-pub(crate) unsafe fn xstrdup(s: *const u8) -> *mut u8 {
+pub unsafe fn xstrdup(s: *const u8) -> *mut u8 {
     unsafe { reovim_xstrdup(s, host()) }
 }
 
 #[inline]
-pub(crate) unsafe fn xmemdup(data: *const c_void, len: usize) -> *mut c_void {
+pub unsafe fn xmemdup(data: *const c_void, len: usize) -> *mut c_void {
     unsafe { reovim_xmemdup(data, len, host()) }
 }
 
 #[inline]
-pub(crate) unsafe fn xmemdupz(data: *const c_void, len: usize) -> *mut u8 {
+pub unsafe fn xmemdupz(data: *const c_void, len: usize) -> *mut u8 {
     unsafe { reovim_xmemdupz(data, len, host()).cast() }
 }
 
@@ -1051,8 +1051,6 @@ pub unsafe extern "C" fn reovim_xstrnsave(
     }
 }
 
-pub use crate::startup::shutdown;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1139,14 +1137,14 @@ const MI_OPTION_PURGE_DELAY: i32 = 15;
 /// Makes mimalloc hand freed Rust heap pages back to the OS at once instead
 /// of after its default 10 ms delay.
 #[cfg(feature = "steel")]
-pub(crate) fn purge_freed_heap_immediately() {
+pub fn purge_freed_heap_immediately() {
     // SAFETY: setting a mimalloc option only stores an integer.
     unsafe { crate::ffi::libc_ext::mi_option_set(MI_OPTION_PURGE_DELAY, 0) };
 }
 
 /// Returns the Rust heap pages freed during startup to the OS.
 #[cfg(feature = "steel")]
-pub(crate) fn release_startup_heap() {
+pub fn release_startup_heap() {
     // SAFETY: `mi_collect` only walks mimalloc's own heap metadata.
     unsafe { crate::ffi::libc_ext::mi_collect(true) };
 }

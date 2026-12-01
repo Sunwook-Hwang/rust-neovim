@@ -1,0 +1,21 @@
+//! Link-time downcalls from L0 `reovim-base` to higher layers (`R1b`).
+//!
+//! Every symbol here is already exported with `#[unsafe(no_mangle)]` by `reovim-core`, so
+//! linking resolves a direct call with no hook table, no init order and zero `nm -gU` diff.
+//! All four run only on the allocator's out-of-memory path. Signatures are checked at
+//! compile time in `reovim-core`'s `upcall_checks.rs`.
+
+use core::ffi::c_char;
+
+#[allow(clashing_extern_declarations, dead_code)]
+unsafe extern "C-unwind" {
+    /// `clear_sb_text(all)` of `message.c`: drop the scrollback to free memory.
+    pub fn clear_sb_text(all: bool);
+    /// `mf_release_all()` of `memfile.c`: release unused memfile blocks.
+    pub fn mf_release_all() -> bool;
+    /// `emsg(text)` of `message.c`.
+    pub fn emsg(text: *const u8) -> bool;
+    /// `preserve_exit(errmsg)` of `main.c`. Defined as `extern "C"`; it never returns or
+    /// unwinds, so calling it through a `C-unwind` declaration is sound.
+    pub fn preserve_exit(errmsg: *const c_char) -> !;
+}

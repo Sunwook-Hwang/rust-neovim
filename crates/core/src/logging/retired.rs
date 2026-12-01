@@ -15,12 +15,12 @@ const OFF_G_STATS_LOG_SKIP: usize = 16;
 static mut LOG_FILE_PATH: [c_char; MAXPATHL + 1] = [0; MAXPATHL + 1];
 
 use crate::ffi::libc_ext::fputs;
-#[cfg(feature = "exitfree")]
-use crate::foundations::memory_retired::exitfree::entered_free_all_mem;
 use crate::os_time::entry_os_localtime as os_localtime;
 use crate::paths::path_tail;
 use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channel_id};
+#[cfg(feature = "exitfree")]
+use crate::startup::shutdown::exitfree::entered_free_all_mem;
 use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 
 #[cfg(unix)]

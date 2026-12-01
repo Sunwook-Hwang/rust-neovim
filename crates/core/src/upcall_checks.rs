@@ -227,3 +227,19 @@ check_upcall!(
         *const RuntimeHost,
     ) -> ApiObject
 );
+
+// L0 `reovim-base` -> higher layers (allocator out-of-memory path).
+const _: () = {
+    let _: unsafe extern "C-unwind" fn(bool) = reovim_base::upcalls::clear_sb_text;
+    let _: unsafe extern "C-unwind" fn(bool) = crate::message::retired::clear_sb_text;
+    let _: unsafe extern "C-unwind" fn() -> bool = reovim_base::upcalls::mf_release_all;
+    let _: unsafe extern "C-unwind" fn() -> bool = crate::storage::memfile::mf_release_all;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool = reovim_base::upcalls::emsg;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool = crate::message::retired::emsg;
+    // `preserve_exit` is defined `extern "C"` and declared `C-unwind` in L0 (it never
+    // unwinds), so each side is pinned to the same parameter and return types.
+    let _: unsafe extern "C-unwind" fn(*const core::ffi::c_char) -> ! =
+        reovim_base::upcalls::preserve_exit;
+    let _: unsafe extern "C" fn(*const core::ffi::c_char) -> ! =
+        crate::startup::main_retired::preserve_exit;
+};

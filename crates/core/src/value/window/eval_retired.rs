@@ -843,8 +843,6 @@ builtins! {
 
 use crate::cursor::mouse::retired::reovim_mouse_host;
 use crate::foundations::garray_retired::reovim_array_host;
-#[cfg(feature = "exitfree")]
-use crate::foundations::memory_retired::exitfree::entered_free_all_mem;
 use crate::startup::globals_retired::Columns;
 pub(crate) use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::KeyStuffed;
@@ -982,6 +980,8 @@ pub(crate) use crate::startup::globals_retired::updating_screen;
 use crate::startup::globals_retired::v_dying;
 use crate::startup::globals_retired::vgetc_busy;
 use crate::startup::main_retired::getout;
+#[cfg(feature = "exitfree")]
+use crate::startup::shutdown::exitfree::entered_free_all_mem;
 use crate::storage::buffer_retired::bt_help;
 use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::marks::retired::reovim_mark_host;

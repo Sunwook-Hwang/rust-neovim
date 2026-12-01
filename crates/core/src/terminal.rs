@@ -49,11 +49,11 @@ pub(super) struct Transport {
     pub(super) refresh: unsafe extern "C" fn(Terminal),
     pub(super) bell: u32,
 }
-#[cfg(feature = "exitfree")]
-use crate::foundations::memory_retired::exitfree::entered_free_all_mem;
 use crate::input::buffer::retired::getcmdkeycmd;
 use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::startup::globals_retired as globals;
+#[cfg(feature = "exitfree")]
+use crate::startup::shutdown::exitfree::entered_free_all_mem;
 /// `&curbuf`
 const CURBUF: *mut *mut c_void = (&raw mut globals::curbuf).cast();
 /// `&State`

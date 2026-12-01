@@ -6,5 +6,7 @@ publish = false
 
 [features]
 steel = []
+# Mirrors `reovim-core/alloc-hooks`: route the allocator through the `mem_*` hooks.
+alloc-hooks = []
 
 [dependencies]
