@@ -48,41 +48,44 @@ use super::vterm::keyboard::{
     KEY_KP_PLUS, KEY_LEFT, KEY_NONE, KEY_PAGEDOWN, KEY_PAGEUP, KEY_RIGHT, KEY_TAB, KEY_UP,
 };
 
-unsafe extern "C" fn reovim_terminal_convert_modifiers(key: *mut i32, modifiers: *mut i32) {
-    unsafe {
-        if *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>() & 2 != 0 {
-            *modifiers |= 1;
+/// Inverse of `simplify_key`: a modified special key such as `<S-Del>` becomes the plain
+/// key plus its `MOD_MASK_*` bit, from the `modifier_keys_table` rows
+/// (modifier, key bytes, plain key bytes). Neovim 5eb59f083b.
+fn unsimplify_key(key: i32, mask: &mut i32) -> i32 {
+    if key >= 0 {
+        return key;
+    }
+    let code = termcap(key);
+    crate::keycodes::retired::MODIFIER_KEYS
+        .as_chunks::<5>()
+        .0
+        .iter()
+        .take_while(|row| row[0] != 0)
+        .find(|row| (row[1], row[2]) == code)
+        .map_or(key, |row| {
+            *mask |= i32::from(row[0]);
+            self::key(row[3], row[4])
+        })
+}
+fn convert_modifiers(key: &mut i32, mask: i32, modifiers: &mut i32) {
+    if mask & 2 != 0 {
+        *modifiers |= 1;
+    }
+    if mask & 4 != 0 {
+        *modifiers |= 4;
+        if mask & 2 == 0 && (65..=90).contains(key) {
+            *key += 32;
         }
-        if *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>() & 4 != 0 {
-            *modifiers |= 4;
-            if *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>() & 2 == 0
-                && (65..=90).contains(&*key)
-            {
-                *key += 32;
-            }
-        }
-        if *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>() & 8 != 0 {
-            *modifiers |= 2;
-        }
-        if *key < 0 {
-            *modifiers |= match termcap(*key) {
-                (b'k', b'B')
-                | (253, 4)
-                | (253, 5)
-                | (b'#', b'4')
-                | (b'%', b'i')
-                | (b'#', b'2')
-                | (b'*', b'7')
-                | (253, 6..=17) => 1,
-                (253, b'U') | (253, b'V') | (253, b'W') | (253, b'X') => 4,
-                _ => 0,
-            };
-        }
+    }
+    if mask & 8 != 0 {
+        *modifiers |= 2;
     }
 }
 unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut i32) -> u32 {
     unsafe {
-        reovim_terminal_convert_modifiers(key, modifiers);
+        let mut mask = *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>();
+        *key = unsimplify_key(*key, &mut mask);
+        convert_modifiers(&mut *key, mask, &mut *modifiers);
         if *key >= 0 {
             return match *key {
                 9 => KEY_TAB,
@@ -93,15 +96,15 @@ unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut 
         }
         match termcap(*key) {
             (b'k', b'b') => KEY_BACKSPACE,
-            (b'k', b'B') => KEY_TAB,
-            (253, 4) | (b'k', b'u') => KEY_UP,
-            (253, 5) | (b'k', b'd') => KEY_DOWN,
-            (b'#', b'4') | (253, b'U') | (b'k', b'l') => KEY_LEFT,
-            (b'%', b'i') | (253, b'V') | (b'k', b'r') => KEY_RIGHT,
+            (253, b'6') => KEY_TAB,
+            (b'k', b'u') => KEY_UP,
+            (b'k', b'd') => KEY_DOWN,
+            (b'k', b'l') => KEY_LEFT,
+            (b'k', b'r') => KEY_RIGHT,
             (b'k', b'I') => KEY_INS,
             (b'k', b'D') => KEY_DEL,
-            (b'#', b'2') | (253, b'W') | (b'k', b'h') => KEY_HOME,
-            (b'*', b'7') | (253, b'X') | (b'@', b'7') => KEY_END,
+            (b'k', b'h') => KEY_HOME,
+            (b'@', b'7') => KEY_END,
             (b'k', b'P') => KEY_PAGEUP,
             (b'k', b'N') => KEY_PAGEDOWN,
             (b'K', b'C') | (253, b'O') => KEY_KP_0,
@@ -125,7 +128,6 @@ unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut 
             (b'F', n @ b'A'..=b'Z') => KEY_FUNCTION_0 + 20 + u32::from(n - b'A'),
             (b'F', n @ b'a'..=b'r') => KEY_FUNCTION_0 + 46 + u32::from(n - b'a'),
             (b'k', b';') => KEY_FUNCTION_0 + 10,
-            (253, n @ 6..=17) => KEY_FUNCTION_0 + 1 + u32::from(n - 6),
             _ => KEY_NONE,
         }
     }
@@ -229,7 +231,11 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 if col >= offset && (grid > 1 || col < read::<i32>(win, h.width)) {
                     if let Some((button, pressed)) = button(c) {
                         let mut modifiers = 0;
-                        reovim_terminal_convert_modifiers(&raw mut c, &raw mut modifiers);
+                        convert_modifiers(
+                            &mut c,
+                            *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>(),
+                            &mut modifiers,
+                        );
                         reovim_terminal_mouse_action(
                             term,
                             button,
