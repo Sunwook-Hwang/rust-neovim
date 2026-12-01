@@ -18,13 +18,16 @@ use crate::{
     runtime::pack::load_plugins,
     shada::shada_read_everything,
     syntax::direct::syn_maybe_enable,
-    ui_client::retired::{ui_client_run, ui_client_start_server},
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
     upcalls_l6_screen::{
         reovim_upcall_l6s_default_grid_alloc as default_grid_alloc,
         reovim_upcall_l6s_screenclear as screenclear,
     },
     upcalls_l6_ui::reovim_upcall_l6u_do_autocmd_uienter_all as do_autocmd_uienter_all,
+    upcalls_l6_ui::{
+        reovim_upcall_l6u_cl_run as ui_client_run,
+        reovim_upcall_l6u_cl_start_server as ui_client_start_server,
+    },
     value::{
         expression::evaluator::{parser::direct::set_reg_var, provider::direct::eval_has_provider},
         marks::direct::setpcmark,

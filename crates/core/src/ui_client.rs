@@ -22,12 +22,7 @@ static ASCII_RUNS: AtomicBool = AtomicBool::new(false);
 pub(crate) fn ascii_runs_negotiated() -> bool {
     ASCII_RUNS.load(Relaxed)
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Handler {
-    pub name: *const u8,
-    pub function: Option<unsafe extern "C" fn(ApiArray)>,
-}
+pub use crate::value::abi_types::UiClientHandler as Handler;
 #[repr(C)]
 pub struct GridLine {
     pub args: [i32; 3],

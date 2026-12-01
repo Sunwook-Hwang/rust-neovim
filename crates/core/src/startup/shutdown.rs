@@ -96,8 +96,7 @@ use crate::{
         updates::buf_free_callbacks,
     },
     tag::resources::reovim_tag_free_all as free_tag_stuff,
-    ui::{reovim_ui_free_all_mem, retired::reovim_ui_host},
-    ui_client::{reovim_ui_client_free_all_mem, retired::reovim_ui_client_host},
+    upcalls_l6_ui::{reovim_upcall_l6u_cl_free_all_mem, reovim_upcall_l6u_free_all_mem},
     value::{
         context::ctx_free_all, expression::evaluator::retired::eval_clear,
         marks::retired::entry_free_all_marks as free_all_marks,
@@ -162,13 +161,13 @@ unsafe fn free_highlight() {
 #[cfg(feature = "exitfree")]
 #[inline]
 unsafe fn ui_client_free_all_mem() {
-    unsafe { reovim_ui_client_free_all_mem(&raw const reovim_ui_client_host) }
+    unsafe { reovim_upcall_l6u_cl_free_all_mem() }
 }
 
 #[cfg(feature = "exitfree")]
 #[inline]
 unsafe fn ui_free_all_mem() {
-    unsafe { reovim_ui_free_all_mem(&raw const reovim_ui_host) }
+    unsafe { reovim_upcall_l6u_free_all_mem() }
 }
 
 /// # Safety

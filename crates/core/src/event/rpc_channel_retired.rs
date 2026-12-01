@@ -26,7 +26,10 @@ use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::input::os::retired::input_blocking;
 use crate::runtime_rs::uv::error::UvError;
 use crate::startup::globals_retired::{main_loop, resize_events};
-use crate::ui_client::retired::{ui_client_attach_to_restarted_server, ui_client_event_raw_line};
+use crate::upcalls_l6_ui::{
+    reovim_upcall_l6u_cl_attach_to_restarted_server as ui_client_attach_to_restarted_server,
+    reovim_upcall_l6u_cl_event_raw_line as ui_client_event_raw_line,
+};
 
 use crate::api::dispatch_retired::{
     handle_nvim_get_mode, handle_nvim_paste, handle_nvim_ui_try_resize,

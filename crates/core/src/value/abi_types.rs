@@ -295,3 +295,10 @@ pub const PATH_FLAGS: u32 = 1;
 pub const PATH_FLAGS: u32 = 2 | 4;
 #[cfg(not(any(unix, windows)))]
 pub const PATH_FLAGS: u32 = 0;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct UiClientHandler {
+    pub name: *const u8,
+    pub function: Option<unsafe extern "C" fn(crate::script::api_object::ApiArray)>,
+}

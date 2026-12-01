@@ -3,14 +3,17 @@
 //! Per R1b: direct link-time `extern "C-unwind"` symbols (inlined under fat LTO, hidden from
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l6_ui`.
-use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
-use crate::value::abi_types::ScreenGrid;
+use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString, HlAttrs};
+use crate::value::abi_types::{ScreenGrid, UiClientHandler};
 use core::ffi::c_void;
 type S = ApiString;
 type A = ApiArray;
 type O = ApiObject;
 type G = *mut ScreenGrid;
 type CV = *const c_void;
+type V = *mut c_void;
+type E = *mut ApiError;
+type U = *const u8;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -87,4 +90,15 @@ unsafe extern "C-unwind" {
     pub(crate) fn reovim_upcall_l6u_c_win_pos(a: I, b: N, c: I, d: I, e: I, f: I);
     pub(crate) fn reovim_upcall_l6u_c_win_viewport(a: I, b: N, c: I, d: I, e: I, f: I, g: I, h: I);
     pub(crate) fn reovim_upcall_l6u_c_win_viewport_margins(a: I, b: N, c: I, d: I, e: I, f: I);
+    pub(crate) fn reovim_upcall_l6u_free_all_mem();
+    pub(crate) fn reovim_upcall_l6u_cl_free_all_mem();
+    pub(crate) fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> B;
+    pub(crate) fn reovim_upcall_l6u_cl_attach_to_restarted_server();
+    pub(crate) fn reovim_upcall_l6u_cl_get_redraw_handler(a: U, b: usize, c: E) -> UiClientHandler;
+    pub(crate) fn reovim_upcall_l6u_cl_stop();
+    pub(crate) fn reovim_upcall_l6u_cl_run() -> !;
+    pub(crate) fn reovim_upcall_l6u_cl_start_server(a: U, b: usize, c: *const U) -> u64;
+    pub(crate) fn reovim_upcall_l6u_cl_event_raw_line(a: V);
+    pub(crate) fn reovim_upcall_l6u_is_grid_line_handler(a: CV) -> B;
+    pub(crate) fn reovim_upcall_l6u_is_redraw_handler(a: CV) -> B;
 }

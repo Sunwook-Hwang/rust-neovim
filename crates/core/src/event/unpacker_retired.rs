@@ -18,7 +18,10 @@ use core::ffi::c_void;
 use core::mem::transmute;
 
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::ui_client::retired::{handle_ui_client_redraw, ui_client_event_grid_line};
+pub(super) use crate::upcalls_l6_ui::{
+    reovim_upcall_l6u_is_grid_line_handler as is_grid_line_handler,
+    reovim_upcall_l6u_is_redraw_handler as is_redraw_handler,
+};
 
 #[inline]
 pub(super) unsafe fn grid_line_buf_size() -> usize {
@@ -41,9 +44,11 @@ pub(super) unsafe fn ui_client_get_redraw_handler(
     size: usize,
     error: *mut Error,
 ) -> UiHandler {
+    // SAFETY: Link-time L6 ui_client downcall returning UiClientHandler with identical layout to UiHandler.
     let handler =
-        unsafe { crate::ui_client::retired::ui_client_get_redraw_handler(name, size, error) };
-    unsafe { transmute::<crate::ui_client::Handler, UiHandler>(handler) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_cl_get_redraw_handler(name, size, error) };
+    // SAFETY: UiClientHandler and UiHandler are both #[repr(C)] with identical fields.
+    unsafe { transmute::<crate::value::abi_types::UiClientHandler, UiHandler>(handler) }
 }
 
 pub(super) unsafe fn mpack_tokbuf_init(reader: *mut super::unpacker::Reader) {

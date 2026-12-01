@@ -10,8 +10,8 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-use crate::ui_client::retired::ui_client_stop;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_c_stop as ui_call_stop;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_stop as ui_client_stop;
 
 use crate::value::expression::evaluator::retired::timer_teardown;
 

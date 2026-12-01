@@ -2,9 +2,9 @@
 use super::unpacker_retired::{
     EXT_OBJECT_TYPE_MAX, EXT_OBJECT_TYPE_SHIFT, K_ERROR_TYPE_EXCEPTION, K_ERROR_TYPE_NONE,
     K_ERROR_TYPE_VALIDATION, grid_line_buf_attr, grid_line_buf_char, grid_line_buf_size,
-    handle_ui_client_redraw, mpack_read, mpack_rtoken, mpack_tokbuf_init, parse as mpack_parse,
-    parser_init as mpack_parser_init, reovim_allocation_host, reovim_unpacker_key_error,
-    ui_client_event_grid_line, ui_client_get_redraw_handler,
+    is_grid_line_handler, is_redraw_handler, mpack_read, mpack_rtoken, mpack_tokbuf_init,
+    parse as mpack_parse, parser_init as mpack_parser_init, reovim_allocation_host,
+    reovim_unpacker_key_error, ui_client_get_redraw_handler,
 };
 use crate::{
     allocation::{
@@ -18,7 +18,7 @@ use crate::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair, ApiString as String,
     },
-    ui_client,
+    upcalls_l6_ui::reovim_upcall_l6u_cl_ascii_runs_negotiated,
 };
 use core::{
     ffi::c_void,
@@ -690,132 +690,136 @@ unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
         let mut data = (*p).data;
         let mut size = (*p).size;
         let g = ptr::addr_of_mut!((*p).line);
-        let parsed =
-            (|| -> Result<(), i32> {
-                if (*p).state == 10 {
-                    (*p).events = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+        let parsed = (|| -> Result<(), i32> {
+            if (*p).state == 10 {
+                (*p).events = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+            }
+            if matches!((*p).state, 10 | 11) {
+                (*p).calls = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+                let old = (*p).calls;
+                (*p).calls = old.wrapping_sub(1);
+                if old == 0 {
+                    return Err(2);
                 }
-                if matches!((*p).state, 10 | 11) {
-                    (*p).calls = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
-                    let old = (*p).calls;
-                    (*p).calls = old.wrapping_sub(1);
-                    if old == 0 {
+                let t = typed(&mut data, &mut size, STR, h)?;
+                if t.len as usize > size {
+                    return Err(1);
+                }
+                (*p).ui = ui_client_get_redraw_handler(data, t.len as usize, ptr::null_mut());
+                data = data.add(t.len as usize);
+                size -= t.len as usize;
+                (*p).events = (*p).events.wrapping_sub(1);
+                (*p).data = data;
+                (*p).size = size;
+                if !(*p)
+                    .ui
+                    .function
+                    .is_some_and(|f| is_grid_line_handler(f as *const c_void))
+                {
+                    (*p).state = 12;
+                    return Ok(());
+                }
+                (*p).state = 14;
+                (*p).arena = Arena {
+                    block: ptr::null_mut(),
+                    position: 0,
+                    size: 0,
+                };
+            }
+            if (*p).state == 14 {
+                if typed(&mut data, &mut size, ARRAY, h)?.len as i32 != 5 {
+                    return Err(2);
+                }
+                for i in 0..3 {
+                    (*g).args[i] = typed(&mut data, &mut size, UINT, h)?.data.value.low as i32;
+                }
+                // Upstream casts to int and only asserts in debug builds; a count past
+                // i32::MAX can never be satisfied, so reject it as a decode error.
+                (*g).count =
+                    i32::try_from(typed(&mut data, &mut size, ARRAY, h)?.len).map_err(|_| 2)?;
+                (*g).cell = 0;
+                (*g).column = 0;
+                (*g).attr = -1;
+                (*p).data = data;
+                (*p).size = size;
+                (*p).state = 15;
+            }
+            if (*p).state == 15 {
+                while (*g).cell != (*g).count {
+                    assert!((*g).cell < (*g).count);
+                    let count = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+                    if !(1..=3).contains(&count) {
                         return Err(2);
                     }
                     let t = typed(&mut data, &mut size, STR, h)?;
                     if t.len as usize > size {
                         return Err(1);
                     }
-                    (*p).ui = ui_client_get_redraw_handler(data, t.len as usize, ptr::null_mut());
-                    data = data.add(t.len as usize);
-                    size -= t.len as usize;
-                    (*p).events = (*p).events.wrapping_sub(1);
-                    (*p).data = data;
-                    (*p).size = size;
-                    if !(*p).ui.function.is_some_and(|f| {
-                        ptr::fn_addr_eq(f, ui_client_event_grid_line as UiDispatch)
-                    }) {
-                        (*p).state = 12;
-                        return Ok(());
+                    let cell = data;
+                    let len = t.len as usize;
+                    data = data.add(len);
+                    size -= len;
+                    if count >= 2 {
+                        (*g).attr = typed(&mut data, &mut size, SINT, h)?.data.value.low as i32;
                     }
-                    (*p).state = 14;
-                    (*p).arena = Arena {
-                        block: ptr::null_mut(),
-                        position: 0,
-                        size: 0,
+                    let repeat = if count >= 3 {
+                        typed(&mut data, &mut size, UINT, h)?.data.value.low as i32
+                    } else {
+                        1
                     };
-                }
-                if (*p).state == 14 {
-                    if typed(&mut data, &mut size, ARRAY, h)?.len as i32 != 5 {
-                        return Err(2);
-                    }
-                    for i in 0..3 {
-                        (*g).args[i] = typed(&mut data, &mut size, UINT, h)?.data.value.low as i32;
-                    }
-                    // Upstream casts to int and only asserts in debug builds; a count past
-                    // i32::MAX can never be satisfied, so reject it as a decode error.
-                    (*g).count =
-                        i32::try_from(typed(&mut data, &mut size, ARRAY, h)?.len).map_err(|_| 2)?;
-                    (*g).cell = 0;
-                    (*g).column = 0;
-                    (*g).attr = -1;
-                    (*p).data = data;
-                    (*p).size = size;
-                    (*p).state = 15;
-                }
-                if (*p).state == 15 {
-                    while (*g).cell != (*g).count {
-                        assert!((*g).cell < (*g).count);
-                        let count = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
-                        if !(1..=3).contains(&count) {
+                    (*g).clear = 0;
+                    if (*g).cell == (*g).count - 1 && len == 1 && *cell == b' ' && repeat > 1 {
+                        (*g).clear = repeat;
+                    } else if repeat == 0
+                        && len >= 2
+                        && reovim_upcall_l6u_cl_ascii_runs_negotiated()
+                    {
+                        // rvi `[text, attr, 0]` run: one printable ASCII cell per byte.
+                        let column = (*g).column as usize;
+                        if column + len > grid_line_buf_size() {
                             return Err(2);
                         }
-                        let t = typed(&mut data, &mut size, STR, h)?;
-                        if t.len as usize > size {
-                            return Err(1);
-                        }
-                        let cell = data;
-                        let len = t.len as usize;
-                        data = data.add(len);
-                        size -= len;
-                        if count >= 2 {
-                            (*g).attr = typed(&mut data, &mut size, SINT, h)?.data.value.low as i32;
-                        }
-                        let repeat = if count >= 3 {
-                            typed(&mut data, &mut size, UINT, h)?.data.value.low as i32
-                        } else {
-                            1
-                        };
-                        (*g).clear = 0;
-                        if (*g).cell == (*g).count - 1 && len == 1 && *cell == b' ' && repeat > 1 {
-                            (*g).clear = repeat;
-                        } else if repeat == 0 && len >= 2 && ui_client::ascii_runs_negotiated() {
-                            // rvi `[text, attr, 0]` run: one printable ASCII cell per byte.
-                            let column = (*g).column as usize;
-                            if column + len > grid_line_buf_size() {
+                        let bytes = core::slice::from_raw_parts(cell, len);
+                        for (offset, &byte) in bytes.iter().enumerate() {
+                            if !(0x20..0x7f).contains(&byte) {
                                 return Err(2);
                             }
-                            let bytes = core::slice::from_raw_parts(cell, len);
-                            for (offset, &byte) in bytes.iter().enumerate() {
-                                if !(0x20..0x7f).contains(&byte) {
-                                    return Err(2);
-                                }
-                                let sc = u32::from_ne_bytes([byte, 0, 0, 0]);
-                                grid_line_buf_char().add(column + offset).write(sc);
-                                grid_line_buf_attr().add(column + offset).write((*g).attr);
-                            }
-                            (*g).column += len as i32;
-                        } else {
-                            let sc =
-                                crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(cell, len);
-                            for _ in 0..repeat {
-                                if (*g).column >= grid_line_buf_size() as i32 {
-                                    return Err(2);
-                                }
-                                grid_line_buf_char().add((*g).column as usize).write(sc);
-                                grid_line_buf_attr()
-                                    .add((*g).column as usize)
-                                    .write((*g).attr);
-                                (*g).column += 1;
-                            }
+                            let sc = u32::from_ne_bytes([byte, 0, 0, 0]);
+                            grid_line_buf_char().add(column + offset).write(sc);
+                            grid_line_buf_attr().add(column + offset).write((*g).attr);
                         }
-                        (*p).data = data;
-                        (*p).size = size;
-                        (*g).cell += 1;
+                        (*g).column += len as i32;
+                    } else {
+                        let sc =
+                            crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(cell, len);
+                        for _ in 0..repeat {
+                            if (*g).column >= grid_line_buf_size() as i32 {
+                                return Err(2);
+                            }
+                            grid_line_buf_char().add((*g).column as usize).write(sc);
+                            grid_line_buf_attr()
+                                .add((*g).column as usize)
+                                .write((*g).attr);
+                            (*g).column += 1;
+                        }
                     }
-                    (*p).state = 16;
-                }
-                if (*p).state == 16 {
-                    (*g).wrap = boolean(typed(&mut data, &mut size, BOOL, h)?);
                     (*p).data = data;
                     (*p).size = size;
-                    return Ok(());
+                    (*g).cell += 1;
                 }
-                if (*p).state == 12 {
-                    return Ok(());
-                }
-                std::process::abort();
-            })();
+                (*p).state = 16;
+            }
+            if (*p).state == 16 {
+                (*g).wrap = boolean(typed(&mut data, &mut size, BOOL, h)?);
+                (*p).data = data;
+                (*p).size = size;
+                return Ok(());
+            }
+            if (*p).state == 12 {
+                return Ok(());
+            }
+            std::process::abort();
+        })();
         match parsed {
             Ok(()) => true,
             Err(1) => false,
@@ -838,7 +842,7 @@ unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
                 && (*p)
                     .handler
                     .function
-                    .is_some_and(|f| ptr::fn_addr_eq(f, handle_ui_client_redraw as Dispatch))
+                    .is_some_and(|f| is_redraw_handler(f as *const c_void))
             {
                 (*p).kind = 3;
                 (*p).state = 10;
