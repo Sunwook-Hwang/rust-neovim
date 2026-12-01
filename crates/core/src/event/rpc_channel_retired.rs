@@ -12,8 +12,10 @@ use super::{
 };
 use crate::{
     allocation::{AllocationHost, Block},
-    decoration::{ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object},
     event::{multiqueue as q, unpacker, wstream},
+    script::api_object::{
+        ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
+    },
 };
 use core::{ffi::c_void, ptr};
 

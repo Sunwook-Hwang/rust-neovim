@@ -6,19 +6,7 @@ const NOCOMBINE: i32 = 0x400;
 const BG_INDEXED: i32 = 0x800;
 const FG_INDEXED: i32 = 0x1000;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HlAttrs {
-    pub rgb_ae_attr: i32,
-    pub cterm_ae_attr: i32,
-    pub rgb_fg_color: i32,
-    pub rgb_bg_color: i32,
-    pub rgb_sp_color: i32,
-    pub cterm_fg_color: i16,
-    pub cterm_bg_color: i16,
-    pub hl_blend: i32,
-    pub url: i32,
-}
+pub use crate::script::api_object::HlAttrs;
 
 pub extern "C" fn reovim_hl_combine_ae(low: i32, high: i32) -> i32 {
     let underline = if high & UNDERLINE != 0 { high } else { low } & UNDERLINE;

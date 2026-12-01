@@ -1,9 +1,9 @@
 //! Autocommand storage owns reference release and stable deferred compaction.
 use crate::{
     api::autocmd::{Command, Commands},
-    decoration::ApiString,
     garray::{ArrayHost, string_len},
     maps::{self, Map},
+    script::api_object::ApiString,
     value::expression::{self, ExpressionHost},
 };
 use core::ptr;

@@ -2,8 +2,8 @@
 //! and `msg_hist_last` global.
 
 use super::{Highlighted, History, Host, MessageData, Scroll};
-use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::garray::GArray;
+use crate::script::api_object::{ApiArray, ApiData, ApiObject, ApiString};
 use core::ffi::c_void;
 use core::ptr;
 
@@ -503,7 +503,7 @@ impl Host {
         [HLF_8, HLF_T]
     }
     #[inline(always)]
-    pub(crate) fn chunks(&self) -> *mut *mut crate::decoration::ApiArray {
+    pub(crate) fn chunks(&self) -> *mut *mut crate::script::api_object::ApiArray {
         &raw mut MSG_EXT_CHUNKS
     }
     #[inline(always)]
@@ -527,7 +527,7 @@ impl Host {
         (&raw mut msg_ext_overwrite).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_id(&self) -> *mut crate::decoration::ApiObject {
+    pub(crate) fn message_id(&self) -> *mut crate::script::api_object::ApiObject {
         &raw mut MSG_EXT_ID
     }
     #[inline(always)]

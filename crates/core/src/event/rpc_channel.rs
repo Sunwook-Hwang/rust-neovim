@@ -14,7 +14,7 @@ use crate::{
         reovim_api_api_clear_error_native, reovim_api_api_free_dict_native,
         reovim_api_api_free_object_native, reovim_api_copy_dict_native,
     },
-    decoration::{
+    script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String,
     },

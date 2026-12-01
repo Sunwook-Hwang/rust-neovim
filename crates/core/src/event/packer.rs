@@ -1,7 +1,7 @@
 //! MessagePack byte emission and iterative Object traversal own one Rust boundary.
 use crate::{
     allocation::{host as allocation_host, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
-    decoration::{ApiArray as Array, ApiData, ApiObject as Object, ApiString as String},
+    script::api_object::{ApiArray as Array, ApiData, ApiObject as Object, ApiString as String},
 };
 use core::{ffi::c_void, mem, ptr};
 #[repr(C)]
@@ -551,7 +551,11 @@ unsafe fn array_remainder(
     }
 }
 #[inline]
-unsafe fn dict_prefix(value: crate::decoration::ApiDict, buffer: *mut Buffer, h: &Host) -> usize {
+unsafe fn dict_prefix(
+    value: crate::script::api_object::ApiDict,
+    buffer: *mut Buffer,
+    h: &Host,
+) -> usize {
     unsafe {
         let mut index = 0;
         while index < value.size {
@@ -575,7 +579,7 @@ unsafe fn dict_prefix(value: crate::decoration::ApiDict, buffer: *mut Buffer, h:
 #[inline(never)]
 unsafe fn dictionary_remainder(
     owner: *mut Object,
-    dict: crate::decoration::ApiDict,
+    dict: crate::script::api_object::ApiDict,
     mut index: usize,
     buffer: *mut Buffer,
     h: &Host,
@@ -609,7 +613,7 @@ unsafe fn dictionary_remainder(
             string_ready((*pair).key, buffer);
             leaf_emit(ptr::addr_of_mut!((*pair).value), buffer, h);
             index += 1;
-            let remaining = crate::decoration::ApiDict {
+            let remaining = crate::script::api_object::ApiDict {
                 items: dict.items.add(index),
                 size: dict.size - index,
                 capacity: dict.size - index,

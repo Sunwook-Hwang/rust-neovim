@@ -4,7 +4,74 @@ use core::{mem, ptr};
 
 use super::{Object, ScriptEngine, ScriptFn};
 use crate::allocation::{self, Arena};
-use crate::decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ApiArray {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut ApiObject,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union ApiData {
+    pub floating: f64,
+    pub lua_ref: i32,
+    pub boolean: bool,
+    pub integer: i64,
+    pub array: ApiArray,
+    pub string: ApiString,
+    pub dict: ApiDict,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ApiObject {
+    pub kind: i32,
+    pub data: ApiData,
+}
+#[repr(C)]
+pub struct ApiError {
+    pub kind: i32,
+    pub message: *mut u8,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ApiString {
+    pub data: *mut u8,
+    pub size: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ApiDict {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut ApiPair,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ApiPair {
+    pub key: ApiString,
+    pub value: ApiObject,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HlAttrs {
+    pub rgb_ae_attr: i32,
+    pub cterm_ae_attr: i32,
+    pub rgb_fg_color: i32,
+    pub rgb_bg_color: i32,
+    pub rgb_sp_color: i32,
+    pub cterm_fg_color: i16,
+    pub cterm_bg_color: i16,
+    pub hl_blend: i32,
+    pub url: i32,
+}
+#[repr(C)]
+pub struct UiArena {
+    pub current_block: *mut u8,
+    pub position: usize,
+    pub size: usize,
+}
 
 const NIL: i32 = 0;
 const BOOLEAN: i32 = 1;
@@ -253,8 +320,8 @@ fn has_foreign_fn(args: &[Object]) -> bool {
 /// Call a Lua registry ref with `args` (`nlua_call_ref`, `kRetObject`).
 pub(crate) fn call_lua(id: i32, args: &[Object]) -> Result<Object, super::ScriptError> {
     use super::ScriptError;
-    use crate::decoration::ApiError;
     use crate::lua::converter::executor::retired as lua;
+    use crate::script::api_object::ApiError;
 
     if has_foreign_fn(args) {
         return Err(ScriptError::new(

@@ -2,8 +2,8 @@
 use super::{field, local_number, local_pattern, normalize, pattern_span, registry, strncmp};
 use crate::{
     api::autocmd::{Command, Pattern},
-    decoration::ApiObject,
     garray::{GArray, string_len},
+    script::api_object::ApiObject,
     value::{
         Callback, CallbackPayload,
         expression::{

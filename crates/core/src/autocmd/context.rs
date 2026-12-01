@@ -5,10 +5,10 @@ use super::{
     execution, field,
 };
 use crate::{
-    decoration::{ApiError, ApiObject},
     event::multiqueue::{self, Event},
     hashtab,
     maps::{self, Map},
+    script::api_object::{ApiError, ApiObject},
     value::{
         self, Dict, Value,
         expression::evaluator::{AutoCommandSave, BufferReference, parser::SavedEvent},

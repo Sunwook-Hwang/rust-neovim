@@ -2,8 +2,8 @@
 use super::{field, registration::ActiveCommand, registry, snprintf};
 use crate::{
     api::autocmd::{Command, Pattern},
-    decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     garray::string_len,
+    script::api_object::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     value::{Callback, Payload, Value, expression::evaluator::parser::ScriptContext},
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};

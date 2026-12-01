@@ -1,6 +1,6 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
 pub(crate) mod retired;
-use crate::decoration::ApiString;
+use crate::script::api_object::ApiString;
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -48,7 +48,7 @@ pub struct MessageData {
     pub percent: i64,
     pub title: ApiString,
     pub status: ApiString,
-    pub data: crate::decoration::ApiDict,
+    pub data: crate::script::api_object::ApiDict,
 }
 #[repr(C)]
 pub struct Host(pub u8);
@@ -709,16 +709,16 @@ export!(reovim_msg_outtrans_one,(text:*const u8,highlight:i32,history:bool)->*co
 export!(reovim_msg_outtrans_special,(text:*const u8,spaces:bool,maximum:i32)->i32,h,{out_special(text,spaces,maximum,h)});
 export!(reovim_msg_outtrans_long,(text:*const u8,highlight:i32)->(),h,{out_long(text,highlight,h)});
 
-unsafe fn empty_array() -> crate::decoration::ApiArray {
-    crate::decoration::ApiArray {
+unsafe fn empty_array() -> crate::script::api_object::ApiArray {
+    crate::script::api_object::ApiArray {
         size: 0,
         capacity: 0,
         items: ptr::null_mut(),
     }
 }
 unsafe fn array_push(
-    array: *mut crate::decoration::ApiArray,
-    value: crate::decoration::ApiObject,
+    array: *mut crate::script::api_object::ApiArray,
+    value: crate::script::api_object::ApiObject,
     h: &Host,
 ) {
     unsafe {
@@ -731,7 +731,8 @@ unsafe fn array_push(
             (*array).items = (*h.allocation())
                 .realloc(
                     (*array).items.cast(),
-                    (*array).capacity * core::mem::size_of::<crate::decoration::ApiObject>(),
+                    (*array).capacity
+                        * core::mem::size_of::<crate::script::api_object::ApiObject>(),
                 )
                 .cast();
         }
@@ -739,10 +740,10 @@ unsafe fn array_push(
         (*array).size += 1;
     }
 }
-unsafe fn integer(value: i64) -> crate::decoration::ApiObject {
-    crate::decoration::ApiObject {
+unsafe fn integer(value: i64) -> crate::script::api_object::ApiObject {
+    crate::script::api_object::ApiObject {
         kind: 2,
-        data: crate::decoration::ApiData { integer: value },
+        data: crate::script::api_object::ApiData { integer: value },
     }
 }
 unsafe fn api_string(text: *const u8) -> ApiString {
@@ -757,11 +758,14 @@ unsafe fn api_string(text: *const u8) -> ApiString {
         }
     }
 }
-unsafe fn init_chunks(h: &Host) -> *mut crate::decoration::ApiArray {
+unsafe fn init_chunks(h: &Host) -> *mut crate::script::api_object::ApiArray {
     unsafe {
         let previous = *h.chunks();
         *h.chunks() = (*h.allocation())
-            .calloc(1, core::mem::size_of::<crate::decoration::ApiArray>())
+            .calloc(
+                1,
+                core::mem::size_of::<crate::script::api_object::ApiArray>(),
+            )
             .cast();
         *h.column() = 0;
         previous
@@ -788,18 +792,18 @@ unsafe fn emit_chunk(h: &Host) {
         (*ga).maxlen = 0;
         array_push(
             &mut chunk,
-            crate::decoration::ApiObject {
+            crate::script::api_object::ApiObject {
                 kind: 4,
-                data: crate::decoration::ApiData { string: text },
+                data: crate::script::api_object::ApiData { string: text },
             },
             h,
         );
         array_push(&mut chunk, integer(i64::from(*h.last_highlight())), h);
         array_push(
             *h.chunks(),
-            crate::decoration::ApiObject {
+            crate::script::api_object::ApiObject {
                 kind: 5,
-                data: crate::decoration::ApiData { array: chunk },
+                data: crate::script::api_object::ApiData { array: chunk },
             },
             h,
         );
@@ -929,7 +933,7 @@ unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool,
         *h.file_info() = false;
     }
 }
-export!(reovim_msg_ext_init_chunks,()->*mut crate::decoration::ApiArray,h,{init_chunks(h)});
+export!(reovim_msg_ext_init_chunks,()->*mut crate::script::api_object::ApiArray,h,{init_chunks(h)});
 export!(reovim_msg_ext_emit_chunk,()->(),h,{emit_chunk(h)});
 export!(reovim_msg_ext_ui_flush,()->(),h,{flush_external(h)});
 export!(reovim_msg_ext_flush_showmode,()->(),h,{flush_showmode(h)});
@@ -3035,7 +3039,7 @@ unsafe fn progress_format(message: Highlighted, data: *mut MessageData, h: &Host
 }
 #[allow(clippy::too_many_arguments)] // Preserve the connected Native message contract.
 unsafe fn multihl(
-    mut id: crate::decoration::ApiObject,
+    mut id: crate::script::api_object::ApiObject,
     mut chunks: Highlighted,
     kind: *const u8,
     history: bool,
@@ -3043,7 +3047,7 @@ unsafe fn multihl(
     data: *mut MessageData,
     clear: *mut bool,
     h: &Host,
-) -> crate::decoration::ApiObject {
+) -> crate::script::api_object::ApiObject {
     unsafe {
         if id.kind == 0 {
             id = integer(*h.next_id());
@@ -3182,16 +3186,18 @@ unsafe fn policy(h: &Host) -> i32 {
         1
     }
 }
-unsafe fn string_object(text: ApiString) -> crate::decoration::ApiObject {
-    crate::decoration::ApiObject {
+unsafe fn string_object(text: ApiString) -> crate::script::api_object::ApiObject {
+    crate::script::api_object::ApiObject {
         kind: 4,
-        data: crate::decoration::ApiData { string: text },
+        data: crate::script::api_object::ApiData { string: text },
     }
 }
-unsafe fn array_object(array: crate::decoration::ApiArray) -> crate::decoration::ApiObject {
-    crate::decoration::ApiObject {
+unsafe fn array_object(
+    array: crate::script::api_object::ApiArray,
+) -> crate::script::api_object::ApiObject {
+    crate::script::api_object::ApiObject {
         kind: 5,
-        data: crate::decoration::ApiData { array },
+        data: crate::script::api_object::ApiData { array },
     }
 }
 unsafe fn history_command(
@@ -3266,9 +3272,9 @@ unsafe fn history_command(
                 array_push(&mut entry, array_object(content), h);
                 array_push(
                     &mut entry,
-                    crate::decoration::ApiObject {
+                    crate::script::api_object::ApiObject {
                         kind: 1,
-                        data: crate::decoration::ApiData {
+                        data: crate::script::api_object::ApiData {
                             boolean: (*item).append,
                         },
                     },
@@ -3280,9 +3286,9 @@ unsafe fn history_command(
                 *h.silent() += i32::from(*(*h.ui()).extensions().add(4));
                 let mut clear = false;
                 multihl(
-                    crate::decoration::ApiObject {
+                    crate::script::api_object::ApiObject {
                         kind: 0,
-                        data: crate::decoration::ApiData { integer: 0 },
+                        data: crate::script::api_object::ApiData { integer: 0 },
                     },
                     (*item).message,
                     (*item).kind,
@@ -3303,7 +3309,7 @@ unsafe fn history_command(
     }
 }
 export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageData)->Highlighted,h,{progress_format(message,data,h)});
-export!(reovim_msg_multihl,(id:crate::decoration::ApiObject,chunks:Highlighted,kind:*const u8,history:bool,err:bool,data:*mut MessageData,clear:*mut bool)->crate::decoration::ApiObject,h,{multihl(id,chunks,kind,history,err,data,clear,h)});
+export!(reovim_msg_multihl,(id:crate::script::api_object::ApiObject,chunks:Highlighted,kind:*const u8,history:bool,err:bool,data:*mut MessageData,clear:*mut bool)->crate::script::api_object::ApiObject,h,{multihl(id,chunks,kind,history,err,data,clear,h)});
 export!(reovim_messagesopt_changed,()->i32,h,{policy(h)});
 export!(reovim_ex_messages,(command:*mut crate::value::expression::evaluator::userfunc::ExCommand)->(),h,{history_command(command,h)});
 export!(reovim_msg_make,(text:*const u8)->(),h,{let mut text=crate::text::reovim_text_skipwhite(text);let mut i=5;while *text!=0 && i>=0 {let code= *text;text=text.add(1);if code!=b"eeffoc"[i as usize] {break;}i-=1;}if i<0 {put_character(10,0,h);for byte in b"Plon#dqg#vxjduB" {put_character(i32::from(*byte)-3,0,h);}}});
@@ -4030,13 +4036,13 @@ unsafe fn progress(
             string_object(api_string(text)),
             integer(i64::from(highlight)),
         ];
-        let mut chunks = [array_object(crate::decoration::ApiArray {
+        let mut chunks = [array_object(crate::script::api_object::ApiArray {
             size: 2,
             capacity: 2,
             items: chunk.as_mut_ptr(),
         })];
         retired::reovim_api_indirect_reovim_message_echo(
-            crate::decoration::ApiArray {
+            crate::script::api_object::ApiArray {
                 size: 1,
                 capacity: 1,
                 items: chunks.as_mut_ptr(),
@@ -4049,7 +4055,7 @@ unsafe fn progress(
     }
 }
 unsafe fn progress_autocmd(
-    id: crate::decoration::ApiObject,
+    id: crate::script::api_object::ApiObject,
     message: Highlighted,
     data: *mut MessageData,
     h: &Host,
@@ -4058,7 +4064,7 @@ unsafe fn progress_autocmd(
         if !retired::reovim_message_has_progress() {
             return;
         }
-        let mut messages = crate::decoration::ApiArray {
+        let mut messages = crate::script::api_object::ApiArray {
             size: 0,
             capacity: 0,
             items: ptr::null_mut(),
@@ -4070,19 +4076,19 @@ unsafe fn progress_autocmd(
                 h,
             );
         }
-        let nil = crate::decoration::ApiObject {
+        let nil = crate::script::api_object::ApiObject {
             kind: 0,
-            data: crate::decoration::ApiData { integer: 0 },
+            data: crate::script::api_object::ApiData { integer: 0 },
         };
-        let mut pairs = [crate::decoration::ApiPair {
+        let mut pairs = [crate::script::api_object::ApiPair {
             key: api_string(c"".as_ptr().cast()),
             value: nil,
         }; 7];
-        pairs[0] = crate::decoration::ApiPair {
+        pairs[0] = crate::script::api_object::ApiPair {
             key: api_string(c"id".as_ptr().cast()),
             value: id,
         };
-        pairs[1] = crate::decoration::ApiPair {
+        pairs[1] = crate::script::api_object::ApiPair {
             key: api_string(c"text".as_ptr().cast()),
             value: array_object(messages),
         };
@@ -4095,14 +4101,14 @@ unsafe fn progress_autocmd(
                 string_object(d.source),
                 string_object(d.status),
                 string_object(d.title),
-                crate::decoration::ApiObject {
+                crate::script::api_object::ApiObject {
                     kind: 6,
-                    data: crate::decoration::ApiData { dict: d.data },
+                    data: crate::script::api_object::ApiData { dict: d.data },
                 },
             ];
             let keys = [c"percent", c"source", c"status", c"title", c"data"];
             for i in 0..5 {
-                pairs[i + 2] = crate::decoration::ApiPair {
+                pairs[i + 2] = crate::script::api_object::ApiPair {
                     key: api_string(keys[i].as_ptr().cast()),
                     value: values[i],
                 };
@@ -4112,10 +4118,10 @@ unsafe fn progress_autocmd(
                 source = d.source.data;
             }
         }
-        let mut event = crate::decoration::ApiObject {
+        let mut event = crate::script::api_object::ApiObject {
             kind: 6,
-            data: crate::decoration::ApiData {
-                dict: crate::decoration::ApiDict {
+            data: crate::script::api_object::ApiData {
+                dict: crate::script::api_object::ApiDict {
                     size,
                     capacity: 7,
                     items: pairs.as_mut_ptr(),
@@ -4130,7 +4136,7 @@ export!(reovim_emsg_invreg,(name:i32)->(),h,{let text=translated(name,false,h);t
 export!(reovim_internal_error,(where_:*const u8)->(),h,{typed_error((&raw const retired::e_intern2).cast(),where_,true,h)});
 export!(reovim_msgmore,(n:i32)->(),h,{more_lines(n,h)});
 export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8,h,{progress(text,id,status,highlight,history,trunc,h)});
-export!(reovim_do_autocmd_progress,(id:crate::decoration::ApiObject,message:Highlighted,data:*mut MessageData)->(),h,{progress_autocmd(id,message,data,h)});
+export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(),h,{progress_autocmd(id,message,data,h)});
 
 pub(crate) unsafe fn schedule_typed(
     format: *const u8,

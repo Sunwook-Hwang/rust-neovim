@@ -6,7 +6,7 @@ use super::{
     registry,
 };
 use crate::{
-    decoration::ApiObject, input::buffer::SavedRedo,
+    input::buffer::SavedRedo, script::api_object::ApiObject,
     value::expression::evaluator::userfunc::SavedCall,
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};

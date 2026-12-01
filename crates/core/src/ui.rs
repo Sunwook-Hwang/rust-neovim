@@ -763,12 +763,7 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray, hos
     }
 }
 
-#[repr(C)]
-pub struct Arena {
-    pub current_block: *mut u8,
-    pub position: usize,
-    pub size: usize,
-}
+pub use crate::script::api_object::UiArena as Arena;
 #[repr(C)]
 pub struct ScreenGridPrefix {
     pub handle: i32,

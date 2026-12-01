@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-pub(crate) mod api_object;
+pub mod api_object;
 pub(crate) mod native;
 #[cfg(feature = "selftest")]
 pub(crate) mod selftest;

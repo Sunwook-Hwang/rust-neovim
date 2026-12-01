@@ -31,8 +31,9 @@ use crate::{
     highlight::HlAttrs,
     maps::{Map, MapHash, Set},
     runtime::retired::{c_source_runtime_vim_lua, exestack},
+    script::api_object::UiArena,
     startup::globals_retired,
-    ui::{Arena as UiArena, retired::ui_call_hl_group_set},
+    ui::retired::ui_call_hl_group_set,
     value::{
         expression::evaluator::parser::ScriptContext, window::eval_retired::REOVIM_WINDOW_HOST,
     },
@@ -3486,7 +3487,7 @@ impl GroupHost {
     #[inline(always)]
     pub(crate) unsafe fn make_dict(
         &self,
-        a0: *mut crate::ui::Arena,
+        a0: *mut crate::script::api_object::UiArena,
         a1: usize,
     ) -> crate::decoration::ApiDict {
         unsafe { reovim_api_direct_arena_dict(a0.cast(), a1) }

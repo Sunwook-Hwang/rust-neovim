@@ -555,7 +555,7 @@ impl MappingHost {
         text: *const u8,
         spaces: bool,
         less: bool,
-        arena: *mut crate::ui::Arena,
+        arena: *mut crate::script::api_object::UiArena,
     ) -> *mut u8 {
         unsafe {
             crate::message::reovim_str2special_arena(
@@ -1444,7 +1444,7 @@ unsafe fn put_pair(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
         dict.size += 1;
     }
 }
-export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buffer:i32,abbreviation:bool,compatible:bool,arena:*mut crate::ui::Arena)->ApiDict,h,{
+export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buffer:i32,abbreviation:bool,compatible:bool,arena:*mut crate::script::api_object::UiArena)->ApiDict,h,{
     let mut dict=(*h.options()).arena_dict(arena.cast(),20);
     let lhs=h.special_arena((*entry).keys,compatible,!compatible,arena);
     let mode=(*h.options()).cmdline_arena_alloc(arena,7,false);reovim_map_mode_to_chars((*entry).mode,mode,h);
@@ -1503,7 +1503,7 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
         if !right.is_null() {(*result).data.string=if *right==0 {(*h.input()).save_string(c"<Nop>".as_ptr().cast(),5)} else {h.special_save(right,false,false)};}
         else if lua!= -2 {(*result).data.string=h.lua_description((*entry).lua_reference,ptr::null_mut());}
     } else if !entry.is_null() && (!right.is_null() || lua!= -2) {
-        let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
+        let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
         let dict=reovim_mapblock_fill_dict(entry,if simplified {left} else {ptr::null_mut()},local,abbreviation,true,&mut arena,h);
         h.dict_to_value(dict,result);let memory=(*h.options()).cmdline_arena_finish(&mut arena);(*h.options()).cmdline_arena_free(memory);
     } else {crate::value::reovim_tv_dict_alloc_ret(values,result);}
@@ -1521,7 +1521,7 @@ export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::Hi
             while !entry.is_null() {
                 if (*entry).simplified==0 {
                     let mut allocation=ptr::null_mut();let mut simplified=false;
-                    let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
+                    let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
                     let left=h.special_arena((*entry).keys,true,false,&mut arena);
                     crate::keycodes::reovim_replace_termcodes(left,CStr::from_ptr(left.cast()).count_bytes(),&mut allocation,0,3,&mut simplified,*h.compatibility(),h.keys());
                     let dict=reovim_mapblock_fill_dict(entry,if simplified {allocation} else {ptr::null_mut()},local,abbreviation,true,&mut arena,h);
@@ -1534,7 +1534,7 @@ export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::Hi
         }
     }
 });
-export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate::ui::Arena)->ApiArray,h,{
+export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate::script::api_object::UiArena)->ApiArray,h,{
     let mut command=if mode.size>0 {mode.data} else {c"m".as_ptr().cast_mut().cast()};let force= *command==b'!';
     let mode_bits=reovim_get_map_mode(&mut command,i32::from(force),h);
     if force {assert_eq!(command,mode.data);command=command.add(1);}

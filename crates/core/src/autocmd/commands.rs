@@ -5,9 +5,9 @@ use super::{
 };
 use crate::{
     allocation::AllocationHost,
-    decoration::ApiString,
     event::multiqueue::{self, Queue},
     garray::string_len,
+    script::api_object::ApiString,
 };
 use core::{ffi::c_void, ptr};
 unsafe fn show(group: i32, event: i32, mut text: *const u8) {

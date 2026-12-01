@@ -1,8 +1,8 @@
 //! Direct Rust methods replacing collapsed `OptionHost` C callback pointers.
 use super::*;
 use crate::{
-    decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
-    highlight::HlAttrs,
+    script::api_object::HlAttrs,
+    script::api_object::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
     value::{Callback, Dict, List, Value, mbyte::Position},
 };
 use core::ffi::c_void;
@@ -406,7 +406,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn cmdline_arena_array(
         &self,
-        arena: *mut crate::ui::Arena,
+        arena: *mut crate::script::api_object::UiArena,
         size: usize,
     ) -> ApiArray {
         unsafe { crate::api::incoming::reovim_api_direct_arena_array(arena.cast(), size) }
@@ -1989,7 +1989,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn cmdline_arena_alloc(
         &self,
-        arena: *mut crate::ui::Arena,
+        arena: *mut crate::script::api_object::UiArena,
         size: usize,
         align: bool,
     ) -> *mut u8 {
@@ -2004,7 +2004,10 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn cmdline_arena_finish(&self, arena: *mut crate::ui::Arena) -> *mut c_void {
+    pub(crate) unsafe fn cmdline_arena_finish(
+        &self,
+        arena: *mut crate::script::api_object::UiArena,
+    ) -> *mut c_void {
         unsafe {
             crate::allocation::reovim_arena_finish(arena.cast(), &raw const reovim_allocation_host)
                 .cast()

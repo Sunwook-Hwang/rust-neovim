@@ -174,7 +174,7 @@ impl BufferHost {
     pub(crate) unsafe fn paste(
         &self,
         text: crate::decoration::ApiString,
-        arena: *mut crate::ui::Arena,
+        arena: *mut crate::script::api_object::UiArena,
         error: *mut crate::decoration::ApiError,
     ) {
         unsafe {
@@ -1535,7 +1535,7 @@ export!(reovim_paste_repeat,(count:i32)->(),h,{
         aborted= *crate::input::state::state_hf::interrupted();
     }
     *buffer_hf::no_mapping()-=1;
-    let text=crate::decoration::ApiString{data:line.data,size:line.len as usize};let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
+    let text=crate::decoration::ApiString{data:line.data,size:line.len as usize};let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     for _ in 0..count {if aborted {break;}h.paste(text,&mut arena,&mut error);aborted=error.kind!= -1;}
     h.clear_error(&mut error);let options=&*(*buffer_hf::completion()).options();let memory=options.cmdline_arena_finish(&mut arena);options.cmdline_arena_free(memory);crate::garray::reovim_ga_clear(arrays,&mut line);

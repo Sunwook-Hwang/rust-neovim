@@ -13,7 +13,7 @@ use crate::{
     input::HistoryFunctionData,
     options::OptionSet,
     regex::Match,
-    ui::Arena,
+    script::api_object::UiArena as Arena,
     value::Value,
 };
 use core::{ffi::c_void, ptr};

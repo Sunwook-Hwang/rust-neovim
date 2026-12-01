@@ -17,9 +17,9 @@ use super::{
 use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 use crate::{
     api::{autocmd::Commands, win_config::Config},
-    decoration::{ApiObject, ApiString},
     garray::string_len,
     maps::Map,
+    script::api_object::{ApiObject, ApiString},
     value::{Callback, expression::evaluator::AutoCommandSave},
 };
 use core::{ffi::c_void, ptr};

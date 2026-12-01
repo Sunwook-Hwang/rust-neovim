@@ -10,7 +10,7 @@ use super::packer::{
     reovim_rpc_mpack_raw, reovim_rpc_mpack_str, reovim_rpc_mpack_uint64,
     reovim_rpc_packer_string_buffer, reovim_rpc_packer_take_string,
 };
-use crate::decoration::{ApiArray as Array, ApiObject as Object, ApiString as String};
+use crate::script::api_object::{ApiArray as Array, ApiObject as Object, ApiString as String};
 use core::{
     ffi::c_void,
     ptr,

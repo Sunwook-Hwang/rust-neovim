@@ -23,8 +23,8 @@ use super::{
 };
 use crate::{
     allocation::Arena,
-    decoration::{ApiArray as Array, ApiDict},
     ffi::libc_ext::{dup2, fcntl, freopen, stderr},
+    script::api_object::{ApiArray as Array, ApiDict},
     startup::globals_retired,
     value::{
         Callback, Dict, Value,

@@ -2948,7 +2948,7 @@ unsafe fn command_api_string(value: *mut u8) -> crate::decoration::ApiString {
 }
 unsafe fn command_content_item(
     h: &OptionHost,
-    arena: *mut crate::ui::Arena,
+    arena: *mut crate::script::api_object::UiArena,
     attribute: i32,
     text: crate::decoration::ApiString,
     highlight: i32,
@@ -2981,7 +2981,7 @@ unsafe fn command_content_item(
 }
 internal!(reovim_ui_ext_cmdline_show, (line:*mut c_void) -> (), h, {
     use crate::decoration::ApiString;
-    let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
+    let mut arena=crate::script::api_object::UiArena{current_block:ptr::null_mut(),position:0,size:0};
     let colors=field::<CommandColors>(line,crate::options::CMDLINE_COLOR_VECTOR);
     let mut content;
     if *h.cmdline_stars()!=0 {

@@ -1,5 +1,5 @@
 //! Autocommand metadata and bounded argument parsing retain Native event identities.
-use crate::decoration::ApiString;
+use crate::script::api_object::ApiString;
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct EventName {
@@ -49,7 +49,7 @@ pub(crate) unsafe fn apply_autocmds_group(
     group: i32,
     buf: *mut c_void,
     eap: *mut c_void,
-    data: *mut crate::decoration::ApiObject,
+    data: *mut crate::script::api_object::ApiObject,
 ) -> bool {
     unsafe {
         dispatch::apply_group(

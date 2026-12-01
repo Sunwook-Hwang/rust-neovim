@@ -15,11 +15,11 @@ use crate::{
     },
     api::converter::reovim_api_object_to_vim_native,
     autocmd::dispatch::direct::has_event,
-    decoration::{
-        ApiArray as Array, ApiData, ApiDict, ApiObject as Object, ApiPair, ApiString as String,
-    },
     garray, maps,
     os_shell::reovim_shell_free_argv,
+    script::api_object::{
+        ApiArray as Array, ApiData, ApiDict, ApiObject as Object, ApiPair, ApiString as String,
+    },
     terminal::{reovim_terminal_receive, reovim_terminal_set_state},
     value::{
         self, Callback, Dict, List, Payload, Value,

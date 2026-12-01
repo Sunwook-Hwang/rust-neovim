@@ -4,7 +4,6 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{List, SwitchWin, Value, WindowHost};
-use crate::decoration::ApiString;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::ffi::libc_ext::__errno_location;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
@@ -12,6 +11,7 @@ use crate::ffi::libc_ext::__error;
 use crate::ffi::libc_ext::{iconv, iconv_close, time};
 use crate::maps::{Map, Set, reovim_set_destroy};
 use crate::quickfix::retired::{copy_loclist_stack, qf_free_all};
+use crate::script::api_object::ApiString;
 use crate::ui::retired::{
     ui_call_win_external_pos, ui_call_win_float_pos, ui_call_win_hide, ui_call_win_pos,
     ui_call_win_viewport, ui_call_win_viewport_margins,

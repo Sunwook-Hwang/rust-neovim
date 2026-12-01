@@ -5,10 +5,10 @@ use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xmalloc},
     api::helpers::{api_free_object, borrowed},
-    decoration::{ApiArray, ApiData, ApiError, ApiObject},
     environment::access::os_getenv_noalloc,
     event::socket::socket_address_tcp_host_end,
     lua::converter::executor::nlua_exec,
+    script::api_object::{ApiArray, ApiData, ApiError, ApiObject},
 };
 use core::ffi::{CStr, c_char};
 use core::{ptr, slice};

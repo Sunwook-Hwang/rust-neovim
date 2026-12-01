@@ -1759,7 +1759,7 @@ unsafe fn group_dict(
     dict: *mut crate::decoration::ApiDict,
     namespace: i32,
     id: i32,
-    arena: *mut crate::ui::Arena,
+    arena: *mut crate::script::api_object::UiArena,
 ) -> bool {
     unsafe {
         let g = group(h, id - 1);
@@ -1869,7 +1869,7 @@ pub unsafe extern "C" fn reovim_hlgroup2dict(
     dict: *mut crate::decoration::ApiDict,
     namespace: i32,
     id: i32,
-    arena: *mut crate::ui::Arena,
+    arena: *mut crate::script::api_object::UiArena,
     host: *const GroupHost,
 ) -> bool {
     unsafe { group_dict(&*host, dict, namespace, id, arena) }
@@ -1879,7 +1879,7 @@ pub unsafe extern "C" fn reovim_hlgroup2dict(
 pub unsafe extern "C" fn reovim_ns_get_hl_defs(
     namespace: i32,
     options: *const u8,
-    arena: *mut crate::ui::Arena,
+    arena: *mut crate::script::api_object::UiArena,
     error: *mut crate::decoration::ApiError,
     host: *const GroupHost,
 ) -> crate::decoration::ApiDict {

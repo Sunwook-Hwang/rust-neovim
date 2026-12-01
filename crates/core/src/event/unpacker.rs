@@ -14,11 +14,11 @@ use crate::{
     api::{
         dispatch::reovim_api_dispatch_native, incoming::reovim_api_indirect_reovim_unpacker_error,
     },
-    decoration::{
+    grid::controller::schar_from_buf,
+    script::api_object::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair, ApiString as String,
     },
-    grid::controller::schar_from_buf,
     ui_client,
 };
 use core::{

@@ -1,6 +1,6 @@
 //! Event gates and Ex dispatch preserve actual Native state and reentrant services.
 use super::{groups, parse, white};
-use crate::{decoration::ApiString, garray::string_len};
+use crate::{garray::string_len, script::api_object::ApiString};
 use core::{ffi::c_void, ptr};
 /// Address token: `aborting` is the direct `aborting()` call and `engine` the constant
 /// `context::ENGINE` now; the type stays because entry points and other hosts still pass

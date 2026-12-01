@@ -1,6 +1,6 @@
 //! Group identity maps and command/query parsing share the registry owner.
 use super::{field, parse, registry, white};
-use crate::{decoration::ApiString, garray::string_len, maps};
+use crate::{garray::string_len, maps, script::api_object::ApiString};
 use core::{ffi::c_void, mem::size_of, ptr};
 const ERROR: i32 = -2;
 const ALL: i32 = -3;

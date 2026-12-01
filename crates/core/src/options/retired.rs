@@ -10,11 +10,11 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 use crate::completion::{CommandContextRule, CommandKeyRule};
-use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use crate::decoration_provider::SyncWrap;
 pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::FormatArg::{self, Signed, Str};
 use crate::message::{semsg_fmt, smsg_fmt};
+use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 
 // The C globals and functions the tables and helpers name. Other modules declare some of
 // them with other pointee types.

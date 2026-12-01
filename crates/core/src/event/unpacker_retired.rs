@@ -12,7 +12,7 @@ use super::unpacker::{
     reovim_unpacker_push_additional_data, reovim_unpacker_teardown,
 };
 use crate::allocation::Arena;
-use crate::decoration::{ApiError as Error, ApiObject as Object, ApiString as String};
+use crate::script::api_object::{ApiError as Error, ApiObject as Object, ApiString as String};
 use crate::startup::globals_retired;
 use core::ffi::c_void;
 use core::mem::transmute;

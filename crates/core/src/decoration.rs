@@ -2,35 +2,9 @@
 use core::ffi::c_void;
 use core::ptr;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiArray {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut ApiObject,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union ApiData {
-    pub floating: f64,
-    pub lua_ref: i32,
-    pub boolean: bool,
-    pub integer: i64,
-    pub array: ApiArray,
-    pub string: ApiString,
-    pub dict: ApiDict,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiObject {
-    pub kind: i32,
-    pub data: ApiData,
-}
-#[repr(C)]
-pub struct ApiError {
-    pub kind: i32,
-    pub message: *mut u8,
-}
+pub use crate::script::api_object::{
+    ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString,
+};
 #[repr(C)]
 pub struct Provider {
     pub namespace: i32,
@@ -2769,25 +2743,6 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
         }
         count
     }
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiString {
-    pub data: *mut u8,
-    pub size: usize,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiDict {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut ApiPair,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ApiPair {
-    pub key: ApiString,
-    pub value: ApiObject,
 }
 unsafe fn string_object(text: *const u8) -> ApiObject {
     unsafe {

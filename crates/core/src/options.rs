@@ -947,8 +947,8 @@ export!(reovim_optval_to_cstr, (value:OptionValue) -> *mut u8, h, {
         _=>core::hint::unreachable_unchecked(),
     }
 });
-export!(reovim_optval_as_object, (value:OptionValue) -> crate::decoration::ApiObject, _h, {
-    use crate::decoration::{ApiObject,ApiData,ApiString};
+export!(reovim_optval_as_object, (value:OptionValue) -> crate::script::api_object::ApiObject, _h, {
+    use crate::script::api_object::{ApiObject,ApiData,ApiString};
     match value.kind {
         -1=>ApiObject{kind:0,data:ApiData{integer:0}},
         0=>if value.data.boolean== -1 { ApiObject{kind:0,data:ApiData{integer:0}} }
@@ -958,7 +958,7 @@ export!(reovim_optval_as_object, (value:OptionValue) -> crate::decoration::ApiOb
         _=>core::hint::unreachable_unchecked(),
     }
 });
-export!(reovim_object_as_optval, (value:crate::decoration::ApiObject,error:*mut bool) -> OptionValue, _h, {
+export!(reovim_object_as_optval, (value:crate::script::api_object::ApiObject,error:*mut bool) -> OptionValue, _h, {
     match value.kind {
         0=>OptionValue{kind:-1,data:OptionData{number:0}},
         1=>OptionValue{kind:0,data:OptionData{boolean:i32::from(value.data.boolean)}},
@@ -2111,7 +2111,7 @@ export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bo
 export!(reovim_parse_border_opt, (value:*mut u8) -> bool, h, {
     let mut config = core::mem::MaybeUninit::<crate::api::win_config::Config>::uninit();
     crate::options::retired::init_window_config(config.as_mut_ptr().cast());
-    let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
+    let mut error = crate::script::api_object::ApiError{kind:-1,message:ptr::null_mut()};
     let result = crate::api::win_config::reovim_api_win_config_winborder(config.as_mut_ptr(),value,&mut error);
     h.clear_error(&mut error);
     result
@@ -2377,7 +2377,7 @@ export!(reovim_parse_winhl_opt, (value:*const u8, window:*mut c_void) -> bool, h
         let link = if colon != 0 { crate::highlight_group::reovim_syn_check_group(remaining.as_ptr(),colon,h.highlight_groups()) } else { 0 };
         if link == 0 { return false; }
         if !window.is_null() {
-            let attributes = crate::highlight::HlAttrs { rgb_ae_attr:0x4000,cterm_ae_attr:0,rgb_fg_color:-1,rgb_bg_color:-1,rgb_sp_color:-1,cterm_fg_color:0,cterm_bg_color:0,hl_blend:-1,url:-1 };
+            let attributes = crate::script::api_object::HlAttrs { rgb_ae_attr:0x4000,cterm_ae_attr:0,rgb_fg_color:-1,rgb_bg_color:-1,rgb_sp_color:-1,cterm_fg_color:0,cterm_bg_color:0,hl_blend:-1,url:-1 };
             h.define_highlight(namespace,link,attributes,group);
         }
         remaining = targets.get(length+1..).unwrap_or_default();
@@ -2959,34 +2959,34 @@ export!(reovim_did_set_undofile, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 
-unsafe fn api_option_string(text: *mut u8) -> crate::decoration::ApiString {
+unsafe fn api_option_string(text: *mut u8) -> crate::script::api_object::ApiString {
     unsafe {
-        crate::decoration::ApiString {
+        crate::script::api_object::ApiString {
             data: text,
             size: if text.is_null() { 0 } else { bytes(text).len() },
         }
     }
 }
-unsafe fn api_option_string_object(text: *const u8) -> crate::decoration::ApiObject {
+unsafe fn api_option_string_object(text: *const u8) -> crate::script::api_object::ApiObject {
     unsafe {
-        crate::decoration::ApiObject {
+        crate::script::api_object::ApiObject {
             kind: 4,
-            data: crate::decoration::ApiData {
+            data: crate::script::api_object::ApiData {
                 string: api_option_string(text.cast_mut()),
             },
         }
     }
 }
-fn api_option_bool(value: bool) -> crate::decoration::ApiObject {
-    crate::decoration::ApiObject {
+fn api_option_bool(value: bool) -> crate::script::api_object::ApiObject {
+    crate::script::api_object::ApiObject {
         kind: 1,
-        data: crate::decoration::ApiData { boolean: value },
+        data: crate::script::api_object::ApiData { boolean: value },
     }
 }
-fn api_option_number(value: i64) -> crate::decoration::ApiObject {
-    crate::decoration::ApiObject {
+fn api_option_number(value: i64) -> crate::script::api_object::ApiObject {
+    crate::script::api_object::ApiObject {
         kind: 2,
-        data: crate::decoration::ApiData { integer: value },
+        data: crate::script::api_object::ApiData { integer: value },
     }
 }
 fn option_type_name(kind: i32) -> *const u8 {
@@ -2998,7 +2998,7 @@ fn option_type_name(kind: i32) -> *const u8 {
         _ => unreachable!(),
     }
 }
-export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void) -> crate::decoration::ApiDict, h, {
+export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void) -> crate::script::api_object::ApiDict, h, {
     let index = option_index(h,option);
     let mut dict = h.arena_dict(arena,13);
     let scopes = load::<u8>(option,OPTION_SCOPES);
@@ -3029,18 +3029,18 @@ export!(reovim_vimoption2dict, (option:*mut c_void, flags:i32, buffer:*mut c_voi
     ];
     debug_assert!(dict.capacity>=entries.len());
     for (index,(key,value)) in entries.into_iter().enumerate() {
-        dict.items.add(index).write(crate::decoration::ApiPair{key:crate::decoration::ApiString{data:key.as_ptr().cast_mut().cast(),size:key.to_bytes().len()},value});
+        dict.items.add(index).write(crate::script::api_object::ApiPair{key:crate::script::api_object::ApiString{data:key.as_ptr().cast_mut().cast(),size:key.to_bytes().len()},value});
     }
     dict.size = 13;
     dict
 });
-export!(reovim_get_vimoption, (name:OptionString, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void, error:*mut crate::decoration::ApiError) -> crate::decoration::ApiDict, h, {
+export!(reovim_get_vimoption, (name:OptionString, flags:i32, buffer:*mut c_void, window:*mut c_void, arena:*mut c_void, error:*mut crate::script::api_object::ApiError) -> crate::script::api_object::ApiDict, h, {
 
     let index = crate::options::retired::find_option_len(name.data,name.size);
-    if index == -1 { h.invalid_option_name(error,name.data); return crate::decoration::ApiDict{size:0,capacity:0,items:ptr::null_mut()}; }
+    if index == -1 { h.invalid_option_name(error,name.data); return crate::script::api_object::ApiDict{size:0,capacity:0,items:ptr::null_mut()}; }
     reovim_vimoption2dict(option_ptr(h,index),flags,buffer,window,arena,h)
 });
-export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::decoration::ApiDict, h, {
+export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::script::api_object::ApiDict, h, {
     let mut dict = h.arena_dict(arena,OPTION_COUNT);
     let w = &*h.windows();
     debug_assert!(dict.capacity>=OPTION_COUNT);
@@ -3048,7 +3048,7 @@ export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::decoration::Api
         let option = option_ptr(h,index as i32);
         let value = reovim_vimoption2dict(option,1,*w.current_buf(),*w.current_win(),arena,h);
         let key = api_option_string(load(option,OPTION_NAME));
-        dict.items.add(index).write(crate::decoration::ApiPair{key,value:crate::decoration::ApiObject{kind:6,data:crate::decoration::ApiData{dict:value}}});
+        dict.items.add(index).write(crate::script::api_object::ApiPair{key,value:crate::script::api_object::ApiObject{kind:6,data:crate::script::api_object::ApiData{dict:value}}});
     }
     dict.size = OPTION_COUNT;
     dict
@@ -3223,7 +3223,7 @@ pub struct DependentOptionField {
     pub global: *mut c_void,
     pub saved_global: *mut c_void,
 }
-export!(reovim_switch_option_context, (state:*mut c_void, scope:i32, from:*mut c_void, error:*mut crate::decoration::ApiError) -> bool, h, {
+export!(reovim_switch_option_context, (state:*mut c_void, scope:i32, from:*mut c_void, error:*mut crate::script::api_object::ApiError) -> bool, h, {
 
     let w = &*h.windows();
     match scope {
@@ -3324,7 +3324,7 @@ unsafe fn get_option_value_direct(
         ))
     }
 }
-export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::decoration::ApiError) -> OptionValue, h, {
+export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::script::api_object::ApiError) -> OptionValue, h, {
     if let Some(value) = get_option_value_direct(h,index,flags,scope,from) { return value; }
     let mut storage = core::mem::MaybeUninit::<[usize;16]>::uninit();
     let state = if scope == 0 { ptr::null_mut() } else { storage.as_mut_ptr().cast() };
@@ -3334,7 +3334,7 @@ export!(reovim_get_option_value_for, (index:i32,flags:i32,scope:i32,from:*mut c_
     if switched { reovim_restore_option_context(state,scope,h); }
     value
 });
-export!(reovim_set_option_value_for, (name:*const u8,index:i32,value:OptionValue,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::decoration::ApiError) -> (), h, {
+export!(reovim_set_option_value_for, (name:*const u8,index:i32,value:OptionValue,flags:i32,scope:i32,from:*mut c_void,error:*mut crate::script::api_object::ApiError) -> (), h, {
 
     let mut storage = core::mem::MaybeUninit::<[usize;16]>::uninit();
     let state = if scope == 0 { ptr::null_mut() } else { storage.as_mut_ptr().cast() };
