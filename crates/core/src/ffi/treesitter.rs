@@ -237,3 +237,228 @@ unsafe extern "C-unwind" {
     pub(crate) fn ts_tree_included_ranges(tree: *const c_void, length: *mut u32) -> *mut Range;
     pub(crate) fn ts_tree_root_node(tree: *const c_void) -> Node;
 }
+
+/// Verified `buf_T` field offsets shared by Lua and native Tree-sitter input callbacks.
+pub(crate) const BUF_ML_LINE_COUNT: usize = 8;
+pub(crate) const BUF_P_BIN: usize = 10136;
+pub(crate) const BUF_P_FIXEOL: usize = 10384;
+pub(crate) const BUF_P_EOL: usize = 10380;
+pub(crate) const BUF_NO_EOL_LNUM: usize = 11100;
+
+const INPUT_BUFFER_SIZE: usize = 4096;
+static mut INPUT_BUFFER: [u8; INPUT_BUFFER_SIZE] = [0; INPUT_BUFFER_SIZE];
+
+/// Returns whether line `number` (1-based) in a `count`-line buffer has a trailing `\n`.
+#[inline]
+pub(crate) fn line_has_eol(
+    number: i32,
+    count: i32,
+    binary: i32,
+    fixed: i32,
+    eol: i32,
+    no_eol: i32,
+) -> bool {
+    number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0)
+}
+
+/// Packs consecutive buffer lines into `output[..capacity]`, translating embedded `\n` to `\0`.
+///
+/// # Safety
+/// `output` must be valid for writes of `capacity` bytes; each `get_line` result must be valid
+/// for reads of its returned length.
+pub(crate) unsafe fn pack_lines_into_chunk<F, E>(
+    mut row: i32,
+    mut col: usize,
+    count: i32,
+    mut get_line: F,
+    has_eol: E,
+    output: *mut u8,
+    capacity: usize,
+) -> usize
+where
+    F: FnMut(i32) -> (*const u8, usize),
+    E: Fn(i32) -> bool,
+{
+    // SAFETY: caller upholds `output` capacity and `get_line` slice validity.
+    unsafe {
+        if row >= count {
+            return 0;
+        }
+        let mut written = 0usize;
+        while row < count && written < capacity {
+            let number = row.wrapping_add(1);
+            let (text, length) = get_line(number);
+            if col > length {
+                break;
+            }
+            let avail = length - col;
+            let copy = avail.min(capacity - written);
+            if copy > 0 {
+                let dst = output.add(written);
+                core::ptr::copy_nonoverlapping(text.add(col), dst, copy);
+                let mut p = dst;
+                let mut rem = copy;
+                while rem > 0 {
+                    let found =
+                        crate::ffi::libc_ext::memchr(p.cast(), i32::from(b'\n'), rem).cast::<u8>();
+                    if found.is_null() {
+                        break;
+                    }
+                    *found = 0;
+                    let advance = found.offset_from(p) as usize + 1;
+                    p = found.add(1);
+                    rem -= advance;
+                }
+                written += copy;
+            }
+            if copy < avail {
+                break;
+            }
+            if has_eol(number) {
+                if written < capacity {
+                    *output.add(written) = b'\n';
+                    written += 1;
+                } else {
+                    break;
+                }
+            }
+            row += 1;
+            col = 0;
+        }
+        written
+    }
+}
+
+/// # Safety
+/// Buffer and `capacity`-byte output belong to Native; offsets are verified against `buf_T`.
+pub(crate) unsafe fn reovim_ts_input_chunk(
+    buffer: *mut c_void,
+    position: Point,
+    bytes_read: *mut u32,
+    output: *mut u8,
+    capacity: usize,
+) -> *const u8 {
+    // SAFETY: `buffer` is a live `buf_T *` on the main thread; `bytes_read` and `output` are writable.
+    unsafe {
+        let count = *buffer.byte_add(BUF_ML_LINE_COUNT).cast::<i32>();
+        if position.row as i32 >= count {
+            *bytes_read = 0;
+            return c"".as_ptr().cast();
+        }
+        let binary = *buffer.byte_add(BUF_P_BIN).cast::<i32>();
+        let fixed = *buffer.byte_add(BUF_P_FIXEOL).cast::<i32>();
+        let eol = *buffer.byte_add(BUF_P_EOL).cast::<i32>();
+        let no_eol = *buffer.byte_add(BUF_NO_EOL_LNUM).cast::<i32>();
+
+        let written = pack_lines_into_chunk(
+            position.row as i32,
+            position.column as usize,
+            count,
+            |number| {
+                let (text, length) = crate::storage::memline::ml_get_with_length(
+                    buffer,
+                    number,
+                    crate::host_tables::memline(),
+                );
+                (text.cast_const(), length.max(0) as usize)
+            },
+            |number| line_has_eol(number, count, binary, fixed, eol, no_eol),
+            output,
+            capacity,
+        );
+        *bytes_read = written as u32;
+        if written == 0 {
+            c"".as_ptr().cast()
+        } else {
+            output
+        }
+    }
+}
+
+/// Shared Tree-sitter `TSInput::read` callback reading directly from a `buf_T *`.
+///
+/// # Safety
+/// `payload` must be a live `buf_T *` on the editor main thread and `bytes_read` writable.
+pub(crate) unsafe extern "C" fn input_cb(
+    payload: *mut c_void,
+    _byte_index: u32,
+    position: Point,
+    bytes_read: *mut u32,
+) -> *const u8 {
+    // SAFETY: synchronous main-thread parse; `INPUT_BUFFER` is exclusive to this callback.
+    unsafe {
+        reovim_ts_input_chunk(
+            payload,
+            position,
+            bytes_read,
+            (&raw mut INPUT_BUFFER).cast(),
+            INPUT_BUFFER_SIZE,
+        )
+    }
+}
+
+/// # Safety
+/// Payload has the two Native parser callback `u64` timing fields (`[start_ns, budget_ns]`).
+#[inline(always)]
+pub unsafe extern "C" fn reovim_ts_parser_progress(
+    payload: *const u64,
+    clock: unsafe extern "C" fn() -> u64,
+) -> bool {
+    // SAFETY: `payload` points to two readable `u64` fields (`start_ns`, `budget_ns`).
+    unsafe { clock().wrapping_sub(*payload) >= *payload.add(1) }
+}
+
+/// Shared Tree-sitter `TSParseOptions::progress_callback`.
+///
+/// # Safety
+/// `state` must be non-null with `state.payload` pointing to `[start_ns, budget_ns]`.
+pub(crate) unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
+    // SAFETY: `state` and `state.payload` follow Tree-sitter progress callback ABI.
+    unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noeol_last_line_omits_trailing_newline() {
+        let lines: [&[u8]; 2] = [b"alpha", b"beta"];
+        let mut out = [0u8; 64];
+        // Buffer has `noeol` (`eol == 0`, `fixed == 0`): line 1 gets `\n`, last line does not.
+        // SAFETY: `out` has 64 writable bytes and `lines` entries are valid byte slices.
+        let n = unsafe {
+            pack_lines_into_chunk(
+                0,
+                0,
+                2,
+                |num| {
+                    let s = lines[(num - 1) as usize];
+                    (s.as_ptr(), s.len())
+                },
+                |num| line_has_eol(num, 2, 0, 0, 0, 0),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(&out[..n], b"alpha\nbeta");
+
+        // With `eol == 1`, last line includes trailing `\n`.
+        // SAFETY: `out` has 64 writable bytes and `lines` entries are valid byte slices.
+        let n_eol = unsafe {
+            pack_lines_into_chunk(
+                0,
+                0,
+                2,
+                |num| {
+                    let s = lines[(num - 1) as usize];
+                    (s.as_ptr(), s.len())
+                },
+                |num| line_has_eol(num, 2, 0, 0, 1, 0),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(&out[..n_eol], b"alpha\nbeta\n");
+    }
+}

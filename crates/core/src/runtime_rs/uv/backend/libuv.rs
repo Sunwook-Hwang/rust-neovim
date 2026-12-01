@@ -23,11 +23,11 @@ unsafe fn with_request<T>(call: impl FnOnce(*mut c_void) -> T) -> T {
     result
 }
 
-pub(crate) fn error_message(error: i32) -> *const u8 {
+pub fn error_message(error: i32) -> *const u8 {
     ffi::uv_strerror(error)
 }
 
-pub(crate) fn translate_sys_error(error: i32) -> i32 {
+pub fn translate_sys_error(error: i32) -> i32 {
     ffi::uv_translate_sys_error(error)
 }
 
@@ -42,22 +42,22 @@ fn metadata(call: impl FnOnce(*mut c_void) -> i32) -> UvResult<Stat> {
     }
 }
 
-pub(crate) fn stat(path: &CStr) -> UvResult<Stat> {
+pub fn stat(path: &CStr) -> UvResult<Stat> {
     // SAFETY: path is NUL-terminated and the request lives through the synchronous call.
     metadata(|req| unsafe { ffi::uv_fs_stat(ptr::null_mut(), req, path.as_ptr().cast(), None) })
 }
 
-pub(crate) fn lstat(path: &CStr) -> UvResult<Stat> {
+pub fn lstat(path: &CStr) -> UvResult<Stat> {
     // SAFETY: path is NUL-terminated and the request lives through the synchronous call.
     metadata(|req| unsafe { ffi::uv_fs_lstat(ptr::null_mut(), req, path.as_ptr().cast(), None) })
 }
 
-pub(crate) fn fstat(fd: i32) -> UvResult<Stat> {
+pub fn fstat(fd: i32) -> UvResult<Stat> {
     // SAFETY: fd is a scalar checked by libuv and metadata supplies the request.
     metadata(|req| unsafe { ffi::uv_fs_fstat(ptr::null_mut(), req, fd, None) })
 }
 
-pub(crate) fn access(path: &CStr, mode: i32) -> UvResult<i32> {
+pub fn access(path: &CStr, mode: i32) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| {
@@ -66,14 +66,14 @@ pub(crate) fn access(path: &CStr, mode: i32) -> UvResult<i32> {
     })
 }
 
-pub(crate) fn chmod(path: &CStr, mode: i32) -> UvResult<i32> {
+pub fn chmod(path: &CStr, mode: i32) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| ffi::uv_fs_chmod(ptr::null_mut(), req, path.as_ptr().cast(), mode, None))
     })
 }
 
-pub(crate) fn chown(path: &CStr, uid: Owner, gid: Owner) -> UvResult<i32> {
+pub fn chown(path: &CStr, uid: Owner, gid: Owner) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| {
@@ -82,14 +82,14 @@ pub(crate) fn chown(path: &CStr, uid: Owner, gid: Owner) -> UvResult<i32> {
     })
 }
 
-pub(crate) fn close(fd: i32) -> UvResult<i32> {
+pub fn close(fd: i32) -> UvResult<i32> {
     // SAFETY: libuv validates the scalar arguments and initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| ffi::uv_fs_close(ptr::null_mut(), req, fd, None))
     })
 }
 
-pub(crate) fn copyfile(from: &CStr, to: &CStr, flags: i32) -> UvResult<i32> {
+pub fn copyfile(from: &CStr, to: &CStr, flags: i32) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| {
@@ -105,28 +105,28 @@ pub(crate) fn copyfile(from: &CStr, to: &CStr, flags: i32) -> UvResult<i32> {
     })
 }
 
-pub(crate) fn fchown(fd: i32, uid: Owner, gid: Owner) -> UvResult<i32> {
+pub fn fchown(fd: i32, uid: Owner, gid: Owner) -> UvResult<i32> {
     // SAFETY: libuv validates the scalar arguments and initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| ffi::uv_fs_fchown(ptr::null_mut(), req, fd, uid, gid, None))
     })
 }
 
-pub(crate) fn fsync(fd: i32) -> UvResult<i32> {
+pub fn fsync(fd: i32) -> UvResult<i32> {
     // SAFETY: libuv validates the scalar arguments and initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| ffi::uv_fs_fsync(ptr::null_mut(), req, fd, None))
     })
 }
 
-pub(crate) fn mkdir(path: &CStr, mode: i32) -> UvResult<i32> {
+pub fn mkdir(path: &CStr, mode: i32) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| ffi::uv_fs_mkdir(ptr::null_mut(), req, path.as_ptr().cast(), mode, None))
     })
 }
 
-pub(crate) fn open(path: &CStr, flags: i32, mode: i32) -> UvResult<i32> {
+pub fn open(path: &CStr, flags: i32, mode: i32) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| {
@@ -142,7 +142,7 @@ pub(crate) fn open(path: &CStr, flags: i32, mode: i32) -> UvResult<i32> {
     })
 }
 
-pub(crate) fn rename(from: &CStr, to: &CStr) -> UvResult<i32> {
+pub fn rename(from: &CStr, to: &CStr) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| {
@@ -157,21 +157,21 @@ pub(crate) fn rename(from: &CStr, to: &CStr) -> UvResult<i32> {
     })
 }
 
-pub(crate) fn rmdir(path: &CStr) -> UvResult<i32> {
+pub fn rmdir(path: &CStr) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| ffi::uv_fs_rmdir(ptr::null_mut(), req, path.as_ptr().cast(), None))
     })
 }
 
-pub(crate) fn unlink(path: &CStr) -> UvResult<i32> {
+pub fn unlink(path: &CStr) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| ffi::uv_fs_unlink(ptr::null_mut(), req, path.as_ptr().cast(), None))
     })
 }
 
-pub(crate) fn utime(path: &CStr, atime: f64, mtime: f64) -> UvResult<i32> {
+pub fn utime(path: &CStr, atime: f64, mtime: f64) -> UvResult<i32> {
     // SAFETY: Paths are NUL-terminated and libuv initializes req synchronously.
     UvError::from_status(unsafe {
         with_request(|req| {
@@ -187,7 +187,7 @@ pub(crate) fn utime(path: &CStr, atime: f64, mtime: f64) -> UvResult<i32> {
     })
 }
 
-pub(crate) fn mkdtemp(template: &CStr, copy_path: impl FnOnce(&CStr)) -> UvResult<i32> {
+pub fn mkdtemp(template: &CStr, copy_path: impl FnOnce(&CStr)) -> UvResult<i32> {
     // SAFETY: template is NUL-terminated. On success the returned path belongs to the live req.
     unsafe {
         with_request(|req| {
@@ -200,7 +200,7 @@ pub(crate) fn mkdtemp(template: &CStr, copy_path: impl FnOnce(&CStr)) -> UvResul
     }
 }
 
-pub(crate) fn realpath<T>(path: &CStr, copy_path: impl FnOnce(&CStr) -> T) -> UvResult<T> {
+pub fn realpath<T>(path: &CStr, copy_path: impl FnOnce(&CStr) -> T) -> UvResult<T> {
     // SAFETY: path is NUL-terminated. On success the result is consumed before req cleanup.
     unsafe {
         with_request(|req| {
@@ -223,7 +223,7 @@ const UV_EOF: i32 = -4095;
 // These three adapters borrow the editor ABI's inline Directory storage.
 /// # Safety
 /// dir must point to uninitialized, aligned Directory storage.
-pub(crate) unsafe fn scandir(dir: *mut c_void, path: &CStr) -> bool {
+pub unsafe fn scandir(dir: *mut c_void, path: &CStr) -> bool {
     // SAFETY: Directory starts with uv_fs_t and the synchronous call initializes it.
     let status = unsafe { ffi::uv_fs_scandir(ptr::null_mut(), dir, path.as_ptr().cast(), 0, None) };
     if status < 0 {
@@ -235,7 +235,7 @@ pub(crate) unsafe fn scandir(dir: *mut c_void, path: &CStr) -> bool {
 
 /// # Safety
 /// dir must point to a successfully opened Directory. The returned name is owned by the scan.
-pub(crate) unsafe fn scandir_next(dir: *mut c_void) -> *const u8 {
+pub unsafe fn scandir_next(dir: *mut c_void) -> *const u8 {
     // SAFETY: Directory has a uv_dirent_t immediately after its uv_fs_t.
     unsafe {
         let entry = dir
@@ -252,7 +252,7 @@ pub(crate) unsafe fn scandir_next(dir: *mut c_void) -> *const u8 {
 
 /// # Safety
 /// dir must point to an initialized request that has not been cleaned up.
-pub(crate) unsafe fn closedir(dir: *mut c_void) {
+pub unsafe fn closedir(dir: *mut c_void) {
     // SAFETY: the caller transfers cleanup responsibility for this initialized request.
     unsafe { ffi::uv_fs_req_cleanup(dir) };
 }
@@ -260,18 +260,18 @@ pub(crate) unsafe fn closedir(dir: *mut c_void) {
 pub(in crate::runtime_rs::uv) mod dispatch;
 pub(in crate::runtime_rs::uv) mod fs_extra;
 pub(in crate::runtime_rs::uv) mod handles;
-pub(crate) mod legacy;
-pub(crate) mod luv_fs;
-pub(crate) mod luv_handle;
-pub(crate) mod luv_loop;
-pub(crate) mod luv_pipe_tty;
-pub(crate) mod luv_process;
-pub(crate) mod luv_req;
-pub(crate) mod luv_stream;
-pub(crate) mod luv_watch;
+pub mod legacy;
+pub mod luv_fs;
+pub mod luv_handle;
+pub mod luv_loop;
+pub mod luv_pipe_tty;
+pub mod luv_process;
+pub mod luv_req;
+pub mod luv_stream;
+pub mod luv_watch;
 pub(in crate::runtime_rs::uv) mod os;
 pub(in crate::runtime_rs::uv) mod process;
 
-pub(crate) fn raw_main_loop() -> *mut c_void {
+pub fn raw_main_loop() -> *mut c_void {
     (&raw mut crate::startup::globals_retired::main_loop).cast()
 }

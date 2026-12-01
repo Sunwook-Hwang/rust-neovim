@@ -89,12 +89,12 @@ fn shift_spans(
 /// node starting at `(start_byte, start_row, start_col)`. Returns `None` if the edit touches
 /// bytes before `start_byte` (caller falls back to a fresh parse of that inline node).
 fn shift_edit_into_inline(
-    edit: &crate::lua::converter::treesitter::Edit,
+    edit: &crate::ffi::treesitter::Edit,
     start_byte: u32,
     start_row: u32,
     start_col: u32,
-) -> Option<crate::lua::converter::treesitter::Edit> {
-    use crate::lua::converter::treesitter::{Edit, Point};
+) -> Option<crate::ffi::treesitter::Edit> {
+    use crate::ffi::treesitter::{Edit, Point};
     if edit.start_byte < start_byte
         || edit.old_end_byte < start_byte
         || edit.new_end_byte < start_byte
@@ -209,8 +209,8 @@ impl Drop for CachedInlineTree {
 
 /// Computes a single minimal `TSInputEdit` transforming `old` into `new` using common prefix/suffix
 /// byte scans. Returns `None` when `old == new`.
-fn diff_single_edit(old: &str, new: &str) -> Option<crate::lua::converter::treesitter::Edit> {
-    use crate::lua::converter::treesitter::{Edit, Point};
+fn diff_single_edit(old: &str, new: &str) -> Option<crate::ffi::treesitter::Edit> {
+    use crate::ffi::treesitter::{Edit, Point};
     let ob = old.as_bytes();
     let nb = new.as_bytes();
     let min_len = ob.len().min(nb.len());
@@ -288,7 +288,7 @@ const MAX_ASYNC_PARSE_NS: u64 = 2_000_000_000;
 enum AsyncParseStage {
     Root {
         ts_lang: *const c_void,
-        applied_edits: Vec<crate::lua::converter::treesitter::Edit>,
+        applied_edits: Vec<crate::ffi::treesitter::Edit>,
     },
     MarkdownInline {
         inline_lang: *const c_void,
@@ -600,7 +600,7 @@ struct CachedBufTree {
     /// Incrementally-updated `markdown_inline` tree for oversized (`> 64`-line) inline nodes.
     inline_tree_cache: Option<CachedInlineTree>,
     /// Edits applied during the most recent block-level incremental re-parse (for inline reuse).
-    last_applied_edits: Vec<crate::lua::converter::treesitter::Edit>,
+    last_applied_edits: Vec<crate::ffi::treesitter::Edit>,
     /// In-flight time-sliced async parse job when a single parse exceeds `PARSE_TIMEOUT_NS`.
     async_job: Option<AsyncParseJob>,
     /// In-flight background OS-thread parse generation; at most one per buffer.
@@ -628,7 +628,7 @@ const MAX_CACHED_TREES: usize = 8;
 #[cfg(not(test))]
 #[derive(Default)]
 struct EditLog {
-    edits: Vec<crate::lua::converter::treesitter::Edit>,
+    edits: Vec<crate::ffi::treesitter::Edit>,
     broken: bool,
 }
 
@@ -645,8 +645,8 @@ thread_local! {
 #[cfg(not(test))]
 fn ts_edit_from_bytes(
     ev: &crate::script::native::BufUpdateEvent,
-) -> Option<crate::lua::converter::treesitter::Edit> {
-    use crate::lua::converter::treesitter::{Edit, Point};
+) -> Option<crate::ffi::treesitter::Edit> {
+    use crate::ffi::treesitter::{Edit, Point};
     let crate::script::native::BufUpdateEvent::Bytes {
         start_row,
         start_col,
@@ -741,7 +741,7 @@ fn attach_edit_log(buf: i32) {
 
 /// Takes the edits recorded for `buf` since the last parse; `None` means a full parse is needed.
 #[cfg(not(test))]
-fn take_edits(buf: i32) -> Option<Vec<crate::lua::converter::treesitter::Edit>> {
+fn take_edits(buf: i32) -> Option<Vec<crate::ffi::treesitter::Edit>> {
     TS_EDIT_LOG.with(|log| {
         let mut log = log.borrow_mut();
         let entry = log.get_mut(&buf)?;
@@ -887,6 +887,9 @@ fn next_async_job_gen() -> u64 {
     })
 }
 
+use crate::ffi::treesitter::PredicateStep;
+#[cfg(not(test))]
+use crate::ffi::treesitter::{Node as TsNode, Point as TsPoint, QueryMatch as TsQueryMatch};
 #[cfg(not(test))]
 use crate::ffi::treesitter::{
     ts_node_end_byte, ts_node_end_point, ts_node_is_null, ts_node_named_child,
@@ -898,11 +901,6 @@ use crate::ffi::treesitter::{
     ts_query_cursor_set_point_range, ts_query_delete, ts_query_new, ts_query_pattern_count,
     ts_query_predicates_for_pattern, ts_query_string_value_for_id, ts_tree_delete, ts_tree_edit,
     ts_tree_get_changed_ranges, ts_tree_root_node,
-};
-use crate::lua::converter::treesitter::PredicateStep;
-#[cfg(not(test))]
-use crate::lua::converter::treesitter::{
-    Node as TsNode, Point as TsPoint, QueryMatch as TsQueryMatch,
 };
 
 /// Pure-Rust representation of a rendered highlight + conceal + URL span applied to a buffer.
@@ -1717,7 +1715,7 @@ unsafe fn parse_with_budget(
             return ptr::null_mut();
         }
         let mut slice_ref: &[u8] = text;
-        let input = crate::lua::converter::treesitter::Input {
+        let input = crate::ffi::treesitter::Input {
             payload: (&raw mut slice_ref).cast(),
             read: slice_input_read,
             encoding: 0,
@@ -1726,9 +1724,9 @@ unsafe fn parse_with_budget(
         match timeout_ns {
             Some(budget) => {
                 let mut payload = [crate::os_time::reovim_os_hrtime(), budget];
-                let options = crate::lua::converter::treesitter::ParseOptions {
+                let options = crate::ffi::treesitter::ParseOptions {
                     payload: payload.as_mut_ptr().cast(),
-                    progress: crate::lua::converter::treesitter::parser_progress,
+                    progress: crate::ffi::treesitter::parser_progress,
                 };
                 ts_parser_parse_with_options(parser, old_tree, input, options)
             }
@@ -1756,18 +1754,18 @@ unsafe fn parse_buffer_with_budget(
         if ts_parser_language(parser) != ts_lang && !ts_parser_set_language(parser, ts_lang) {
             return ptr::null_mut();
         }
-        let input = crate::lua::converter::treesitter::Input {
+        let input = crate::ffi::treesitter::Input {
             payload: buf_ptr,
-            read: crate::lua::converter::treesitter::retired::input_cb,
+            read: crate::ffi::treesitter::input_cb,
             encoding: 0,
             decode: None,
         };
         match timeout_ns {
             Some(budget) => {
                 let mut payload = [crate::os_time::reovim_os_hrtime(), budget];
-                let options = crate::lua::converter::treesitter::ParseOptions {
+                let options = crate::ffi::treesitter::ParseOptions {
                     payload: payload.as_mut_ptr().cast(),
-                    progress: crate::lua::converter::treesitter::parser_progress,
+                    progress: crate::ffi::treesitter::parser_progress,
                 };
                 ts_parser_parse_with_options(parser, old_tree, input, options)
             }
@@ -1828,7 +1826,7 @@ unsafe fn verify_incremental_tree(
     tree: *mut c_void,
     old_len: usize,
     new_len: usize,
-    edits: &[crate::lua::converter::treesitter::Edit],
+    edits: &[crate::ffi::treesitter::Edit],
 ) {
     let Some(path) = std::env::var_os("RVI_TS_VERIFY_INCREMENTAL") else {
         return;
@@ -5338,7 +5336,7 @@ mod tests {
 
     #[test]
     fn shift_edit_into_inline_translates_and_rejects_preceding_edits() {
-        use crate::lua::converter::treesitter::{Edit, Point};
+        use crate::ffi::treesitter::{Edit, Point};
         let edit = Edit {
             start_byte: 120,
             old_end_byte: 121,

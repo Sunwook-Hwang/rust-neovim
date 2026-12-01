@@ -32,23 +32,23 @@ pub(super) union StdioData {
 }
 
 #[repr(C)]
-pub(crate) struct Stdio {
+pub struct Stdio {
     pub(super) flags: u32,
     pub(super) data: StdioData,
 }
 
 #[repr(C)]
-pub(crate) struct Options<Exit = unsafe extern "C" fn(*mut c_void, i64, i32)> {
-    pub(crate) exit: Exit,
-    pub(crate) file: *const c_char,
-    pub(crate) args: *const *const c_char,
-    pub(crate) env: *const *const c_char,
-    pub(crate) cwd: *const c_char,
-    pub(crate) flags: u32,
-    pub(crate) stdio_count: i32,
-    pub(crate) stdio: *mut Stdio,
-    pub(crate) uid: crate::filesystem::operations::Owner,
-    pub(crate) gid: crate::filesystem::operations::Owner,
+pub struct Options<Exit = unsafe extern "C" fn(*mut c_void, i64, i32)> {
+    pub exit: Exit,
+    pub file: *const c_char,
+    pub args: *const *const c_char,
+    pub env: *const *const c_char,
+    pub cwd: *const c_char,
+    pub flags: u32,
+    pub stdio_count: i32,
+    pub stdio: *mut Stdio,
+    pub uid: crate::filesystem::operations::Owner,
+    pub gid: crate::filesystem::operations::Owner,
 }
 
 const SET_UID: u32 = 1;
@@ -132,7 +132,7 @@ unsafe extern "C" fn exited(raw: *mut c_void, code: i64, signal: i32) {
 }
 
 /// The command is executed directly. Pipes remain owned by their callers.
-pub(crate) fn spawn(
+pub fn spawn(
     options: SpawnOptions<'_>,
     on_exit: impl FnOnce(ExitStatus) + 'static,
 ) -> UvResult<(ProcessId, i32)> {
@@ -212,7 +212,7 @@ pub(crate) fn spawn(
     Ok((id, pid))
 }
 
-pub(crate) fn kill(id: ProcessId, signal: i32) -> UvResult<()> {
+pub fn kill(id: ProcessId, signal: i32) -> UvResult<()> {
     let raw = handles::handle_ptr(id.0, HandleKind::Process)?;
     // SAFETY: the registry validated the kind and liveness of the process handle.
     let res = UvError::from_status(unsafe { ffi::uv_process_kill(raw, signal) }).map(drop);
@@ -226,11 +226,11 @@ pub(crate) fn kill(id: ProcessId, signal: i32) -> UvResult<()> {
     res
 }
 
-pub(crate) fn close(id: ProcessId) {
+pub fn close(id: ProcessId) {
     handles::close_handle(id.0, HandleKind::Process);
 }
 
-pub(crate) fn is_closing(id: ProcessId) -> bool {
+pub fn is_closing(id: ProcessId) -> bool {
     handles::is_closing_handle(id.0, HandleKind::Process)
 }
 
@@ -251,7 +251,7 @@ fn live_to_reap() -> Vec<(ProcessId, bool)> {
 /// Terminate and reap live non-detached (and already-signaled detached) `runtime_rs::uv` child
 /// processes during `reovim_event_teardown` so grandchildren (e.g. LSP servers) never outlive
 /// the editor.
-pub(crate) fn teardown(main_loop: *mut c_void) {
+pub fn teardown(main_loop: *mut c_void) {
     crate::upcalls_l8_l9::lsp_terminate_remaining();
     let mut ids = live_to_reap();
     if ids.is_empty() {

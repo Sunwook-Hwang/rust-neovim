@@ -13,7 +13,7 @@ pub(crate) use super::backend::libuv::fs_extra::{
     symlink_async, unlink_async, write, write_async,
 };
 
-pub(crate) fn open_flags(flags: &str) -> Option<i32> {
+pub fn open_flags(flags: &str) -> Option<i32> {
     // UV_FS_O_SYNC uses each target's O_SYNC, or FILE_FLAG_WRITE_THROUGH on Windows.
     #[cfg(windows)]
     const SYNC: i32 = 0x0800_0000;

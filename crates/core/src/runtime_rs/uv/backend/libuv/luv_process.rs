@@ -11,12 +11,12 @@ use core::{
     ptr,
 };
 
-pub(crate) use super::{legacy::disable_stdio_inheritance, process::Stdio};
-pub(crate) type Exit = unsafe extern "C-unwind" fn(*mut c_void, i64, i32);
-pub(crate) type SpawnOptions = Options<Exit>;
+pub use super::{legacy::disable_stdio_inheritance, process::Stdio};
+pub type Exit = unsafe extern "C-unwind" fn(*mut c_void, i64, i32);
+pub type SpawnOptions = Options<Exit>;
 
 impl Options<Exit> {
-    pub(crate) fn for_lua(file: *const c_char, exit: Exit) -> Self {
+    pub fn for_lua(file: *const c_char, exit: Exit) -> Self {
         Self {
             exit,
             file,
@@ -33,7 +33,7 @@ impl Options<Exit> {
 }
 
 impl Stdio {
-    pub(crate) fn ignored() -> Self {
+    pub fn ignored() -> Self {
         Self {
             flags: 0,
             data: StdioData {
@@ -41,13 +41,13 @@ impl Stdio {
             },
         }
     }
-    pub(crate) fn inherited_fd(fd: i32) -> Self {
+    pub fn inherited_fd(fd: i32) -> Self {
         Self {
             flags: 2,
             data: StdioData { fd },
         }
     }
-    pub(crate) unsafe fn from_stream(index: usize, h: *mut c_void) -> Self {
+    pub unsafe fn from_stream(index: usize, h: *mut c_void) -> Self {
         const BAD_FD: i32 = if cfg!(windows) { -4083 } else { -9 };
         // SAFETY: the caller supplies a live concrete TCP, TTY, or pipe handle.
         let flags = match unsafe { luv_handle::fileno(h) } {
@@ -77,28 +77,28 @@ struct HandlePrefix {
     kind: i32,
 }
 
-pub(crate) unsafe fn prepare(h: *mut c_void) {
+pub unsafe fn prepare(h: *mut c_void) {
     // SAFETY: alloc supplied uv_process_t storage, which starts with UV_HANDLE_FIELDS.
     // The process type must be visible when its userdata is registered before uv_spawn.
     unsafe { (&raw mut (*h.cast::<HandlePrefix>()).kind).write(10) };
 }
 
-pub(crate) unsafe fn spawn(loop_: *mut c_void, h: *mut c_void, options: &SpawnOptions) -> i32 {
+pub unsafe fn spawn(loop_: *mut c_void, h: *mut c_void, options: &SpawnOptions) -> i32 {
     // SAFETY: the native options, argument pointers and streams remain live throughout the call.
     unsafe { legacy::spawn_process(loop_, h, (&raw const *options).cast()) }
 }
 
-pub(crate) unsafe fn pid(h: *mut c_void) -> i32 {
+pub unsafe fn pid(h: *mut c_void) -> i32 {
     // SAFETY: h is a process initialized by uv_spawn.
     unsafe { uv::uv_process_get_pid(h) }
 }
 
-pub(crate) unsafe fn kill_process(h: *mut c_void, sig: i32) -> i32 {
+pub unsafe fn kill_process(h: *mut c_void, sig: i32) -> i32 {
     // SAFETY: h is a validated process handle on its owning loop.
     unsafe { uv::uv_process_kill(h, sig) }
 }
 
-pub(crate) fn kill(pid: i32, sig: i32) -> i32 {
+pub fn kill(pid: i32, sig: i32) -> i32 {
     crate::runtime_rs::uv::native::helpers::uv_kill(pid, sig)
 }
 

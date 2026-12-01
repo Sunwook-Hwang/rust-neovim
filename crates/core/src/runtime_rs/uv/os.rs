@@ -1,22 +1,22 @@
 //! Operating-system services shared by editor and script callers.
 
-pub(crate) use super::backend::libuv::os::{
+pub use super::backend::libuv::os::{
     DynamicLibrary, ThreadId, chdir, chdir_legacy, cwd_into, exepath_into, getenv_into,
     homedir_into, hrtime_ns, kill, mutex_destroy, mutex_init, mutex_lock, mutex_unlock, now_ms,
     random_into, realtime_ns, setenv, sleep_ms, total_memory, unsetenv, uptime_seconds,
     wall_clock_millis,
 };
 
-pub(crate) use super::backend::libuv::os::{
+pub use super::backend::libuv::os::{
     AddrHints, AddrInfo, DnsRequest, InterfaceAddr, PasswdInfo, cpu_info, cwd, get_passwd,
     getaddrinfo_async, getaddrinfo_details, gethostname, getpid, homedir, interface_addresses,
     random, tmpdir, uname,
 };
 #[cfg(unix)]
-pub(crate) use super::backend::libuv::os::{getgid, getuid};
+pub use super::backend::libuv::os::{getgid, getuid};
 
 /// Signal names supported by luv, in native signal-number order.
-pub(crate) fn named_signal(name: &str) -> Option<i32> {
+pub fn named_signal(name: &str) -> Option<i32> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let names = [
         "", "hup", "int", "quit", "ill", "trap", "abrt", "bus", "fpe", "kill", "usr1", "segv",

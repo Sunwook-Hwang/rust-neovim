@@ -3,20 +3,20 @@
 use crate::ffi::{libc_ext as mem, libuv as uv};
 use core::ffi::c_void;
 
-pub(crate) use super::legacy::{accept_stream, pending_write_bytes, stop_read};
-pub(crate) const EOF: isize = super::UV_EOF as isize;
+pub use super::legacy::{accept_stream, pending_write_bytes, stop_read};
+pub const EOF: isize = super::UV_EOF as isize;
 
 #[repr(C)]
-pub(crate) struct Buffer {
+pub struct Buffer {
     #[cfg(windows)]
     len: u32,
-    pub(crate) base: *mut u8,
+    pub base: *mut u8,
     #[cfg(not(windows))]
     len: usize,
 }
 
 impl Buffer {
-    pub(crate) fn new(base: *mut u8, len: usize) -> Self {
+    pub fn new(base: *mut u8, len: usize) -> Self {
         Self {
             base,
             #[cfg(windows)]
@@ -29,12 +29,12 @@ impl Buffer {
 
 type StatusCallback = unsafe extern "C-unwind" fn(*mut c_void, i32);
 
-pub(crate) unsafe fn shutdown(req: *mut c_void, h: *mut c_void, cb: StatusCallback) -> i32 {
+pub unsafe fn shutdown(req: *mut c_void, h: *mut c_void, cb: StatusCallback) -> i32 {
     // SAFETY: the caller keeps the request and stream alive until completion or synchronous rejection.
     unsafe { uv::uv_shutdown_unwind(req, h, cb) }
 }
 
-pub(crate) unsafe fn listen(h: *mut c_void, backlog: i32, cb: StatusCallback) -> i32 {
+pub unsafe fn listen(h: *mut c_void, backlog: i32, cb: StatusCallback) -> i32 {
     // SAFETY: the caller provides a live stream and a callback with libuv's connection ABI.
     unsafe { uv::uv_listen_unwind(h, backlog, cb) }
 }
@@ -48,7 +48,7 @@ unsafe extern "C-unwind" fn allocate_read(_: *mut c_void, size: usize, buf: *mut
     }
 }
 
-pub(crate) unsafe fn start_read(
+pub unsafe fn start_read(
     h: *mut c_void,
     cb: unsafe extern "C-unwind" fn(*mut c_void, isize, *const c_void),
 ) -> i32 {
@@ -56,7 +56,7 @@ pub(crate) unsafe fn start_read(
     unsafe { uv::uv_read_start_unwind(h, allocate_read, cb) }
 }
 
-pub(crate) unsafe fn write(
+pub unsafe fn write(
     req: *mut c_void,
     h: *mut c_void,
     bufs: *const Buffer,
@@ -75,12 +75,7 @@ pub(crate) unsafe fn write(
     }
 }
 
-pub(crate) unsafe fn try_write(
-    h: *mut c_void,
-    bufs: *const Buffer,
-    count: u32,
-    send: *mut c_void,
-) -> i32 {
+pub unsafe fn try_write(h: *mut c_void, bufs: *const Buffer, count: u32, send: *mut c_void) -> i32 {
     // SAFETY: the caller keeps the validated buffer range and both handles alive for this call.
     unsafe {
         if send.is_null() {
@@ -91,17 +86,17 @@ pub(crate) unsafe fn try_write(
     }
 }
 
-pub(crate) unsafe fn readable(h: *mut c_void) -> i32 {
+pub unsafe fn readable(h: *mut c_void) -> i32 {
     // SAFETY: the caller supplies an initialized stream.
     unsafe { uv::uv_is_readable(h) }
 }
 
-pub(crate) unsafe fn writable(h: *mut c_void) -> i32 {
+pub unsafe fn writable(h: *mut c_void) -> i32 {
     // SAFETY: the caller supplies an initialized stream.
     unsafe { uv::uv_is_writable(h) }
 }
 
-pub(crate) unsafe fn set_blocking(h: *mut c_void, flag: i32) -> i32 {
+pub unsafe fn set_blocking(h: *mut c_void, flag: i32) -> i32 {
     // SAFETY: the caller supplies an initialized stream and an integer boolean.
     unsafe { uv::uv_stream_set_blocking(h, flag) }
 }

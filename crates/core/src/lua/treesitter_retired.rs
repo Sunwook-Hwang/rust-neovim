@@ -4,13 +4,13 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::deref_addrof)]
 
 use super::{
-    Point, State, language, reovim_ts_has_ancestor, reovim_ts_input_chunk,
-    reovim_ts_node_byte_length, reovim_ts_node_child, reovim_ts_node_child_count,
-    reovim_ts_node_child_with_descendant, reovim_ts_node_descendant_for_range, reovim_ts_node_end,
-    reovim_ts_node_eq, reovim_ts_node_equal, reovim_ts_node_extra, reovim_ts_node_field,
-    reovim_ts_node_has_changes, reovim_ts_node_has_error, reovim_ts_node_id,
-    reovim_ts_node_iter_children, reovim_ts_node_missing, reovim_ts_node_named,
-    reovim_ts_node_named_child, reovim_ts_node_named_child_count, reovim_ts_node_named_children,
+    State, language, reovim_ts_has_ancestor, reovim_ts_node_byte_length, reovim_ts_node_child,
+    reovim_ts_node_child_count, reovim_ts_node_child_with_descendant,
+    reovim_ts_node_descendant_for_range, reovim_ts_node_end, reovim_ts_node_eq,
+    reovim_ts_node_equal, reovim_ts_node_extra, reovim_ts_node_field, reovim_ts_node_has_changes,
+    reovim_ts_node_has_error, reovim_ts_node_id, reovim_ts_node_iter_children,
+    reovim_ts_node_missing, reovim_ts_node_named, reovim_ts_node_named_child,
+    reovim_ts_node_named_child_count, reovim_ts_node_named_children,
     reovim_ts_node_named_descendant_for_range, reovim_ts_node_next_named_sibling,
     reovim_ts_node_next_sibling, reovim_ts_node_parent, reovim_ts_node_prev_named_sibling,
     reovim_ts_node_prev_sibling, reovim_ts_node_range, reovim_ts_node_root, reovim_ts_node_sexpr,
@@ -34,12 +34,10 @@ use core::{
 pub(super) use crate::allocation::xstrdup;
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
 
-/// Verified `buf_T` field offsets.
-pub(super) const BUF_ML_LINE_COUNT: usize = 8;
-pub(super) const BUF_P_BIN: usize = 10136;
-pub(super) const BUF_P_FIXEOL: usize = 10384;
-pub(super) const BUF_P_EOL: usize = 10380;
-pub(super) const BUF_NO_EOL_LNUM: usize = 11100;
+#[allow(unused_imports)]
+pub(super) use crate::ffi::treesitter::{
+    BUF_ML_LINE_COUNT, BUF_NO_EOL_LNUM, BUF_P_BIN, BUF_P_EOL, BUF_P_FIXEOL, input_cb,
+};
 
 /// Verified `IOSIZE` / `sizeof(IObuff)` and Tree-sitter language ABI bounds.
 pub(super) const IOSIZE: usize = 1025;
@@ -86,8 +84,6 @@ const LUA_REG_END: LuaLReg = LuaLReg {
 
 // File-scope state previously owned by `lua/treesitter.c`.
 static mut LANGS: Vec<(*const u8, *mut c_void)> = Vec::new();
-const INPUT_BUFFER_SIZE: usize = 4096;
-static mut INPUT_BUFFER: [u8; INPUT_BUFFER_SIZE] = [0; INPUT_BUFFER_SIZE];
 
 struct ReaperState {
     queue: Vec<usize>,
@@ -293,23 +289,6 @@ pub(super) unsafe extern "C" fn reovim_ts_language_remove(name: *const u8, key: 
                 *key = stored_key;
             }
         }
-    }
-}
-
-pub(crate) unsafe extern "C" fn input_cb(
-    payload: *mut c_void,
-    _byte_index: u32,
-    position: Point,
-    bytes_read: *mut u32,
-) -> *const u8 {
-    unsafe {
-        reovim_ts_input_chunk(
-            payload,
-            position,
-            bytes_read,
-            (&raw mut INPUT_BUFFER).cast(),
-            INPUT_BUFFER_SIZE,
-        )
     }
 }
 

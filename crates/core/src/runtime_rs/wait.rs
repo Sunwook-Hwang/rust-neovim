@@ -10,19 +10,54 @@
 use core::ffi::c_void;
 use core::ptr;
 
+use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
 use crate::event::multiqueue::{
     entry_multiqueue_empty as multiqueue_empty,
     entry_multiqueue_process_events as multiqueue_process_events,
 };
-use crate::event::watchers::entry_time_watcher_stop as time_watcher_stop;
-use crate::input::buffer::retired::vgetc;
-use crate::lua::converter::executor::retired::{
-    LOOP_EVENTS, LOOP_FAST_EVENTS, TIME_WATCHER_EVENTS, TIME_WATCHER_SIZE, main_loop_at,
-    reovim_lua_poll_events, reovim_lua_timer_close_service, reovim_lua_timer_init,
-    reovim_lua_timer_start,
+use crate::event::watchers::{
+    TimeCallback, entry_time_watcher_close as time_watcher_close,
+    entry_time_watcher_init as time_watcher_init, entry_time_watcher_start as time_watcher_start,
+    entry_time_watcher_stop as time_watcher_stop,
 };
+use crate::input::buffer::retired::vgetc;
 use crate::os_time::entry_os_hrtime as os_hrtime;
+use crate::startup::globals_retired as globals;
 use crate::ui::retired::ui_flush;
+
+const LOOP_EVENTS: usize = 1072;
+const LOOP_FAST_EVENTS: usize = 1088;
+const TIME_WATCHER_SIZE: usize = 192;
+const TIME_WATCHER_EVENTS: usize = 176;
+
+fn main_loop_at(offset: usize) -> *mut c_void {
+    (&raw mut globals::main_loop)
+        .cast::<u8>()
+        .wrapping_add(offset)
+        .cast()
+}
+
+unsafe extern "C" fn wait_timer_noop(_watcher: *mut c_void, _data: *mut c_void) {}
+
+unsafe fn reovim_lua_timer_init(timer: *mut c_void) {
+    // SAFETY: `main_loop` is initialized for the lifetime of the editor process.
+    unsafe { time_watcher_init(main_loop_at(0), timer, ptr::null_mut()) }
+}
+
+unsafe fn reovim_lua_timer_start(timer: *mut c_void, interval: u64) {
+    // SAFETY: `timer` was initialized by `reovim_lua_timer_init` and `wait_timer_noop` matches `TimeCallback`.
+    unsafe { time_watcher_start(timer, wait_timer_noop as TimeCallback, interval, 0) }
+}
+
+unsafe fn reovim_lua_timer_close_service(timer: *mut c_void) {
+    // SAFETY: `timer` was initialized by `reovim_lua_timer_init`.
+    unsafe { time_watcher_close(timer, Some(wait_timer_noop as TimeCallback)) }
+}
+
+unsafe fn reovim_lua_poll_events(timeout: i64) -> bool {
+    // SAFETY: `main_loop` is initialized for the lifetime of the editor process.
+    unsafe { loop_poll_events(main_loop_at(0), timeout) }
+}
 
 /// Return code when `vim.wait` times out before the predicate becomes true.
 pub(crate) const WAIT_TIMEOUT: i32 = -1;

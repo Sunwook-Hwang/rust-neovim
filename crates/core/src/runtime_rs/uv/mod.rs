@@ -8,11 +8,11 @@
 
 mod backend;
 mod connect;
-pub(crate) mod error;
-pub(crate) mod fs;
+pub mod error;
+pub mod fs;
 pub(crate) mod fs_event;
-pub(crate) use reovim_base::uv_native as native;
-pub(crate) mod os;
+pub use reovim_base::uv_native as native;
+pub mod os;
 pub(crate) mod process;
 use reovim_base::uv_registry as registry;
 pub(crate) mod signal;
@@ -27,7 +27,7 @@ pub(crate) use backend::libuv::handles::{attach_if_main, close_if_main};
 pub(crate) use backend::libuv::legacy;
 pub(crate) use backend::libuv::process::teardown as teardown_processes;
 pub(crate) use backend::libuv::raw_main_loop;
-pub(crate) use backend::libuv::{
+pub use backend::libuv::{
     luv_fs, luv_handle, luv_loop, luv_pipe_tty, luv_process, luv_req, luv_stream, luv_watch,
 };
 pub(crate) use connect::tcp_connect_host;

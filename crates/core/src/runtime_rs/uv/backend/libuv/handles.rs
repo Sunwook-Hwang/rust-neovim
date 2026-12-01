@@ -137,7 +137,7 @@ thread_local! {
 }
 
 // The editor's legacy Loop embeds uv_loop_t at offset zero.
-pub(crate) fn attach_if_main(editor_loop: *mut c_void) {
+pub fn attach_if_main(editor_loop: *mut c_void) {
     if editor_loop == raw_main_loop() {
         MAIN.with_borrow_mut(|state| {
             state.attached = true;
@@ -146,7 +146,7 @@ pub(crate) fn attach_if_main(editor_loop: *mut c_void) {
     }
 }
 
-pub(crate) fn close_if_main(editor_loop: *mut c_void) {
+pub fn close_if_main(editor_loop: *mut c_void) {
     if editor_loop != raw_main_loop() {
         return;
     }
