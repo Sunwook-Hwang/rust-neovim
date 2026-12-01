@@ -9,19 +9,17 @@
 //! expressions.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
-use crate::completion::{CommandContextRule, CommandKeyRule};
 pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::FormatArg::{self, Signed, Str};
 use crate::message::{semsg_fmt, smsg_fmt};
 use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use crate::value::abi_types::SyncWrap;
+use crate::value::abi_types::{CommandContextRule, CommandKeyRule};
 
 // The C globals and functions the tables and helpers name. Other modules declare some of
 // them with other pointee types.
 use crate::keycodes::retired::reovim_key_host;
 pub(crate) use crate::options::option_retired::p_vfile;
-use crate::runtime::retired::exestack;
-use crate::runtime::retired::script_items;
 use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::KeyStuffed;
 use crate::startup::globals_retired::KeyTyped;
@@ -208,6 +206,8 @@ pub(crate) use crate::startup::globals_retired::ve_flags;
 use crate::startup::globals_retired::wild_menu_showing;
 use crate::startup::globals_retired::wim_flags;
 use crate::startup::globals_retired::wop_flags;
+use crate::value::abi_types::exestack;
+use crate::value::abi_types::script_items;
 use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
@@ -249,23 +249,16 @@ pub(crate) unsafe extern "C" fn sb_text_start_cmdline() {
 }
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap as reovim_spell_compile_cap_direct;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_redraw as pum_redraw;
-pub(crate) unsafe extern "C" fn viml_pexpr_free_ast(a0: crate::completion::CommandExprAst) {
-    unsafe {
-        crate::viml::expressions::retired::viml_pexpr_free_ast(core::mem::transmute::<
-            crate::completion::CommandExprAst,
-            crate::viml::expressions::Ast,
-        >(a0))
-    }
+pub(crate) unsafe extern "C" fn viml_pexpr_free_ast(a0: crate::value::abi_types::CommandExprAst) {
+    // SAFETY: link-time L4 eval upcall freeing parsed expression AST.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast(a0) }
 }
 pub(crate) unsafe extern "C" fn viml_pexpr_parse(
     a0: *mut c_void,
     a1: i32,
-) -> crate::completion::CommandExprAst {
-    unsafe {
-        core::mem::transmute::<crate::viml::expressions::Ast, crate::completion::CommandExprAst>(
-            crate::viml::expressions::retired::viml_pexpr_parse(a0.cast(), a1),
-        )
-    }
+) -> crate::value::abi_types::CommandExprAst {
+    // SAFETY: link-time L4 eval upcall parsing expression AST.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_viml_parse(a0, a1) }
 }
 pub(crate) unsafe extern "C" fn set_context_in_autocmd(
     a0: *mut c_void,
@@ -364,7 +357,7 @@ pub(crate) unsafe extern "C" fn vim_strsize(a0: *const u8) -> i32 {
     unsafe { crate::value::expression::text::retired::entry_vim_strsize(a0) }
 }
 pub(crate) unsafe extern "C" fn aborting() -> bool {
-    unsafe { crate::ex_eval::retired::c_aborting() }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() }
 }
 pub(crate) use crate::command::help::retired::cleanup_help_tags;
 pub(crate) use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
@@ -398,7 +391,7 @@ pub(crate) unsafe extern "C" fn expand_findfunc(
 ) -> i32 {
     unsafe { crate::command::ex_docmd_retired::expand_findfunc(a0, a1, a2) }
 }
-pub(crate) use crate::runtime::retired::c_expand_runtime_cmd as expand_runtime_cmd;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd as expand_runtime_cmd;
 pub(crate) unsafe extern "C" fn expand_tags(
     a0: bool,
     a1: *mut u8,
@@ -407,8 +400,8 @@ pub(crate) unsafe extern "C" fn expand_tags(
 ) -> i32 {
     unsafe { crate::upcalls_l3::reovim_upcall_l3_expand_tags(a0, a1, a2, a3) }
 }
-pub(crate) use crate::runtime::retired::c_expand_packadd_dir as ExpandPackAddDir;
-pub(crate) use crate::runtime::retired::c_expand_rt_dir as ExpandRTDir;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir as ExpandPackAddDir;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir as ExpandRTDir;
 pub(crate) unsafe extern "C" fn find_help_tags(
     a0: *const u8,
     a1: *mut i32,
@@ -430,11 +423,11 @@ pub(crate) use crate::options::option_retired::c_reovim_dependent_option_indices
 pub(crate) use crate::options::option_retired::c_reovim_option_completion_state as reovim_option_completion_state;
 pub(crate) use crate::options::option_retired::c_reovim_option_terminal_name as reovim_option_terminal_name;
 pub(crate) use crate::options::option_retired::c_reovim_paste_strings as reovim_paste_strings;
-pub(crate) use crate::runtime::retired::c_set_context_in_runtime_cmd as set_context_in_runtime_cmd;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd as set_context_in_runtime_cmd;
 pub(crate) unsafe extern "C" fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8 {
     unsafe { crate::command::ex_docmd_retired::skip_cmd_arg(a0, a1) }
 }
-use crate::runtime::retired::c_source_runtime_vim_lua as source_runtime_vim_lua;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as source_runtime_vim_lua;
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_append as ui_call_cmdline_block_append;
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_block_show as ui_call_cmdline_block_show;
 pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_c_cmdline_show as ui_call_cmdline_show;
@@ -444,7 +437,7 @@ pub(crate) unsafe extern "C" fn undo_cmdmod(a0: *mut c_void) {
 pub(crate) use crate::environment::access::reovim_vim_unsetenv_ext as vim_unsetenv_ext;
 pub(crate) use crate::environment::runtime::reovim_vim_getenv as vim_getenv;
 pub(crate) unsafe extern "C" fn viml_parser_destroy(a0: *mut c_void) {
-    unsafe { crate::viml::retired::viml_parser_destroy(a0.cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy(a0) }
 }
 
 // `path.c`'s retired entry point is declared `C-unwind` by the other Rust users.
@@ -1722,14 +1715,8 @@ pub(crate) unsafe extern "C" fn cmdline_expression_parser_init(
     cookie: *mut c_void,
     colors: *mut c_void,
 ) {
-    unsafe {
-        crate::viml::reovim_viml_init(
-            state.cast(),
-            crate::viml::retired::parser_simple_get_line,
-            cookie,
-            colors.cast(),
-        )
-    }
+    // SAFETY: link-time L4 viml parser init with simple line reader.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple(state, cookie, colors) }
 }
 fn strings_to_api_object(items: Vec<String>) -> ApiObject {
     let count = items.len();
@@ -2868,7 +2855,7 @@ impl OptionHost {
         (&raw mut script_items).cast_const()
     }
     #[inline(always)]
-    pub(crate) fn completion_context_rules(&self) -> *const crate::completion::CommandContextRule {
+    pub(crate) fn completion_context_rules(&self) -> *const CommandContextRule {
         COMPLETION_CONTEXT_RULES.as_ptr()
     }
     #[inline(always)]
@@ -2900,7 +2887,7 @@ impl OptionHost {
         (&raw const cmdmsg_rl).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdline_key_rules(&self) -> *const crate::completion::CommandKeyRule {
+    pub(crate) fn cmdline_key_rules(&self) -> *const CommandKeyRule {
         CMDLINE_KEY_RULES.as_ptr()
     }
     #[inline(always)]

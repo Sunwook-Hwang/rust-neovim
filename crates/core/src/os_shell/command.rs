@@ -12,7 +12,6 @@ use crate::{
     filesystem::{operations::reovim_os_remove, reovim_os_fopen},
     message::{self, Host},
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
-    profile::{ProfileHost, reovim_profile_child_enter, reovim_profile_child_exit},
     value::expression::evaluator::vars::reovim_vars_set_number,
 };
 use core::{ffi::CStr, mem, ptr, slice};
@@ -126,10 +125,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
         }
         let mut time = 0;
         if *(&raw const crate::startup::globals_retired::do_profiling).cast::<i32>() == PROF_YES {
-            reovim_profile_child_enter(
-                &mut time,
-                (&raw const crate::profile_retired::reovim_profile_host).cast::<ProfileHost>(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_prof_child_enter(&raw mut time);
         }
         let code = if *p_sh == 0 {
             message::emsg(reovim_text_gettext(
@@ -142,10 +138,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
         };
         reovim_vars_set_number(VV_SHELL_ERROR, i64::from(code), msg.vars());
         if *(&raw const crate::startup::globals_retired::do_profiling).cast::<i32>() == PROF_YES {
-            reovim_profile_child_exit(
-                &mut time,
-                (&raw const crate::profile_retired::reovim_profile_host).cast::<ProfileHost>(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_prof_child_exit(&raw mut time);
         }
         code
     }

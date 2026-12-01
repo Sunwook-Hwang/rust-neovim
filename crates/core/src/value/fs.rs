@@ -1798,24 +1798,12 @@ impl Fs {
         mode: i32,
     ) -> *mut u8 {
         unsafe {
-            crate::completion::reovim_ExpandOne(
-                xp,
-                pat,
-                orig,
-                options,
-                mode,
-                (&raw const control::reovim_option_host).cast(),
-            )
+            crate::upcalls_l4_eval::reovim_upcall_l4e_expand_one(xp, pat, orig, options, mode)
         }
     }
     #[inline]
     unsafe fn expand_cleanup(&self, xp: *mut c_void) {
-        unsafe {
-            crate::completion::reovim_ExpandCleanup(
-                xp,
-                (&raw const control::reovim_option_host).cast(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_cleanup(xp) }
     }
     #[inline]
     unsafe fn globpath(
@@ -1827,14 +1815,7 @@ impl Fs {
         dirs: bool,
     ) {
         unsafe {
-            crate::completion::reovim_globpath(
-                path,
-                file,
-                array,
-                options,
-                dirs,
-                (&raw const control::reovim_option_host).cast(),
-            )
+            crate::upcalls_l4_eval::reovim_upcall_l4e_globpath(path, file, array, options, dirs)
         }
     }
     #[inline]

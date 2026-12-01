@@ -6,8 +6,10 @@ use crate::{
     allocation::xfree,
     command::services::do_cmdline_cmd,
     environment::access::os_getenv,
-    runtime::{estack_pop, estack_push},
     upcalls_l3::reovim_upcall_l3_qf_jump as qf_jump,
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_estack_pop as estack_pop, reovim_upcall_l4e_estack_push as estack_push,
+    },
     value::abi_types::ScriptContext,
 };
 use core::ffi::{c_char, c_int};

@@ -2665,13 +2665,12 @@ unsafe fn error(
             || !crate::text_unicode::entry_vim_strchr(*h.debug_option(), 116).is_null()
         {
             let mut ignore = false;
-            if crate::ex_eval::pending::reovim_cause_errthrow(
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow(
                 text,
                 multiple,
                 *h.multihl() > 1,
                 severe,
-                &mut ignore,
-                h.pending(),
+                &raw mut ignore,
             ) {
                 if !ignore {
                     *h.did_error() += 1;

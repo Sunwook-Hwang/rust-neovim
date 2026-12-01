@@ -143,11 +143,11 @@ pub(super) fn diffopt_horizontal() -> bool {
 }
 
 pub(super) unsafe fn time_init(fname: *const c_char, proc_name: *const c_char) {
-    unsafe { crate::profile_retired::time_init(fname.cast(), proc_name.cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_init(fname.cast(), proc_name.cast()) }
 }
 
 pub(super) unsafe fn time_start(mesg: *const c_char) {
-    unsafe { crate::profile_retired::time_start(mesg.cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_start(mesg.cast()) }
 }
 
 pub(super) unsafe fn path_tail(fname: *const c_char) -> *mut c_char {
@@ -168,7 +168,6 @@ pub(super) unsafe fn path_fix_case(name: *mut c_char) {
 
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuffchar_readbuff as stuffcharReadbuff;
 
-use crate::arglist::retired::{alist_add, alist_name};
 #[cfg(unix)]
 use crate::ffi::libc_ext::tcdrain;
 use crate::ffi::libc_ext::{fprintf, fputs, setbuf, stderr, stdout, strcasecmp, strncasecmp};
@@ -180,6 +179,9 @@ use crate::options::option_retired::{
 use crate::runtime_rs::uv::error::UvError;
 use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_bufref_valid as bufref_valid, reovim_upcall_l2s_set_bufref as set_bufref,
+};
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_alist_add as alist_add, reovim_upcall_l4e_alist_name as alist_name,
 };
 #[cfg(all(feature = "nvim-main", not(test)))]
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as normal_enter;
@@ -224,7 +226,7 @@ unsafe fn optval_cstr(value: *const c_char) -> OptVal {
 pub(super) unsafe fn startup_time_msg(message: *const c_char) {
     unsafe {
         if !(*(&raw const globals_retired::time_fd).cast::<*mut c_void>()).is_null() {
-            crate::profile_retired::time_msg(message.cast(), ptr::null());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_time_msg(message.cast(), ptr::null());
         }
     }
 }

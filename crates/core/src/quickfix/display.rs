@@ -145,11 +145,10 @@ unsafe fn list(e: *mut Exarg) {
             arg = arg.add(1);
         }
         let (mut first, mut last) = (1, -1);
-        if crate::completion::reovim_get_list_range(
-            &mut arg,
-            &mut first,
-            &mut last,
-            (*messages()).options(),
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_get_list_range(
+            &raw mut arg,
+            &raw mut first,
+            &raw mut last,
         ) == 0
             || *arg != 0
         {

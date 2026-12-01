@@ -165,7 +165,7 @@ unsafe fn load(lang: *mut u8) {
                     c".spl".as_ptr().cast(),
                 ],
             );
-            result = crate::runtime::reovim_do_in_runtimepath(
+            result = crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
                 file,
                 0,
                 runtime_callback,
@@ -181,7 +181,7 @@ unsafe fn load(lang: *mut u8) {
                         c".ascii.spl".as_ptr().cast(),
                     ],
                 );
-                result = crate::runtime::reovim_do_in_runtimepath(
+                result = crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
                     file,
                     0,
                     runtime_callback,
@@ -240,7 +240,7 @@ unsafe fn load(lang: *mut u8) {
         } else if !state.sl_slang.is_null() {
             let end = text::length(file);
             ptr::copy_nonoverlapping(c"add.spl".as_ptr().cast::<u8>(), file.add(end - 3), 8);
-            crate::runtime::reovim_do_in_runtimepath(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
                 file,
                 1,
                 runtime_callback,

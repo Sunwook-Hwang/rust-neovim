@@ -1138,7 +1138,7 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
             } else {
                 old
             };
-            crate::runtime::reovim_estack_push(9, name, 0);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push(9, name, 0);
             stack = true;
             contents(&mut Reader::read_all(fd), p, name)
         };
@@ -1160,7 +1160,7 @@ unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *
             fclose(fd);
         }
         if stack {
-            crate::runtime::reovim_estack_pop();
+            crate::upcalls_l4_eval::reovim_upcall_l4e_estack_pop();
         }
         p
     }

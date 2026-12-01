@@ -1,7 +1,9 @@
 //! Visual endpoints, Vimscript fold numbers and session output use Rust tree owners.
 use super::*;
-use crate::ex_session::{reovim_put_eol, reovim_put_line};
 use crate::ffi::libc_ext::fprintf;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_put_eol as reovim_put_eol, reovim_upcall_l4e_put_line as reovim_put_line,
+};
 use crate::value::expression::reovim_tv_get_lnum;
 unsafe fn visual() {
     unsafe {

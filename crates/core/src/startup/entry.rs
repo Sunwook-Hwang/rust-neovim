@@ -12,10 +12,10 @@ use crate::{
     environment::stdpaths::appname_is_valid,
     event::server::server_init,
     highlight_group::init_highlight,
-    runtime::pack::load_plugins,
     shada::shada_read_everything,
     syntax::direct::syn_maybe_enable,
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
+    upcalls_l4_eval::reovim_upcall_l4e_load_plugins as load_plugins,
     upcalls_l5_cursor::{
         reovim_upcall_l5c_setmouse as setmouse, reovim_upcall_l5c_update_topline as update_topline,
     },

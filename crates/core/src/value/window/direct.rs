@@ -332,7 +332,8 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn vim_version(&self) -> i32 {
-        crate::version::reovim_min_vim_version()
+        // SAFETY: pure constant version query via L4 link-time upcall.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version() }
     }
     #[inline]
     pub(crate) unsafe fn list_text_width(&self, text: *mut u8) -> i32 {
@@ -1390,23 +1391,23 @@ impl WindowHost {
     // --- Completion / Input / Normal mode / Motion ---
     #[inline]
     pub(crate) unsafe fn locked(&self) -> bool {
-        unsafe { crate::completion::reovim_text_or_buf_locked(opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_text_or_buf_locked() }
     }
     #[inline]
     pub(crate) unsafe fn text_locked(&self) -> bool {
-        unsafe { crate::completion::reovim_text_locked(opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked() }
     }
     #[inline]
     pub(crate) unsafe fn compute_cmdrow(&self) {
-        unsafe { crate::completion::reovim_compute_cmdrow(opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_compute_cmdrow() }
     }
     #[inline]
     pub(crate) unsafe fn current_buffer_locked(&self) -> bool {
-        unsafe { crate::completion::reovim_curbuf_locked(opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_curbuf_locked() }
     }
     #[inline]
     pub(crate) unsafe fn completion_fuzzy(&self, pattern: *mut u8) -> bool {
-        unsafe { crate::completion::reovim_cmdline_fuzzy_complete(pattern, opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_fuzzy_complete(pattern) }
     }
     #[inline]
     pub(crate) unsafe fn text_or_buffer_locked(&self) -> bool {
@@ -1558,26 +1559,16 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn cleanup_enter(&self, context: *mut c_void) {
-        unsafe {
-            crate::ex_eval::cleanup::reovim_enter_cleanup(
-                context.cast(),
-                &raw const super::reovim_ex_cleanup_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup(context) }
     }
     #[inline]
     pub(crate) unsafe fn cleanup_leave(&self, context: *mut c_void) {
-        unsafe {
-            crate::ex_eval::cleanup::reovim_leave_cleanup(
-                context.cast(),
-                &raw const super::reovim_ex_cleanup_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup(context) }
     }
     #[inline]
     pub(crate) unsafe fn modeline_push(&self, line: i32) -> i32 {
         unsafe {
-            crate::runtime::reovim_estack_push(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push(
                 ETYPE_MODELINE,
                 c"modelines".as_ptr().cast_mut().cast(),
                 line,
@@ -1587,7 +1578,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn modeline_pop(&self, _length: i32) {
-        unsafe { crate::runtime::reovim_estack_pop() }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_estack_pop() }
     }
     #[inline]
     pub(crate) unsafe fn exit_editor(&self) {
@@ -1864,7 +1855,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn script_aborting(&self) -> bool {
-        unsafe { crate::ex_eval::reovim_aborting(crate::host_tables::ex_exception()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() }
     }
     #[inline]
     pub(crate) unsafe fn can_abandon(&self, b: *mut c_void, force: bool) -> bool {
@@ -1996,7 +1987,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn clear_user_commands(&self, commands: *mut c_void) {
-        unsafe { crate::completion::user_context::usercmd_retired::uc_clear(commands.cast()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear(commands) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_mappings(&self, buffer: *mut c_void, abbrev: bool) {
@@ -2249,7 +2240,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn write_should_abort(&self, retcode: i32) -> bool {
-        unsafe { crate::ex_eval::reovim_should_abort(retcode, crate::host_tables::ex_exception()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort(retcode) }
     }
     #[inline]
     pub(crate) unsafe fn split_clear_message(&self) {

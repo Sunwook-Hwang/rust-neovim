@@ -1597,7 +1597,9 @@ unsafe fn update_search_stat(
                 ) != 0
             {
                 done = true;
-                if timeout > 0 && crate::profile_retired::profile_passed_limit(start) {
+                if timeout > 0
+                    && crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(start)
+                {
                     (*cache).stat.incomplete = 1;
                     break;
                 }
@@ -2063,7 +2065,9 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                     {
                         break;
                     }
-                    if !tm.is_null() && crate::profile_retired::profile_passed_limit(*tm) {
+                    if !tm.is_null()
+                        && crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(*tm)
+                    {
                         break;
                     }
                     let col = if first_line && options & 0x1000 != 0 {
@@ -2252,7 +2256,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 }
                                 if ended || nmatched == 0 {
                                     if !tm.is_null()
-                                        && crate::profile_retired::profile_passed_limit(*tm)
+                                        && crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(*tm)
                                     {
                                         ok = false;
                                     }
@@ -3603,7 +3607,12 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn time_limit(&self, msec: i64) -> u64 {
-        unsafe { crate::profile::reovim_profile_setlimit(msec, crate::os_time::reovim_os_hrtime) }
+        unsafe {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(
+                msec,
+                crate::os_time::reovim_os_hrtime,
+            )
+        }
     }
     #[inline]
     unsafe fn fast_breakcheck(&self) {
@@ -3615,12 +3624,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn goto_cmdline(&self, clr: bool) {
-        unsafe {
-            crate::completion::reovim_gotocmdline(
-                clr,
-                (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline(clr) }
     }
     #[inline]
     unsafe fn path_numbers(&self, count: i32, lnum: i32) {
@@ -3728,10 +3732,7 @@ impl SearchHost {
                     );
                     crate::message::reovim_msg_clr_eos(&raw const reovim_message_core_host);
                     crate::message::reovim_msg_check(&raw const reovim_message_core_host);
-                    crate::completion::reovim_gotocmdline(
-                        false,
-                        (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
-                    );
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline(false);
                     crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
                     crate::upcalls_l6_ui::reovim_upcall_l6u_busy_stop();
                     *reovim_message_core_host.nowait() = true;

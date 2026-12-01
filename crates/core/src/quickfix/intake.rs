@@ -91,7 +91,9 @@ unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
     }
 }
 unsafe fn pre(cmd: i32, group: usize, file: bool) -> bool {
-    unsafe { !(apply(cmd, group, false, file) && crate::ex_eval::retired::c_aborting()) }
+    unsafe {
+        !(apply(cmd, group, false, file) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting())
+    }
 }
 fn new_list(cmd: i32, group: usize) -> bool {
     cmd != IDS[group * 6 + 2] && cmd != IDS[group * 6 + 5]

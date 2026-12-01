@@ -11,7 +11,7 @@ use super::suggest_list::{self, SugInfo};
 use super::suggest_score;
 use super::suggest_sound::{self, LangP};
 use crate::{
-    garray::GArray, grapheme, hashtab, os_time, profile, text_unicode, unicode, utf8, value::mbyte,
+    garray::GArray, grapheme, hashtab, os_time, text_unicode, unicode, utf8, value::mbyte,
 };
 use core::{ffi::CStr, mem, ptr};
 use std::time::{Duration, Instant};
@@ -349,7 +349,7 @@ unsafe fn trie_walk(
         // The loop may take an indefinite amount of time. Break out after some time.
         let mut time_limit = 0u64;
         if spell_suggest_timeout > 0 {
-            time_limit = profile::reovim_profile_setlimit(
+            time_limit = crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(
                 i64::from(spell_suggest_timeout),
                 os_time::reovim_os_hrtime,
             );
@@ -1537,7 +1537,7 @@ unsafe fn trie_walk(
                             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
                             breakcheckcount = 1000;
                             if spell_suggest_timeout > 0
-                                && profile::reovim_profile_passed_limit(
+                                && crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit_clk(
                                     time_limit,
                                     os_time::reovim_os_hrtime,
                                 )

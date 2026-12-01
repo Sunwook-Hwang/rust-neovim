@@ -6,12 +6,12 @@ use crate::{
     message::reovim_wait_return,
     os_shell::message_host,
     os_signal::reovim_signal_reject_deadly as signal_reject_deadly,
-    profile::time_finish,
     upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file,
     upcalls_l2_storage::{
         reovim_upcall_l2s_ml_close_all, reovim_upcall_l2s_ml_close_notmod,
         reovim_upcall_l2s_ml_sync_all,
     },
+    upcalls_l4_eval::reovim_upcall_l4e_time_finish as time_finish,
     value::{
         expression::evaluator::{
             gc::collect as garbage_collect, userfunc::invoke_all_defer_native as invoke_all_defer,
@@ -38,7 +38,7 @@ use crate::startup::main_retired::{
 
 use crate::ffi::libc_ext::exit;
 
-use crate::profile_retired::profile_dump;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_profile_dump as profile_dump;
 
 unsafe fn wait_return(redraw: i32) {
     unsafe { reovim_wait_return(redraw, message_host()) }

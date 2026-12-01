@@ -477,7 +477,7 @@ unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
             .cast::<crate::value::window::WindowHost>();
         normal_check_stuff_buffer(h, s);
         normal_check_interrupt(h, s);
-        let exceptions = &*(*m.pending()).lifecycle();
+        let exceptions = &*crate::ex_eval::retired::reovim_ex_pending_host.lifecycle();
         if *(*exceptions.primitive()).thrown() && *h.ex_normal_busy() == 0 {
             crate::ex_eval::lifecycle::reovim_discard_current_exception(exceptions);
         }

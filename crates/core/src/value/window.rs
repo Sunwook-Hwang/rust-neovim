@@ -318,7 +318,6 @@ pub(super) use crate::command::ex_cmds_retired::reovim_buffer_command_host;
 pub(super) use crate::command::ex_cmds_retired::reovim_write_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_navigation_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
-pub(super) use crate::ex_eval::retired::reovim_ex_cleanup_host;
 #[cfg(unix)]
 use crate::ffi::libc_ext::{getgid, getuid};
 use crate::ffi::libc_ext::{qsort, strtol};

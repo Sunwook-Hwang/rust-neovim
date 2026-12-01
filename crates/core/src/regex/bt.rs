@@ -611,7 +611,7 @@ pub(super) unsafe fn bt_regexec_both(
                         time_count += 1;
                         if time_count == 20 {
                             time_count = 0;
-                            if crate::profile_retired::profile_passed_limit(*tm) {
+                            if crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(*tm) {
                                 if !timed_out.is_null() {
                                     *timed_out = 1;
                                 }

@@ -3,7 +3,6 @@ use super::{Stack, jump, retired};
 use crate::{
     autocmd::{context, dispatch},
     command::{directories, ranges::Exarg},
-    ex_eval::cleanup,
     garray::{self, string_len},
     options,
     storage::memfile::MemFile,
@@ -77,16 +76,10 @@ pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
             }
         }
         if *w.current_buf() != b && *field::<i32>(b, nw) == 0 {
-            let mut saved = mem::MaybeUninit::<cleanup::Cleanup>::uninit();
-            cleanup::reovim_enter_cleanup(
-                saved.as_mut_ptr(),
-                &raw const retired::reovim_ex_cleanup_host,
-            );
+            let mut saved = mem::MaybeUninit::<crate::value::abi_types::ExCleanup>::uninit();
+            crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup(saved.as_mut_ptr().cast());
             window::reovim_wipe_buffer(b, true, w);
-            cleanup::reovim_leave_cleanup(
-                saved.as_mut_ptr(),
-                &raw const retired::reovim_ex_cleanup_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup(saved.as_mut_ptr().cast());
             if !start.is_null() {
                 restore(start);
             }

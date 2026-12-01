@@ -4,7 +4,6 @@
 use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::xfree,
-    completion::boundary::cmdline_init,
     environment::{
         access::{os_getenv, os_unsetenv},
         home::init_homedir,
@@ -21,8 +20,12 @@ use crate::{
         retired::{entry_path_guess_exepath, entry_vim_full_name},
     },
     quickfix::retired::qf_init_stack,
-    runtime::{cache::runtime_init, estack_init},
     text::xstrlcpy,
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_cmdline_init as cmdline_init,
+        reovim_upcall_l4e_estack_init as estack_init,
+        reovim_upcall_l4e_runtime_init as runtime_init,
+    },
     value::{
         expression::evaluator::{
             direct::{set_vim_var_list, set_vim_var_string},
@@ -35,9 +38,11 @@ use crate::{
 };
 use core::ffi::{c_char, c_int};
 
-use crate::arglist::retired::{alist_init, alist_name};
 use crate::logging::retired::log_init;
 use crate::options::option_retired::c_set_init_1 as set_init_1;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_alist_init as alist_init, reovim_upcall_l4e_alist_name as alist_name,
+};
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_init_normal_cmds as init_normal_cmds;
 use crate::value::expression::evaluator::retired::eval_init;
 

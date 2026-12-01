@@ -172,7 +172,7 @@ unsafe fn execute(e: *mut Exarg) {
                 &raw const retired::reovim_autocmd_dispatch_host,
             )
         };
-        if !name.is_null() && event(false) && crate::ex_eval::retired::c_aborting() {
+        if !name.is_null() && event(false) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
             return;
         }
         let saved = *retired::p_cpo_ptr();

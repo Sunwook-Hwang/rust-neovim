@@ -33,17 +33,7 @@ use crate::startup::globals_retired;
 use crate::text::strings_retired::reovim_text_gettext;
 use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start as grid_line_start;
 
-#[unsafe(no_mangle)]
-pub static mut Versions: [*mut u8; 5] = [
-    c"8.1".as_ptr().cast_mut().cast(),
-    c"8.2".as_ptr().cast_mut().cast(),
-    c"9.0".as_ptr().cast_mut().cast(),
-    c"9.1".as_ptr().cast_mut().cast(),
-    c"9.2".as_ptr().cast_mut().cast(),
-];
-
-#[unsafe(no_mangle)]
-pub static mut longVersion: *mut u8 = c"NVIM v0.12.5".as_ptr().cast_mut().cast();
+pub use crate::value::abi_types::{Versions, longVersion};
 
 #[unsafe(no_mangle)]
 pub static mut version_buildtype: *mut u8 = c"Build type: Release".as_ptr().cast_mut().cast();

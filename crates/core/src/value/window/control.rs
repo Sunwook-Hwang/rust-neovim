@@ -73,10 +73,7 @@ control!(reovim_only_one_window,()->bool,h,{
 pub unsafe extern "C" fn reovim_prevwin_curwin(_host: *const ControlHost) -> *mut c_void {
     unsafe {
         let h = &eval_retired::REOVIM_WINDOW_HOST;
-        if crate::completion::boundary::reovim_is_in_cmdwin(
-            &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
-        ) && !(*h.prev_win()).is_null()
-        {
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_is_in_cmdwin() && !(*h.prev_win()).is_null() {
             *h.prev_win()
         } else {
             *h.current_win()

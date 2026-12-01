@@ -13,7 +13,6 @@ pub(super) use crate::ffi::libc_ext::close;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;
 use crate::{
     autocmd::dispatch::reovim_autocmd_apply_exarg,
-    ex_eval::reovim_aborting,
     filesystem::{
         Stat, reovim_os_file_is_writable, reovim_os_fileinfo, reovim_os_getperm, reovim_os_open,
     },
@@ -28,6 +27,7 @@ use crate::{
         },
     },
     text::length,
+    upcalls_l4_eval::reovim_upcall_l4e_aborting,
     value::abi_types::Exarg,
     value::{
         mbyte::Position,
@@ -176,7 +176,7 @@ impl Reader {
                     self.event(1, self.short, ptr::null_mut())
                 };
                 if intercepted {
-                    let ok = !reovim_aborting(read.exceptions());
+                    let ok = !reovim_upcall_l4e_aborting();
                     if ok && self.i.newfile() {
                         *field::<i32>(*w.current_buf(), crate::value::window::BUFFER_FLAGS) &=
                             !super::retired::BF_NOTEDITED;
@@ -318,7 +318,7 @@ impl Reader {
                 }
                 self.event(2, self.short, *w.current_buf());
                 reovim_change_save_format(*w.current_buf(), &raw const reovim_storage_change_host);
-                return Err(i32::from(!reovim_aborting(read.exceptions())));
+                return Err(i32::from(!reovim_upcall_l4e_aborting()));
             }
             if check_ro && file_ro || *field::<bool>(b, crate::value::window::BUFFER_HELP) {
                 *field::<i32>(b, crate::value::window::BUFFER_READONLY) = 1;
@@ -401,7 +401,7 @@ impl Reader {
                 if *m.scrolled() == n {
                     *m.scroll() = saved;
                 }
-                if reovim_aborting(read.exceptions()) {
+                if reovim_upcall_l4e_aborting() {
                     *w.no_wait_return() -= 1;
                     *m.scroll() = self.saved_scroll;
                     *field::<i32>(*w.current_buf(), crate::value::window::BUFFER_READONLY) = 1;

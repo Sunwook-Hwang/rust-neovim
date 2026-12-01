@@ -1,8 +1,8 @@
 //! Option parsing borrows native strings, tables and option storage.
-use crate::completion::PopupItem;
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
 use crate::ffi::libc_ext::{fprintf, fputs, snprintf, strncmp};
+use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 
@@ -3599,7 +3599,7 @@ export!(reovim_do_one_set_option, (flags:i32,argument:*mut *mut u8,shown:*mut bo
     let boolean = load::<i32>(option,OPTION_TYPE) == 0;
     if next == b'?' || (prefix == 1 && !matches!(next,b'=' | b':' | b'&' | b'<') && !boolean) {
         if *shown { h.message_character(10); }
-        else { h.option_list_kind(); crate::completion::reovim_gotocmdline(true,h); *shown = true; }
+        else { h.option_list_kind(); crate::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline(true); *shown = true; }
         reovim_showoneopt(option,flags,h);
         if *OPTION_VERBOSE > 0 {
             if variable == load::<*mut c_void>(option,OPTION_VAR) {
@@ -3701,11 +3701,11 @@ export!(reovim_ex_set, (command:*mut c_void) -> (), h, {
 
 export!(reovim_did_set_cedit, (_arguments:*mut OptionSet) -> *const u8, h, {
     let value = *CMDLINE_EDIT_OPTION;
-    if *value == 0 { *crate::completion::ex_getln_retired::c_reovim_cmdline_edit_key() = -1; }
+    if *value == 0 { *crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_edit_key() = -1; }
     else {
         let key = reovim_string_to_key(value,h);
         if key == 0 || crate::options::retired::vim_isprintc(key) { return h.invalid_argument(); }
-        *crate::completion::ex_getln_retired::c_reovim_cmdline_edit_key() = key;
+        *crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_edit_key() = key;
     }
     ptr::null()
 });

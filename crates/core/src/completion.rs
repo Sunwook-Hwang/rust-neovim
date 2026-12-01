@@ -888,12 +888,7 @@ export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_f
     }
 });
 
-#[repr(C)]
-pub struct FuzzyString {
-    pub index: i32,
-    pub text: *mut u8,
-    pub score: i32,
-}
+pub use crate::value::abi_types::FuzzyString;
 unsafe fn copy_text(_h: &OptionHost, text: *const u8) -> *mut u8 {
     unsafe {
         let length = bytes(text).len();
@@ -1016,16 +1011,7 @@ export!(reovim_ExpandGeneric, (pattern:*const u8,xp:*mut c_void,expression:*mut 
     h.reset_highlight_expansion();
 });
 
-#[repr(C)]
-pub struct PopupItem {
-    pub text: *mut u8,
-    pub kind: *mut u8,
-    pub extra: *mut u8,
-    pub info: *mut u8,
-    pub source: i32,
-    pub abbr_highlight: i32,
-    pub kind_highlight: i32,
-}
+pub use crate::value::abi_types::PopupItem;
 #[repr(C)]
 pub struct CompletionRuntime {
     pub matches: *mut *mut PopupItem,
@@ -3802,17 +3788,7 @@ internal!(reovim_ui_ext_cmdline_block_append, (indent:usize,line:*const u8) -> (
     else { crate::options::retired::ui_call_cmdline_block_show(*block); }
 });
 
-#[repr(C)]
-pub struct CommandExprError {
-    pub message: *const u8,
-    pub argument: *const u8,
-    pub argument_length: i32,
-}
-#[repr(C)]
-pub struct CommandExprAst {
-    pub error: CommandExprError,
-    pub root: *mut c_void,
-}
+pub use crate::value::abi_types::{CommandExprAst, CommandExprError};
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CommandParserLine {
@@ -4348,12 +4324,7 @@ export!(reovim_get_scriptnames_arg, (_xp:*mut c_void,index:i32) -> *mut u8, h, {
     h.name_buffer()
 });
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CommandContextRule {
-    pub action: i32,
-    pub context: i32,
-}
+pub use crate::value::abi_types::CommandContextRule;
 
 // One original dispatch body. Immutable rule entries do not count as ported functions.
 export!(reovim_set_context_by_cmdname, (command:*const u8,index:i32,xp:*mut c_void,argument:*const u8,flags:u32,context_value:i32,force:bool) -> *const u8, h, {
@@ -4531,12 +4502,7 @@ internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, h, {
     reovim_command_line_handle_key(state,h)
 });
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CommandKeyRule {
-    pub key: i32,
-    pub action: i32,
-}
+pub use crate::value::abi_types::CommandKeyRule;
 
 internal!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, h, {
     let w=&*h.windows();

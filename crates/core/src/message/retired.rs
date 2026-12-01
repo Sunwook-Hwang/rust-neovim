@@ -139,7 +139,6 @@ use crate::command::ex_docmd_retired::reovim_quit_host;
 use crate::environment::home::home_replace_save_c;
 use crate::event::loop_state::entry_loop_schedule_deferred;
 use crate::event::multiqueue::{Event, entry_multiqueue_process_events};
-use crate::ex_eval::retired::reovim_ex_pending_host;
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::foundations::garray_retired::reovim_array_host;
@@ -150,8 +149,6 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::keycodes::retired::reovim_key_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
-pub(super) use crate::runtime::retired::c_estack_sfile as estack_sfile;
-use crate::runtime::retired::exestack;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, called_emsg, capture_ga, clear_cmdline, cmd_silent, cmdline_row,
     cmdline_was_last_drawn, cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, do_redraw,
@@ -169,6 +166,7 @@ use crate::startup::globals_retired::{
     skip_redraw,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
     reovim_upcall_l6u_c_msg_history_show as ui_call_msg_history_show,
@@ -176,6 +174,7 @@ pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_msg_show as ui_call_msg_show,
     reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
 };
+use crate::value::abi_types::exestack;
 use crate::value::expression::evaluator::vars::retired::{
     reovim_evaluator_host, reovim_var_runtime_host,
 };
@@ -863,10 +862,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn source_recursive(&self) -> *mut bool {
         &raw mut MESSAGE_SOURCE_RECURSIVE
-    }
-    #[inline(always)]
-    pub(crate) fn pending(&self) -> *const crate::ex_eval::pending::PendingHost {
-        &raw const reovim_ex_pending_host
     }
     #[inline(always)]
     pub(crate) fn error_off(&self) -> *const i32 {

@@ -10,13 +10,13 @@ use crate::{
         dispatch::{DispatchHost, reovim_autocmd_apply, reovim_autocmd_do},
         groups::reovim_autocmd_group_exists,
     },
-    ex_eval::{ExceptionHost, reovim_aborting},
     filesystem::{operations::reovim_os_remove, reovim_os_open},
     message::{Host as MessageHost, reovim_msg},
     options::field,
     storage::memline::{
         Host as Lines, reovim_ml_append_current, reovim_ml_delete_current, reovim_ml_get_buf,
     },
+    upcalls_l4_eval::reovim_upcall_l4e_aborting,
     value::{
         expression::evaluator::vars::reovim_vars_charconvert,
         window::{WindowHost, reovim_do_modelines, reovim_setfname},
@@ -34,10 +34,6 @@ impl ReadHost {
     #[inline(always)]
     pub(crate) fn dispatch(&self) -> *const DispatchHost {
         &raw const crate::autocmd::retired::reovim_autocmd_dispatch_host
-    }
-    #[inline(always)]
-    pub(crate) fn exceptions(&self) -> *const ExceptionHost {
-        &raw const crate::ex_eval::retired::reovim_ex_exception_host
     }
     #[inline(always)]
     pub(crate) fn lines(&self) -> *const Lines {
@@ -116,7 +112,7 @@ impl ReadHost {
                 apply(self.events()[0]);
             }
             apply(self.events()[1]);
-            if reovim_aborting(self.exceptions()) {
+            if reovim_upcall_l4e_aborting() {
                 return 0;
             }
             if *w.current_buf() != orig {
@@ -131,7 +127,7 @@ impl ReadHost {
             if *field::<i32>(*w.current_buf(), crate::value::window::BUF_LISTED) != 0 {
                 apply(self.events()[3]);
             }
-            if reovim_aborting(self.exceptions()) {
+            if reovim_upcall_l4e_aborting() {
                 return 0;
             }
             if **field::<*mut u8>(*w.current_buf(), crate::value::window::BUFFER_FILETYPE) == 0 {

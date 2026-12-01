@@ -1199,7 +1199,7 @@ unsafe extern "C" fn shorten_fnames(a0: i32) {
     unsafe { crate::upcalls_l2::reovim_upcall_l2_shorten_fnames(a0) }
 }
 unsafe extern "C" fn alist_unlink(a0: *mut c_void) {
-    unsafe { crate::arglist::retired::alist_unlink(a0.cast()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_alist_unlink(a0) }
 }
 unsafe extern "C" fn tagstack_clear_entry(a0: *mut c_void) {
     unsafe { crate::upcalls_l3::reovim_upcall_l3_tagstack_clear_entry(a0) }
@@ -1218,9 +1218,9 @@ unsafe extern "C" fn terminal_close(a0: *mut *mut c_void, a1: i32) {
 unsafe extern "C" fn vim_chdirfile(a0: *mut u8, a1: i32) -> i32 {
     unsafe { crate::paths::file_search::vim_chdirfile(a0.cast_const().cast(), a1) }
 }
-use crate::arglist::retired::check_arg_idx;
 #[cfg(windows)]
 use crate::filesystem::windows_links::os_resolve_shortcut;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_check_arg_idx as check_arg_idx;
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn readfile(
     a0: *mut u8,
@@ -1306,8 +1306,8 @@ pub(crate) unsafe extern "C" fn set_rw_fname(a0: *mut u8, a1: *mut u8) -> i32 {
         )
     }
 }
-pub(crate) use crate::completion::ex_getln_retired::c_text_locked_msg as text_locked_msg;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_vim_rename as vim_rename;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg as text_locked_msg;
 pub(crate) unsafe extern "C" fn vim_tempname() -> *mut u8 {
     unsafe { crate::upcalls_l2::reovim_upcall_l2_vim_tempname() }
 }

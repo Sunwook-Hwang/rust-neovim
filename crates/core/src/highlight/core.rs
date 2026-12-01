@@ -62,7 +62,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn arrays(&self) -> *const ArrayHost {
-        (&raw const crate::profile_retired::reovim_array_host).cast()
+        (&raw const crate::foundations::garray_retired::reovim_array_host).cast()
     }
     #[inline(always)]
     pub(crate) fn groups(&self) -> *const GroupHost {

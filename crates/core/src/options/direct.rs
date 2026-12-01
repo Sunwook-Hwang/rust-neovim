@@ -269,11 +269,11 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn option_write_eol(&self, stream: *mut c_void) -> i32 {
-        unsafe { crate::ex_session::reovim_put_eol(stream) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_put_eol(stream) }
     }
     #[inline]
     pub(crate) unsafe fn option_write_line(&self, stream: *mut c_void, text: *mut u8) -> i32 {
-        unsafe { crate::ex_session::reovim_put_line(stream, text) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_put_line(stream, text) }
     }
     #[inline]
     pub(crate) unsafe fn option_write_escaped(
@@ -568,7 +568,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn fuzzy_string_convert(
         &self,
-        fuzzy: *mut crate::completion::FuzzyString,
+        fuzzy: *mut crate::value::abi_types::FuzzyString,
         matches: *mut *mut *mut u8,
         count: i32,
         functions: bool,
@@ -592,47 +592,23 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn completion_use_popup(&self, needed: bool) -> bool {
-        unsafe {
-            crate::completion::boundary::reovim_cmdline_compl_use_pum(
-                needed,
-                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum(needed) }
     }
     #[inline]
     pub(crate) unsafe fn prompt_generation(&self) -> u32 {
-        unsafe {
-            crate::completion::boundary::reovim_get_cmdline_last_prompt_id(
-                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id() }
     }
     #[inline]
     pub(crate) unsafe fn completion_initialize(&self, xp: *mut c_void) {
-        unsafe {
-            crate::completion::boundary::reovim_ExpandInit(
-                xp,
-                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_expand_init(xp) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_init_search(&self, state: *mut c_void) {
-        unsafe {
-            crate::completion::boundary::reovim_init_incsearch_state(
-                state,
-                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch(state) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_ui_hide(&self, abort: bool) {
-        unsafe {
-            crate::completion::boundary::reovim_ui_ext_cmdline_hide(
-                abort,
-                &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide(abort) }
     }
     #[inline]
     pub(crate) unsafe fn no_search_highlight(&self, flag: bool) {
@@ -806,7 +782,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn check_wildmode(&self) -> i32 {
-        unsafe { crate::completion::reovim_check_opt_wim(self) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim() }
     }
     #[inline]
     pub(crate) unsafe fn set_fileformat_string(&self, s: *const u8, flags: i32) {
@@ -836,7 +812,7 @@ impl OptionHost {
         escape: bool,
     ) {
         unsafe {
-            crate::completion::reovim_ExpandGeneric(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_expand_generic(
                 pattern,
                 xp,
                 regmatch.cast(),
@@ -844,7 +820,6 @@ impl OptionHost {
                 count,
                 getter,
                 escape,
-                self,
             )
         }
     }
@@ -858,8 +833,8 @@ impl OptionHost {
         context: *mut i32,
     ) {
         unsafe {
-            crate::completion::reovim_set_context_for_wildcard_arg(
-                command, argument, filter, xp, context, self,
+            crate::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_wildcard(
+                command, argument, filter, xp, context,
             )
         }
     }
@@ -986,7 +961,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn menu_separator(&self, name: *const u8) -> bool {
-        unsafe { crate::menu::reovim_menu_is_separator(name) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_menu_is_separator(name) }
     }
     #[inline]
     pub(crate) unsafe fn completion_is_directory(&self, name: *const u8) -> bool {

@@ -2626,7 +2626,7 @@ kernel!(nfa_re_num_cmp,(h,value:u64,op:i32,pos:u64)->bool, {
 });
 kernel!(nfa_did_time_out,(h)->i32, {
     let limit = *h.time_limit();
-    if !limit.is_null() && crate::profile_retired::profile_passed_limit(*limit) {
+    if !limit.is_null() && crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(*limit) {
         if !(*h.timed_out()).is_null() {
             **h.timed_out() = 1
         }

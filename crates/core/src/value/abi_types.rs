@@ -441,3 +441,88 @@ pub struct BlockDefinition {
 }
 
 pub(crate) const LINE_COUNT_OFFSET: usize = 8;
+
+#[repr(C)]
+pub struct FuzzyString {
+    pub index: i32,
+    pub text: *mut u8,
+    pub score: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CommandContextRule {
+    pub action: i32,
+    pub context: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CommandKeyRule {
+    pub key: i32,
+    pub action: i32,
+}
+
+#[repr(C)]
+pub struct CommandExprError {
+    pub message: *const u8,
+    pub argument: *const u8,
+    pub argument_length: i32,
+}
+
+#[repr(C)]
+pub struct CommandExprAst {
+    pub error: CommandExprError,
+    pub root: *mut c_void,
+}
+
+#[repr(C)]
+pub struct PopupItem {
+    pub text: *mut u8,
+    pub kind: *mut u8,
+    pub extra: *mut u8,
+    pub info: *mut u8,
+    pub source: i32,
+    pub abbr_highlight: i32,
+    pub kind_highlight: i32,
+}
+
+#[repr(C)]
+pub struct ExCleanup {
+    pub pending: i32,
+    pub exception: *mut c_void,
+}
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static mut exestack: crate::garray::GArray = crate::garray::GArray {
+    len: 0,
+    maxlen: 0,
+    itemsize: 32,
+    growsize: 50,
+    data: core::ptr::null_mut(),
+};
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static mut script_items: crate::garray::GArray = crate::garray::GArray {
+    len: 0,
+    maxlen: 0,
+    itemsize: core::mem::size_of::<*mut core::ffi::c_void>() as i32,
+    growsize: 20,
+    data: core::ptr::null_mut(),
+};
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static mut Versions: [*mut u8; 5] = [
+    c"8.1".as_ptr().cast_mut().cast(),
+    c"8.2".as_ptr().cast_mut().cast(),
+    c"9.0".as_ptr().cast_mut().cast(),
+    c"9.1".as_ptr().cast_mut().cast(),
+    c"9.2".as_ptr().cast_mut().cast(),
+];
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static mut longVersion: *mut u8 = c"NVIM v0.12.5".as_ptr().cast_mut().cast();

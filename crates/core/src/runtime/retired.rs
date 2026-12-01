@@ -100,23 +100,7 @@ struct SourceCookie {
     conv: [u64; 3], // vimconv_T (24 bytes)
 }
 
-#[unsafe(no_mangle)]
-pub static mut exestack: GArray = GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 32,
-    growsize: 50,
-    data: ptr::null_mut(),
-};
-
-#[unsafe(no_mangle)]
-pub static mut script_items: GArray = GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: size_of::<*mut c_void>() as i32,
-    growsize: 20,
-    data: ptr::null_mut(),
-};
+pub use crate::value::abi_types::{exestack, script_items};
 
 static mut RUNTIME_SEARCH_PATH: SearchPath = SearchPath {
     size: 0,

@@ -24,7 +24,7 @@ use core::ptr;
 
 use crate::ffi::libc_ext::snprintf;
 
-use crate::arglist::retired::alist_name;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_name as alist_name;
 
 // Native offsets describe the active C build. Read fields again after calls
 // that may have run an autocommand or switched the active tab/window/buffer.

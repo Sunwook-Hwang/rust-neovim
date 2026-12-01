@@ -81,7 +81,7 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
             if first != 0 {
                 crate::garray::reovim_ga_clear_strings(arrays, names);
                 crate::garray::reovim_ga_init(arrays, names, mem::size_of::<*mut u8>() as i32, 10);
-                crate::runtime::reovim_do_in_runtimepath(
+                crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
                     c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
                     RUNTIME_FLAGS,
                     found_cb,

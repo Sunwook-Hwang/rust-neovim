@@ -36,7 +36,10 @@ pub(super) use crate::filesystem::operations::{
     reovim_os_closedir as os_closedir, reovim_os_scandir as os_scandir,
 };
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
-pub(super) use crate::profile_retired::expand_env_save_opt;
+pub(super) unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 {
+    // SAFETY: delegates directly to L1 environment expansion.
+    unsafe { crate::environment::expand::expand_env_save_opt_c(source.cast_const().cast(), one) }
+}
 
 #[inline]
 pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {
@@ -53,7 +56,7 @@ pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bo
 #[cfg(windows)]
 pub(super) use crate::ffi::libc_ext::_getdrive;
 
-pub(super) use crate::completion::retired::globpath;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_globpath as globpath;
 
 pub(super) use crate::os_shell::command::entry_get_cmd_output as get_cmd_output;
 pub(super) use crate::os_shell::wildcard::entry_os_expand_wildcards as os_expand_wildcards;

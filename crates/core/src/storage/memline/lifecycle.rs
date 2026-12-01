@@ -84,7 +84,7 @@ impl LifecycleHost {
     }
     #[inline(always)]
     pub(crate) fn version(&self) -> *const *mut u8 {
-        (&raw const crate::version::retired::Versions).cast()
+        (&raw const crate::value::abi_types::Versions).cast()
     }
 }
 unsafe fn mf(h: &LifecycleHost) -> &MemfileHost {

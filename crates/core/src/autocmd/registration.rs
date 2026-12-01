@@ -484,7 +484,7 @@ pub(crate) const NEXT_TAB: usize = 8;
 pub(crate) const SCRIPT: *const ScriptContext =
     (&raw const crate::startup::globals_retired::current_sctx).cast();
 /// `&exestack`
-pub(crate) const STACK: *const GArray = &raw const crate::runtime::retired::exestack;
+pub(crate) const STACK: *const GArray = &raw const crate::value::abi_types::exestack;
 /// `sizeof(estack_T)`
 pub(crate) const STACK_ITEM: usize = 32;
 /// `offsetof(estack_T, es_lnum)`

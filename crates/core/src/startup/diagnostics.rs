@@ -6,7 +6,7 @@ use crate::{
     os_signal::signal_stop,
     paths::path_tail,
     upcalls::{nlua_init, nlua_pcall},
-    version::retired::list_version,
+    upcalls_l4_eval::reovim_upcall_l4e_list_version as list_version,
 };
 use core::ffi::c_char;
 use core::ptr;

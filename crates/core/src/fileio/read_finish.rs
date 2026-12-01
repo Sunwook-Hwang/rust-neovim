@@ -9,7 +9,6 @@ use crate::{
     autocmd::dispatch::reovim_autocmd_apply,
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
     diff::reovim_diff_invalidate,
-    ex_eval::reovim_aborting,
     filesystem::operations::reovim_os_remove,
     fold::{reovim_fold_update_all, retired::reovim_fold_mutation_host},
     options::{OptionData, OptionString, OptionValue, field, reovim_set_option_direct},
@@ -22,6 +21,7 @@ use crate::{
         },
     },
     text::length,
+    upcalls_l4_eval::reovim_upcall_l4e_aborting,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
     value::mbyte::Position,
 };
@@ -230,7 +230,7 @@ impl Reader {
                 if *m.scrolled() == n {
                     *m.scroll() = saved;
                 }
-                if reovim_aborting(read.exceptions()) {
+                if reovim_upcall_l4e_aborting() {
                     return 0;
                 }
             }

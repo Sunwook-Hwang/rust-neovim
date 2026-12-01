@@ -28,7 +28,7 @@ startup!(reovim_set_init_1,(clean:bool),h,{
         let value=crate::environment::stdpaths::entry_stdpaths_user_state_subpath(name.as_ptr().cast(),2,true);
         lifecycle::reovim_set_string_default(*indices.add(slot),value,true);
     }
-    let runtime=crate::runtime::retired::c_runtimepath_default(clean);
+    let runtime=crate::upcalls_l4_eval::reovim_upcall_l4e_runtimepath_default(clean);
     if !runtime.is_null() {
         lifecycle::reovim_set_string_default(*indices.add(4),runtime,true);
         lifecycle::reovim_set_string_default(*indices.add(5),runtime,false);

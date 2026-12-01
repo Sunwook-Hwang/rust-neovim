@@ -2654,7 +2654,7 @@ unsafe extern "C" fn reovim_syntax_expand_filename(
     unsafe { crate::command::filename::reovim_expand_filename(eap.cast(), cmdlinep, errormsgp) }
 }
 unsafe extern "C" fn reovim_syntax_source(name: *mut u8) -> i32 {
-    unsafe { crate::runtime::commands::do_source(name, false, 0, ptr::null_mut()) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_do_source(name, false, 0, ptr::null_mut()) }
 }
 unsafe extern "C" fn reovim_syntax_source_cb(
     num_fnames: i32,
@@ -2668,7 +2668,7 @@ unsafe extern "C" fn reovim_syntax_source_cb(
         }
         let count = if all { num_fnames } else { 1 };
         for i in 0..count {
-            let _ = crate::runtime::commands::do_source(
+            let _ = crate::upcalls_l4_eval::reovim_upcall_l4e_do_source(
                 *fnames.add(i as usize),
                 false,
                 0,
@@ -2680,7 +2680,12 @@ unsafe extern "C" fn reovim_syntax_source_cb(
 }
 unsafe extern "C" fn reovim_syntax_runtime(name: *mut u8) -> i32 {
     unsafe {
-        crate::runtime::reovim_do_in_runtimepath(name, 1, reovim_syntax_source_cb, ptr::null_mut())
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath(
+            name,
+            1,
+            reovim_syntax_source_cb,
+            ptr::null_mut(),
+        )
     }
 }
 unsafe extern "C" fn reovim_syntax_check_group(pp: *const u8, len: usize) -> i32 {
@@ -6359,11 +6364,18 @@ impl SyntaxHost {
     #[inline]
     unsafe fn profile_msg(&self, tm: u64) -> *const u8 {
         static mut BUF: [u8; 32] = [0; 32];
-        unsafe { crate::profile::reovim_profile_msg(tm, (&raw mut BUF).cast::<u8>(), 32) }
+        unsafe {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_profile_msg(
+                tm,
+                (&raw mut BUF).cast::<u8>(),
+                32,
+            )
+        }
     }
     #[inline]
     unsafe fn profile_divide(&self, tm: u64, count: i32) -> u64 {
-        crate::profile::reovim_profile_divide(tm, count)
+        // SAFETY: pure arithmetic profile division via L4 link-time upcall.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_profile_divide(tm, count) }
     }
     #[inline]
     unsafe fn outtrans_len(&self, s: *const u8, n: i32) {

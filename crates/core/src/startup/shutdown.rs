@@ -40,7 +40,6 @@ use crate::upcalls_l6_api::{
 };
 #[cfg(feature = "exitfree")]
 use crate::{
-    arglist::retired::alist_clear,
     autocmd::{
         block_autocmds,
         retired::{autocmd_free_all_mem, free_all_autocmds},
@@ -50,7 +49,6 @@ use crate::{
         ex_docmd_retired::{do_cmdline_cmd, free_cd_dir},
         substitution::Replacement,
     },
-    completion::user_context::usercmd_retired::ex_comclear,
     compositor::retired::entry_ui_comp_free_all_mem as ui_comp_free_all_mem,
     decoration_provider::{decor_free_all_mem, reovim_message_core_host},
     diff::retired::diff_clear,
@@ -84,6 +82,9 @@ use crate::{
         updates::buf_free_callbacks,
     },
     tag::resources::reovim_tag_free_all as free_tag_stuff,
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_alist_clear as alist_clear, reovim_upcall_l4e_ex_comclear as ex_comclear,
+    },
     upcalls_l5_edit::reovim_upcall_l5e_m_free_all as free_all_marks,
     upcalls_l5_input::{
         reovim_upcall_l5i_buf_close_all_scripts as close_all_scripts,

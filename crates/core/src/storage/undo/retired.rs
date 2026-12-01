@@ -81,9 +81,6 @@ pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as red
 
 use crate::allocation::xfree;
 pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};
-pub(super) use crate::completion::ex_getln_retired::{
-    c_text_locked as text_locked, c_text_locked_msg as text_locked_msg,
-};
 use crate::extmark::native::extmark_apply_undo;
 use crate::filesystem::attributes::{
     reovim_os_free_acl as os_free_acl, reovim_os_get_acl as os_get_acl,
@@ -107,6 +104,10 @@ pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::storage::change::retired::{change_warning, changed};
 #[cfg(unix)]
 use crate::storage::memline::native::resolve_symlink;
+pub(super) use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_text_locked as text_locked,
+    reovim_upcall_l4e_text_locked_msg as text_locked_msg,
+};
 pub(super) use crate::upcalls_l5_cursor::{
     reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum,
     reovim_upcall_l5c_check_pos as check_pos,

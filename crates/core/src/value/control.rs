@@ -214,7 +214,6 @@ pub(super) use crate::command::ex_cmds_retired::reovim_write_host;
 #[cfg(unix)]
 pub(super) use crate::ffi::libc_ext::readlink;
 pub(super) use crate::ffi::libc_ext::{fclose, fread, strcoll, strtod};
-pub(super) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 pub(super) use crate::value::expression::text::retired::reovim_text_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 unsafe fn stable_result(

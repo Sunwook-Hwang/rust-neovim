@@ -15,7 +15,6 @@ pub(super) use crate::storage::{
     change::retired::reovim_storage_change_host, undo::retired::reovim_storage_undo_host,
 };
 use crate::{
-    arglist::retired::get_arglist_exp,
     environment::home::home_replace_c,
     fileio::retired::c_buf_reload as buf_reload,
     garray::{GArray, string_len},
@@ -42,6 +41,7 @@ use crate::{
         },
         undo::retired::entry_bufIsChanged as bufIsChanged,
     },
+    upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp,
     value::abi_types::Exarg,
     value::{
         expression::evaluator::vars::retired::{entry_eval_spell_expr, entry_get_spellword},
