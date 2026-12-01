@@ -4,9 +4,9 @@ use crate::{
     allocation::{xcalloc, xrealloc},
     event::packer::Buffer as Packer,
     garray::array_host,
-    input::register::op_reg_get,
     maps::{self, Map, Set},
     upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get,
+    upcalls_l5_input::reovim_upcall_l5i_reg_op_get,
     value::abi_types::ExtendedMark,
 };
 use core::mem;
@@ -270,7 +270,9 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
                     let idx = (retired::snapshots().reg_index)(i32::from(name));
                     if let Some(slot) = w.registers.get_mut(idx as usize) {
                         if slot.kind == 0
-                            && let Some(reg) = op_reg_get(name as i8).as_ref()
+                            && let Some(reg) = reovim_upcall_l5i_reg_op_get(name as i8)
+                                .cast::<crate::value::abi_types::YankRegister>()
+                                .as_ref()
                             && (reg.lines.is_null()
                                 || reg.count == 0
                                 || reg.count == 1 && reg.motion == 0 && (*reg.lines).size == 0)

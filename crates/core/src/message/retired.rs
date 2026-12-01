@@ -147,7 +147,6 @@ use crate::foundations::garray_retired::reovim_array_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 #[cfg(not(test))]
 use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::input::register::retired::reovim_register_host;
 use crate::keycodes::retired::reovim_key_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
@@ -186,7 +185,6 @@ use crate::value::typval_retired::reovim_value_control_host;
 
 pub(super) use crate::ffi::libc_ext::fputc;
 use crate::ffi::libc_ext::{stderr, stdout};
-use crate::input::prompt::retired::reovim_prompt_input_host;
 use crate::options::option_retired::p_vfile;
 
 pub(super) unsafe fn reovim_api_direct_api_free_array(array: ApiArray) {
@@ -610,10 +608,6 @@ impl Host {
         &raw mut VERBOSE_DID_OPEN
     }
     #[inline(always)]
-    pub(crate) fn registers(&self) -> *const crate::input::register::RegisterHost {
-        &raw const reovim_register_host
-    }
-    #[inline(always)]
     pub(crate) fn evaluator(&self) -> *const crate::value::expression::evaluator::EvaluatorHost {
         &raw const reovim_evaluator_host
     }
@@ -763,8 +757,12 @@ impl Host {
         (&raw mut keep_msg_hl_id).cast()
     }
     #[inline(always)]
-    pub(crate) fn prompt_input(&self) -> *const crate::input::prompt::PromptHost {
-        &raw const reovim_prompt_input_host
+    pub(crate) unsafe fn set_mouse(&self) {
+        // SAFETY: L6 UI cursor shape and mouse state update via link-time upcalls.
+        unsafe {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+            crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();
+        }
     }
     #[inline(always)]
     pub(crate) fn pager_entered(&self) -> *mut bool {

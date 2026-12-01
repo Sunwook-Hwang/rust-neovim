@@ -1022,11 +1022,7 @@ unsafe fn report_match_error(code: i32, value: i64, text: *const u8) {
             .cast::<crate::message::Host>();
         let format = *error_texts().add(code as usize);
         if matches!(code, 7..=9 | 15) {
-            let text = if code == 15 {
-                format
-            } else {
-                (crate::input::prompt::prompt_hf::translate)(format)
-            };
+            let text = format;
             crate::message::reovim_emsg(text, messages);
         } else if matches!(code, 2 | 12) {
             let text = if code == 12 {

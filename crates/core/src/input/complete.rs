@@ -249,7 +249,7 @@ pub struct Source {
     pub started: u64,
     pub flag: i8,
 }
-pub(crate) const LINE_COUNT_OFFSET: usize = 8;
+pub(crate) use crate::value::abi_types::LINE_COUNT_OFFSET;
 #[repr(C)]
 pub struct CompleteHost(pub u8);
 impl CompleteHost {

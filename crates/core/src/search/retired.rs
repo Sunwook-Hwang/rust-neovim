@@ -151,7 +151,7 @@ pub(super) unsafe extern "C" fn reovim_search_set_highlight(flag: bool) {
 pub(super) unsafe extern "C" fn reovim_search_infercase() -> bool {
     unsafe {
         let curbuf = *(&raw const globals::curbuf).cast::<*mut c_void>();
-        crate::input::complete::retired::ctrl_x_mode_not_default()
+        crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_not_default()
             && *curbuf.cast::<u8>().add(BUF_B_P_INF).cast::<i32>() != 0
     }
 }
@@ -319,7 +319,7 @@ pub(super) unsafe extern "C" fn reovim_path_completion(
     cont: bool,
 ) -> i32 {
     unsafe {
-        crate::input::complete::retired::ins_compl_add_infercase(
+        crate::upcalls_l5_input::reovim_upcall_l5i_compl_add_infercase(
             text,
             len,
             ic != 0,
@@ -332,7 +332,7 @@ pub(super) unsafe extern "C" fn reovim_path_completion(
 }
 
 pub(super) unsafe extern "C" fn reovim_path_keys() {
-    unsafe { crate::input::complete::retired::ins_compl_check_keys(30, false) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false) }
 }
 
 pub(super) unsafe extern "C" fn reovim_path_prepare(kind: i32) {

@@ -159,16 +159,23 @@ pub(crate) mod native {
     pub(crate) use crate::highlight_group::retired::highlight_exists;
     pub(crate) use crate::highlight_group::retired::highlight_has_attr;
     pub(crate) use crate::highlight_group::retired::syn_get_final_id;
-    pub(crate) use crate::input::complete::retired::ins_compl_active;
-    pub(crate) use crate::input::register::retired::entry_format_reg_type as format_reg_type;
-    pub(crate) use crate::input::register::retired::entry_get_reg_contents as get_reg_contents;
-    pub(crate) use crate::input::register::retired::entry_get_reg_type as get_reg_type;
-    pub(crate) use crate::input::register::retired::entry_get_unname_register as get_unname_register;
-    pub(crate) use crate::input::register::retired::entry_get_yank_register as get_yank_register;
-    pub(crate) use crate::input::register::retired::entry_op_reg_set_previous as op_reg_set_previous;
-    pub(crate) use crate::input::register::retired::entry_write_reg_contents_ex as write_reg_contents_ex;
-    pub(crate) use crate::input::register::retired::entry_write_reg_contents_lst as write_reg_contents_lst;
-    use crate::input::{buffer::OperatorArguments, register::BlockDefinition};
+    pub(crate) use crate::upcalls_l5_input::{
+        reovim_upcall_l5i_compl_active as ins_compl_active,
+        reovim_upcall_l5i_reg_format_type as format_reg_type,
+        reovim_upcall_l5i_reg_get_contents as get_reg_contents,
+        reovim_upcall_l5i_reg_get_type as get_reg_type,
+        reovim_upcall_l5i_reg_get_unname as get_unname_register,
+        reovim_upcall_l5i_reg_op_set_previous as op_reg_set_previous,
+        reovim_upcall_l5i_reg_write_contents_ex as write_reg_contents_ex,
+        reovim_upcall_l5i_reg_write_contents_lst as write_reg_contents_lst,
+    };
+    pub(crate) unsafe extern "C-unwind" fn get_yank_register(
+        regname: i32,
+        mode: i32,
+    ) -> *mut crate::value::abi_types::YankRegister {
+        // SAFETY: link-time L5 register lookup returning YankRegister pointer.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_yank(regname, mode).cast() }
+    }
     pub(crate) use crate::keycodes::retired::entry_vim_strsave_escape_ks as vim_strsave_escape_ks;
     pub(crate) use crate::menu::retired::get_menu_cmd_modes;
     pub(crate) use crate::menu::retired::menu_get;
@@ -274,6 +281,7 @@ pub(crate) mod native {
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_gui_attached as ui_gui_attached;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached as ui_rgb_attached;
+    use crate::value::abi_types::{BlockDefinition, OperatorArguments};
     pub(crate) use crate::value::builtin::builtin_funcs_retired::reovim_builtin_host;
     pub(crate) use crate::value::context::ctx_size;
     pub(crate) use crate::value::context::kCtxAll;
@@ -638,7 +646,6 @@ pub(crate) mod native {
         unsafe { crate::event::watchers::time_watcher_close(watcher, Some(cb)) }
     }
     pub(crate) use crate::decoration_provider::reovim_message_core_host;
-    pub(crate) use crate::input::prompt::retired::prompt_for_input;
     pub(crate) use crate::message::retired::msg::{
         do_dialog, msg_clr_eos, msg_ext_set_kind, msg_puts, msg_scroll_flush, msg_start,
         str2special_save, verb_msg,
@@ -661,6 +668,7 @@ pub(crate) mod native {
     pub(crate) use crate::startup::globals_retired::vgetc_busy;
     pub(crate) use crate::startup::globals_retired::vim_ignored;
     pub(crate) use crate::startup::globals_retired::wild_menu_showing;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
     /// `STRICMP(a, b)` (`vim_stricmp`, BACKSLASH_IN_FILENAME builds).
     #[cfg(windows)]
     pub(crate) unsafe fn vim_stricmp(a: *const u8, b: *const u8) -> i32 {

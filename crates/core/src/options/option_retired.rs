@@ -44,7 +44,6 @@ unsafe impl Sync for BufferOptionOperation {}
 unsafe impl Sync for DependentOptionField {}
 unsafe impl Sync for OptionCompletionState {}
 
-pub(super) use crate::input::mapping::retired::langmap_init;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::fenc_default;
 use crate::startup::globals_retired::p_ai;
@@ -97,6 +96,7 @@ use crate::startup::globals_retired::p_udf;
 use crate::startup::globals_retired::p_vsts;
 use crate::startup::globals_retired::p_wm;
 use crate::startup::globals_retired::spo_flags;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_init as langmap_init;
 #[cfg(feature = "exitfree")]
 pub(super) unsafe extern "C" fn free_operatorfunc_option() {
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_op_free_operatorfunc() }
@@ -263,9 +263,9 @@ const BUFFER_SYNBLOCK: usize = 11264;
 pub unsafe extern "C" fn c_reovim_buffer_option_callback(kind: i32, buffer: *mut c_void) {
     unsafe {
         match kind {
-            0 => crate::input::complete::retired::set_buflocal_cpt_callbacks(buffer),
-            1 => crate::input::complete::retired::set_buflocal_cfu_callback(buffer),
-            2 => crate::input::complete::retired::set_buflocal_ofu_callback(buffer),
+            0 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_cpt(buffer),
+            1 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_cfu(buffer),
+            2 => crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_buflocal_ofu(buffer),
             3 => crate::upcalls_l3::reovim_upcall_l3_set_buflocal_tfu_callback(buffer),
             _ => {
                 crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(

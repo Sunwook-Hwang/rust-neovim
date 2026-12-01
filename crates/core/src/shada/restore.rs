@@ -14,14 +14,17 @@ use crate::upcalls_l5_edit::{
 use crate::{
     command::settings::set_no_hlsearch,
     garray::array_host,
-    input::{
-        clr_history, hist_get_array, init_history,
-        register::{YankRegister, op_reg_get, op_reg_set},
-    },
     maps::{self, Map, Set},
     options::magic_isset,
     os_time::reovim_os_time as os_time,
     regex::direct::regtilde,
+    upcalls_l5_input::{
+        reovim_upcall_l5i_h_clr as clr_history,
+        reovim_upcall_l5i_h_get_array as hist_get_array_raw,
+        reovim_upcall_l5i_h_init as init_history, reovim_upcall_l5i_reg_op_get as op_reg_get_raw,
+        reovim_upcall_l5i_reg_op_set as op_reg_set,
+    },
+    value::abi_types::YankRegister,
     value::{
         List,
         abi_types::{ExtendedMark, Mark as EditorMark, MarkView as View},
@@ -172,7 +175,8 @@ unsafe fn register(e: &mut Entry, force: bool) {
         let r = e.data.reg;
         let save = matches!(r.kind, 0..=2)
             && (force
-                || op_reg_get(r.name as i8)
+                || op_reg_get_raw(r.name as i8)
+                    .cast::<YankRegister>()
                     .as_ref()
                     .is_some_and(|v| v.timestamp < e.timestamp))
             && op_reg_set(
@@ -442,7 +446,8 @@ impl Restore {
                     reovim_shada_hms_insert_whole_neovim_history(h);
                     clr_history(idx as i32);
                     let (mut at, mut count) = (ptr::null_mut(), ptr::null_mut());
-                    let a = hist_get_array(idx as u8, &raw mut at, &raw mut count);
+                    let a = hist_get_array_raw(idx as u8, &raw mut at, &raw mut count)
+                        .cast::<crate::value::abi_types::HistoryEntry>();
                     if !a.is_null() {
                         reovim_shada_hms_to_he_array(h, a, at, count);
                     }

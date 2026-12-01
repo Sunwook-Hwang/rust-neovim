@@ -883,9 +883,8 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn confirm_changed_write(&self) -> i32 {
         unsafe {
-            crate::input::prompt::reovim_ask_yesno(
+            crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno(
                 c"Do you really want to write to it".as_ptr().cast(),
-                (*msg_host()).prompt_input(),
             )
         }
     }
@@ -1457,34 +1456,17 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn cursor_down(&self, w: *mut c_void, n: i32) {
-        unsafe {
-            crate::input::edit::motion::reovim_cursor_down_inner(
-                w,
-                n,
-                false,
-                &raw const super::reovim_insert_motion_host,
-            )
-        }
+        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_cursor_down_inner(w, n, false) }
     }
     #[inline]
     pub(crate) unsafe fn cursor_up(&self, w: *mut c_void, n: i32) {
-        unsafe {
-            crate::input::edit::motion::reovim_cursor_up_inner(
-                w,
-                n,
-                false,
-                &raw const super::reovim_insert_motion_host,
-            )
-        }
+        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_cursor_up_inner(w, n, false) }
     }
     #[inline]
     pub(crate) unsafe fn begin_start_line(&self) {
-        unsafe {
-            crate::input::edit::motion::reovim_beginline(
-                1 | 2, // BL_SOL | BL_FIX
-                &raw const super::reovim_insert_motion_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1 | 2) }
     }
 
     // --- Syntax, Regex, Extmark, Statusline, Command, ExEval, Runtime, Event, Search ---
@@ -1988,7 +1970,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn clear_keymap(&self, ga: *mut c_void) {
         unsafe {
-            crate::input::digraph::reovim_keymap_ga_clear(ga.cast());
+            crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_ga_clear(ga.cast());
         }
     }
     #[inline]
@@ -2009,11 +1991,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn clear_complete_callbacks(&self, cb: *mut c_void, count: i32) {
         unsafe {
-            crate::input::complete::reovim_clear_cpt_callbacks(
-                cb.cast(),
-                count,
-                &raw const super::reovim_complete_host,
-            );
+            crate::upcalls_l5_input::reovim_upcall_l5i_compl_clear_cpt(cb, count);
         }
     }
     #[inline]
@@ -2023,13 +2001,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn clear_buffer_mappings(&self, buffer: *mut c_void, abbrev: bool) {
         unsafe {
-            crate::input::mapping::reovim_map_clear_mode(
-                buffer,
-                0xff,
-                true,
-                abbrev,
-                &raw const super::reovim_mapping_host,
-            );
+            crate::upcalls_l5_input::reovim_upcall_l5i_map_clear_mode(buffer, 0xff, true, abbrev);
         }
     }
     #[inline]

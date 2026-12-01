@@ -148,7 +148,7 @@ impl ValueHost {
     pub(crate) unsafe fn free_watcher(&self, w: *mut c_void) {
         unsafe {
             crate::value::expression::reovim_tv_dict_watcher_free(
-                (&raw const crate::input::edit::reovim_expression_host).cast(),
+                (&raw const crate::value::expression::reovim_expression_host).cast(),
                 w.cast(),
             )
         }

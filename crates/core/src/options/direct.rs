@@ -282,14 +282,8 @@ impl OptionHost {
         text: *const u8,
         kind: i32,
     ) -> i32 {
-        unsafe {
-            crate::input::mapping::reovim_put_escstr(
-                stream,
-                text,
-                kind,
-                (&raw const crate::input::digraph::retired::reovim_mapping_host),
-            )
-        }
+        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_map_put_escstr(stream, text, kind) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_compare_insensitive(
@@ -590,21 +584,11 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn completion_callbacks(&self, args: *mut OptionSet) -> i32 {
-        unsafe {
-            crate::input::complete::reovim_set_cpt_callbacks(
-                args,
-                &raw const crate::input::complete::retired::reovim_complete_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_cpt_callbacks(args.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn completion_word_end(&self, ptr: *mut u8) -> *mut u8 {
-        unsafe {
-            crate::input::complete::reovim_find_word_end(
-                ptr,
-                &raw const crate::input::complete::retired::reovim_complete_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(ptr) }
     }
     #[inline]
     pub(crate) unsafe fn completion_use_popup(&self, needed: bool) -> bool {
@@ -1196,15 +1180,15 @@ impl OptionHost {
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
     #[inline]
     pub(crate) unsafe fn init_keymap(&self) -> *mut u8 {
-        unsafe { crate::input::digraph::reovim_keymap_init() }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_digraph(&self, ch: i32) -> i32 {
-        unsafe { crate::input::digraph::reovim_do_digraph(ch) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_dig_do(ch) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_get_digraph(&self, cmdline: bool) -> i32 {
-        unsafe { crate::input::digraph::reovim_get_digraph(cmdline) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_dig_get(cmdline) }
     }
     #[inline]
     pub(crate) unsafe fn stuff_character(&self, c: i32) {
@@ -1276,12 +1260,11 @@ impl OptionHost {
         matches: *mut *mut *mut u8,
     ) -> i32 {
         unsafe {
-            crate::input::mapping::reovim_ExpandMappings(
+            crate::upcalls_l5_input::reovim_upcall_l5i_map_expand(
                 pat,
-                regmatch,
+                regmatch.cast(),
                 count,
                 matches,
-                (&raw const crate::input::digraph::retired::reovim_mapping_host),
             )
         }
     }
@@ -1293,15 +1276,8 @@ impl OptionHost {
         col: i32,
         mincol: i32,
     ) -> bool {
-        unsafe {
-            crate::input::mapping::reovim_check_abbr(
-                c,
-                line,
-                col,
-                mincol,
-                (&raw const crate::input::digraph::retired::reovim_mapping_host),
-            )
-        }
+        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_map_check_abbr(c, line, col, mincol) }
     }
     #[inline]
     pub(crate) unsafe fn command_language_mapping(
@@ -1310,14 +1286,8 @@ impl OptionHost {
         mode: i32,
         abbr: bool,
     ) -> bool {
-        unsafe {
-            crate::input::mapping::reovim_map_to_exists_mode(
-                rhs,
-                mode,
-                abbr,
-                (&raw const crate::input::digraph::retired::reovim_mapping_host),
-            )
-        }
+        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_map_to_exists_mode(rhs, mode, abbr) }
     }
     #[inline]
     #[allow(clippy::too_many_arguments)]
@@ -1332,15 +1302,8 @@ impl OptionHost {
         index: i32,
     ) -> *mut u8 {
         unsafe {
-            crate::input::mapping::reovim_set_context_in_map_cmd(
-                xp,
-                cmd,
-                arg,
-                force,
-                abbrev,
-                unmap,
-                index,
-                (&raw const crate::input::digraph::retired::reovim_mapping_host),
+            crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context(
+                xp, cmd, arg, force, abbrev, unmap, index,
             )
         }
     }
@@ -1353,12 +1316,11 @@ impl OptionHost {
         buffer: bool,
     ) {
         unsafe {
-            crate::input::mapping::entry::reovim_mapping_add(
+            crate::upcalls_l5_input::reovim_upcall_l5i_map_add(
                 lhs.cast_mut(),
                 rhs.cast_mut(),
                 mode,
                 buffer,
-                (&raw const crate::input::digraph::retired::reovim_mapping_host),
             )
         }
     }
@@ -1382,13 +1344,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn cmdline_valid_register(&self, reg: i32, writing: bool) -> bool {
-        unsafe {
-            crate::input::register::reovim_valid_yank_reg(
-                reg,
-                writing,
-                (*self.messages()).registers(),
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank(reg, writing) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_special_register(
@@ -1399,13 +1355,7 @@ impl OptionHost {
         error: bool,
     ) -> bool {
         unsafe {
-            crate::input::register::reovim_get_spec_reg(
-                reg,
-                output,
-                allocated,
-                error,
-                (*self.messages()).registers(),
-            )
+            crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_spec(reg, output, allocated, error)
         }
     }
     #[inline]
@@ -1415,22 +1365,16 @@ impl OptionHost {
         literal: bool,
         remcr: bool,
     ) -> bool {
-        unsafe {
-            crate::input::register::reovim_cmdline_paste_reg(
-                reg,
-                literal,
-                remcr,
-                (*self.messages()).registers(),
-            )
-        }
+        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_cmdline_paste(reg, literal, remcr) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_expression_register(&self) -> i32 {
-        unsafe { crate::input::register::reovim_get_expr_register((*self.messages()).registers()) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_expression_line(&self) -> *mut u8 {
-        unsafe { crate::input::register::reovim_get_expr_line((*self.messages()).registers()) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_expr_line() }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_save_batch(&self) -> i32 {

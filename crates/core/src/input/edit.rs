@@ -101,17 +101,9 @@ pub(crate) use crate::event::libuv_proc::retired::{
     reovim_event_runtime_host, reovim_rstream_host,
 };
 pub(crate) use crate::fold::retired::{reovim_fold_mutation_host, reovim_fold_query_host};
-use crate::value::mbyte::retired::reovim_input_unicode_raw_property;
-
-#[inline]
-pub(crate) fn pack_unicode_property(raw: u32) -> u32 {
-    (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
-}
-/// # Safety
-/// Native utf8proc supplies the pinned width/ambiguous/boundclass bitfield encoding.
-pub unsafe extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
-    unsafe { pack_unicode_property(reovim_input_unicode_raw_property(character)) }
-}
+#[allow(unused_imports)]
+pub(crate) use crate::value::mbyte::retired::pack_unicode_property;
+pub use crate::value::mbyte::retired::reovim_input_unicode_property;
 
 pub(crate) unsafe fn messages(_h: &EditHost) -> *const crate::message::Host {
     crate::input::input_hf::messages()

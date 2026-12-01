@@ -62,19 +62,6 @@ use crate::{
     highlight_group::{
         boundary::reovim_group_free_highlight, retired::reovim_highlight_group_boundary_host,
     },
-    input::{
-        buffer::{
-            reovim_close_all_scripts,
-            retired::{ResetRedobuff, reovim_input_buffer_host},
-        },
-        complete::{retired::reovim_complete_host, tail::reovim_free_insexpand_stuff},
-        edit::retired::entry_free_last_insert as free_last_insert,
-        init_history,
-        mapping::retired::map_clear_mode,
-        register::retired::{
-            entry_clear_registers as clear_registers, entry_set_expr_line as set_expr_line,
-        },
-    },
     lua::converter::executor::retired::nlua_free_all_mem,
     message::{
         reovim_clear_sb_text, reovim_msg_hist_clear, reovim_reset_last_sourcing,
@@ -98,6 +85,16 @@ use crate::{
     },
     tag::resources::reovim_tag_free_all as free_tag_stuff,
     upcalls_l5_edit::reovim_upcall_l5e_m_free_all as free_all_marks,
+    upcalls_l5_input::{
+        reovim_upcall_l5i_buf_close_all_scripts as close_all_scripts,
+        reovim_upcall_l5i_buf_reset_redobuff as ResetRedobuff,
+        reovim_upcall_l5i_compl_free_stuff as free_insexpand_stuff,
+        reovim_upcall_l5i_edit_free_last_insert as free_last_insert,
+        reovim_upcall_l5i_h_init as init_history,
+        reovim_upcall_l5i_map_clear_mode as map_clear_mode,
+        reovim_upcall_l5i_reg_clear as clear_registers,
+        reovim_upcall_l5i_reg_set_expr_line as set_expr_line,
+    },
     upcalls_l6_ui::{reovim_upcall_l6u_cl_free_all_mem, reovim_upcall_l6u_free_all_mem},
     value::{
         context::ctx_free_all, expression::evaluator::retired::eval_clear,
@@ -143,16 +140,8 @@ unsafe fn free_old_sub() {
 
 #[cfg(feature = "exitfree")]
 #[inline]
-unsafe fn free_insexpand_stuff() {
-    unsafe { reovim_free_insexpand_stuff(&raw const reovim_complete_host) }
-}
-
 #[cfg(feature = "exitfree")]
 #[inline]
-unsafe fn close_all_scripts() {
-    unsafe { reovim_close_all_scripts(&raw const reovim_input_buffer_host) }
-}
-
 #[cfg(feature = "exitfree")]
 #[inline]
 unsafe fn free_highlight() {

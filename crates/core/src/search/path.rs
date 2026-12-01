@@ -74,7 +74,10 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
         let mut include: Match = core::mem::zeroed();
         let mut define: Match = core::mem::zeroed();
         'compile: {
-            if kind != 3 && kind != 2 && !crate::input::complete::retired::compl_status_sol() {
+            if kind != 3
+                && kind != 2
+                && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
+            {
                 let pat = crate::allocation::xmalloc(len + 5).cast::<u8>();
                 let mut n = 0;
                 if whole {
@@ -287,7 +290,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         let mut start = ptr::null_mut();
                         let mut hit = false;
                         if define.prog.is_null() || defined {
-                            if defined || crate::input::complete::retired::compl_status_sol() {
+                            if defined
+                                || crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
+                            {
                                 start = skip_spaces(p);
                                 hit = s.compare_prefix(*s.ignorecase() != 0, start, pattern, len)
                                     == 0;
@@ -348,8 +353,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             let mut aux = start;
                             p = start;
                             'completion: {
-                                let compl_len = crate::input::complete::retired::ins_compl_len();
-                                if crate::input::complete::retired::compl_status_adding()
+                                let compl_len =
+                                    crate::upcalls_l5_input::reovim_upcall_l5i_compl_len();
+                                if crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_adding()
                                     && core::ffi::CStr::from_ptr(p.cast()).to_bytes().len()
                                         >= compl_len as usize
                                 {
@@ -357,12 +363,14 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     if super::retired::reovim_path_word_ptr(p) {
                                         break 'completion;
                                     }
-                                    p = crate::input::complete::retired::find_word_start(p);
+                                    p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(p);
                                 }
-                                p = crate::input::complete::retired::find_word_end(p);
+                                p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(
+                                    p,
+                                );
                                 let mut n = p.offset_from(aux) as usize;
                                 let mut continuation = false;
-                                if crate::input::complete::retired::compl_status_adding()
+                                if crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_adding()
                                     && n == compl_len as usize
                                 {
                                     ptr::copy_nonoverlapping(aux, h.io_buffer(), n);
@@ -383,8 +391,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                     }
                                     aux = skip_spaces(line);
                                     already = aux;
-                                    p = crate::input::complete::retired::find_word_start(aux);
-                                    p = crate::input::complete::retired::find_word_end(p);
+                                    p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(aux);
+                                    p = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(p);
                                     if p > aux {
                                         if *aux != b')' && *h.io_buffer().add(n - 1) != b'\t' {
                                             if *h.io_buffer().add(n - 1) != b' ' {
@@ -557,7 +565,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         }
                         if !define.prog.is_null()
                             || action != 5
-                            || crate::input::complete::retired::compl_status_sol()
+                            || crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
                             || *start == 0
                             || *start.add(crate::grapheme::reovim_utfc_ptr2len(
                                 start,
@@ -573,7 +581,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 if action == 5 {
                     super::retired::reovim_path_keys();
                 }
-                if *r.got_int() || crate::input::complete::retired::ins_compl_interrupted() {
+                if *r.got_int() || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted() {
                     break;
                 }
                 while !active.is_empty() && already.is_null() {
@@ -624,7 +632,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     );
                 }
             } else if !found && action != 5 && !silent {
-                if *r.got_int() || crate::input::complete::retired::ins_compl_interrupted() {
+                if *r.got_int() || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted() {
                     s.search_error(1, ptr::null());
                 } else {
                     super::retired::reovim_path_ui(

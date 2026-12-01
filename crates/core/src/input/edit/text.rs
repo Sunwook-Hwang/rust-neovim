@@ -282,18 +282,7 @@ text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
  if (*prompt_start()).line==(*super::cursor(e)).line{(*super::cursor(e)).col=(*super::cursor(e)).col.max((*prompt_start()).col);}
  check_cursor(*crate::input::buffer::buffer_hf::current_window());
 });
-#[repr(C)]
-pub struct CharacterSizeContext {
-    pub window: *mut core::ffi::c_void,
-    pub line: *mut u8,
-    pub tabstop: bool,
-    pub indent_width: i32,
-    pub virtual_row: i32,
-    pub left_width: i32,
-    pub right_width: i32,
-    pub maximum_head: i32,
-    pub iterator: [crate::decoration::MarkIter; 1],
-}
+pub use crate::decoration::CharacterSizeContext;
 text!(reovim_ins_copychar,(line_number:i32)->i32,_h,{
  let e=&crate::input::edit::retired::reovim_edit_host;let _b=&*crate::input::edit::edit_hf::buffers();
  if line_number<1||line_number>*super::buffer(e).add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>(){crate::input::edit::movement::beep(COPY_BEEP);return 0;}

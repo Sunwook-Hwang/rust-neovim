@@ -26,7 +26,7 @@ unsafe fn error(code: i32) {
             c"E714: List required".as_ptr().cast()
         };
         let m = &raw const super::retired::reovim_message_core_host;
-        crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(msg), m);
+        crate::message::reovim_emsg(msg, m);
     }
 }
 // Immutable literal hashes avoid recomputation; table and values stay live.

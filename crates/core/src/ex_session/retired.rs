@@ -69,9 +69,9 @@ pub(super) unsafe fn apply_autocmds(
 pub(super) use crate::ffi::libc_ext::fclose;
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 use crate::fold::retired::entry_put_folds as put_folds;
-use crate::input::mapping::retired::makemap;
 pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::paths::retired::entry_vim_full_name as vim_FullName;
+use crate::upcalls_l5_input::reovim_upcall_l5i_map_makemap as makemap;
 use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 
 pub(super) use crate::profile_retired::hash_removed;

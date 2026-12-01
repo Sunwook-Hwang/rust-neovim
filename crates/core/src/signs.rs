@@ -132,10 +132,6 @@ impl Host {
         (&raw const retired::reovim_window_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn motion(&self) -> *const crate::input::edit::motion::MotionHost {
-        (&raw const retired::reovim_insert_motion_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn services(&self) -> *const crate::command::services::ServiceHost {
         (&raw const retired::reovim_ex_service_host).cast()
     }
@@ -1164,7 +1160,7 @@ unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) ->
                 .cast::<value::mbyte::Position>())
             .line = line;
             crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(window);
-            crate::input::edit::motion::reovim_beginline(1, h.motion());
+            crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1);
         } else {
             let name = *buffer.cast::<u8>().add(BUFFER_NAME).cast::<*const u8>();
             if name.is_null() {
@@ -1213,7 +1209,7 @@ unsafe fn report_sign_error(code: i32, text: *const u8, h: &Host) {
             .cast::<crate::message::Host>();
         let format = *h.error_texts().add(code as usize);
         if matches!(code, 2 | 4..=8 | 13) {
-            crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(format), m);
+            crate::message::reovim_emsg(format, m);
         } else {
             crate::message::typed_error(format, text, false, m);
         }
@@ -1259,9 +1255,7 @@ unsafe fn show_message(
     unsafe {
         let m = &*(&raw const crate::message::retired::reovim_message_core_host)
             .cast::<crate::message::Host>();
-        let translated = |index: usize| {
-            (crate::input::prompt::prompt_hf::translate)(*h.message_formats().add(index))
-        };
+        let translated = |index: usize| *h.message_formats().add(index);
         match code {
             0 => crate::message::reovim_msg_puts_title(translated(0), m),
             1 => crate::message::reovim_msg_putchar(10, m),

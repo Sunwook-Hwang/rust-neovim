@@ -97,14 +97,14 @@ impl RegexHost {
     #[inline]
     pub(crate) unsafe fn message(&self, msg: *const u8) {
         unsafe {
-            let translated = (crate::input::prompt::prompt_hf::translate)(msg);
+            let translated = msg;
             crate::message::reovim_emsg(translated, &raw const reovim_message_core_host);
         }
     }
     #[inline]
     pub(crate) unsafe fn message_arg(&self, msg: *const u8, arg: *const u8) {
         unsafe {
-            let translated = (crate::input::prompt::prompt_hf::translate)(msg);
+            let translated = msg;
             snprintf(
                 reovim_message_core_host.error_buffer(),
                 reovim_message_core_host.io_capacity(),
@@ -118,11 +118,9 @@ impl RegexHost {
     pub(crate) unsafe fn switch_message(&self, pat: *const u8) {
         unsafe {
             crate::message::reovim_verbose_enter(&raw const reovim_message_core_host);
-            let msg = (crate::input::prompt::prompt_hf::translate)(
-                c"Switching to backtracking RE engine for pattern: "
-                    .as_ptr()
-                    .cast(),
-            );
+            let msg = c"Switching to backtracking RE engine for pattern: "
+                .as_ptr()
+                .cast();
             crate::message::reovim_msg_puts(msg, &raw const reovim_message_core_host);
             crate::message::reovim_msg_puts(pat, &raw const reovim_message_core_host);
             crate::message::reovim_verbose_leave(&raw const reovim_message_core_host);
@@ -131,7 +129,7 @@ impl RegexHost {
     #[inline]
     pub(crate) unsafe fn internal_message(&self, msg: *const u8) {
         unsafe {
-            let translated = (crate::input::prompt::prompt_hf::translate)(msg);
+            let translated = msg;
             crate::message::reovim_iemsg(translated, &raw const reovim_message_core_host);
         }
     }
@@ -5951,7 +5949,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_class(p: *const u8, buf: *const c_v
         crate::unicode::reovim_mb_class(
             p,
             chartab,
-            crate::input::edit::reovim_input_unicode_property,
+            crate::value::mbyte::retired::reovim_input_unicode_property,
         )
     }
 }
@@ -6011,7 +6009,7 @@ pub(crate) unsafe extern "C" fn reovim_regex_virtual_width(
     col: i32,
 ) -> i32 {
     unsafe {
-        let mut csarg: crate::input::edit::text::CharacterSizeContext = core::mem::zeroed();
+        let mut csarg: crate::decoration::CharacterSizeContext = core::mem::zeroed();
         let cstype = crate::upcalls_l5_cursor::reovim_upcall_l5c_init_charsize_arg(
             (&raw mut csarg).cast(),
             win,

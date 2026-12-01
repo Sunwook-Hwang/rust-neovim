@@ -1008,8 +1008,8 @@ unsafe fn cstr_as_string(text: *const u8) -> ApiString {
         size: s.size,
     }
 }
-use crate::input::digraph::reovim_keymap_init as keymap_init;
-use crate::input::mapping::retired::langmap_adjust_mb;
+use crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init as keymap_init;
+use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_adjust_mb as langmap_adjust_mb;
 pub(crate) unsafe fn msg_puts(text: *const u8) {
     unsafe {
         crate::message::reovim_msg_puts(

@@ -1386,3 +1386,12 @@ pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) ->
         )
     }
 }
+
+pub(crate) fn pack_unicode_property(raw: u32) -> u32 {
+    (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
+}
+
+pub unsafe extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
+    // SAFETY: delegates to L1 raw unicode property lookup with pure bit packing.
+    unsafe { pack_unicode_property(reovim_input_unicode_raw_property(character)) }
+}

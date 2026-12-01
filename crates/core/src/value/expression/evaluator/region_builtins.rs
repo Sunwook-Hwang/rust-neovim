@@ -3,7 +3,7 @@
 use self::region_builtins_funcs_retired::*;
 use super::super::text::TextHost;
 use super::*;
-use crate::input::{buffer::OperatorArguments, register::BlockDefinition};
+use crate::value::abi_types::{BlockDefinition, OperatorArguments};
 use crate::value::{
     builtin::BuiltinHost,
     mbyte::{self, MbyteHost},

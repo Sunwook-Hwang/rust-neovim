@@ -178,10 +178,10 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
    abort=abort || set_ref_in_item(buffer.add(BUFFER_OFFSETS[1]).cast(),id,ptr::null_mut(),ptr::null_mut());
    for offset in &BUFFER_OFFSETS[2..9]{abort=abort || callback(buffer.add(*offset).cast(),id,ptr::null_mut(),ptr::null_mut());}
    let cpt=pointer_at(buffer,BUFFER_OFFSETS[9]).cast::<Callback>();
-   if !abort && !cpt.is_null(){abort=abort || crate::input::complete::retired::set_ref_in_cpt_callbacks(cpt.cast(),*buffer.add(BUFFER_OFFSETS[10]).cast::<i32>(),id);}
+   if !abort && !cpt.is_null(){abort=abort || crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_cpt(cpt.cast(),*buffer.add(BUFFER_OFFSETS[10]).cast::<i32>(),id);}
    buffer=pointer_at(buffer,BUFFER_OFFSETS[0]);
   }
-  abort = abort || crate::input::complete::retired::set_ref_in_insexpand_funcs(id);
+  abort = abort || crate::upcalls_l5_input::reovim_upcall_l5i_compl_set_ref_funcs(id);
   abort = abort || hosts::set_ref_in_opfunc(id);
   abort = abort || crate::tag::retired::set_ref_in_tagfunc(id);
   abort = abort || hosts::set_ref_in_findfunc(id);

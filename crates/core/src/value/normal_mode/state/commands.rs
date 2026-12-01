@@ -169,10 +169,11 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
 }
 export!(reovim_normal_get_additional_char,normal_get_additional_char,(s:*mut NormalState)->());
 
-unsafe fn reset_register(h: &NormalHost) {
+unsafe fn reset_register(_h: &NormalHost) {
     unsafe {
-        let reg =
-            crate::input::register::reovim_get_default_register_name((*h.messages()).registers());
+        let reg = crate::input::register::reovim_get_default_register_name(
+            crate::input::hosts::register(),
+        );
         crate::value::normal_mode::retired::set_reg_var(reg);
     }
 }

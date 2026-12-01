@@ -31,11 +31,11 @@ use crate::completion::user_context::{
 };
 use crate::decoration::{ApiDict, ApiString};
 use crate::garray::GArray;
-pub(in crate::completion) use crate::input::mapping::retired::set_context_in_map_cmd;
 pub(in crate::completion) use crate::keycodes::retired::entry_replace_termcodes as replace_termcodes;
 pub(in crate::completion) use crate::menu::retired::set_context_in_menu_cmd;
 pub(in crate::completion) use crate::message::{emsg, msg_putchar};
 use crate::startup::globals_retired;
+pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_map_set_context as set_context_in_map_cmd;
 pub(in crate::completion) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 use crate::value::expression::evaluator::parser::ScriptContext;
 pub(in crate::completion) use crate::value::mbyte::retired::utfc_ptr2len;

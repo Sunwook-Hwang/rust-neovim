@@ -998,12 +998,11 @@ unsafe fn redirect(text: *const u8, maximum: isize, h: &Host) {
                     );
                 }
                 if *h.redirect_register() != 0 {
-                    crate::input::register::reovim_write_reg_contents(
+                    crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
                         *h.redirect_register(),
                         c" ".as_ptr().cast(),
                         1,
                         1,
-                        h.registers(),
                     );
                 } else if *h.redirect_variable() {
                     crate::value::expression::evaluator::parser::reovim_var_redir_str(
@@ -1029,12 +1028,11 @@ unsafe fn redirect(text: *const u8, maximum: isize, h: &Host) {
             crate::garray::reovim_ga_concat_len(h.arrays(), *h.capture(), text, length);
         }
         if *h.redirect_register() != 0 {
-            crate::input::register::reovim_write_reg_contents(
+            crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(
                 *h.redirect_register(),
                 cursor,
                 length as isize,
                 1,
-                h.registers(),
             );
         }
         if *h.redirect_variable() {
@@ -1729,18 +1727,16 @@ unsafe fn more_message(full: bool, h: &Host) {
         crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start(h.view(), *h.rows() - 1);
         let mut len = crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
             0,
-            (crate::input::prompt::prompt_hf::translate)(c"-- More --".as_ptr().cast()),
+            c"-- More --".as_ptr().cast(),
             -1,
             attr,
         );
         if full {
             len += crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
                 len,
-                (crate::input::prompt::prompt_hf::translate)(
-                    c" SPACE/d/j: screen/page/line down, b/u/k: up, q: quit "
-                        .as_ptr()
-                        .cast(),
-                ),
+                c" SPACE/d/j: screen/page/line down, b/u/k: up, q: quit "
+                    .as_ptr()
+                    .cast(),
                 -1,
                 attr,
             );
@@ -1782,7 +1778,7 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
             }
         }
         *h.state() = retired::MODE_ASKMORE;
-        (*h.prompt_input()).set_mouse();
+        h.set_mouse();
         if typed == 0 {
             more_message(false, h);
         }
@@ -1792,7 +1788,7 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
                 used = 0;
                 c
             } else {
-                crate::input::prompt::reovim_get_keystroke(*h.resize_events(), h.prompt_input())
+                crate::upcalls_l5_input::reovim_upcall_l5i_prompt_get_keystroke(*h.resize_events())
             };
             let mut scroll;
             if code == 8
@@ -1934,7 +1930,7 @@ unsafe fn more_prompt(typed: i32, h: &Host) -> bool {
         *h.clear_command() = false;
         *h.mode_displayed() = false;
         *h.state() = old_state;
-        (*h.prompt_input()).set_mouse();
+        h.set_mouse();
         if *h.quit_more() {
             *h.message_row() = *h.rows() - 1;
             *h.column() = 0;
@@ -2359,17 +2355,10 @@ unsafe fn hit_return(newline: bool, h: &Host) {
         }
         *h.more() = 0;
         if *h.interrupt() {
-            puts(
-                (crate::input::prompt::prompt_hf::translate)(c"Interrupt: ".as_ptr().cast()),
-                0,
-                false,
-                h,
-            );
+            puts(c"Interrupt: ".as_ptr().cast(), 0, false, h);
         }
         puts(
-            (crate::input::prompt::prompt_hf::translate)(
-                c"Press ENTER or type command to continue".as_ptr().cast(),
-            ),
+            c"Press ENTER or type command to continue".as_ptr().cast(),
             retired::HLF_R,
             false,
             h,
@@ -2386,12 +2375,11 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(retired::REDRAW_KINDS[1]);
         }
         if *h.ui_ext().add(4) {
-            crate::input::prompt::reovim_prompt_for_input(
+            crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
                 c"Press any key to continue".as_ptr().cast_mut().cast(),
                 retired::HLF_M,
                 true,
                 ptr::null_mut(),
-                h.prompt_input(),
             );
             return;
         }
@@ -2402,7 +2390,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             return;
         }
         *h.wait_return() = true;
-        if *crate::input::prompt::prompt_hf::no_wait() != 0 {
+        if *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() != 0 {
             if !*h.exmode() {
                 *h.command_row() = *h.message_row();
             }
@@ -2423,7 +2411,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
             code = 13;
         } else {
             *h.state() = retired::MODE_HITRETURN;
-            (*h.prompt_input()).set_mouse();
+            h.set_mouse();
             *h.command_row() = *h.message_row();
             if *h.need_timestamps() {
                 crate::upcalls_l2::reovim_upcall_l2_check_timestamps(0);
@@ -2440,10 +2428,11 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                     let interrupted = *h.interrupt();
                     *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() += 1;
                     *(&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>() += 1;
-                    let saved_recording = *crate::input::register::reg_hf::recording();
+                    let saved_recording =
+                        *(&raw mut crate::startup::globals_retired::reg_recording).cast::<i32>();
                     let saved_output = *(&raw const crate::startup::globals_retired::scriptout)
                         .cast::<*mut c_void>();
-                    *crate::input::register::reg_hf::recording() = 0;
+                    *(&raw mut crate::startup::globals_retired::reg_recording).cast::<i32>() = 0;
                     *(&raw const crate::startup::globals_retired::scriptout)
                         .cast::<*mut c_void>()
                         .cast_mut() = ptr::null_mut();
@@ -2453,7 +2442,8 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                     }
                     *(&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>() -= 1;
                     *(&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>() -= 1;
-                    *crate::input::register::reg_hf::recording() = saved_recording;
+                    *(&raw mut crate::startup::globals_retired::reg_recording).cast::<i32>() =
+                        saved_recording;
                     *(&raw const crate::startup::globals_retired::scriptout)
                         .cast::<*mut c_void>()
                         .cast_mut() = saved_output;
@@ -2519,7 +2509,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
         }
         let temporary_state = *h.state();
         *h.state() = old_state;
-        (*h.prompt_input()).set_mouse();
+        h.set_mouse();
         check(h);
         *h.wait_return() = false;
         *h.did_wait() = true;
@@ -2584,8 +2574,7 @@ unsafe fn error_source(h: &Host) -> *mut u8 {
             } else {
                 owned
             };
-            let format =
-                (crate::input::prompt::prompt_hf::translate)(c"Error in %s:".as_ptr().cast());
+            let format = c"Error in %s:".as_ptr().cast();
             let capacity = crate::garray::string_len(name) + crate::garray::string_len(format) + 1;
             let buffer = (*h.allocation()).malloc(capacity).cast::<u8>();
             snprintf(buffer, capacity, format, name);
@@ -2601,7 +2590,7 @@ unsafe fn error_line(h: &Host) -> *mut u8 {
             && (other_source(h) || (*source_frame(h)).line != *h.last_source_line())
             && (*source_frame(h)).line != 0
         {
-            let format = (crate::input::prompt::prompt_hf::translate)(c"line %4d:".as_ptr().cast());
+            let format = c"line %4d:".as_ptr().cast();
             let capacity = 20 + crate::garray::string_len(format);
             let buffer = (*h.allocation()).malloc(capacity).cast::<u8>();
             snprintf(buffer, capacity, format, (*source_frame(h)).line);
@@ -2616,7 +2605,7 @@ unsafe fn source(highlight: i32, h: &Host) {
             return;
         }
         *h.source_recursive() = true;
-        *crate::input::prompt::prompt_hf::no_wait() += 1;
+        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
         let text = error_source(h);
         if !text.is_null() {
             *h.scroll() = 1;
@@ -2640,7 +2629,7 @@ unsafe fn source(highlight: i32, h: &Host) {
                 }
             }
         }
-        *crate::input::prompt::prompt_hf::no_wait() -= 1;
+        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
         *h.source_recursive() = false;
     }
 }
@@ -2823,14 +2812,12 @@ unsafe fn increment_scrolled(h: &Host) {
             let mut owned = ptr::null_mut::<u8>();
             let length;
             if text.is_null() {
-                text = (crate::input::prompt::prompt_hf::translate)(c"Unknown".as_ptr().cast())
-                    .cast_mut();
+                text = c"Unknown".as_ptr().cast::<u8>().cast_mut();
                 length = crate::garray::string_len(text);
             } else {
                 let capacity = crate::garray::string_len(text) + 40;
                 owned = (*h.allocation()).malloc(capacity).cast();
-                let format =
-                    (crate::input::prompt::prompt_hf::translate)(c"%s line %lld".as_ptr().cast());
+                let format = c"%s line %lld".as_ptr().cast();
                 let mut args = [
                     crate::value::Value {
                         kind: 2,
@@ -3018,7 +3005,7 @@ unsafe fn multihl(
             *clear = true;
             return id;
         }
-        *crate::input::prompt::prompt_hf::no_wait() += 1;
+        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
         start(h);
         if *h.silent() == 0 {
             clear_eos(h);
@@ -3053,7 +3040,7 @@ unsafe fn multihl(
         }
         *h.skip_flush() = false;
         *h.multihl() = 0;
-        *crate::input::prompt::prompt_hf::no_wait() -= 1;
+        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
         end(h);
         if updated && !(history && chunks.size != 0) {
             free_highlighted(chunks, h);
@@ -3176,7 +3163,7 @@ unsafe fn history_command(
         }
         if *(*command).arg != 0 {
             error(
-                (crate::input::prompt::prompt_hf::translate)(h.invalid_argument()),
+                h.invalid_argument(),
                 c"emsg".as_ptr().cast(),
                 h.error_highlight(),
                 false,
@@ -3279,7 +3266,7 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool, h: &Host) {
         }
         let saved = *h.history_off();
         *h.history_off() = !history;
-        *crate::input::prompt::prompt_hf::no_wait() += 1;
+        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
         crate::value::expression::evaluator::reovim_set_vim_var_string(
             h.evaluator(),
             h.warning_index(),
@@ -3298,7 +3285,7 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool, h: &Host) {
         *h.did_out() = false;
         *h.nowait() = true;
         *h.column() = 0;
-        *crate::input::prompt::prompt_hf::no_wait() -= 1;
+        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
         *h.history_off() = saved;
     }
 }
@@ -3511,7 +3498,7 @@ unsafe fn dialog(
         let saved_silent = *h.silent();
         let old_state = *h.state();
         *h.silent() = 0;
-        *crate::input::prompt::prompt_hf::no_wait() += 1;
+        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
         let hotkeys = show_dialog(text, buttons, default, h);
         let result;
         loop {
@@ -3521,12 +3508,11 @@ unsafe fn dialog(
                 result = default;
                 break;
             }
-            let code = crate::input::prompt::reovim_prompt_for_input(
+            let code = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
                 *h.confirm_buttons(),
                 retired::HLF_M,
                 true,
                 ptr::null_mut(),
-                h.prompt_input(),
             );
             if matches!(code, 13 | 0) {
                 result = default;
@@ -3568,8 +3554,8 @@ unsafe fn dialog(
         *h.confirm_text() = ptr::null_mut();
         *h.silent() = saved_silent;
         *h.state() = old_state;
-        (*h.prompt_input()).set_mouse();
-        *crate::input::prompt::prompt_hf::no_wait() -= 1;
+        h.set_mouse();
+        *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
         *h.wait_return() = false;
         *h.error_displayed() = false;
         *h.command_row() = *h.message_row();
@@ -3588,13 +3574,7 @@ unsafe fn yesno(text: *const u8, default: i32, kind: usize, h: &Host) -> i32 {
             1 => c"&Yes\n&No\n&Cancel",
             _ => c"&Yes\n&No\nSave &All\n&Discard All\n&Cancel",
         };
-        let result = dialog(
-            text,
-            (crate::input::prompt::prompt_hf::translate)(labels.as_ptr().cast()),
-            default,
-            false,
-            h,
-        );
+        let result = dialog(text, labels.as_ptr().cast(), default, false, h);
         match result {
             1 => retired::DIALOG_RESULTS[0],
             2 => retired::DIALOG_RESULTS[1],
@@ -3910,7 +3890,6 @@ pub(crate) unsafe fn typed_error_value(
         if error_not_now(h) {
             return;
         }
-        let format = (crate::input::prompt::prompt_hf::translate)(format);
         typed_format(h.error_buffer(), h.io_capacity(), format, value, h);
         error(
             h.error_buffer(),
@@ -3958,8 +3937,7 @@ unsafe fn more_lines(n: i32, h: &Host) {
             h,
         );
         if *h.interrupt() {
-            let suffix =
-                (crate::input::prompt::prompt_hf::translate)(c" (Interrupted)".as_ptr().cast());
+            let suffix = c" (Interrupted)".as_ptr().cast();
             let used = crate::garray::string_len(h.line_buffer());
             let copied = crate::garray::string_len(suffix).min(retired::MSG_BUF_LEN - 1 - used);
             ptr::copy_nonoverlapping(suffix, h.line_buffer().add(used), copied);

@@ -37,7 +37,6 @@ pub(super) use crate::command::ex_cmds_retired::{reovim_printing_host, reovim_wr
 pub(super) use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_ex_setting_host};
 pub(super) use crate::completion::ex_getln_retired::reovim_command_boundary_host;
 pub(super) use crate::decoration_provider::reovim_message_core_host;
-pub(super) use crate::input::complete::retired::reovim_complete_host;
 pub(super) use crate::paths::retired::{
     entry_path_full_compare as path_full_compare, entry_simplify_filename as simplify_filename,
 };

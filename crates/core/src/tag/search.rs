@@ -177,12 +177,7 @@ pub(crate) unsafe fn reovim_tag_find(
             if !(*s).stop {
                 if !(*s).opened && flags & 32 != 0 {
                     let m = &raw const super::retired::reovim_message_core_host;
-                    crate::message::reovim_emsg(
-                        (crate::input::prompt::prompt_hf::translate)(
-                            c"E433: No tags file".as_ptr().cast(),
-                        ),
-                        m,
-                    );
+                    crate::message::reovim_emsg(c"E433: No tags file".as_ptr().cast(), m);
                 }
                 result = 1;
             }

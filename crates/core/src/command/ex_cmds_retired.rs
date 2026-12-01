@@ -365,7 +365,6 @@ pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline
 
 pub(super) use crate::autocmd::retired::augroup_exists;
 pub(super) use crate::foundations::cmdhist_retired::entry_add_to_history as add_to_history;
-pub(super) use crate::input::digraph::retired::get_digraph_for_char;
 pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
 #[cfg(any(target_os = "macos", windows))]
 use crate::paths::retired::entry_path_fix_case as path_fix_case;
@@ -375,6 +374,7 @@ pub(super) use crate::search::patterns::retired::entry_save_re_pat as save_re_pa
 pub(super) use crate::storage::buffer_retired::bt_help;
 pub(super) use crate::storage::memline::native::makeswapname;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get_for_char as get_digraph_for_char;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
@@ -406,8 +406,6 @@ pub(super) use crate::arglist::retired::set_arglist;
 use crate::autocmd::retired::apply_autocmds_retval;
 pub(super) use crate::autocmd::retired::do_doautocmd;
 pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
-pub(super) use crate::input::digraph::retired::keymap_init;
-pub(super) use crate::input::prompt::retired::prompt_for_input;
 pub(super) use crate::quickfix::retired::ex_cc;
 pub(super) use crate::quickfix::retired::ex_cnext;
 pub(super) use crate::search::patterns::retired::entry_search_regcomp as search_regcomp;
@@ -420,6 +418,8 @@ pub(super) use crate::storage::buffer_retired::fileinfo as fileinfo_unwind;
 pub(super) use crate::storage::buffer_retired::no_write_message;
 pub(super) use crate::storage::buffer_retired::no_write_message_buf;
 pub(super) use crate::storage::buffer_retired::setaltfname;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init as keymap_init;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
 pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 
 #[inline]

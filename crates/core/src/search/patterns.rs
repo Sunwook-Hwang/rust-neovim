@@ -581,7 +581,7 @@ unsafe fn search_for_exact_line(
 ) -> i32 {
     unsafe {
         let mut start = 0;
-        let len = crate::input::complete::retired::ins_compl_len();
+        let len = crate::upcalls_l5_input::reovim_upcall_l5i_compl_len();
         let lines = || ptr::read(buf.cast::<u8>().add(BUF_LINES).cast::<i32>());
         if lines() == 0 {
             return 0;
@@ -617,8 +617,8 @@ unsafe fn search_for_exact_line(
                 p = p.add(1);
             }
             (*pos).col = p.offset_from(line) as i32;
-            if crate::input::complete::retired::compl_status_adding()
-                && !crate::input::complete::retired::compl_status_sol()
+            if crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_adding()
+                && !crate::upcalls_l5_input::reovim_upcall_l5i_compl_status_sol()
             {
                 if h.compare(*h.ignorecase() != 0, p, pat) == 0 {
                     return 1;

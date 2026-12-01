@@ -8,10 +8,10 @@ use crate::upcalls_l5_edit::{
 use crate::{
     allocation::xmalloc,
     garray::array_host,
-    input::register::op_global_reg_iter,
     maps::{self, Map, Set},
     os_time::reovim_os_time as os_time,
     storage::buffer::{bt_quickfix, bt_terminal},
+    upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter,
     value::{
         DictItem, Value,
         expression::evaluator::{parser::direct::var_flavour, vars::get_globvar_ht},
@@ -266,10 +266,15 @@ pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Ent
     unsafe {
         let mut iter = ptr::null();
         loop {
-            let mut r = MaybeUninit::uninit();
+            let mut r = MaybeUninit::<crate::value::abi_types::YankRegister>::uninit();
             let mut name = 0;
             let mut unnamed = false;
-            iter = op_global_reg_iter(iter, &raw mut name, r.as_mut_ptr(), &raw mut unnamed);
+            iter = reovim_upcall_l5i_reg_op_global_iter(
+                iter,
+                &raw mut name,
+                r.as_mut_ptr().cast(),
+                &raw mut unnamed,
+            );
             if name == 0 {
                 break;
             }

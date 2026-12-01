@@ -226,13 +226,13 @@ pub(super) unsafe extern "C" fn reovim_userfunc_completion_context(context: *mut
 pub(super) use crate::completion::ex_getln_retired::{
     c_getcmdline as getcmdline, c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append,
 };
-pub(super) use crate::input::complete::retired::ins_compl_active;
 pub(super) use crate::profile_retired::{
     prof_def_func, profile_end, profile_start, profile_sub_wait, script_prof_restore,
     script_prof_save,
 };
 pub(super) use crate::runtime::reovim_estack_pop as estack_pop;
 pub(super) use crate::text::vim_strsize;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
 
 pub(super) unsafe extern "C" fn saveRedobuff(save_redo: *mut SavedRedo) {
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_save_redobuff(save_redo.cast()) }

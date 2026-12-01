@@ -4643,7 +4643,7 @@ internal!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, h, {
             21 => { if reovim_may_do_command_line_next_incsearch(state_load(h,state,2),state_load(h,state,9),search,key==7,h)==0 { return reovim_command_line_not_changed(state,h); } }
             22 => {
                 *state_field::<bool>(h,state,10)=true;reovim_putcmdline(b'^' as i8,true,h);
-                let character=crate::input::edit::retired::entry_get_literal(*h.cmdline_modifier_mask() & 2!=0);*state_field::<i32>(h,state,3)=character;
+                let character=crate::upcalls_l5_input::reovim_upcall_l5i_edit_get_literal(*h.cmdline_modifier_mask() & 2!=0);*state_field::<i32>(h,state,3)=character;
                 *state_field::<bool>(h,state,25)=false;*command_field::<i32>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),20)=0;
                 if crate::value::mbyte::retired::utf_iscomposing_first(character) && !*h.cmdline_silent() {
                     if crate::options::retired::cmdline_external_ui() { reovim_unputcmdline(h); }

@@ -4,28 +4,11 @@ pub mod put;
 pub mod retired;
 use super::InputHost;
 use crate::decoration::ApiString;
+pub use crate::value::abi_types::{BlockDefinition, YankRegister};
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct YankRegister {
-    pub lines: *mut ApiString,
-    pub count: usize,
-    pub motion: i32,
-    pub width: i32,
-    pub timestamp: u64,
-    pub additional: *mut c_void,
-}
-#[repr(C)]
-pub struct BlockDefinition {
-    pub start_spaces: i32,
-    pub end_spaces: i32,
-    pub text_length: i32,
-    pub text: *mut u8,
-    pub remaining_fields: [i32; 10],
-}
 pub(crate) const ALTERNATE_NUMBER_OFFSET: usize = 768;
 pub(crate) const BUFFER_NUMBER_OFFSET: usize = 0;
 pub(crate) const FILENAME_OFFSET: usize = 176;
@@ -1084,7 +1067,7 @@ export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
 });
 
 pub(crate) unsafe fn get_default_register_name() -> i32 {
-    unsafe { reovim_get_default_register_name(crate::host_tables::register()) }
+    unsafe { reovim_get_default_register_name(crate::input::hosts::register()) }
 }
 
 pub(crate) unsafe fn op_global_reg_iter(
@@ -1099,15 +1082,15 @@ pub(crate) unsafe fn op_global_reg_iter(
             name,
             output,
             unnamed,
-            crate::host_tables::register(),
+            crate::input::hosts::register(),
         )
     }
 }
 
 pub(crate) unsafe fn op_reg_get(name: i8) -> *const YankRegister {
-    unsafe { reovim_op_reg_get(name, crate::host_tables::register()) }
+    unsafe { reovim_op_reg_get(name, crate::input::hosts::register()) }
 }
 
 pub(crate) unsafe fn op_reg_set(name: i8, value: YankRegister, unnamed: bool) -> bool {
-    unsafe { reovim_op_reg_set(name, value, unnamed, crate::host_tables::register()) }
+    unsafe { reovim_op_reg_set(name, value, unnamed, crate::input::hosts::register()) }
 }

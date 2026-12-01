@@ -76,7 +76,10 @@ unsafe fn ml_append(line: i32, text: *const u8, length: i32, newfile: bool) -> i
 }
 #[inline]
 unsafe fn buf_prompt_text(buf: *mut c_void) -> *const u8 {
-    unsafe { crate::input::edit::retired::entry_buf_prompt_text(buf.cast_const()).cast_const() }
+    unsafe {
+        crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(buf.cast_const())
+            .cast_const()
+    }
 }
 #[inline]
 unsafe fn ml_replace_buf(

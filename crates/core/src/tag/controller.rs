@@ -72,13 +72,11 @@ unsafe fn formatted(m: *const crate::message::Host, code: i32, name: *const u8) 
             } else {
                 c"E429: File \"%s\" does not exist".as_ptr().cast()
             };
-            let fmt = (crate::input::prompt::prompt_hf::translate)(raw);
+            let fmt = raw;
             snprintf((*m).error_buffer(), (*m).io_capacity(), fmt, arg);
             crate::message::reovim_semsg(m);
         } else {
-            let fmt = (crate::input::prompt::prompt_hf::translate)(
-                c"File \"%s\" does not exist".as_ptr().cast(),
-            );
+            let fmt = c"File \"%s\" does not exist".as_ptr().cast();
             snprintf((*m).io_buffer(), (*m).io_capacity(), fmt, arg);
             crate::message::reovim_smsg(0, m);
         }
@@ -521,12 +519,11 @@ pub(crate) unsafe fn reovim_tag_control(
                         current = 0;
                     }
                     if choose {
-                        let n = crate::input::prompt::reovim_prompt_for_input(
+                        let n = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
                             ptr::null_mut(),
                             0,
                             false,
                             ptr::null_mut(),
-                            (*message).prompt_input(),
                         );
                         if n <= 0 || n > (*cache).count || *(*message).interrupt() {
                             if use_stack {

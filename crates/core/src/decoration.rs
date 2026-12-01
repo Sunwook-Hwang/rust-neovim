@@ -3367,3 +3367,16 @@ mod layout_tests {
         assert!(unsafe { reovim_render_layout_inlinedecoration(buf.as_mut_ptr(), buf.len()) } >= 2);
     }
 }
+
+#[repr(C)]
+pub struct CharacterSizeContext {
+    pub window: *mut c_void,
+    pub line: *mut u8,
+    pub tabstop: bool,
+    pub indent_width: i32,
+    pub virtual_row: i32,
+    pub left_width: i32,
+    pub right_width: i32,
+    pub maximum_head: i32,
+    pub iterator: [MarkIter; 1],
+}

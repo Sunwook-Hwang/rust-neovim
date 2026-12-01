@@ -4,6 +4,7 @@ use core::ffi::c_void;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
+type CV = *const c_void;
 type U = *const u8;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
@@ -87,4 +88,115 @@ unsafe extern "C-unwind" {
     pub(crate) fn reovim_upcall_l5i_os_stop();
     pub(crate) fn reovim_upcall_l5i_buf_reset_redobuff();
     pub(crate) fn reovim_upcall_l5i_buf_append_char_redobuff(a: N);
+
+    // C6a-4: complete, digraph, prompt, mapping, register, edit, history, buffer/os
+    pub(crate) fn reovim_upcall_l5i_compl_active() -> B;
+    pub(crate) fn reovim_upcall_l5i_compl_ctrl_x_mode() -> N;
+    pub(crate) fn reovim_upcall_l5i_compl_find_line_end(a: *mut u8) -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_compl_find_word_start(a: *mut u8) -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_compl_find_word_end(a: *mut u8) -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_compl_set_cpt_callbacks(a: V) -> N;
+    pub(crate) fn reovim_upcall_l5i_compl_set_buflocal_cpt(a: V);
+    pub(crate) fn reovim_upcall_l5i_compl_set_buflocal_cfu(a: V);
+    pub(crate) fn reovim_upcall_l5i_compl_set_buflocal_ofu(a: V);
+    pub(crate) fn reovim_upcall_l5i_compl_status_sol() -> B;
+    pub(crate) fn reovim_upcall_l5i_compl_len() -> N;
+    pub(crate) fn reovim_upcall_l5i_compl_status_adding() -> B;
+    pub(crate) fn reovim_upcall_l5i_compl_interrupted() -> B;
+    pub(crate) fn reovim_upcall_l5i_compl_ctrl_x_not_default() -> B;
+    pub(crate) fn reovim_upcall_l5i_compl_add_infercase(
+        a: *mut u8,
+        b: N,
+        c: B,
+        d: *mut u8,
+        e: N,
+        f: B,
+        g: N,
+    ) -> N;
+    pub(crate) fn reovim_upcall_l5i_compl_check_keys(a: N, b: B);
+    pub(crate) fn reovim_upcall_l5i_compl_free_stuff();
+    pub(crate) fn reovim_upcall_l5i_compl_set_ref_cpt(a: V, b: N, c: N) -> B;
+    pub(crate) fn reovim_upcall_l5i_compl_set_ref_funcs(a: N) -> B;
+    pub(crate) fn reovim_upcall_l5i_compl_clear_cpt(a: V, b: N);
+    pub(crate) fn reovim_upcall_l5i_dig_get_for_char(a: N) -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_dig_keymap_init() -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_dig_list(a: B);
+    pub(crate) fn reovim_upcall_l5i_dig_put(a: *mut u8);
+    pub(crate) fn reovim_upcall_l5i_dig_do(a: N) -> N;
+    pub(crate) fn reovim_upcall_l5i_dig_get(a: B) -> N;
+    pub(crate) fn reovim_upcall_l5i_dig_keymap_ga_clear(a: V);
+    pub(crate) fn reovim_upcall_l5i_prompt_for_input(a: *mut u8, b: N, c: B, d: *mut B) -> N;
+    pub(crate) fn reovim_upcall_l5i_prompt_ask_yesno(a: U) -> N;
+    pub(crate) fn reovim_upcall_l5i_prompt_get_keystroke(a: V) -> N;
+    pub(crate) fn reovim_upcall_l5i_map_ex_abbreviate(a: V);
+    pub(crate) fn reovim_upcall_l5i_map_ex_abclear(a: V);
+    pub(crate) fn reovim_upcall_l5i_map_ex_map(a: V);
+    pub(crate) fn reovim_upcall_l5i_map_ex_mapclear(a: V);
+    pub(crate) fn reovim_upcall_l5i_map_ex_unmap(a: V);
+    pub(crate) fn reovim_upcall_l5i_map_set_context(
+        a: V,
+        b: *mut u8,
+        c: *mut u8,
+        d: B,
+        e: B,
+        f: B,
+        g: N,
+    ) -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_map_makemap(a: V, b: V) -> N;
+    pub(crate) fn reovim_upcall_l5i_map_put_escstr(a: V, b: U, c: N) -> N;
+    pub(crate) fn reovim_upcall_l5i_map_expand(
+        a: *mut u8,
+        b: V,
+        c: *mut N,
+        d: *mut *mut *mut u8,
+    ) -> N;
+    pub(crate) fn reovim_upcall_l5i_map_check_abbr(a: N, b: *mut u8, c: N, d: N) -> B;
+    pub(crate) fn reovim_upcall_l5i_map_to_exists_mode(a: U, b: N, c: B) -> B;
+    pub(crate) fn reovim_upcall_l5i_map_add(a: *mut u8, b: *mut u8, c: N, d: B);
+    pub(crate) fn reovim_upcall_l5i_map_langmap_init();
+    pub(crate) fn reovim_upcall_l5i_map_clear_mode(a: V, b: N, c: B, d: B);
+    pub(crate) fn reovim_upcall_l5i_map_langmap_adjust_mb(a: N) -> N;
+    pub(crate) fn reovim_upcall_l5i_reg_do_execreg(a: N, b: N, c: N, d: N) -> N;
+    pub(crate) fn reovim_upcall_l5i_reg_do_put(a: N, b: V, c: N, d: N, e: N);
+    pub(crate) fn reovim_upcall_l5i_reg_op_yank(a: V, b: B) -> B;
+    pub(crate) fn reovim_upcall_l5i_reg_set_expr_line(a: *mut u8);
+    pub(crate) fn reovim_upcall_l5i_reg_valid_yank(a: N, b: B) -> B;
+    pub(crate) fn reovim_upcall_l5i_reg_write_contents(a: N, b: U, c: isize, d: N);
+    pub(crate) fn reovim_upcall_l5i_reg_write_contents_ex(a: N, b: U, c: isize, d: B, e: N, f: N);
+    pub(crate) fn reovim_upcall_l5i_reg_write_contents_lst(a: N, b: *mut *mut u8, c: B, d: N, e: N);
+    pub(crate) fn reovim_upcall_l5i_reg_get_spec(a: N, b: *mut *mut u8, c: *mut B, d: B) -> B;
+    pub(crate) fn reovim_upcall_l5i_reg_cmdline_paste(a: N, b: B, c: B) -> B;
+    pub(crate) fn reovim_upcall_l5i_reg_get_expr() -> N;
+    pub(crate) fn reovim_upcall_l5i_reg_get_expr_line() -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_reg_op_get(a: i8) -> CV;
+    pub(crate) fn reovim_upcall_l5i_reg_op_set(
+        a: i8,
+        b: crate::value::abi_types::YankRegister,
+        c: B,
+    ) -> B;
+    pub(crate) fn reovim_upcall_l5i_reg_op_global_iter(a: CV, b: *mut u8, c: V, d: *mut B) -> CV;
+    pub(crate) fn reovim_upcall_l5i_reg_default_name() -> N;
+    pub(crate) fn reovim_upcall_l5i_reg_clear();
+    pub(crate) fn reovim_upcall_l5i_reg_format_type(a: N, b: N, c: *mut u8, d: usize);
+    pub(crate) fn reovim_upcall_l5i_reg_get_contents(a: N, b: N) -> V;
+    pub(crate) fn reovim_upcall_l5i_reg_get_type(a: N, b: *mut N) -> N;
+    pub(crate) fn reovim_upcall_l5i_reg_get_unname() -> N;
+    pub(crate) fn reovim_upcall_l5i_reg_get_yank(a: N, b: N) -> V;
+    pub(crate) fn reovim_upcall_l5i_reg_op_set_previous(a: i8) -> B;
+    pub(crate) fn reovim_upcall_l5i_edit_beginline(a: N);
+    pub(crate) fn reovim_upcall_l5i_edit_get_literal(a: B) -> N;
+    pub(crate) fn reovim_upcall_l5i_edit_has_event(a: N) -> B;
+    pub(crate) fn reovim_upcall_l5i_edit_free_last_insert();
+    pub(crate) fn reovim_upcall_l5i_edit_prompt_text() -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_edit_replace_push(a: *mut u8, b: usize);
+    pub(crate) fn reovim_upcall_l5i_edit_replace_push_nul();
+    pub(crate) fn reovim_upcall_l5i_edit_buf_prompt_text(a: CV) -> *mut u8;
+    pub(crate) fn reovim_upcall_l5i_edit_cursor_down_inner(a: V, b: N, c: B);
+    pub(crate) fn reovim_upcall_l5i_edit_cursor_up_inner(a: V, b: N, c: B);
+    pub(crate) fn reovim_upcall_l5i_h_iter(a: CV, b: u8, c: B, d: V) -> CV;
+    pub(crate) fn reovim_upcall_l5i_h_clr(a: N) -> N;
+    pub(crate) fn reovim_upcall_l5i_h_get_array(a: u8, b: *mut *mut N, c: *mut *mut N) -> V;
+    pub(crate) fn reovim_upcall_l5i_buf_open_scriptin(a: *mut u8) -> B;
+    pub(crate) fn reovim_upcall_l5i_buf_close_all_scripts();
+    pub(crate) fn reovim_upcall_l5i_os_input_start();
 }

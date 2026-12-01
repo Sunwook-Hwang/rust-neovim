@@ -15,7 +15,7 @@ unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut
         } else {
             c"E432: Tags file not sorted: %s".as_ptr().cast()
         };
-        let fmt = (crate::input::prompt::prompt_hf::translate)(raw);
+        let fmt = raw;
         let arg = if filename.is_null() {
             c"[NULL]".as_ptr().cast()
         } else {
@@ -32,8 +32,7 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
         }
         #[cfg(all(unix, target_pointer_width = "64", not(target_os = "macos")))]
         {
-            let fmt =
-                (crate::input::prompt::prompt_hf::translate)(c"Before byte %ld".as_ptr().cast());
+            let fmt = c"Before byte %ld".as_ptr().cast();
             snprintf(
                 (*m).error_buffer(),
                 (*m).io_capacity(),
@@ -43,8 +42,7 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
         }
         #[cfg(not(all(unix, target_pointer_width = "64", not(target_os = "macos"))))]
         {
-            let fmt =
-                (crate::input::prompt::prompt_hf::translate)(c"Before byte %lld".as_ptr().cast());
+            let fmt = c"Before byte %lld".as_ptr().cast();
             snprintf(
                 (*m).error_buffer(),
                 (*m).io_capacity(),
@@ -58,8 +56,7 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
 unsafe fn searching(m: *const crate::message::Host, filename: *mut u8) {
     unsafe {
         crate::message::reovim_verbose_enter(m);
-        let fmt =
-            (crate::input::prompt::prompt_hf::translate)(c"Searching tags file %s".as_ptr().cast());
+        let fmt = c"Searching tags file %s".as_ptr().cast();
         let arg = if filename.is_null() {
             c"[NULL]".as_ptr().cast()
         } else {
@@ -195,7 +192,6 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
     unsafe {
         let r = &super::retired::reovim_regex_host;
         let message = &raw const super::retired::reovim_message_core_host;
-        let completion = &raw const super::retired::reovim_complete_host;
         let mut tag = mem::MaybeUninit::<Pointers>::uninit();
         let mut info: SearchInfo = mem::zeroed();
         let mut hash = 0;
@@ -206,10 +202,10 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck();
             }
             if (*s).flags & 64 != 0 {
-                crate::input::complete::reovim_ins_compl_check_keys(30, false, completion);
+                crate::upcalls_l5_input::reovim_upcall_l5i_compl_check_keys(30, false);
             }
             if ptr::read_volatile(super::retired::got_int_ptr())
-                || crate::input::complete::tail::reovim_ins_compl_interrupted(completion)
+                || crate::upcalls_l5_input::reovim_upcall_l5i_compl_interrupted()
             {
                 (*s).stop = true;
                 break;

@@ -483,8 +483,8 @@ use crate::runtime::retired::exestack;
 unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
     unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
-pub(crate) use crate::input::edit::retired::entry_beginline as beginline;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline as beginline;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_set_cursor_for_append as set_cursor_for_append_to_line;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_clearmode as clearmode;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
@@ -750,8 +750,8 @@ pub(crate) unsafe extern "C-unwind" fn do_autocmd(eap: *mut Exarg, arg: *mut u8,
     unsafe { crate::autocmd::retired::do_autocmd(eap.cast(), arg, forceit) }
 }
 pub(super) use crate::autocmd::retired::do_augroup;
-pub(super) use crate::input::digraph::retired::listdigraphs;
-pub(super) use crate::input::digraph::retired::putdigraph;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_list as listdigraphs;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_put as putdigraph;
 #[inline]
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C-unwind" fn find_pattern_in_path(
@@ -941,8 +941,8 @@ pub(super) unsafe extern "C-unwind" fn dbg_check_breakpoint(eap: *mut Exarg) {
         )
     }
 }
-use crate::input::prompt::retired::ask_yesno;
 pub(super) use crate::runtime::retired::c_do_finish as do_finish;
+use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno as ask_yesno;
 #[inline]
 pub(super) unsafe extern "C-unwind" fn do_return(
     eap: *mut Exarg,
@@ -1495,7 +1495,11 @@ static reovim_parser_skip_flags: [u8; CMD_SIZE as usize] = build_skip_flags();
 pub(super) use crate::command::ex_cmds_retired::retired_ex_substitute as ex_substitute;
 pub(crate) use crate::command::ex_cmds_retired::retired_ex_substitute_preview as ex_substitute_preview;
 
-use crate::input::mapping::retired::{ex_abbreviate, ex_abclear, ex_map, ex_mapclear, ex_unmap};
+use crate::upcalls_l5_input::{
+    reovim_upcall_l5i_map_ex_abbreviate as ex_abbreviate,
+    reovim_upcall_l5i_map_ex_abclear as ex_abclear, reovim_upcall_l5i_map_ex_map as ex_map,
+    reovim_upcall_l5i_map_ex_mapclear as ex_mapclear, reovim_upcall_l5i_map_ex_unmap as ex_unmap,
+};
 
 pub(super) static reovim_ex_lookup_functions: SyncPtrs<7> = SyncPtrs([
     ex_map as *const c_void,
@@ -2513,12 +2517,6 @@ use crate::event::rpc_channel::retired::rpc_send_call as dn_rpc_send_call;
 use crate::fold::retired::entry_foldCreate as dn_foldCreate;
 pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowed;
 use crate::fold::retired::entry_opFoldRange as dn_opFoldRange;
-use crate::input::register::retired::entry_do_execreg as dn_do_execreg;
-use crate::input::register::retired::entry_do_put as dn_do_put;
-use crate::input::register::retired::entry_op_yank as dn_op_yank;
-use crate::input::register::retired::entry_set_expr_line as dn_set_expr_line;
-pub(super) use crate::input::register::retired::entry_valid_yank_reg as valid_yank_reg;
-use crate::input::register::retired::entry_write_reg_contents as dn_write_reg_contents;
 use crate::options::option_retired::c_get_option_sctx as dn_get_option_sctx;
 use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 use crate::paths::file_search::find_file_in_path as dn_find_file_in_path;
@@ -2554,6 +2552,13 @@ use crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode as dn_end_visu
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor as dn_find_ident_under_cursor;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_vtopline as get_vtopline;
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_normal_enter as dn_normal_enter;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_reg_valid_yank as valid_yank_reg;
+use crate::upcalls_l5_input::{
+    reovim_upcall_l5i_reg_do_execreg as dn_do_execreg, reovim_upcall_l5i_reg_do_put as dn_do_put,
+    reovim_upcall_l5i_reg_op_yank as dn_op_yank,
+    reovim_upcall_l5i_reg_set_expr_line as dn_set_expr_line,
+    reovim_upcall_l5i_reg_write_contents as dn_write_reg_contents,
+};
 use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_draw_tabline as dn_draw_tabline;
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_find_breakpoint as dbg_find_breakpoint;
 use crate::value::expression::evaluator::debugger::retired::entry_do_debug as dn_do_debug;

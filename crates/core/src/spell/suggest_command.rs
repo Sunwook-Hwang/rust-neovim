@@ -12,9 +12,7 @@ use super::suggest_drive;
 use super::suggest_list::{self, SugInfo, Suggest};
 use super::suggest_score;
 use crate::{
-    allocation,
-    input::prompt as input_prompt,
-    message,
+    allocation, message,
     storage::{change, memline, undo},
     text,
     value::mbyte,
@@ -129,16 +127,15 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
         let mut mouse_used = false;
         *msg.command_rightleft().cast_mut() = false;
         *msg.column() = 0;
-        let mut selected = input_prompt::reovim_prompt_for_input(
+        let mut selected = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
             ptr::null_mut(),
             0,
             false,
-            &mut mouse_used,
-            msg.prompt_input(),
+            &raw mut mouse_used,
         );
         if mouse_used {
             selected = count + 1
-                - (*crate::input::prompt::prompt_hf::command_row()
+                - (*(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>()
                     - *(&raw const crate::startup::globals_retired::mouse_row).cast::<i32>());
         }
         *msg.lines_left() = *msg.rows();

@@ -12,7 +12,6 @@ use crate::{
     ex_eval::reovim_aborting,
     filesystem::operations::reovim_os_remove,
     fold::{reovim_fold_update_all, retired::reovim_fold_mutation_host},
-    input::edit::{motion::reovim_beginline, retired::reovim_insert_motion_host},
     options::{OptionData, OptionString, OptionValue, field, reovim_set_option_direct},
     storage::{
         change::{reovim_change_line_marks, reovim_change_save_format},
@@ -175,7 +174,7 @@ impl Reader {
                 (*field::<Position>(*w.current_win(), w.win_cursor())).line =
                     i.from + if *m.exmode() { lines } else { 1 };
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_lnum(*w.current_win());
-                reovim_beginline(5, &raw const reovim_insert_motion_host);
+                crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(5);
                 if super::retired::cmdmod() & crate::value::window::LOCK_MARKS_FLAG == 0 {
                     let b = *w.current_buf();
                     for (offset, lnum) in [

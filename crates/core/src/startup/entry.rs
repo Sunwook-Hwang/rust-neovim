@@ -12,7 +12,6 @@ use crate::{
     environment::stdpaths::appname_is_valid,
     event::server::server_init,
     highlight_group::init_highlight,
-    input::{buffer::open_scriptin, os::input_start, register::get_default_register_name},
     runtime::pack::load_plugins,
     shada::shada_read_everything,
     syntax::direct::syn_maybe_enable,
@@ -22,6 +21,11 @@ use crate::{
     },
     upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmark,
     upcalls_l5_input::reovim_upcall_l5i_nm_check_scrollbind as check_scrollbind,
+    upcalls_l5_input::{
+        reovim_upcall_l5i_buf_open_scriptin as open_scriptin,
+        reovim_upcall_l5i_os_input_start as input_start,
+        reovim_upcall_l5i_reg_default_name as get_default_register_name,
+    },
     upcalls_l6_api::reovim_upcall_l6a_remote_ui_wait_for_attach as remote_ui_wait_for_attach,
     upcalls_l6_screen::{
         reovim_upcall_l6s_default_grid_alloc as default_grid_alloc,

@@ -88,7 +88,8 @@ prompt!(invoke_prompt_interrupt,reovim_prompt_interrupt,()->bool,{
  }
 });
 prompt!(f_prompt_getprompt,reovim_f_prompt_getprompt,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _v=values();(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}let text=crate::input::edit::retired::entry_buf_prompt_text(b.cast());let size=garray::string_len(text)+1;let copy=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
+ // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+ unsafe{let _v=values();(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}let text=crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(b.cast());let size=garray::string_len(text)+1;let copy=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
 });
 prompt!(f_prompt_getinput,reovim_f_prompt_getinput,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}(*ret).data.string=prompt_get_input(b.cast());}

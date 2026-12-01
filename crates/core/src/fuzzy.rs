@@ -61,10 +61,6 @@ impl FuzzyHost {
         (&raw const crate::value::typval_retired::reovim_value_host).cast()
     }
     #[inline(always)]
-    fn completion(&self) -> *const crate::input::complete::CompleteHost {
-        (&raw const crate::input::complete::retired::reovim_complete_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn arrays(&self) -> *const ArrayHost {
         &raw const crate::foundations::garray_retired::reovim_array_host
     }
@@ -915,14 +911,14 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
         if begin.is_null() || pattern.is_null() {
             return false;
         }
-        let end = crate::input::complete::reovim_find_line_end(begin, h.completion());
+        let end = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_line_end(begin);
         let mut cursor = begin;
         while cursor < end {
-            let start = crate::input::complete::reovim_find_word_start(cursor, h.completion());
+            let start = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_start(cursor);
             if *start == 0 {
                 break;
             }
-            let stop = crate::input::complete::reovim_find_word_end(start, h.completion());
+            let stop = crate::upcalls_l5_input::reovim_upcall_l5i_compl_find_word_end(start);
             let saved = *stop;
             *stop = 0;
             *score = reovim_fuzzy_match_str(start, pattern, h);
@@ -963,19 +959,20 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let c = &*h.completion();
         let mut current = *position;
         let mut looped = false;
-        let whole = *c.mode() == 3;
+        let whole = crate::upcalls_l5_input::reovim_upcall_l5i_compl_ctrl_x_mode() == 3;
         let line_count = || {
             ptr::read_unaligned(
                 buffer
                     .cast::<u8>()
-                    .add(crate::input::complete::LINE_COUNT_OFFSET)
+                    .add(crate::value::abi_types::LINE_COUNT_OFFSET)
                     .cast::<i32>(),
             )
         };
-        let end = if buffer == *c.current_buffer() {
+        let end = if buffer
+            == *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
+        {
             *start
         } else {
             crate::value::mbyte::Position {
@@ -998,7 +995,12 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
                 break;
             }
             if current.line >= 1 && current.line <= line_count() {
-                *text = c.buffer_line(buffer, current.line);
+                *text = crate::storage::memline::reovim_ml_get_impl(
+                    buffer,
+                    current.line,
+                    false,
+                    (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
+                );
                 if !whole {
                     *text = (*text).add(current.col as usize);
                 }
@@ -1020,7 +1022,12 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
                         }
                     } else if reovim_fuzzy_match_str(*text, pattern, h) != i32::MIN {
                         *position = current;
-                        *length = c.buffer_line_length(buffer, current.line);
+                        *length = crate::storage::memline::reovim_ml_get_length(
+                            buffer,
+                            current.line,
+                            (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST)
+                                .cast(),
+                        );
                         return true;
                     }
                 }
@@ -1028,7 +1035,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             if direction == 1 {
                 current.line += 1;
                 if current.line > line_count() {
-                    if *c.wrap_scan() != 0 {
+                    if *(&raw mut crate::startup::globals_retired::p_ws).cast::<i32>() != 0 {
                         current.line = 1;
                         looped = true;
                     } else {
@@ -1038,7 +1045,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             } else {
                 current.line -= 1;
                 if current.line < 1 {
-                    if *c.wrap_scan() != 0 {
+                    if *(&raw mut crate::startup::globals_retired::p_ws).cast::<i32>() != 0 {
                         current.line = line_count();
                         looped = true;
                     } else {

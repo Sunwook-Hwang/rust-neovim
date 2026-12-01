@@ -146,7 +146,7 @@ use crate::startup::globals_retired::{psepc, psepcN};
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 
 unsafe extern "C" fn has_event(event: i32) -> bool {
-    unsafe { crate::input::edit::text::has_event(event) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_has_event(event) }
 }
 
 unsafe extern "C-unwind" fn get_visual_text(

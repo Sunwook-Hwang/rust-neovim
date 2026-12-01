@@ -7,7 +7,6 @@ use crate::{
     command::{buffer_commands, file_edit},
     fold,
     garray::string_len,
-    input::edit::motion,
     search::patterns,
     storage::{buffer::reovim_buffer_current_no_write, memline::Lines},
     value::{mbyte::Position, window},
@@ -131,7 +130,7 @@ unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
                 *field::<bool>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) = true;
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
             } else {
-                motion::reovim_beginline(1 | 4, &raw const retired::reovim_insert_motion_host);
+                crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1 | 4);
             }
         } else {
             let saved = *field::<Position>(*w.current_win(), w.win_cursor());

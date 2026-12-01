@@ -409,3 +409,35 @@ pub(crate) const B_P_VTS_ARRAY: usize = 10784;
 pub(crate) const BUFFER_CHARTAB: usize = 5592;
 pub(crate) const W_VALID_CURSOR: usize = 544;
 pub(crate) const W_BOTFILL: usize = 380;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HistoryEntry {
+    pub number: i32,
+    pub string: *mut u8,
+    pub length: usize,
+    pub timestamp: u64,
+    pub additional: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct YankRegister {
+    pub lines: *mut crate::decoration::ApiString,
+    pub count: usize,
+    pub motion: i32,
+    pub width: i32,
+    pub timestamp: u64,
+    pub additional: *mut c_void,
+}
+
+#[repr(C)]
+pub struct BlockDefinition {
+    pub start_spaces: i32,
+    pub end_spaces: i32,
+    pub text_length: i32,
+    pub text: *mut u8,
+    pub remaining_fields: [i32; 10],
+}
+
+pub(crate) const LINE_COUNT_OFFSET: usize = 8;

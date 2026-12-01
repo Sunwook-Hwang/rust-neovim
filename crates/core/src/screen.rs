@@ -1027,7 +1027,7 @@ unsafe fn recording_mode(h: &ScreenHost, highlight: i32) {
             return;
         }
         crate::message::reovim_msg_puts_hl(
-            (crate::input::prompt::prompt_hf::translate)(c"recording".as_ptr().cast()),
+            c"recording".as_ptr().cast(),
             highlight,
             false,
             h.messages(),
@@ -1441,7 +1441,7 @@ screen_export!(reovim_show_cursor_info_later, (force: bool) -> (), h, {
 unsafe fn translated_mode_text(h: &ScreenHost, text: &core::ffi::CStr) {
     unsafe {
         crate::message::reovim_msg_puts_hl(
-            (crate::input::prompt::prompt_hf::translate)(text.as_ptr().cast()),
+            text.as_ptr().cast(),
             MODE_HIGHLIGHT,
             false,
             h.messages(),

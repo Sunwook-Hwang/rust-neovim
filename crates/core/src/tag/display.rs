@@ -7,7 +7,7 @@ const PRIORITY_MASK: usize = 7;
 const COMMAND_SIZE: i32 = 1024;
 #[inline]
 pub(super) unsafe fn translate(text: *const u8) -> *const u8 {
-    crate::input::prompt::prompt_hf::translate(text)
+    text
 }
 unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
     unsafe {

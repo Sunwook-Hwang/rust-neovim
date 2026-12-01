@@ -25,6 +25,10 @@ pub mod hosts {
     pub fn normal_mode() -> *const crate::value::normal_mode::NormalHost {
         (&raw const crate::value::normal_mode::retired::reovim_normal_mode_host).cast()
     }
+    #[inline(always)]
+    pub(crate) unsafe fn register() -> *const super::register::RegisterHost {
+        &raw const crate::input::register::retired::reovim_register_host
+    }
 }
 pub mod digraph;
 pub mod mapping;
@@ -41,15 +45,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::ffi::libc_ext::strcmp;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HistoryEntry {
-    pub number: i32,
-    pub string: *mut u8,
-    pub length: usize,
-    pub timestamp: u64,
-    pub additional: *mut c_void,
-}
+pub use crate::value::abi_types::HistoryEntry;
 
 pub(crate) const EXPANSION_BUFFER: usize = 120;
 pub(crate) const EX_ARGUMENT: usize = 0;

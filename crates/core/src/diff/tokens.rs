@@ -11,7 +11,6 @@ use super::{
 };
 use crate::{
     garray::{GArray, ga_clear, ga_grow, ga_init},
-    input::edit::reovim_input_unicode_property,
     linematch::File,
     options::{field, load},
     storage::memline::reovim_ml_get_buf,
@@ -19,6 +18,7 @@ use crate::{
     text_unicode::reovim_text_charlen,
     unicode::{reovim_mb_class, reovim_utf_char2bytes},
     utf8::reovim_utf_ptr2char,
+    value::mbyte::retired::reovim_input_unicode_property,
 };
 use core::{ffi::c_void, ptr, slice};
 
@@ -352,7 +352,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{input::edit::pack_unicode_property, unicode::reovim_mb_class};
+    use crate::{unicode::reovim_mb_class, value::mbyte::retired::pack_unicode_property};
 
     unsafe extern "C" fn mock_property(c: i32) -> u32 {
         // Emoji-like boundclass (19 = Extended_Pictographic) for U+1F600, standard width 1 otherwise.
@@ -377,7 +377,7 @@ mod tests {
             .unwrap();
         assert!(
             !src.contains("fn reovim_unicode_property("),
-            "diff/tokens.rs must call crate::input::edit::reovim_input_unicode_property directly"
+            "diff/tokens.rs must call crate::value::mbyte::retired::reovim_input_unicode_property directly"
         );
     }
 

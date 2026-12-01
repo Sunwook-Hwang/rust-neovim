@@ -456,10 +456,7 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
                 if *h.recursive() || retried {
                     {
                         let messages = &*(*h.groups()).messages();
-                        crate::message::reovim_emsg(
-                            (crate::input::prompt::prompt_hf::translate)(h.too_many_text()),
-                            messages,
-                        );
+                        crate::message::reovim_emsg(h.too_many_text(), messages);
                     };
                     return 0;
                 }

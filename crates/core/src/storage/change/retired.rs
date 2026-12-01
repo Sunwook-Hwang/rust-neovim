@@ -53,11 +53,6 @@ pub(super) use crate::fold::retired::{
     entry_find_wl_entry as find_wl_entry, entry_foldUpdate as foldUpdate,
     entry_hasAnyFolding as hasAnyFolding, entry_hasFoldingWin as hasFoldingWin,
 };
-pub(super) use crate::input::complete::retired::ins_compl_active;
-pub(super) use crate::input::edit::retired::{
-    entry_prompt_text as prompt_text, entry_replace_push as replace_push,
-    entry_replace_push_nul as replace_push_nul,
-};
 pub(super) use crate::upcalls_l3::{
     reovim_upcall_l3_check_linecomment as check_linecomment,
     reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
@@ -96,6 +91,12 @@ pub(super) use crate::upcalls_l5_edit::{
 pub(super) use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_tf_comp_textwidth as comp_textwidth,
     reovim_upcall_l5e_tf_has_format_option as has_format_option,
+};
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_compl_active as ins_compl_active;
+pub(super) use crate::upcalls_l5_input::{
+    reovim_upcall_l5i_edit_prompt_text as prompt_text,
+    reovim_upcall_l5i_edit_replace_push as replace_push,
+    reovim_upcall_l5i_edit_replace_push_nul as replace_push_nul,
 };
 pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_status_later as redraw_buf_status_later,

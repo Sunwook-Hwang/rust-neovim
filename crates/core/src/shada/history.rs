@@ -4,12 +4,13 @@ use crate::{
     allocation::xcalloc,
     decoration::ApiDict,
     garray::array_host,
-    input::{HistoryEntry, reovim_hist_iter},
     maps::{self, Map},
+    upcalls_l5_input::reovim_upcall_l5i_h_iter,
     upcalls_l6_api::{
         reovim_upcall_l6a_api_free_dict as api_free_dict,
         reovim_upcall_l6a_api_free_string as api_free_string,
     },
+    value::abi_types::HistoryEntry,
     value::{Value, control::clear::tv_clear},
 };
 use core::mem;
@@ -127,7 +128,6 @@ pub(super) struct Merger {
     last: Entry,
     kind: u8,
 }
-use crate::foundations::cmdhist_retired::reovim_input_host;
 unsafe fn free<T>(p: *mut T) {
     unsafe {
         xfree(p.cast());
@@ -290,14 +290,8 @@ unsafe extern "C" fn reovim_shada_hist_iter(
     out: *mut Entry,
 ) -> *const c_void {
     unsafe {
-        let mut hist = MaybeUninit::uninit();
-        let next = reovim_hist_iter(
-            it,
-            kind,
-            take,
-            hist.as_mut_ptr(),
-            &raw const reovim_input_host,
-        );
+        let mut hist = MaybeUninit::<HistoryEntry>::uninit();
+        let next = reovim_upcall_l5i_h_iter(it, kind, take, hist.as_mut_ptr().cast());
         // hist_iter only initializes the string pointer at end of iteration.
         out.write(mem::zeroed());
         let ptr = hist.as_ptr();

@@ -182,10 +182,10 @@ pub(crate) use crate::value::mbyte::retired::utf_composinglike;
 pub(crate) use crate::value::mbyte::retired::utf_head_off;
 
 pub(crate) use crate::event::channel::reovim_channel_reader_free_native;
-use crate::input::register::retired::entry_op_global_reg_iter as op_global_reg_iter;
 pub(crate) use crate::storage::buffer_retired::bt_prompt;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
 use crate::upcalls_l5_edit::reovim_upcall_l5e_m_global_iter as mark_global_iter;
+use crate::upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter as op_global_reg_iter;
 pub(crate) use crate::value::expression::evaluator::vars::retired::entry_ex_let_vars as ex_let_vars;
 use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_tv as get_vim_var_tv;
 pub(crate) use crate::value::expression::evaluator::vars::retired::entry_get_vimvar_dict as get_vimvar_dict;
