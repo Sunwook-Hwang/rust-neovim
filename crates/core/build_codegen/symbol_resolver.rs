@@ -53,11 +53,19 @@ impl DirectSymbolIndex {
         reachable.insert(lib_rs.clone(), "crate".to_owned());
         walk_pub_mods(&lib_rs, "", &mut reachable);
         // Include globals moved into `crates/base` (re-exported at `crate::startup::globals_retired`).
-        if let Some(crates_dir) = src_root.parent().and_then(Path::parent) {
-            let base_globals = crates_dir.join("base/src/globals_retired.rs");
-            if base_globals.is_file() {
-                reachable.insert(base_globals, "crate::startup::globals_retired".to_owned());
-            }
+        let core_globals = src_root.join("startup/globals_retired.rs");
+        if !core_globals.is_file() {
+            let base_globals = src_root
+                .parent()
+                .and_then(Path::parent)
+                .map(|crates_dir| crates_dir.join("base/src/globals_retired.rs"))
+                .expect("crates/base/src/globals_retired.rs path must be resolvable");
+            assert!(
+                base_globals.is_file(),
+                "expected moved globals at {}",
+                base_globals.display()
+            );
+            reachable.insert(base_globals, "crate::startup::globals_retired".to_owned());
         }
 
         let mut index = Self::default();

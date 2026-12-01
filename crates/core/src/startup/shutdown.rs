@@ -6,7 +6,7 @@ const _: () = {
     let _ = crate::value::window::reovim_win_free_all;
 };
 #[cfg(feature = "exitfree")]
-use super::reovim_arena_free_reuse_blks;
+use crate::allocation::reovim_arena_free_reuse_blks;
 #[cfg(feature = "exitfree")]
 use crate::foundations::memory_retired::reovim_allocation_host;
 #[cfg(feature = "exitfree")]

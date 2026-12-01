@@ -142,7 +142,7 @@ entry! {
 /// builds); the C functions it names exist only in those builds.
 #[cfg(feature = "exitfree")]
 pub(crate) mod exitfree {
-    use crate::allocation::shutdown::reovim_free_all_mem;
+    use crate::startup::shutdown::reovim_free_all_mem;
 
     #[unsafe(no_mangle)]
     pub static mut entered_free_all_mem: bool = false;

@@ -12,6 +12,7 @@ pub(crate) mod main_retired;
 mod params;
 mod remote;
 mod scan;
+pub mod shutdown;
 mod windows;
 
 pub(crate) use crate::event::lifecycle::leave::getout;

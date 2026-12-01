@@ -1051,7 +1051,7 @@ pub unsafe extern "C" fn reovim_xstrnsave(
     }
 }
 
-pub mod shutdown;
+pub use crate::startup::shutdown;
 
 #[cfg(test)]
 mod tests {

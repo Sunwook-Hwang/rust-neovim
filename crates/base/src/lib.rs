@@ -4,13 +4,19 @@
 pub(crate) mod ffi {
     pub(crate) use crate::libc_ext;
 }
+pub(crate) mod foundations {
+    pub(crate) use crate::layout;
+}
 
 pub mod globals_retired;
 pub mod grapheme;
+pub mod hash;
 pub mod key_trace;
+pub mod layout;
 pub mod libc_ext;
 pub mod mpack;
 pub mod render;
+pub mod sha256;
 pub mod unicode;
 pub mod utf8;
 pub mod utf8proc;

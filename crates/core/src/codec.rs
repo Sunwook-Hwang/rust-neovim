@@ -1,6 +1,6 @@
 //! Binary codecs retain native allocation ownership and exact byte contracts.
-pub mod sha256;
 use core::{ffi::c_void, ptr};
+pub use reovim_base::sha256;
 
 #[inline(always)]
 pub(crate) unsafe fn allocate(size: usize) -> *mut c_void {
