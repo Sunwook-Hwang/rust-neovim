@@ -315,7 +315,7 @@ pub(crate) fn resolve_lazy_builtin_module(name: &str) -> Option<BuiltInModule> {
         "rvim/explorer" => Some(explorer::build_explorer_module()),
         "rvim/diff" => Some(text_diff::module()),
         "rvim/codecs" => Some(codecs::build_codecs_module()),
-        "rvim/ui" => Some(crate::runtime_rs::ui::build_ui_module()),
+        "rvim/ui" => Some(crate::steel::ui_module::build_ui_module()),
         "rvim/wait" => Some(crate::steel::wait_module::build_wait_module()),
         "rvim/uv" => Some(crate::runtime_rs::uv::steel::build_uv_module()),
         "rvim/system" => Some(crate::runtime_rs::process::steel::build_system_module()),
