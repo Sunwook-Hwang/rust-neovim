@@ -1,4 +1,5 @@
 //! Dictionary lifetime, compound and syllable rules use canonical Rust owners.
+use crate::spell_language::reovim_spell_language_parse_direct;
 use crate::{
     spell_characters::{
         self as characters, OFF_B_P_SPL, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB, OFF_W_P_SPELL,
@@ -12,7 +13,6 @@ use crate::{
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
         reovim_upcall_l3_regex_exec_program as regex_exec_program,
         reovim_upcall_l3_regex_free_program as regex_free_program,
-        reovim_upcall_l3_spell_language_parse_direct as reovim_spell_language_parse_direct,
         reovim_upcall_l3_storage_close as storage_close,
         reovim_upcall_l3_storage_open as storage_open,
         reovim_upcall_l3_storage_open_file as storage_open_file,

@@ -4,6 +4,7 @@ use crate::spell_affix::strlen;
 use crate::spell_dictionary as dictionary;
 use crate::spell_dictionary::first_lang;
 use crate::spell_file_read as file_read;
+use crate::spell_language::same_file;
 use crate::spell_models::Slang;
 use crate::spell_phonetic as phonetic;
 use crate::spell_sugtable::{self as sugtable, OFF_SI_SPELLBUF};
@@ -17,7 +18,7 @@ use crate::upcalls::{
     reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_line_breakcheck as line_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
     reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr, reovim_upcall_l3_semsg_str as semsg_str,
-    reovim_upcall_l3_smsg_u as smsg_u, reovim_upcall_l3_spell_language_same_file as same_file,
+    reovim_upcall_l3_smsg_u as smsg_u,
     reovim_upcall_l3_spell_sugfile_line as reovim_spell_sugfile_line,
     reovim_upcall_l3_spell_sugfile_line_count as reovim_spell_sugfile_line_count,
     reovim_upcall_l3_spell_sugfile_show as reovim_spell_sugfile_show,

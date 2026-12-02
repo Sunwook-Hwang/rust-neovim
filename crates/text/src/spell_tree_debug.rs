@@ -1,17 +1,20 @@
 //! Render the spell builder's word tree when the host enables SPELL_PRINTTREE.
-use super::{sugtable::reovim_spell_sug_clear_flags, wordtree::Node};
+use crate::{spell_sugtable::reovim_spell_sug_clear_flags, spell_wordtree::Node};
 use std::io::Write;
 
 #[repr(C)]
-pub(super) struct TreeDebug {
-    pub(super) sequence: usize,
-    pub(super) added: unsafe extern "C" fn(*const u8),
+pub struct TreeDebug {
+    pub sequence: usize,
+    pub added: unsafe extern "C" fn(*const u8),
     msg: unsafe extern "C" fn(*const u8, i32) -> bool,
 }
 
 impl TreeDebug {
-    pub(super) unsafe fn print_tree(&self, root: *mut Node) {
+    /// # Safety
+    /// Caller guarantees `root` is either null or a valid spell wordtree root.
+    pub unsafe fn print_tree(&self, root: *mut Node) {
         if !root.is_null() {
+            // SAFETY: `root` is a valid non-null wordtree root.
             unsafe {
                 reovim_spell_sug_clear_flags(root);
                 self.print_node(root, 0, &mut Default::default());

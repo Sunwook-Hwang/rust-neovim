@@ -4,14 +4,13 @@ use crate::spell_affix::{self as affix, strlen};
 use crate::spell_builder as builder;
 use crate::spell_dictionary::{self as dictionary, first_lang};
 use crate::spell_file_read as file_read;
+use crate::spell_language::{reovim_spell_language_parse_direct, same_file};
 use crate::spell_wordlist as wordlist;
 use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
 use crate::upcalls::{
     reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_free_wild as free_wild,
     reovim_upcall_l3_p_msm_ptr as p_msm_ptr, reovim_upcall_l3_redraw_all_later as redraw_all_later,
     reovim_upcall_l3_spell_command_arglist as reovim_spell_command_arglist,
-    reovim_upcall_l3_spell_language_parse_direct as reovim_spell_language_parse_direct,
-    reovim_upcall_l3_spell_language_same_file as same_file,
 };
 use core::{ffi::c_void, ptr};
 

@@ -57,17 +57,15 @@ use core::{
     ptr,
 };
 
-pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::regex::reovim_regex_boundary_host;
 pub(super) use crate::search::patterns::retired::reovim_search_host;
 pub(super) use crate::syntax::reovim_syntax_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-pub(super) use crate::value::typval_retired::reovim_value_host;
 
 #[inline]
-pub(super) fn storage_buffer_host() -> *const BufferHost {
+pub(crate) fn storage_buffer_host() -> *const BufferHost {
     (&raw const storage_buffer_host_raw).cast()
 }
 #[inline]
@@ -83,7 +81,7 @@ pub(crate) fn storage_lifecycle_host() -> &'static LifecycleHost {
     &REOVIM_STORAGE_LIFECYCLE_HOST.0
 }
 #[inline]
-pub(super) fn window_host() -> &'static WindowHost {
+pub(crate) fn window_host() -> &'static WindowHost {
     &REOVIM_WINDOW_HOST
 }
 #[inline]
@@ -200,7 +198,7 @@ pub const HLF_SPC: i32 = 38;
 pub const HLF_SPR: i32 = 39;
 pub const HLF_SPL: i32 = 40;
 pub(super) const HLF_COUNT: i32 = 76;
-pub(super) const EVENT_SPELLFILEMISSING: i32 = 106;
+pub(crate) const EVENT_SPELLFILEMISSING: i32 = 106;
 pub(super) const UPD_NOT_VALID: i32 = 40;
 pub(super) const OPT_SPELLLANG: i32 = 286;
 pub(super) const OPT_SPELL: i32 = 283;
@@ -251,7 +249,6 @@ pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr(
 // File-private static state from spell.c, spellfile.c, spellsuggest.c
 // ============================================================================
 
-pub(super) static mut reovim_spell_language_recursive: bool = false;
 pub(super) static mut spell_expand_need_cap: bool = false;
 pub(super) use reovim_text::spell_suggest_drive::sps_limit;
 pub(super) use reovim_text::spell_suggest_sound::sps_flags;

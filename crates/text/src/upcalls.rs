@@ -56,7 +56,6 @@ unsafe extern "C-unwind" {
         line: *const u8,
         col: i32,
     ) -> bool;
-    pub fn reovim_upcall_l3_spell_language_parse_direct(w: *mut c_void);
     pub fn reovim_upcall_l3_log_open_memline_err(line: u32);
     pub fn reovim_upcall_l3_regex_exec_cap(
         prog: *mut *mut crate::regex_types::Prog,
@@ -100,7 +99,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_os_path_exists(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_os_isdir(path: *const u8) -> bool;
     pub fn reovim_upcall_l3_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    pub fn reovim_upcall_l3_spell_language_same_file(a: *const u8, b: *const u8) -> bool;
     pub fn reovim_upcall_l3_spell_sugfile_line_count(buf: *mut c_void) -> i32;
     pub fn reovim_upcall_l3_spell_sugfile_line(
         buf: *mut c_void,
@@ -154,4 +152,23 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_wordlist_changed(buf: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_spell_wordlist_reload(buf: *mut c_void);
     pub fn reovim_upcall_l3_spell_wordlist_set(name: *const u8);
+    pub fn reovim_upcall_l3_expand_env(src: *const u8, dst: *mut u8, dstlen: i32);
+    #[cfg(not(unix))]
+    pub fn reovim_upcall_l3_same_file_nonunix(a: *const u8, b: *const u8) -> bool;
+    pub fn reovim_upcall_l3_do_in_runtimepath(
+        name: *const u8,
+        flags: i32,
+        cb: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
+        cookie: *mut c_void,
+    ) -> i32;
+    pub fn reovim_upcall_l3_autocmd_spellfilemissing(
+        lang: *mut u8,
+        fname: *mut u8,
+        buf: *mut c_void,
+    ) -> bool;
+    pub fn reovim_upcall_l3_starting_val() -> i32;
+    pub fn reovim_upcall_l3_do_cmdline_cmd(cmd: *const u8);
+    pub fn reovim_upcall_l3_bufref_init(bufref: *mut c_void, buf: *mut c_void);
+    pub fn reovim_upcall_l3_bufref_and_win_valid(bufref: *mut c_void, w: *mut c_void) -> bool;
+    pub fn reovim_upcall_l3_redraw_later(w: *mut c_void, kind: i32);
 }
