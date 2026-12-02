@@ -127,8 +127,11 @@ fn unimpaired_rhs(action: UnimpairedAction) -> String {
             };
         }
     };
+    // Same output as nvim's `cmd()` helper in `vim._core.defaults`: the error without its
+    // `Vim(cmd):` prefix, echoed with `nvim_echo(..., { err = true })`. The echo runs after
+    // `:endtry`; inside `:catch` an error message would be thrown again as an exception.
     format!(
-        "<Cmd>try<Bar>execute {body}<Bar>catch<Bar>echohl ErrorMsg<Bar>echomsg v:exception<Bar>echohl None<Bar>endtry<CR>"
+        "<Cmd>try<Bar>execute {body}<Bar>catch<Bar>let g:_rvim_unimpaired_err = substitute(v:exception, '^Vim\\%((\\a\\+)\\)\\=:', '', '')<Bar>endtry<Bar>if exists('g:_rvim_unimpaired_err')<Bar>call nvim_echo([[remove(g:, '_rvim_unimpaired_err')]], v:true, #{{err: v:true}})<Bar>endif<CR>"
     )
 }
 
