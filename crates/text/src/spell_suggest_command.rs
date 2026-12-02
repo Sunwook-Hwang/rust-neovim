@@ -1,23 +1,33 @@
 //! The `z=` command: find the bad word under the cursor, list the suggestions, let the user
 //! pick one and replace the word.
-use super::characters::{self, OFF_B_P_SPL, OFF_W_P_SPELL};
-use super::language;
-use super::navigation;
-use super::retired::{
-    curwin_ptr, reovim_mbyte_host, reovim_spell_navigation_host, reovim_spell_sugcommand_message,
-    reovim_storage_change_host, reovim_storage_undo_host, repl_from, repl_to,
-    spell_suggest_timeout, sps_flags, sps_limit,
-};
-use super::suggest_drive;
-use super::suggest_list::{self, SugInfo, Suggest};
-use super::suggest_score;
-use crate::{
-    allocation, message,
-    storage::{change, memline, undo},
-    text,
-    value::mbyte,
+use crate::spell_characters::{self as characters, OFF_B_P_SPL, OFF_W_P_SPELL};
+use crate::spell_dictionary::{repl_from, repl_to};
+use crate::spell_language as language;
+use crate::spell_navigation::{self as navigation, NavigationHost};
+use crate::spell_suggest_drive::{self as suggest_drive, sps_limit};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, Suggest};
+use crate::spell_suggest_score as suggest_score;
+use crate::spell_suggest_sound::sps_flags;
+use crate::spell_suggest_walk::spell_suggest_timeout;
+use crate::upcalls::{
+    reovim_upcall_l3_curwin_ptr as curwin_ptr,
+    reovim_upcall_l3_sugcmd_apply_replace as sugcmd_apply_replace,
+    reovim_upcall_l3_sugcmd_beep_flush as sugcmd_beep_flush,
+    reovim_upcall_l3_sugcmd_choose_begin as sugcmd_choose_begin,
+    reovim_upcall_l3_sugcmd_choose_prompt as sugcmd_choose_prompt,
+    reovim_upcall_l3_sugcmd_cursor_line as sugcmd_cursor_line,
+    reovim_upcall_l3_sugcmd_message as reovim_spell_sugcommand_message,
+    reovim_upcall_l3_sugcmd_msg_advance as sugcmd_msg_advance,
+    reovim_upcall_l3_sugcmd_msg_newline as sugcmd_msg_newline,
+    reovim_upcall_l3_sugcmd_msg_puts as sugcmd_msg_puts,
+    reovim_upcall_l3_sugcmd_msg_state as sugcmd_msg_state,
+    reovim_upcall_l3_sugcmd_set_confirm_kind as sugcmd_set_confirm_kind,
+    reovim_upcall_l3_sugcmd_undo_save_cursor as sugcmd_undo_save_cursor,
+    reovim_upcall_l3_sugcmd_visual_select as sugcmd_visual_select,
+    reovim_upcall_l3_utf_head_off as utf_head_off,
 };
 use core::{ffi::CStr, mem, ptr};
+use reovim_base::{allocation, text};
 
 const MAXWLEN: usize = 254;
 const IOSIZE: usize = 1025;
@@ -26,13 +36,12 @@ const SPS_DOUBLE: i32 = 4;
 const M_NO_SPELL: i32 = 1;
 const M_NO_SUGGESTIONS: i32 = 2;
 const M_ONLY: i32 = 3;
-const M_HEADER: i32 = 4;
 const M_REPLACES: i32 = 5;
 const FORWARD: i32 = 1;
 const SMT_ALL: i32 = 0;
-const OK: i32 = 1;
-const ESC: i32 = 27;
 const OFF_W_CURSOR: usize = 136;
+
+const NAV_HOST: NavigationHost = NavigationHost(0);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -41,29 +50,18 @@ pub struct Pos {
     pub col: i32,
     pub coladd: i32,
 }
+
 unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
+    // SAFETY: caller supplies a NUL-terminated C string pointer.
     unsafe { CStr::from_ptr(s.cast()).to_bytes() }
 }
+
 /// Show the numbered list of suggestions and return the number the user picked.
-unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
+unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32, verbose_level: i32) -> i32 {
+    // SAFETY: `sug` holds valid suggestion entries and `badptr`.
     unsafe {
-        let msg = &crate::message::retired::reovim_message_core_host;
         let flags = sps_flags;
-        // When 'rightleft' is set the list is drawn right-left.
-        let rl = *(*curwin_ptr())
-            .cast::<u8>()
-            .add(crate::options::RIGHTLEFT_WINDOW)
-            .cast::<i32>()
-            != 0;
-        *msg.command_rightleft().cast_mut() = rl;
-        message::reovim_msg_start(msg);
-        *msg.message_row() = *msg.rows() - 1;
-        *msg.lines_left() = *msg.rows();
-        // List the suggestions.
-        reovim_spell_sugcommand_message(M_HEADER, sug.badlen, sug.badptr);
-        message::reovim_msg_clr_eos(msg);
-        message::reovim_msg_putchar(i32::from(b'\n'), msg);
-        *msg.scroll() = 1;
+        let rl = sugcmd_choose_begin(sug.badlen, sug.badptr);
         let count = sug.ga.len;
         let mut text = Vec::with_capacity(IOSIZE);
         let put = |text: &mut Vec<u8>, mirror_from: Option<usize>| {
@@ -72,13 +70,11 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             if let Some(from) = mirror_from {
                 text::reovim_text_reverse(text.as_mut_ptr().add(from), ptr::null_mut());
             }
-            message::reovim_msg_puts(text.as_ptr(), msg);
+            sugcmd_msg_puts(text.as_ptr());
             text.clear();
         };
         for i in 0..count {
             let stp = &*sug.ga.data.cast::<Suggest>().add(i as usize);
-            // The suggested word may replace only part of the bad word, add the not replaced
-            // part. But only when it's not getting too long.
             let word = bytes(stp.word);
             let mut wcopy = word[..word.len().min(MAXWLEN)].to_vec();
             let el = sug.badlen - stp.orglen;
@@ -98,12 +94,10 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             text.push(b'"');
             put(&mut text, None);
 
-            // The word may replace more than "su_badlen".
             if sug.badlen < stp.orglen {
                 reovim_spell_sugcommand_message(M_REPLACES, stp.orglen, sug.badptr);
             }
-            if *msg.verbose_level() > 0 {
-                // Add the score.
+            if verbose_level > 0 {
                 let line = if flags & (SPS_DOUBLE | SPS_BEST) != 0 {
                     format!(
                         " ({}{} - {})",
@@ -115,39 +109,20 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
                     format!(" ({})", stp.score)
                 };
                 text.extend_from_slice(line.as_bytes());
-                // skip the space when mirroring
-                message::reovim_msg_advance(30, msg);
+                sugcmd_msg_advance(30);
                 put(&mut text, rl.then_some(1));
             }
-            if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4_usize as i32) || i < count - 1 {
-                message::reovim_msg_putchar(i32::from(b'\n'), msg);
-            }
+            sugcmd_msg_newline(i == count - 1);
         }
-        // Ask for choice.
-        let mut mouse_used = false;
-        *msg.command_rightleft().cast_mut() = false;
-        *msg.column() = 0;
-        let mut selected = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-            ptr::null_mut(),
-            0,
-            false,
-            &raw mut mouse_used,
-        );
-        if mouse_used {
-            selected = count + 1
-                - (*(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>()
-                    - *(&raw const crate::startup::globals_retired::mouse_row).cast::<i32>());
-        }
-        *msg.lines_left() = *msg.rows();
-        *msg.scroll() = msg_scroll_save;
-        selected
+        sugcmd_choose_prompt(count, msg_scroll_save)
     }
 }
+
 /// "z=": find the badly spelled word under or after the cursor, ask the user for a
 /// replacement (or take suggestion `count`) and make it.
 unsafe fn suggest(count: i32) {
+    // SAFETY: live editor state satisfies the `z=` command contract.
     unsafe {
-        let msg = &crate::message::retired::reovim_message_core_host;
         let cursor = || (*curwin_ptr()).cast::<u8>().add(OFF_W_CURSOR).cast::<Pos>();
         let spell_slot = || {
             (*curwin_ptr())
@@ -157,7 +132,10 @@ unsafe fn suggest(count: i32) {
         };
         let prev_cursor = *cursor();
         let mut badlen = 0;
-        let msg_scroll_save = *msg.scroll();
+        let mut msg_scroll_save = 0;
+        let mut rows = 0;
+        let mut verbose_level = 0;
+        sugcmd_msg_state(&mut msg_scroll_save, &mut rows, &mut verbose_level);
         let wo_spell_save = *spell_slot();
 
         'skip: {
@@ -174,86 +152,52 @@ unsafe fn suggest(count: i32) {
                 break 'skip;
             }
 
-            if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
-                // Use the Visually selected text as the bad word. But reject a multi-line
-                // selection.
-                let visual = *(&raw const crate::startup::globals_retired::VIsual).cast::<Pos>();
-                if (*cursor()).lnum != visual.lnum {
-                    crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(msg.shell_bell() << 1);
-                    break 'skip;
-                }
-                badlen = (*cursor()).col - visual.col;
-                if badlen < 0 {
-                    badlen = -badlen;
-                } else {
-                    (*cursor()).col = visual.col;
-                }
-                badlen += 1;
-                (crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode)();
-                // make sure we don't include the NUL at the end of the line
-                badlen = badlen.min(
-                    (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)()
-                        - (*cursor()).col,
-                );
-            } else if navigation::reovim_spell_navigation_move(
-                *curwin_ptr(),
-                FORWARD,
-                SMT_ALL,
-                true,
-                ptr::null_mut(),
-                &raw const reovim_spell_navigation_host,
-            ) == 0
-                || (*cursor()).col > prev_cursor.col
+            let vis = sugcmd_visual_select((*cursor()).lnum, &raw mut (*cursor()).col, &mut badlen);
+            if vis < 0 {
+                break 'skip;
+            } else if vis == 0
+                && (navigation::reovim_spell_navigation_move(
+                    *curwin_ptr(),
+                    FORWARD,
+                    SMT_ALL,
+                    true,
+                    ptr::null_mut(),
+                    &NAV_HOST,
+                ) == 0
+                    || (*cursor()).col > prev_cursor.col)
             {
-                // Find the start of the badly spelled word. No bad word or it starts after
-                // the cursor: use the word under the cursor.
                 *cursor() = prev_cursor;
-                let curline =
-                    (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_ptr)().cast::<u8>();
+                let curline = sugcmd_cursor_line(ptr::null_mut());
                 let mut p = curline.add((*cursor()).col as usize);
-                // Backup to before start of word.
                 while p > curline && characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
-                    p = p.sub(
-                        mbyte::reovim_utf_head_off(curline, p.sub(1), &raw const reovim_mbyte_host)
-                            as usize
-                            + 1,
-                    );
+                    p = p.sub(utf_head_off(curline, p.sub(1)) as usize + 1);
                 }
-                // Forward to start of word.
                 while *p != 0 && !characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
                     p = p.add(suggest_score::char_len(p) as usize);
                 }
                 if !characters::reovim_spell_isword_nmw(p, *curwin_ptr()) {
-                    // No word found.
-                    (crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush)();
+                    sugcmd_beep_flush();
                     break 'skip;
                 }
                 (*cursor()).col = p.offset_from(curline) as i32;
             }
 
-            // Get the word and its length. Figure out if the word should be capitalised.
             let need_cap = navigation::reovim_spell_navigation_cap(
                 *curwin_ptr(),
                 (*cursor()).lnum,
                 (*cursor()).col,
-                &raw const reovim_spell_navigation_host,
+                &NAV_HOST,
             );
 
-            // Make a copy of current line since autocommands may free the line.
-            let len = (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)() as usize;
+            let mut len = 0usize;
+            let curline = sugcmd_cursor_line(&mut len);
             let line = allocation::xmalloc(len + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(
-                (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_ptr)().cast::<u8>(),
-                line,
-                len,
-            );
+            ptr::copy_nonoverlapping(curline, line, len);
             *line.add(len) = 0;
             spell_suggest_timeout = 5000;
 
-            // Get the list of suggestions. Limit to 'lines' - 2 or the number in
-            // 'spellsuggest', whatever is smaller.
             let mut sug = mem::zeroed::<SugInfo>();
-            let limit = sps_limit.min(*msg.rows() - 2);
+            let limit = sps_limit.min(rows - 2);
             suggest_drive::find_suggest(
                 line.add((*cursor()).col as usize),
                 badlen,
@@ -265,7 +209,7 @@ unsafe fn suggest(count: i32) {
             );
 
             let mut selected = count;
-            message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast(), msg);
+            sugcmd_set_confirm_kind();
             if sug.ga.len <= 0 {
                 reovim_spell_sugcommand_message(M_NO_SUGGESTIONS, 0, ptr::null());
             } else if count > 0 {
@@ -273,14 +217,10 @@ unsafe fn suggest(count: i32) {
                     reovim_spell_sugcommand_message(M_ONLY, sug.ga.len, ptr::null());
                 }
             } else {
-                selected = choose(&sug, msg_scroll_save);
+                selected = choose(&sug, msg_scroll_save, verbose_level);
             }
 
-            if selected > 0
-                && selected <= sug.ga.len
-                && undo::reovim_undo_save_cursor(&raw const reovim_storage_undo_host) == OK
-            {
-                // Save the from and to text for :spellrepall.
+            if selected > 0 && selected <= sug.ga.len && sugcmd_undo_save_cursor() {
                 let stp = *sug.ga.data.cast::<Suggest>().add(selected as usize - 1);
                 let word = bytes(stp.word);
                 let after = sug.badptr.add(stp.orglen as usize);
@@ -289,7 +229,6 @@ unsafe fn suggest(count: i32) {
                 allocation::xfree(repl_to.cast());
                 repl_to = ptr::null_mut();
                 if sug.badlen > stp.orglen {
-                    // Replacing less than "su_badlen", append the remainder to repl_to.
                     let rest = bytes(after);
                     let rest = &rest[..rest.len().min((sug.badlen - stp.orglen) as usize)];
                     let mut to = [word, rest].concat();
@@ -298,12 +237,10 @@ unsafe fn suggest(count: i32) {
                     repl_from = allocation::xmemdupz(sug.badptr.cast(), sug.badlen as usize);
                     repl_to = allocation::xstrdup(to.as_ptr());
                 } else {
-                    // Replacing su_badlen or more, use the whole word.
                     repl_from = allocation::xmemdupz(sug.badptr.cast(), stp.orglen as usize);
                     repl_to = allocation::xstrdup(stp.word);
                 }
 
-                // Replace the word.
                 let line_len = bytes(line).len();
                 let p =
                     allocation::xmalloc(line_len - stp.orglen as usize + stp.wordlen as usize + 1)
@@ -314,30 +251,14 @@ unsafe fn suggest(count: i32) {
                 let tail = bytes(after);
                 ptr::copy_nonoverlapping(tail.as_ptr(), p.add(col + word.len()), tail.len() + 1);
 
-                // For redo we use a change-word command.
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_reset_redobuff();
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff(
-                    c"ciw".as_ptr().cast(),
-                );
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff_lit(
-                    p.add(col),
-                    stp.wordlen + sug.badlen - stp.orglen,
-                );
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_char_redobuff(ESC);
-
-                memline::reovim_ml_replace_current(
+                (*cursor()).col = col as i32;
+                sugcmd_apply_replace(
                     (*cursor()).lnum,
                     p,
-                    false,
-                    reovim_storage_change_host.memline(),
-                );
-                (*cursor()).col = col as i32;
-                change::reovim_change_inserted(
-                    (*cursor()).lnum,
                     col as i32,
+                    stp.wordlen + sug.badlen - stp.orglen,
                     stp.orglen,
                     stp.wordlen,
-                    &raw const reovim_storage_change_host,
                 );
             } else {
                 *cursor() = prev_cursor;
@@ -349,8 +270,10 @@ unsafe fn suggest(count: i32) {
         *spell_slot() = wo_spell_save;
     }
 }
+
 /// # Safety
 /// Live editor state satisfies the `z=` command contract.
 pub unsafe extern "C-unwind" fn reovim_spell_sugcommand(count: i32) {
+    // SAFETY: caller upholds `suggest`'s live editor contract.
     unsafe { suggest(count) }
 }

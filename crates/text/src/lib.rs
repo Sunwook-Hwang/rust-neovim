@@ -18,6 +18,7 @@ pub mod spell_models;
 pub mod spell_navigation;
 pub mod spell_phonetic;
 pub mod spell_sugfile;
+pub mod spell_suggest_command;
 pub mod spell_suggest_drive;
 pub mod spell_suggest_list;
 pub mod spell_suggest_score;

@@ -1195,7 +1195,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_bufref_and_win_valid(
 }
 
 /// # Safety
-/// Forwards `screen::reovim_redraw_later` for `reovim-text::spell_language`.
+/// Forwards `reovim_upcall_l6s_redraw_later` for `reovim-text::spell_language`.
 #[unsafe(export_name = "reovim_upcall_l3_redraw_later")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_redraw_later(w: *mut c_void, kind: i32) {
     // SAFETY: caller guarantees `w` is a live window pointer.
@@ -1353,5 +1353,235 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) 
         ) {
             crate::spell::retired::reovim_spell_navigation_warning(backwards);
         }
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_sugcommand_message` for `reovim-text::spell_suggest_command`.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_message")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_message(
+    kind: i32,
+    len: i32,
+    ptr: *const u8,
+) {
+    // SAFETY: caller upholds `reovim_spell_sugcommand_message`'s pointer contract.
+    unsafe { crate::spell::retired::reovim_spell_sugcommand_message(kind, len, ptr) }
+}
+
+/// # Safety
+/// Starts the `z=` suggestion list display and returns whether `'rightleft'` is active.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_choose_begin")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_begin(
+    badlen: i32,
+    badptr: *const u8,
+) -> bool {
+    // SAFETY: accesses live `curwin` and `reovim_message_core_host`.
+    unsafe {
+        let msg = &crate::message::retired::reovim_message_core_host;
+        let rl = *(*crate::spell::retired::curwin_ptr())
+            .cast::<u8>()
+            .add(crate::options::RIGHTLEFT_WINDOW)
+            .cast::<i32>()
+            != 0;
+        *msg.command_rightleft().cast_mut() = rl;
+        crate::message::reovim_msg_start(msg);
+        *msg.message_row() = *msg.rows() - 1;
+        *msg.lines_left() = *msg.rows();
+        crate::spell::retired::reovim_spell_sugcommand_message(4, badlen, badptr);
+        crate::message::reovim_msg_clr_eos(msg);
+        crate::message::reovim_msg_putchar(i32::from(b'\n'), msg);
+        *msg.scroll() = 1;
+        rl
+    }
+}
+
+/// # Safety
+/// Outputs a NUL-terminated message string via `reovim_msg_puts`.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_msg_puts")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated `s`.
+    unsafe {
+        crate::message::reovim_msg_puts(s, &crate::message::retired::reovim_message_core_host);
+    }
+}
+
+/// # Safety
+/// Advances message column via `reovim_msg_advance`.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_msg_advance")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_advance(col: i32) {
+    // SAFETY: uses global message host.
+    unsafe {
+        crate::message::reovim_msg_advance(col, &crate::message::retired::reovim_message_core_host);
+    }
+}
+
+/// # Safety
+/// Emits a newline in the `z=` list unless UI ext_messages omits the trailing newline.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_msg_newline")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_newline(is_last: bool) {
+    // SAFETY: uses global message host and L6 UI upcall.
+    unsafe {
+        let msg = &crate::message::retired::reovim_message_core_host;
+        if !crate::upcalls_l6_ui::reovim_upcall_l6u_has(4_usize as i32) || !is_last {
+            crate::message::reovim_msg_putchar(i32::from(b'\n'), msg);
+        }
+    }
+}
+
+/// # Safety
+/// Prompts the user to pick a suggestion number and restores message scroll state.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_choose_prompt")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_choose_prompt(
+    count: i32,
+    msg_scroll_save: i32,
+) -> i32 {
+    // SAFETY: uses global prompt upcall and message host.
+    unsafe {
+        let msg = &crate::message::retired::reovim_message_core_host;
+        let mut mouse_used = false;
+        *msg.command_rightleft().cast_mut() = false;
+        *msg.column() = 0;
+        let mut selected = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
+            core::ptr::null_mut(),
+            0,
+            false,
+            &raw mut mouse_used,
+        );
+        if mouse_used {
+            selected = count + 1
+                - (*(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>()
+                    - *(&raw const crate::startup::globals_retired::mouse_row).cast::<i32>());
+        }
+        *msg.lines_left() = *msg.rows();
+        *msg.scroll() = msg_scroll_save;
+        selected
+    }
+}
+
+/// # Safety
+/// Reads `(scroll, rows, verbose_level)` from the global message host.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_msg_state")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_msg_state(
+    scroll_out: *mut i32,
+    rows_out: *mut i32,
+    verbose_out: *mut i32,
+) {
+    // SAFETY: caller provides writable non-null out pointers.
+    unsafe {
+        let msg = &crate::message::retired::reovim_message_core_host;
+        *scroll_out = *msg.scroll();
+        *rows_out = *msg.rows();
+        *verbose_out = *msg.verbose_level() as i32;
+    }
+}
+
+/// # Safety
+/// Sets ext_messages kind to `"confirm"`.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_set_confirm_kind")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_set_confirm_kind() {
+    // SAFETY: uses global message host with static C string.
+    unsafe {
+        crate::message::reovim_msg_ext_set_kind(
+            c"confirm".as_ptr().cast(),
+            &crate::message::retired::reovim_message_core_host,
+        );
+    }
+}
+
+/// # Safety
+/// Handles active visual selection for `z=`: returns 0 if inactive, 1 if valid, -1 if multiline.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_visual_select")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_visual_select(
+    cursor_lnum: i32,
+    cursor_col: *mut i32,
+    badlen_out: *mut i32,
+) -> i32 {
+    // SAFETY: caller provides writable `cursor_col` and `badlen_out`.
+    unsafe {
+        if !*(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
+            return 0;
+        }
+        let msg = &crate::message::retired::reovim_message_core_host;
+        let visual = *(&raw const crate::startup::globals_retired::VIsual)
+            .cast::<reovim_text::spell_suggest_command::Pos>();
+        if cursor_lnum != visual.lnum {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep(msg.shell_bell() << 1);
+            return -1;
+        }
+        let mut badlen = *cursor_col - visual.col;
+        if badlen < 0 {
+            badlen = -badlen;
+        } else {
+            *cursor_col = visual.col;
+        }
+        badlen += 1;
+        (crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode)();
+        badlen = badlen
+            .min((crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)() - *cursor_col);
+        *badlen_out = badlen;
+        1
+    }
+}
+
+/// # Safety
+/// Returns the current cursor line pointer and writes its length into `len_out` if non-null.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_cursor_line")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_cursor_line(
+    len_out: *mut usize,
+) -> *const u8 {
+    // SAFETY: L5 input upcalls read the active cursor line.
+    unsafe {
+        if !len_out.is_null() {
+            *len_out = (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_len)() as usize;
+        }
+        (crate::upcalls_l5_input::reovim_upcall_l5i_nm_cursor_line_ptr)().cast::<u8>()
+    }
+}
+
+/// # Safety
+/// Calls `beep_flush` for `reovim-text::spell_suggest_command`.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_beep_flush")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_beep_flush() {
+    // SAFETY: calls L5 input `beep_flush` upcall.
+    unsafe {
+        (crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush)();
+    }
+}
+
+/// # Safety
+/// Saves undo state at cursor and returns whether `u_save_cursor` succeeded (`OK == 1`).
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_undo_save_cursor")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_undo_save_cursor() -> bool {
+    // SAFETY: calls global `reovim_undo_save_cursor`.
+    unsafe {
+        crate::storage::undo::reovim_undo_save_cursor(
+            &raw const crate::storage::undo::retired::reovim_storage_undo_host,
+        ) == 1
+    }
+}
+
+/// # Safety
+/// Updates redo buffer, replaces current line `lnum` with `new_line`, and notifies change tracking.
+#[unsafe(export_name = "reovim_upcall_l3_sugcmd_apply_replace")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_apply_replace(
+    lnum: i32,
+    new_line: *mut u8,
+    col: i32,
+    redo_len: i32,
+    orglen: i32,
+    wordlen: i32,
+) {
+    // SAFETY: caller transfers ownership of `new_line` to `ml_replace_current`.
+    unsafe {
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_reset_redobuff();
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff(c"ciw".as_ptr().cast());
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_redobuff_lit(
+            new_line.add(col as usize),
+            redo_len,
+        );
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_append_char_redobuff(27);
+        let ch = &raw const crate::storage::change::retired::reovim_storage_change_host;
+        crate::storage::memline::reovim_ml_replace_current(lnum, new_line, false, (*ch).memline());
+        crate::storage::change::reovim_change_inserted(lnum, col, orglen, wordlen, ch);
     }
 }

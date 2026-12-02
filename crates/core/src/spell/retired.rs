@@ -60,7 +60,6 @@ use core::{
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::search::patterns::retired::reovim_search_host;
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 
 #[inline]
 pub(crate) fn storage_buffer_host() -> *const BufferHost {
@@ -237,10 +236,6 @@ pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr(
 // ============================================================================
 // File-private static state from spell.c, spellfile.c, spellsuggest.c
 // ============================================================================
-
-pub(super) use reovim_text::spell_suggest_drive::sps_limit;
-pub(super) use reovim_text::spell_suggest_sound::sps_flags;
-pub(super) use reovim_text::spell_suggest_walk::spell_suggest_timeout;
 
 // ============================================================================
 // Static callbacks ported from spell.c, spellfile.c, spellsuggest.c
@@ -619,7 +614,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
     kind: i32,
     n: i32,
     text: *const u8,

@@ -189,4 +189,32 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_ml_get_length(buf: *mut c_void, lnum: i32) -> i32;
     pub fn reovim_upcall_l3_p_ws_val() -> i32;
     pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
+    pub fn reovim_upcall_l3_sugcmd_message(kind: i32, len: i32, ptr: *const u8);
+    pub fn reovim_upcall_l3_sugcmd_choose_begin(badlen: i32, badptr: *const u8) -> bool;
+    pub fn reovim_upcall_l3_sugcmd_msg_puts(s: *const u8);
+    pub fn reovim_upcall_l3_sugcmd_msg_advance(col: i32);
+    pub fn reovim_upcall_l3_sugcmd_msg_newline(is_last: bool);
+    pub fn reovim_upcall_l3_sugcmd_choose_prompt(count: i32, msg_scroll_save: i32) -> i32;
+    pub fn reovim_upcall_l3_sugcmd_msg_state(
+        scroll_out: *mut i32,
+        rows_out: *mut i32,
+        verbose_out: *mut i32,
+    );
+    pub fn reovim_upcall_l3_sugcmd_set_confirm_kind();
+    pub fn reovim_upcall_l3_sugcmd_visual_select(
+        cursor_lnum: i32,
+        cursor_col: *mut i32,
+        badlen_out: *mut i32,
+    ) -> i32;
+    pub fn reovim_upcall_l3_sugcmd_cursor_line(len_out: *mut usize) -> *const u8;
+    pub fn reovim_upcall_l3_sugcmd_beep_flush();
+    pub fn reovim_upcall_l3_sugcmd_undo_save_cursor() -> bool;
+    pub fn reovim_upcall_l3_sugcmd_apply_replace(
+        lnum: i32,
+        new_line: *mut u8,
+        col: i32,
+        redo_len: i32,
+        orglen: i32,
+        wordlen: i32,
+    );
 }

@@ -14,7 +14,7 @@ pub mod output;
 pub use reovim_text::spell_phonetic as phonetic;
 pub mod retired;
 pub use reovim_text::spell_sugfile as sugfile;
-pub mod suggest_command;
+pub use reovim_text::spell_suggest_command as suggest_command;
 pub use reovim_text::spell_suggest_drive as suggest_drive;
 pub use reovim_text::spell_suggest_list as suggest_list;
 pub use reovim_text::spell_suggest_score as suggest_score;
