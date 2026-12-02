@@ -123,33 +123,38 @@ pub fn build_float_content(
         return None;
     }
 
-    super::sort_diagnostic_refs(&mut matched, &mut |a, b| match opts.severity_sort {
-        SeveritySort::Disabled => {
-            (a.lnum, a.col, a.end_lnum, a.end_col).cmp(&(b.lnum, b.col, b.end_lnum, b.end_col))
-        }
-        SeveritySort::Ascending => (a.severity, a.lnum, a.col).cmp(&(b.severity, b.lnum, b.col)),
-        SeveritySort::Descending => (b.severity, a.lnum, a.col).cmp(&(a.severity, b.lnum, b.col)),
-    });
+    // Upstream keeps the stored order unless `severity_sort` is set.
+    match opts.severity_sort {
+        SeveritySort::Disabled => {}
+        SeveritySort::Ascending => super::sort_diagnostic_refs(&mut matched, &mut |a, b| {
+            (a.severity, a.lnum, a.col).cmp(&(b.severity, b.lnum, b.col))
+        }),
+        SeveritySort::Descending => super::sort_diagnostic_refs(&mut matched, &mut |a, b| {
+            (b.severity, a.lnum, a.col).cmp(&(a.severity, b.lnum, b.col))
+        }),
+    }
 
     let header = opts.header.as_ref().filter(|h| !h.is_empty()).cloned();
 
-    let multiple = matched.len() > 1;
+    // Upstream `open_float`: entries are numbered "N. " except in `cursor` scope with at
+    // most one diagnostic; continuation lines are indented by the prefix width.
+    let numbered = !(opts.scope == FloatScope::Cursor && matched.len() <= 1);
     let mut lines = Vec::new();
     let mut highlights = Vec::new();
 
     for (idx, d) in matched.iter().enumerate() {
         let hl_group = floating_hl_group(d.severity);
-        let mut first_prefix = String::new();
-        if multiple {
-            first_prefix.push_str(&format!("{}. ", idx + 1));
-        }
-        if opts.source
-            && let Some(src) = &d.source
-            && !src.is_empty()
-        {
-            first_prefix.push_str(src);
-            first_prefix.push_str(": ");
-        }
+        let prefix = if numbered {
+            format!("{}. ", idx + 1)
+        } else {
+            String::new()
+        };
+        let indent = " ".repeat(prefix.len());
+        // `prefix_source`: the source is part of the message.
+        let message = match &d.source {
+            Some(src) if opts.source => format!("{src}: {}", d.message),
+            _ => d.message.clone(),
+        };
 
         let code_suffix = match &d.code {
             Some(DiagnosticCode::Str(s)) if !s.is_empty() => format!(" [{s}]"),
@@ -157,19 +162,24 @@ pub fn build_float_content(
             _ => String::new(),
         };
 
-        let msg_lines: Vec<&str> = d.message.split('\n').collect();
+        let msg_lines: Vec<&str> = message.split('\n').collect();
         let last_idx = msg_lines.len().saturating_sub(1);
         for (i, part) in msg_lines.into_iter().enumerate() {
             let line_idx = lines.len() as u32;
-            let prefix = if i == 0 { first_prefix.as_str() } else { "" };
+            let pre = if i == 0 {
+                prefix.as_str()
+            } else {
+                indent.as_str()
+            };
             let suffix = if i == last_idx {
                 code_suffix.as_str()
             } else {
                 ""
             };
-            let text = format!("{prefix}{part}{suffix}");
-            let col_start = prefix.len() as u32;
-            let col_end = (prefix.len() + part.len()) as u32;
+            let text = format!("{pre}{part}{suffix}");
+            // The message highlight starts after the "N. " prefix on the first line only.
+            let col_start = if i == 0 { prefix.len() as u32 } else { 0 };
+            let col_end = (pre.len() + part.len()) as u32;
             highlights.push(FloatHighlightSpan {
                 line: line_idx,
                 col_start,
@@ -220,10 +230,8 @@ mod tests {
         assert_eq!(cursor.lines, vec!["rust-analyzer: under cursor"]);
         assert_eq!(cursor.highlights.len(), 1);
         assert_eq!(cursor.highlights[0].hl_group, "DiagnosticFloatingError");
-        assert_eq!(
-            cursor.highlights[0].col_start,
-            "rust-analyzer: ".len() as u32
-        );
+        // The source is part of the highlighted message (upstream `prefix_source`).
+        assert_eq!(cursor.highlights[0].col_start, 0);
         assert_eq!(cursor.highlights[0].col_end, cursor.lines[0].len() as u32);
 
         // Half-open end_col excludes (2, 10).
@@ -283,7 +291,7 @@ mod tests {
         assert!(content.header.is_none());
         assert_eq!(
             content.lines,
-            vec!["1. err msg", "2. hint line 1", "hint line 2"]
+            vec!["1. err msg", "2. hint line 1", "   hint line 2"]
         );
         assert_eq!(content.highlights.len(), 3);
         assert_eq!(content.highlights[0].line, 0);
@@ -306,6 +314,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(only_err.lines, vec!["e"]);
+        // Line scope numbers even a single diagnostic.
+        assert_eq!(only_err.lines, vec!["1. e"]);
     }
 }

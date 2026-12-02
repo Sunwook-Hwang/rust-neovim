@@ -425,11 +425,14 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         let mut bufnr = 0i32;
         let mut pos = (0u32, 0u32);
         let mut opts = FloatOpts::default();
+        let mut source_if_many = false;
         if let Some(val) = args.first()
             && let Object::Dict(entries) = steel_to_object(val)?
         {
             for (k, v) in entries {
                 match (k.as_str(), v) {
+                    ("source", Object::Bool(b)) => opts.source = b,
+                    ("source", Object::Str(ref s)) if s == "if_many" => source_if_many = true,
                     ("bufnr", Object::Int(n)) => bufnr = n as i32,
                     ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
                     ("lnum", Object::Int(n)) => pos.0 = n.max(0) as u32,
@@ -451,6 +454,16 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             }
         }
         let bufnr = resolve_bufnr(bufnr);
+        if source_if_many {
+            // Upstream `count_sources(bufnr) > 1`: distinct sources in the buffer.
+            let mut sources = std::collections::BTreeSet::new();
+            for_each_matching(Some(bufnr), &GetOpts::default(), |d| {
+                if let Some(src) = &d.source {
+                    sources.insert(src.clone());
+                }
+            });
+            opts.source = sources.len() > 1;
+        }
         match open_float_content(Some(bufnr), pos, &opts) {
             Some(content) => {
                 let hl_arr = Object::Array(

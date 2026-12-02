@@ -713,7 +713,7 @@ mod tests {
             vec![Diagnostic::new(3, 5, 2, Severity::Warn, "unused mut")],
         );
         let float = open_float_content(Some(3), (5, 2), &FloatOpts::default()).unwrap();
-        assert_eq!(float.lines, vec!["unused mut"]);
+        assert_eq!(float.lines, vec!["1. unused mut"]);
         assert_eq!(float.highlights[0].hl_group, "DiagnosticFloatingWarn");
         reset(None, None);
 
