@@ -508,6 +508,7 @@ mod tests {
 
     #[test]
     fn foreign_callback_retains_its_reference_and_can_reenter_steel() {
+        super::super::register_script_hooks();
         let inner = super::super::eval_str("(lambda (value) (+ value 2))").unwrap();
         let inner = ScriptFn::from_steel_ref(super::super::register_ref(inner).unwrap());
         let native = ScriptFn::from_closure(move |args| inner.call(args));
@@ -525,6 +526,7 @@ mod tests {
 
     #[test]
     fn dropping_a_foreign_callback_releases_its_nested_steel_root() {
+        super::super::register_script_hooks();
         let inner = super::super::eval_str("(lambda () 42)").unwrap();
         let baseline = super::super::live_ref_count();
         let inner = ScriptFn::from_steel_ref(super::super::register_ref(inner).unwrap());

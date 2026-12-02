@@ -60,11 +60,15 @@ pub mod steel;
 pub mod upcall_exports;
 
 #[cfg(test)]
+extern crate mimalloc;
+#[cfg(test)]
 extern crate reovim_events;
 #[cfg(test)]
 extern crate reovim_features;
 #[cfg(test)]
 extern crate reovim_lua;
+#[cfg(test)]
+extern crate reovim_options;
 #[cfg(test)]
 extern crate reovim_ui;
 

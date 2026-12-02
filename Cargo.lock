@@ -983,6 +983,7 @@ dependencies = [
 name = "reovim-steel"
 version = "0.1.0"
 dependencies = [
+ "mimalloc",
  "reovim-base",
  "reovim-command",
  "reovim-edit",
@@ -990,6 +991,7 @@ dependencies = [
  "reovim-features",
  "reovim-lsp-ts",
  "reovim-lua",
+ "reovim-options",
  "reovim-runtime",
  "reovim-state",
  "reovim-ui",

@@ -26,3 +26,7 @@ xdiff = { path = "../xdiff" }
 reovim-events = { path = "../events" }
 reovim-features = { path = "../features" }
 reovim-lua = { path = "../lua" }
+# Lib tests need the real reovim_upcall_opt_get_option_value_borrowed (defined only with options/steel).
+reovim-options = { path = "../options", features = ["steel"] }
+# `reovim-base::allocation` calls mi_option_set; reovim-core links mimalloc in production.
+mimalloc = { version = "0.1.48", default-features = false }

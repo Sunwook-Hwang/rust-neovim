@@ -56,6 +56,12 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l10_register_editor_hooks() {
 pub(crate) fn register_editor_hooks() {
     snapshot::register_editor_thread();
     crate::runtime::steel_loader::register_file_executor(source_file);
+    register_script_hooks();
+}
+
+/// Install the R1c Steel hook table that `reovim-state`'s `script` layer calls through
+/// (ref free/copy/call). Lib tests call this alone: they have no editor startup.
+pub(crate) fn register_script_hooks() {
     crate::script::steel_hooks::register(crate::script::steel_hooks::SteelHooks {
         free_ref,
         copy_ref,
