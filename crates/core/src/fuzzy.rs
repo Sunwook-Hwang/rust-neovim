@@ -933,7 +933,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_in_line(
             }
             cursor = stop;
             while *cursor != 0
-                && !crate::value::expression::text::retired::entry_vim_iswordc(
+                && !crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
                     crate::utf8::reovim_utf_ptr2char(cursor),
                 )
             {

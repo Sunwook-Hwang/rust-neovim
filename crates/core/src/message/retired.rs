@@ -177,7 +177,6 @@ use crate::value::abi_types::exestack;
 use crate::value::expression::evaluator::vars::retired::{
     reovim_evaluator_host, reovim_var_runtime_host,
 };
-use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::mbyte::retired::{reovim_mb_unescape_buffer, reovim_mbyte_host};
 use crate::value::typval_retired::reovim_value_control_host;
 
@@ -429,10 +428,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn message_row(&self) -> *mut i32 {
         (&raw mut msg_row).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn text(&self) -> *const crate::value::expression::text::TextHost {
-        &raw const reovim_text_host
     }
     #[inline(always)]
     pub(crate) fn options(&self) -> *const crate::options::OptionHost {

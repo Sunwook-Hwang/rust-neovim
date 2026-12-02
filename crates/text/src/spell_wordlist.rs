@@ -1,15 +1,34 @@
 //! Adding a word to, or removing it from, a 'spellfile' word list (`zg`, `zw`, `zug`,
 //! `:spellgood` and friends), and choosing the default 'spellfile' name.
-use super::builder;
-use super::characters::{OFF_B_LANGP, OFF_B_P_SPL};
-use super::dictionary::OFF_BUF_LANGP;
-use super::language::OFF_B_P_SPF;
-use super::retired::{
-    SPELL_ADD_BAD, SPELL_ADD_RARE, curbuf_ptr, curwin_ptr, int_wordlist, option_host,
-    reovim_spell_wordlist_changed, reovim_spell_wordlist_find_buffer,
-    reovim_spell_wordlist_message, reovim_spell_wordlist_reload, reovim_spell_wordlist_set,
+use crate::spell_builder as builder;
+use crate::spell_characters::{OFF_B_LANGP, OFF_B_P_SPL};
+use crate::spell_dictionary::{OFF_BUF_LANGP, int_wordlist};
+use crate::upcalls::{
+    reovim_upcall_l3_copy_option_part as copy_option_part,
+    reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
+    reovim_upcall_l3_directory_exists as directory_exists,
+    reovim_upcall_l3_get_xdg_home as get_xdg_home, reovim_upcall_l3_is_pathsep as is_pathsep,
+    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_os_mkdir_recurse as os_mkdir_recurse,
+    reovim_upcall_l3_path_tail as path_tail,
+    reovim_upcall_l3_path_tail_with_sep as path_tail_with_sep,
+    reovim_upcall_l3_redraw_all_later as redraw_all_later,
+    reovim_upcall_l3_spell_wordlist_changed as reovim_spell_wordlist_changed,
+    reovim_upcall_l3_spell_wordlist_find_buffer as reovim_spell_wordlist_find_buffer,
+    reovim_upcall_l3_spell_wordlist_message as reovim_spell_wordlist_message,
+    reovim_upcall_l3_spell_wordlist_reload as reovim_spell_wordlist_reload,
+    reovim_upcall_l3_spell_wordlist_set as reovim_spell_wordlist_set,
+    reovim_upcall_l3_tempname as tempname, reovim_upcall_l3_vim_fgets as vim_fgets,
 };
 use core::{ffi::CStr, ffi::c_void, ptr};
+use reovim_base::{
+    allocation,
+    garray::GArray,
+    libc_ext::{fclose, fputc, fseek, ftell, fwrite, strncmp},
+};
+
+const OFF_B_P_SPF: usize = 1096;
+const SPELL_ADD_BAD: i32 = 1;
+const SPELL_ADD_RARE: i32 = 2;
 
 const MAXWLEN: usize = 254;
 const MAXPATHL: usize = 4096;
@@ -24,21 +43,17 @@ const M_SEEK: i32 = 6;
 const M_NOTOPEN: i32 = 7;
 const M_ADDED: i32 = 8;
 
-use crate::ffi::libc_ext::{fclose, fputc, fseek, ftell, fwrite, strncmp};
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
 unsafe fn init_spellfile() {
     unsafe {
-        let win_syn = super::characters::syntax(*curwin_ptr());
+        let win_syn = crate::spell_characters::syntax(*curwin_ptr());
         let buf_syn_offset = OFF_BUF_LANGP - OFF_B_LANGP;
         let buffer_lang = *(*curbuf_ptr())
             .cast::<u8>()
             .add(buf_syn_offset + OFF_B_P_SPL)
             .cast::<*mut u8>();
         let window_lang = *win_syn.cast::<u8>().add(OFF_B_P_SPL).cast::<*mut u8>();
-        let langp = &*win_syn
-            .cast::<u8>()
-            .add(OFF_B_LANGP)
-            .cast::<crate::garray::GArray>();
+        let langp = &*win_syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
         if *window_lang == 0 || langp.len == 0 {
             return;
         }
@@ -48,7 +63,7 @@ unsafe fn init_spellfile() {
         let mut lstart = buffer_lang;
         let mut lend = window_lang;
         while *lend != 0 && !b",._".contains(&*lend) {
-            if crate::paths::is_pathsep(i32::from(*lend)) {
+            if is_pathsep(i32::from(*lend)) {
                 aspath = true;
                 lstart = lend.add(1);
             }
@@ -58,22 +73,15 @@ unsafe fn init_spellfile() {
         let mut buf: Vec<u8>;
         if !aspath {
             // Use the "site/spell" directory below the data home; create it when needed.
-            let home = crate::environment::reovim_get_xdg_home(1);
+            let home = get_xdg_home(1);
             buf = CStr::from_ptr(home.cast()).to_bytes().to_vec();
-            crate::allocation::xfree(home.cast());
+            allocation::xfree(home.cast());
             buf.extend_from_slice(b"/site/spell");
             buf.truncate(MAXPATHL - 1);
             buf.push(0);
             let mut failed: *mut u8 = ptr::null_mut();
-            if crate::filesystem::operations::reovim_os_mkdir_recurse(
-                buf.as_ptr(),
-                0o755,
-                &mut failed,
-                ptr::null_mut(),
-                crate::paths::native_paths().separator_byte(),
-            ) != 0
-            {
-                crate::allocation::xfree(failed.cast());
+            if os_mkdir_recurse(buf.as_ptr(), 0o755, &mut failed) != 0 {
+                allocation::xfree(failed.cast());
                 return;
             }
             buf.pop();
@@ -92,9 +100,9 @@ unsafe fn init_spellfile() {
         buf.push(b'/');
         buf.extend_from_slice(name);
         buf.truncate(MAXPATHL - 1);
-        let fname = (*(*langp.data.cast::<super::models::Language>()).lp_slang).sl_fname;
+        let fname = (*(*langp.data.cast::<crate::spell_models::Language>()).lp_slang).sl_fname;
         let ascii = !fname.is_null()
-            && CStr::from_ptr(crate::paths::path_tail(fname).cast())
+            && CStr::from_ptr(path_tail(fname).cast())
                 .to_bytes()
                 .windows(7)
                 .any(|w| w == b".ascii.");
@@ -102,7 +110,7 @@ unsafe fn init_spellfile() {
         buf.extend_from_slice(if ascii {
             b"ascii"
         } else {
-            CStr::from_ptr(super::characters::encoding().cast()).to_bytes()
+            CStr::from_ptr(crate::spell_characters::encoding().cast()).to_bytes()
         });
         buf.extend_from_slice(b".add");
         buf.truncate(MAXPATHL - 1);
@@ -114,12 +122,12 @@ unsafe fn init_spellfile() {
 /// it out when `undo`; then rebuild the matching .spl file.
 unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
     unsafe {
-        if !super::wordtree::valid_word(word, word.add(len as usize)) {
+        if !crate::spell_wordtree::valid_word(word, word.add(len as usize)) {
             reovim_spell_wordlist_message(M_ILLEGAL, ptr::null(), ptr::null(), 0, 0);
             return;
         }
         let get_spellfile = || -> *mut u8 {
-            let syn = super::characters::syntax(*curwin_ptr());
+            let syn = crate::spell_characters::syntax(*curwin_ptr());
             *syn.cast::<u8>().add(OFF_B_P_SPF).cast::<*mut u8>()
         };
         let mut buffer: *mut c_void = ptr::null_mut();
@@ -129,7 +137,7 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
         if idx == 0 {
             // use internal wordlist
             if int_wordlist.is_null() {
-                int_wordlist = crate::filesystem::tempdir::tempname();
+                int_wordlist = tempname();
                 if int_wordlist.is_null() {
                     return;
                 }
@@ -148,12 +156,11 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
             let mut spf = get_spellfile();
             let mut i = 1;
             while *spf != 0 {
-                crate::options::reovim_copy_option_part(
+                copy_option_part(
                     &mut spf,
                     fnamebuf.as_mut_ptr(),
                     MAXPATHL,
                     c",".as_ptr().cast_mut().cast(),
-                    option_host() as *const _,
                 );
                 if i == idx {
                     break;
@@ -178,12 +185,12 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
         if what == SPELL_ADD_BAD || undo {
             // When the word appears as good word we need to remove that one, since its flags
             // sort before the one with WF_BANNED.
-            let mut fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
+            let mut fd = os_fopen(fname, c"r".as_ptr().cast());
             if !fd.is_null() {
                 opened = true;
                 let mut line = [0u8; MAXWLEN * 2];
                 let mut fpos_next: core::ffi::c_long = 0;
-                while !crate::fileio::vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) {
+                while !vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) {
                     let fpos = fpos_next;
                     fpos_next = core::ffi::c_long::from(ftell(fd) as i32);
                     if fpos_next < 0 {
@@ -197,7 +204,7 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
                         // the line. Mixing reading and writing doesn't work for all systems,
                         // close the file first.
                         fclose(fd);
-                        fd = crate::filesystem::reovim_os_fopen(fname, c"r+".as_ptr().cast());
+                        fd = os_fopen(fname, c"r+".as_ptr().cast());
                         if fd.is_null() {
                             opened = false;
                             break;
@@ -221,13 +228,13 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
         }
 
         if !undo {
-            let mut fd = crate::filesystem::reovim_os_fopen(fname, c"a".as_ptr().cast());
+            let mut fd = os_fopen(fname, c"a".as_ptr().cast());
             if fd.is_null() && new_spf {
                 // We just initialized the 'spellfile' option and can't open the file. We may
                 // need to create the "spell" directory first. We already checked the runtime
                 // directory is writable in init_spellfile().
-                if !crate::paths::native_paths().directory_exists(fname) {
-                    let p = crate::paths::path_tail_with_sep(fname);
+                if !directory_exists(fname) {
+                    let p = path_tail_with_sep(fname);
                     if p != fname {
                         let c = *p;
                         // The directory doesn't exist. Try creating it and opening the file
@@ -247,7 +254,7 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
                             let _ = std::fs::create_dir(path.as_ref());
                         }
                         *p = c;
-                        fd = crate::filesystem::reovim_os_fopen(fname, c"a".as_ptr().cast());
+                        fd = os_fopen(fname, c"a".as_ptr().cast());
                     }
                 }
             }
@@ -281,7 +288,7 @@ unsafe fn add_word(word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
             if !buffer.is_null() {
                 reovim_spell_wordlist_reload(buffer);
             }
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
+            redraw_all_later(35);
         }
     }
 }

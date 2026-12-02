@@ -4,7 +4,6 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{
-    builder,
     characters::{self, OFF_B_P_SPL, OFF_W_S, Table},
     commands, dictionary, file_read, language, lookup,
     models::Slang,
@@ -61,7 +60,6 @@ pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::regex::reovim_regex_boundary_host;
 pub(super) use crate::search::patterns::retired::reovim_search_host;
 pub(super) use crate::syntax::reovim_syntax_host;
-pub(super) use crate::value::expression::text::retired::reovim_text_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 
@@ -86,7 +84,7 @@ pub(super) fn window_host() -> &'static WindowHost {
     &REOVIM_WINDOW_HOST
 }
 #[inline]
-pub(super) fn memline_host() -> &'static MemlineHost {
+pub(crate) fn memline_host() -> &'static MemlineHost {
     &REOVIM_MEMLINE_HOST.0
 }
 
@@ -125,11 +123,11 @@ unsafe fn give_warning(text: *const c_char, highlight: bool, history: bool) {
     }
 }
 #[inline]
-pub(super) unsafe fn verbose_enter() {
+pub(crate) unsafe fn verbose_enter() {
     unsafe { reovim_verbose_enter(&raw const reovim_message_core_host) }
 }
 #[inline]
-pub(super) unsafe fn verbose_leave() {
+pub(crate) unsafe fn verbose_leave() {
     unsafe { reovim_verbose_leave(&raw const reovim_message_core_host) }
 }
 #[inline]
@@ -183,7 +181,6 @@ unsafe fn home_replace(
     unsafe { home_replace_c(buf.cast_const(), src, dst, len, one) }
 }
 
-pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
 unsafe fn strerror(errnum: c_int) -> *const c_char {
@@ -207,19 +204,12 @@ pub(super) const OPT_SPELL: i32 = 283;
 const OPT_SPELLFILE: i32 = 285;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;
-pub(super) const CMD_SPELLWRONG: i32 = 427;
-pub(super) const CMD_SPELLRARE: i32 = 425;
-pub(super) const CMD_SPELLUNDO: i32 = 426;
-pub(super) const SPELL_ADD_GOOD: i32 = 0;
-pub(super) const SPELL_ADD_BAD: i32 = 1;
-pub(super) const SPELL_ADD_RARE: i32 = 2;
 const CONV_NONE: i32 = 0;
 const VAR_LIST: i32 = 4;
 const OK: i32 = 1;
 const FAIL: i32 = 0;
 
 // Struct sizes and field offsets verified against macOS arm64 Neovim C headers.
-pub(super) const SPELLINFO_SIZE: usize = 736;
 pub(super) const BUF_ML_LINE_COUNT: usize = 8;
 const BUF_ML_MFP: usize = 16;
 const BUF_ORIG_MODE: usize = 368;
@@ -243,7 +233,14 @@ fn s(text: &CStr) -> *const u8 {
 
 pub use reovim_text::spell_dictionary::{first_lang, int_wordlist, repl_from, repl_to};
 
-pub use reovim_text::spell_characters::{did_set_spelltab, spelltab};
+pub static mut spelltab: Table = Table {
+    word: [false; 256],
+    upper: [false; 256],
+    fold: [0; 256],
+    capitals: [0; 256],
+};
+
+pub static mut did_set_spelltab: bool = false;
 
 pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr().cast();
 
@@ -253,10 +250,9 @@ pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr(
 
 pub(super) static mut reovim_spell_language_recursive: bool = false;
 pub(super) static mut spell_expand_need_cap: bool = false;
-pub(super) use reovim_text::spell_wordtree::{compress_added, compress_inc, compress_start};
-pub(super) static mut spell_suggest_timeout: i32 = 5000;
-pub(super) static mut sps_flags: i32 = 1; // SPS_BEST
-pub(super) static mut sps_limit: i32 = 9999;
+pub(super) use reovim_text::spell_suggest_drive::sps_limit;
+pub(super) use reovim_text::spell_suggest_sound::sps_flags;
+pub(super) use reovim_text::spell_suggest_walk::spell_suggest_timeout;
 
 // ============================================================================
 // Static callbacks ported from spell.c, spellfile.c, spellsuggest.c
@@ -271,7 +267,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards
     unsafe { give_warning(text.as_ptr(), true, false) };
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_file_reading(notopen: bool, name: *const u8) {
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_file_reading(notopen: bool, name: *const u8) {
     let fmt = if notopen {
         c"E484: Can't open file %s"
     } else {
@@ -449,11 +445,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugtable_append(
     unsafe { crate::storage::memline::ml_append_buf(buf, lnum, line, len, true) == FAIL }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_sugfile_line_count(buf: *mut c_void) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_spell_sugfile_line_count(buf: *mut c_void) -> i32 {
     unsafe { *buf.cast::<u8>().add(BUF_ML_LINE_COUNT).cast::<i32>() }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_sugfile_line(
+pub(crate) unsafe extern "C" fn reovim_spell_sugfile_line(
     buf: *mut c_void,
     lnum: i32,
     len: *mut i32,
@@ -464,25 +460,14 @@ pub(super) unsafe extern "C" fn reovim_spell_sugfile_line(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_sugfile_show(text: *const u8) {
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugfile_show(text: *const u8) {
     unsafe {
         msg(text, 0);
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_command_add_word(
-    word: *mut u8,
-    len: i32,
-    what: i32,
-    idx: i32,
-    undo: bool,
-) {
-    // SAFETY: Caller passes a valid `word` buffer of at least `len` NUL-terminated bytes.
-    unsafe { wordlist::reovim_spell_wordlist_add(word, len, what, idx, undo) }
-}
-
-pub(super) unsafe extern "C-unwind" fn reovim_spell_command_arglist(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_command_arglist(
     arg: *mut u8,
     fcount: *mut i32,
     fnames: *mut *mut *mut u8,
@@ -490,29 +475,20 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_command_arglist(
     unsafe { get_arglist_exp(arg, fcount, fnames, false) == OK }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_command_mkspell(
-    fcount: i32,
-    fnames: *mut *mut u8,
-    ascii: bool,
-    over_write: bool,
-) {
-    unsafe { builder::reovim_spell_build(fcount, fnames, ascii, over_write, false) }
-}
-
-pub(super) unsafe extern "C" fn reovim_spell_builder_conv_none(spin: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_spell_builder_conv_none(spin: *mut c_void) {
     unsafe {
         *spin.cast::<u8>().add(SI_CONV + VC_TYPE).cast::<i32>() = CONV_NONE;
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_builder_conv_reset(spin: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_spell_builder_conv_reset(spin: *mut c_void) {
     unsafe {
         let conv = spin.cast::<u8>().add(SI_CONV).cast::<Conversion>();
         mbyte::convert_setup(conv, ptr::null_mut(), ptr::null_mut());
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
     kind: i32,
     fname: *const u8,
     word: *const u8,
@@ -588,7 +564,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_message(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void {
+pub(crate) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void {
     unsafe {
         let buf = buflist_findname_exp(fname);
         if buf.is_null() {
@@ -599,18 +575,18 @@ pub(super) unsafe extern "C" fn reovim_spell_wordlist_find_buffer(fname: *mut u8
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_wordlist_changed(buf: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn reovim_spell_wordlist_changed(buf: *mut c_void) -> bool {
     unsafe { bufIsChanged(buf) }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_void) {
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_void) {
     unsafe {
         let orig_mode = *buf.cast::<u8>().add(BUF_ORIG_MODE).cast::<i32>();
         buf_reload(buf, orig_mode, false);
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8) {
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8) {
     unsafe {
         let val = crate::options::OptionValue {
             kind: OPT_VAL_STRING,
@@ -630,7 +606,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
     badword: *mut u8,
     expr: *mut u8,
     visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
@@ -652,15 +628,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr_each(
             }
             tv_list_unref(list);
         }
-    }
-}
-
-pub(super) unsafe extern "C-unwind" fn reovim_spell_sugdrive_notopen(fname: *const u8) {
-    unsafe {
-        crate::message::semsg_fmt(
-            s(c"E484: Can't open file %s"),
-            &[crate::message::FormatArg::Str(fname)],
-        );
     }
 }
 

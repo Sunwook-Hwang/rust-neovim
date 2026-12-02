@@ -1,16 +1,30 @@
 //! Scoring helpers for spelling suggestions: edit distance, sound-alike distance, character
 //! similarity, word-frequency bonus, case type of the bad word and suggestion ordering.
-use super::characters;
-use super::dictionary;
-use super::models::Slang;
-use super::retired::{
-    UTF8PROC_CASEFOLD, hash_host, p_arshape_ptr, p_tbidi_ptr, spelltab, utf8proc_decompose_char,
-    utf8proc_grapheme_break_stateful,
+use crate::spell_characters::{self as characters, spelltab};
+use crate::spell_dictionary as dictionary;
+use crate::spell_models::Slang;
+use crate::spell_suggest_list::Suggest;
+use crate::spell_suggest_walk::TryState;
+use crate::upcalls::{
+    reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
 };
-use super::suggest_list::Suggest;
-use super::suggest_walk::TryState;
-use crate::{grapheme, hashtab, text::case_compare, text_unicode, unicode, utf8};
 use core::ffi::{CStr, c_void};
+use reovim_base::{
+    grapheme::{self, utf8proc_grapheme_break_stateful},
+    hash::reovim_hash_hash,
+    hashtab::{self, HashHost},
+    hashtab_retired::REOVIM_HASH_HOST,
+    text::case_compare,
+    text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
+    unicode, utf8,
+};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+
+const UTF8PROC_CASEFOLD: i32 = 1024;
 
 const MAXWLEN: usize = 254;
 const SCORE_ICASE: i32 = 52;
@@ -32,7 +46,7 @@ const WF_KEEPCAP: i32 = 0x80;
 const WF_MIXCAP: i32 = 0x20;
 
 #[inline]
-pub(super) unsafe fn tofold(c: i32) -> i32 {
+pub unsafe fn tofold(c: i32) -> i32 {
     unsafe {
         if c >= 128 {
             text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char)
@@ -42,11 +56,11 @@ pub(super) unsafe fn tofold(c: i32) -> i32 {
     }
 }
 #[inline]
-pub(super) unsafe fn isupper(c: i32) -> bool {
+pub unsafe fn isupper(c: i32) -> bool {
     unsafe { characters::upper(c) }
 }
 #[inline]
-pub(super) unsafe fn char_len(p: *const u8) -> i32 {
+pub unsafe fn char_len(p: *const u8) -> i32 {
     unsafe {
         grapheme::reovim_cluster_len(
             p,
@@ -76,7 +90,7 @@ unsafe fn in_str(s: *const u8, byte: i32) -> bool {
     }
 }
 /// Whether a word with compound flag `flag` can follow the compound words so far.
-pub(super) unsafe fn can_be_compound(
+pub unsafe fn can_be_compound(
     sp: *const c_void,
     slang: *mut Slang,
     compflags: *mut u8,
@@ -111,17 +125,12 @@ pub(super) unsafe fn can_be_compound(
     }
 }
 /// Adjust `score` for how often `word` was seen; a split word gets half the bonus.
-pub(super) unsafe fn wordcount_adj(
-    slang: *mut Slang,
-    score: i32,
-    word: *const u8,
-    split: bool,
-) -> i32 {
+pub unsafe fn wordcount_adj(slang: *mut Slang, score: i32, word: *const u8, split: bool) -> i32 {
     unsafe {
         let hashes = hash_host() as *const _;
         let table = &(*slang).sl_wordcount;
         let wlen = CStr::from_ptr(word.cast()).count_bytes();
-        let hash = crate::reovim_hash_hash(word);
+        let hash = reovim_hash_hash(word);
         let hi =
             hashtab::reovim_hash_lookup_host(table.array, table.mask, word, wlen, hash, hashes);
         if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
@@ -145,7 +154,7 @@ pub(super) unsafe fn wordcount_adj(
 }
 /// Like captype() but for a KEEPCAP word add ONECAP if the word starts with a capital, and
 /// ALLCAP/MIXCAP by counting upper and lower case letters.
-pub(super) unsafe fn badword_captype(word: *const u8, end: *const u8) -> i32 {
+pub unsafe fn badword_captype(word: *const u8, end: *const u8) -> i32 {
     unsafe {
         let mut flags = characters::reovim_spell_caps(word, end);
         // If there is at least one lower case character it is not KEEPCAP.
@@ -183,7 +192,7 @@ pub(super) unsafe fn badword_captype(word: *const u8, end: *const u8) -> i32 {
     }
 }
 /// Opposite of offset2bytes(): read a word number from the suggestion table.
-pub(super) unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
+pub unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
     unsafe {
         let mut p = *pp;
         let mut next = || {
@@ -213,7 +222,7 @@ pub(super) unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
     }
 }
 /// Whether `c1` and `c2` are in the same MAP class.
-pub(super) unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
+pub unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
     unsafe {
         let hashes = hash_host() as *const _;
         let class = |c: i32| {
@@ -222,7 +231,7 @@ pub(super) unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool 
                 let n = unicode::reovim_utf_char2bytes(c, buf.as_mut_ptr()) as usize;
                 buf[n] = 0;
                 let table = &(*slang).sl_map_hash;
-                let hash = crate::reovim_hash_hash(buf.as_ptr());
+                let hash = reovim_hash_hash(buf.as_ptr());
                 let hi = hashtab::reovim_hash_lookup_host(
                     table.array,
                     table.mask,
@@ -249,7 +258,7 @@ pub(super) unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool 
     }
 }
 /// Order suggestions by score, then alternate score, then word ignoring case.
-pub(super) unsafe fn sug_compare(s1: *const Suggest, s2: *const Suggest) -> i32 {
+pub unsafe fn sug_compare(s1: *const Suggest, s2: *const Suggest) -> i32 {
     unsafe {
         let order = |a: i32, b: i32| {
             if a == b {
@@ -272,7 +281,7 @@ pub(super) unsafe fn sug_compare(s1: *const Suggest, s2: *const Suggest) -> i32 
 }
 /// Score for the difference between two sound-folded words: at most two changes are
 /// recognized, anything else is `SCORE_MAXMAX`.
-pub(super) unsafe fn soundalike_score(goodstart: *const u8, badstart: *const u8) -> i32 {
+pub unsafe fn soundalike_score(goodstart: *const u8, badstart: *const u8) -> i32 {
     unsafe {
         let mut goodsound = goodstart;
         let mut badsound = badstart;
@@ -460,7 +469,7 @@ unsafe fn change_score(slang: *mut Slang, bc: i32, gc: i32) -> i32 {
     }
 }
 /// Edit score between `badword` and `goodword`, the most accurate (and slowest) method.
-pub(super) unsafe fn edit_score(slang: *mut Slang, badword: *const u8, goodword: *const u8) -> i32 {
+pub unsafe fn edit_score(slang: *mut Slang, badword: *const u8, goodword: *const u8) -> i32 {
     unsafe {
         let mut wbadword = [0i32; MAXWLEN];
         let mut wgoodword = [0i32; MAXWLEN];
@@ -499,7 +508,7 @@ pub(super) unsafe fn edit_score(slang: *mut Slang, badword: *const u8, goodword:
 }
 /// Like `edit_score` but gives up above `limit`, which makes it much faster: follows the
 /// cheapest alternatives first and keeps the others on a small stack.
-pub(super) unsafe fn edit_score_limit(
+pub unsafe fn edit_score_limit(
     slang: *mut Slang,
     badword: *const u8,
     goodword: *const u8,

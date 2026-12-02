@@ -86,11 +86,7 @@ impl Arguments {
     unsafe fn number(&mut self, kind: i32) -> i64 {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_nr(
-                    strings_retired::format_text_host(),
-                    self.values,
-                    &mut self.index,
-                )
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_nr(self.values, &mut self.index)
             } else {
                 self.read(kind).signed
             }
@@ -99,11 +95,8 @@ impl Arguments {
     unsafe fn unsigned(&mut self, kind: i32) -> u64 {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_nr(
-                    strings_retired::format_text_host(),
-                    self.values,
-                    &mut self.index,
-                ) as u64
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_nr(self.values, &mut self.index)
+                    as u64
             } else {
                 self.read(kind).unsigned
             }
@@ -112,8 +105,7 @@ impl Arguments {
     unsafe fn string(&mut self, owned: *mut *mut u8) -> *const u8 {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_str(
-                    strings_retired::format_text_host(),
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_str(
                     self.values,
                     &mut self.index,
                     owned,
@@ -126,11 +118,7 @@ impl Arguments {
     unsafe fn pointer(&mut self) -> *const c_void {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_ptr(
-                    strings_retired::format_text_host(),
-                    self.values,
-                    &mut self.index,
-                )
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_ptr(self.values, &mut self.index)
             } else {
                 self.read(8).pointer
             }
@@ -139,11 +127,7 @@ impl Arguments {
     unsafe fn float(&mut self) -> f64 {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_float(
-                    strings_retired::format_text_host(),
-                    self.values,
-                    &mut self.index,
-                )
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_float(self.values, &mut self.index)
             } else {
                 self.read(12).float
             }
@@ -154,10 +138,7 @@ unsafe fn unsigned_field(start: *const u8, cursor: *mut *const u8, values: bool)
     unsafe {
         let mut value = 0;
         if crate::format::reovim_text_format_uint(cursor, &mut value, 1048576, values) == 0 {
-            crate::value::expression::text::reovim_format_overflow_error(
-                strings_retired::format_text_host(),
-                start,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_fmt_overflow(start);
             None
         } else {
             Some(value as usize)
@@ -205,8 +186,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
     unsafe {
         let mut types = ptr::null_mut();
         let mut positional = 0;
-        if crate::value::expression::text::reovim_parse_fmt_types(
-            strings_retired::format_text_host(),
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_t_parse_fmt_types(
             &mut types,
             &mut positional,
             format,
@@ -299,10 +279,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                     let mut value = args.number(0) as i32;
                     if value > 1048576 {
                         if typed {
-                            crate::value::expression::text::reovim_format_overflow_error(
-                                strings_retired::format_text_host(),
-                                start,
-                            );
+                            crate::upcalls_l4_eval::reovim_upcall_l4e_t_fmt_overflow(start);
                             return false;
                         }
                         value = 1048576;
@@ -340,10 +317,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                         let mut value = args.number(0) as i32;
                         if value > 1048576 {
                             if typed {
-                                crate::value::expression::text::reovim_format_overflow_error(
-                                    strings_retired::format_text_host(),
-                                    start,
-                                );
+                                crate::upcalls_l4_eval::reovim_upcall_l4e_t_fmt_overflow(start);
                                 return false;
                             }
                             value = 1048576;

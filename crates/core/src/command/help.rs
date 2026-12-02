@@ -411,7 +411,7 @@ pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer(host: *const HelpHost
             retired::reovim_help_native_set_option(id(h, 4), keyword, id(h, 6), 0);
             crate::options::reovim_check_buf_options(buffer(h), crate::host_tables::option());
             crate::value::expression::text::reovim_buf_init_chartab(
-                crate::message::retired::reovim_message_core_host.text(),
+                &raw const crate::value::expression::text::retired::reovim_text_host,
                 buffer(h),
                 false,
             );

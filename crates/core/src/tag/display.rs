@@ -90,12 +90,7 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
     }
 }
 unsafe fn cells(p: *const u8) -> i32 {
-    unsafe {
-        crate::value::expression::text::reovim_ptr2cells(
-            super::retired::reovim_message_core_host.text(),
-            p,
-        )
-    }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) }
 }
 pub(crate) unsafe fn reovim_tag_print_matches(
     new_tag: bool,

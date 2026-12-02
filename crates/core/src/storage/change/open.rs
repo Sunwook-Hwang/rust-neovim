@@ -372,12 +372,8 @@ unsafe fn comment(
                         alignment = *p;
                         p = p.add(1);
                     } else if (*p).is_ascii_digit() || *p == b'-' {
-                        offset = crate::value::expression::text::reovim_getdigits_int(
-                            (&raw const crate::value::expression::text::retired::reovim_text_host)
-                                .cast(),
-                            &mut p,
-                            true,
-                            0,
+                        offset = crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(
+                            &mut p, true, 0,
                         );
                     } else {
                         p = p.add(1);

@@ -6,8 +6,7 @@ use super::{
         HLF_COUNT, HLF_SPB, HLF_SPR, OPT_SPO_FLAG_NOPLAINBUFFER, curwin_ptr,
         entry_spell_suggest_list, got_int_ptr, memline_host, option_host, p_ws_ptr,
         reovim_allocation_host, reovim_mbyte_host, reovim_regex_boundary_host,
-        reovim_spell_navigation_warning, reovim_syntax_host, reovim_text_host,
-        spell_expand_need_cap,
+        reovim_spell_navigation_warning, reovim_syntax_host, spell_expand_need_cap,
     },
 };
 use crate::{
@@ -18,10 +17,7 @@ use crate::{
     regex::{self, boundaries},
     storage::memline,
     syntax, text,
-    value::{
-        expression::text as value_text,
-        mbyte::{self, Position},
-    },
+    value::mbyte::{self, Position},
 };
 use core::{ffi::c_void, mem, ptr};
 
@@ -102,8 +98,7 @@ unsafe fn needs_cap(w: *mut c_void, n: i32, col: i32) -> bool {
                 if *text::reovim_text_skipwhite(input) == 0 {
                     result = true;
                 } else {
-                    copy = value_text::reovim_concat_str(
-                        &raw const reovim_text_host,
+                    copy = crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str(
                         input,
                         c" ".as_ptr().cast(),
                     );

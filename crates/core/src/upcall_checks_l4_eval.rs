@@ -170,3 +170,58 @@ c!(reovim_upcall_l4e_cmd_close_terminal, (V) -> B);
 c!(reovim_upcall_l4e_autowrite, (V, B) -> N);
 c!(reovim_upcall_l4e_get_local_additions, ());
 c!(reovim_upcall_l4e_setting_eval, (*mut u8, B, B) -> *mut u8);
+
+c!(reovim_upcall_l4e_t_chartab, () -> U);
+c!(reovim_upcall_l4e_t_getdigits_int, (*mut *mut u8, B, N) -> N);
+c!(reovim_upcall_l4e_t_getdigits_int32, (*mut *mut u8, B, N) -> N);
+c!(reovim_upcall_l4e_t_getdigits_long, (*mut *mut u8, B, core::ffi::c_long) -> core::ffi::c_long);
+c!(reovim_upcall_l4e_t_try_getdigits, (*mut *mut u8, *mut i64) -> B);
+c!(reovim_upcall_l4e_t_vim_isprintc, (N) -> B);
+c!(reovim_upcall_l4e_t_vim_iswordc, (N) -> B);
+c!(reovim_upcall_l4e_t_vim_iswordc_tab, (N, *const u64) -> B);
+c!(reovim_upcall_l4e_t_vim_iswordp, (U) -> B);
+c!(reovim_upcall_l4e_t_vim_iswordp_buf, (U, V) -> B);
+c!(reovim_upcall_l4e_t_ptr2cells, (U) -> N);
+c!(reovim_upcall_l4e_t_char2cells, (N) -> N);
+c!(reovim_upcall_l4e_t_rem_backslash, (U) -> B);
+c!(reovim_upcall_l4e_t_transchar, (N) -> *mut u8);
+c!(reovim_upcall_l4e_t_transchar_byte_buf, (CV, N) -> *mut u8);
+c!(reovim_upcall_l4e_t_trans_characters, (*mut u8, N));
+c!(reovim_upcall_l4e_t_backslash_halve_save, (U) -> *mut u8);
+c!(reovim_upcall_l4e_t_vim_strsize, (U) -> N);
+c!(reovim_upcall_l4e_t_vim_strnsize, (U, N) -> N);
+c!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize);
+c!(reovim_upcall_l4e_t_buf_init_chartab, (V, B) -> N);
+c!(reovim_upcall_l4e_t_parse_isopt, (U, V, B) -> N);
+c!(reovim_upcall_l4e_t_concat_str, (U, U) -> *mut u8);
+c!(reovim_upcall_l4e_t_str_foldcase, (U, N, *mut u8, N) -> *mut u8);
+c!(reovim_upcall_l4e_t_shellescape, (U, B, B) -> *mut u8);
+c!(reovim_upcall_l4e_t_strcase_save, (U, B) -> *mut u8);
+c!(reovim_upcall_l4e_t_strrep, (U, U, U) -> *mut u8);
+c!(reovim_upcall_l4e_t_tv_nr, (*mut crate::value::Value, *mut N) -> i64);
+c!(reovim_upcall_l4e_t_tv_str, (*mut crate::value::Value, *mut N, *mut *mut u8) -> U);
+c!(reovim_upcall_l4e_t_tv_ptr, (*mut crate::value::Value, *mut N) -> CV);
+c!(reovim_upcall_l4e_t_tv_float, (*mut crate::value::Value, *mut N) -> f64);
+c!(reovim_upcall_l4e_t_fmt_overflow, (U));
+c!(reovim_upcall_l4e_t_parse_fmt_types, (*mut *mut U, *mut N, U, *mut crate::value::Value) -> N);
+c!(
+    reovim_upcall_l4e_t_f_charclass,
+    (V, V, *const u64, crate::unicode::Property)
+);
+c!(reovim_upcall_l4e_t_byteidx_common, (V, V, B));
+c!(reovim_upcall_l4e_t_strchar_common, (V, V, B));
+c!(
+    reovim_upcall_l4e_t_f_strwidth,
+    (
+        V,
+        V,
+        *const crate::unicode::WidthOptions,
+        crate::unicode::Property,
+        unsafe extern "C" fn(i32, i32, *mut i32) -> bool,
+        B
+    )
+);
+c!(reovim_upcall_l4e_t_transstr, (U, B) -> *mut u8);
+c!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8);
+c!(reovim_upcall_l4e_t_chartab_init, () -> B);
+c!(reovim_upcall_l4e_t_f_str_builtin, (u8, V, V));

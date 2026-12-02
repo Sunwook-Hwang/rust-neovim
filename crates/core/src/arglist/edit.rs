@@ -9,12 +9,15 @@ use crate::text::reovim_text_skipwhite;
 use crate::value::expression::text::reovim_rem_backslash;
 use core::{mem::MaybeUninit, ptr};
 
-unsafe extern "C" fn reovim_arglist_one(mut source: *mut u8, h: &Host) -> *mut u8 {
+unsafe extern "C" fn reovim_arglist_one(mut source: *mut u8, _h: &Host) -> *mut u8 {
     unsafe {
         let mut dest = source;
         let mut backtick = false;
         while *source != 0 {
-            if reovim_rem_backslash((*h.windows).text_host(), source) {
+            if reovim_rem_backslash(
+                (&raw const crate::value::expression::text::retired::reovim_text_host),
+                source,
+            ) {
                 *dest = *source;
                 dest = dest.add(1);
                 source = source.add(1);

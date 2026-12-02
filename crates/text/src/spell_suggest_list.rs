@@ -1,17 +1,29 @@
 //! The list of spelling suggestions: adding, banning, rescoring with sound-alike scores,
 //! pruning, and combining the word-based and sound-based lists.
-use super::characters::{self, OFF_B_LANGP};
-use super::lookup;
-use super::models::{Language, Slang};
-use super::phonetic;
-use super::retired::{HLF_COUNT, curwin_ptr, hash_host, reovim_mbyte_host, reovim_value_host};
-use super::suggest_score;
-use super::suggest_walk::TryState;
-use crate::allocation;
-use crate::garray::{self, GArray};
-use crate::hashtab::{self, HashTable};
-use crate::utf8;
-use crate::value::mbyte;
+use crate::spell_characters::{self as characters, OFF_B_LANGP};
+use crate::spell_lookup as lookup;
+use crate::spell_models::{Language, Slang};
+use crate::spell_phonetic as phonetic;
+use crate::spell_suggest_score as suggest_score;
+use crate::spell_suggest_walk::TryState;
+use crate::upcalls::{
+    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_utf_head_off as utf_head_off,
+};
+use reovim_base::{
+    allocation,
+    garray::{self, GArray},
+    hash::reovim_hash_hash,
+    hashtab::{self, HashHost, HashTable},
+    hashtab_retired::REOVIM_HASH_HOST,
+    utf8,
+};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+
+const HLF_COUNT: i32 = 82;
 use core::{ffi::CStr, mem, ptr};
 
 const MAXWLEN: usize = 254;
@@ -60,7 +72,7 @@ const _: () = assert!(
 );
 
 #[inline]
-pub(super) unsafe fn win_langs() -> *mut GArray {
+pub unsafe fn win_langs() -> *mut GArray {
     unsafe {
         characters::syntax(*curwin_ptr())
             .cast::<u8>()
@@ -79,7 +91,7 @@ unsafe fn items<'a>(gap: *const GArray) -> &'a mut [Suggest] {
         core::slice::from_raw_parts_mut((*gap).data.cast(), (*gap).len as usize)
     }
 }
-pub(super) fn clean_count(su: &SugInfo) -> i32 {
+pub fn clean_count(su: &SugInfo) -> i32 {
     if su.maxcount < 130 {
         150
     } else {
@@ -210,7 +222,7 @@ unsafe fn rescore_one(su: *mut SugInfo, stp: *mut Suggest) {
     }
 }
 /// Recompute the score for all suggestions if sound-folding is possible.
-pub(super) unsafe fn rescore(su: *mut SugInfo) {
+pub unsafe fn rescore(su: *mut SugInfo) {
     unsafe {
         if !(*su).sallang.is_null() {
             for i in 0..(*su).ga.len.max(0) as usize {
@@ -220,7 +232,7 @@ pub(super) unsafe fn rescore(su: *mut SugInfo) {
     }
 }
 /// Sort the suggestions and keep the best `keep`; returns the new maximum score.
-pub(super) unsafe fn cleanup(gap: *mut GArray, maxscore: i32, keep: i32) -> i32 {
+pub unsafe fn cleanup(gap: *mut GArray, maxscore: i32, keep: i32) -> i32 {
     unsafe {
         if (*gap).len <= 0 {
             return maxscore;
@@ -232,7 +244,7 @@ pub(super) unsafe fn cleanup(gap: *mut GArray, maxscore: i32, keep: i32) -> i32 
         ) -> i32 {
             unsafe { suggest_score::sug_compare(a.cast(), b.cast()) }
         }
-        super::suggest_drive::qsort(
+        reovim_base::libc_ext::qsort(
             (*gap).data.cast(),
             (*gap).len as usize,
             size_of::<Suggest>(),
@@ -254,7 +266,7 @@ pub(super) unsafe fn cleanup(gap: *mut GArray, maxscore: i32, keep: i32) -> i32 
 }
 /// Add a suggestion to the list; when it is already there keep the best score.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn add(
+pub unsafe fn add(
     su: *mut SugInfo,
     gap: *mut GArray,
     goodword: *const u8,
@@ -266,7 +278,6 @@ pub(super) unsafe fn add(
     maxsf: bool,
 ) {
     unsafe {
-        let mb = &raw const reovim_mbyte_host;
         let badptr = (*su).badptr;
         // Minimize "badlen" for consistency. Avoids that changing "the the" to "thee the" is
         // added next to changing the first "the" the "thee".
@@ -279,8 +290,8 @@ pub(super) unsafe fn add(
             if goodlen <= 0 || badlen <= 0 {
                 break;
             }
-            pgood = pgood.sub(mbyte::reovim_utf_head_off(goodword, pgood.sub(1), mb) as usize + 1);
-            pbad = pbad.sub(mbyte::reovim_utf_head_off(badptr, pbad.sub(1), mb) as usize + 1);
+            pgood = pgood.sub(utf_head_off(goodword, pgood.sub(1)) as usize + 1);
+            pbad = pbad.sub(utf_head_off(badptr, pbad.sub(1)) as usize + 1);
             if utf8::reovim_utf_ptr2char(pgood) != utf8::reovim_utf_ptr2char(pbad) {
                 break;
             }
@@ -337,7 +348,7 @@ pub(super) unsafe fn add(
 
         if !found {
             // Add a suggestion.
-            garray::reovim_ga_grow(reovim_value_host.array(), gap, 1);
+            garray::ga_grow(gap, 1);
             let stp = (*gap).data.cast::<Suggest>().add((*gap).len as usize);
             (*gap).len += 1;
             (*stp).word = allocation::xmemdupz(goodword.cast(), goodlen as usize);
@@ -376,7 +387,7 @@ unsafe fn libc_strncmp(a: *const u8, b: *const u8, n: usize) -> bool {
     }
 }
 /// Remove suggestions that, with the text after the bad word, are still flagged.
-pub(super) unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
+pub unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
     unsafe {
         if (*gap).len == 0 {
             return;
@@ -421,10 +432,10 @@ pub(super) unsafe fn check(su: *mut SugInfo, gap: *mut GArray) {
     }
 }
 /// Add a word to the table of banned words.
-pub(super) unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
+pub unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
     unsafe {
         let hashes = hash_host() as *const _;
-        let hash = crate::reovim_hash_hash(word);
+        let hash = reovim_hash_hash(word);
         let word_len = strlen(word);
         let table = ptr::addr_of_mut!((*su).banned);
         let hi = hashtab::reovim_hash_lookup_host(
@@ -444,16 +455,15 @@ pub(super) unsafe fn add_banned(su: *mut SugInfo, word: *const u8) {
     }
 }
 /// Free the info put in `su` by the search.
-pub(super) unsafe fn find_cleanup(su: *mut SugInfo) {
+pub unsafe fn find_cleanup(su: *mut SugInfo) {
     unsafe {
-        let array = reovim_value_host.array();
         for gap in [ptr::addr_of_mut!((*su).ga), ptr::addr_of_mut!((*su).sga)] {
             if !(*gap).data.is_null() {
                 for item in items(gap) {
                     allocation::xfree(item.word.cast());
                 }
             }
-            garray::reovim_ga_clear(array, gap);
+            garray::ga_clear(gap);
         }
         // Free the banned words.
         hashtab::reovim_hash_clear_all(ptr::addr_of_mut!((*su).banned), 0, hash_host() as *const _);
@@ -461,11 +471,11 @@ pub(super) unsafe fn find_cleanup(su: *mut SugInfo) {
 }
 /// For the 'spellsuggest' "double" method: add sound-alike scores for the suggestions
 /// found by changing the word.
-pub(super) unsafe fn score_comp_sal(su: *mut SugInfo) {
+pub unsafe fn score_comp_sal(su: *mut SugInfo) {
     unsafe {
         let mut badsound = [0u8; MAXWLEN];
         let sga = ptr::addr_of_mut!((*su).sga);
-        garray::reovim_ga_grow(reovim_value_host.array(), sga, (*su).ga.len);
+        garray::ga_grow(sga, (*su).ga.len);
         // Use the sound-folding of the first language that supports it.
         let slang = first_sal_lang();
         if slang.is_null() {
@@ -497,9 +507,8 @@ pub(super) unsafe fn score_comp_sal(su: *mut SugInfo) {
 }
 /// For the 'spellsuggest' "double" method: combine the results of the two methods into one
 /// list, alternating between them.
-pub(super) unsafe fn score_combine(su: *mut SugInfo) {
+pub unsafe fn score_combine(su: *mut SugInfo) {
     unsafe {
-        let array = reovim_value_host.array();
         let mut badsound = [0u8; MAXWLEN];
         let ga_p = ptr::addr_of_mut!((*su).ga);
         let sga_p = ptr::addr_of_mut!((*su).sga);
@@ -548,8 +557,8 @@ pub(super) unsafe fn score_combine(su: *mut SugInfo) {
         cleanup(sga_p, (*su).maxscore, (*su).maxcount);
 
         let mut ga = mem::zeroed::<GArray>();
-        garray::reovim_ga_init(array, &mut ga, mem::size_of::<SugInfo>() as i32, 1);
-        garray::reovim_ga_grow(array, &mut ga, (*ga_p).len + (*sga_p).len);
+        garray::ga_init(&mut ga, mem::size_of::<SugInfo>() as i32, 1);
+        garray::ga_grow(&mut ga, (*ga_p).len + (*sga_p).len);
         let stp: *mut Suggest = ga.data.cast();
         let mut i = 0;
         while i < (*ga_p).len || i < (*sga_p).len {
@@ -573,8 +582,8 @@ pub(super) unsafe fn score_combine(su: *mut SugInfo) {
             }
             i += 1;
         }
-        garray::reovim_ga_clear(array, ga_p);
-        garray::reovim_ga_clear(array, sga_p);
+        garray::ga_clear(ga_p);
+        garray::ga_clear(sga_p);
 
         // Truncate the list to the number of suggestions that will be displayed.
         if ga.len > (*su).maxcount {
@@ -587,7 +596,7 @@ pub(super) unsafe fn score_combine(su: *mut SugInfo) {
     }
 }
 /// Push a copy of the search state one level deeper, starting over at the first byte.
-pub(super) unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
+pub unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
     unsafe {
         let from = stack.cast::<TryState>().add(depth as usize);
         let to = from.add(1);

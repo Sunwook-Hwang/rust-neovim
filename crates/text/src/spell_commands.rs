@@ -1,12 +1,26 @@
 //! Spell command entry points: 'mkspellmem' validation, :mkspell, the :spell* word commands
 //! and reloading a spell file after it changed.
-use super::affix::strlen;
-use super::retired::{
-    CMD_SPELLRARE, CMD_SPELLUNDO, CMD_SPELLWRONG, SPELL_ADD_BAD, SPELL_ADD_GOOD, SPELL_ADD_RARE,
-    compress_added, compress_inc, compress_start, curwin_ptr, first_lang, p_msm_ptr,
-    reovim_spell_command_add_word, reovim_spell_command_arglist, reovim_spell_command_mkspell,
+use crate::spell_affix::{self as affix, strlen};
+use crate::spell_builder as builder;
+use crate::spell_dictionary::{self as dictionary, first_lang};
+use crate::spell_file_read as file_read;
+use crate::spell_wordlist as wordlist;
+use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
+use crate::upcalls::{
+    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_free_wild as free_wild,
+    reovim_upcall_l3_p_msm_ptr as p_msm_ptr, reovim_upcall_l3_redraw_all_later as redraw_all_later,
+    reovim_upcall_l3_spell_command_arglist as reovim_spell_command_arglist,
+    reovim_upcall_l3_spell_language_parse_direct as reovim_spell_language_parse_direct,
+    reovim_upcall_l3_spell_language_same_file as same_file,
 };
 use core::{ffi::c_void, ptr};
+
+const CMD_SPELLWRONG: i32 = 427;
+const CMD_SPELLRARE: i32 = 425;
+const CMD_SPELLUNDO: i32 = 426;
+const SPELL_ADD_GOOD: i32 = 0;
+const SPELL_ADD_BAD: i32 = 1;
+const SPELL_ADD_RARE: i32 = 2;
 
 const OK: i32 = 1;
 const FAIL: i32 = 0;
@@ -25,7 +39,7 @@ unsafe fn check_msm() -> i32 {
         if !(*p).is_ascii_digit() {
             return FAIL;
         }
-        let start = super::affix::getdigits_int(&mut p).wrapping_mul(10) / (SBLOCKSIZE / 102);
+        let start = affix::getdigits_int(&mut p).wrapping_mul(10) / (SBLOCKSIZE / 102);
         if *p != b',' {
             return FAIL;
         }
@@ -34,7 +48,7 @@ unsafe fn check_msm() -> i32 {
         if !(*p).is_ascii_digit() {
             return FAIL;
         }
-        let incr = super::affix::getdigits_int(&mut p).wrapping_mul(102) / (SBLOCKSIZE / 10);
+        let incr = affix::getdigits_int(&mut p).wrapping_mul(102) / (SBLOCKSIZE / 10);
         if *p != b',' {
             return FAIL;
         }
@@ -43,7 +57,7 @@ unsafe fn check_msm() -> i32 {
         if !(*p).is_ascii_digit() {
             return FAIL;
         }
-        let added = super::affix::getdigits_int(&mut p).wrapping_mul(1024);
+        let added = affix::getdigits_int(&mut p).wrapping_mul(1024);
         if *p != 0 {
             return FAIL;
         }
@@ -57,14 +71,14 @@ unsafe fn check_msm() -> i32 {
     }
 }
 /// Reload every loaded language that uses the spell file `fname`.
-pub(super) unsafe fn reload_one(fname: *const u8, added_word: bool) {
+pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
     unsafe {
         let mut didit = false;
         let mut slang = first_lang;
         while !slang.is_null() {
-            if super::language::same_file(fname, (*slang).sl_fname) {
-                super::dictionary::reovim_spell_dictionary_clear(slang);
-                if super::file_read::reovim_spell_file_load(
+            if same_file(fname, (*slang).sl_fname) {
+                dictionary::reovim_spell_dictionary_clear(slang);
+                if file_read::reovim_spell_file_load(
                     fname.cast_mut(),
                     ptr::null_mut(),
                     slang,
@@ -73,16 +87,16 @@ pub(super) unsafe fn reload_one(fname: *const u8, added_word: bool) {
                 .is_null()
                 {
                     // reloading failed, clear the language
-                    super::dictionary::reovim_spell_dictionary_clear(slang);
+                    dictionary::reovim_spell_dictionary_clear(slang);
                 }
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
+                redraw_all_later(35);
                 didit = true;
             }
             slang = (*slang).sl_next;
         }
         // When a word was added to a new file, 'spelllang' needs to find it.
         if added_word && !didit {
-            super::language::reovim_spell_language_parse_direct(*curwin_ptr());
+            reovim_spell_language_parse_direct(*curwin_ptr());
         }
     }
 }
@@ -103,7 +117,13 @@ unsafe fn ex_spell(eap: *mut c_void) {
         } else {
             field(OFF_EA_LINE2)
         };
-        reovim_spell_command_add_word(arg, strlen(arg) as i32, what, idx, cmd == CMD_SPELLUNDO);
+        wordlist::reovim_spell_wordlist_add(
+            arg,
+            strlen(arg) as i32,
+            what,
+            idx,
+            cmd == CMD_SPELLUNDO,
+        );
     }
 }
 unsafe fn ex_mkspell(eap: *mut c_void) {
@@ -124,8 +144,8 @@ unsafe fn ex_mkspell(eap: *mut c_void) {
             return;
         }
         let forceit = *eap.cast::<u8>().add(OFF_EA_FORCEIT).cast::<i32>() != 0;
-        reovim_spell_command_mkspell(fcount, fnames, ascii, forceit);
-        crate::paths::native_paths().free_wild(fcount, fnames);
+        builder::reovim_spell_build(fcount, fnames, ascii, forceit, false);
+        free_wild(fcount, fnames);
     }
 }
 

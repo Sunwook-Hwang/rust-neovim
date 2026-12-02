@@ -1,17 +1,29 @@
 //! Sound-based spelling suggestions: walking the sound-folded trie, mapping a sound-folded
 //! word back to the words that fold to it, and finding the keep-case form of a word.
-use super::characters;
-use super::models::Slang;
-use super::phonetic;
-use super::retired::{hash_host, memline_host, reovim_message_core_host, sps_flags};
-use super::suggest_list::{self, SugInfo};
-use super::suggest_score;
-use super::suggest_walk;
-use crate::allocation;
-use crate::hashtab::{self, HashItem};
-use crate::message;
-use crate::storage::memline;
-use crate::utf8;
+use crate::spell_characters as characters;
+use crate::spell_models::Slang;
+use crate::spell_phonetic as phonetic;
+use crate::spell_suggest_list::{self as suggest_list, SugInfo};
+use crate::spell_suggest_score as suggest_score;
+use crate::spell_suggest_walk as suggest_walk;
+use crate::upcalls::{
+    reovim_upcall_l3_internal_error as internal_error, reovim_upcall_l3_ml_get_buf as ml_get_buf,
+};
+use reovim_base::{
+    allocation,
+    hash::reovim_hash_hash,
+    hashtab::{self, HashHost, HashItem},
+    hashtab_retired::REOVIM_HASH_HOST,
+    utf8,
+};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+
+#[allow(non_upper_case_globals)]
+pub static mut sps_flags: i32 = 1; // SPS_BEST
 use core::{ffi::CStr, ptr};
 
 const MAXWLEN: usize = 254;
@@ -42,7 +54,7 @@ unsafe fn has_sound_tree(slang: *const Slang) -> bool {
     unsafe { (*slang).sl_sal.len > 0 && !(*slang).sl_sbyts.is_null() }
 }
 /// Prepare for calling `try_soundalike`.
-pub(super) unsafe fn prep() {
+pub unsafe fn prep() {
     unsafe {
         // Do this for all languages that support sound folding and for which a .sug file has
         // been loaded: prepare the hashtable used by add_sound_suggest().
@@ -56,7 +68,7 @@ pub(super) unsafe fn prep() {
     }
 }
 /// Find suggestions by comparing the word in a sound-a-like form.
-pub(super) unsafe fn try_soundalike(su: *mut SugInfo) {
+pub unsafe fn try_soundalike(su: *mut SugInfo) {
     unsafe {
         let langs = suggest_list::win_langs();
         let mut salword = [0u8; MAXWLEN];
@@ -78,7 +90,7 @@ pub(super) unsafe fn try_soundalike(su: *mut SugInfo) {
     }
 }
 /// Finish up after calling `try_soundalike`.
-pub(super) unsafe fn finish() {
+pub unsafe fn finish() {
     unsafe {
         let hashes = hash_host() as *const _;
         let langs = suggest_list::win_langs();
@@ -170,7 +182,7 @@ unsafe fn soundfold_find(slang: *const Slang, word: *const u8) -> i32 {
 }
 /// Find the keep-case word that matches case-folded `fword`; `kword` becomes empty when
 /// there is none.
-pub(super) unsafe fn find_keepcap_word(slang: *const Slang, fword: *const u8, kword: *mut u8) {
+pub unsafe fn find_keepcap_word(slang: *const Slang, fword: *const u8, kword: *mut u8) {
     unsafe {
         let mut uword = [0u8; MAXWLEN]; // "fword" in upper-case
         let mut arridx = [0usize; MAXWLEN];
@@ -270,19 +282,14 @@ pub(super) unsafe fn find_keepcap_word(slang: *const Slang, fword: *const u8, kw
 }
 /// A sound-a-like word was found in the trie: find all the original words that fold to it
 /// and add them as suggestions.
-pub(super) unsafe fn add_sound_suggest(
-    su: *mut SugInfo,
-    goodword: *mut u8,
-    score: i32,
-    lp: *mut LangP,
-) {
+pub unsafe fn add_sound_suggest(su: *mut SugInfo, goodword: *mut u8, score: i32, lp: *mut LangP) {
     unsafe {
         let hashes = hash_host() as *const _;
         let slang = (*lp).slang;
         let mut theword = [0u8; MAXWLEN];
 
         let table = ptr::addr_of_mut!((*slang).sl_sounddone);
-        let hash = crate::reovim_hash_hash(goodword);
+        let hash = reovim_hash_hash(goodword);
         let goodword_len = CStr::from_ptr(goodword.cast()).count_bytes();
         let hi: *mut HashItem = hashtab::reovim_hash_lookup_host(
             (*table).array,
@@ -308,19 +315,12 @@ pub(super) unsafe fn add_sound_suggest(
         // Find the word nr in the soundfold tree.
         let sfwordnr = soundfold_find(slang, goodword);
         if sfwordnr < 0 {
-            message::reovim_internal_error(
-                c"add_sound_suggest()".as_ptr().cast(),
-                &raw const reovim_message_core_host,
-            );
+            internal_error(c"add_sound_suggest()".as_ptr().cast());
             return;
         }
 
         // Go over the list of good words that produce this soundfold word.
-        let mut nrline = memline::reovim_ml_get_buf(
-            (*slang).sl_sugbuf,
-            sfwordnr + 1,
-            memline_host() as *const _,
-        );
+        let mut nrline = ml_get_buf((*slang).sl_sugbuf, sfwordnr + 1);
         let mut orgnr = 0;
         while *nrline != 0 {
             // The wordnr was stored in a NUL terminated byte string of 1, 2, 3 or 4 bytes.

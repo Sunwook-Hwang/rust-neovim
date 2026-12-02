@@ -1862,14 +1862,8 @@ impl Fs {
     }
     #[inline]
     unsafe fn shell_escape(&self, s: *const u8, special: bool, newline: bool) -> *mut u8 {
-        unsafe {
-            crate::value::expression::text::reovim_vim_strsave_shellescape(
-                &raw const control::reovim_text_host,
-                s,
-                special,
-                newline,
-            )
-        }
+        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(s, special, newline) }
     }
     #[inline]
     unsafe fn read_link(&self, path: *const u8, buf: *mut u8, cap: usize) -> isize {

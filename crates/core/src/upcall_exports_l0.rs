@@ -156,7 +156,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_escape_text(
         // SAFETY: `p` is a valid pointer inside the NUL-terminated buffer being escaped.
         unsafe {
             crate::value::expression::text::reovim_rem_backslash(
-                crate::decoration_provider::reovim_message_core_host.text(),
+                &raw const crate::value::expression::text::retired::reovim_text_host,
                 p,
             )
         }

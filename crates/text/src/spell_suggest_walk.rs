@@ -1,20 +1,38 @@
 //! The spelling suggestion trie walk: a state machine that tries adding, removing, swapping
 //! and replacing letters at each node of the word tree (or the sound-folded word tree).
-use super::characters;
-use super::dictionary;
-use super::models::FromTo;
-use super::retired::{
-    curwin_ptr, got_int_ptr, hash_host, p_arshape_ptr, p_tbidi_ptr, reovim_mbyte_host,
-    spell_suggest_timeout, utf8proc_grapheme_break_stateful,
-};
-use super::suggest_list::{self, SugInfo};
-use super::suggest_score;
-use super::suggest_sound::{self, LangP};
-use crate::{
-    garray::GArray, grapheme, hashtab, os_time, text_unicode, unicode, utf8, value::mbyte,
+use crate::spell_characters as characters;
+use crate::spell_dictionary as dictionary;
+use crate::spell_models::FromTo;
+use crate::spell_suggest_list::{self as suggest_list, SugInfo};
+use crate::spell_suggest_score as suggest_score;
+use crate::spell_suggest_sound::{self as suggest_sound, LangP};
+use crate::upcalls::{
+    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_got_int_ptr as got_int_ptr,
+    reovim_upcall_l3_os_breakcheck as os_breakcheck,
+    reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
+    reovim_upcall_l3_profile_passed_limit as profile_passed_limit,
+    reovim_upcall_l3_profile_setlimit as profile_setlimit,
+    reovim_upcall_l3_utf_head_off as utf_head_off,
+    reovim_upcall_l3_utf_iscomposing as utf_iscomposing,
 };
 use core::{ffi::CStr, mem, ptr};
+use reovim_base::{
+    garray::GArray,
+    grapheme::{self, utf8proc_grapheme_break_stateful},
+    hash::reovim_hash_hash,
+    hashtab::{self, HashHost},
+    hashtab_retired::REOVIM_HASH_HOST,
+    text_unicode, unicode, utf8,
+};
 use std::time::{Duration, Instant};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+
+#[allow(non_upper_case_globals)]
+pub static mut spell_suggest_timeout: i32 = 5000;
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -249,13 +267,10 @@ unsafe fn trie_walk(
                 *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
             )
         };
-        let iscomposing = |c: i32| crate::value::mbyte::retired::utf_iscomposing_legacy(c);
+        let iscomposing = |c: i32| utf_iscomposing(c);
         // MB_PTR_BACK(): the start of the character before "p".
         let ptr_back = |s: *mut u8, p: *mut u8| -> *mut u8 {
-            p.offset(
-                -((mbyte::reovim_utf_head_off(s, p.sub(1), &raw const reovim_mbyte_host) + 1)
-                    as isize),
-            )
+            p.offset(-((utf_head_off(s, p.sub(1)) + 1) as isize))
         };
         // True if a word appears in the list of banned words.
         let table = ptr::addr_of_mut!((*su).banned);
@@ -266,7 +281,7 @@ unsafe fn trie_walk(
                 (*table).mask,
                 word,
                 strlen(word),
-                crate::reovim_hash_hash(word),
+                reovim_hash_hash(word),
                 hashes,
             );
             !(*hi).key.is_null() && (*hi).key != hash_host().removed()
@@ -349,10 +364,7 @@ unsafe fn trie_walk(
         // The loop may take an indefinite amount of time. Break out after some time.
         let mut time_limit = 0u64;
         if spell_suggest_timeout > 0 {
-            time_limit = crate::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit(
-                i64::from(spell_suggest_timeout),
-                os_time::reovim_os_hrtime,
-            );
+            time_limit = profile_setlimit(i64::from(spell_suggest_timeout));
         }
 
         // TRY_DEEPER(): whether going one level deeper with "add" more score is possible.
@@ -1534,14 +1546,9 @@ unsafe fn trie_walk(
                         // Don't check for CTRL-C too often, it takes time.
                         breakcheckcount -= 1;
                         if breakcheckcount == 0 {
-                            crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
+                            os_breakcheck();
                             breakcheckcount = 1000;
-                            if spell_suggest_timeout > 0
-                                && crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit_clk(
-                                    time_limit,
-                                    os_time::reovim_os_hrtime,
-                                )
-                            {
+                            if spell_suggest_timeout > 0 && profile_passed_limit(time_limit) {
                                 *got_int_ptr = true;
                             }
                         }
@@ -1554,7 +1561,7 @@ unsafe fn trie_walk(
 }
 
 /// Dispatch the trie walk either plain or with `SUGGEST_PROFILE` instrumentation.
-pub(super) unsafe fn walk(
+pub unsafe fn walk(
     su: *mut SugInfo,
     lp: *mut LangP,
     fword: *mut u8,

@@ -52,7 +52,6 @@ pub(super) use crate::upcalls_l6_screen::{
 pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_set_internal_string_var as set_internal_string_var, reovim_evaluator_host,
 };
-pub(super) use crate::value::expression::text::retired::reovim_text_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::typval_retired::{
     entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,

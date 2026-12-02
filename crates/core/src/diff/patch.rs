@@ -1,7 +1,6 @@
 //! Apply a patch to a temporary copy, then open the result as a diff.
 use super::{
-    hunk::reovim_text_host, retired::diff_tabs, retired::diff_update_host,
-    update::reovim_autocmd_dispatch_host, windows,
+    retired::diff_tabs, retired::diff_update_host, update::reovim_autocmd_dispatch_host, windows,
 };
 use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
 #[cfg(unix)]
@@ -18,10 +17,7 @@ use crate::{
     options::load,
     os_shell::reovim_call_shell as call_shell,
     value::abi_types::Exarg,
-    value::{
-        expression::{evaluator::vars, text::reovim_vim_strsave_shellescape},
-        window,
-    },
+    value::{expression::evaluator::vars, window},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -79,8 +75,7 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
         let patch = if full.is_null() { (*e).arg } else { full };
         #[cfg(not(unix))]
         let patch = (*e).arg;
-        let escaped =
-            reovim_vim_strsave_shellescape(&raw const reovim_text_host, patch, true, true);
+        let escaped = crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(patch, true, true);
         #[cfg(unix)]
         let directory = enter_tempdir();
         if **(&raw const crate::startup::globals_retired::p_pex).cast::<*const u8>() != 0 {

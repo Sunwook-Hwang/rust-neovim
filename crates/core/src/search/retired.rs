@@ -307,7 +307,7 @@ pub(super) unsafe extern "C" fn reovim_path_leader(line: *mut u8) -> i32 {
 }
 
 pub(super) unsafe extern "C" fn reovim_path_word_ptr(p: *mut u8) -> bool {
-    unsafe { crate::value::expression::text::retired::entry_vim_iswordp(p) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp(p) }
 }
 
 pub(super) unsafe extern "C" fn reovim_path_completion(

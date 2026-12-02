@@ -235,8 +235,10 @@ unsafe fn multiline(code: i32, list: *mut List, f: *mut Fields) -> i32 {
             if (*e).number == -1 {
                 (*e).number = (*f).number;
             }
-            if crate::unicode::reovim_isprint((*f).kind as i32, retired::reovim_text_host.chartab())
-                && (*e).kind == 0
+            if crate::unicode::reovim_isprint(
+                (*f).kind as i32,
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+            ) && (*e).kind == 0
             {
                 (*e).kind = (*f).kind;
             }
@@ -435,7 +437,10 @@ unsafe fn add(
         };
         (*e).number = nr;
         if kind != 1
-            && !crate::unicode::reovim_isprint(kind as i32, retired::reovim_text_host.chartab())
+            && !crate::unicode::reovim_isprint(
+                kind as i32,
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+            )
         {
             kind = 0;
         }

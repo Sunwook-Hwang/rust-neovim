@@ -2480,10 +2480,7 @@ use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
 use crate::startup::globals_retired;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
 use crate::value::{
-    expression::{
-        evaluator::vars::retired::{reovim_evaluator_host, reovim_var_runtime_host},
-        text::retired::reovim_text_host,
-    },
+    expression::evaluator::vars::retired::{reovim_evaluator_host, reovim_var_runtime_host},
     mbyte::retired::reovim_mbyte_host,
     typval_retired::reovim_value_host,
 };
@@ -6094,25 +6091,12 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn foldcase(&self, n: *mut u8, l: i32, b: *mut u8, c: i32) -> *mut u8 {
-        unsafe {
-            crate::value::expression::text::reovim_str_foldcase(
-                &raw const reovim_text_host,
-                n,
-                l,
-                b,
-                c,
-            )
-        }
+        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_str_foldcase(n, l, b, c) }
     }
     #[inline]
     unsafe fn word(&self, p: *mut u8, b: *mut c_void) -> bool {
-        unsafe {
-            crate::value::expression::text::reovim_vim_iswordp_buf(
-                &raw const reovim_text_host,
-                p,
-                b,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp_buf(p, b) }
     }
     #[inline]
     unsafe fn message(&self, kind: i32) {
@@ -6294,13 +6278,7 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn init_chartab(&self, b: *mut c_void, global: bool) -> bool {
-        unsafe {
-            crate::value::expression::text::reovim_buf_init_chartab(
-                &raw const reovim_text_host,
-                b,
-                global,
-            ) != 0
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(b, global) != 0 }
     }
     #[inline]
     unsafe fn keyword_query(&self) {
@@ -6390,14 +6368,8 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn digits(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
-        unsafe {
-            crate::value::expression::text::reovim_getdigits_int(
-                &raw const reovim_text_host,
-                pp,
-                strict,
-                def,
-            )
-        }
+        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(pp, strict, def) }
     }
     #[inline]
     unsafe fn path_absolute(&self, p: *const u8) -> bool {
@@ -6411,21 +6383,21 @@ impl SyntaxHost {
     unsafe fn printable(&self, c: i32) -> bool {
         unsafe {
             if c < 0x100 {
-                c > 0 && (*reovim_text_host.chartab().add(c as usize) & 0x10) != 0
+                c > 0
+                    && (*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(c as usize)
+                        & 0x10)
+                        != 0
             } else {
-                crate::unicode::reovim_isprint(c, reovim_text_host.chartab())
+                crate::unicode::reovim_isprint(
+                    c,
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+                )
             }
         }
     }
     #[inline]
     unsafe fn digits32(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
-        unsafe {
-            crate::value::expression::text::reovim_getdigits_int32(
-                &raw const reovim_text_host,
-                pp,
-                strict,
-                def,
-            )
-        }
+        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int32(pp, strict, def) }
     }
 }

@@ -1,9 +1,19 @@
 //! Loader of the suggestion (.sug) files that go with the languages of the current window.
-use super::characters::OFF_B_LANGP;
-use super::models::Slang;
-use super::retired::{curwin_ptr, reovim_spell_sugtable_append};
-use super::sugtable;
+use crate::spell_characters::{self as characters, OFF_B_LANGP};
+use crate::spell_dictionary as dictionary;
+use crate::spell_file_read::{self as file_read, Reader};
+use crate::spell_models::{Language, Slang};
+use crate::spell_sugtable as sugtable;
+use crate::upcalls::{
+    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_fnamecmp as fnamecmp,
+    reovim_upcall_l3_os_fopen as os_fopen, reovim_upcall_l3_semsg_str as semsg_str,
+    reovim_upcall_l3_spell_sugtable_append as reovim_spell_sugtable_append,
+};
 use core::ptr;
+use reovim_base::{
+    garray::GArray,
+    libc_ext::{fclose, strrchr},
+};
 
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
@@ -13,8 +23,6 @@ const M_NEWER: i32 = 3;
 const M_MISMATCH: i32 = 4;
 const M_READ_ERROR: i32 = 5;
 
-use super::file_read::Reader;
-use crate::ffi::libc_ext::{fclose, strrchr};
 /// Read one .sug file into `slang`; returns the message kind of the failure, if any.
 unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
     unsafe {
@@ -37,7 +45,7 @@ unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
             return Some(M_MISMATCH);
         }
         // <SUGWORDTREE>: <wordtree>
-        if super::file_read::tree(
+        if file_read::tree(
             r,
             &mut (*slang).sl_sbyts,
             &mut (*slang).sl_sbyts_len,
@@ -50,7 +58,7 @@ unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
         }
         // <SUGTABLE>: <sugwcount> <sugline> ...
         // The table is kept in a buffer without a swap file: it is rarely used and large.
-        (*slang).sl_sugbuf = super::dictionary::reovim_spell_dictionary_open();
+        (*slang).sl_sugbuf = dictionary::reovim_spell_dictionary_open();
         let wcount = r.get4c();
         if wcount < 0 {
             return Some(M_READ_ERROR);
@@ -80,18 +88,11 @@ unsafe fn read(slang: *mut Slang, r: &mut Reader) -> Option<i32> {
 }
 unsafe fn load() {
     unsafe {
-        let syn = super::characters::syntax(*curwin_ptr());
-        let langp = &*syn
-            .cast::<u8>()
-            .add(OFF_B_LANGP)
-            .cast::<crate::garray::GArray>();
+        let syn = characters::syntax(*curwin_ptr());
+        let langp = &*syn.cast::<u8>().add(OFF_B_LANGP).cast::<GArray>();
         // Do this for all languages that support sound folding.
         for lpi in 0..langp.len {
-            let slang = (*langp
-                .data
-                .cast::<super::models::Language>()
-                .add(lpi as usize))
-            .lp_slang;
+            let slang = (*langp.data.cast::<Language>().add(lpi as usize)).lp_slang;
             if (*slang).sl_sugtime == 0 || (*slang).sl_sugloaded {
                 continue;
             }
@@ -99,13 +100,11 @@ unsafe fn load() {
             // skip it. Do set "sl_sugloaded" so that we don't try again and again.
             (*slang).sl_sugloaded = true;
             let dotp = strrchr((*slang).sl_fname, i32::from(b'.'));
-            if dotp.is_null()
-                || crate::paths::native_paths().fnamecmp(dotp, c".spl".as_ptr().cast()) != 0
-            {
+            if dotp.is_null() || fnamecmp(dotp, c".spl".as_ptr().cast()) != 0 {
                 continue;
             }
             ptr::copy_nonoverlapping(c".sug".as_ptr().cast(), dotp, 5);
-            let fd = crate::filesystem::reovim_os_fopen((*slang).sl_fname, c"r".as_ptr().cast());
+            let fd = os_fopen((*slang).sl_fname, c"r".as_ptr().cast());
             if !fd.is_null() {
                 if let Some(kind) = read(slang, &mut Reader::read_all(fd)) {
                     let fmt = match kind {
@@ -115,12 +114,9 @@ unsafe fn load() {
                         M_MISMATCH => c"E781: .sug file doesn't match .spl file: %s",
                         _ => c"E782: Error while reading .sug file: %s",
                     };
-                    crate::message::semsg_fmt(
-                        fmt.as_ptr().cast(),
-                        &[crate::message::FormatArg::Str((*slang).sl_fname)],
-                    );
+                    semsg_str(fmt.as_ptr().cast(), (*slang).sl_fname);
                     if kind == M_READ_ERROR {
-                        super::dictionary::reovim_spell_dictionary_suggestion_clear(slang);
+                        dictionary::reovim_spell_dictionary_suggestion_clear(slang);
                     }
                 }
                 fclose(fd);

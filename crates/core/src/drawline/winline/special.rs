@@ -45,7 +45,7 @@ pub(super) unsafe fn kernel_special(
         let _cursor = &*cursor_host();
         let grid = &*grid_host();
         let screen = &*screen_host();
-        let chartab = (*windows.text_host()).chartab();
+        let chartab = crate::value::expression::text::retired::reovim_text_host.chartab();
         if crate::unicode::reovim_isprint(state.code, chartab) {
             return;
         }
@@ -206,7 +206,7 @@ pub(super) unsafe fn kernel_special(
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
         } else if state.cell != 0 {
             let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-            let text_host = &*windows.text_host();
+            let text_host = &crate::value::expression::text::retired::reovim_text_host;
             let decoded = if state.code < 0 {
                 state.code.wrapping_neg() & 255
             } else {

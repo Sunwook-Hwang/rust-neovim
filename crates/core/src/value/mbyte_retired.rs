@@ -24,12 +24,11 @@ use crate::{
         reovim_unicode_ptr2cells_len, reovim_utf_ambiguous, reovim_utf_char2bytes,
         reovim_utf_char2cells, reovim_utf_class, reovim_utf_printable,
     },
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_t_chartab as reovim_chartab, reovim_upcall_l4e_t_f_charclass,
+    },
     utf8::{
         reovim_utf_ptr2char, reovim_utf_ptr2char_info, reovim_utf_ptr2len, reovim_utf_ptr2len_len,
-    },
-    value::expression::text::{
-        reovim_f_charclass,
-        retired::{reovim_chartab, reovim_text_host},
     },
 };
 use core::{
@@ -70,10 +69,10 @@ pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
 }
+use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc_tab as vim_iswordc_tab;
 pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
-use crate::value::expression::text::retired::entry_ptr2cells as ptr2cells;
-use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
-use crate::value::expression::text::retired::entry_vim_iswordc_tab as vim_iswordc_tab;
 
 const WIN_W_BUFFER: usize = 8;
 const WIN_W_CURSOR: usize = 136;
@@ -1360,10 +1359,9 @@ pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fp
         let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
             .add(BUF_B_CHARTAB)
             .cast::<u64>();
-        reovim_f_charclass(
-            &raw const reovim_text_host,
-            argvars,
-            rettv,
+        reovim_upcall_l4e_t_f_charclass(
+            argvars.cast(),
+            rettv.cast(),
             chartab,
             reovim_unicode_property,
         );

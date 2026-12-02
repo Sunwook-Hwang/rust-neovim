@@ -213,7 +213,10 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
     unsafe {
         for i in 0..len {
             let c = *name.add(i);
-            if !crate::unicode::reovim_isprint(c as i32, (*(*h.messages()).text()).chartab()) {
+            if !crate::unicode::reovim_isprint(
+                c as i32,
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+            ) {
                 group_error(0, h);
                 return 0;
             } else if !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'.' | b'@' | b'-') {

@@ -7,7 +7,6 @@ use crate::{
         expression::{
             evaluator::{self, EvaluatorHost, parser},
             reovim_tv_get_lnum,
-            text::{self, TextHost},
         },
     },
 };
@@ -39,9 +38,6 @@ unsafe fn evaluator_host() -> *const EvaluatorHost {
 }
 unsafe fn decorations_host() -> *const DecorationHost {
     (&raw const retired::reovim_decoration_host).cast()
-}
-unsafe fn text_host() -> *const TextHost {
-    (&raw const retired::reovim_text_host).cast()
 }
 unsafe fn line(lnum: i32) -> *mut u8 {
     unsafe {
@@ -263,14 +259,15 @@ pub(super) unsafe fn get_text(
                     } else if *p == b'\t' {
                         *p = b' ';
                         p = p.add(1);
-                    } else if text::reovim_ptr2cells(text_host(), p) > 1 {
+                    } else if crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) > 1 {
                         break;
                     } else {
                         p = p.add(1);
                     }
                 }
                 if *p != 0 {
-                    let translated = text::reovim_transstr(text_host(), result, true);
+                    let translated =
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_transstr(result, true);
                     free(result);
                     result = translated;
                 }
@@ -379,7 +376,8 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
                     if chunk.is_null() {
                         break;
                     }
-                    let concatenated = text::reovim_concat_str(text_host(), text, chunk);
+                    let concatenated =
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str(text, chunk);
                     free(text);
                     text = concatenated;
                 }

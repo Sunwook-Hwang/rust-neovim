@@ -128,7 +128,6 @@ use crate::value::expression::evaluator::retired::eval_to_string_safe;
 use crate::value::expression::evaluator::vars::retired::{
     entry_set_vim_var_string as set_vim_var_string, reovim_evaluator_host,
 };
-use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::typval_retired::reovim_value_host;
 
@@ -321,7 +320,6 @@ static STATE_HOST: StateHost = StateHost {
 
 static CURSOR_HOST: cursor::CursorCfg = cursor::CursorCfg {
     state: &raw const STATE_HOST,
-    text: &raw const reovim_text_host,
     script: (&raw mut crate::startup::globals_retired::current_sctx)
         .cast::<crate::value::expression::evaluator::parser::ScriptContext>(),
     visual: (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),

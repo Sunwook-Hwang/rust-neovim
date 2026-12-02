@@ -297,7 +297,12 @@ pub(crate) unsafe fn cluster_cells(text: *const u8, h: &StatusHost) -> i32 {
 unsafe fn character_cells(text: *const u8, h: &StatusHost) -> i32 {
     unsafe {
         if *text < 128 {
-            i32::from(*(*(*h.messages()).text()).chartab().add(*text as usize) & 7)
+            i32::from(
+                *crate::value::expression::text::retired::reovim_text_host
+                    .chartab()
+                    .add(*text as usize)
+                    & 7,
+            )
         } else {
             cluster_cells(text, h)
         }
@@ -476,7 +481,7 @@ export!(reovim_get_trans_bufname, (buffer: *mut c_void) -> (), h, {
     } else {
         retired::reovim_status_home_replace(buffer, load(buffer, crate::value::window::BUF_FNAME), h.name_buffer(), NAME_CAPACITY, true);
     }
-    crate::value::expression::text::reovim_trans_characters((*h.messages()).text(), h.name_buffer(), NAME_CAPACITY as i32);
+    crate::value::expression::text::reovim_trans_characters((&raw const crate::value::expression::text::retired::reovim_text_host), h.name_buffer(), NAME_CAPACITY as i32);
 });
 export!(reovim_fillchar_status, (group: *mut i32, win: *mut c_void) -> u32, h, {
     if win == *(*h.windows()).current_win() {
@@ -737,7 +742,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
         let end = if (*records).start.is_null() { buffer.as_ptr().add(length) } else { (*records).start.cast_const() };
         let text_length = end.offset_from(text) as i32;
         let source = if text >= buffer.as_ptr().add(length) { c"".as_ptr().cast() } else { text };
-        let size = crate::value::expression::text::reovim_transstr_buf((*h.messages()).text(), source, text_length as isize, scratch.translated.as_mut_ptr(), scratch.translated.len(), true);
+        let size = crate::value::expression::text::reovim_transstr_buf((&raw const crate::value::expression::text::retired::reovim_text_host), source, text_length as isize, scratch.translated.as_mut_ptr(), scratch.translated.len(), true);
         if !ui_event { column += crate::grid::controller::abi::reovim_grid_grid_line_puts(column, scratch.translated.as_ptr(), size as i32, current_attribute, grid_host()); }
         else {
             let start = scratch.ui_strings.len();
@@ -1436,7 +1441,7 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
         }
         if (**format).is_ascii_digit() {
             (*prefix).minimum = crate::value::expression::text::reovim_getdigits_int(
-                (*h.messages()).text(),
+                (&raw const crate::value::expression::text::retired::reovim_text_host),
                 format,
                 false,
                 0,
@@ -1505,7 +1510,7 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
             *format = (*format).add(1);
             if (**format).is_ascii_digit() {
                 (*prefix).maximum = crate::value::expression::text::reovim_getdigits_int(
-                    (*h.messages()).text(),
+                    (&raw const crate::value::expression::text::retired::reovim_text_host),
                     format,
                     false,
                     50,
@@ -2006,7 +2011,7 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                     );
                 }
                 crate::value::expression::text::reovim_trans_characters(
-                    (*h.messages()).text(),
+                    (&raw const crate::value::expression::text::retired::reovim_text_host),
                     h.name_buffer(),
                     NAME_CAPACITY as i32,
                 );

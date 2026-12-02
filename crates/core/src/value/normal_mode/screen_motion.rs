@@ -127,7 +127,10 @@ pub(super) unsafe fn nv_screengo(
                 && col < *want
                 && *want <= first
                 && code > 255
-                && !crate::unicode::reovim_isprint(code, (*(*h.messages()).text()).chartab())
+                && !crate::unicode::reovim_isprint(
+                    code,
+                    crate::value::expression::text::retired::reovim_text_host.chartab(),
+                )
             {
                 crate::value::normal_mode::retired::callbacks::one_right();
             }

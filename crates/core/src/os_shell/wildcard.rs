@@ -8,7 +8,6 @@ use crate::{
     os_time::reovim_os_delay,
     paths::{add_pathsep, path_tail, reovim_path_wild},
     text::halve_with,
-    value::expression::text::reovim_rem_backslash,
 };
 use core::{ffi::CStr, mem::size_of, ptr, slice};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,7 +55,7 @@ unsafe extern "C" fn reovim_save_patterns(
         for (i, &pat) in pats.iter().enumerate() {
             let item = xstrdup(pat);
             halve_with(item, |p| {
-                reovim_rem_backslash(reovim_message_core_host.text(), p)
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
             });
             *(*out).add(i) = item;
         }

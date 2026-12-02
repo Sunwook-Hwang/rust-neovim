@@ -13,7 +13,6 @@ use crate::grapheme::reovim_cluster_len;
 use crate::regex::{Match, reovim_vim_regcomp, reovim_vim_regexec_string};
 use crate::text::{halve_with, length, reovim_text_strlcat, reovim_text_strlcpy};
 use crate::utf8::reovim_utf_ptr2char;
-use crate::value::expression::text::reovim_rem_backslash;
 use crate::value::mbyte::reovim_mb_isalpha;
 use core::{
     ffi::c_void,
@@ -68,7 +67,6 @@ impl Expansion {
         buf: *mut u8,
     ) -> (usize, usize, *const u8) {
         unsafe {
-            let text = &raw const crate::value::expression::text::retired::reovim_text_host;
             let mb = &*(*crate::host_tables::option()).mbyte();
             let mut index = 0;
             let mut start = 0;
@@ -76,7 +74,7 @@ impl Expansion {
             while *path.add(index) != 0 {
                 let p = path.add(index);
                 let c = *p;
-                if index >= offset && reovim_rem_backslash(text, p) {
+                if index >= offset && crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p) {
                     *buf.add(index) = c;
                     index += 1;
                 } else if separator(c.into(), self.platform, true) {
@@ -107,7 +105,7 @@ impl Expansion {
             let tail = path.add(index);
             let mut i = offset;
             while i < start {
-                if reovim_rem_backslash(text, buf.add(i)) {
+                if crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(buf.add(i)) {
                     ptr::copy(buf.add(i + 1), buf.add(i), index - i);
                     index -= 1;
                     start -= 1;
@@ -121,7 +119,6 @@ impl Expansion {
     unsafe fn do_path_expand(&self, path: *const u8, offset: usize, did_star: bool) -> usize {
         unsafe {
             let alloc = &raw const reovim_allocation_host;
-            let text = &raw const crate::value::expression::text::retired::reovim_text_host;
             let options = &(*crate::host_tables::option());
             let before = (*self.gap).len;
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
@@ -232,7 +229,9 @@ impl Expansion {
                             }
                         } else {
                             if *tail != 0 {
-                                halve_with(rest.add(1), |p| reovim_rem_backslash(text, p));
+                                halve_with(rest.add(1), |p| {
+                                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
+                                });
                             }
                             let exists = if self.flags & ALLLINKS != 0 {
                                 path_link_exists(buf)

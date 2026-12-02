@@ -13,7 +13,6 @@ use super::{UNIX, absolute, reovim_path_special_wild, reovim_path_wild, separato
 use crate::allocation::{reovim_xfree, reovim_xmemdupz};
 use crate::garray::{GArray, reovim_ga_clear_strings, reovim_ga_init};
 use crate::text::{halve_with, length};
-use crate::value::expression::text::reovim_rem_backslash;
 use core::{
     mem::{MaybeUninit, size_of},
     ptr, slice,
@@ -64,7 +63,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
     unsafe {
         let alloc = &raw const reovim_allocation_host;
         let arrays = &raw const reovim_array_host;
-        let text = &raw const crate::value::expression::text::retired::reovim_text_host;
         let local = path_local_option();
         let option = if *local == 0 { path_opt() } else { local };
         #[cfg(unix)]
@@ -170,7 +168,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
 
             if added == -1 || (added == 0 && flags & NOTFOUND != 0) {
                 let literal = reovim_xmemdupz(pat.cast(), length(pat), alloc).cast::<u8>();
-                halve_with(literal, |p| reovim_rem_backslash(text, p));
+                halve_with(literal, |p| {
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
+                });
                 let flags = if flags & NOTFOUND != 0 {
                     flags | 3
                 } else {

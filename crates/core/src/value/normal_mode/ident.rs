@@ -565,7 +565,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 crate::completion::reovim_vim_strsave_fnameescape(argument.as_ptr(), 0, m.options())
             } else {
                 crate::value::expression::text::reovim_vim_strsave_shellescape(
-                    m.text(),
+                    (&raw const crate::value::expression::text::retired::reovim_text_host),
                     argument.as_ptr(),
                     true,
                     true,

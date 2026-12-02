@@ -176,14 +176,8 @@ impl RegexHost {
     }
     #[inline]
     pub(crate) unsafe fn getdigits(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
-        unsafe {
-            crate::value::expression::text::reovim_getdigits_int(
-                &raw const reovim_text_host,
-                pp,
-                strict,
-                def,
-            )
-        }
+        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(pp, strict, def) }
     }
     #[inline]
     pub(crate) unsafe fn iscomposing(&self, c: i32) -> bool {
@@ -207,13 +201,7 @@ impl RegexHost {
     }
     #[inline]
     pub(crate) unsafe fn word_text(&self, p: *const u8, buf: *const c_void) -> bool {
-        unsafe {
-            crate::value::expression::text::reovim_vim_iswordp_buf(
-                &raw const reovim_text_host,
-                p,
-                buf.cast_mut(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp_buf(p, buf.cast_mut()) }
     }
     #[inline]
     pub(crate) unsafe fn recursive_error(&self) {
@@ -5982,11 +5970,7 @@ unsafe extern "C" fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool 
         let mut bytes = [0u8; 8];
         let n = ch.encode_utf8(&mut bytes).len();
         bytes[n] = 0;
-        crate::value::expression::text::reovim_vim_iswordp_buf(
-            &raw const reovim_text_host,
-            bytes.as_ptr(),
-            buf,
-        )
+        crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordp_buf(bytes.as_ptr(), buf)
     }
 }
 pub(crate) unsafe extern "C" fn reovim_regex_class_error(c: i64) {

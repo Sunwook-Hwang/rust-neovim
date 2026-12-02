@@ -12,7 +12,6 @@ use crate::garray::{GArray, reovim_ga_clear_strings, reovim_ga_concat_strings, r
 use crate::text::{length, reovim_text_strlcat, reovim_text_strlcpy};
 use crate::text_unicode::equals;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_eval_filename as reovim_eval_filename;
-use crate::value::expression::text::reovim_concat_str;
 use core::{
     ffi::c_char,
     mem::{MaybeUninit, size_of},
@@ -187,11 +186,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_eval(
             (*(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>()) -= 1;
             if !evaluated.is_null() {
                 star = equals(p.add(used), b"*");
-                p = reovim_concat_str(
-                    &raw const crate::value::expression::text::retired::reovim_text_host,
-                    evaluated,
-                    p.add(used),
-                );
+                p = crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str(evaluated, p.add(used));
             }
         }
         let mut ok = if p.is_null() {

@@ -481,17 +481,17 @@ unsafe fn cluster(text: *const u8, size: i32, bounded: bool, h: &Host) -> i32 {
 }
 pub(crate) unsafe fn translated(code: i32, byte: bool, h: &Host) -> *mut u8 {
     unsafe {
-        let t = &*h.text();
+        let buf = crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_buf();
         let uhex = *h.display_flags() & h.uhex_mask() != 0;
         if byte && code >= 128 {
-            crate::text::reovim_text_nonprint(t.translate_buf(), code, false, uhex);
-            t.translate_buf()
+            crate::text::reovim_text_nonprint(buf, code, false, uhex);
+            buf
         } else {
             crate::text::reovim_text_translate(
                 code,
-                t.translate_buf(),
-                t.chartab(),
-                *t.initialized(),
+                buf,
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab_init(),
                 false,
                 uhex,
             )
@@ -552,7 +552,10 @@ unsafe fn outtrans_len(
             let size = cluster(cursor, length + 1, true, h);
             if size > 1 {
                 let code = crate::utf8::reovim_utf_ptr2char(cursor);
-                if crate::unicode::reovim_isprint(code, (*h.text()).chartab()) {
+                if crate::unicode::reovim_isprint(
+                    code,
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+                ) {
                     result += unicode_cells(cursor, h);
                 } else {
                     if cursor > plain {
@@ -2042,7 +2045,9 @@ unsafe fn pointer_cells(text: *const u8, h: &Host) -> i32 {
         if *text >= 128 {
             unicode_cells(text, h)
         } else {
-            i32::from(*(*h.text()).chartab().add(*text as usize) & 7)
+            i32::from(
+                *crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(*text as usize) & 7,
+            )
         }
     }
 }
@@ -3743,8 +3748,14 @@ unsafe fn print_line(mut text: *const u8, mut list: bool, h: &Host) {
                     sc = chars.eol;
                     highlight = retired::HLF_AT;
                     text = text.sub(1);
-                } else if code != 0 && *(*h.text()).chartab().add(code as usize) & 7 > 1 {
-                    extra = i32::from(*(*h.text()).chartab().add(code as usize) & 7) - 1;
+                } else if code != 0
+                    && *crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(code as usize) & 7
+                        > 1
+                {
+                    extra = i32::from(
+                        *crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(code as usize)
+                            & 7,
+                    ) - 1;
                     extra_text = translated(i32::from(code), true, h);
                     sc = ascii_character(*extra_text);
                     extra_text = extra_text.add(1);
@@ -4898,7 +4909,7 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let host = Host(0);
-            let chartab_ptr = (*host.text()).chartab();
+            let chartab_ptr = crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().cast_mut();
             let mut saved_chartab = [0u8; 256];
             ptr::copy_nonoverlapping(chartab_ptr, saved_chartab.as_mut_ptr(), 256);
             for i in 0..256 {

@@ -279,7 +279,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         if path_match(h, &mut define, line, 0) {
                             p = define.end[0];
                             while *p != 0
-                                && !crate::value::expression::text::retired::entry_vim_iswordc(
+                                && !crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
                                     i32::from(*p),
                                 )
                             {
@@ -299,7 +299,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 if hit
                                     && defined
                                     && whole
-                                    && crate::value::expression::text::retired::entry_vim_iswordc(
+                                    && crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(
                                         i32::from(*start.add(len)),
                                     )
                                 {

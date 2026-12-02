@@ -6,7 +6,6 @@ use crate::paths::{reovim_path_drive, reovim_path_separator, reovim_path_url};
 use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
 use crate::text_unicode::starts;
 use crate::value::expression::evaluator::parser::ScriptContext;
-use crate::value::expression::text::{TextHost, reovim_getdigits_int32, reovim_getdigits_long};
 use crate::value::mbyte::reovim_utf_head_off;
 use core::{
     ffi::{c_long, c_void},
@@ -22,7 +21,6 @@ const UNESC: i32 = 32;
 #[repr(C)]
 pub(super) struct CursorCfg {
     pub(super) state: *const StateHost,
-    pub(super) text: *const TextHost,
     pub(super) script: *mut ScriptContext,
     pub(super) visual: *const bool,
     pub(super) file: unsafe extern "C" fn() -> *mut u8,
@@ -154,7 +152,14 @@ pub(super) unsafe fn reovim_file_search_in_line(
                 crate::value::mbyte::MbyteHost::arabic_shaping(),
             ) as usize
         };
-        let filechar = |c: u8| reovim_text_chartab(c.into(), (*h.text).chartab(), 64, true);
+        let filechar = |c: u8| {
+            reovim_text_chartab(
+                c.into(),
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+                64,
+                true,
+            )
+        };
         let hyperlink = flags & HYP != 0;
         let mut p = line.add(col as usize);
         while *p != 0 && !filechar(*p) {
@@ -226,7 +231,11 @@ pub(super) unsafe fn reovim_file_search_in_line(
                 }
                 suffix = reovim_text_skipwhite(suffix);
                 if (*suffix).is_ascii_digit() {
-                    *lnum = reovim_getdigits_long(h.text, &mut suffix, false, 0) as i32;
+                    *lnum = crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_long(
+                        &raw mut suffix,
+                        false,
+                        0,
+                    ) as i32;
                 }
             }
         }
@@ -273,7 +282,11 @@ pub(super) unsafe fn reovim_file_search_grab(
         }
         if !lnum.is_null() && *p.add(size) == b':' && (*p.add(size + 1)).is_ascii_digit() {
             let mut digits = p.add(size + 1);
-            *lnum = reovim_getdigits_int32(h.text, &mut digits, false, 0);
+            *lnum = crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int32(
+                &raw mut digits,
+                false,
+                0,
+            );
         }
         reovim_file_search_name(p, size, flags, count.into(), (h.file)(), platform, h)
     }

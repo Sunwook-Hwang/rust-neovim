@@ -3,21 +3,22 @@
 pub mod retired;
 
 use super::*;
-use crate::value::expression::text::retired::reovim_text_host;
 use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
 pub(crate) unsafe fn isprintc_direct(c: i32) -> bool {
     unsafe {
         if c < 0x100 {
-            c > 0 && (*reovim_text_host.chartab().add(c as usize) & 0x10) != 0
+            c > 0
+                && (*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(c as usize) & 0x10)
+                    != 0
         } else {
-            unicode::reovim_isprint(c, reovim_text_host.chartab())
+            unicode::reovim_isprint(c, crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab())
         }
     }
 }
 #[inline]
 pub(crate) unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
-    unsafe { crate::value::expression::text::reovim_ptr2cells(&raw const reovim_text_host, p) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) }
 }
 #[inline]
 pub(crate) unsafe fn iscomposing_legacy_direct(c: i32) -> bool {

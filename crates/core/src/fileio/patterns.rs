@@ -84,14 +84,14 @@ impl PatternHost {
                     b'\\' => {
                         let next = *p.add(1);
                         if next != 0 {
-                            let w = &*super::retired::REOVIM_OPTION_HOST.0.windows();
+                            let _w = &*super::retired::REOVIM_OPTION_HOST.0.windows();
                             let is_dir = windows
                                 && no_backslash == 0
                                 && next != b'+'
                                 && (matches!(next, b'*' | b'?')
                                     || reovim_text_chartab(
                                         i32::from(next),
-                                        (*w.text_host()).chartab(),
+                                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
                                         0x40, /* CT_FNAME_CHAR */
                                         true,
                                     ));

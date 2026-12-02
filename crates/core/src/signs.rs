@@ -136,10 +136,6 @@ impl Host {
         retired::foldOpenCursor
     }
     #[inline(always)]
-    pub(crate) fn text(&self) -> *const value::expression::text::TextHost {
-        (&raw const retired::reovim_text_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn expand_state(&self) -> *mut i32 {
         &raw mut retired::EXPAND_WHAT
     }
@@ -416,7 +412,7 @@ unsafe fn sign_define_by_name(
             (*h.allocation()).free((*sp).icon.cast());
             (*sp).icon = allocation::reovim_xstrdup(icon, h.allocation());
             crate::text::halve_with((*sp).icon, |p| {
-                value::expression::text::reovim_rem_backslash(h.text(), p)
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(p)
             });
         }
         if !text.is_null() && init_sign_text(sp, ptr::addr_of_mut!((*sp).text).cast(), text, h) == 0

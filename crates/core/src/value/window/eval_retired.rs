@@ -989,7 +989,6 @@ use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
 use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_help as bt_help;
-use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::typval_retired::reovim_value_host;
 unsafe fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void {
     unsafe { crate::foundations::map_retired::int_key::v_ptr::map_del(map.cast(), key, key_alloc) }
@@ -1539,10 +1538,6 @@ impl WindowHost {
     #[inline(always)]
     pub(crate) fn readonly_mode(&self) -> *const bool {
         (&raw const readonlymode).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn text_host(&self) -> *const crate::value::expression::text::TextHost {
-        (&raw const reovim_text_host).cast()
     }
     #[inline(always)]
     pub(crate) fn message_scroll(&self) -> *mut i32 {

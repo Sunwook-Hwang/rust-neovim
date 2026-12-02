@@ -3672,7 +3672,7 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, h, {
                         ptr::copy(start,h.io_buffer().offset(offset),length as usize);
                         *h.io_buffer().offset(offset+length) = 0;
                     }
-                    crate::value::expression::text::reovim_trans_characters((*h.windows()).text_host(),h.io_buffer(),IO_CAPACITY as i32);
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(h.io_buffer(),IO_CAPACITY as i32);
                     *(*h.windows()).no_wait_return() += 1;
                     crate::options::retired::error_message(h.io_buffer());
                     *(*h.windows()).no_wait_return() -= 1;

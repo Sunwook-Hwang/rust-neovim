@@ -87,4 +87,71 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_wordfile_reading_words(spin: *mut c_void, fname: *const u8);
     pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
     pub fn reovim_upcall_l3_spell_wordfile_ignored(spin: *mut c_void, count: i32);
+    pub fn reovim_upcall_l3_semsg_bytes(ptr: *const u8, len: usize);
+    pub fn reovim_upcall_l3_semsg_ss(fmt: *const u8, s1: *const u8, s2: *const u8);
+    pub fn reovim_upcall_l3_path_tail(fname: *const u8) -> *mut u8;
+    pub fn reovim_upcall_l3_estack_push(kind: i32, name: *mut u8, line: i32);
+    pub fn reovim_upcall_l3_estack_pop();
+    pub fn reovim_upcall_l3_spell_file_reading(notopen: bool, name: *const u8);
+    pub fn reovim_upcall_l3_smsg_u(fmt: *const u8, n: u64);
+    pub fn reovim_upcall_l3_semsg_u(fmt: *const u8, n: u64);
+    pub fn reovim_upcall_l3_verbose_enter();
+    pub fn reovim_upcall_l3_verbose_leave();
+    pub fn reovim_upcall_l3_os_path_exists(path: *const u8) -> bool;
+    pub fn reovim_upcall_l3_os_isdir(path: *const u8) -> bool;
+    pub fn reovim_upcall_l3_fnamecmp(a: *const u8, b: *const u8) -> i32;
+    pub fn reovim_upcall_l3_spell_language_same_file(a: *const u8, b: *const u8) -> bool;
+    pub fn reovim_upcall_l3_spell_sugfile_line_count(buf: *mut c_void) -> i32;
+    pub fn reovim_upcall_l3_spell_sugfile_line(
+        buf: *mut c_void,
+        lnum: i32,
+        len: *mut i32,
+    ) -> *const u8;
+    pub fn reovim_upcall_l3_spell_sugfile_show(text: *const u8);
+    pub fn reovim_upcall_l3_spell_builder_conv_none(spin: *mut c_void);
+    pub fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void);
+    pub fn reovim_upcall_l3_internal_error(msg: *const u8);
+    pub fn reovim_upcall_l3_ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
+    pub fn reovim_upcall_l3_utf_iscomposing(c: i32) -> bool;
+    pub fn reovim_upcall_l3_os_breakcheck();
+    pub fn reovim_upcall_l3_profile_setlimit(msec: i64) -> u64;
+    pub fn reovim_upcall_l3_profile_passed_limit(tm: u64) -> bool;
+    pub fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8;
+    pub fn reovim_upcall_l3_getdigits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32;
+    pub fn reovim_upcall_l3_plain_vgetc() -> i32;
+    pub fn reovim_upcall_l3_spell_sugdrive_expr_each(
+        badword: *mut u8,
+        expr: *mut u8,
+        visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
+        ctx: *mut c_void,
+    );
+    pub fn reovim_upcall_l3_p_msm_ptr() -> *mut *mut u8;
+    pub fn reovim_upcall_l3_redraw_all_later(kind: i32);
+    pub fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8);
+    pub fn reovim_upcall_l3_is_pathsep(c: i32) -> bool;
+    pub fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8;
+    pub fn reovim_upcall_l3_os_mkdir_recurse(
+        path: *const u8,
+        mode: i32,
+        failed: *mut *mut u8,
+    ) -> i32;
+    pub fn reovim_upcall_l3_tempname() -> *mut u8;
+    pub fn reovim_upcall_l3_directory_exists(path: *const u8) -> bool;
+    pub fn reovim_upcall_l3_path_tail_with_sep(fname: *mut u8) -> *mut u8;
+    pub fn reovim_upcall_l3_spell_command_arglist(
+        arg: *mut u8,
+        fcount: *mut i32,
+        fnames: *mut *mut *mut u8,
+    ) -> bool;
+    pub fn reovim_upcall_l3_spell_wordlist_message(
+        kind: i32,
+        fname: *const u8,
+        word: *const u8,
+        len: i32,
+        n: i32,
+    );
+    pub fn reovim_upcall_l3_spell_wordlist_find_buffer(fname: *mut u8) -> *mut c_void;
+    pub fn reovim_upcall_l3_spell_wordlist_changed(buf: *mut c_void) -> bool;
+    pub fn reovim_upcall_l3_spell_wordlist_reload(buf: *mut c_void);
+    pub fn reovim_upcall_l3_spell_wordlist_set(name: *const u8);
 }

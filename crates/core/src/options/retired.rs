@@ -277,7 +277,7 @@ pub(crate) unsafe extern "C" fn last_search_pattern_len() -> usize {
     unsafe { crate::upcalls_l3::reovim_upcall_l3_last_search_pattern_len() }
 }
 pub(crate) unsafe extern "C" fn backslash_halve_save(a0: *const u8) -> *mut u8 {
-    unsafe { crate::value::expression::text::retired::entry_backslash_halve_save(a0) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_backslash_halve_save(a0) }
 }
 pub(crate) unsafe extern "C" fn call_func_retlist(
     a0: *const u8,
@@ -322,10 +322,10 @@ pub(crate) unsafe extern "C" fn get_echo_hl_id() -> i32 {
 }
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
 pub(crate) unsafe extern "C" fn ptr2cells(a0: *const u8) -> i32 {
-    unsafe { crate::value::expression::text::retired::entry_ptr2cells(a0) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(a0) }
 }
 pub(crate) unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
-    unsafe { crate::value::expression::text::retired::entry_rem_backslash(a0) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }
 }
 pub(crate) unsafe extern "C" fn set_context_for_expression(
     a0: *mut c_void,
@@ -342,19 +342,19 @@ pub(crate) unsafe extern "C" fn set_context_for_expression(
 }
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_notify_theme as terminal_notify_theme;
 pub(crate) unsafe extern "C" fn transchar(a0: i32) -> *mut u8 {
-    unsafe { crate::value::expression::text::retired::entry_transchar(a0) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar(a0) }
 }
 pub(crate) unsafe extern "C" fn u_undo_and_forget(a0: i32, a1: bool) -> bool {
     unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget(a0, a1) }
 }
 pub(crate) unsafe extern "C" fn vim_isprintc(a0: i32) -> bool {
-    unsafe { crate::value::expression::text::retired::entry_vim_isprintc(a0) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc(a0) }
 }
 pub(crate) unsafe extern "C" fn vim_iswordc(a0: i32) -> bool {
-    unsafe { crate::value::expression::text::retired::entry_vim_iswordc(a0) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(a0) }
 }
 pub(crate) unsafe extern "C" fn vim_strsize(a0: *const u8) -> i32 {
-    unsafe { crate::value::expression::text::retired::entry_vim_strsize(a0) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize(a0) }
 }
 pub(crate) unsafe extern "C" fn aborting() -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() }

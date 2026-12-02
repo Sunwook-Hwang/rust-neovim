@@ -1,10 +1,8 @@
 //! Read ed and unified diff headers, or take hunks directly from xdiff output.
-pub(super) use crate::value::expression::text::retired::reovim_text_host;
 use crate::{
     fileio::vim_fgets,
     filesystem::{operations::reovim_os_remove as os_remove, reovim_os_fopen as os_fopen},
     garray::GArray,
-    value::expression::text::reovim_getdigits_int,
 };
 use core::ffi::c_void;
 
@@ -34,7 +32,10 @@ impl Header {
     }
 
     fn number(&mut self) -> i32 {
-        unsafe { reovim_getdigits_int(&raw const reovim_text_host, &mut self.0, true, 0) }
+        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
+        unsafe {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(&raw mut self.0, true, 0)
+        }
     }
 
     fn suffix(&mut self, default: i32) -> i32 {

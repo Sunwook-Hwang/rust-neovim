@@ -1307,7 +1307,7 @@ unsafe fn display(
 unsafe fn preview_line_width(window: *mut c_void, text: *mut u8) -> i32 {
     unsafe {
         let g = &*grid_host();
-        let w = &*g.windows();
+        let _w = &*g.windows();
         let options = &*g.options();
         let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         let widths = crate::value::mbyte::retired::reovim_width_options();
@@ -1320,7 +1320,7 @@ unsafe fn preview_line_width(window: *mut c_void, text: *mut u8) -> i32 {
             width2: 0,
             tabstop: load(buffer, PREVIEW_WIDTH_OFFSETS[0]),
             vartabs: load(buffer, PREVIEW_WIDTH_OFFSETS[1]),
-            chartab: (*w.text_host()).chartab(),
+            chartab: crate::value::expression::text::retired::reovim_text_host.chartab(),
         };
         crate::render::reovim_linesize_unicode(
             text,
@@ -1972,7 +1972,7 @@ unsafe fn pointer_cells(text: *const u8, utf_only: bool) -> i32 {
             return if utf_only {
                 1
             } else {
-                (*(*(*grid_host()).windows()).text_host())
+                crate::value::expression::text::retired::reovim_text_host
                     .chartab()
                     .add(*text as usize)
                     .read() as i32
@@ -2278,7 +2278,7 @@ unsafe fn redraw(config: *mut c_void) {
                         let ascii = printable_ascii(segment);
                         let translated = if ascii.is_null() {
                             crate::value::expression::text::reovim_transstr(
-                                w.text_host(),
+                                (&raw const crate::value::expression::text::retired::reovim_text_host),
                                 segment,
                                 true,
                             )

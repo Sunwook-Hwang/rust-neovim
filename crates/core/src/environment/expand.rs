@@ -18,7 +18,7 @@ unsafe fn vim_is_id_c(c: i32) -> bool {
     unsafe {
         reovim_text_chartab(
             c,
-            (*reovim_message_core_host.text()).chartab(),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
             CT_ID_CHAR,
             false,
         )
@@ -30,7 +30,7 @@ unsafe fn vim_is_file_c(c: i32) -> bool {
     unsafe {
         reovim_text_chartab(
             c,
-            (*reovim_message_core_host.text()).chartab(),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
             CT_FNAME_CHAR,
             true,
         )

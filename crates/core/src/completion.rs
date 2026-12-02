@@ -1432,7 +1432,7 @@ export!(reovim_set_context_for_wildcard_arg, (command:*mut c_void,argument:*cons
             let mut length = 0;
             while *text != 0 {
                 let value = crate::utf8::reovim_utf_ptr2char(text);
-                if value == 96 || crate::value::expression::text::reovim_vim_isfilec_or_wc((*h.windows()).text_host(),value) { break; }
+                if value == 96 || crate::value::expression::text::reovim_vim_isfilec_or_wc((&raw const crate::value::expression::text::retired::reovim_text_host),value) { break; }
                 length = h.cluster_length(text) as usize;
                 text = text.add(length);
             }
@@ -1813,7 +1813,7 @@ export!(reovim_concat_pattern_with_buffer_match, (pattern:*mut u8,length:i32,end
             let temporary = crate::options::retired::xmalloc(suffix_length+1);
             ptr::copy_nonoverlapping(suffix,temporary,suffix_length);
             *temporary.add(suffix_length) = 0;
-            let converted = crate::value::expression::text::reovim_strcase_save((*h.windows()).text_host(),temporary,false);
+            let converted = crate::value::expression::text::reovim_strcase_save((&raw const crate::value::expression::text::retired::reovim_text_host),temporary,false);
             crate::allocation::xfree(temporary.cast());
             ptr::copy(converted,result.add(length as usize),suffix_length);
             crate::allocation::xfree(converted.cast());

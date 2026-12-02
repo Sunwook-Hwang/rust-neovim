@@ -1097,9 +1097,7 @@ unsafe fn chk_modeline(h: &WindowHost, line_number: i32, flags: i32) -> i32 {
                             },
                     );
                     let mut version = 0;
-                    if !crate::value::expression::text::reovim_try_getdigits(
-                        h.text_host(),
-                        &mut cursor,
+                    if !crate::upcalls_l4_eval::reovim_upcall_l4e_t_try_getdigits(&mut cursor,
                         &mut version,
                     ) {
                         continue;
@@ -2211,9 +2209,7 @@ unsafe fn do_bufdel(
                     }
                     argument = end;
                 } else {
-                    number = crate::value::expression::text::reovim_getdigits_int(
-                        h.text_host(),
-                        &mut argument,
+                    number = crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(&mut argument,
                         false,
                         0,
                     );
@@ -2341,9 +2337,7 @@ unsafe fn open_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, mut flags:
             *field::<i32>(memfile, super::MEMFILE_DIRTY) = crate::value::window::MEMFILE_DIRTY_YES;
         }
         if load::<i32>(*h.current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0 {
-            crate::value::expression::text::reovim_buf_init_chartab(
-                h.text_host(),
-                *h.current_buf(),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_buf_init_chartab(*h.current_buf(),
                 false,
             );
             h.buffer_parse_cino(*h.current_buf());
@@ -2871,7 +2865,7 @@ unsafe fn maketitle(h: &WindowHost) {
                 }
                 let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul();
                 ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
-                crate::value::expression::text::reovim_trans_characters(h.text_host(), output, 1025);
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_trans_characters(output, 1025);
             }
         }
         must_set |= value_change(h, icon, previous_icon);

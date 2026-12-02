@@ -7,8 +7,7 @@ use super::{
         EVENT_SPELLFILEMISSING, UPD_NOT_VALID, UTF8PROC_CASEFOLD, curbuf_ptr, curwin_ptr,
         first_lang, firstwin_ptr, int_wordlist, option_host, reovim_allocation_host,
         reovim_autocmd_dispatch_host, reovim_regex_boundary_host, reovim_spell_language_recursive,
-        reovim_text_host, reovim_value_host, starting_ptr, storage_buffer_host,
-        utf8proc_decompose_char, window_host,
+        reovim_value_host, starting_ptr, storage_buffer_host, utf8proc_decompose_char, window_host,
     },
 };
 use crate::{
@@ -19,7 +18,7 @@ use crate::{
     regex::{self, Prog, boundaries},
     storage::buffer,
     text, text_unicode,
-    value::{expression::text as value_text, window},
+    value::window,
 };
 use core::{ffi::c_void, mem, ptr};
 
@@ -64,7 +63,7 @@ unsafe fn equal(a: *const u8, b: *const u8) -> bool {
     unsafe { strcmp(a, b) == 0 }
 }
 /// Equivalent to `path_full_compare(a, b, false, true) == kEqualFiles`.
-pub(super) unsafe fn same_file(a: *const u8, b: *const u8) -> bool {
+pub(crate) unsafe fn same_file(a: *const u8, b: *const u8) -> bool {
     unsafe {
         if a.is_null() || b.is_null() {
             return false;
@@ -568,8 +567,7 @@ unsafe fn compile(syn: *mut c_void) -> *const u8 {
         if pattern.is_null() || *pattern == 0 {
             *slot = ptr::null_mut();
         } else {
-            let joined = value_text::reovim_concat_str(
-                &raw const reovim_text_host,
+            let joined = crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str(
                 c"^".as_ptr().cast(),
                 pattern,
             );

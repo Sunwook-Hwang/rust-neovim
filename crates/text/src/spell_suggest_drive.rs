@@ -1,27 +1,39 @@
 //! Drivers of the spelling suggestion search: the 'spellsuggest' option, the expression and
 //! file methods, the special "the the" case and the sequence of word and sound searches.
-use super::characters;
-use super::dictionary::OFF_BUF_LANGP;
-use super::lookup;
-use super::phonetic;
-use super::retired::{
-    HLF_COUNT, curbuf_ptr, curwin_ptr, got_int_ptr, option_host, p_sps_ptr,
-    reovim_spell_sugdrive_expr_each, reovim_spell_sugdrive_notopen, reovim_text_host,
-    spell_suggest_timeout, sps_flags, sps_limit,
-};
-use super::suggest_list::{self, SugInfo, Suggest};
-use super::suggest_score;
-use super::suggest_sound::{self, LangP};
-use super::suggest_walk;
-use super::sugload;
-use crate::{
-    allocation, fileio, filesystem,
-    garray::{self, GArray},
-    hashtab, options, text, utf8,
-    value::expression::text as value_text,
+use crate::spell_characters as characters;
+use crate::spell_dictionary::OFF_BUF_LANGP;
+use crate::spell_lookup as lookup;
+use crate::spell_phonetic as phonetic;
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, Suggest};
+use crate::spell_suggest_score as suggest_score;
+use crate::spell_suggest_sound::{self as suggest_sound, LangP, sps_flags};
+use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
+use crate::spell_sugload as sugload;
+use crate::upcalls::{
+    reovim_upcall_l3_copy_option_part as copy_option_part,
+    reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
+    reovim_upcall_l3_getdigits_int as getdigits_int, reovim_upcall_l3_got_int_ptr as got_int_ptr,
+    reovim_upcall_l3_line_breakcheck as line_breakcheck,
+    reovim_upcall_l3_os_breakcheck as os_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_p_sps_ptr as p_sps_ptr, reovim_upcall_l3_plain_vgetc as plain_vgetc,
+    reovim_upcall_l3_semsg_str as semsg_str,
+    reovim_upcall_l3_spell_sugdrive_expr_each as reovim_spell_sugdrive_expr_each,
+    reovim_upcall_l3_vim_fgets as vim_fgets,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
+use reovim_base::{
+    allocation,
+    garray::{self, GArray},
+    hashtab,
+    libc_ext::fclose,
+    text, utf8,
+};
+
+const HLF_COUNT: i32 = 82;
+
+#[allow(non_upper_case_globals)]
+pub static mut sps_limit: i32 = 9999;
 
 const MAXWLEN: usize = 254;
 const MAXPATHL: usize = 4096;
@@ -35,8 +47,6 @@ const SCORE_FILE: i32 = 30;
 const SCORE_MAXINIT: i32 = 350;
 const SCORE_SFMAX: [i32; 3] = [200, 300, 400];
 
-use crate::ffi::libc_ext::fclose;
-pub(super) use crate::ffi::libc_ext::qsort;
 unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(s.cast()).to_bytes() }
 }
@@ -48,20 +58,18 @@ unsafe fn check_sps() -> i32 {
         sps_limit = 9999;
         let mut p = *p_sps_ptr();
         while *p != 0 {
-            options::reovim_copy_option_part(
+            copy_option_part(
                 &mut p,
                 buf.as_mut_ptr(),
                 MAXPATHL,
                 c",".as_ptr().cast_mut().cast(),
-                option_host() as *const _,
             );
             let item = bytes(buf.as_ptr());
             let digit = |i: usize| item.get(i).is_some_and(u8::is_ascii_digit);
             let mut f = 0;
             if digit(0) {
                 let mut s = buf.as_mut_ptr();
-                sps_limit =
-                    value_text::reovim_getdigits_int(&raw const reovim_text_host, &mut s, true, 0);
+                sps_limit = getdigits_int(&mut s, true, 0);
                 if *s != 0 && !(*s).is_ascii_digit() {
                     f = -1;
                 }
@@ -133,14 +141,14 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
         let mut line = [0u8; MAXWLEN * 2];
         let mut cword = [0u8; MAXWLEN];
         // Open the file.
-        let fd = filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
+        let fd = os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
-            reovim_spell_sugdrive_notopen(fname);
+            semsg_str(c"E484: Can't open file %s".as_ptr().cast(), fname);
             return;
         }
         // Read it line by line.
-        while !fileio::vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) && !*got_int_ptr() {
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+        while !vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) && !*got_int_ptr() {
+            line_breakcheck();
             let Some(slash) = bytes(line.as_ptr()).iter().position(|b| *b == b'/') else {
                 continue; // No Tab found, just skip the line.
             };
@@ -284,9 +292,9 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
 
         // When CTRL-C was hit while searching do show the results. Only clear *got_int_ptr() when
         // using a command, not for spellsuggest().
-        crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
+        os_breakcheck();
         if interactive && *got_int_ptr() {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc();
+            plain_vgetc();
             *got_int_ptr() = false;
         }
 
@@ -362,7 +370,7 @@ fn atoi(text: &[u8]) -> i32 {
 }
 /// Find spell suggestions for the word at the start of `badptr` and leave them in `su`.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn find_suggest(
+pub unsafe fn find_suggest(
     badptr: *mut u8,
     badlen: i32,
     su: *mut SugInfo,
@@ -478,12 +486,11 @@ pub(super) unsafe fn find_suggest(
         // Loop over the items in 'spellsuggest'.
         let mut p = sps_copy.as_mut_ptr();
         while *p != 0 {
-            options::reovim_copy_option_part(
+            copy_option_part(
                 &mut p,
                 buf.as_mut_ptr(),
                 MAXPATHL,
                 c",".as_ptr().cast_mut().cast(),
-                option_host() as *const _,
             );
             let item = bytes(buf.as_ptr());
             if item.starts_with(b"expr:") {

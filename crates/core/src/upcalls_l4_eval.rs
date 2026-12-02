@@ -237,4 +237,72 @@ unsafe extern "C-unwind" {
     pub(crate) fn reovim_upcall_l4e_autowrite(a: V, b: B) -> N;
     pub(crate) fn reovim_upcall_l4e_get_local_additions();
     pub(crate) fn reovim_upcall_l4e_setting_eval(a: *mut u8, b: B, c: B) -> *mut u8;
+
+    // C6b-2a: value::expression::text
+    pub(crate) fn reovim_upcall_l4e_t_chartab() -> U;
+    pub(crate) fn reovim_upcall_l4e_t_getdigits_int(a: *mut *mut u8, b: B, c: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_getdigits_int32(a: *mut *mut u8, b: B, c: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_getdigits_long(
+        a: *mut *mut u8,
+        b: B,
+        c: core::ffi::c_long,
+    ) -> core::ffi::c_long;
+    pub(crate) fn reovim_upcall_l4e_t_try_getdigits(a: *mut *mut u8, b: *mut i64) -> B;
+    pub(crate) fn reovim_upcall_l4e_t_vim_isprintc(a: N) -> B;
+    pub(crate) fn reovim_upcall_l4e_t_vim_iswordc(a: N) -> B;
+    pub(crate) fn reovim_upcall_l4e_t_vim_iswordc_tab(a: N, b: *const u64) -> B;
+    pub(crate) fn reovim_upcall_l4e_t_vim_iswordp(a: U) -> B;
+    pub(crate) fn reovim_upcall_l4e_t_vim_iswordp_buf(a: U, b: V) -> B;
+    pub(crate) fn reovim_upcall_l4e_t_ptr2cells(a: U) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_char2cells(a: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_rem_backslash(a: U) -> B;
+    pub(crate) fn reovim_upcall_l4e_t_transchar(a: N) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_transchar_byte_buf(a: CV, b: N) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_trans_characters(a: *mut u8, b: N);
+    pub(crate) fn reovim_upcall_l4e_t_backslash_halve_save(a: U) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_vim_strsize(a: U) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_vim_strnsize(a: U, b: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_getwhitecols_curline() -> isize;
+    pub(crate) fn reovim_upcall_l4e_t_buf_init_chartab(a: V, b: B) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_parse_isopt(a: U, b: V, c: B) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_concat_str(a: U, b: U) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_str_foldcase(a: U, b: N, c: *mut u8, d: N) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_shellescape(a: U, b: B, c: B) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_strcase_save(a: U, b: B) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_strrep(a: U, b: U, c: U) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_tv_nr(a: *mut crate::value::Value, b: *mut N) -> i64;
+    pub(crate) fn reovim_upcall_l4e_t_tv_str(
+        a: *mut crate::value::Value,
+        b: *mut N,
+        c: *mut *mut u8,
+    ) -> U;
+    pub(crate) fn reovim_upcall_l4e_t_tv_ptr(a: *mut crate::value::Value, b: *mut N) -> CV;
+    pub(crate) fn reovim_upcall_l4e_t_tv_float(a: *mut crate::value::Value, b: *mut N) -> f64;
+    pub(crate) fn reovim_upcall_l4e_t_fmt_overflow(a: U);
+    pub(crate) fn reovim_upcall_l4e_t_parse_fmt_types(
+        a: *mut *mut U,
+        b: *mut N,
+        c: U,
+        d: *mut crate::value::Value,
+    ) -> N;
+    pub(crate) fn reovim_upcall_l4e_t_f_charclass(
+        a: V,
+        b: V,
+        c: *const u64,
+        d: crate::unicode::Property,
+    );
+    pub(crate) fn reovim_upcall_l4e_t_byteidx_common(a: V, b: V, c: B);
+    pub(crate) fn reovim_upcall_l4e_t_strchar_common(a: V, b: V, c: B);
+    pub(crate) fn reovim_upcall_l4e_t_f_strwidth(
+        a: V,
+        b: V,
+        c: *const crate::unicode::WidthOptions,
+        d: crate::unicode::Property,
+        e: unsafe extern "C" fn(i32, i32, *mut i32) -> bool,
+        f: B,
+    );
+    pub(crate) fn reovim_upcall_l4e_t_transstr(a: U, b: B) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_t_chartab_init() -> B;
+    pub(crate) fn reovim_upcall_l4e_t_f_str_builtin(a: u8, b: V, c: V);
 }

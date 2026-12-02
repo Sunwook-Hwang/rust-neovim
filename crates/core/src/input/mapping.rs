@@ -171,7 +171,7 @@ impl MappingHost {
     unsafe fn word_character(&self, text: *const u8) -> bool {
         unsafe {
             crate::value::expression::text::reovim_vim_iswordp_buf(
-                (*crate::input::input_hf::messages()).text(),
+                (&raw const crate::value::expression::text::retired::reovim_text_host),
                 text,
                 *self.current_buffer(),
             )
@@ -301,7 +301,7 @@ impl MappingHost {
     unsafe fn missing_character(&self, output: *mut u8, capacity: usize, character: i32) {
         unsafe {
             let m = &*crate::input::input_hf::messages();
-            let t = &*m.text();
+            let t = &crate::value::expression::text::retired::reovim_text_host;
             let decoded = if character < 0 {
                 (-character) & 255
             } else {

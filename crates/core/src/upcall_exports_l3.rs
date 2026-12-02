@@ -655,3 +655,438 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordfile_ignored(
     // SAFETY: caller guarantees valid `spin`.
     unsafe { crate::spell::retired::reovim_spell_wordfile_ignored(spin, count) }
 }
+
+/// # Safety
+/// Forwards `message::semsg_bytes` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_semsg_bytes")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_bytes(ptr: *const u8, len: usize) {
+    // SAFETY: caller guarantees `[ptr, ptr + len)` is a valid byte slice.
+    unsafe {
+        crate::message::semsg_bytes(core::slice::from_raw_parts(ptr, len));
+    }
+}
+
+/// # Safety
+/// Forwards 2-string `message::semsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_semsg_ss")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_ss(
+    fmt: *const u8,
+    s1: *const u8,
+    s2: *const u8,
+) {
+    // SAFETY: caller guarantees NUL-terminated format and string arguments.
+    unsafe {
+        crate::message::semsg_fmt(
+            fmt,
+            &[
+                crate::message::FormatArg::Str(s1),
+                crate::message::FormatArg::Str(s2),
+            ],
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `paths::path_tail` for `reovim-text::spell_file_read`.
+#[unsafe(export_name = "reovim_upcall_l3_path_tail")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_path_tail(fname: *const u8) -> *mut u8 {
+    // SAFETY: caller guarantees NUL-terminated `fname`.
+    unsafe { crate::paths::path_tail(fname.cast_mut()) }
+}
+
+/// # Safety
+/// Forwards `runtime::reovim_estack_push` for `reovim-text::spell_file_read`.
+#[unsafe(export_name = "reovim_upcall_l3_estack_push")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_estack_push(kind: i32, name: *mut u8, line: i32) {
+    // SAFETY: caller guarantees NUL-terminated `name`.
+    unsafe {
+        let _ = crate::runtime::reovim_estack_push(kind, name, line);
+    }
+}
+
+/// # Safety
+/// Forwards `runtime::reovim_estack_pop` for `reovim-text::spell_file_read`.
+#[unsafe(export_name = "reovim_upcall_l3_estack_pop")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_estack_pop() {
+    // SAFETY: paired with a prior `reovim_estack_push`.
+    unsafe {
+        crate::runtime::reovim_estack_pop();
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_file_reading` for `reovim-text::spell_file_read`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_file_reading")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_file_reading(
+    notopen: bool,
+    name: *const u8,
+) {
+    // SAFETY: caller guarantees NUL-terminated `name`.
+    unsafe { crate::spell::retired::reovim_spell_file_reading(notopen, name) }
+}
+
+/// # Safety
+/// Forwards `(u64)` `message::smsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_smsg_u")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_u(fmt: *const u8, n: u64) {
+    // SAFETY: caller guarantees NUL-terminated format string.
+    unsafe {
+        crate::message::smsg_fmt(0, fmt, &[crate::message::FormatArg::Unsigned(n)]);
+    }
+}
+
+/// # Safety
+/// Forwards `(u64)` `message::semsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_semsg_u")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_u(fmt: *const u8, n: u64) {
+    // SAFETY: caller guarantees NUL-terminated format string.
+    unsafe {
+        crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Unsigned(n)]);
+    }
+}
+
+/// # Safety
+/// Forwards `verbose_enter` for `reovim-text::spell_sugfile`.
+#[unsafe(export_name = "reovim_upcall_l3_verbose_enter")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_verbose_enter() {
+    // SAFETY: global message host is live during editor execution.
+    unsafe { crate::spell::retired::verbose_enter() }
+}
+
+/// # Safety
+/// Forwards `verbose_leave` for `reovim-text::spell_sugfile`.
+#[unsafe(export_name = "reovim_upcall_l3_verbose_leave")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_verbose_leave() {
+    // SAFETY: paired with a prior `verbose_enter`.
+    unsafe { crate::spell::retired::verbose_leave() }
+}
+
+/// # Safety
+/// Forwards `filesystem::reovim_os_path_exists` for `reovim-text::spell_builder`.
+#[unsafe(export_name = "reovim_upcall_l3_os_path_exists")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_path_exists(path: *const u8) -> bool {
+    // SAFETY: caller guarantees NUL-terminated `path`.
+    unsafe { crate::filesystem::reovim_os_path_exists(path) }
+}
+
+/// # Safety
+/// Forwards `filesystem::reovim_os_isdir` for `reovim-text::spell_builder`.
+#[unsafe(export_name = "reovim_upcall_l3_os_isdir")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_isdir(path: *const u8) -> bool {
+    // SAFETY: caller guarantees NUL-terminated `path`.
+    unsafe { crate::filesystem::reovim_os_isdir(path) }
+}
+
+/// # Safety
+/// Forwards `native_paths().fnamecmp` for `reovim-text::spell_sugload`.
+#[unsafe(export_name = "reovim_upcall_l3_fnamecmp")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_fnamecmp(a: *const u8, b: *const u8) -> i32 {
+    // SAFETY: caller guarantees NUL-terminated paths `a` and `b`.
+    unsafe { crate::paths::native_paths().fnamecmp(a, b) }
+}
+
+/// # Safety
+/// Forwards `spell::language::same_file` for `reovim-text::spell_sugfile`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_language_same_file")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_language_same_file(
+    a: *const u8,
+    b: *const u8,
+) -> bool {
+    // SAFETY: caller guarantees NUL-terminated paths `a` and `b`.
+    unsafe { crate::spell::language::same_file(a, b) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_sugfile_line_count` for `reovim-text::spell_sugfile`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_sugfile_line_count")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugfile_line_count(buf: *mut c_void) -> i32 {
+    // SAFETY: caller guarantees `buf` is a live suggestion buffer.
+    unsafe { crate::spell::retired::reovim_spell_sugfile_line_count(buf) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_sugfile_line` for `reovim-text::spell_sugfile`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_sugfile_line")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugfile_line(
+    buf: *mut c_void,
+    lnum: i32,
+    len: *mut i32,
+) -> *const u8 {
+    // SAFETY: caller guarantees `buf` is a live buffer and `len` is writable.
+    unsafe { crate::spell::retired::reovim_spell_sugfile_line(buf, lnum, len) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_sugfile_show` for `reovim-text::spell_sugfile`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_sugfile_show")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugfile_show(text: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated `text`.
+    unsafe { crate::spell::retired::reovim_spell_sugfile_show(text) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_builder_conv_none` for `reovim-text::spell_builder`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_builder_conv_none")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_builder_conv_none(spin: *mut c_void) {
+    // SAFETY: caller guarantees valid `spin`.
+    unsafe { crate::spell::retired::reovim_spell_builder_conv_none(spin) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_builder_conv_reset` for `reovim-text::spell_builder`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_builder_conv_reset")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_builder_conv_reset(spin: *mut c_void) {
+    // SAFETY: caller guarantees valid `spin`.
+    unsafe { crate::spell::retired::reovim_spell_builder_conv_reset(spin) }
+}
+
+/// # Safety
+/// Forwards `message::reovim_internal_error` for `reovim-text::spell_suggest_sound`.
+#[unsafe(export_name = "reovim_upcall_l3_internal_error")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_internal_error(msg: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated error label `msg`.
+    unsafe {
+        crate::message::reovim_internal_error(
+            msg,
+            &raw const crate::message::retired::reovim_message_core_host,
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `memline::reovim_ml_get_buf` for `reovim-text::spell_suggest_sound`.
+#[unsafe(export_name = "reovim_upcall_l3_ml_get_buf")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_ml_get_buf(
+    buf: *mut c_void,
+    lnum: i32,
+) -> *mut u8 {
+    // SAFETY: caller guarantees `buf` is a live buffer and `lnum` is in range.
+    unsafe {
+        crate::storage::memline::reovim_ml_get_buf(
+            buf,
+            lnum,
+            crate::spell::retired::memline_host() as *const _,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `utf_iscomposing_legacy` for `reovim-text::spell_suggest_walk`.
+#[unsafe(export_name = "reovim_upcall_l3_utf_iscomposing")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_utf_iscomposing(c: i32) -> bool {
+    // SAFETY: pure Unicode table lookup on codepoint `c`.
+    unsafe { crate::value::mbyte::retired::utf_iscomposing_legacy(c) }
+}
+
+/// # Safety
+/// Forwards `input::os::reovim_os_breakcheck` for `reovim-text::spell_suggest_walk`.
+#[unsafe(export_name = "reovim_upcall_l3_os_breakcheck")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_breakcheck() {
+    // SAFETY: global OS input host is live during editor execution.
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck() }
+}
+
+/// # Safety
+/// Forwards `profile::reovim_profile_setlimit` with `os_time::reovim_os_hrtime`.
+#[unsafe(export_name = "reovim_upcall_l3_profile_setlimit")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_profile_setlimit(msec: i64) -> u64 {
+    // SAFETY: `reovim_os_hrtime` is a pure monotonic timer callback.
+    unsafe { crate::profile::reovim_profile_setlimit(msec, crate::os_time::reovim_os_hrtime) }
+}
+
+/// # Safety
+/// Forwards `profile::reovim_profile_passed_limit` with `os_time::reovim_os_hrtime`.
+#[unsafe(export_name = "reovim_upcall_l3_profile_passed_limit")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_profile_passed_limit(tm: u64) -> bool {
+    // SAFETY: `reovim_os_hrtime` is a pure monotonic timer callback.
+    unsafe { crate::profile::reovim_profile_passed_limit(tm, crate::os_time::reovim_os_hrtime) }
+}
+
+/// # Safety
+/// Returns the live global `p_sps` pointer for `reovim-text::spell_suggest_drive`.
+#[unsafe(export_name = "reovim_upcall_l3_p_sps_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8 {
+    crate::spell::retired::p_sps_ptr()
+}
+
+/// # Safety
+/// Forwards `reovim_getdigits_int` for `reovim-text::spell_suggest_drive`.
+#[unsafe(export_name = "reovim_upcall_l3_getdigits_int")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_getdigits_int(
+    pp: *mut *mut u8,
+    strict: bool,
+    def: i32,
+) -> i32 {
+    // SAFETY: caller guarantees valid pointer to a NUL-terminated byte cursor.
+    unsafe {
+        crate::value::expression::text::reovim_getdigits_int(
+            &raw const crate::value::expression::text::retired::reovim_text_host,
+            pp,
+            strict,
+            def,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `input::buffer::reovim_plain_vgetc` for `reovim-text::spell_suggest_drive`.
+#[unsafe(export_name = "reovim_upcall_l3_plain_vgetc")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_plain_vgetc() -> i32 {
+    // SAFETY: global input buffer state is live during editor execution.
+    unsafe { crate::input::buffer::reovim_plain_vgetc(crate::input::os::os_hf::buffers()) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_sugdrive_expr_each` for `reovim-text::spell_suggest_drive`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_sugdrive_expr_each")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugdrive_expr_each(
+    badword: *mut u8,
+    expr: *mut u8,
+    visit: unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
+    ctx: *mut c_void,
+) {
+    // SAFETY: caller guarantees valid NUL-terminated strings, callback, and context pointer.
+    unsafe { crate::spell::retired::reovim_spell_sugdrive_expr_each(badword, expr, visit, ctx) }
+}
+
+/// # Safety
+/// Returns the live global `p_msm` pointer for `reovim-text::spell_commands`.
+#[unsafe(export_name = "reovim_upcall_l3_p_msm_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_msm_ptr() -> *mut *mut u8 {
+    crate::spell::retired::p_msm_ptr()
+}
+
+/// # Safety
+/// Forwards the L6 screen `redraw_all_later` upcall for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_redraw_all_later")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_redraw_all_later(kind: i32) {
+    // SAFETY: forwards to the L6 screen upcall; the screen host is live during editor execution.
+    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(kind) }
+}
+
+/// # Safety
+/// Forwards `native_paths().free_wild` for `reovim-text::spell_commands`.
+#[unsafe(export_name = "reovim_upcall_l3_free_wild")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_free_wild(count: i32, files: *mut *mut u8) {
+    // SAFETY: caller guarantees `files` came from `get_arglist_exp`.
+    unsafe { crate::paths::native_paths().free_wild(count, files) }
+}
+
+/// # Safety
+/// Forwards `paths::is_pathsep` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_is_pathsep")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_is_pathsep(c: i32) -> bool {
+    crate::paths::is_pathsep(c)
+}
+
+/// # Safety
+/// Forwards `environment::reovim_get_xdg_home` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_get_xdg_home")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_get_xdg_home(kind: i32) -> *mut u8 {
+    // SAFETY: XDG home query returns an allocated NUL-terminated path or null.
+    unsafe { crate::environment::reovim_get_xdg_home(kind as usize) }
+}
+
+/// # Safety
+/// Forwards `filesystem::operations::reovim_os_mkdir_recurse` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_os_mkdir_recurse")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_mkdir_recurse(
+    path: *const u8,
+    mode: i32,
+    failed: *mut *mut u8,
+) -> i32 {
+    // SAFETY: caller guarantees NUL-terminated `path` and writable `failed`.
+    unsafe {
+        crate::filesystem::operations::reovim_os_mkdir_recurse(
+            path,
+            mode,
+            failed,
+            core::ptr::null_mut(),
+            crate::paths::native_paths().separator_byte(),
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `filesystem::tempdir::tempname` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_tempname")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_tempname() -> *mut u8 {
+    // SAFETY: tempname allocates a fresh NUL-terminated path or null.
+    unsafe { crate::filesystem::tempdir::tempname() }
+}
+
+/// # Safety
+/// Forwards `native_paths().directory_exists` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_directory_exists")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_directory_exists(path: *const u8) -> bool {
+    // SAFETY: caller guarantees NUL-terminated `path`.
+    unsafe { crate::paths::native_paths().directory_exists(path.cast_mut()) }
+}
+
+/// # Safety
+/// Forwards `paths::path_tail_with_sep` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_path_tail_with_sep")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_path_tail_with_sep(fname: *mut u8) -> *mut u8 {
+    // SAFETY: caller guarantees NUL-terminated `fname`.
+    unsafe { crate::paths::path_tail_with_sep(fname) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_command_arglist` for `reovim-text::spell_commands`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_command_arglist")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_command_arglist(
+    arg: *mut u8,
+    fcount: *mut i32,
+    fnames: *mut *mut *mut u8,
+) -> bool {
+    // SAFETY: caller guarantees NUL-terminated `arg` and writable out-pointers.
+    unsafe { crate::spell::retired::reovim_spell_command_arglist(arg, fcount, fnames) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordlist_message` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_message")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_message(
+    kind: i32,
+    fname: *const u8,
+    word: *const u8,
+    len: i32,
+    n: i32,
+) {
+    // SAFETY: caller guarantees valid message kind and NUL-terminated strings when non-null.
+    unsafe { crate::spell::retired::reovim_spell_wordlist_message(kind, fname, word, len, n) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordlist_find_buffer` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_find_buffer")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_find_buffer(
+    fname: *mut u8,
+) -> *mut c_void {
+    // SAFETY: caller guarantees NUL-terminated `fname`.
+    unsafe { crate::spell::retired::reovim_spell_wordlist_find_buffer(fname) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordlist_changed` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_changed")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_changed(buf: *mut c_void) -> bool {
+    // SAFETY: caller guarantees `buf` is a live buffer pointer.
+    unsafe { crate::spell::retired::reovim_spell_wordlist_changed(buf) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordlist_reload` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_reload")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_reload(buf: *mut c_void) {
+    // SAFETY: caller guarantees `buf` is a live buffer pointer.
+    unsafe { crate::spell::retired::reovim_spell_wordlist_reload(buf) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordlist_set` for `reovim-text::spell_wordlist`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordlist_set")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordlist_set(name: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated `name`.
+    unsafe { crate::spell::retired::reovim_spell_wordlist_set(name) }
+}

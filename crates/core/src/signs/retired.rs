@@ -24,7 +24,6 @@ pub(super) use crate::startup::globals_retired::{
 };
 pub(super) use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::reovim_buffer_builtin_host;
 pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
-pub(super) use crate::value::expression::text::retired::reovim_text_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 

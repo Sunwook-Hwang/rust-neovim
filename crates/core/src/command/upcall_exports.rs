@@ -226,3 +226,66 @@ e!(
     chr::get_local_additions()
 );
 e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, edr::setting_native::evaluate(a, b, c));
+
+use crate::value::expression::text::{self as et, retired as etr};
+const TXT: *const et::TextHost = &raw const etr::reovim_text_host;
+e!(reovim_upcall_l4e_t_chartab, () -> U, etr::reovim_chartab());
+e!(reovim_upcall_l4e_t_getdigits_int, (a: *mut *mut u8, b: B, c: N) -> N, et::reovim_getdigits_int(TXT, a, b, c));
+e!(reovim_upcall_l4e_t_getdigits_int32, (a: *mut *mut u8, b: B, c: N) -> N, et::reovim_getdigits_int32(TXT, a, b, c));
+e!(reovim_upcall_l4e_t_getdigits_long, (a: *mut *mut u8, b: B, c: core::ffi::c_long) -> core::ffi::c_long, et::reovim_getdigits_long(TXT, a, b, c));
+e!(reovim_upcall_l4e_t_try_getdigits, (a: *mut *mut u8, b: *mut i64) -> B, etr::entry_try_getdigits(a, b));
+e!(reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::entry_vim_isprintc(a));
+e!(reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, etr::entry_vim_iswordc(a));
+e!(reovim_upcall_l4e_t_vim_iswordc_tab, (a: N, b: *const u64) -> B, etr::entry_vim_iswordc_tab(a, b));
+e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, etr::entry_vim_iswordp(a));
+e!(reovim_upcall_l4e_t_vim_iswordp_buf, (a: U, b: V) -> B, et::reovim_vim_iswordp_buf(TXT, a, b));
+e!(reovim_upcall_l4e_t_ptr2cells, (a: U) -> N, etr::entry_ptr2cells(a));
+e!(reovim_upcall_l4e_t_char2cells, (a: N) -> N, et::reovim_char2cells(TXT, a));
+e!(reovim_upcall_l4e_t_rem_backslash, (a: U) -> B, etr::entry_rem_backslash(a));
+e!(reovim_upcall_l4e_t_transchar, (a: N) -> *mut u8, etr::entry_transchar(a));
+e!(reovim_upcall_l4e_t_transchar_byte_buf, (a: CV, b: N) -> *mut u8, et::reovim_transchar_byte_buf(TXT, a, b));
+e!(reovim_upcall_l4e_t_trans_characters, (a: *mut u8, b: N), et::reovim_trans_characters(TXT, a, b));
+e!(reovim_upcall_l4e_t_backslash_halve_save, (a: U) -> *mut u8, etr::entry_backslash_halve_save(a));
+e!(reovim_upcall_l4e_t_vim_strsize, (a: U) -> N, etr::entry_vim_strsize(a));
+e!(reovim_upcall_l4e_t_vim_strnsize, (a: U, b: N) -> N, etr::entry_vim_strnsize(a, b));
+e!(reovim_upcall_l4e_t_getwhitecols_curline, () -> isize, etr::entry_getwhitecols_curline());
+e!(reovim_upcall_l4e_t_buf_init_chartab, (a: V, b: B) -> N, et::reovim_buf_init_chartab(TXT, a, b));
+e!(reovim_upcall_l4e_t_parse_isopt, (a: U, b: V, c: B) -> N, et::reovim_parse_isopt(TXT, a, b, c));
+e!(reovim_upcall_l4e_t_concat_str, (a: U, b: U) -> *mut u8, et::reovim_concat_str(TXT, a, b));
+e!(reovim_upcall_l4e_t_str_foldcase, (a: U, b: N, c: *mut u8, d: N) -> *mut u8, et::reovim_str_foldcase(TXT, a, b, c, d));
+e!(reovim_upcall_l4e_t_shellescape, (a: U, b: B, c: B) -> *mut u8, et::reovim_vim_strsave_shellescape(TXT, a, b, c));
+e!(reovim_upcall_l4e_t_strcase_save, (a: U, b: B) -> *mut u8, et::reovim_strcase_save(TXT, a, b));
+e!(reovim_upcall_l4e_t_strrep, (a: U, b: U, c: U) -> *mut u8, et::reovim_strrep(TXT, a, b, c));
+e!(reovim_upcall_l4e_t_tv_nr, (a: *mut crate::value::Value, b: *mut N) -> i64, et::reovim_tv_nr(TXT, a.cast(), b));
+e!(reovim_upcall_l4e_t_tv_str, (a: *mut crate::value::Value, b: *mut N, c: *mut *mut u8) -> U, et::reovim_tv_str(TXT, a.cast(), b, c));
+e!(reovim_upcall_l4e_t_tv_ptr, (a: *mut crate::value::Value, b: *mut N) -> CV, et::reovim_tv_ptr(TXT, a.cast(), b));
+e!(reovim_upcall_l4e_t_tv_float, (a: *mut crate::value::Value, b: *mut N) -> f64, et::reovim_tv_float(TXT, a.cast(), b));
+e!(reovim_upcall_l4e_t_fmt_overflow, (a: U), et::reovim_format_overflow_error(TXT, a));
+e!(reovim_upcall_l4e_t_parse_fmt_types, (a: *mut *mut U, b: *mut N, c: U, d: *mut crate::value::Value) -> N, et::reovim_parse_fmt_types(TXT, a, b, c, d.cast()));
+e!(reovim_upcall_l4e_t_f_charclass, (a: V, b: V, c: *const u64, d: crate::unicode::Property), et::reovim_f_charclass(TXT, a.cast(), b.cast(), c, d));
+e!(reovim_upcall_l4e_t_byteidx_common, (a: V, b: V, c: B), et::reovim_byteidx_common(TXT, a.cast(), b.cast(), c));
+e!(reovim_upcall_l4e_t_strchar_common, (a: V, b: V, c: B), et::reovim_strchar_common(TXT, a.cast(), b.cast(), c));
+e!(reovim_upcall_l4e_t_f_strwidth, (a: V, b: V, c: *const crate::unicode::WidthOptions, d: crate::unicode::Property, e: unsafe extern "C" fn(i32, i32, *mut i32) -> bool, f: B), et::reovim_f_strwidth(TXT, a.cast(), b.cast(), c, d, e, f));
+e!(reovim_upcall_l4e_t_transstr, (a: U, b: B) -> *mut u8, et::reovim_transstr(TXT, a, b));
+e!(reovim_upcall_l4e_t_transchar_buf, () -> *mut u8, (*TXT).translate_buf());
+e!(reovim_upcall_l4e_t_chartab_init, () -> B, *(*TXT).initialized());
+e!(reovim_upcall_l4e_t_f_str_builtin, (id: u8, a: V, b: V), match id {
+    0 => et::reovim_f_charidx(TXT, a.cast(), b.cast()),
+    1 => et::reovim_f_str2list(TXT, a.cast(), b.cast()),
+    2 => et::reovim_f_str2nr(TXT, a.cast(), b.cast()),
+    3 => et::reovim_f_strcharpart(TXT, a.cast(), b.cast()),
+    4 => et::reovim_f_strchars(TXT, a.cast(), b.cast()),
+    5 => et::reovim_f_strdisplaywidth(TXT, a.cast(), b.cast()),
+    6 => et::reovim_f_strgetchar(TXT, a.cast(), b.cast()),
+    7 => et::reovim_f_stridx(TXT, a.cast(), b.cast()),
+    8 => et::reovim_f_strlen(TXT, a.cast(), b.cast()),
+    9 => et::reovim_f_strpart(TXT, a.cast(), b.cast()),
+    10 => et::reovim_f_strridx(TXT, a.cast(), b.cast()),
+    11 => et::reovim_f_strtrans(TXT, a.cast(), b.cast()),
+    12 => et::reovim_f_strutf16len(TXT, a.cast(), b.cast()),
+    13 => et::reovim_f_tolower(TXT, a.cast(), b.cast()),
+    14 => et::reovim_f_toupper(TXT, a.cast(), b.cast()),
+    15 => et::reovim_f_tr(TXT, a.cast(), b.cast()),
+    16 => et::reovim_f_trim(TXT, a.cast(), b.cast()),
+    _ => et::reovim_f_utf16idx(TXT, a.cast(), b.cast()),
+});

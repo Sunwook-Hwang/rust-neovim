@@ -1,22 +1,43 @@
 //! The spell file builder behind `:mkspell` and the word-list rebuild after `zg`: picks the
 //! output name, reads every input, compresses the trees and writes the .spl and .sug files.
-use super::affix::{
-    self, AffFile, OFF_SI_ASCII, OFF_SI_CLEAR_CHARTAB, OFF_SI_COMMONWORDS, OFF_SI_COMPFLAGS,
-    OFF_SI_COMPPAT, OFF_SI_FOLLOWUP, OFF_SI_MAP, OFF_SI_NEWCOMPID, OFF_SI_NOBREAK, OFF_SI_PREFCOND,
-    OFF_SI_PREFROOT, OFF_SI_REM_ACCENTS, OFF_SI_REP, OFF_SI_REPSAL, OFF_SI_SAL, strlen,
+use crate::spell_affix::{
+    self as affix, AffFile, OFF_SI_ASCII, OFF_SI_CLEAR_CHARTAB, OFF_SI_COMMONWORDS,
+    OFF_SI_COMPFLAGS, OFF_SI_COMPPAT, OFF_SI_FOLLOWUP, OFF_SI_MAP, OFF_SI_NEWCOMPID,
+    OFF_SI_NOBREAK, OFF_SI_PREFCOND, OFF_SI_PREFROOT, OFF_SI_REM_ACCENTS, OFF_SI_REP,
+    OFF_SI_REPSAL, OFF_SI_SAL, strlen,
 };
-use super::commands;
-use super::retired::{
-    SPELLINFO_SIZE, got_int_ptr, hash_host, reovim_spell_builder_conv_none,
-    reovim_spell_builder_conv_reset,
+use crate::spell_characters as characters;
+use crate::spell_commands::reload_one;
+use crate::spell_sugfile as sugfile;
+use crate::spell_wordfile::{
+    self as wordfile, OFF_SI_REGION, OFF_SI_REGION_COUNT, OFF_SI_REGION_NAME,
 };
-use super::sugfile;
-use super::wordfile::{self, OFF_SI_REGION, OFF_SI_REGION_COUNT, OFF_SI_REGION_NAME};
-use super::wordtree::{
-    self, Block, Node, OFF_SI_BLOCKS, OFF_SI_FOLDROOT, OFF_SI_KEEPROOT, OFF_SI_VERBOSE, at,
+use crate::spell_wordtree::{
+    self as wordtree, Block, Node, OFF_SI_BLOCKS, OFF_SI_FOLDROOT, OFF_SI_KEEPROOT, OFF_SI_VERBOSE,
+    at,
 };
-use super::write::{self, OFF_SI_ADD, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
+use crate::spell_write::{self as write, OFF_SI_ADD, OFF_SI_MEMTOT, OFF_SI_SUGTIME};
+use crate::upcalls::{
+    reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
+    reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
+    reovim_upcall_l3_path_tail as path_tail, reovim_upcall_l3_semsg_str as semsg_str,
+    reovim_upcall_l3_semsg_u as semsg_u, reovim_upcall_l3_smsg_bytes as smsg_bytes_raw,
+    reovim_upcall_l3_spell_builder_conv_none as reovim_spell_builder_conv_none,
+    reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
+};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
+use reovim_base::{
+    garray,
+    hashtab::{self, HashHost},
+    hashtab_retired::REOVIM_HASH_HOST,
+};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+
+const SPELLINFO_SIZE: usize = 736;
 
 const MAXPATHL: usize = 4096;
 const MAXREGIONS: usize = 8;
@@ -32,7 +53,7 @@ fn name(parts: &[&[u8]]) -> Vec<u8> {
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
-pub(super) unsafe fn build(
+pub unsafe fn build(
     fcount: i32,
     fnames: *mut *mut u8,
     ascii: bool,
@@ -50,13 +71,13 @@ pub(super) unsafe fn build(
         *at::<i32>(spin, OFF_SI_REM_ACCENTS) = 1;
         let fromto_sz = mem::size_of::<affix::FromTo>() as i32;
         let ptr_sz = mem::size_of::<*mut u8>() as i32;
-        crate::garray::ga_init(at(spin, OFF_SI_REP), fromto_sz, 20);
-        crate::garray::ga_init(at(spin, OFF_SI_REPSAL), fromto_sz, 20);
-        crate::garray::ga_init(at(spin, OFF_SI_SAL), fromto_sz, 20);
-        crate::garray::ga_init(at(spin, OFF_SI_MAP), 1, 100);
-        crate::garray::ga_init(at(spin, OFF_SI_COMPPAT), ptr_sz, 20);
-        crate::garray::ga_init(at(spin, OFF_SI_PREFCOND), ptr_sz, 50);
-        crate::hashtab::reovim_hash_init(at(spin, OFF_SI_COMMONWORDS));
+        garray::ga_init(at(spin, OFF_SI_REP), fromto_sz, 20);
+        garray::ga_init(at(spin, OFF_SI_REPSAL), fromto_sz, 20);
+        garray::ga_init(at(spin, OFF_SI_SAL), fromto_sz, 20);
+        garray::ga_init(at(spin, OFF_SI_MAP), 1, 100);
+        garray::ga_init(at(spin, OFF_SI_COMPPAT), ptr_sz, 20);
+        garray::ga_init(at(spin, OFF_SI_PREFCOND), ptr_sz, 50);
+        hashtab::reovim_hash_init(at(spin, OFF_SI_COMMONWORDS));
         // start compound ID at first maximum
         *at::<i32>(spin, OFF_SI_NEWCOMPID) = 127;
 
@@ -70,7 +91,7 @@ pub(super) unsafe fn build(
             let enc: &[u8] = if ascii {
                 b"ascii"
             } else {
-                CStr::from_ptr(super::characters::encoding().cast()).to_bytes()
+                CStr::from_ptr(characters::encoding().cast()).to_bytes()
             };
             if fcount == 1 && out.len() > 4 && out.ends_with(b".add") {
                 // For ":mkspell path/en.latin1.add" output file is "path/en.latin1.add.spl".
@@ -87,7 +108,7 @@ pub(super) unsafe fn build(
                 // Name should be language, make the file name from it.
                 wfname = name(&[out, b".", enc, b".spl"]);
             }
-            let tail = CStr::from_ptr(crate::paths::path_tail(wfname.as_ptr()).cast()).to_bytes();
+            let tail = CStr::from_ptr(path_tail(wfname.as_ptr()).cast()).to_bytes();
             // Check for .ascii.spl.
             if contains(tail, b".ascii.") {
                 *at::<i32>(spin, OFF_SI_ASCII) = 1;
@@ -100,33 +121,30 @@ pub(super) unsafe fn build(
         let wf = wfname.as_ptr();
 
         if incount <= 0 {
-            crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
-        } else if CStr::from_ptr(crate::paths::path_tail(wf).cast())
+            emsg(c"E474: Invalid argument".as_ptr().cast());
+        } else if CStr::from_ptr(path_tail(wf).cast())
             .to_bytes()
             .contains(&b'_')
         {
-            crate::message::emsg(
+            emsg(
                 c"E751: Output file name must not have region name"
                     .as_ptr()
                     .cast(),
             );
         } else if incount > MAXREGIONS as i32 {
-            crate::message::semsg_fmt(
+            semsg_u(
                 c"E754: Only up to %d regions supported".as_ptr().cast(),
-                &[crate::message::FormatArg::Unsigned(MAXREGIONS as u64)],
+                MAXREGIONS as u64,
             );
         } else {
             let incount = incount as usize;
             // Check for overwriting before doing things that may take a lot of time.
-            if !over_write && crate::filesystem::reovim_os_path_exists(wf) {
-                crate::message::emsg(c"E13: File exists (add ! to override)".as_ptr().cast());
+            if !over_write && os_path_exists(wf) {
+                emsg(c"E13: File exists (add ! to override)".as_ptr().cast());
                 return;
             }
-            if crate::filesystem::reovim_os_isdir(wf) {
-                crate::message::semsg_fmt(
-                    c"E17: \"%s\" is a directory".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(wf)],
-                );
+            if os_isdir(wf) {
+                semsg_str(c"E17: \"%s\" is a directory".as_ptr().cast(), wf);
                 return;
             }
 
@@ -138,11 +156,10 @@ pub(super) unsafe fn build(
                 if incount > 1 {
                     let input = arg(first_in + i);
                     let len = input.len();
-                    if strlen(crate::paths::path_tail(input.as_ptr())) < 5 || input[len - 3] != b'_'
-                    {
-                        crate::message::semsg_fmt(
+                    if strlen(path_tail(input.as_ptr())) < 5 || input[len - 3] != b'_' {
+                        semsg_str(
                             c"E755: Invalid region in %s".as_ptr().cast(),
-                            &[crate::message::FormatArg::Str(input.as_ptr())],
+                            input.as_ptr(),
                         );
                         return;
                     }
@@ -176,7 +193,7 @@ pub(super) unsafe fn build(
                 *at::<i32>(spin, OFF_SI_REGION) = 1 << i;
                 let input = arg(first_in + i);
                 let fname = name(&[input, b".aff"]);
-                if crate::filesystem::reovim_os_path_exists(fname.as_ptr()) {
+                if os_path_exists(fname.as_ptr()) {
                     // Read the .aff file. Will init "spin->si_conv" based on the "SET" line.
                     *slot = affix::read(spin, fname.as_ptr());
                     if slot.is_null() {
@@ -200,7 +217,10 @@ pub(super) unsafe fn build(
             if !(*at::<*mut u8>(spin, OFF_SI_COMPFLAGS)).is_null()
                 && *at::<u8>(spin, OFF_SI_NOBREAK) != 0
             {
-                crate::message::smsg_bytes(0, b"Warning: both compounding and NOBREAK specified");
+                {
+                    let b: &[u8] = b"Warning: both compounding and NOBREAK specified";
+                    smsg_bytes_raw(b.as_ptr(), b.len());
+                };
             }
 
             if !error && !*got_int_ptr() {
@@ -230,18 +250,18 @@ pub(super) unsafe fn build(
                 sugfile::say(spin, mem_msg.as_ptr());
                 // If the file is loaded need to reload it.
                 if !error {
-                    commands::reload_one(wf, added_word);
+                    reload_one(wf, added_word);
                 }
             }
 
             // Free the allocated memory.
-            crate::garray::ga_clear(at(spin, OFF_SI_REP));
-            crate::garray::ga_clear(at(spin, OFF_SI_REPSAL));
-            crate::garray::ga_clear(at(spin, OFF_SI_SAL));
-            crate::garray::ga_clear(at(spin, OFF_SI_MAP));
-            crate::garray::ga_clear(at(spin, OFF_SI_COMPPAT));
-            crate::garray::ga_clear(at(spin, OFF_SI_PREFCOND));
-            crate::hashtab::reovim_hash_clear_all(
+            garray::ga_clear(at(spin, OFF_SI_REP));
+            garray::ga_clear(at(spin, OFF_SI_REPSAL));
+            garray::ga_clear(at(spin, OFF_SI_SAL));
+            garray::ga_clear(at(spin, OFF_SI_MAP));
+            garray::ga_clear(at(spin, OFF_SI_COMPPAT));
+            garray::ga_clear(at(spin, OFF_SI_PREFCOND));
+            hashtab::reovim_hash_clear_all(
                 at(spin, OFF_SI_COMMONWORDS),
                 0,
                 hash_host() as *const _,

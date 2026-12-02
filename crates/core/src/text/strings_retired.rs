@@ -2,7 +2,6 @@
 //! `crate::value::expression::text`, and `crate::allocation`.
 
 use crate::allocation::AllocationHost;
-use crate::value::expression::text::{self as expr_text, TextHost};
 use crate::value::mbyte::MbyteHost;
 use crate::value::{Value, ValueHost};
 use core::ffi::{c_char, c_void};
@@ -17,19 +16,16 @@ use crate::ffi::libc_ext::snprintf;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::startup::globals_retired::{p_arshape, p_tbidi};
+unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
+    // SAFETY: C callback adapter for L4 rem_backslash upcall.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(s) }
+}
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
-use crate::value::expression::text::retired::{
-    entry_rem_backslash as rem_backslash, reovim_text_host,
-};
 use crate::value::mbyte::retired::{reovim_mbyte_host, utf_ptr2cells};
 use crate::value::typval_retired::reovim_value_host;
 
 unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(size).cast() }
-}
-
-pub(crate) fn format_text_host() -> *const TextHost {
-    &raw const reovim_text_host
 }
 
 #[allow(dead_code)]
@@ -104,7 +100,7 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
             esc_chars,
             cc,
             bsl,
-            rem_backslash,
+            rem_backslash_c,
             utf8proc_grapheme_break_stateful,
             *((&raw const p_arshape).cast::<i32>()) != 0
                 && *((&raw const p_tbidi).cast::<i32>()) == 0,
@@ -128,26 +124,21 @@ pub unsafe extern "C" fn vim_strsave_shellescape(
     do_newline: bool,
 ) -> *mut u8 {
     unsafe {
-        expr_text::reovim_vim_strsave_shellescape(
-            &raw const reovim_text_host,
-            string,
-            do_special,
-            do_newline,
-        )
+        crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(string, do_special, do_newline)
     }
 }
 
 /// # Safety
 /// `orig` is a NUL-terminated string.
 pub unsafe extern "C" fn strcase_save(orig: *const u8, upper: bool) -> *mut u8 {
-    unsafe { expr_text::reovim_strcase_save(&raw const reovim_text_host, orig, upper) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save(orig, upper) }
 }
 
 /// # Safety
 /// `str1` and `str2` are NUL-terminated strings.
 #[allow(dead_code)]
 pub unsafe extern "C" fn concat_str(str1: *const u8, str2: *const u8) -> *mut u8 {
-    unsafe { expr_text::reovim_concat_str(&raw const reovim_text_host, str1, str2) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str(str1, str2) }
 }
 
 /// # Safety
@@ -187,64 +178,83 @@ pub unsafe extern "C" fn striequal(a: *const u8, b: *const u8) -> bool {
 /// `src`, `what`, and `rep` are NUL-terminated strings.
 #[allow(dead_code)]
 pub unsafe extern "C" fn strrep(src: *const u8, what: *const u8, rep: *const u8) -> *mut u8 {
-    unsafe { expr_text::reovim_strrep(&raw const reovim_text_host, src, what, rep) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_strrep(src, what, rep) }
 }
 
 // --- Vimscript string builtins ---------------------------------------------------------
 
 macro_rules! string_builtin {
-    ($c_name:ident, $rust_fn:path) => {
-        /// # Safety
-        /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
+    ($c_name:ident, $id:expr) => {
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $c_name(
-            argvars: *mut Value,
-            rettv: *mut Value,
-            _fptr: *mut c_void,
-        ) {
-            unsafe { $rust_fn(&raw const reovim_text_host, argvars, rettv) }
+        pub unsafe extern "C" fn $c_name(argvars: *mut Value, rettv: *mut Value) {
+            // SAFETY: L4 eval string builtin dispatch via link-time upcall.
+            unsafe {
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_f_str_builtin(
+                    $id,
+                    argvars.cast(),
+                    rettv.cast(),
+                )
+            }
         }
     };
 }
 
-string_builtin!(f_charidx, expr_text::reovim_f_charidx);
-string_builtin!(f_str2list, expr_text::reovim_f_str2list);
-string_builtin!(f_str2nr, expr_text::reovim_f_str2nr);
-string_builtin!(f_strcharpart, expr_text::reovim_f_strcharpart);
-string_builtin!(f_strchars, expr_text::reovim_f_strchars);
-string_builtin!(f_strdisplaywidth, expr_text::reovim_f_strdisplaywidth);
-string_builtin!(f_strgetchar, expr_text::reovim_f_strgetchar);
-string_builtin!(f_stridx, expr_text::reovim_f_stridx);
-string_builtin!(f_strlen, expr_text::reovim_f_strlen);
-string_builtin!(f_strpart, expr_text::reovim_f_strpart);
-string_builtin!(f_strridx, expr_text::reovim_f_strridx);
-string_builtin!(f_strtrans, expr_text::reovim_f_strtrans);
-string_builtin!(f_strutf16len, expr_text::reovim_f_strutf16len);
-string_builtin!(f_tolower, expr_text::reovim_f_tolower);
-string_builtin!(f_toupper, expr_text::reovim_f_toupper);
-string_builtin!(f_tr, expr_text::reovim_f_tr);
-string_builtin!(f_trim, expr_text::reovim_f_trim);
-string_builtin!(f_utf16idx, expr_text::reovim_f_utf16idx);
+string_builtin!(f_charidx, 0);
+string_builtin!(f_str2list, 1);
+string_builtin!(f_str2nr, 2);
+string_builtin!(f_strcharpart, 3);
+string_builtin!(f_strchars, 4);
+string_builtin!(f_strdisplaywidth, 5);
+string_builtin!(f_strgetchar, 6);
+string_builtin!(f_stridx, 7);
+string_builtin!(f_strlen, 8);
+string_builtin!(f_strpart, 9);
+string_builtin!(f_strridx, 10);
+string_builtin!(f_strtrans, 11);
+string_builtin!(f_strutf16len, 12);
+string_builtin!(f_tolower, 13);
+string_builtin!(f_toupper, 14);
+string_builtin!(f_tr, 15);
+string_builtin!(f_trim, 16);
+string_builtin!(f_utf16idx, 17);
 
 /// # Safety
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_byteidx(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
-    unsafe { expr_text::reovim_byteidx_common(&raw const reovim_text_host, argvars, rettv, false) }
+    unsafe {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_t_byteidx_common(
+            argvars.cast(),
+            rettv.cast(),
+            false,
+        )
+    }
 }
 
 /// # Safety
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_byteidxcomp(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
-    unsafe { expr_text::reovim_byteidx_common(&raw const reovim_text_host, argvars, rettv, true) }
+    unsafe {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_t_byteidx_common(
+            argvars.cast(),
+            rettv.cast(),
+            true,
+        )
+    }
 }
 
 /// # Safety
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_strcharlen(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
-    unsafe { expr_text::reovim_strchar_common(&raw const reovim_text_host, argvars, rettv, true) }
+    unsafe {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_t_strchar_common(
+            argvars.cast(),
+            rettv.cast(),
+            true,
+        )
+    }
 }
 
 /// # Safety
@@ -266,10 +276,9 @@ pub unsafe extern "C" fn f_string(argvars: *mut Value, rettv: *mut Value, _fptr:
 pub unsafe extern "C" fn f_strwidth(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
     unsafe {
         let options = crate::value::mbyte::retired::reovim_width_options();
-        expr_text::reovim_f_strwidth(
-            &raw const reovim_text_host,
-            argvars,
-            rettv,
+        crate::upcalls_l4_eval::reovim_upcall_l4e_t_f_strwidth(
+            argvars.cast(),
+            rettv.cast(),
             &raw const options,
             crate::value::mbyte::retired::reovim_unicode_property,
             utf8proc_grapheme_break_stateful,

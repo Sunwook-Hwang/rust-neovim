@@ -23,7 +23,7 @@ pub struct Header {
 pub(crate) unsafe fn cells(character: i32) -> i32 {
     unsafe {
         crate::value::expression::text::reovim_char2cells(
-            (*crate::input::input_hf::messages()).text(),
+            (&raw const crate::value::expression::text::retired::reovim_text_host),
             character,
         )
     }
@@ -49,7 +49,7 @@ pub(crate) unsafe fn error(text: *const u8) -> bool {
 pub(crate) unsafe fn digits(text: *mut *mut u8, strict: bool, default: i32) -> i32 {
     unsafe {
         crate::value::expression::text::reovim_getdigits_int32(
-            (*crate::input::input_hf::messages()).text(),
+            (&raw const crate::value::expression::text::retired::reovim_text_host),
             text,
             strict,
             default,

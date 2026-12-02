@@ -341,14 +341,8 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn digits_int(&self, s: *mut *const u8) -> i32 {
-        unsafe {
-            crate::value::expression::text::reovim_getdigits_int(
-                self.text_host(),
-                s.cast(),
-                true,
-                0,
-            )
-        }
+        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(s.cast(), true, 0) }
     }
     #[inline]
     pub(crate) unsafe fn no_name(&self) -> *mut u8 {

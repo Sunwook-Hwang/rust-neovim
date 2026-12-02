@@ -213,7 +213,6 @@ pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *cons
 #[cfg(unix)]
 pub(super) use crate::ffi::libc_ext::readlink;
 pub(super) use crate::ffi::libc_ext::{fclose, fread, strcoll, strtod};
-pub(super) use crate::value::expression::text::retired::reovim_text_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 unsafe fn stable_result(
     a: *const SortItem,
