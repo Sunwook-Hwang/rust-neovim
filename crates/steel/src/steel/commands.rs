@@ -10,7 +10,8 @@ use crate::storage::memline::native as memline;
 use crate::value::Value;
 use crate::value::expression::evaluator::funcs_retired::Data;
 
-use super::{SteelErr, SteelVal, object_to_steel, runtime, steel_to_object};
+use super::convert::{bytes_to_steel_text, steel_str_to_bytes};
+use super::{SteelErr, SteelVal, object_to_steel, runtime};
 
 fn report_result(run: impl FnOnce() -> Result<(), SteelErr>) {
     if let Err(error) =
@@ -206,15 +207,14 @@ pub(crate) unsafe extern "C" fn f_steeleval(args: *mut Value, ret: *mut Value, _
             let input = if (*input).kind == 0 {
                 SteelVal::Void
             } else {
-                object_to_steel(&crate::api::converter::script_arg(input))?
+                read_typval_arg(input)?
             };
             (source.to_owned(), input)
         };
         let function = super::eval_str(&format!("(lambda (_A)\n{source}\n)"))?;
         let value = runtime::call_value(function, vec![input])?;
         // SAFETY: the caller still owns the output slot.
-        unsafe { crate::api::converter::script_result(&steel_to_object(&value)?, ret) };
-        Ok(())
+        unsafe { write_typval_result(value, ret) }
     });
 }
 
@@ -524,7 +524,7 @@ unsafe fn write_typval_result(result: SteelVal, ret: *mut Value) -> Result<(), S
     // SAFETY: caller owns writable `ret`.
     unsafe {
         if let SteelVal::StringV(text) = result {
-            let bytes = text.as_bytes();
+            let bytes = steel_str_to_bytes(text.as_str());
             *ret = crate::value::decode::reovim_decode_string(
                 crate::api::helpers::helpers_hf::decode(),
                 bytes.as_ptr(),
@@ -533,10 +533,24 @@ unsafe fn write_typval_result(result: SteelVal, ret: *mut Value) -> Result<(), S
                 false,
             );
         } else {
-            crate::api::converter::script_result(&steel_to_object(&result)?, ret);
+            let result = super::callbacks::steel_to_object_with_literals(&result, |text| {
+                bytes_to_steel_text(text.as_bytes()).into_owned()
+            })?;
+            crate::api::converter::script_result_with_strings(&result, ret, steel_str_to_bytes);
         }
     }
     Ok(())
+}
+
+/// SAFETY: caller owns a live editor typval `arg` on the main thread.
+unsafe fn read_typval_arg(arg: *mut Value) -> Result<SteelVal, SteelErr> {
+    // SAFETY: caller keeps `arg` live through the copying conversion.
+    let arg = unsafe {
+        crate::api::converter::script_arg_with_strings(arg, |bytes| {
+            bytes_to_steel_text(bytes).into_owned()
+        })
+    };
+    object_to_steel(&arg)
 }
 
 /// SAFETY: arguments and result follow the Vimscript function call contract.
@@ -552,7 +566,7 @@ unsafe fn call_typvals(
             runtime::call_value_0(function)?
         } else {
             let values = (0..argc)
-                .map(|i| object_to_steel(&crate::api::converter::script_arg(args.add(i as usize))))
+                .map(|i| read_typval_arg(args.add(i as usize)))
                 .collect::<Result<Vec<_>, _>>()?;
             runtime::call_value(function, values)?
         };

@@ -381,17 +381,24 @@ fn queue(buf: Bufnr, force: bool) {
     });
 }
 
-fn current(buf: Bufnr, snapshot: Snapshot, generation: u64) -> bool {
+/// Whether `generation` is still the live completion for an unchanged buffer.
+/// The mode is not checked: like Neovim, a queued request is sent even when
+/// InsertEnter fired without a real Insert mode (`:doautocmd InsertEnter`).
+fn fresh(buf: Bufnr, snapshot: Snapshot, generation: u64) -> bool {
     STATE.with_borrow(|s| {
         s.active
             .get(&buf)
             .is_some_and(|active| active.generation == generation)
-    }) && insert_mode()
-        && Snapshot::current(buf) == Some(snapshot)
+    }) && Snapshot::current(buf) == Some(snapshot)
+}
+
+/// `fresh` and in Insert mode: Neovim only shows or accepts items there.
+fn current(buf: Bufnr, snapshot: Snapshot, generation: u64) -> bool {
+    fresh(buf, snapshot, generation) && insert_mode()
 }
 
 fn request(buf: Bufnr, snapshot: Snapshot, generation: u64, clients: Vec<ClientId>) {
-    if !current(buf, snapshot, generation) {
+    if !fresh(buf, snapshot, generation) {
         return;
     }
     for client in clients {

@@ -655,12 +655,26 @@ pub unsafe fn object_to_vim(
 /// # Safety
 /// The value is a live editor typval on the main thread.
 pub unsafe fn script_arg(tv: *mut Value) -> crate::script::Object {
+    // SAFETY: the input is caller-owned and live throughout conversion.
+    unsafe {
+        script_arg_with_strings(tv, |bytes| {
+            std::string::String::from_utf8_lossy(bytes).into_owned()
+        })
+    }
+}
+
+/// # Safety
+/// The value is a live editor typval on the main thread.
+pub unsafe fn script_arg_with_strings(
+    tv: *mut Value,
+    decode: fn(&[u8]) -> std::string::String,
+) -> crate::script::Object {
     // SAFETY: no arena and no reuse means the converter returns an owned API
     // value. from_api copies the data and roots before it is freed.
     unsafe {
         let host = &helpers::reovim_api_helpers_host;
         let object = vim_to_object(host, tv, ptr::null_mut(), false);
-        let argument = crate::script::api_object::from_api(&object);
+        let argument = crate::script::api_object::from_api_with_strings(&object, decode);
         helpers::free_object(host, object);
         argument
     }
@@ -669,8 +683,19 @@ pub unsafe fn script_arg(tv: *mut Value) -> crate::script::Object {
 /// # Safety
 /// The output must be a writable typval slot.
 pub unsafe fn script_result(result: &crate::script::Object, tv: *mut Value) {
+    // SAFETY: the output is a writable caller-owned typval.
+    unsafe { script_result_with_strings(result, tv, |s| std::borrow::Cow::Borrowed(s.as_bytes())) };
+}
+
+/// # Safety
+/// The output must be a writable typval slot.
+pub unsafe fn script_result_with_strings(
+    result: &crate::script::Object,
+    tv: *mut Value,
+    encode: fn(&str) -> std::borrow::Cow<'_, [u8]>,
+) {
     let mut arena = crate::script::api_object::ApiArena::new();
-    let mut object = arena.object(result);
+    let mut object = arena.object_with_strings(result, encode);
     // SAFETY: borrowed API values keep their refs until conversion finishes.
     unsafe {
         object_to_vim(

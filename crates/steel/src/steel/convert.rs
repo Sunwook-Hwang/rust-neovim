@@ -51,6 +51,14 @@ fn push_valid_utf8_escaped(out: &mut String, valid: &str) {
 /// Valid UTF-8 without byte `0xF4` is copied verbatim with zero scan overhead.
 #[inline]
 pub(crate) fn bytes_to_steel_string(bytes: &[u8]) -> SteelString {
+    match bytes_to_steel_text(bytes) {
+        Cow::Borrowed(text) => SteelString::from(text),
+        Cow::Owned(text) => SteelString::from(text),
+    }
+}
+
+#[inline]
+pub(crate) fn bytes_to_steel_text(bytes: &[u8]) -> Cow<'_, str> {
     match core::str::from_utf8(bytes) {
         Ok(s) => {
             if !s.as_bytes().contains(&0xF4)
@@ -58,11 +66,11 @@ pub(crate) fn bytes_to_steel_string(bytes: &[u8]) -> SteelString {
                     .chars()
                     .any(|ch| (RAW_BYTE_PUA_ESCAPE..=RAW_BYTE_PUA_END).contains(&ch))
             {
-                return SteelString::from(s);
+                return Cow::Borrowed(s);
             }
             let mut out = String::with_capacity(s.len() + 8);
             push_valid_utf8_escaped(&mut out, s);
-            SteelString::from(out)
+            Cow::Owned(out)
         }
         Err(_) => {
             let mut out = String::with_capacity(bytes.len() + 8);
@@ -77,7 +85,7 @@ pub(crate) fn bytes_to_steel_string(bytes: &[u8]) -> SteelString {
                     }
                 }
             }
-            SteelString::from(out)
+            Cow::Owned(out)
         }
     }
 }

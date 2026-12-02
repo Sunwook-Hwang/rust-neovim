@@ -1,6 +1,7 @@
 //! [`Object`] <-> API `Object` (`ApiObject`) at the Lua and RPC edges.
 
 use core::{mem, ptr};
+use std::borrow::Cow;
 
 use super::{Object, ScriptEngine, ScriptFn};
 use crate::allocation::{self, Arena};
@@ -115,7 +116,7 @@ impl ApiArena {
         }
     }
 
-    fn string(&mut self, s: &str) -> ApiString {
+    fn string(&mut self, s: &[u8]) -> ApiString {
         let data = self.alloc::<u8>(s.len() + 1);
         // SAFETY: `data` has room for the bytes and the NUL.
         unsafe {
@@ -131,6 +132,15 @@ impl ApiArena {
     /// Borrowing conversion: `Fn` values keep their refs (the API object does not own
     /// them), as `nlua_pushref` and kind-7 arguments expect.
     pub fn object(&mut self, o: &Object) -> ApiObject {
+        self.object_with_strings(o, |s| Cow::Borrowed(s.as_bytes()))
+    }
+
+    /// Like [`Self::object`], with the caller's encoding for strings and dictionary keys.
+    pub fn object_with_strings(
+        &mut self,
+        o: &Object,
+        encode: fn(&str) -> Cow<'_, [u8]>,
+    ) -> ApiObject {
         match o {
             Object::Nil => ApiObject {
                 kind: NIL,
@@ -151,21 +161,21 @@ impl ApiArena {
             Object::Str(s) => ApiObject {
                 kind: STRING,
                 data: ApiData {
-                    string: self.string(s),
+                    string: self.string(&encode(s)),
                 },
             },
             Object::Array(items) => ApiObject {
                 kind: ARRAY,
                 data: ApiData {
-                    array: self.array(items),
+                    array: self.array_with_strings(items, encode),
                 },
             },
             Object::Dict(pairs) => {
                 let items = self.alloc::<ApiPair>(pairs.len());
                 for (i, (k, v)) in pairs.iter().enumerate() {
                     let pair = ApiPair {
-                        key: self.string(k),
-                        value: self.object(v),
+                        key: self.string(&encode(k)),
+                        value: self.object_with_strings(v, encode),
                     };
                     // SAFETY: `items` has `pairs.len()` slots.
                     unsafe { items.add(i).write(pair) };
@@ -186,9 +196,17 @@ impl ApiArena {
     }
 
     pub fn array(&mut self, items: &[Object]) -> ApiArray {
+        self.array_with_strings(items, |s| Cow::Borrowed(s.as_bytes()))
+    }
+
+    fn array_with_strings(
+        &mut self,
+        items: &[Object],
+        encode: fn(&str) -> Cow<'_, [u8]>,
+    ) -> ApiArray {
         let out = self.alloc::<ApiObject>(items.len());
         for (i, item) in items.iter().enumerate() {
-            let value = self.object(item);
+            let value = self.object_with_strings(item, encode);
             // SAFETY: `out` has `items.len()` slots.
             unsafe { out.add(i).write(value) };
         }
@@ -253,6 +271,15 @@ pub fn script_ref_parts(o: &ApiObject) -> Option<(ScriptEngine, i32)> {
 /// # Safety
 /// `o` is a well-formed API object.
 pub unsafe fn from_api(o: &ApiObject) -> Object {
+    // SAFETY: the API object is valid by the caller's contract.
+    unsafe { from_api_with_strings(o, |bytes| String::from_utf8_lossy(bytes).into_owned()) }
+}
+
+/// Like [`from_api`], with the caller's decoding for strings and dictionary keys.
+///
+/// # Safety
+/// `o` is a well-formed API object.
+pub unsafe fn from_api_with_strings(o: &ApiObject, decode: fn(&[u8]) -> String) -> Object {
     // SAFETY: each union read matches `kind`; containers hold `size` valid items.
     unsafe {
         match o.kind {
@@ -260,15 +287,18 @@ pub unsafe fn from_api(o: &ApiObject) -> Object {
             BOOLEAN => Object::Bool(o.data.boolean),
             INTEGER | BUFFER..=TABPAGE => Object::Int(o.data.integer),
             FLOAT => Object::Float(o.data.floating),
-            STRING => Object::Str(api_str(o.data.string)),
-            ARRAY => Object::Array(api_array(o.data.array)),
+            STRING => Object::Str(decode(api_str(&o.data.string))),
+            ARRAY => Object::Array(api_array_with_strings(o.data.array, decode)),
             DICT => {
                 let d = o.data.dict;
                 Object::Dict(
                     (0..d.size)
                         .map(|i| {
                             let pair = &*d.items.add(i);
-                            (api_str(pair.key), from_api(&pair.value))
+                            (
+                                decode(api_str(&pair.key)),
+                                from_api_with_strings(&pair.value, decode),
+                            )
                         })
                         .collect(),
                 )
@@ -288,16 +318,26 @@ pub unsafe fn from_api(o: &ApiObject) -> Object {
 /// `a` holds `size` valid objects.
 pub(crate) unsafe fn api_array(a: ApiArray) -> Vec<Object> {
     // SAFETY: as documented.
-    unsafe { (0..a.size).map(|i| from_api(&*a.items.add(i))).collect() }
+    unsafe { api_array_with_strings(a, |bytes| String::from_utf8_lossy(bytes).into_owned()) }
 }
 
-unsafe fn api_str(s: ApiString) -> String {
+/// # Safety
+/// `a` holds `size` valid objects.
+unsafe fn api_array_with_strings(a: ApiArray, decode: fn(&[u8]) -> String) -> Vec<Object> {
+    // SAFETY: as documented.
+    unsafe {
+        (0..a.size)
+            .map(|i| from_api_with_strings(&*a.items.add(i), decode))
+            .collect()
+    }
+}
+
+unsafe fn api_str(s: &ApiString) -> &[u8] {
     if s.size == 0 {
-        return String::new();
+        return &[];
     }
     // SAFETY: an API string points at `size` readable bytes.
-    let bytes = unsafe { core::slice::from_raw_parts(s.data, s.size) };
-    String::from_utf8_lossy(bytes).into_owned()
+    unsafe { core::slice::from_raw_parts(s.data, s.size) }
 }
 
 #[cfg(not(test))]

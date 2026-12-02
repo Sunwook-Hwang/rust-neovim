@@ -141,21 +141,33 @@ fn original_callback(value: &SteelVal) -> Option<ScriptFn> {
 
 /// Steel -> [`Object`]. Procedures become [`ScriptFn`]s holding a new root.
 pub fn steel_to_object(v: &SteelVal) -> Result<Object, SteelErr> {
-    convert_value(v, &mut Vec::new())
+    steel_to_object_with_literals(v, str::to_owned)
 }
 
-fn convert_value(v: &SteelVal, vectors: &mut Vec<usize>) -> Result<Object, SteelErr> {
+pub(crate) fn steel_to_object_with_literals(
+    v: &SteelVal,
+    literal: fn(&str) -> String,
+) -> Result<Object, SteelErr> {
+    convert_value(v, &mut Vec::new(), literal)
+}
+
+fn convert_value(
+    v: &SteelVal,
+    vectors: &mut Vec<usize>,
+    literal: fn(&str) -> String,
+) -> Result<Object, SteelErr> {
     Ok(match v {
         SteelVal::Void => Object::Nil,
         SteelVal::BoolV(b) => Object::Bool(*b),
         SteelVal::IntV(i) => Object::Int(*i as i64),
         SteelVal::NumV(f) => Object::Float(*f),
-        SteelVal::CharV(c) => Object::Str(c.to_string()),
-        SteelVal::StringV(s) | SteelVal::SymbolV(s) => Object::Str(s.as_str().to_owned()),
+        SteelVal::CharV(c) => Object::Str(literal(c.encode_utf8(&mut [0; 4]))),
+        SteelVal::StringV(s) => Object::Str(s.as_str().to_owned()),
+        SteelVal::SymbolV(s) => Object::Str(literal(s.as_str())),
         SteelVal::VectorV(items) => Object::Array(
             items
                 .iter()
-                .map(|item| convert_value(item, vectors))
+                .map(|item| convert_value(item, vectors, literal))
                 .collect::<Result<_, _>>()?,
         ),
         SteelVal::MutableVector(items) => {
@@ -167,7 +179,7 @@ fn convert_value(v: &SteelVal, vectors: &mut Vec<usize>) -> Result<Object, Steel
             let result = items.borrow(|items| {
                 items
                     .iter()
-                    .map(|item| convert_value(item, vectors))
+                    .map(|item| convert_value(item, vectors, literal))
                     .collect::<Result<_, _>>()
             });
             vectors.pop();
@@ -176,18 +188,19 @@ fn convert_value(v: &SteelVal, vectors: &mut Vec<usize>) -> Result<Object, Steel
         SteelVal::ListV(items) => Object::Array(
             items
                 .iter()
-                .map(|item| convert_value(item, vectors))
+                .map(|item| convert_value(item, vectors, literal))
                 .collect::<Result<_, _>>()?,
         ),
         SteelVal::HashMapV(map) => Object::Dict(
             map.iter()
                 .map(|(k, v)| {
                     let key = match k {
-                        SteelVal::StringV(s) | SteelVal::SymbolV(s) => s.as_str().to_owned(),
+                        SteelVal::StringV(s) => s.as_str().to_owned(),
+                        SteelVal::SymbolV(s) => literal(s.as_str()),
                         SteelVal::IntV(i) => i.to_string(),
                         _ => return Err(generic("dictionary keys must be strings or symbols")),
                     };
-                    Ok((key, convert_value(v, vectors)?))
+                    Ok((key, convert_value(v, vectors, literal)?))
                 })
                 .collect::<Result<_, _>>()?,
         ),
