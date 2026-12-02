@@ -271,37 +271,15 @@
 (define (defaults/lsp-definition)
   (lsp-buf-definition))
 
-;; `vim.diagnostic.jump`: `diagnostic/jump` only finds the target, from `pos`. Start at the
-;; cursor, then set the jumplist mark and move there like `goto_diagnostic`.
-(define (defaults/diag-pos)
-  (let ((cur (defaults/->list (nvim_win_get_cursor 0))))
-    (list (- (car cur) 1) (cadr cur))))
-
-(define (defaults/diag-goto d)
-  (when (hash? d)
-    (nvim_command "normal! m'")
-    (nvim_win_set_cursor 0 (list (+ (hash-ref d "lnum") 1) (hash-ref d "col")))))
-
+;; `]d` / `[d` / `]D` / `[D` from `defaults.lua`; `]D` / `[D` pass +-maxint with wrap off.
 (define (defaults/diag-jump count)
-  (defaults/diag-goto
-    (diagnostic/jump (hash "bufnr" 0
-                           "count" (* count (or (v/get "count1") 1))
-                           "pos" (defaults/diag-pos)))))
-
-;; `]D` / `[D`: count = +-maxint with wrap = false steps until no diagnostic is left and keeps
-;; the last one found.
-(define (defaults/diag-jump-edge dir)
-  (let loop ((pos (defaults/diag-pos)) (last #f))
-    (let ((d (diagnostic/jump (hash "bufnr" 0 "count" dir "pos" pos "wrap" #f))))
-      (if (hash? d)
-          (loop (list (hash-ref d "lnum") (hash-ref d "col")) d)
-          (defaults/diag-goto last)))))
+  (diagnostic/jump (hash "count" (* count (or (v/get "count1") 1)))))
 
 (define (defaults/diag-jump-first)
-  (defaults/diag-jump-edge -1))
+  (diagnostic/jump (hash "count" -2147483647 "wrap" #f)))
 
 (define (defaults/diag-jump-last)
-  (defaults/diag-jump-edge 1))
+  (diagnostic/jump (hash "count" 2147483647 "wrap" #f)))
 
 (define (defaults/diag-open-float)
   (diagnostic/open-float))

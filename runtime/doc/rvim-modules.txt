@@ -204,6 +204,8 @@ rvim/diagnostic — Native Rust diagnostic facade (zero Lua bridge).
 
                                                          *scm-diagnostic/jump*
 (diagnostic/jump . rest)
+	`vim.diagnostic.jump`: opts over the `jump` config, then the native finds the target,
+	sets the jumplist mark and moves the cursor; `float` / `on_jump` follow.
 
                                                         *scm-diagnostic/match*
 (diagnostic/match str . rest)
@@ -236,7 +238,7 @@ rvim/diagnostic — Native Rust diagnostic facade (zero Lua bridge).
 (diagnostic/toqflist diagnostics)
 
                                                        *scm-diagnostic-config*
-(diagnostic-config ...)  native
+(diagnostic-config ...)  alias of `diagnostic/config`
 
                                                         *scm-diagnostic-count*
 (diagnostic-count ...)  native
@@ -269,10 +271,10 @@ rvim/diagnostic — Native Rust diagnostic facade (zero Lua bridge).
 (diagnostic-get-prev-pos ...)  native
 
                                                     *scm-diagnostic-goto-next*
-(diagnostic-goto-next ...)  native
+(diagnostic-goto-next ...)  alias of `diagnostic/goto-next`
 
                                                     *scm-diagnostic-goto-prev*
-(diagnostic-goto-prev ...)  native
+(diagnostic-goto-prev ...)  alias of `diagnostic/goto-prev`
 
                                                          *scm-diagnostic-hide*
 (diagnostic-hide ...)  native
@@ -284,13 +286,13 @@ rvim/diagnostic — Native Rust diagnostic facade (zero Lua bridge).
 (diagnostic-is-enabled? ...)  native
 
                                                          *scm-diagnostic-jump*
-(diagnostic-jump ...)  native
+(diagnostic-jump ...)  alias of `diagnostic/jump`
 
                                                         *scm-diagnostic-match*
 (diagnostic-match ...)  alias of `diagnostic/match`
 
                                                    *scm-diagnostic-open-float*
-(diagnostic-open-float ...)  native
+(diagnostic-open-float ...)  alias of `diagnostic/open-float`
 
                                                         *scm-diagnostic-reset*
 (diagnostic-reset ...)  native

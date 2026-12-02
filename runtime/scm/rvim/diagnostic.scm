@@ -62,8 +62,51 @@
   diagnostic-status
   diagnostic-toqflist)
 
+(define (%opt h key default)
+  (cond
+    [(hash-contains? h key) (hash-ref h key)]
+    [(hash-contains? h (string->symbol key)) (hash-ref h (string->symbol key))]
+    [else default]))
+
+(define (%first-hash rest)
+  (if (and (pair? rest) (hash? (car rest))) (car rest) (hash)))
+
+;; `vim.tbl_extend('keep', h, defaults)` for string keys.
+(define (%keep h defaults)
+  (foldl (lambda (k acc) (if (hash-contains? acc k) acc (hash-insert acc k (hash-ref defaults k))))
+         h
+         (hash-keys->list defaults)))
+
+;; Opts for a native: `on_jump` stays in Steel (converting it would register a callback).
+(define (%native-opts opts)
+  (hash-remove (hash-remove opts "on_jump") 'on_jump))
+
+;; The global `jump` config. Like upstream `config()`, a `float` in it becomes `on_jump`.
+(define *jump-config* (hash))
+
+(define (%float-on-jump float)
+  (lambda (_d bufnr)
+    (diagnostic/open-float
+      (%keep (if (hash? float) float (hash)) (hash "bufnr" bufnr "scope" "cursor" "focus" #f)))))
+
 (define (diagnostic/config . rest)
-  (apply diagnostic-config rest))
+  (let ((opts (if (pair? rest) (car rest) #f))
+        (ns (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) #f)))
+    (when (and (hash? opts) (not ns))
+      (let ((jump (%opt opts "jump" #f)))
+        (when (hash? jump)
+          (let* ((float (%opt jump "float" #f))
+                 (base (hash-remove (hash-remove jump "float") 'float)))
+            (set! *jump-config*
+                  (if float (hash-insert base "on_jump" (%float-on-jump float)) base))))))
+    (let ((res (if (hash? opts)
+                   (apply diagnostic-config-native (cons (hash-remove (hash-remove opts "jump") 'jump) (cdr rest)))
+                   (apply diagnostic-config-native rest))))
+      (if (and (not opts) (not ns) (hash? res))
+          (hash-insert res "jump" *jump-config*)
+          res))))
+
+(define diagnostic-config diagnostic/config)
 
 (define (diagnostic/count . rest)
   (apply diagnostic-count rest))
@@ -95,11 +138,34 @@
 (define (diagnostic/get-prev-pos . rest)
   (apply diagnostic-get-prev-pos rest))
 
+;; Upstream `goto_diagnostic` after the move (done by the natives): `float` replaces
+;; `on_jump`; either runs scheduled with the diagnostic and the window's buffer.
+(define (%after-jump d opts)
+  (when (hash? d)
+    (let* ((float (%opt opts "float" #f))
+           (on-jump (if float (%float-on-jump float) (%opt opts "on_jump" #f)))
+           (bufnr (nvim_win_get_buf (%opt opts "winid" 0))))
+      (when (procedure? on-jump)
+        (schedule (lambda () (on-jump d bufnr)))))))
+
+;; `vim.diagnostic.goto_next` / `goto_prev` (deprecated upstream): `float` defaults to #t and
+;; nothing is returned.
+(define (%goto native rest)
+  (let* ((opts (%first-hash rest))
+         (opts (if (or (hash-contains? opts "float") (hash-contains? opts 'float))
+                   opts
+                   (hash-insert opts "float" #t))))
+    (%after-jump (native (%native-opts opts)) opts)
+    void))
+
 (define (diagnostic/goto-next . rest)
-  (apply diagnostic-goto-next rest))
+  (%goto diagnostic-goto-next-native rest))
 
 (define (diagnostic/goto-prev . rest)
-  (apply diagnostic-goto-prev rest))
+  (%goto diagnostic-goto-prev-native rest))
+
+(define diagnostic-goto-next diagnostic/goto-next)
+(define diagnostic-goto-prev diagnostic/goto-prev)
 
 (define (diagnostic/hide . rest)
   (apply diagnostic-hide rest))
@@ -107,8 +173,15 @@
 (define (diagnostic/is-enabled? . rest)
   (apply diagnostic-is-enabled? rest))
 
+;; `vim.diagnostic.jump`: opts over the `jump` config, then the native finds the target,
+;; sets the jumplist mark and moves the cursor; `float` / `on_jump` follow.
 (define (diagnostic/jump . rest)
-  (apply diagnostic-jump rest))
+  (let* ((opts (%keep (%first-hash rest) *jump-config*))
+         (d (diagnostic-jump-native (%native-opts opts))))
+    (%after-jump d opts)
+    d))
+
+(define diagnostic-jump diagnostic/jump)
 
 (define (diagnostic/open-float . rest)
   (let* ((raw-opts (if (and (pair? rest) (hash? (car rest))) (car rest) (hash)))
@@ -117,7 +190,7 @@
                    raw-opts
                    (let ((cur (nvim_win_get_cursor 0)))
                      (hash-insert raw-opts "pos" (list (max 0 (- (vector-ref cur 0) 1)) (vector-ref cur 1))))))
-         (res (diagnostic-open-float opts)))
+         (res (diagnostic-open-float-native opts)))
     (if (not (hash? res))
         #f
         (let* ((raw-buf (if (hash-contains? opts "bufnr") (hash-get opts "bufnr") 0))
@@ -331,3 +404,4 @@
                         (loop (cdr gs) (cdr cs) (hash-insert acc g c))])))))))]))
 
 (define diagnostic-match diagnostic/match)
+(define diagnostic-open-float diagnostic/open-float)

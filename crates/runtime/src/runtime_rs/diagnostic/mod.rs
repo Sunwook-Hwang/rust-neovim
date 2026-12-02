@@ -7,8 +7,8 @@
 //! - F3: [`get`], [`get_in_range`] (preserves `user_data` intact)
 //! - F4: arbitrary [`NamespaceId`] accepted
 //! - F5: out-of-range lines clamped on render via [`clamp_line`]
-//! - Additional: [`count`], [`config`], [`enable`], [`is_enabled`], [`get_next`],
-//!   [`get_prev`], [`toqflist`], [`fromqflist`], [`status`]
+//! - Additional: [`count`], [`config`], [`enable`], [`is_enabled`], [`next_diagnostic`],
+//!   [`toqflist`], [`fromqflist`], [`status`]
 
 pub mod editor;
 pub mod float;
@@ -387,8 +387,24 @@ pub fn is_enabled(filter: EnableFilter) -> bool {
     STORE.with(|cell| cell.borrow().is_enabled(filter))
 }
 
-fn sorted_for_jump(opts: &JumpOpts) -> Vec<Diagnostic> {
-    let mut items = get(
+/// One step of upstream `next_diagnostic` (`vim/diagnostic.lua`): the first diagnostic of
+/// `opts.bufnr` after (`forward`) or before `opts.pos`, scanning line by line from the cursor
+/// line and wrapping past either end when `opts.wrap`. On the cursor line a diagnostic counts
+/// only if its column, clamped to the line (`line_len` bytes), is past the cursor column.
+/// Diagnostics below the last of `line_count` lines are clamped onto it, as `get_diagnostics`
+/// does with `clamp`; `opts.count` is not used here.
+pub fn next_diagnostic(
+    opts: &JumpOpts,
+    forward: bool,
+    line_count: u32,
+    line_len: impl Fn(u32) -> u32,
+) -> Option<Diagnostic> {
+    if line_count == 0 {
+        return None;
+    }
+    let last = line_count - 1;
+    let mut by_line: BTreeMap<u32, Vec<Diagnostic>> = BTreeMap::new();
+    for mut d in get(
         opts.bufnr,
         &GetOpts {
             namespace: opts.namespace,
@@ -396,62 +412,42 @@ fn sorted_for_jump(opts: &JumpOpts) -> Vec<Diagnostic> {
             line_range: None,
             severity: opts.severity,
         },
-    );
-    items.sort_by_key(|d| (d.lnum, d.col, d.severity as u8));
-    items
-}
-
-/// Finds the next diagnostic after `opts.pos`, wrapping if `opts.wrap` is true.
-pub fn get_next(opts: &JumpOpts) -> Option<Diagnostic> {
-    let items = sorted_for_jump(opts);
-    if items.is_empty() {
-        return None;
+    ) {
+        d.lnum = d.lnum.min(last);
+        d.end_lnum = d.end_lnum.min(last);
+        by_line.entry(d.lnum).or_default().push(d);
     }
-    let step = opts.count.max(1) as usize;
-    let first_after = items.iter().position(|d| (d.lnum, d.col) > opts.pos);
-    let idx = match first_after {
-        Some(start) => {
-            let target = start + step - 1;
-            if target < items.len() {
-                target
-            } else if opts.wrap {
-                target % items.len()
-            } else {
+    let lines = i64::from(line_count);
+    let (row, col) = (i64::from(opts.pos.0), i64::from(opts.pos.1));
+    for i in 0..=lines {
+        let mut lnum = if forward { row + i } else { row - i };
+        if !(0..lines).contains(&lnum) {
+            if !opts.wrap {
                 return None;
             }
+            lnum = lnum.rem_euclid(lines);
         }
-        None if opts.wrap => (step - 1) % items.len(),
-        None => return None,
-    };
-    Some(items[idx].clone())
-}
-
-/// Finds the previous diagnostic before `opts.pos`, wrapping if `opts.wrap` is true.
-pub fn get_prev(opts: &JumpOpts) -> Option<Diagnostic> {
-    let items = sorted_for_jump(opts);
-    if items.is_empty() {
-        return None;
+        let Some(list) = by_line.get_mut(&(lnum as u32)) else {
+            continue;
+        };
+        list.sort_by(|a, b| {
+            let ord =
+                (a.col, a.lnum, a.end_lnum, a.end_col).cmp(&(b.col, b.lnum, b.end_lnum, b.end_col));
+            if forward { ord } else { ord.reverse() }
+        });
+        if i > 0 {
+            return list.first().cloned();
+        }
+        let max_col = i64::from(line_len(lnum as u32)).saturating_sub(1).max(0);
+        let is_next = |d: &&Diagnostic| {
+            let c = i64::from(d.col).min(max_col);
+            if forward { c > col } else { c < col }
+        };
+        if let Some(d) = list.iter().find(is_next) {
+            return Some(d.clone());
+        }
     }
-    let step = opts.count.max(1) as usize;
-    let last_before = items.iter().rposition(|d| (d.lnum, d.col) < opts.pos);
-    let idx = match last_before {
-        Some(start) => {
-            if start >= step - 1 {
-                start - (step - 1)
-            } else if opts.wrap {
-                let rem = (step - 1 - start) % items.len();
-                if rem == 0 { 0 } else { items.len() - rem }
-            } else {
-                return None;
-            }
-        }
-        None if opts.wrap => {
-            let rem = step % items.len();
-            if rem == 0 { 0 } else { items.len() - rem }
-        }
-        None => return None,
-    };
-    Some(items[idx].clone())
+    None
 }
 
 /// Converts diagnostics to 1-based quickfix items matching `vim.diagnostic.toqflist`,
@@ -672,56 +668,6 @@ mod tests {
 
         reset(Some(ns1), Some(1));
         assert_eq!(get(Some(1), &GetOpts::default()).len(), 1);
-        reset(None, None);
-    }
-
-    #[test]
-    fn navigation_next_prev_and_wrap() {
-        reset(None, None);
-        set(
-            1,
-            7,
-            vec![
-                Diagnostic::new(7, 1, 0, Severity::Error, "first"),
-                Diagnostic::new(7, 4, 2, Severity::Warn, "second"),
-                Diagnostic::new(7, 9, 0, Severity::Info, "third"),
-            ],
-        );
-
-        let next = get_next(&JumpOpts {
-            bufnr: Some(7),
-            pos: (1, 0),
-            wrap: true,
-            ..JumpOpts::default()
-        })
-        .unwrap();
-        assert_eq!(next.message, "second");
-
-        let wrapped = get_next(&JumpOpts {
-            bufnr: Some(7),
-            pos: (9, 0),
-            wrap: true,
-            ..JumpOpts::default()
-        })
-        .unwrap();
-        assert_eq!(wrapped.message, "first");
-
-        let no_wrap = get_next(&JumpOpts {
-            bufnr: Some(7),
-            pos: (9, 0),
-            wrap: false,
-            ..JumpOpts::default()
-        });
-        assert!(no_wrap.is_none());
-
-        let prev = get_prev(&JumpOpts {
-            bufnr: Some(7),
-            pos: (4, 2),
-            wrap: true,
-            ..JumpOpts::default()
-        })
-        .unwrap();
-        assert_eq!(prev.message, "first");
         reset(None, None);
     }
 

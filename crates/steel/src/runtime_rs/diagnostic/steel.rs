@@ -1,10 +1,11 @@
 //! Steel bindings for `rvim/diagnostic` (Chunk G request §4).
 //!
-//! Exports `module() -> BuiltInModule` with dashed names: `diagnostic-config`,
-//! `diagnostic-count`, `diagnostic-enable`, `diagnostic-get`, `diagnostic-is-enabled`,
-//! `diagnostic-is-enabled?`, `diagnostic-severity`, `diagnostic-open-float`,
-//! `diagnostic-jump`, `diagnostic-setloclist`, `diagnostic-setqflist`,
-//! `diagnostic-toqflist`, `diagnostic-status`, and `diagnostic-reset`.
+//! Exports `module() -> BuiltInModule` with dashed names: `diagnostic-count`,
+//! `diagnostic-enable`, `diagnostic-get`, `diagnostic-is-enabled`, `diagnostic-is-enabled?`,
+//! `diagnostic-severity`, `diagnostic-setloclist`, `diagnostic-setqflist`,
+//! `diagnostic-toqflist`, `diagnostic-status`, `diagnostic-reset`, and more. `config`, `jump`,
+//! `goto-next|prev` and `open-float` are `*-native` here: `runtime/scm/rvim/diagnostic.scm`
+//! wraps them with the parts that call Steel (`jump` config, `on_jump`, the float window).
 //! Every entry point catches panics so no unwind crosses `extern "C"`.
 
 use std::cell::RefCell;
@@ -23,9 +24,9 @@ use super::{
     Diagnostic, DiagnosticCode, DiagnosticConfig, EnableFilter, FloatOpts, GetOpts, JumpOpts,
     QfItem, Severity, SeverityFilter, SeveritySort, SignsConfig, UnderlineConfig,
     VirtualLinesConfig, VirtualTextConfig, active_entries, config, count, enable,
-    for_each_matching, fromqflist, get, get_next, get_prev, hide_in_editor, is_enabled,
-    match_pattern, namespace_ids, open_float_content, reset_in_editor, set_in_editor,
-    show_in_editor, status, store_generation, toqflist,
+    for_each_matching, fromqflist, get, hide_in_editor, is_enabled, match_pattern, namespace_ids,
+    next_diagnostic, open_float_content, reset_in_editor, set_in_editor, show_in_editor, status,
+    store_generation, toqflist,
 };
 use crate::script::Object;
 use crate::steel::{object_to_steel, steel_to_object};
@@ -484,50 +485,36 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
+/// `vim.diagnostic.jump` minus `float` / `on_jump` (the `rvim/diagnostic` wrapper runs those):
+/// step `count` diagnostics from the cursor, or take `diagnostic`, then move there.
 fn diagnostic_jump(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
-        let mut opts = JumpOpts::default();
-        if let Some(val) = args.first()
-            && let Object::Dict(entries) = steel_to_object(val)?
-        {
-            for (k, v) in entries {
-                match (k.as_str(), v) {
-                    ("count", Object::Int(n)) => opts.count = n as i32,
-                    ("bufnr", Object::Int(n)) => opts.bufnr = Some(resolve_bufnr(n as i32)),
-                    ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
-                    ("wrap", Object::Bool(b)) => opts.wrap = b,
-                    ("severity", sv) => opts.severity = parse_severity_filter(&sv),
-                    ("pos", Object::Array(ref arr)) if arr.len() >= 2 => {
-                        if let (Object::Int(l), Object::Int(c)) = (&arr[0], &arr[1]) {
-                            opts.pos = ((*l).max(0) as u32, (*c).max(0) as u32);
-                        }
-                    }
-                    _ => {}
+        let mut jump = parse_jump(args.first(), None)?;
+        let target = match jump.diagnostic.take() {
+            Some(d) => Some(d),
+            None => {
+                let Some(count) = jump.count else {
+                    return Err(SteelErr::new(
+                        ErrorKind::Generic,
+                        "One of \"diagnostic\" or \"count\" must be specified in the options to vim.diagnostic.jump()".to_string(),
+                    ));
+                };
+                if count == 0 {
+                    return Ok(SteelVal::BoolV(false));
                 }
+                let mut found = None;
+                for _ in 0..count.unsigned_abs() {
+                    let Some(d) = step(&jump.opts, count > 0)? else {
+                        break;
+                    };
+                    jump.opts.pos = (d.lnum, d.col);
+                    found = Some(d);
+                }
+                found
             }
-        }
-        let target = if opts.count < 0 {
-            opts.count = opts.count.saturating_neg();
-            get_prev(&opts)
-        } else {
-            get_next(&opts)
         };
-        match target {
-            Some(d) => {
-                let obj = Object::Dict(vec![
-                    ("bufnr".to_string(), Object::Int(i64::from(d.bufnr))),
-                    ("lnum".to_string(), Object::Int(i64::from(d.lnum))),
-                    ("col".to_string(), Object::Int(i64::from(d.col))),
-                    (
-                        "severity".to_string(),
-                        Object::Int(i64::from(d.severity as u8)),
-                    ),
-                    ("message".to_string(), Object::Str(d.message)),
-                ]);
-                object_to_steel(&obj)
-            }
-            None => Ok(SteelVal::BoolV(false)),
-        }
+        goto_diagnostic(jump.win, target.as_ref())?;
+        Ok(diagnostic_or_false(target))
     })
 }
 
@@ -1007,98 +994,217 @@ fn diagnostic_hide(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn parse_jump_opts(arg: Option<&SteelVal>, default_count: i32) -> Result<JumpOpts, SteelErr> {
-    let mut opts = JumpOpts {
-        count: default_count,
-        ..JumpOpts::default()
-    };
+/// Parsed `vim.diagnostic.JumpOpts`. `opts.bufnr` is the buffer searched: `bufnr` when given
+/// (an rvim extension), else the window's; `opts.pos` (0-based row) defaults to its cursor.
+struct Jump {
+    opts: JumpOpts,
+    count: Option<i32>,
+    win: i64,
+    diagnostic: Option<Diagnostic>,
+}
+
+fn api(name: &str, args: &[Object]) -> Result<Object, SteelErr> {
+    crate::runtime_rs::lsp::api::call(name, args).map_err(|e| SteelErr::new(ErrorKind::Generic, e))
+}
+
+fn api_int(name: &str, args: &[Object]) -> Result<i64, SteelErr> {
+    match api(name, args)? {
+        Object::Int(n) => Ok(n),
+        other => Err(SteelErr::new(
+            ErrorKind::Generic,
+            format!("{name}: expected an integer, got {other:?}"),
+        )),
+    }
+}
+
+fn parse_jump(arg: Option<&SteelVal>, default_count: Option<i32>) -> Result<Jump, SteelErr> {
+    let mut opts = JumpOpts::default();
+    let mut count = default_count;
+    let mut win = 0i64;
+    let mut bufnr = None;
+    let mut pos = None;
+    let mut diagnostic = None;
     if let Some(val) = arg
         && !matches!(val, SteelVal::Void | SteelVal::BoolV(false))
-        && let Object::Dict(entries) = steel_to_object(val)?
     {
-        for (k, v) in entries {
-            match (k.as_str(), v) {
-                ("count", Object::Int(n)) => opts.count = n as i32,
-                ("bufnr", Object::Int(n)) => opts.bufnr = Some(n as i32),
-                ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
-                ("wrap", Object::Bool(b)) => opts.wrap = b,
-                ("severity", sv) => opts.severity = parse_severity_filter(&sv),
-                ("pos", Object::Array(ref arr)) if arr.len() >= 2 => {
-                    if let (Object::Int(l), Object::Int(c)) = (&arr[0], &arr[1]) {
-                        opts.pos = ((*l).max(0) as u32, (*c).max(0) as u32);
+        if let SteelVal::HashMapV(map) = val
+            && let Some(d) = KeyPair::new("diagnostic").get(map)
+        {
+            diagnostic = DIAG_KEYS.with(|k| steel_to_diagnostic(d, k));
+        }
+        if let Object::Dict(entries) = steel_to_object(val)? {
+            for (k, v) in entries {
+                match (k.as_str(), v) {
+                    ("count", Object::Int(n)) => count = Some(n as i32),
+                    ("bufnr", Object::Int(n)) => bufnr = Some(n as i32),
+                    ("winid", Object::Int(n)) => win = n,
+                    ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
+                    ("wrap", Object::Bool(b)) => opts.wrap = b,
+                    ("severity", sv) => opts.severity = parse_severity_filter(&sv),
+                    ("pos", Object::Array(ref arr)) if arr.len() >= 2 => {
+                        if let (Object::Int(l), Object::Int(c)) = (&arr[0], &arr[1]) {
+                            pos = Some(((*l).max(0) as u32, (*c).max(0) as u32));
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
         }
     }
-    Ok(opts)
+    if win == 0 {
+        win = api_int("nvim_get_current_win", &[])?;
+    }
+    opts.bufnr = Some(match bufnr {
+        Some(b) => resolve_bufnr(b),
+        None => api_int("nvim_win_get_buf", &[Object::Int(win)])? as i32,
+    });
+    opts.pos = match pos {
+        Some(p) => p,
+        None => match api("nvim_win_get_cursor", &[Object::Int(win)])? {
+            Object::Array(rc) => match rc.as_slice() {
+                [Object::Int(r), Object::Int(c)] => ((*r - 1).max(0) as u32, (*c).max(0) as u32),
+                _ => (0, 0),
+            },
+            _ => (0, 0),
+        },
+    };
+    Ok(Jump {
+        opts,
+        count,
+        win,
+        diagnostic,
+    })
+}
+
+/// [`next_diagnostic`] on the live lines of `opts.bufnr`.
+fn step(opts: &JumpOpts, forward: bool) -> Result<Option<Diagnostic>, SteelErr> {
+    let buf = i64::from(opts.bufnr.unwrap_or(0));
+    let line_count = api_int("nvim_buf_line_count", &[Object::Int(buf)])?.max(0) as u32;
+    let line_len = |l: u32| {
+        let l = i64::from(l);
+        match api(
+            "nvim_buf_get_lines",
+            &[
+                Object::Int(buf),
+                Object::Int(l),
+                Object::Int(l + 1),
+                Object::Bool(true),
+            ],
+        ) {
+            Ok(Object::Array(lines)) => match lines.first() {
+                Some(Object::Str(s)) => s.len() as u32,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    };
+    Ok(next_diagnostic(opts, forward, line_count, line_len))
+}
+
+/// Upstream `goto_diagnostic` without `float` / `on_jump`: with no target echo the warning,
+/// else set the `'` mark, move the cursor of `win` and open folds there. A target in a buffer
+/// the window does not show (only reachable through the `bufnr` extension) is not moved to.
+fn goto_diagnostic(win: i64, d: Option<&Diagnostic>) -> Result<(), SteelErr> {
+    let Some(d) = d else {
+        api(
+            "nvim_echo",
+            &[
+                Object::Array(vec![Object::Array(vec![
+                    Object::Str("No more valid diagnostics to move to".to_string()),
+                    Object::Str("WarningMsg".to_string()),
+                ])]),
+                Object::Bool(true),
+                Object::Dict(Vec::new()),
+            ],
+        )?;
+        return Ok(());
+    };
+    let win_buf = api_int("nvim_win_get_buf", &[Object::Int(win)])?;
+    if d.bufnr != 0 && i64::from(d.bufnr) != win_buf {
+        return Ok(());
+    }
+    let win_execute = |cmd: &str| {
+        api(
+            "nvim_call_function",
+            &[
+                Object::Str("win_execute".to_string()),
+                Object::Array(vec![Object::Int(win), Object::Str(cmd.to_string())]),
+            ],
+        )
+    };
+    win_execute("normal! m'")?;
+    api(
+        "nvim_win_set_cursor",
+        &[
+            Object::Int(win),
+            Object::Array(vec![
+                Object::Int(i64::from(d.lnum) + 1),
+                Object::Int(i64::from(d.col)),
+            ]),
+        ],
+    )?;
+    win_execute("normal! zv")?;
+    Ok(())
+}
+
+fn diagnostic_or_false(d: Option<Diagnostic>) -> SteelVal {
+    d.map_or(SteelVal::BoolV(false), |d| {
+        DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))
+    })
 }
 
 fn diagnostic_get_next(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
-        let opts = parse_jump_opts(args.first(), 1)?;
-        match get_next(&opts) {
-            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
-            None => Ok(SteelVal::BoolV(false)),
-        }
+        Ok(diagnostic_or_false(step(
+            &parse_jump(args.first(), None)?.opts,
+            true,
+        )?))
     })
 }
 
 fn diagnostic_get_prev(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
-        let opts = parse_jump_opts(args.first(), 1)?;
-        match get_prev(&opts) {
-            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
-            None => Ok(SteelVal::BoolV(false)),
-        }
+        Ok(diagnostic_or_false(step(
+            &parse_jump(args.first(), None)?.opts,
+            false,
+        )?))
     })
+}
+
+fn diagnostic_pos_or_false(d: Option<Diagnostic>) -> Result<SteelVal, SteelErr> {
+    match d {
+        Some(d) => object_to_steel(&Object::Array(vec![
+            Object::Int(i64::from(d.lnum)),
+            Object::Int(i64::from(d.col)),
+        ])),
+        None => Ok(SteelVal::BoolV(false)),
+    }
 }
 
 fn diagnostic_get_next_pos(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
-    guard(|| {
-        let opts = parse_jump_opts(args.first(), 1)?;
-        match get_next(&opts) {
-            Some(d) => object_to_steel(&Object::Array(vec![
-                Object::Int(i64::from(d.lnum)),
-                Object::Int(i64::from(d.col)),
-            ])),
-            None => Ok(SteelVal::BoolV(false)),
-        }
-    })
+    guard(|| diagnostic_pos_or_false(step(&parse_jump(args.first(), None)?.opts, true)?))
 }
 
 fn diagnostic_get_prev_pos(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| diagnostic_pos_or_false(step(&parse_jump(args.first(), None)?.opts, false)?))
+}
+
+/// `vim.diagnostic.goto_next` / `goto_prev` minus the float: one step, then move there.
+fn diagnostic_goto(args: &[SteelVal], forward: bool) -> Result<SteelVal, SteelErr> {
     guard(|| {
-        let opts = parse_jump_opts(args.first(), 1)?;
-        match get_prev(&opts) {
-            Some(d) => object_to_steel(&Object::Array(vec![
-                Object::Int(i64::from(d.lnum)),
-                Object::Int(i64::from(d.col)),
-            ])),
-            None => Ok(SteelVal::BoolV(false)),
-        }
+        let jump = parse_jump(args.first(), None)?;
+        let target = step(&jump.opts, forward)?;
+        goto_diagnostic(jump.win, target.as_ref())?;
+        Ok(diagnostic_or_false(target))
     })
 }
 
 fn diagnostic_goto_next(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
-    guard(|| {
-        let opts = parse_jump_opts(args.first(), 1)?;
-        match get_next(&opts) {
-            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
-            None => Ok(SteelVal::BoolV(false)),
-        }
-    })
+    diagnostic_goto(args, true)
 }
 
 fn diagnostic_goto_prev(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
-    guard(|| {
-        let opts = parse_jump_opts(args.first(), 1)?;
-        match get_prev(&opts) {
-            Some(d) => Ok(DIAG_KEYS.with(|k| diagnostic_to_steel(&d, k))),
-            None => Ok(SteelVal::BoolV(false)),
-        }
-    })
+    diagnostic_goto(args, false)
 }
 
 fn diagnostic_fromqflist(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
@@ -1231,7 +1337,11 @@ pub(crate) fn module() -> BuiltInModule {
     crate::steel::api::register_reference_fns(
         &mut m,
         &[
-            ("diagnostic-config", diagnostic_config, Arity::Range(0, 2)),
+            (
+                "diagnostic-config-native",
+                diagnostic_config,
+                Arity::Range(0, 2),
+            ),
             ("diagnostic-count", diagnostic_count, Arity::Range(0, 2)),
             ("diagnostic-enable", diagnostic_enable, Arity::Range(0, 2)),
             ("diagnostic-get", diagnostic_get, Arity::Range(0, 2)),
@@ -1246,11 +1356,15 @@ pub(crate) fn module() -> BuiltInModule {
                 Arity::Range(0, 1),
             ),
             (
-                "diagnostic-open-float",
+                "diagnostic-open-float-native",
                 diagnostic_open_float,
                 Arity::Range(0, 1),
             ),
-            ("diagnostic-jump", diagnostic_jump, Arity::Range(0, 1)),
+            (
+                "diagnostic-jump-native",
+                diagnostic_jump,
+                Arity::Range(0, 1),
+            ),
             (
                 "diagnostic-setqflist",
                 diagnostic_setqflist,
@@ -1292,12 +1406,12 @@ pub(crate) fn module() -> BuiltInModule {
                 Arity::Range(0, 1),
             ),
             (
-                "diagnostic-goto-next",
+                "diagnostic-goto-next-native",
                 diagnostic_goto_next,
                 Arity::Range(0, 1),
             ),
             (
-                "diagnostic-goto-prev",
+                "diagnostic-goto-prev-native",
                 diagnostic_goto_prev,
                 Arity::Range(0, 1),
             ),
@@ -1362,11 +1476,10 @@ mod tests {
                 (define en1 (diagnostic-is-enabled? (hash 'bufnr 9102)))
                 (diagnostic-enable #t (hash 'bufnr 9102))
                 (define en2 (diagnostic-is-enabled (hash 'bufnr 9102)))
-                (define cfg (diagnostic-config (hash 'severity_sort #t) 9101))
+                (define cfg (diagnostic-config-native (hash 'severity_sort #t) 9101))
                 (define qf (diagnostic-setqflist (hash 'bufnr 9102 'namespace 9101)))
                 (define ll (diagnostic-setloclist (hash 'bufnr 9102 'namespace 9101)))
-                (define jumped (diagnostic-jump (hash 'count 1 'bufnr 9102 'namespace 9101 'pos (list 1 0))))
-                (define flt (diagnostic-open-float (hash 'bufnr 9102 'namespace 9101 'pos (list 1 0))))
+                (define flt (diagnostic-open-float-native (hash 'bufnr 9102 'namespace 9101 'pos (list 1 0))))
                 (define st (diagnostic-status 9102))
                 (diagnostic-reset 9101 9102)
                 (list (hash-ref sev "ERROR")
@@ -1377,7 +1490,6 @@ mod tests {
                       en2
                       (vector-length qf)
                       (vector-length ll)
-                      (hash-ref jumped "message")
                       (hash-ref flt "lines")
                       st)
                 "#,
@@ -1386,10 +1498,86 @@ mod tests {
         let last = res.last().expect("result");
         let s = format!("{last:?}");
         assert!(
-            s.contains("1 2 2 #true #false #true 2 2 \"warn two\""),
+            s.contains("1 2 2 #true #false #true 2 2"),
             "unexpected result: {s}"
         );
         assert!(s.contains("err one"), "missing float content: {s}");
+    }
+
+    #[test]
+    fn navigation_next_prev_and_wrap() {
+        reset(Some(9301), Some(9302));
+        set(
+            9301,
+            9302,
+            vec![
+                Diagnostic::new(9302, 1, 0, Severity::Error, "first"),
+                Diagnostic::new(9302, 4, 2, Severity::Warn, "second"),
+                Diagnostic::new(9302, 9, 0, Severity::Info, "third"),
+            ],
+        );
+        let at = |pos, wrap| JumpOpts {
+            bufnr: Some(9302),
+            pos,
+            wrap,
+            ..JumpOpts::default()
+        };
+        let msg = |d: Option<Diagnostic>| d.map(|d| d.message);
+        let len = |_| 10;
+
+        assert_eq!(
+            msg(next_diagnostic(&at((1, 0), true), true, 10, len)).as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            msg(next_diagnostic(&at((9, 0), true), true, 10, len)).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            msg(next_diagnostic(&at((9, 0), false), true, 10, len)),
+            None
+        );
+        assert_eq!(
+            msg(next_diagnostic(&at((4, 2), true), false, 10, len)).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            msg(next_diagnostic(&at((1, 0), false), false, 10, len)),
+            None
+        );
+        // Wrapping backwards from the first line lands on the last diagnostic.
+        assert_eq!(
+            msg(next_diagnostic(&at((0, 0), true), false, 10, len)).as_deref(),
+            Some("third")
+        );
+        reset(Some(9301), Some(9302));
+    }
+
+    #[test]
+    fn navigation_clamps_like_upstream() {
+        reset(Some(9303), Some(9304));
+        set(
+            9303,
+            9304,
+            vec![
+                Diagnostic::new(9304, 0, 5, Severity::Error, "past-eol"),
+                Diagnostic::new(9304, 1, 3, Severity::Warn, "next-line"),
+                Diagnostic::new(9304, 40, 0, Severity::Info, "past-eof"),
+            ],
+        );
+        let at = |pos| JumpOpts {
+            bufnr: Some(9304),
+            pos,
+            ..JumpOpts::default()
+        };
+        // Line 0 is one byte long: the cursor clamped to (0, 0) is already on "past-eol".
+        let len = |l| if l == 0 { 1 } else { 10 };
+        let next = next_diagnostic(&at((0, 0)), true, 3, len).unwrap();
+        assert_eq!(next.message, "next-line");
+        // A diagnostic past the last line is clamped onto it.
+        let last = next_diagnostic(&at((1, 3)), true, 3, len).unwrap();
+        assert_eq!((last.message.as_str(), last.lnum), ("past-eof", 2));
+        reset(Some(9303), Some(9304));
     }
 
     #[test]

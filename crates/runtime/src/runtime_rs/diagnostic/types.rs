@@ -289,7 +289,7 @@ pub struct EnableFilter {
     pub ns_id: Option<NamespaceId>,
 }
 
-/// Options for `get_next` / `get_prev` / `jump`.
+/// Options for `next_diagnostic` and the Steel `jump` / `goto` / `get_next` / `get_prev`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JumpOpts {
     pub count: i32,
