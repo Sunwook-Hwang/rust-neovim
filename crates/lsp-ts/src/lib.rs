@@ -19,13 +19,14 @@ pub(crate) use reovim_base::{
     allocation, codec, grapheme, key_trace, render, text_unicode, unicode, utf8, utf8proc,
 };
 pub(crate) use reovim_state::{
-    api, arglist, autocmd, command, completion, cursor, decoration, decoration_provider,
+    arglist, autocmd, command, completion, cursor, decoration, decoration_provider,
     decoration_retired, diff, environment, event, extmark, ffi, filesystem, fold, format,
-    foundations, fuzzy, garray, grid, hashtab, highlight, highlight_group, host_tables, input,
-    keycodes, linematch, logging, maps, marktree, matches, menu, message, mpack, options, os_shell,
-    os_time, paths, popupmenu, quickfix, regex, runtime, screen, script, search, signs, spell,
-    startup, statusline, storage, syntax, tag, text, ui, upcalls, upcalls_l8_l9, value, viml,
+    foundations, fuzzy, garray, hashtab, highlight, highlight_group, input, keycodes, linematch,
+    logging, maps, marktree, matches, menu, message, mpack, options, os_shell, os_time, paths,
+    quickfix, regex, runtime, script, search, signs, spell, startup, storage, syntax, tag, text,
+    upcalls, upcalls_l8_l9, value, viml,
 };
+pub(crate) use reovim_ui::{api, grid, host_tables, popupmenu, screen, statusline, ui};
 
 pub mod runtime_rs {
     #[cfg(feature = "steel")]

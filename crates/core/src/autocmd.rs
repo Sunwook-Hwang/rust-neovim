@@ -21,7 +21,7 @@ pub mod triggers;
 use crate::ffi::libc_ext::{atoi, snprintf, strncmp as compare_native};
 use retired::reovim_autocmd_dispatch_host;
 
-pub(crate) unsafe fn apply_autocmds(
+pub unsafe fn apply_autocmds(
     event: i32,
     fname: *const u8,
     fname_io: *const u8,
@@ -41,7 +41,7 @@ pub(crate) unsafe fn apply_autocmds(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn apply_autocmds_group(
+pub unsafe fn apply_autocmds_group(
     event: i32,
     fname: *const u8,
     fname_io: *const u8,

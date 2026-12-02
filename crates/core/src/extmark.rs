@@ -62,7 +62,7 @@ pub struct UndoObject {
     pub data: UndoData,
 }
 /// `offsetof(buf_T, b_extmark_ns)`
-pub(crate) const NAMESPACE: usize = 12600;
+pub const NAMESPACE: usize = 12600;
 /// `sizeof(((buf_T *)0)->b_signcols.count) / sizeof(int)`
 const SIGN_COUNT_LEN: usize = 9;
 #[inline(always)]

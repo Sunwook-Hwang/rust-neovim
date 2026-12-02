@@ -1269,7 +1269,7 @@ pub(super) unsafe extern "C" fn reovim_editing_cmdline_ui() -> bool {
     unsafe { ui_has(0) } // kUICmdline == 0
 }
 
-pub(crate) unsafe extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
+pub unsafe extern "C" fn reovim_editing_error_text(kind: i32) -> *const u8 {
     unsafe {
         match kind {
             0 => reovim_text_gettext(s(
@@ -1757,7 +1757,7 @@ pub(crate) mod directory_native {
 pub static reovim_quit_host: LifecycleHost = LifecycleHost(0);
 
 /// Former `FilenameHost` fields, read directly from the Native globals and callbacks they named.
-pub(crate) mod filename_native {
+pub mod filename_native {
     use super::*;
     use crate::value::Callback as ValueCallback;
     pub(crate) fn range() -> *const RangeHost {
@@ -1837,7 +1837,7 @@ pub(crate) mod filename_native {
             f(cmdidx)
         }
     }
-    pub(crate) unsafe fn error(text: *const u8) -> bool {
+    pub unsafe fn error(text: *const u8) -> bool {
         unsafe {
             let f: unsafe extern "C-unwind" fn(*const u8) -> bool =
                 core::mem::transmute(emsg as *const ());
@@ -1919,7 +1919,7 @@ pub(crate) mod filename_native {
 }
 
 /// Former `NormalCommandHost` fields, read directly from the Native globals they named.
-pub(crate) mod normal_native {
+pub mod normal_native {
     use super::*;
     #[inline]
     pub(crate) fn range() -> *const RangeHost {
@@ -1930,7 +1930,7 @@ pub(crate) mod normal_native {
         &raw const reovim_ex_operation_host
     }
     #[inline]
-    pub(crate) fn lifecycle() -> *const LifecycleHost {
+    pub fn lifecycle() -> *const LifecycleHost {
         &raw const reovim_quit_host
     }
     #[inline]
@@ -2137,10 +2137,10 @@ pub(crate) mod ui_native {
 }
 
 /// Former `DispatchHost` fields, read directly from the Native globals they named.
-pub(crate) mod dispatch_native {
+pub mod dispatch_native {
     use super::*;
     #[inline]
-    pub(crate) fn range() -> *const RangeHost {
+    pub fn range() -> *const RangeHost {
         &raw const reovim_ex_range_host
     }
     #[inline]

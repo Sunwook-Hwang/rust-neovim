@@ -11,6 +11,7 @@ steel = ["reovim-state/steel", "reovim-runtime/steel"]
 reovim-base = { path = "../base" }
 reovim-runtime = { path = "../runtime" }
 reovim-state = { path = "../state" }
+reovim-ui = { path = "../ui" }
 
 [dev-dependencies]
 reovim-lua = { path = "../lua" }

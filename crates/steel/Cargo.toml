@@ -14,10 +14,10 @@ reovim-base = { path = "../base" }
 reovim-lsp-ts = { path = "../lsp-ts", features = ["steel"] }
 reovim-runtime = { path = "../runtime", features = ["steel"] }
 reovim-state = { path = "../state", features = ["steel"] }
+reovim-ui = { path = "../ui", features = ["steel"] }
 steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 xdiff = { path = "../xdiff" }
 
 [dev-dependencies]
 reovim-lua = { path = "../lua" }
-reovim-ui = { path = "../ui" }

@@ -83,7 +83,7 @@ pub(crate) unsafe fn reovim_show_popupmenu(state: i32, active: bool, select: boo
 /// Eap is optional Native exarg storage, menu is live, offsets and mutable globals
 /// match the Native ABI. Saved storage is a caller-owned save_state_T, and host
 /// services follow the original save/restore and callback lifetime contracts.
-pub(crate) unsafe fn reovim_execute_menu(
+pub unsafe fn reovim_execute_menu(
     eap: *const c_void,
     menu: *mut Menu,
     mut index: i32,

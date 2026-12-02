@@ -527,7 +527,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
     }
 }
 
-pub(crate) unsafe fn do_cmdline(
+pub unsafe fn do_cmdline(
     cmdline: *mut u8,
     getter: Option<Getter>,
     cookie: *mut c_void,

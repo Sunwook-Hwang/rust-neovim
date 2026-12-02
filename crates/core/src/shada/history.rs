@@ -105,7 +105,7 @@ pub(super) struct Entry {
 #[repr(C)]
 pub(super) struct Node {
     pub(super) entry: Entry,
-    pub(super) next: *mut Node,
+    pub next: *mut Node,
     prev: *mut Node,
 }
 #[repr(C)]

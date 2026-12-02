@@ -18,7 +18,7 @@ use core::ptr;
 
 use crate::ffi::libc_ext::snprintf;
 
-pub(crate) unsafe extern "C" fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
+pub unsafe extern "C" fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
     unsafe {
         let path = *super::retired::cache_host().main;
         let mut result = arena_array(arena, path.size);
@@ -86,7 +86,7 @@ unsafe extern "C" fn reovim_runtime_get_named_common(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_runtime_get_named(
+pub unsafe extern "C" fn reovim_runtime_get_named(
     lua: bool,
     patterns: Array,
     all: bool,

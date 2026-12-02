@@ -76,7 +76,7 @@ pub(crate) unsafe extern "C" fn reserve_index(state: *mut DecorState) {
         push_slot(&raw mut (*state).indices);
     }
 }
-pub(crate) unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
+pub unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
     unsafe { meta(buffer, index as usize) }
 }
 /// `ns_in_win` (static inline in `api/extmark.h`).
@@ -135,7 +135,7 @@ pub(crate) unsafe extern "C" fn put_dict(dict: *mut ApiDict, key: *const u8, val
     }
 }
 /// `CSTR_TO_ARENA_OBJ(arena, text)`.
-pub(crate) unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiObject {
+pub unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiObject {
     unsafe {
         ApiObject {
             kind: 4,

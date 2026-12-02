@@ -6,7 +6,7 @@ use core::ffi::c_void;
 use core::mem::{self, ManuallyDrop};
 use core::ptr;
 /// `offsetof(buf_T, b_mod_xlines)`.
-pub(crate) const BUF_MOD_XLINES: usize = 284;
+pub const BUF_MOD_XLINES: usize = 284;
 /// `offsetof(expand_T, xp_buf)`.
 pub(crate) const XP_BUF: usize = 120;
 /// `sizeof(((expand_T *)0)->xp_buf)`.

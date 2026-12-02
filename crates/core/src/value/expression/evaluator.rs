@@ -941,7 +941,7 @@ pub struct FuncExec {
     doesrange: *mut bool,
     evaluate: bool,
     pub(crate) partial: *mut Partial,
-    pub(crate) selfdict: *mut Dict,
+    pub selfdict: *mut Dict,
     basetv: *mut Value,
     found_var: bool,
 }
@@ -3162,8 +3162,8 @@ evaluation!(f_luaeval, reovim_f_luaeval, (e: *const EvaluatorHost, args: *mut Va
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Position {
-    line: i32,
-    column: i32,
+    pub line: i32,
+    pub column: i32,
     added: i32,
 }
 evaluation!(list2fpos, reovim_list2fpos, (e: *const EvaluatorHost, arg: *mut Value, position: *mut Position, number: *mut i32, wanted: *mut i32, charcol: bool) -> i32, {
@@ -5279,7 +5279,7 @@ impl EvaluatorHost {
     }
 }
 
-pub(crate) mod direct {
+pub mod direct {
     use super::{List, reovim_get_copyID, reovim_set_vim_var_list, reovim_set_vim_var_string};
 
     pub(crate) unsafe fn get_copy_id() -> i32 {
@@ -5290,7 +5290,7 @@ pub(crate) mod direct {
         unsafe { reovim_set_vim_var_list(crate::host_tables::evaluator(), index, list) }
     }
 
-    pub(crate) unsafe fn set_vim_var_string(index: i32, string: *const u8, len: isize) {
+    pub unsafe fn set_vim_var_string(index: i32, string: *const u8, len: isize) {
         unsafe { reovim_set_vim_var_string(crate::host_tables::evaluator(), index, string, len) }
     }
 }

@@ -636,11 +636,11 @@ impl EvaluatorHost {
         &raw mut compat_hashtab
     }
     #[inline(always)]
-    pub(crate) fn global_dict(&self) -> *mut Dict {
+    pub fn global_dict(&self) -> *mut Dict {
         &raw mut globvardict
     }
     #[inline(always)]
-    pub(crate) fn vim_dict(&self) -> *mut Dict {
+    pub fn vim_dict(&self) -> *mut Dict {
         &raw mut vimvardict
     }
     #[inline(always)]
@@ -868,7 +868,7 @@ impl VarRuntimeHost {
         &raw const crate::value::window::retired::reovim_window_control_host
     }
     #[inline(always)]
-    pub(crate) fn evaluator(&self) -> *const EvaluatorHost {
+    pub fn evaluator(&self) -> *const EvaluatorHost {
         &raw const reovim_evaluator_host
     }
     #[inline(always)]

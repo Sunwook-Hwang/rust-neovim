@@ -45,7 +45,11 @@ fn main() {
         None
     };
 
-    let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&core_src_dir);
+    let ui_lib_rs = manifest_dir.join("../ui/src/lib.rs");
+    let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan_with_extra(
+        &core_src_dir,
+        &[ui_lib_rs.as_path()],
+    );
     let code = match api_model.as_ref() {
         Some(model) => {
             build_codegen::api_steel::render_steel_api_bindings_rs_with_resolver(model, &resolver)

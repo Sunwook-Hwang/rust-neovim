@@ -36,7 +36,7 @@ pub(crate) unsafe fn last_window(h: &WindowHost, window: *mut c_void) -> bool {
     }
 }
 control!(reovim_min_rows,(tab:*mut c_void)->i32,h,{min_rows(h,tab)});
-pub(crate) unsafe fn min_rows(h: &WindowHost, tab: *mut c_void) -> i32 {
+pub unsafe fn min_rows(h: &WindowHost, tab: *mut c_void) -> i32 {
     unsafe {
         if (*h.first_win()).is_null() {
             return 2;
@@ -165,6 +165,6 @@ pub(crate) unsafe fn win_enter(window: *mut c_void, sync: bool) {
     unsafe { reovim_win_enter(window, sync, crate::host_tables::window_control()) }
 }
 
-pub(crate) unsafe fn win_valid(window: *mut c_void) -> bool {
+pub unsafe fn win_valid(window: *mut c_void) -> bool {
     unsafe { reovim_win_valid(window, crate::host_tables::window_control()) }
 }

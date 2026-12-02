@@ -5,12 +5,13 @@ pub(crate) use reovim_base::{key_trace, utf8};
 #[cfg(feature = "steel")]
 pub(crate) use reovim_state::upcalls_l8_l9;
 pub(crate) use reovim_state::{
-    allocation, api, autocmd, codec, command, completion, cursor, decoration, decoration_provider,
-    diff, environment, event, ex_eval, ffi, filesystem, fold, format, foundations, garray, hashtab,
-    highlight_group, host_tables, input, keycodes, linematch, logging, maps, message, os_shell,
-    os_time, paths, profile_retired, regex, runtime, runtime_rs, screen, script, spell, startup,
-    storage, text, text_unicode, ui, value,
+    allocation, autocmd, codec, command, completion, cursor, decoration, decoration_provider, diff,
+    environment, event, ex_eval, ffi, filesystem, fold, format, foundations, garray, hashtab,
+    highlight_group, input, keycodes, linematch, logging, maps, message, os_shell, os_time, paths,
+    profile_retired, regex, runtime, runtime_rs, script, spell, startup, storage, text,
+    text_unicode, value,
 };
+pub(crate) use reovim_ui::{api, host_tables, screen, ui};
 
 pub mod mpack {
     pub(crate) use reovim_state::mpack::*;

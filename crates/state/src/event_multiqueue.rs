@@ -91,7 +91,7 @@ pub struct Event {
 }
 #[repr(C)]
 pub struct Node {
-    next: *mut Node,
+    pub next: *mut Node,
     previous: *mut Node,
 }
 #[repr(C)]

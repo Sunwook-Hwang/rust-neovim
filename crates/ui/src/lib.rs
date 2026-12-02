@@ -6,18 +6,51 @@ pub(crate) use reovim_base::{
     text_unicode, unicode, utf8, utf8proc,
 };
 pub(crate) use reovim_state::{
-    api, arglist, autocmd, command, completion, compositor, cursor, decoration,
-    decoration_provider, decoration_retired, diff, drawline, environment, event, extmark, ffi,
-    filesystem, fold, format, foundations, fuzzy, grid, highlight, highlight_group, host_tables,
-    input, linematch, logging, marktree, matches, menu, message, mpack, options, os_shell, os_time,
-    popupmenu, profile, profile_retired, quickfix, regex, runtime, runtime_rs, screen, script,
-    search, signs, spell, startup, statusline, storage, syntax, tag, text, ui, upcalls,
-    upcalls_l6_grid, upcalls_l6_ui, value, viml,
+    arglist, autocmd, command, completion, cursor, decoration, decoration_lifecycle,
+    decoration_provider, decoration_retired, diff, environment, event, ex_eval, extmark, ffi,
+    fileio, filesystem, fold, format, foundations, fuzzy, highlight, highlight_group, input,
+    linematch, logging, marktree, matches, menu, message, mpack, options, os_proc, os_shell,
+    os_time, profile, profile_retired, quickfix, regex, runtime, runtime_rs, script, search, shada,
+    signs, spell, startup, storage, syntax, tag, text, upcalls, upcalls_l6_api, upcalls_l6_grid,
+    upcalls_l6_screen, upcalls_l6_ui, upcalls_l8_l9, value, version, viml,
 };
 
+pub mod host_tables {
+    pub use reovim_state::host_tables::*;
+
+    pub fn api_helpers() -> *const crate::api::helpers::Host {
+        &raw const crate::api::helpers::reovim_api_helpers_host
+    }
+
+    pub fn ui() -> *const crate::ui::UiHost {
+        (&raw const crate::ui::retired::reovim_ui_host).cast()
+    }
+
+    pub unsafe fn compositor() -> *const crate::compositor::CompositorHost {
+        (&raw const crate::compositor::retired::reovim_compositor_host).cast()
+    }
+
+    pub unsafe fn grid() -> *const crate::grid::controller::Host {
+        &raw const crate::grid::retired::reovim_grid_host
+    }
+
+    pub unsafe fn screen() -> *const crate::screen::ScreenHost {
+        (&raw const crate::screen::retired::reovim_screen_host).cast()
+    }
+}
+
+pub mod api;
+pub mod compositor;
+pub mod drawline;
+pub mod grid;
 pub mod help_native;
+pub mod popupmenu;
+pub mod screen;
+pub mod statusline;
+pub mod terminal;
 pub mod terminfo;
 pub mod tui;
+pub mod ui;
 pub mod ui_client;
 
 /// Link-time downcall shims for `tui` and `ui_client` (called by `reovim-state`).
@@ -173,5 +206,43 @@ pub mod upcall_exports {
             // SAFETY: Caller owns the `Option<Vec<u8>>` slot at `out`.
             unsafe { *out = Some(tag) };
         }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l6g_comp_syn_init")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {
+        // SAFETY: Caller invokes during editor startup after compositor init.
+        unsafe { crate::compositor::ui_comp_syn_init() }
+    }
+    #[unsafe(export_name = "reovim_upcall_l6g_terminal_init")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {
+        // SAFETY: Caller invokes during editor startup.
+        unsafe { crate::terminal::reovim_terminal_init() }
+    }
+    #[unsafe(export_name = "reovim_upcall_l6g_terminal_teardown")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {
+        // SAFETY: Caller invokes during editor teardown.
+        unsafe { crate::terminal::reovim_terminal_teardown() }
+    }
+    #[unsafe(export_name = "reovim_upcall_l6g_terminal_receive")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_receive(
+        term: *mut c_void,
+        data: *const u8,
+        len: usize,
+    ) {
+        // SAFETY: Caller passes valid terminal handle and byte slice.
+        unsafe { crate::terminal::reovim_terminal_receive(term.cast(), data, len) }
+    }
+    #[unsafe(export_name = "reovim_upcall_l6g_terminal_set_state")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_set_state(
+        term: *mut c_void,
+        suspended: bool,
+    ) {
+        // SAFETY: Caller passes valid terminal handle.
+        unsafe { crate::terminal::reovim_terminal_set_state(term.cast(), suspended) }
+    }
+    #[unsafe(export_name = "reovim_upcall_l6u_c_hl_group_set")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(name: ApiString, id: i64) {
+        // SAFETY: Caller passes valid `ApiString` highlight group name.
+        unsafe { crate::ui::retired::ui_call_hl_group_set(name, id) }
     }
 }

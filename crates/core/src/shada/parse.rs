@@ -13,9 +13,9 @@ use crate::{
 use core::mem;
 #[repr(C)]
 struct Vector<T> {
-    size: usize,
+    pub size: usize,
     capacity: usize,
-    items: *mut T,
+    pub items: *mut T,
 }
 #[repr(C)]
 struct MarkDict {

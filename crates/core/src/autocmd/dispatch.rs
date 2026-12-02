@@ -126,7 +126,7 @@ export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
  if crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){0}else{1}
 });
 
-pub(crate) unsafe fn is_autocmd_blocked() -> bool {
+pub unsafe fn is_autocmd_blocked() -> bool {
     unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
 }
 

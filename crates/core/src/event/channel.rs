@@ -20,7 +20,10 @@ use crate::{
     script::api_object::{
         ApiArray as Array, ApiData, ApiDict, ApiObject as Object, ApiPair, ApiString as String,
     },
-    terminal::{reovim_terminal_receive, reovim_terminal_set_state},
+    upcalls_l6_grid::{
+        reovim_upcall_l6g_terminal_receive as reovim_terminal_receive,
+        reovim_upcall_l6g_terminal_set_state as reovim_terminal_set_state,
+    },
     value::{
         self, Callback, Dict, List, Payload, Value,
         abi_types::{CallbackReader as Reader, SavedEvent},
@@ -72,17 +75,17 @@ const WATCHER_ADDRESS: usize = 0;
 const LIST_LEN: isize = -3;
 const CHAN_OPEN: i32 = 24;
 const CHAN_INFO: i32 = 23;
-pub(crate) const ID: usize = 0;
-pub(crate) const INTERNAL_CB: usize = 32;
-pub(crate) const INTERNAL_CLOSED: usize = 36;
-pub(crate) const DETACH: usize = 1753;
-pub(crate) const RPC_OFFSET: usize = 1760;
-pub(crate) const TERM: usize = 1848;
-pub(crate) const NO_REF: i32 = -2;
+pub const ID: usize = 0;
+pub const INTERNAL_CB: usize = 32;
+pub const INTERNAL_CLOSED: usize = 36;
+pub const DETACH: usize = 1753;
+pub const RPC_OFFSET: usize = 1760;
+pub const TERM: usize = 1848;
+pub const NO_REF: i32 = -2;
 pub(crate) const WINDOWS: bool = cfg!(windows);
 pub(crate) const DEBUG: bool = false;
 pub type Host = u8;
-pub(crate) mod channel_hf {
+pub mod channel_hf {
     use super::{
         super::{
             libuv_proc, libuv_proc_host, multiqueue as q, proc_host, rpc_channel as rpc,
@@ -112,7 +115,7 @@ pub(crate) mod channel_hf {
         &raw const crate::value::typval_retired::reovim_value_host
     }
     #[inline(always)]
-    pub(crate) fn rpc() -> *const rpc::Host {
+    pub fn rpc() -> *const rpc::Host {
         &raw const rpc::retired::reovim_rpc_channel_host
     }
     #[inline(always)]
@@ -251,7 +254,7 @@ unsafe fn set(r: *mut Reader) -> bool {
 unsafe fn rpc_state(ch: Channel, _h: &Host) -> *mut rpc::State {
     unsafe { ch.byte_add(RPC_OFFSET).cast() }
 }
-pub(crate) unsafe fn find(id: u64, _h: &Host) -> Channel {
+pub unsafe fn find(id: u64, _h: &Host) -> Channel {
     unsafe {
         let p = maps::reovim_map_ref(
             channel_hf::channels(),

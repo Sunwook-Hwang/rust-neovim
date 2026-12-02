@@ -19,12 +19,12 @@ pub mod lifecycle;
 pub mod lookup;
 pub(crate) mod option_retired;
 mod refs;
-pub(crate) mod retired;
+pub mod retired;
 pub mod startup;
 pub mod strings;
 
 #[allow(dead_code)]
-pub(crate) mod ids {
+pub mod ids {
     include!(concat!(env!("OUT_DIR"), "/option_ids.rs"));
 }
 
@@ -2125,7 +2125,7 @@ unsafe fn option_index(h: &OptionHost, option: *mut c_void) -> i32 {
             / OPTION_SIZE as isize) as i32
     }
 }
-pub(crate) unsafe fn option_variable(h: &OptionHost, index: i32, flags: i32) -> *mut c_void {
+pub unsafe fn option_variable(h: &OptionHost, index: i32, flags: i32) -> *mut c_void {
     unsafe {
         option_scope_variable(
             h,

@@ -123,7 +123,7 @@ pub(in crate::completion) unsafe fn reovim_api_indirect_reovim_metadata_string(
 
 // Values of the original C expressions (the test checks each one against C).
 /// `EXPAND_*` (cmdexpand_defs.h).
-pub(crate) const EXPAND_NOTHING: i32 = 0;
+pub const EXPAND_NOTHING: i32 = 0;
 pub(in crate::completion) const EXPAND_COMMANDS: i32 = 1;
 const EXPAND_FILES: i32 = 2;
 const EXPAND_DIRECTORIES: i32 = 3;
@@ -136,7 +136,7 @@ pub(in crate::completion) const EXPAND_USER_NARGS: i32 = 24;
 pub(in crate::completion) const EXPAND_USER_COMPLETE: i32 = 25;
 pub(in crate::completion) const EXPAND_USER_DEFINED: i32 = 30;
 pub(in crate::completion) const EXPAND_USER_LIST: i32 = 31;
-pub(crate) const EXPAND_USER_LUA: i32 = 32;
+pub const EXPAND_USER_LUA: i32 = 32;
 pub(in crate::completion) const EXPAND_USER_ADDR_TYPE: i32 = 43;
 const EXPAND_SHELLCMDLINE: i32 = 57;
 pub(in crate::completion) const EXPAND_UNSUCCESSFUL: i32 = -2;
@@ -187,11 +187,11 @@ const WSP_BOT: i32 = 16;
 const WSP_BELOW: i32 = 64;
 const WSP_ABOVE: i32 = 128;
 /// `UC_BUFFER` (usercmd.h), `LUA_NOREF`, `CMD_USER`, `CMD_USER_BUF`, `CMD_SIZE`, `CMD_map`.
-pub(crate) const UC_BUFFER: i32 = 1;
-pub(crate) const LUA_NOREF: i32 = -2;
-pub(crate) const CMD_USER: i32 = -1;
-pub(crate) const CMD_USER_BUF: i32 = -2;
-pub(crate) const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
+pub const UC_BUFFER: i32 = 1;
+pub const LUA_NOREF: i32 = -2;
+pub const CMD_USER: i32 = -1;
+pub const CMD_USER_BUF: i32 = -2;
+pub const CMD_SIZE: i32 = crate::EX_COMMAND_COUNT;
 const CMD_map: i32 = 275;
 /// `K_SPECIAL`, `KS_SPECIAL`, `KE_FILLER`, `DOCMD_VERBOSE|DOCMD_NOWAIT|DOCMD_KEYTYPED`.
 pub(in crate::completion) const K_SPECIAL: u8 = 128;
@@ -205,9 +205,9 @@ pub(in crate::completion) const IOSIZE: usize = 1025;
 pub(in crate::completion) const HLF_D: i32 = 5;
 pub(in crate::completion) const HLF_8: i32 = 1;
 /// `offsetof(buf_T,b_ucmds)`.
-pub(crate) const BUF_UCMDS: usize = 7680;
+pub const BUF_UCMDS: usize = 7680;
 /// Modifier flag masks (replaces `ModifierHost.flags`).
-pub(crate) const MODIFIER_FLAGS: [i32; 14] = [
+pub const MODIFIER_FLAGS: [i32; 14] = [
     CMOD_BROWSE,
     CMOD_CONFIRM,
     CMOD_HIDE,
@@ -224,10 +224,9 @@ pub(crate) const MODIFIER_FLAGS: [i32; 14] = [
     CMOD_ERRSILENT,
 ];
 /// Modifier split masks (replaces `ModifierHost.splits`).
-pub(crate) const MODIFIER_SPLITS: [i32; 6] =
-    [WSP_ABOVE, WSP_BELOW, WSP_BOT, WSP_TOP, WSP_VERT, WSP_HOR];
+pub const MODIFIER_SPLITS: [i32; 6] = [WSP_ABOVE, WSP_BELOW, WSP_BOT, WSP_TOP, WSP_VERT, WSP_HOR];
 /// Attribute flag masks (replaces `AttributeHost.masks`).
-pub(crate) const ATTRIBUTE_MASKS: [u32; 13] = [
+pub const ATTRIBUTE_MASKS: [u32; 13] = [
     EX_BANG,
     EX_REGSTR,
     EX_KEEPSCRIPT,
@@ -243,7 +242,7 @@ pub(crate) const ATTRIBUTE_MASKS: [u32; 13] = [
     EX_XFILE,
 ];
 /// Attribute context/address constants (replaces `AttributeHost.contexts`).
-pub(crate) const ATTRIBUTE_CONTEXTS: [i32; 7] = [
+pub const ATTRIBUTE_CONTEXTS: [i32; 7] = [
     ADDR_NONE,
     ADDR_LINES,
     ADDR_OTHER,

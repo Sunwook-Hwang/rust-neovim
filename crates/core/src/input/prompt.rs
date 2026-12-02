@@ -7,11 +7,11 @@ pub(crate) mod retired;
 #[repr(C)]
 pub struct PromptHost(pub u8);
 
-pub(crate) mod prompt_hf {
+pub mod prompt_hf {
     use super::super::{buffer::BufferHost, os::OsHost};
     use crate::startup::globals_retired as globals;
     #[inline(always)]
-    pub(crate) fn buffers() -> *const BufferHost {
+    pub fn buffers() -> *const BufferHost {
         &raw const crate::input::buffer::retired::reovim_input_buffer_host
     }
     #[inline(always)]

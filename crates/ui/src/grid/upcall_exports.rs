@@ -16,7 +16,7 @@ macro_rules! upcall_export {
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             // SAFETY: Caller obeys target L6 ABI contract; static hosts are singletons.
             unsafe { $body }
         }
@@ -24,7 +24,7 @@ macro_rules! upcall_export {
     ($name:ident, ($($arg:ident : $ty:ty),* $(,)?), $body:expr) => {
         #[unsafe(export_name = stringify!($name))]
         #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) {
             // SAFETY: Caller obeys target L6 ABI contract; static hosts are singletons.
             unsafe { $body }
         }

@@ -45,6 +45,10 @@ impl DirectSymbolIndex {
     }
 
     pub fn scan(src_root: &Path) -> Self {
+        Self::scan_with_extra(src_root, &[])
+    }
+
+    pub fn scan_with_extra(src_root: &Path, extra_libs: &[&Path]) -> Self {
         let mut reachable = BTreeMap::new();
         let state_rs = src_root.join("state.rs");
         let lib_rs = if state_rs.exists() {
@@ -57,6 +61,12 @@ impl DirectSymbolIndex {
         }
         reachable.insert(lib_rs.clone(), "crate".to_owned());
         walk_pub_mods(&lib_rs, "", &mut reachable);
+        for extra in extra_libs {
+            if extra.is_file() {
+                reachable.insert((*extra).to_path_buf(), "crate".to_owned());
+                walk_pub_mods(extra, "", &mut reachable);
+            }
+        }
         // Include globals moved into `crates/base` (re-exported at `crate::startup::globals_retired`).
         let core_globals = src_root.join("startup/globals_retired.rs");
         if !core_globals.is_file() {

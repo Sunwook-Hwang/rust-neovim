@@ -196,7 +196,7 @@ pub struct KeymapEntry {
 }
 macro_rules! export {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$_h:ident,$body:block) => {
-        pub(crate) unsafe fn $name($($arg:$typ),*) -> $ret {
+        pub unsafe fn $name($($arg:$typ),*) -> $ret {
             unsafe { $body }
         }
     };

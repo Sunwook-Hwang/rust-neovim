@@ -61,7 +61,7 @@ impl FuzzyHost {
         (&raw const crate::value::typval_retired::reovim_value_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn arrays(&self) -> *const ArrayHost {
+    pub fn arrays(&self) -> *const ArrayHost {
         &raw const crate::foundations::garray_retired::reovim_array_host
     }
     #[inline(always)]

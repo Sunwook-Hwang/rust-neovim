@@ -1801,19 +1801,19 @@ pub(crate) unsafe fn tv_copy(from: *const Value, to: *mut Value) {
     unsafe { reovim_tv_copy(crate::host_tables::value(), from, to) }
 }
 
-pub(crate) unsafe fn tv_dict_add_nr(d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32 {
+pub unsafe fn tv_dict_add_nr(d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32 {
     unsafe { reovim_tv_dict_add_nr(crate::host_tables::value(), d, key, len, number) }
 }
 
-pub(crate) unsafe fn tv_dict_find(d: *const Dict, key: *const u8, len: isize) -> *mut DictItem {
+pub unsafe fn tv_dict_find(d: *const Dict, key: *const u8, len: isize) -> *mut DictItem {
     unsafe { reovim_tv_dict_find(crate::host_tables::value(), d, key, len) }
 }
 
-pub(crate) unsafe fn tv_dict_set_keys_readonly(d: *mut Dict) {
+pub unsafe fn tv_dict_set_keys_readonly(d: *mut Dict) {
     unsafe { reovim_tv_dict_set_keys_readonly(crate::host_tables::value(), d) }
 }
 
-pub(crate) unsafe fn tv_list_alloc(len: isize) -> *mut List {
+pub unsafe fn tv_list_alloc(len: isize) -> *mut List {
     unsafe { reovim_tv_list_alloc(crate::host_tables::value(), len) }
 }
 
@@ -1821,11 +1821,11 @@ pub(crate) unsafe fn tv_list_append_allocated_string(l: *mut List, string: *mut 
     unsafe { reovim_tv_list_append_allocated_string(crate::host_tables::value(), l, string) }
 }
 
-pub(crate) unsafe fn tv_list_append_list(l: *mut List, inner: *mut List) {
+pub unsafe fn tv_list_append_list(l: *mut List, inner: *mut List) {
     unsafe { reovim_tv_list_append_list(crate::host_tables::value(), l, inner) }
 }
 
-pub(crate) unsafe fn tv_list_append_string(l: *mut List, s: *const u8, len: isize) {
+pub unsafe fn tv_list_append_string(l: *mut List, s: *const u8, len: isize) {
     unsafe { reovim_tv_list_append_string(crate::host_tables::value(), l, s, len) }
 }
 

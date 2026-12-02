@@ -3484,7 +3484,7 @@ pub(crate) unsafe fn update_screen() -> i32 {
 }
 mod consts;
 pub mod retired;
-pub(crate) mod upcall_exports;
+pub mod upcall_exports;
 pub(crate) use consts::*;
 
 use crate::compositor::retired::reovim_compositor_host as CH;

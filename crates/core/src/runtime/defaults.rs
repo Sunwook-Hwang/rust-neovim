@@ -10,7 +10,7 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 
-pub(crate) unsafe extern "C" fn reovim_get_lib_dir() -> *mut u8 {
+pub unsafe extern "C" fn reovim_get_lib_dir() -> *mut u8 {
     unsafe {
         if **(&raw const crate::startup::globals_retired::default_lib_dir).cast::<*const u8>() != 0
             && reovim_os_isdir(

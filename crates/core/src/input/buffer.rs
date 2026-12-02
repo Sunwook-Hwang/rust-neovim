@@ -21,7 +21,7 @@ pub(crate) const READ_ONLY: i32 = 1;
 pub(crate) const NONBLOCKING: i32 = 128;
 #[repr(C)]
 pub struct BufferHost(pub u8);
-pub(crate) use retired::buffer_hf;
+pub use retired::buffer_hf;
 impl BufferHost {
     #[inline]
     pub(crate) unsafe fn format_number(&self, out: *mut u8, capacity: usize, number: i32) -> i32 {
@@ -1626,7 +1626,7 @@ export!(reovim_f_getchar,(arguments:*mut crate::value::Value,result:*mut crate::
 export!(reovim_f_getcharstr,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,false,h);});
 export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).data.number= *buffer_hf::modifiers() as i64;});
 
-pub(crate) unsafe fn ins_char_typebuf(character: i32, modifiers: i32, ignore: bool) -> i32 {
+pub unsafe fn ins_char_typebuf(character: i32, modifiers: i32, ignore: bool) -> i32 {
     unsafe {
         reovim_ins_char_typebuf(
             character,
@@ -1637,11 +1637,11 @@ pub(crate) unsafe fn ins_char_typebuf(character: i32, modifiers: i32, ignore: bo
     }
 }
 
-pub(crate) unsafe fn map_execute_lua(may_repeat: bool, discard: bool) -> bool {
+pub unsafe fn map_execute_lua(may_repeat: bool, discard: bool) -> bool {
     unsafe { reovim_map_execute_lua(may_repeat, discard, crate::input::hosts::input_buffer()) }
 }
 
-pub(crate) unsafe fn merge_modifiers(character: i32, modifiers: *mut i32) -> i32 {
+pub unsafe fn merge_modifiers(character: i32, modifiers: *mut i32) -> i32 {
     unsafe { reovim_merge_modifiers(character, modifiers, crate::input::hosts::input_buffer()) }
 }
 
@@ -1649,11 +1649,11 @@ pub(crate) unsafe fn open_scriptin(name: *mut u8) -> bool {
     unsafe { reovim_open_scriptin(name, crate::input::hosts::input_buffer()) }
 }
 
-pub(crate) unsafe fn paste_repeat(count: i32) {
+pub unsafe fn paste_repeat(count: i32) {
     unsafe { reovim_paste_repeat(count, crate::input::hosts::input_buffer()) }
 }
 
-pub(crate) unsafe fn ungetchars(length: i32) {
+pub unsafe fn ungetchars(length: i32) {
     unsafe { reovim_ungetchars(length, crate::input::hosts::input_buffer()) }
 }
 

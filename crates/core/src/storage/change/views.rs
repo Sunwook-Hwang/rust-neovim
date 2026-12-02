@@ -246,7 +246,7 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32, host: *
     }
 }
 
-pub(crate) unsafe fn changed_lines(
+pub unsafe fn changed_lines(
     b: *mut c_void,
     line: i32,
     col: i32,

@@ -229,7 +229,7 @@ pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
 }
 /// # Safety
 /// Path and Native tree follow menu_find's submenu-only lookup contract.
-pub(crate) unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
+pub unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
     unsafe {
         let allocation = &raw const retired::reovim_allocation_host;
         let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();

@@ -511,7 +511,7 @@ impl ExceptionHost {
 
 impl LifecycleHost {
     #[inline(always)]
-    pub(crate) fn primitive(&self) -> *const ExceptionHost {
+    pub fn primitive(&self) -> *const ExceptionHost {
         &raw const reovim_ex_exception_host
     }
     #[inline(always)]

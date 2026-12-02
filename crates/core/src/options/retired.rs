@@ -9,7 +9,7 @@
 //! expressions.
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
-pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
+pub use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::FormatArg::{self, Signed, Str};
 use crate::message::{semsg_fmt, smsg_fmt};
 use crate::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
@@ -348,7 +348,7 @@ pub(crate) unsafe extern "C" fn u_undo_and_forget(a0: i32, a1: bool) -> bool {
 pub(crate) unsafe extern "C" fn vim_isprintc(a0: i32) -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc(a0) }
 }
-pub(crate) unsafe extern "C" fn vim_iswordc(a0: i32) -> bool {
+pub unsafe extern "C" fn vim_iswordc(a0: i32) -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc(a0) }
 }
 pub(crate) unsafe extern "C" fn vim_strsize(a0: *const u8) -> i32 {
@@ -1606,7 +1606,7 @@ pub(crate) static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
 
 /// `*(WinConfig *)config = WIN_CONFIG_INIT;`: zero except `bufpos.lnum = -1`, `focusable`,
 /// `mouse`, `zindex = kZIndexFloatDefault` and `_cmdline_offset = INT_MAX`.
-pub(crate) unsafe extern "C" fn init_window_config(config: *mut c_void) {
+pub unsafe extern "C" fn init_window_config(config: *mut c_void) {
     unsafe {
         let base = config.cast::<u8>();
         ptr::write_bytes(base, 0, 480);
@@ -2362,7 +2362,7 @@ impl OptionHost {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn breakat_flags(&self) -> *mut u8 {
+    pub fn breakat_flags(&self) -> *mut u8 {
         (&raw mut breakat_flags).cast()
     }
     #[inline(always)]
@@ -2436,11 +2436,11 @@ impl OptionHost {
         (&raw mut IObuff).cast()
     }
     #[inline(always)]
-    pub(crate) fn window_border(&self) -> *mut *mut u8 {
+    pub fn window_border(&self) -> *mut *mut u8 {
         (&raw mut p_winborder).cast()
     }
     #[inline(always)]
-    pub(crate) fn popup_border(&self) -> *mut *mut u8 {
+    pub fn popup_border(&self) -> *mut *mut u8 {
         (&raw mut p_pumborder).cast()
     }
     #[inline(always)]
@@ -2497,11 +2497,11 @@ impl OptionHost {
         (&raw mut current_sctx).cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn arabic_shape(&self) -> *const i32 {
+    pub fn arabic_shape(&self) -> *const i32 {
         (&raw const p_arshape).cast()
     }
     #[inline(always)]
-    pub(crate) fn terminal_bidi(&self) -> *const i32 {
+    pub fn terminal_bidi(&self) -> *const i32 {
         (&raw const p_tbidi).cast()
     }
     #[inline(always)]
@@ -2533,7 +2533,7 @@ impl OptionHost {
         (&raw const reovim_mbyte_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdline_offsets(&self) -> *const usize {
+    pub fn cmdline_offsets(&self) -> *const usize {
         CMDLINE_OFFSETS.as_ptr()
     }
     #[inline(always)]
@@ -2602,7 +2602,7 @@ impl OptionHost {
     }
     #[cfg(not(test))]
     #[inline(always)]
-    pub(crate) fn unicode_property(&self) -> crate::unicode::Property {
+    pub fn unicode_property(&self) -> crate::unicode::Property {
         crate::value::mbyte::retired::reovim_unicode_property
     }
     #[cfg(test)]

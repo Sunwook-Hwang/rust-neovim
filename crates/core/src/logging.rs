@@ -122,7 +122,7 @@ pub unsafe fn log_fmt(
     }
 }
 
-pub(crate) unsafe fn log_fmt_raw(
+pub unsafe fn log_fmt_raw(
     level: i32,
     context: *const u8,
     function: *const u8,

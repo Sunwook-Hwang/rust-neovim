@@ -2,7 +2,6 @@
 #![allow(clippy::missing_safety_doc)]
 
 pub use reovim_base::allocation;
-pub mod api;
 pub mod arglist;
 pub mod autocmd;
 pub use reovim_base::codec;
@@ -18,14 +17,13 @@ pub mod event;
 pub mod event_multiqueue;
 pub mod extmark;
 pub mod ffi;
-mod fileio;
+pub mod fileio;
 pub mod filesystem;
 pub mod fold;
 pub mod format;
 pub mod foundations;
 pub mod fuzzy;
 pub use reovim_base::grapheme;
-pub mod grid;
 pub use reovim_base::hashtab;
 pub mod highlight;
 pub mod host_tables;
@@ -41,7 +39,7 @@ pub mod menu;
 pub mod mpack;
 pub mod options;
 mod os_libcall;
-mod os_proc;
+pub mod os_proc;
 #[cfg(unix)]
 mod os_pty;
 pub mod os_shell;
@@ -59,7 +57,7 @@ pub mod regex;
 pub use reovim_base::render;
 pub mod script;
 pub mod search;
-mod shada;
+pub mod shada;
 pub mod signs;
 pub mod spell;
 pub mod startup;
@@ -71,7 +69,7 @@ pub use reovim_base::text_unicode;
 pub use reovim_base::unicode;
 pub use reovim_base::utf8;
 pub use reovim_base::utf8proc;
-mod version;
+pub mod version;
 
 pub use reovim_base::hash::{reovim_hash_hash, reovim_hash_hash_len};
 
@@ -90,15 +88,6 @@ pub mod highlight_group;
 
 pub mod runtime;
 pub mod runtime_rs;
-pub mod screen;
-
-pub mod ui;
-
-pub mod compositor;
-
-pub mod drawline;
-
-pub mod statusline;
 
 pub mod profile;
 pub mod profile_retired;
@@ -109,11 +98,34 @@ pub mod ex_eval;
 
 pub mod storage;
 
-pub mod popupmenu;
-
 pub mod message;
 
-mod terminal;
+/// Defines `cfg(test)` link stubs for upcalls whose real definitions live in upper crates, so
+/// `cargo test -p reovim-state` links. A stub returns the all-zero value of its return type; a
+/// `singleton` stub returns a pointer to its own zeroed cell, like the real singleton accessors.
+#[cfg(test)]
+macro_rules! upcall_link_test_stubs {
+    () => {};
+    (singleton $n:ident() -> *mut $t:ty; $($rest:tt)*) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub(crate) unsafe extern "C-unwind" fn $n() -> *mut $t {
+            static mut CELL: [u64; 8] = [0; 8];
+            (&raw mut CELL).cast()
+        }
+        crate::upcall_link_test_stubs! { $($rest)* }
+    };
+    ($n:ident($($t:ty),*) $(-> $r:ty)?; $($rest:tt)*) => {
+        #[unsafe(export_name = stringify!($n))]
+        #[allow(non_snake_case)]
+        pub(crate) unsafe extern "C-unwind" fn $n($(_: $t),*) $(-> $r)? {
+            // SAFETY: stub return types are plain C data (ints, bools, raw pointers, POD structs).
+            unsafe { core::mem::zeroed() }
+        }
+        crate::upcall_link_test_stubs! { $($rest)* }
+    };
+}
+#[cfg(test)]
+pub(crate) use upcall_link_test_stubs;
 
 mod upcall_checks_l2;
 mod upcall_checks_l2_storage;
@@ -122,10 +134,6 @@ mod upcall_checks_l4_eval;
 mod upcall_checks_l5_cursor;
 mod upcall_checks_l5_edit;
 mod upcall_checks_l5_input;
-mod upcall_checks_l6_api;
-mod upcall_checks_l6_grid;
-mod upcall_checks_l6_screen;
-mod upcall_checks_l6_ui;
 pub mod upcall_exports_l0;
 pub mod upcall_exports_l2;
 pub mod upcall_exports_l3;
@@ -139,7 +147,7 @@ pub(crate) mod upcalls_l5_edit;
 pub(crate) mod upcalls_l5_input;
 pub mod upcalls_l6_api;
 pub mod upcalls_l6_grid;
-pub(crate) mod upcalls_l6_screen;
+pub mod upcalls_l6_screen;
 pub mod upcalls_l6_ui;
 pub mod upcalls_l8_l9;
 

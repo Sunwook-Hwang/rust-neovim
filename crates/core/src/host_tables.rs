@@ -10,10 +10,6 @@ use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::value::normal_mode::retired::reovim_normal_mode_host;
 
 // Direct root host table pointers.
-pub fn api_helpers() -> *const crate::api::helpers::Host {
-    &raw const crate::api::helpers::reovim_api_helpers_host
-}
-
 pub fn autocmd_context() -> *const crate::autocmd::context::ContextHost {
     &raw const crate::autocmd::retired::reovim_autocmd_context_host
 }
@@ -114,10 +110,6 @@ pub fn storage_view() -> *const crate::storage::change::views::ViewHost {
     &raw const crate::storage::change::retired::reovim_storage_view_host
 }
 
-pub fn ui() -> *const crate::ui::UiHost {
-    (&raw const crate::ui::retired::reovim_ui_host).cast()
-}
-
 pub fn unpacker() -> *const crate::event::unpacker::Host {
     unsafe { crate::event::unpacker::native_host() }
 }
@@ -147,10 +139,6 @@ pub unsafe fn command_boundary() -> *const crate::completion::boundary::Boundary
     &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host
 }
 
-pub unsafe fn compositor() -> *const crate::compositor::CompositorHost {
-    (&raw const crate::compositor::retired::reovim_compositor_host).cast()
-}
-
 pub unsafe fn decode() -> *const crate::value::decode::DecodeHost {
     &raw const crate::value::decode::json::retired::reovim_decode_host
 }
@@ -165,10 +153,6 @@ pub unsafe fn ex_setting() -> *const crate::command::settings::SettingHost {
 
 pub unsafe fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {
     unsafe { (*evaluator()).gc() }
-}
-
-pub unsafe fn grid() -> *const crate::grid::controller::Host {
-    &raw const crate::grid::retired::reovim_grid_host
 }
 
 pub unsafe fn highlight_core() -> *const crate::highlight::core::Host {
@@ -197,10 +181,6 @@ pub unsafe fn provider() -> *const crate::value::expression::evaluator::provider
 
 pub unsafe fn register() -> *const crate::input::register::RegisterHost {
     &raw const crate::input::register::retired::reovim_register_host
-}
-
-pub unsafe fn screen() -> *const crate::screen::ScreenHost {
-    (&raw const crate::screen::retired::reovim_screen_host).cast()
 }
 
 pub unsafe fn state() -> *const crate::input::state::StateHost {

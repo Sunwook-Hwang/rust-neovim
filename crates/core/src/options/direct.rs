@@ -362,7 +362,7 @@ impl OptionHost {
         unsafe { crate::upcalls_l3::reovim_upcall_l3_spell_compile_cap(synblock) }
     }
     #[inline]
-    pub(crate) unsafe fn clear_error(&self, err: *mut ApiError) {
+    pub unsafe fn clear_error(&self, err: *mut ApiError) {
         unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(err) }
     }
     #[inline]
@@ -419,7 +419,7 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn cmdline_arena_array(
+    pub unsafe fn cmdline_arena_array(
         &self,
         arena: *mut crate::script::api_object::UiArena,
         size: usize,
@@ -1609,7 +1609,7 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn cmdline_arena_finish(
+    pub unsafe fn cmdline_arena_finish(
         &self,
         arena: *mut crate::script::api_object::UiArena,
     ) -> *mut c_void {
@@ -1619,7 +1619,7 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn cmdline_arena_free(&self, memory: *mut c_void) {
+    pub unsafe fn cmdline_arena_free(&self, memory: *mut c_void) {
         unsafe {
             crate::allocation::reovim_arena_mem_free(
                 memory.cast(),

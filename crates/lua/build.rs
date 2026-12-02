@@ -67,7 +67,11 @@ fn main() {
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let state_src = manifest_dir.join("../core/src");
-    let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&state_src);
+    let ui_lib_rs = manifest_dir.join("../ui/src/lib.rs");
+    let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan_with_extra(
+        &state_src,
+        &[ui_lib_rs.as_path()],
+    );
 
     // 1. lua_modules.rs
     let runtime_lua_vim = manifest_dir.join("../../runtime/lua/vim");

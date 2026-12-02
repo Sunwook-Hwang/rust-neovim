@@ -1,16 +1,19 @@
 //! Version messages, column-major argument lists, and the startup introduction.
 use crate::{
     allocation::{xfree, xmalloc},
-    grid::{line_flush as grid_line_flush, line_puts as grid_line_puts},
     highlight_group::boundary::{syn_id2attr, syn_name2id},
     message::{reovim_msg_ext_set_kind, reovim_msg_puts},
     os_shell::message_host,
     os_shell::utfc_ptr2len,
     storage::buffer::is_empty as buf_is_empty,
     text::vim_strsize,
-    ui::has as ui_has,
     upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc as plain_vgetc,
+    upcalls_l6_grid::{
+        reovim_upcall_l6g_grid_line_flush as grid_line_flush,
+        reovim_upcall_l6g_grid_line_puts as grid_line_puts,
+    },
     upcalls_l6_screen::reovim_upcall_l6s_clear as screenclear,
+    upcalls_l6_ui::reovim_upcall_l6u_has as ui_has,
     utf8::reovim_utf_ptr2char as utf_ptr2char,
     value::window::one_window_native as one_window,
 };

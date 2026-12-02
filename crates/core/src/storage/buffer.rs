@@ -40,11 +40,11 @@ impl Host {
         &raw const crate::value::window::reovim_window_host
     }
     #[inline(always)]
-    pub(crate) fn memline(&self) -> *const MemlineHost {
+    pub fn memline(&self) -> *const MemlineHost {
         &raw const super::memline::native::REOVIM_MEMLINE_HOST.0
     }
     #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
+    pub fn allocation(&self) -> *const AllocationHost {
         &raw const crate::foundations::memory_retired::reovim_allocation_host
     }
     #[inline(always)]
@@ -266,13 +266,7 @@ pub(crate) unsafe fn buf_is_empty(b: *mut c_void) -> bool {
     unsafe { reovim_buffer_empty(b, crate::host_tables::storage_buffer()) }
 }
 
-pub(crate) unsafe fn do_buffer(
-    action: i32,
-    start: i32,
-    direction: i32,
-    count: i32,
-    force: i32,
-) -> i32 {
+pub unsafe fn do_buffer(action: i32, start: i32, direction: i32, count: i32, force: i32) -> i32 {
     unsafe {
         reovim_buffer_dispatch(
             action,

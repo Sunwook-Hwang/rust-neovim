@@ -18,7 +18,7 @@ unsafe fn stack_pop<T: Copy, const N: usize>(stack: *mut Vector<T, N>) -> T {
 // Recovery macros retain Native invalid-state updates, including dead stores
 // after a branch has emitted its final highlight.
 #[allow(unused_assignments)]
-pub(crate) unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
+pub unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
     unsafe {
         let mut ast = Ast {
             error: Error {

@@ -6627,7 +6627,7 @@ unsafe fn text_screenpos(
     }
 }
 
-pub(crate) mod direct {
+pub mod direct {
     use super::*;
 
     pub(crate) unsafe fn buflist_findnr(number: i32) -> *mut c_void {
@@ -6686,7 +6686,7 @@ pub(crate) mod direct {
         unsafe { reovim_make_windows(count, vertical, crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn may_trigger_win_scrolled_resized() {
+    pub unsafe fn may_trigger_win_scrolled_resized() {
         unsafe { reovim_may_trigger_win_scrolled_resized(crate::host_tables::window()) }
     }
 

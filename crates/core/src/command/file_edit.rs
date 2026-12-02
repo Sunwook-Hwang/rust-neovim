@@ -44,7 +44,7 @@ fn id(index: usize) -> i32 {
 }
 /// # Safety
 /// Native buffer references are refreshed across autocmds. Offsets and signed option fields follow Native ABI; scrolloff retains the original option pointer throughout reentry.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
+pub unsafe extern "C-unwind" fn reovim_do_ecmd(
     number: i32,
     mut full: *mut u8,
     mut short: *mut u8,

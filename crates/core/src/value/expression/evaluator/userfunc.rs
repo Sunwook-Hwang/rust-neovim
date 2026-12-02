@@ -78,7 +78,7 @@ const FC_STEEL_REF: i32 = 0x1000;
 const FC_NATIVE_REF: i32 = 0x2000;
 
 impl Function {
-    pub(crate) fn script_ref(&self) -> Option<(crate::script::ScriptEngine, i32)> {
+    pub fn script_ref(&self) -> Option<(crate::script::ScriptEngine, i32)> {
         use crate::script::ScriptEngine;
         let engine = match self.flags & (FC_STEEL_REF | FC_NATIVE_REF) {
             FC_STEEL_REF => ScriptEngine::Steel,
@@ -1082,7 +1082,7 @@ function!(register_luafunc,reovim_user_register_luafunc,(h,lua:i32)->*mut u8,{
 
 /// # Safety
 /// The user-function host is initialized and this function takes ownership of `id`.
-pub(crate) unsafe fn register_script_ref(
+pub unsafe fn register_script_ref(
     h: &UserFunctionHost,
     engine: crate::script::ScriptEngine,
     id: i32,

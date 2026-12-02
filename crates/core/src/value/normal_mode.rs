@@ -34,10 +34,10 @@ mod ex_commands;
 pub(crate) mod ident;
 mod prefixes;
 mod replace;
-pub(crate) mod retired;
+pub mod retired;
 mod screen_motion;
-pub(crate) mod scrollbind;
-pub(crate) mod showcmd;
+pub mod scrollbind;
+pub mod showcmd;
 pub(crate) mod state;
 mod visual_commands;
 

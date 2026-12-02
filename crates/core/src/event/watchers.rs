@@ -233,15 +233,11 @@ export!(entry "signal_watcher_start", entry_signal_watcher_start, reovim_event_s
 export!(entry "signal_watcher_stop", entry_signal_watcher_stop, reovim_event_signal_signal_watcher_stop, signal_stop, (watcher: *mut c_void) -> ());
 export!(entry "signal_watcher_close", entry_signal_watcher_close, reovim_event_signal_signal_watcher_close, signal_close, (watcher: *mut c_void, callback: Option<TimeCallback>) -> ());
 
-pub(crate) unsafe fn time_watcher_init(
-    loop_: *mut c_void,
-    watcher: *mut c_void,
-    data: *mut c_void,
-) {
+pub unsafe fn time_watcher_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void) {
     unsafe { entry_time_watcher_init(loop_, watcher, data) }
 }
 
-pub(crate) unsafe fn time_watcher_start(
+pub unsafe fn time_watcher_start(
     watcher: *mut c_void,
     callback: TimeCallback,
     timeout: u64,
@@ -250,10 +246,10 @@ pub(crate) unsafe fn time_watcher_start(
     unsafe { entry_time_watcher_start(watcher, callback, timeout, repeat) }
 }
 
-pub(crate) unsafe fn time_watcher_stop(watcher: *mut c_void) {
+pub unsafe fn time_watcher_stop(watcher: *mut c_void) {
     unsafe { entry_time_watcher_stop(watcher) }
 }
 
-pub(crate) unsafe fn time_watcher_close(watcher: *mut c_void, callback: Option<TimeCallback>) {
+pub unsafe fn time_watcher_close(watcher: *mut c_void, callback: Option<TimeCallback>) {
     unsafe { entry_time_watcher_close(watcher, callback) }
 }

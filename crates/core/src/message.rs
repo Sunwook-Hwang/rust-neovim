@@ -4045,7 +4045,7 @@ export!(reovim_msgmore,(n:i32)->(),h,{more_lines(n,h)});
 export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8,h,{progress(text,id,status,highlight,history,trunc,h)});
 export!(reovim_do_autocmd_progress,(id:crate::script::api_object::ApiObject,message:Highlighted,data:*mut MessageData)->(),h,{progress_autocmd(id,message,data,h)});
 
-pub(crate) unsafe fn schedule_typed(
+pub unsafe fn schedule_typed(
     format: *const u8,
     args: *mut crate::value::Value,
     multiple: bool,

@@ -641,11 +641,11 @@ pub unsafe extern "C" fn reovim_viewport_layout(out: *mut usize, capacity: usize
     DATA.len()
 }
 
-pub(crate) unsafe fn set_topline(w: *mut c_void, n: i32) {
+pub unsafe fn set_topline(w: *mut c_void, n: i32) {
     unsafe { reovim_set_topline(w, n, crate::cursor::hosts::viewport()) }
 }
 
-pub(crate) unsafe fn validate_cursor(w: *mut c_void) {
+pub unsafe fn validate_cursor(w: *mut c_void) {
     unsafe { reovim_validate_cursor(w, crate::cursor::hosts::viewport()) }
 }
 

@@ -739,14 +739,14 @@ pub fn generate_options_from_lua_with_resolver(
 /// Renders `OUT_DIR/option_ids.rs`: `K_OPT_INVALID`, `K_OPT_<UPPER_FULL_NAME>`
 /// option indices matching `OPTIONS[idx]`, and `K_OPT_COUNT`.
 pub fn render_option_ids_rs(option_names: &[String]) -> String {
-    let mut code = String::from("pub(crate) const K_OPT_INVALID: i32 = -1;\n");
+    let mut code = String::from("pub const K_OPT_INVALID: i32 = -1;\n");
     for (idx, full_name) in option_names.iter().enumerate() {
         let upper = full_name.to_ascii_uppercase();
-        writeln!(code, "pub(crate) const K_OPT_{upper}: i32 = {idx};").unwrap();
+        writeln!(code, "pub const K_OPT_{upper}: i32 = {idx};").unwrap();
     }
     writeln!(
         code,
-        "pub(crate) const K_OPT_COUNT: usize = {};",
+        "pub const K_OPT_COUNT: usize = {};",
         option_names.len()
     )
     .unwrap();

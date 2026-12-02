@@ -394,7 +394,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(
 }
 /// # Safety
 /// Preview-window globals and option services retain Native split/entry contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
+pub unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
     undo: bool,
     host: *const PrintingHost,
 ) -> bool {

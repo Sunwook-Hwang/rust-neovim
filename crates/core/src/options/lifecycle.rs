@@ -26,7 +26,7 @@ pub(crate) const TITLE_INDEX: i32 = 324;
 /// `kOptIcon`
 pub(crate) const ICON_INDEX: i32 = 137;
 /// `kOptCmdheight`
-pub(crate) const COMMAND_HEIGHT_INDEX: i32 = 44;
+pub const COMMAND_HEIGHT_INDEX: i32 = 44;
 macro_rules! lifecycle {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety

@@ -11,7 +11,7 @@ use core::{ffi::c_void, mem, ptr};
 pub struct RangeHost(pub u8);
 impl RangeHost {
     #[inline(always)]
-    pub(crate) fn lookup(&self) -> *const LookupHost {
+    pub fn lookup(&self) -> *const LookupHost {
         &raw const super::ex_docmd_retired::reovim_ex_lookup_host
     }
     #[inline(always)]

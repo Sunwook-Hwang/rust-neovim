@@ -13,4 +13,5 @@ selftest = ["reovim-state/selftest"]
 [dependencies]
 reovim-base = { path = "../base" }
 reovim-state = { path = "../state" }
+reovim-ui = { path = "../ui" }
 reovim-lpeg = { path = "../lpeg" }

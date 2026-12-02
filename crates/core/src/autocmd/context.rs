@@ -535,7 +535,7 @@ pub unsafe fn aucmd_restbuf(save: *mut AutoCommandSave) {
     unsafe { reovim_autocmd_restore(save, crate::host_tables::autocmd_context()) }
 }
 
-pub(crate) unsafe fn is_aucmd_win(win: *mut c_void) -> bool {
+pub unsafe fn is_aucmd_win(win: *mut c_void) -> bool {
     unsafe { reovim_autocmd_is_window(win, crate::host_tables::autocmd_context()) }
 }
 

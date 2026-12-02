@@ -3,8 +3,8 @@ use super::*;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct StringValue {
-    pub(crate) value: *mut u8,
-    pub(crate) size: usize,
+    pub value: *mut u8,
+    pub size: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -17,48 +17,48 @@ pub struct Figure {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Variable {
-    pub(crate) scope: i32,
-    pub(crate) identifier: *const u8,
-    pub(crate) length: usize,
+    pub scope: i32,
+    pub identifier: *const u8,
+    pub length: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Environment {
-    pub(crate) identifier: *const u8,
-    pub(crate) length: usize,
+    pub identifier: *const u8,
+    pub length: usize,
 }
 #[repr(C)]
 pub union Data {
-    pub(crate) figure: Figure,
-    pub(crate) variable: Variable,
-    pub(crate) environment: Environment,
-    pub(crate) option: quoted::OptionToken,
-    pub(crate) comparison: quoted::Comparison,
-    pub(crate) scalar: i32,
-    pub(crate) colon: bool,
-    pub(crate) number: u64,
-    pub(crate) string: StringValue,
-    pub(crate) raw: [MaybeUninit<u64>; 3],
+    pub figure: Figure,
+    pub variable: Variable,
+    pub environment: Environment,
+    pub option: quoted::OptionToken,
+    pub comparison: quoted::Comparison,
+    pub scalar: i32,
+    pub colon: bool,
+    pub number: u64,
+    pub string: StringValue,
+    pub raw: [MaybeUninit<u64>; 3],
 }
 #[repr(C)]
 pub struct Node {
-    pub(crate) kind: i32,
-    pub(crate) children: *mut Node,
-    pub(crate) next: *mut Node,
-    pub(crate) start: Position,
-    pub(crate) length: usize,
-    pub(crate) data: Data,
+    pub kind: i32,
+    pub children: *mut Node,
+    pub next: *mut Node,
+    pub start: Position,
+    pub length: usize,
+    pub data: Data,
 }
 #[repr(C)]
 pub struct Error {
-    pub(crate) message: *const u8,
-    pub(crate) argument: *const u8,
-    pub(crate) length: i32,
+    pub message: *const u8,
+    pub argument: *const u8,
+    pub length: i32,
 }
 #[repr(C)]
 pub struct Ast {
-    pub(crate) error: Error,
-    pub(crate) root: *mut Node,
+    pub error: Error,
+    pub root: *mut Node,
 }
 /// # Safety
 /// Base is nonzero unless the original zero-value or zero-exponent shortcut applies.
@@ -98,7 +98,7 @@ pub(crate) unsafe fn reovim_viml_new_node(kind: i32) -> *mut Node {
 }
 /// # Safety
 /// AST is acyclic, owns all nodes and only string nodes own their data allocation.
-pub(crate) unsafe fn reovim_viml_free_ast(mut ast: Ast) {
+pub unsafe fn reovim_viml_free_ast(mut ast: Ast) {
     unsafe {
         let mut storage = MaybeUninit::<Vector<*mut *mut Node, 16>>::uninit();
         let stack = storage.as_mut_ptr();
@@ -351,8 +351,8 @@ mod diagnostics;
 pub use diagnostics::{reovim_viml_character_string, reovim_viml_token_string};
 
 mod parser;
-pub(crate) mod retired;
-pub(crate) use parser::reovim_viml_parse;
+pub mod retired;
+pub use parser::reovim_viml_parse;
 
 crate::foundations::layout!(
     reovim_parser_figure_layout,

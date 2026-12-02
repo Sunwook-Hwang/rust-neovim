@@ -52,7 +52,7 @@ pub(crate) const EX_ARGUMENT: usize = 0;
 pub(crate) const IO_CAPACITY: usize = 1025;
 #[repr(C)]
 pub struct InputHost(pub u8);
-pub(crate) use crate::foundations::cmdhist_retired::input_hf;
+pub use crate::foundations::cmdhist_retired::input_hf;
 
 impl InputHost {
     #[inline]

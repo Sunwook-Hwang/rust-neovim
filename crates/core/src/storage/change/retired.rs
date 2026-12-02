@@ -135,7 +135,7 @@ pub(super) unsafe extern "C-unwind" fn invalid_count(count: i32) {
 }
 /// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`. `b_marktree` is an
 /// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.
-pub(crate) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
+pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
     unsafe {
         let offset = views::B_MARKTREE;
         let tree = buffer.cast::<u8>().add(offset);

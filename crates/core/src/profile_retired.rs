@@ -21,7 +21,7 @@ pub(crate) unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 
 use crate::message::emsg;
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
 
-pub(crate) use crate::foundations::garray_retired::reovim_array_host;
+pub use crate::foundations::garray_retired::reovim_array_host;
 use crate::profile::report::{reovim_profile_command, reovim_profile_dump};
 use crate::runtime::retired::exestack;
 pub(crate) use crate::runtime::retired::{c_get_scriptname as get_scriptname, script_items};

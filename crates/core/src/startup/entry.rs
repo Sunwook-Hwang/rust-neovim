@@ -6,7 +6,6 @@ use super::{
     params::StartupParams as Params, remote, scan, windows,
 };
 use crate::{
-    compositor::ui_comp_syn_init,
     diff::windows::diff_win_options,
     environment::stdpaths::appname_is_valid,
     event::server::server_init,
@@ -34,6 +33,7 @@ use crate::{
         reovim_upcall_l5i_reg_default_name as get_default_register_name,
     },
     upcalls_l6_api::reovim_upcall_l6a_remote_ui_wait_for_attach as remote_ui_wait_for_attach,
+    upcalls_l6_grid::reovim_upcall_l6g_comp_syn_init as ui_comp_syn_init,
     upcalls_l6_screen::{
         reovim_upcall_l6s_default_grid_alloc as default_grid_alloc,
         reovim_upcall_l6s_screenclear as screenclear,

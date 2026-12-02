@@ -4262,10 +4262,10 @@ unsafe fn do_pending_operator(h: &OpsHost, cap: *mut c_void, old_col: i32, gui_y
 }
 export!(reovim_do_pending_operator,do_pending_operator,(cap:*mut c_void,old_col:i32,gui_yank:bool) -> ());
 
-pub(crate) mod direct {
+pub mod direct {
     use super::{c_void, reovim_clear_oparg};
 
-    pub(crate) unsafe fn clear_oparg(oap: *mut c_void) {
+    pub unsafe fn clear_oparg(oap: *mut c_void) {
         unsafe {
             reovim_clear_oparg(
                 oap,

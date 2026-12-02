@@ -2,7 +2,7 @@
 use core::ffi::{CStr, c_char, c_int};
 mod display;
 mod patchsets;
-pub(crate) mod retired;
+pub mod retired;
 
 use crate::ffi::libc_ext::atoi;
 

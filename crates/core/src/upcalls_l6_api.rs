@@ -30,7 +30,7 @@ type A = *mut Arena;
 type T = *mut Value;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    pub(crate) fn reovim_upcall_l6a_reovim_api_buffer_collect_native(
+    pub fn reovim_upcall_l6a_reovim_api_buffer_collect_native(
         b: V,
         n: usize,
         start: i32,
@@ -40,293 +40,264 @@ unsafe extern "C-unwind" {
         state: V,
         arena: A,
     );
-    pub(crate) fn reovim_upcall_l6a_call_script_ref(
+    pub fn reovim_upcall_l6a_call_script_ref(
         engine: ScriptEngine,
         id: i32,
         count: i32,
         args: T,
         result: T,
     );
-    pub(crate) fn reovim_upcall_l6a_direct_leaf(tv: *const Value) -> bool;
-    pub(crate) fn reovim_upcall_l6a_entry_object_to_vim(o: Object, tv: T, err: E);
-    pub(crate) fn reovim_upcall_l6a_output_control(context: V, kind: i32) -> bool;
-    pub(crate) fn reovim_upcall_l6a_output_leaf(context: V, tv: *const Value);
-    pub(crate) fn reovim_upcall_l6a_output_list_leaf(context: V, tv: *const Value);
-    pub(crate) fn reovim_upcall_l6a_output_numeric(context: V, kind: i32, number: i64) -> bool;
-    pub(crate) fn reovim_upcall_l6a_output_text(
-        context: V,
-        bytes: *const u8,
-        length: usize,
-    ) -> bool;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_object_to_vim_native(o: Object, tv: T, err: E);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(
+    pub fn reovim_upcall_l6a_direct_leaf(tv: *const Value) -> bool;
+    pub fn reovim_upcall_l6a_entry_object_to_vim(o: Object, tv: T, err: E);
+    pub fn reovim_upcall_l6a_output_control(context: V, kind: i32) -> bool;
+    pub fn reovim_upcall_l6a_output_leaf(context: V, tv: *const Value);
+    pub fn reovim_upcall_l6a_output_list_leaf(context: V, tv: *const Value);
+    pub fn reovim_upcall_l6a_output_numeric(context: V, kind: i32, number: i64) -> bool;
+    pub fn reovim_upcall_l6a_output_text(context: V, bytes: *const u8, length: usize) -> bool;
+    pub fn reovim_upcall_l6a_reovim_api_object_to_vim_native(o: Object, tv: T, err: E);
+    pub fn reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(
         o: *mut Object,
         tv: T,
         take: bool,
         err: E,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_vim_to_object_native(
+    pub fn reovim_upcall_l6a_reovim_api_vim_to_object_native(
         tv: T,
         arena: A,
         reuse: bool,
     ) -> Object;
     #[allow(improper_ctypes)]
-    pub(crate) fn reovim_upcall_l6a_output(context: V, event: *const Event) -> bool;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_dispatch_native(
+    pub fn reovim_upcall_l6a_output(context: V, event: *const Event) -> bool;
+    pub fn reovim_upcall_l6a_reovim_api_dispatch_native(
         name: *const u8,
         n: usize,
         err: E,
     ) -> Handler;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_create_namespace_native(name: String) -> i64;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_describe_ns_native(
+    pub fn reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
+    pub fn reovim_upcall_l6a_reovim_api_create_namespace_native(name: String) -> i64;
+    pub fn reovim_upcall_l6a_reovim_api_describe_ns_native(
         ns: i32,
         unknown: *const u8,
     ) -> *const u8;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_parse_virt_text(
+    pub fn reovim_upcall_l6a_reovim_api_parse_virt_text(
         chunks: Array,
         err: E,
         width: *mut i32,
     ) -> NativeVec<VirtChunk>;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
+    pub fn reovim_upcall_l6a_reovim_api_virt_text_to_array_native(
         vt: NativeVec<VirtChunk>,
         hl_name: bool,
         arena: A,
     ) -> Array;
-    pub(crate) fn reovim_upcall_l6a_KeyDict__shada_search_pat_get_field(
+    pub fn reovim_upcall_l6a_KeyDict__shada_search_pat_get_field(str_: *const u8, len: usize) -> V;
+    pub fn reovim_upcall_l6a_KeyDict__shada_mark_get_field(str_: *const u8, len: usize) -> V;
+    pub fn reovim_upcall_l6a_KeyDict__shada_register_get_field(str_: *const u8, len: usize) -> V;
+    pub fn reovim_upcall_l6a_KeyDict__shada_buflist_item_get_field(
         str_: *const u8,
         len: usize,
     ) -> V;
-    pub(crate) fn reovim_upcall_l6a_KeyDict__shada_mark_get_field(str_: *const u8, len: usize)
-    -> V;
-    pub(crate) fn reovim_upcall_l6a_KeyDict__shada_register_get_field(
-        str_: *const u8,
-        len: usize,
-    ) -> V;
-    pub(crate) fn reovim_upcall_l6a_KeyDict__shada_buflist_item_get_field(
-        str_: *const u8,
-        len: usize,
-    ) -> V;
-    pub(crate) fn reovim_upcall_l6a_handle_nvim_get_mode() -> Option<Dispatch>;
-    pub(crate) fn reovim_upcall_l6a_handle_nvim_paste() -> Option<Dispatch>;
-    pub(crate) fn reovim_upcall_l6a_handle_nvim_ui_try_resize() -> Option<Dispatch>;
-    pub(crate) fn reovim_upcall_l6a_hl_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
-    pub(crate) fn reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict: V, values: Dict, err: E)
-    -> bool;
-    pub(crate) fn reovim_upcall_l6a_api_clear_error(err: E);
-    pub(crate) fn reovim_upcall_l6a_api_free_dict(d: Dict);
-    pub(crate) fn reovim_upcall_l6a_api_free_object(o: Object);
-    pub(crate) fn reovim_upcall_l6a_api_free_string(s: String);
-    pub(crate) fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
-    pub(crate) fn reovim_upcall_l6a_entry_cstr_as_string(p: *const u8) -> String;
-    pub(crate) fn reovim_upcall_l6a_entry_find_buffer_by_handle(id: i32, e: E) -> V;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_api_clear_error_native(err: E);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_api_free_dict_native(d: Dict);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_api_free_object_native(o: Object);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_copy_array_native(a: Array, arena: A) -> Array;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_copy_dict_native(d: Dict, arena: A) -> Dict;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_copy_object_native(o: Object, arena: A) -> Object;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_cstr_as_string(p: *const u8) -> String;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_string_to_array_native(
+    pub fn reovim_upcall_l6a_handle_nvim_get_mode() -> Option<Dispatch>;
+    pub fn reovim_upcall_l6a_handle_nvim_paste() -> Option<Dispatch>;
+    pub fn reovim_upcall_l6a_handle_nvim_ui_try_resize() -> Option<Dispatch>;
+    pub fn reovim_upcall_l6a_hl_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
+    pub fn reovim_upcall_l6a_hl_cterm_dict_to_keydict(dict: V, values: Dict, err: E) -> bool;
+    pub fn reovim_upcall_l6a_api_clear_error(err: E);
+    pub fn reovim_upcall_l6a_api_free_dict(d: Dict);
+    pub fn reovim_upcall_l6a_api_free_object(o: Object);
+    pub fn reovim_upcall_l6a_api_free_string(s: String);
+    pub fn reovim_upcall_l6a_entry_api_metadata_raw() -> String;
+    pub fn reovim_upcall_l6a_entry_cstr_as_string(p: *const u8) -> String;
+    pub fn reovim_upcall_l6a_entry_find_buffer_by_handle(id: i32, e: E) -> V;
+    pub fn reovim_upcall_l6a_reovim_api_api_clear_error_native(err: E);
+    pub fn reovim_upcall_l6a_reovim_api_api_free_dict_native(d: Dict);
+    pub fn reovim_upcall_l6a_reovim_api_api_free_object_native(o: Object);
+    pub fn reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
+    pub fn reovim_upcall_l6a_reovim_api_copy_array_native(a: Array, arena: A) -> Array;
+    pub fn reovim_upcall_l6a_reovim_api_copy_dict_native(d: Dict, arena: A) -> Dict;
+    pub fn reovim_upcall_l6a_reovim_api_copy_object_native(o: Object, arena: A) -> Object;
+    pub fn reovim_upcall_l6a_reovim_api_cstr_as_string(p: *const u8) -> String;
+    pub fn reovim_upcall_l6a_reovim_api_string_to_array_native(
         s: String,
         crlf: bool,
         arena: A,
     ) -> Array;
-    pub(crate) fn reovim_upcall_l6a_entry_api_clear_error(err: E);
-    pub(crate) fn reovim_upcall_l6a_entry_api_free_object(o: Object);
-    pub(crate) fn reovim_upcall_l6a_entry_copy_object(o: Object, arena: A) -> Object;
-    pub(crate) fn reovim_upcall_l6a_copy_string(s: String, arena: A) -> String;
-    pub(crate) fn reovim_upcall_l6a_arena_array(arena: A, n: usize) -> Array;
-    pub(crate) fn reovim_upcall_l6a_arena_dict(arena: A, n: usize) -> Dict;
-    pub(crate) fn reovim_upcall_l6a_arena_string(arena: A, s: String) -> String;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_arena_dict(arena: A, n: usize) -> Dict;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: E) -> V;
-    pub(crate) fn reovim_upcall_l6a_api_set_error_str(err: E, kind: i32, text: *const u8);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_api_clear_error(value: E);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_api_free_array(value: Array);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_api_free_object(value: Object);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_api_free_string(value: String);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_api_set_sctx(id: u64) -> ScriptContext;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_arena_array(arena: A, size: usize) -> Array;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_arena_dict(arena: A, size: usize) -> Dict;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
+    pub fn reovim_upcall_l6a_entry_api_clear_error(err: E);
+    pub fn reovim_upcall_l6a_entry_api_free_object(o: Object);
+    pub fn reovim_upcall_l6a_entry_copy_object(o: Object, arena: A) -> Object;
+    pub fn reovim_upcall_l6a_copy_string(s: String, arena: A) -> String;
+    pub fn reovim_upcall_l6a_arena_array(arena: A, n: usize) -> Array;
+    pub fn reovim_upcall_l6a_arena_dict(arena: A, n: usize) -> Dict;
+    pub fn reovim_upcall_l6a_arena_string(arena: A, s: String) -> String;
+    pub fn reovim_upcall_l6a_reovim_api_arena_dict(arena: A, n: usize) -> Dict;
+    pub fn reovim_upcall_l6a_reovim_api_find_buffer_by_handle(id: i32, e: E) -> V;
+    pub fn reovim_upcall_l6a_api_set_error_str(err: E, kind: i32, text: *const u8);
+    pub fn reovim_upcall_l6a_reovim_api_direct_api_clear_error(value: E);
+    pub fn reovim_upcall_l6a_reovim_api_direct_api_free_array(value: Array);
+    pub fn reovim_upcall_l6a_reovim_api_direct_api_free_object(value: Object);
+    pub fn reovim_upcall_l6a_reovim_api_direct_api_free_string(value: String);
+    pub fn reovim_upcall_l6a_reovim_api_direct_api_set_sctx(id: u64) -> ScriptContext;
+    pub fn reovim_upcall_l6a_reovim_api_direct_arena_array(arena: A, size: usize) -> Array;
+    pub fn reovim_upcall_l6a_reovim_api_direct_arena_dict(arena: A, size: usize) -> Dict;
+    pub fn reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(
         id: u64,
         detach: bool,
         error: E,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_nvim_command(command: String, error: E);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
+    pub fn reovim_upcall_l6a_reovim_api_direct_nvim_command(command: String, error: E);
+    pub fn reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(
         listed: bool,
         scratch: bool,
         error: E,
     ) -> i32;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(
+    pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(
         id: u64,
         address: *mut u8,
         error: E,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
+    pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(
         id: u64,
         error: E,
         error_exit: bool,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(remote: V);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
+    pub fn reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(remote: V);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(
         text: String,
         arena: A,
         error: E,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(state: V);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(
-        state: V,
-        error: E,
-    );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(state: V);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(state: V, error: E);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error(
         error: E,
         kind: i32,
         text: *const u8,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(
         command: String,
         error: E,
     ) -> String;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(
         keys: *const u8,
         flags: *const u8,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error(error: E);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_highlight_id_error(error: E);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
         error: E,
         code: i32,
         key: *const u8,
         text: *const u8,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute(
-        error: E,
-        id: i64,
-    );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute(error: E, id: i64);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_hl_remote_define(
         remote: V,
         id: i64,
         rgb: HlAttrs,
         cterm: HlAttrs,
         info: Array,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(
         dict: *mut VimDict,
         name: *const u8,
         value: i64,
         error: E,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error(
         error: E,
         validation: bool,
         message: *const u8,
         argument: *const u8,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value(
         dict: Dict,
         result: T,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer(
         handle: i32,
         error: E,
     ) -> V;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(
         chunks: Array,
         id: *const u8,
         status: *const u8,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(
         text: *const u8,
         highlight: i32,
         check: bool,
         history: bool,
         clear: *mut bool,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_dictionary(
         arena: A,
         size: usize,
     ) -> Dict;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_metadata_string(
         arena: A,
         text: String,
     ) -> String;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error(
-        error: E,
-        text: *const u8,
-    );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_api_error(error: E, text: *const u8);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
         arena: A,
         size: usize,
     ) -> Dict;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_option_invalid_option_name(
         error: E,
         name: *const u8,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(tv: T, out: V);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(tv: T, out: V);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
         text: *const u8,
         out: V,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(
         ret: Object,
         default_true: bool,
         error: E,
     ) -> bool;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(
         error: E,
         kind: i32,
         text: *const u8,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_api_extmark_free_all_mem();
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_shutdown_remote_ui_free_all_mem();
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error(
         error: E,
         kind: i32,
         text: *const u8,
     );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_create_preview_buffer(
         error: E,
     ) -> i32;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(
-        handle: i32,
-    ) -> V;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(handle: i32) -> V;
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(
         handle: i32,
         error: E,
     ) -> V;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_preview_buffer(
         handle: i32,
         error: E,
     ) -> V;
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(
-        error: E,
-        last: bool,
-    );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error(
-        error: E,
-        handle: i32,
-    );
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter(state: V);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(state: V, error: E);
-    pub(crate) fn reovim_upcall_l6a_remote_ui_hl_group_set(ui: V, name: String, id: i64);
-    pub(crate) fn reovim_upcall_l6a_remote_ui_wait_for_attach();
-    pub(crate) fn reovim_upcall_l6a_nvim_set_hl(
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(error: E, last: bool);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_switch_error(error: E, handle: i32);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_enter(state: V);
+    pub fn reovim_upcall_l6a_reovim_api_indirect_reovim_window_try_leave(state: V, error: E);
+    pub fn reovim_upcall_l6a_remote_ui_hl_group_set(ui: V, name: String, id: i64);
+    pub fn reovim_upcall_l6a_remote_ui_wait_for_attach();
+    pub fn reovim_upcall_l6a_nvim_set_hl(
         id: u64,
         ns: i64,
         name: String,
         opts: *mut KeyHighlight,
         err: E,
     );
-    pub(crate) fn reovim_upcall_l6a_nvim_set_var(name: String, o: Object, err: E);
-    pub(crate) fn reovim_upcall_l6a_reovim_api_win_config_winborder(
+    pub fn reovim_upcall_l6a_nvim_set_var(name: String, o: Object, err: E);
+    pub fn reovim_upcall_l6a_reovim_api_win_config_winborder(
         c: *mut Config,
         value: *mut u8,
         e: E,
     ) -> bool;
-    pub(crate) fn reovim_upcall_l6a_dump_dispatch_stats();
+    pub fn reovim_upcall_l6a_dump_dispatch_stats();
     #[cfg(not(test))]
     pub fn reovim_upcall_l6a_help_escape_subject(
         word_ptr: *const u8,
@@ -356,4 +327,83 @@ mod help_test_stubs {
     ) {
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_resolve_tag(_: *mut Option<Vec<u8>>) {}
+}
+
+/// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
+#[cfg(test)]
+mod link_test_stubs {
+    #[allow(unused_imports)]
+    use super::*;
+    crate::upcall_link_test_stubs! {
+        reovim_upcall_l6a_KeyDict__shada_buflist_item_get_field(*const u8, usize) -> V;
+        reovim_upcall_l6a_KeyDict__shada_mark_get_field(*const u8, usize) -> V;
+        reovim_upcall_l6a_KeyDict__shada_register_get_field(*const u8, usize) -> V;
+        reovim_upcall_l6a_KeyDict__shada_search_pat_get_field(*const u8, usize) -> V;
+        reovim_upcall_l6a_api_clear_error(E);
+        reovim_upcall_l6a_api_free_dict(Dict);
+        reovim_upcall_l6a_api_free_string(String);
+        reovim_upcall_l6a_call_script_ref(ScriptEngine, i32, i32, T, T);
+        reovim_upcall_l6a_copy_string(String, A) -> String;
+        reovim_upcall_l6a_dump_dispatch_stats();
+        reovim_upcall_l6a_entry_api_clear_error(E);
+        reovim_upcall_l6a_entry_api_free_object(Object);
+        reovim_upcall_l6a_entry_copy_object(Object, A) -> Object;
+        reovim_upcall_l6a_entry_cstr_as_string(*const u8) -> String;
+        reovim_upcall_l6a_entry_find_buffer_by_handle(i32, E) -> V;
+        reovim_upcall_l6a_entry_object_to_vim(Object, T, E);
+        reovim_upcall_l6a_handle_nvim_get_mode() -> Option<Dispatch>;
+        reovim_upcall_l6a_handle_nvim_paste() -> Option<Dispatch>;
+        reovim_upcall_l6a_handle_nvim_ui_try_resize() -> Option<Dispatch>;
+        reovim_upcall_l6a_hl_cterm_dict_to_keydict(V, Dict, E) -> bool;
+        reovim_upcall_l6a_hl_dict_to_keydict(V, Dict, E) -> bool;
+        reovim_upcall_l6a_reovim_api_api_clear_error_native(E);
+        reovim_upcall_l6a_reovim_api_api_free_dict_native(Dict);
+        reovim_upcall_l6a_reovim_api_api_free_object_native(Object);
+        reovim_upcall_l6a_reovim_api_api_metadata_native() -> Object;
+        reovim_upcall_l6a_reovim_api_buffer_collect_native(V, usize, i32, i32, bool, *mut Array, V, A);
+        reovim_upcall_l6a_reovim_api_copy_array_native(Array, A) -> Array;
+        reovim_upcall_l6a_reovim_api_copy_object_native(Object, A) -> Object;
+        reovim_upcall_l6a_reovim_api_create_anonymous_namespace_native() -> i32;
+        reovim_upcall_l6a_reovim_api_create_namespace_native(String) -> i64;
+        reovim_upcall_l6a_reovim_api_cstr_as_string(*const u8) -> String;
+        reovim_upcall_l6a_reovim_api_describe_ns_native(i32, *const u8) -> *const u8;
+        reovim_upcall_l6a_reovim_api_direct_api_clear_error(E);
+        reovim_upcall_l6a_reovim_api_direct_api_free_array(Array);
+        reovim_upcall_l6a_reovim_api_direct_api_free_object(Object);
+        reovim_upcall_l6a_reovim_api_direct_api_free_string(String);
+        reovim_upcall_l6a_reovim_api_direct_arena_array(A, usize) -> Array;
+        reovim_upcall_l6a_reovim_api_direct_nvim__chan_set_detach(u64, bool, E);
+        reovim_upcall_l6a_reovim_api_direct_nvim_command(String, E);
+        reovim_upcall_l6a_reovim_api_direct_nvim_create_buf(bool, bool, E) -> i32;
+        reovim_upcall_l6a_reovim_api_direct_remote_ui_connect(u64, *mut u8, E);
+        reovim_upcall_l6a_reovim_api_direct_remote_ui_disconnect(u64, E, bool);
+        reovim_upcall_l6a_reovim_api_direct_remote_ui_flush_pending_data(V);
+        reovim_upcall_l6a_reovim_api_dispatch_native(*const u8, usize, E) -> Handler;
+        reovim_upcall_l6a_reovim_api_indirect_reovim_buffer_paste(String, A, E);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_enter(V);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_command_try_leave(V, E);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_error(E, i32, *const u8);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_ctx_execute(String, E) -> String;
+        reovim_upcall_l6a_reovim_api_indirect_reovim_evaluator_input_feed(*const u8, *const u8);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(E, i32, *const u8, *const u8);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_job_set_variable(*mut VimDict, *const u8, i64, E);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value(Dict, T);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(Array, *const u8, *const u8);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(*const u8, i32, bool, bool, *mut bool);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(A, usize) -> Dict;
+        reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(T, V);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(*const u8, V);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_provider_bool(Object, bool, E) -> bool;
+        reovim_upcall_l6a_reovim_api_indirect_reovim_rpc_error(E, i32, *const u8);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_unpacker_error(E, i32, *const u8);
+        reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_api_window(i32) -> V;
+        reovim_upcall_l6a_reovim_api_indirect_reovim_window_find_for_float(i32, E) -> V;
+        reovim_upcall_l6a_reovim_api_indirect_reovim_window_float_error(E, bool);
+        reovim_upcall_l6a_reovim_api_object_to_vim_native(Object, T, E);
+        reovim_upcall_l6a_reovim_api_object_to_vim_take_luaref_native(*mut Object, T, bool, E);
+        reovim_upcall_l6a_reovim_api_parse_virt_text(Array, E, *mut i32) -> NativeVec<VirtChunk>;
+        reovim_upcall_l6a_reovim_api_string_to_array_native(String, bool, A) -> Array;
+        reovim_upcall_l6a_reovim_api_vim_to_object_native(T, A, bool) -> Object;
+        reovim_upcall_l6a_reovim_api_win_config_winborder(*mut Config, *mut u8, E) -> bool;
+    }
 }

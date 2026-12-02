@@ -35,7 +35,7 @@ pub struct Node {
     token: Token,
     position: usize,
     key: i32,
-    data: [NodeData; 2],
+    pub data: [NodeData; 2],
 }
 #[repr(C)]
 pub struct TokenBuffer {

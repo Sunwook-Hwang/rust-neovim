@@ -212,7 +212,7 @@ unsafe impl Sync for BufferHost {}
 pub static reovim_input_buffer_host: BufferHost = BufferHost(0);
 
 #[allow(unused_unsafe, dead_code)]
-pub(crate) mod buffer_hf {
+pub mod buffer_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn mouse() -> *const crate::cursor::mouse::Host {
@@ -227,7 +227,7 @@ pub(crate) mod buffer_hf {
         &raw const reovim_input_host
     }
     #[inline(always)]
-    pub(crate) fn state() -> *const crate::input::state::StateHost {
+    pub fn state() -> *const crate::input::state::StateHost {
         &raw const reovim_state_host
     }
     #[inline(always)]
@@ -303,7 +303,7 @@ pub(crate) mod buffer_hf {
         (&raw mut crate::startup::globals_retired::redo_VIsual_busy).cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn type_buffer() -> *mut TypeBuffer {
+    pub fn type_buffer() -> *mut TypeBuffer {
         (&raw mut crate::startup::globals_retired::typebuf).cast::<TypeBuffer>()
     }
     #[inline(always)]
@@ -315,7 +315,7 @@ pub(crate) mod buffer_hf {
         (&raw mut noremapbuf_init).cast()
     }
     #[inline(always)]
-    pub(crate) fn filled() -> *mut bool {
+    pub fn filled() -> *mut bool {
         (&raw mut crate::startup::globals_retired::typebuf_was_filled).cast::<bool>()
     }
     #[inline(always)]
@@ -476,7 +476,7 @@ pub(crate) mod buffer_hf {
         s(c"E22: Scripts nested too deep")
     }
     #[inline(always)]
-    pub(crate) fn message_scroll() -> *mut i32 {
+    pub fn message_scroll() -> *mut i32 {
         (&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>()
     }
     #[inline(always)]

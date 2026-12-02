@@ -114,7 +114,7 @@ pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_sleep(ms: u64) {
+pub unsafe extern "C" fn reovim_os_sleep(ms: u64) {
     os::sleep_ms(ms.min(u64::from(u32::MAX)) as u32)
 }
 

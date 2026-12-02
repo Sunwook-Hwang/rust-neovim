@@ -29,7 +29,7 @@ unsafe fn bytes(out: *mut *mut u8, value: &[u8]) {
     }
 }
 #[inline]
-pub(crate) unsafe fn uint(out: *mut *mut u8, value: u32) {
+pub unsafe fn uint(out: *mut *mut u8, value: u32) {
     unsafe {
         if value > 65535 {
             byte(out, 0xce);

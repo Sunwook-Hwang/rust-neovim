@@ -175,10 +175,10 @@ unsafe fn at<T>(base: *mut c_void, offset: usize) -> *mut T {
 
 // The 74 static callbacks of eval/window.c, in source order.
 
-pub(crate) unsafe extern "C" fn reovim_window_aucmd(w: *mut c_void) -> bool {
+pub unsafe extern "C" fn reovim_window_aucmd(w: *mut c_void) -> bool {
     unsafe { is_aucmd_win(w) }
 }
-pub(crate) unsafe extern "C" fn reovim_window_block(block: bool) {
+pub unsafe extern "C" fn reovim_window_block(block: bool) {
     unsafe {
         if block {
             block_autocmds();
@@ -214,7 +214,7 @@ pub(crate) unsafe extern "C" fn reovim_window_folding(
 ) -> bool {
     unsafe { hasFolding(w, line, start, end) }
 }
-pub(crate) unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
+pub unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
     unsafe { terminal_check_size(terminal) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_viewport_margins(p: *mut c_void) {
@@ -244,7 +244,7 @@ pub(crate) unsafe extern "C" fn reovim_window_hide_grid(grid: i32) {
 pub(crate) unsafe extern "C" fn reovim_window_copy_loclist(old: *mut c_void, new: *mut c_void) {
     unsafe { copy_loclist_stack(old, new) }
 }
-pub(crate) unsafe extern "C" fn reovim_window_buffer_changed(b: *mut c_void) -> bool {
+pub unsafe extern "C" fn reovim_window_buffer_changed(b: *mut c_void) -> bool {
     unsafe { bufIsChanged(b) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_set_buffer_ref(r: *mut c_void, b: *mut c_void) {
@@ -276,7 +276,7 @@ pub(crate) unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
         *at::<*mut c_void>(v, KV_ITEMS) = ptr::null_mut();
     }
 }
-pub(crate) unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
+pub unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
     unsafe {
         p.cast::<u8>().write_bytes(0, CONFIG_SIZE);
         *at::<i32>(p, CONFIG_BUFPOS_LNUM) = -1;
@@ -444,7 +444,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *m
         *at::<crate::value::abi_types::MarkView>(mark, FMARK_VIEW) = view;
     }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_didset_options(w: *mut c_void, valid: bool) {
+pub unsafe extern "C" fn reovim_buffer_didset_options(w: *mut c_void, valid: bool) {
     unsafe { didset_window_options(w, valid) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_iconv_native(
@@ -481,19 +481,16 @@ pub(crate) unsafe extern "C" fn reovim_buffer_resolve_shortcut(name: *mut u8) ->
 pub(crate) unsafe extern "C" fn reovim_buffer_check_arg_index(window: *mut c_void) {
     unsafe { check_arg_idx(window) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_prep_buffer(
-    context: *mut c_void,
-    buffer: *mut c_void,
-) {
+pub unsafe extern "C" fn reovim_buffer_prep_buffer(context: *mut c_void, buffer: *mut c_void) {
     unsafe { aucmd_prepbuf(context, buffer) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_restore_buffer(context: *mut c_void) {
+pub unsafe extern "C" fn reovim_buffer_restore_buffer(context: *mut c_void) {
     unsafe { aucmd_restbuf(context) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_get_line(buffer: *mut c_void, line: i32) -> *mut u8 {
+pub unsafe extern "C" fn reovim_buffer_get_line(buffer: *mut c_void, line: i32) -> *mut u8 {
     unsafe { ml_get_buf(buffer, line) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_get_line_len(buffer: *mut c_void, line: i32) -> i32 {
+pub unsafe extern "C" fn reovim_buffer_get_line_len(buffer: *mut c_void, line: i32) -> i32 {
     unsafe { ml_get_buf_len(buffer, line) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_builder_extend(
@@ -555,7 +552,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_file_pattern(
 ) -> *mut u8 {
     unsafe { file_pat_to_reg_pat(pattern, end, ptr::null_mut(), 0) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_apply_event(
+pub unsafe extern "C" fn reovim_buffer_apply_event(
     event: i32,
     name: *mut u8,
     buffer: *mut c_void,
@@ -638,7 +635,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> 
 pub(crate) unsafe extern "C" fn reovim_buffer_messages_ui() -> bool {
     unsafe { ui_has(UI_MESSAGES) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_terminal_running(terminal: *mut c_void) -> bool {
+pub unsafe extern "C" fn reovim_buffer_terminal_running(terminal: *mut c_void) -> bool {
     unsafe { terminal_running(terminal) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_list_format_time(
@@ -1183,7 +1180,7 @@ pub(crate) unsafe extern "C" fn end_visual_mode() {
 pub(crate) unsafe extern "C" fn fix_fname(a0: *const u8) -> *mut u8 {
     unsafe { crate::paths::retired::entry_fix_fname(a0) }
 }
-pub(crate) unsafe extern "C" fn reset_VIsual_and_resel() {
+pub unsafe extern "C" fn reset_VIsual_and_resel() {
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_reset_visual_and_resel() }
 }
 use crate::upcalls_l2::reovim_upcall_l2_diff_clear as diff_clear;
@@ -1316,19 +1313,19 @@ pub static REOVIM_WINDOW_HOST: WindowHost = WindowHost(0);
 
 impl WindowHost {
     #[inline(always)]
-    pub(crate) const fn win_cursor(&self) -> usize {
+    pub const fn win_cursor(&self) -> usize {
         crate::value::window::WIN_CURSOR
     }
     #[inline(always)]
-    pub(crate) fn values(&self) -> *const crate::value::ValueHost {
+    pub fn values(&self) -> *const crate::value::ValueHost {
         (&raw const reovim_value_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_win(&self) -> *mut *mut c_void {
+    pub fn current_win(&self) -> *mut *mut c_void {
         (&raw mut curwin).cast()
     }
     #[inline(always)]
-    pub(crate) fn first_win(&self) -> *mut *mut c_void {
+    pub fn first_win(&self) -> *mut *mut c_void {
         (&raw mut firstwin).cast()
     }
     #[inline(always)]
@@ -1340,39 +1337,39 @@ impl WindowHost {
         (&raw mut prevwin).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_tab(&self) -> *mut *mut c_void {
+    pub fn current_tab(&self) -> *mut *mut c_void {
         (&raw mut curtab).cast()
     }
     #[inline(always)]
-    pub(crate) fn first_tab(&self) -> *mut *mut c_void {
+    pub fn first_tab(&self) -> *mut *mut c_void {
         (&raw mut first_tabpage).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_buf(&self) -> *mut *mut c_void {
+    pub fn current_buf(&self) -> *mut *mut c_void {
         (&raw mut curbuf).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_win(&self) -> *mut *mut c_void {
+    pub fn command_win(&self) -> *mut *mut c_void {
         (&raw mut cmdwin_win).cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_active(&self) -> *mut bool {
+    pub fn visual_active(&self) -> *mut bool {
         (&raw mut VIsual_active).cast()
     }
     #[inline(always)]
-    pub(crate) fn acd(&self) -> *const i32 {
+    pub fn acd(&self) -> *const i32 {
         (&raw const p_acd).cast()
     }
     #[inline(always)]
-    pub(crate) fn visual(&self) -> *mut crate::value::mbyte::Position {
+    pub fn visual(&self) -> *mut crate::value::mbyte::Position {
         (&raw mut VIsual).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdwin_type(&self) -> *const i32 {
+    pub fn cmdwin_type(&self) -> *const i32 {
         (&raw const cmdwin_type).cast()
     }
     #[inline(always)]
-    pub(crate) fn topframe(&self) -> *mut *mut c_void {
+    pub fn topframe(&self) -> *mut *mut c_void {
         (&raw mut topframe).cast()
     }
     #[inline(always)]
@@ -1380,7 +1377,7 @@ impl WindowHost {
         (&raw const p_wmh).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_height(&self) -> *const i64 {
+    pub fn command_height(&self) -> *const i64 {
         (&raw const p_ch).cast()
     }
     #[inline(always)]
@@ -1392,11 +1389,11 @@ impl WindowHost {
         (&raw const Rows).cast()
     }
     #[inline(always)]
-    pub(crate) fn winbar(&self) -> *const *mut u8 {
+    pub fn winbar(&self) -> *const *mut u8 {
         (&raw const p_wbr).cast()
     }
     #[inline(always)]
-    pub(crate) fn columns(&self) -> *const i32 {
+    pub fn columns(&self) -> *const i32 {
         (&raw const Columns).cast()
     }
     #[inline(always)]
@@ -1408,11 +1405,11 @@ impl WindowHost {
         (&raw mut redraw_cmdline).cast()
     }
     #[inline(always)]
-    pub(crate) fn split_below(&self) -> *const i32 {
+    pub fn split_below(&self) -> *const i32 {
         (&raw const p_sb).cast()
     }
     #[inline(always)]
-    pub(crate) fn split_right(&self) -> *const i32 {
+    pub fn split_right(&self) -> *const i32 {
         (&raw const p_spr).cast()
     }
     #[inline(always)]
@@ -1472,11 +1469,11 @@ impl WindowHost {
         (&raw const cmdmod).wrapping_byte_add(CMOD_SPLIT).cast()
     }
     #[inline(always)]
-    pub(crate) fn first_buffer(&self) -> *mut *mut c_void {
+    pub fn first_buffer(&self) -> *mut *mut c_void {
         (&raw mut firstbuf).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdwin_old_win(&self) -> *mut *mut c_void {
+    pub fn cmdwin_old_win(&self) -> *mut *mut c_void {
         (&raw mut cmdwin_old_curwin).cast()
     }
     #[inline(always)]
@@ -1492,11 +1489,11 @@ impl WindowHost {
         (&raw mut cmdmod).wrapping_byte_add(CMOD_TAB).cast()
     }
     #[inline(always)]
-    pub(crate) fn redrawing_disabled(&self) -> *mut i32 {
+    pub fn redrawing_disabled(&self) -> *mut i32 {
         (&raw mut RedrawingDisabled).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdwin_buffer(&self) -> *mut *mut c_void {
+    pub fn cmdwin_buffer(&self) -> *mut *mut c_void {
         (&raw mut cmdwin_buf).cast()
     }
     #[inline(always)]
@@ -1576,11 +1573,11 @@ impl WindowHost {
         (&raw mut no_wait_return).cast()
     }
     #[inline(always)]
-    pub(crate) fn buffer_no_enter(&self) -> *mut i32 {
+    pub fn buffer_no_enter(&self) -> *mut i32 {
         (&raw mut autocmd_no_enter).cast()
     }
     #[inline(always)]
-    pub(crate) fn buffer_no_leave(&self) -> *mut i32 {
+    pub fn buffer_no_leave(&self) -> *mut i32 {
         (&raw mut autocmd_no_leave).cast()
     }
     #[inline(always)]

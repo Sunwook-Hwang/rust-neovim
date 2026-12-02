@@ -198,10 +198,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *con
 }
 /// # Safety
 /// Name and buffer ownership follow Native setfname/autocommand reentry contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_rename(
-    name: *mut u8,
-    host: *const WriteHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8, host: *const WriteHost) -> i32 {
     unsafe {
         let h = &*host;
         let original = buf(h);

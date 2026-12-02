@@ -70,6 +70,6 @@ string_callback!(reovim_get_fileformat_name,(context:*mut c_void,index:i32)->*mu
 string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=context;if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::FILL_CHAR_TABLE.add(index as usize)).name.data}});
 string_callback!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,h,{let _=context;if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*super::LIST_CHAR_TABLE.add(index as usize)).name.data}});
 
-pub(crate) unsafe fn free_string_option(value: *mut u8) {
+pub unsafe fn free_string_option(value: *mut u8) {
     unsafe { reovim_free_string_option(value) }
 }

@@ -3,17 +3,17 @@ use super::*;
 use crate::ffi::libc_ext::memchr;
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(crate) struct Comparison {
-    pub(crate) kind: i32,
-    pub(crate) case: i32,
-    pub(crate) inverted: bool,
+pub struct Comparison {
+    pub kind: i32,
+    pub case: i32,
+    pub inverted: bool,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(crate) struct OptionToken {
-    pub(crate) name: *const u8,
-    pub(crate) length: usize,
-    pub(crate) scope: i32,
+pub struct OptionToken {
+    pub name: *const u8,
+    pub length: usize,
+    pub scope: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

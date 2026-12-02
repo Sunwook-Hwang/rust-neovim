@@ -40,7 +40,7 @@ pub fn is_steel_startup_mode() -> bool {
 /// Compile-time `false` in non-Steel release builds so Steel-only runtime paths dead-strip.
 #[cfg(all(not(feature = "steel"), not(test)))]
 #[inline(always)]
-pub(crate) const fn is_steel_startup_mode() -> bool {
+pub const fn is_steel_startup_mode() -> bool {
     false
 }
 

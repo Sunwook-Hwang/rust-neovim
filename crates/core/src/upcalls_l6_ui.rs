@@ -19,62 +19,62 @@ type I = i64;
 type N = i32;
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
-    pub(crate) fn reovim_upcall_l6u_init();
-    pub(crate) fn reovim_upcall_l6u_do_autocmd_uienter_all();
-    pub(crate) fn reovim_upcall_l6u_flush();
-    pub(crate) fn reovim_upcall_l6u_has(a: N) -> B;
-    pub(crate) fn reovim_upcall_l6u_ext() -> *mut B;
-    pub(crate) fn reovim_upcall_l6u_count() -> *mut usize;
-    pub(crate) fn reovim_upcall_l6u_cursor_shape();
-    pub(crate) fn reovim_upcall_l6u_cursor_shape_no_check_conceal();
-    pub(crate) fn reovim_upcall_l6u_cursor_goto(a: N, b: N);
-    pub(crate) fn reovim_upcall_l6u_grid_cursor_goto(a: N, b: N, c: N);
-    pub(crate) fn reovim_upcall_l6u_check_cursor_grid(a: N);
-    pub(crate) fn reovim_upcall_l6u_current_row() -> N;
-    pub(crate) fn reovim_upcall_l6u_current_col() -> N;
-    pub(crate) fn reovim_upcall_l6u_busy_start();
-    pub(crate) fn reovim_upcall_l6u_busy_stop();
-    pub(crate) fn reovim_upcall_l6u_mode_info_set();
-    pub(crate) fn reovim_upcall_l6u_check_mouse();
-    pub(crate) fn reovim_upcall_l6u_mouse_has(a: N) -> B;
-    pub(crate) fn reovim_upcall_l6u_default_colors_set();
-    pub(crate) fn reovim_upcall_l6u_refresh();
-    pub(crate) fn reovim_upcall_l6u_rgb_attached() -> B;
-    pub(crate) fn reovim_upcall_l6u_gui_attached() -> B;
-    pub(crate) fn reovim_upcall_l6u_active() -> usize;
-    pub(crate) fn reovim_upcall_l6u_vim_beep(a: u32);
-    pub(crate) fn reovim_upcall_l6u_any_ui_has_hlstate() -> B;
-    pub(crate) fn reovim_upcall_l6u_remote_ui_has_hlstate(a: CV) -> B;
-    pub(crate) fn reovim_upcall_l6u_line(a: G, b: N, c: B, d: N, e: N, f: N, g: N, h: B);
-    pub(crate) fn reovim_upcall_l6u_c_chdir(a: S);
-    pub(crate) fn reovim_upcall_l6u_c_cmdline_block_append(a: A);
-    pub(crate) fn reovim_upcall_l6u_c_cmdline_block_show(a: A);
-    pub(crate) fn reovim_upcall_l6u_c_cmdline_pos(a: I, b: I);
-    pub(crate) fn reovim_upcall_l6u_c_cmdline_show(a: A, b: I, c: S, d: S, e: I, f: I, g: I);
-    pub(crate) fn reovim_upcall_l6u_c_error_exit(a: I);
-    pub(crate) fn reovim_upcall_l6u_c_grid_destroy(a: I);
-    pub(crate) fn reovim_upcall_l6u_c_grid_resize(a: I, b: I, c: I);
-    pub(crate) fn reovim_upcall_l6u_c_grid_scroll(a: I, b: I, c: I, d: I, e: I, f: I, g: I);
-    pub(crate) fn reovim_upcall_l6u_c_hl_attr_define(a: I, b: HlAttrs, c: HlAttrs, d: A);
-    pub(crate) fn reovim_upcall_l6u_c_msg_showcmd(a: A);
-    pub(crate) fn reovim_upcall_l6u_c_option_set(a: S, b: O);
-    pub(crate) fn reovim_upcall_l6u_c_restart(a: S);
-    pub(crate) fn reovim_upcall_l6u_c_set_title(a: S);
-    pub(crate) fn reovim_upcall_l6u_c_stop();
-    pub(crate) fn reovim_upcall_l6u_c_suspend();
-    pub(crate) fn reovim_upcall_l6u_c_update_menu();
-    pub(crate) fn reovim_upcall_l6u_c_win_close(a: I);
-    pub(crate) fn reovim_upcall_l6u_c_win_hide(a: I);
-    pub(crate) fn reovim_upcall_l6u_c_cmdline_block_hide();
-    pub(crate) fn reovim_upcall_l6u_c_cmdline_hide(a: I, b: B);
-    pub(crate) fn reovim_upcall_l6u_c_cmdline_special_char(a: S, b: B, c: I);
-    pub(crate) fn reovim_upcall_l6u_c_set_icon(a: S);
-    pub(crate) fn reovim_upcall_l6u_c_msg_history_show(a: A, b: B);
-    pub(crate) fn reovim_upcall_l6u_c_msg_set_pos(a: I, b: I, c: B, d: S, e: I, f: I);
-    pub(crate) fn reovim_upcall_l6u_c_msg_show(a: S, b: A, c: B, d: B, e: B, f: O, g: S);
-    pub(crate) fn reovim_upcall_l6u_c_msg_showmode(a: A);
-    pub(crate) fn reovim_upcall_l6u_c_win_external_pos(a: I, b: N);
-    pub(crate) fn reovim_upcall_l6u_c_win_float_pos(
+    pub fn reovim_upcall_l6u_init();
+    pub fn reovim_upcall_l6u_do_autocmd_uienter_all();
+    pub fn reovim_upcall_l6u_flush();
+    pub fn reovim_upcall_l6u_has(a: N) -> B;
+    pub fn reovim_upcall_l6u_ext() -> *mut B;
+    pub fn reovim_upcall_l6u_count() -> *mut usize;
+    pub fn reovim_upcall_l6u_cursor_shape();
+    pub fn reovim_upcall_l6u_cursor_shape_no_check_conceal();
+    pub fn reovim_upcall_l6u_cursor_goto(a: N, b: N);
+    pub fn reovim_upcall_l6u_grid_cursor_goto(a: N, b: N, c: N);
+    pub fn reovim_upcall_l6u_check_cursor_grid(a: N);
+    pub fn reovim_upcall_l6u_current_row() -> N;
+    pub fn reovim_upcall_l6u_current_col() -> N;
+    pub fn reovim_upcall_l6u_busy_start();
+    pub fn reovim_upcall_l6u_busy_stop();
+    pub fn reovim_upcall_l6u_mode_info_set();
+    pub fn reovim_upcall_l6u_check_mouse();
+    pub fn reovim_upcall_l6u_mouse_has(a: N) -> B;
+    pub fn reovim_upcall_l6u_default_colors_set();
+    pub fn reovim_upcall_l6u_refresh();
+    pub fn reovim_upcall_l6u_rgb_attached() -> B;
+    pub fn reovim_upcall_l6u_gui_attached() -> B;
+    pub fn reovim_upcall_l6u_active() -> usize;
+    pub fn reovim_upcall_l6u_vim_beep(a: u32);
+    pub fn reovim_upcall_l6u_any_ui_has_hlstate() -> B;
+    pub fn reovim_upcall_l6u_remote_ui_has_hlstate(a: CV) -> B;
+    pub fn reovim_upcall_l6u_line(a: G, b: N, c: B, d: N, e: N, f: N, g: N, h: B);
+    pub fn reovim_upcall_l6u_c_chdir(a: S);
+    pub fn reovim_upcall_l6u_c_cmdline_block_append(a: A);
+    pub fn reovim_upcall_l6u_c_cmdline_block_show(a: A);
+    pub fn reovim_upcall_l6u_c_cmdline_pos(a: I, b: I);
+    pub fn reovim_upcall_l6u_c_cmdline_show(a: A, b: I, c: S, d: S, e: I, f: I, g: I);
+    pub fn reovim_upcall_l6u_c_error_exit(a: I);
+    pub fn reovim_upcall_l6u_c_grid_destroy(a: I);
+    pub fn reovim_upcall_l6u_c_grid_resize(a: I, b: I, c: I);
+    pub fn reovim_upcall_l6u_c_grid_scroll(a: I, b: I, c: I, d: I, e: I, f: I, g: I);
+    pub fn reovim_upcall_l6u_c_hl_attr_define(a: I, b: HlAttrs, c: HlAttrs, d: A);
+    pub fn reovim_upcall_l6u_c_msg_showcmd(a: A);
+    pub fn reovim_upcall_l6u_c_option_set(a: S, b: O);
+    pub fn reovim_upcall_l6u_c_restart(a: S);
+    pub fn reovim_upcall_l6u_c_set_title(a: S);
+    pub fn reovim_upcall_l6u_c_stop();
+    pub fn reovim_upcall_l6u_c_suspend();
+    pub fn reovim_upcall_l6u_c_update_menu();
+    pub fn reovim_upcall_l6u_c_win_close(a: I);
+    pub fn reovim_upcall_l6u_c_win_hide(a: I);
+    pub fn reovim_upcall_l6u_c_cmdline_block_hide();
+    pub fn reovim_upcall_l6u_c_cmdline_hide(a: I, b: B);
+    pub fn reovim_upcall_l6u_c_cmdline_special_char(a: S, b: B, c: I);
+    pub fn reovim_upcall_l6u_c_set_icon(a: S);
+    pub fn reovim_upcall_l6u_c_msg_history_show(a: A, b: B);
+    pub fn reovim_upcall_l6u_c_msg_set_pos(a: I, b: I, c: B, d: S, e: I, f: I);
+    pub fn reovim_upcall_l6u_c_msg_show(a: S, b: A, c: B, d: B, e: B, f: O, g: S);
+    pub fn reovim_upcall_l6u_c_msg_showmode(a: A);
+    pub fn reovim_upcall_l6u_c_win_external_pos(a: I, b: N);
+    pub fn reovim_upcall_l6u_c_win_float_pos(
         a: I,
         b: N,
         c: S,
@@ -87,10 +87,10 @@ unsafe extern "C-unwind" {
         j: I,
         k: I,
     );
-    pub(crate) fn reovim_upcall_l6u_c_win_pos(a: I, b: N, c: I, d: I, e: I, f: I);
-    pub(crate) fn reovim_upcall_l6u_c_win_viewport(a: I, b: N, c: I, d: I, e: I, f: I, g: I, h: I);
-    pub(crate) fn reovim_upcall_l6u_c_win_viewport_margins(a: I, b: N, c: I, d: I, e: I, f: I);
-    pub(crate) fn reovim_upcall_l6u_free_all_mem();
+    pub fn reovim_upcall_l6u_c_win_pos(a: I, b: N, c: I, d: I, e: I, f: I);
+    pub fn reovim_upcall_l6u_c_win_viewport(a: I, b: N, c: I, d: I, e: I, f: I, g: I, h: I);
+    pub fn reovim_upcall_l6u_c_win_viewport_margins(a: I, b: N, c: I, d: I, e: I, f: I);
+    pub fn reovim_upcall_l6u_free_all_mem();
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_cl_free_all_mem();
     #[cfg(not(test))]
@@ -113,6 +113,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_is_redraw_handler(a: CV) -> B;
     #[cfg(not(test))]
     pub fn reovim_upcall_l6u_handle_ui_client_redraw(a: u64, b: A, c: V, d: E) -> O;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_c_hl_group_set(a: S, b: I);
 }
 
 #[cfg(test)]
@@ -159,5 +161,65 @@ mod ui_client_test_stubs {
         _: E,
     ) -> O {
         unreachable!("reovim-ui not linked in reovim-state --lib unit tests")
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(_: S, _: I) {}
+}
+
+/// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.
+#[cfg(test)]
+mod link_test_stubs {
+    #[allow(unused_imports)]
+    use super::*;
+    crate::upcall_link_test_stubs! {
+        reovim_upcall_l6u_active() -> usize;
+        reovim_upcall_l6u_any_ui_has_hlstate() -> B;
+        reovim_upcall_l6u_busy_start();
+        reovim_upcall_l6u_busy_stop();
+        reovim_upcall_l6u_c_chdir(S);
+        reovim_upcall_l6u_c_cmdline_block_append(A);
+        reovim_upcall_l6u_c_cmdline_block_hide();
+        reovim_upcall_l6u_c_cmdline_block_show(A);
+        reovim_upcall_l6u_c_cmdline_hide(I, B);
+        reovim_upcall_l6u_c_cmdline_pos(I, I);
+        reovim_upcall_l6u_c_cmdline_show(A, I, S, S, I, I, I);
+        reovim_upcall_l6u_c_cmdline_special_char(S, B, I);
+        reovim_upcall_l6u_c_error_exit(I);
+        reovim_upcall_l6u_c_grid_destroy(I);
+        reovim_upcall_l6u_c_grid_resize(I, I, I);
+        reovim_upcall_l6u_c_grid_scroll(I, I, I, I, I, I, I);
+        reovim_upcall_l6u_c_hl_attr_define(I, HlAttrs, HlAttrs, A);
+        reovim_upcall_l6u_c_msg_history_show(A, B);
+        reovim_upcall_l6u_c_msg_set_pos(I, I, B, S, I, I);
+        reovim_upcall_l6u_c_msg_show(S, A, B, B, B, O, S);
+        reovim_upcall_l6u_c_msg_showcmd(A);
+        reovim_upcall_l6u_c_option_set(S, O);
+        reovim_upcall_l6u_c_restart(S);
+        reovim_upcall_l6u_c_set_icon(S);
+        reovim_upcall_l6u_c_set_title(S);
+        reovim_upcall_l6u_c_stop();
+        reovim_upcall_l6u_c_suspend();
+        reovim_upcall_l6u_c_update_menu();
+        reovim_upcall_l6u_c_win_close(I);
+        reovim_upcall_l6u_c_win_hide(I);
+        reovim_upcall_l6u_c_win_viewport_margins(I, N, I, I, I, I);
+        reovim_upcall_l6u_check_mouse();
+        singleton reovim_upcall_l6u_count() -> *mut usize;
+        reovim_upcall_l6u_current_col() -> N;
+        reovim_upcall_l6u_current_row() -> N;
+        reovim_upcall_l6u_cursor_goto(N, N);
+        reovim_upcall_l6u_cursor_shape();
+        reovim_upcall_l6u_cursor_shape_no_check_conceal();
+        reovim_upcall_l6u_default_colors_set();
+        singleton reovim_upcall_l6u_ext() -> *mut B;
+        reovim_upcall_l6u_flush();
+        reovim_upcall_l6u_grid_cursor_goto(N, N, N);
+        reovim_upcall_l6u_gui_attached() -> B;
+        reovim_upcall_l6u_has(N) -> B;
+        reovim_upcall_l6u_line(G, N, B, N, N, N, N, B);
+        reovim_upcall_l6u_mode_info_set();
+        reovim_upcall_l6u_mouse_has(N) -> B;
+        reovim_upcall_l6u_refresh();
+        reovim_upcall_l6u_rgb_attached() -> B;
+        reovim_upcall_l6u_vim_beep(u32);
     }
 }

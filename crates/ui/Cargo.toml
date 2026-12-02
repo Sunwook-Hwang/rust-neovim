@@ -6,6 +6,8 @@ publish = false
 
 [features]
 steel = ["reovim-state/steel"]
+exitfree = ["reovim-state/exitfree"]
+selftest = ["reovim-state/selftest"]
 
 [dependencies]
 reovim-base = { path = "../base" }

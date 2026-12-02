@@ -1306,4 +1306,34 @@ const _: () = {
         l6a,
         unsafe extern "C-unwind" fn(*mut Option<Vec<u8>>)
     );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_comp_syn_init,
+        l6g,
+        unsafe extern "C-unwind" fn()
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_terminal_init,
+        l6g,
+        unsafe extern "C-unwind" fn()
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_terminal_teardown,
+        l6g,
+        unsafe extern "C-unwind" fn()
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_terminal_receive,
+        l6g,
+        unsafe extern "C-unwind" fn(*mut c_void, *const u8, usize)
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_terminal_set_state,
+        l6g,
+        unsafe extern "C-unwind" fn(*mut c_void, bool)
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_c_hl_group_set,
+        l6u,
+        unsafe extern "C-unwind" fn(reovim_state::script::api_object::ApiString, i64)
+    );
 };

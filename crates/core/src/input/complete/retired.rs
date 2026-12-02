@@ -258,7 +258,7 @@ impl CompleteHost {
         (&raw const crate::startup::globals_retired::p_ic).cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn buffers(&self) -> *const crate::input::buffer::BufferHost {
+    pub fn buffers(&self) -> *const crate::input::buffer::BufferHost {
         &raw const reovim_input_buffer_host
     }
     #[inline(always)]

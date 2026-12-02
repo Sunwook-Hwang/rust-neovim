@@ -857,6 +857,7 @@ dependencies = [
  "reovim-base",
  "reovim-lpeg",
  "reovim-state",
+ "reovim-ui",
 ]
 
 [[package]]
@@ -865,6 +866,7 @@ version = "0.1.0"
 dependencies = [
  "reovim-base",
  "reovim-state",
+ "reovim-ui",
 ]
 
 [[package]]

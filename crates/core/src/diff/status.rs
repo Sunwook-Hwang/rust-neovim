@@ -57,7 +57,7 @@ pub(super) unsafe fn reovim_diff_update_line(line: i32) {
 }
 
 #[repr(C)]
-pub(crate) struct Change {
+pub struct Change {
     pub start: [i32; SLOTS],
     pub end: [i32; SLOTS],
     pub start_line: [i32; SLOTS],
@@ -65,7 +65,7 @@ pub(crate) struct Change {
 }
 
 #[repr(C)]
-pub(crate) struct DiffLine {
+pub struct DiffLine {
     pub changes: *mut Change,
     pub count: i32,
     pub slot: i32,
@@ -225,7 +225,7 @@ pub(super) unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
+pub unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
     unsafe {
         let tabs = diff_tabs();
         let windows = tabs.windows();

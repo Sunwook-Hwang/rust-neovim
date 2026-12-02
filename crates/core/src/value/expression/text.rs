@@ -19,15 +19,15 @@ impl TextHost {
         &raw const crate::value::expression::reovim_expression_host
     }
     #[inline(always)]
-    pub(crate) fn chartab(&self) -> *mut u8 {
+    pub fn chartab(&self) -> *mut u8 {
         (&raw mut retired::G_CHARTAB).cast()
     }
     #[inline(always)]
-    pub(crate) fn initialized(&self) -> *mut bool {
+    pub fn initialized(&self) -> *mut bool {
         &raw mut retired::CHARTAB_INITIALIZED
     }
     #[inline(always)]
-    pub(crate) fn translate_buf(&self) -> *mut u8 {
+    pub fn translate_buf(&self) -> *mut u8 {
         (&raw mut retired::TRANSCHAR_CHARBUF).cast()
     }
 }

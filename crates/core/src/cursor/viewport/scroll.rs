@@ -2229,7 +2229,7 @@ pub unsafe extern "C" fn reovim_scroll_layout(out: *mut usize, capacity: usize) 
     DATA.len()
 }
 
-pub(crate) unsafe fn curs_columns(w: *mut c_void, may_scroll: i32) {
+pub unsafe fn curs_columns(w: *mut c_void, may_scroll: i32) {
     unsafe { reovim_curs_columns(w, may_scroll, crate::cursor::hosts::scroll()) }
 }
 

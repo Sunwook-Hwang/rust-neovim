@@ -89,7 +89,7 @@ pub static reovim_rpc_channel_host: Host = Host(0);
 
 impl Host {
     #[inline(always)]
-    pub(crate) fn wstream(&self) -> *const wstream::Host {
+    pub fn wstream(&self) -> *const wstream::Host {
         &raw const reovim_wstream_host
     }
     #[inline(always)]

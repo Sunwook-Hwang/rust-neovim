@@ -154,10 +154,7 @@ static mut names_cursor: CompletionCursor = CompletionCursor {
 // `static` C callbacks of the retired file, ported one to one. `save` and `restore` only
 // cast the argument for `save_current_state` / `restore_current_state`, so the table names
 // those functions.
-pub(crate) unsafe extern "C-unwind" fn reovim_menu_native_tree_error(
-    kind: i32,
-    argument: *const u8,
-) {
+pub unsafe extern "C-unwind" fn reovim_menu_native_tree_error(kind: i32, argument: *const u8) {
     unsafe {
         match kind {
             0 => {

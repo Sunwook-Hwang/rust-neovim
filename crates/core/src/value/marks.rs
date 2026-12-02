@@ -95,7 +95,7 @@ pub(crate) const WIN_JUMP_IDX: usize = 8988;
 pub struct MarkHost(pub u8);
 const MAXCOL: i32 = 0x7fffffff;
 #[path = "marks_retired.rs"]
-pub(crate) mod retired;
+pub mod retired;
 #[path = "edit_upcall_exports.rs"]
 pub(crate) mod upcall_exports;
 
@@ -2239,7 +2239,7 @@ impl MarkHost {
     }
 }
 
-pub(crate) mod direct {
+pub mod direct {
     use super::*;
 
     pub(crate) unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
@@ -2255,7 +2255,7 @@ pub(crate) mod direct {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) unsafe fn mark_adjust_buf(
+    pub unsafe fn mark_adjust_buf(
         b: *mut c_void,
         first: i32,
         last: i32,

@@ -2838,17 +2838,17 @@ pub(super) unsafe fn encode_messagepack(
     unsafe { encoding::encode(e, packer.cast(), value, label, 3) }
 }
 
-pub(crate) mod direct {
+pub mod direct {
     use super::{
         Dict, SavedEvent, Value, reovim_get_v_event, reovim_restore_v_event, reovim_set_reg_var,
         reovim_var_flavour, reovim_var_set_global,
     };
 
-    pub(crate) unsafe fn get_v_event(saved: *mut SavedEvent) -> *mut Dict {
+    pub unsafe fn get_v_event(saved: *mut SavedEvent) -> *mut Dict {
         unsafe { reovim_get_v_event(crate::host_tables::evaluator(), saved) }
     }
 
-    pub(crate) unsafe fn restore_v_event(event: *mut Dict, saved: *mut SavedEvent) {
+    pub unsafe fn restore_v_event(event: *mut Dict, saved: *mut SavedEvent) {
         unsafe { reovim_restore_v_event(crate::host_tables::evaluator(), event, saved) }
     }
 

@@ -3,21 +3,21 @@ pub mod mouse;
 pub mod plines;
 pub mod retired;
 pub(crate) mod upcall_exports;
-pub(crate) mod hosts {
+pub mod hosts {
     #[inline(always)]
-    pub(crate) fn cursor() -> *const super::CursorHost {
+    pub fn cursor() -> *const super::CursorHost {
         &raw const super::retired::reovim_cursor_host
     }
     #[inline(always)]
-    pub(crate) fn cursor_shape() -> *const super::shape::Host {
+    pub fn cursor_shape() -> *const super::shape::Host {
         &raw const super::shape_retired::reovim_cursor_shape_host
     }
     #[inline(always)]
-    pub(crate) fn plines() -> *const super::plines::Host {
+    pub fn plines() -> *const super::plines::Host {
         &raw const super::plines::retired::reovim_plines_host
     }
     #[inline(always)]
-    pub(crate) fn scroll() -> *const super::viewport::scroll::ScrollHost {
+    pub fn scroll() -> *const super::viewport::scroll::ScrollHost {
         &raw const super::viewport::retired::reovim_scroll_host
     }
     #[inline(always)]
@@ -40,13 +40,13 @@ use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct CharSize {
-    pub(crate) width: i32,
-    pub(crate) head: i32,
+    pub width: i32,
+    pub head: i32,
 }
 /// `offsetof(buf_T, b_ml.ml_line_count)`
 pub const BUF_LINES: usize = 8;
 /// `offsetof(win_T, w_virtcol)`
-pub(crate) const WIN_VIRTCOL: usize = 596;
+pub const WIN_VIRTCOL: usize = 596;
 /// `offsetof(win_T, w_set_curswant)`
 pub(crate) const WIN_SET_CURSWANT: usize = 152;
 #[repr(C)]
@@ -639,7 +639,7 @@ export!(reovim_getviscol2,getviscol2,(column:i32,extra:i32)->i32);
 export!(reovim_getvpos,getvpos,(window:*mut c_void,position:*mut Position,column:i32,context:*mut c_void)->i32);
 
 impl CursorHost {
-    pub(crate) unsafe fn init_size(
+    pub unsafe fn init_size(
         &self,
         context: *mut c_void,
         window: *mut c_void,
@@ -648,7 +648,7 @@ impl CursorHost {
     ) -> bool {
         unsafe { plines::init(&*plines_host(), context.cast(), window, line, text) }
     }
-    pub(crate) unsafe fn char_size(
+    pub unsafe fn char_size(
         &self,
         fast: bool,
         column: i32,

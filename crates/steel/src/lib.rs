@@ -3,10 +3,11 @@
 
 pub(crate) use reovim_base::{allocation, codec, text_unicode, utf8};
 pub(crate) use reovim_state::{
-    api, autocmd, command, completion, cursor, decoration, environment, event, ffi, filesystem,
-    fold, fuzzy, garray, highlight, host_tables, input, keycodes, linematch, message, options,
-    regex, runtime, screen, script, spell, startup, statusline, storage, ui, upcalls_l8_l9, value,
+    autocmd, command, completion, cursor, decoration, environment, event, ffi, filesystem, fold,
+    fuzzy, garray, highlight, input, keycodes, linematch, message, options, regex, runtime, script,
+    spell, startup, storage, upcalls_l8_l9, value,
 };
+pub(crate) use reovim_ui::{api, host_tables, screen, statusline, ui};
 
 pub mod runtime_rs {
     pub(crate) use reovim_runtime::runtime_rs::{defaults, glob, man, ui, wait};

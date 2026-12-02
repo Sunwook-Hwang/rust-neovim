@@ -28,11 +28,11 @@ pub struct Modifier {
 pub struct LookupHost(pub u8);
 impl LookupHost {
     #[inline(always)]
-    pub(crate) fn arguments(&self) -> *const ArgumentHost {
+    pub fn arguments(&self) -> *const ArgumentHost {
         &raw const super::ex_docmd_retired::reovim_ex_argument_host
     }
     #[inline(always)]
-    pub(crate) fn commands(&self) -> *const Definition {
+    pub fn commands(&self) -> *const Definition {
         super::ex_docmd_retired::CMDNAMES.0.as_ptr()
     }
     #[inline(always)]

@@ -37,7 +37,7 @@ pub struct ColorName {
     pub name: *const u8,
     pub color: i32,
 }
-pub(crate) const COLORS_COUNT: usize = 708;
+pub const COLORS_COUNT: usize = 708;
 #[repr(C)]
 pub struct GroupHost(pub u8);
 
@@ -53,13 +53,13 @@ impl GroupHost {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn normal_bg(&self) -> *const i32 {
+    pub fn normal_bg(&self) -> *const i32 {
         (&raw mut crate::startup::globals_retired::normal_bg)
             .cast_const()
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn colors(&self) -> *const ColorName {
+    pub fn colors(&self) -> *const ColorName {
         (&raw const retired::color_name_table).cast::<ColorName>()
     }
     #[inline(always)]
@@ -79,11 +79,11 @@ impl GroupHost {
         (&raw mut crate::startup::globals_retired::normal_sp).cast()
     }
     #[inline(always)]
-    pub(crate) fn normal_cterm_bg(&self) -> *mut i32 {
+    pub fn normal_cterm_bg(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::cterm_normal_bg_color).cast()
     }
     #[inline(always)]
-    pub(crate) fn need_changed(&self) -> *mut bool {
+    pub fn need_changed(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::need_highlight_changed).cast()
     }
     #[inline(always)]
@@ -91,15 +91,15 @@ impl GroupHost {
         (&raw const crate::startup::globals_retired::p_bg).cast()
     }
     #[inline(always)]
-    pub(crate) fn user_attributes(&self) -> *mut i32 {
+    pub fn user_attributes(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::highlight_user).cast()
     }
     #[inline(always)]
-    pub(crate) fn inactive_attributes(&self) -> *mut i32 {
+    pub fn inactive_attributes(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::highlight_stlnc).cast()
     }
     #[inline(always)]
-    pub(crate) fn core(&self) -> *const crate::highlight::core::Host {
+    pub fn core(&self) -> *const crate::highlight::core::Host {
         &raw const crate::highlight::core::retired::reovim_highlight_core_host
     }
     #[inline(always)]
@@ -2440,6 +2440,6 @@ pub(crate) unsafe fn init_highlight(both: bool, reset: bool) {
     unsafe { reovim_init_highlight(both, reset, &raw const retired::reovim_highlight_group_host) }
 }
 
-pub(crate) unsafe fn name_to_color(name: *const u8, index: *mut i32) -> i32 {
+pub unsafe fn name_to_color(name: *const u8, index: *mut i32) -> i32 {
     unsafe { reovim_name_to_color(name, index, &raw const retired::reovim_highlight_group_host) }
 }

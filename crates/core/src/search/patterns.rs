@@ -5,7 +5,7 @@ use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
 pub(crate) mod path;
 #[path = "retired.rs"]
-pub(crate) mod retired;
+pub mod retired;
 #[path = "state.rs"]
 pub mod state;
 pub use crate::value::abi_types::{SearchOffset as Offset, SearchPattern as Pattern};

@@ -5,13 +5,13 @@ pub(crate) const WIN_CURSOR: usize = 136;
 #[repr(C)]
 pub struct WindowHost(pub u8);
 #[repr(C)]
-pub(crate) struct BufferRef {
-    pub(crate) buffer: *mut c_void,
-    pub(crate) number: i32,
-    pub(crate) free_count: i32,
+pub struct BufferRef {
+    pub buffer: *mut c_void,
+    pub number: i32,
+    pub free_count: i32,
 }
 #[repr(C)]
-pub(crate) struct ApiError {
+pub struct ApiError {
     kind: i32,
     message: *mut u8,
 }
@@ -27,7 +27,7 @@ macro_rules! export {
     (internal $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
             unsafe { $kernel(&*host, $($arg),*) }
         }
     };
@@ -43,7 +43,7 @@ macro_rules! export {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
         #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
             unsafe { $kernel(&*host, $($arg),*) }
         }
         /// # Safety
@@ -320,8 +320,8 @@ use crate::ffi::libc_ext::{qsort, strtol};
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::message::retired::reovim_message_core_host;
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
-pub(crate) const BUFFER_FULL_NAME: usize = 160;
-pub(crate) use eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
+pub const BUFFER_FULL_NAME: usize = 160;
+pub use eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
     unsafe {
         let mut nr = 1;
@@ -2234,11 +2234,11 @@ export!(reovim_restore_snapshot,restore_snapshot,(index:i32,close:i32)->());
 mod consts;
 mod direct;
 pub mod eval_retired;
-pub(crate) mod frame;
+pub mod frame;
 pub(crate) mod retired;
 pub use consts::*;
 mod refs;
-pub(crate) use frame::{
+pub use frame::{
     reovim_buf_write, reovim_do_modelines, reovim_fileinfo, reovim_goto_tabpage_lastused,
     reovim_may_make_initial_scroll_size_snapshot, reovim_scroll_to_fraction,
 };
@@ -2248,11 +2248,11 @@ pub(crate) use frame::reovim_win_comp_scroll;
 
 pub use frame::reovim_win_fdccol_count;
 
-pub(crate) use frame::{configure_float_copy, reovim_win_set_inner_size};
+pub use frame::{configure_float_copy, reovim_win_set_inner_size};
 
-pub(crate) use frame::{reovim_append_arg_number, reovim_calc_percentage};
+pub use frame::{reovim_append_arg_number, reovim_calc_percentage};
 
-pub(crate) use frame::{reovim_last_status, reovim_set_winbar_win};
+pub use frame::{reovim_last_status, reovim_set_winbar_win};
 
 pub(crate) use frame::reovim_ExpandBufnames;
 
@@ -2260,11 +2260,11 @@ pub(crate) use frame::reovim_free_buf_options;
 
 pub(crate) use frame::reovim_buf_valid;
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_buf_clear, reovim_buf_set_name, reovim_buflist_add, reovim_buflist_findnr,
     reovim_buflist_findpat, reovim_buflist_name_nr, reovim_do_buffer_ext, reovim_getaltfname,
 };
-pub(crate) use frame::{
+pub use frame::{
     reovim_close_windows, reovim_tabpage_move, reovim_win_drag_status_line,
     reovim_win_drag_vsep_line, reovim_win_enter_ext, reovim_win_split,
 };
@@ -2272,10 +2272,10 @@ pub(crate) use frame::{
 pub(crate) use frame::reovim_buf_set_changedtick;
 pub(crate) use frame::{reovim_win_size_restore, reovim_win_size_save};
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_buf_contents_changed, reovim_buf_open_scratch, reovim_bufref_valid, reovim_close_buffer,
 };
-pub(crate) use frame::{reovim_win_close, reovim_win_goto, reovim_win_move_after};
+pub use frame::{reovim_win_close, reovim_win_goto, reovim_win_move_after};
 
 pub(crate) use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfile_buf};
 
@@ -2314,24 +2314,24 @@ pub(crate) unsafe fn buf_set_changedtick_native(buf: *mut c_void, tick: i64) {
 
 pub(crate) use frame::reovim_buflist_findname_exp;
 
-pub(crate) use frame::reovim_win_config_float;
+pub use frame::reovim_win_config_float;
 
-pub(crate) use frame::{reovim_win_float_create_preview, reovim_win_float_find_preview};
+pub use frame::{reovim_win_float_create_preview, reovim_win_float_find_preview};
 
-pub(crate) use frame::reovim_buflist_nr2name;
-pub(crate) use frame::reovim_goto_tabpage_win;
-pub(crate) use frame::{reovim_buf_close_terminal, reovim_buflist_new, reovim_read_buffer_into};
-pub(crate) use frame::{reovim_goto_tabpage_tp, reovim_valid_tabpage, reovim_win_setheight_win};
+pub use frame::reovim_buflist_nr2name;
+pub use frame::reovim_goto_tabpage_win;
+pub use frame::{reovim_buf_close_terminal, reovim_buflist_new, reovim_read_buffer_into};
+pub use frame::{reovim_goto_tabpage_tp, reovim_valid_tabpage, reovim_win_setheight_win};
 
-pub(crate) use frame::reovim_win_ui_flush;
+pub use frame::reovim_win_ui_flush;
 
-pub(crate) use frame::reovim_buf_spname;
+pub use frame::reovim_buf_spname;
 
-pub(crate) use frame::{reovim_col_print, reovim_get_rel_pos};
+pub use frame::{reovim_col_print, reovim_get_rel_pos};
 
-pub(crate) use frame::reovim_win_new_screensize;
+pub use frame::reovim_win_new_screensize;
 
-pub(crate) use frame::{reovim_buf_hide, reovim_curbuf_reusable, reovim_maketitle};
+pub use frame::{reovim_buf_hide, reovim_curbuf_reusable, reovim_maketitle};
 
 pub(crate) use frame::{reovim_goto_tabpage, reovim_may_trigger_win_scrolled_resized};
 
@@ -2339,7 +2339,7 @@ pub(crate) use frame::reovim_win_check_anchored_floats;
 
 pub(crate) use frame::reovim_win_float_update_statusline;
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_command_height, reovim_set_winbar, reovim_win_equal, reovim_win_new_screen_rows,
     reovim_win_setwidth_win,
 };
@@ -2354,7 +2354,7 @@ impl WindowHost {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(a0) }
     }
     #[inline]
-    pub(crate) unsafe fn get_window_fill(&self, a0: *mut c_void, a1: i32) -> i32 {
+    pub unsafe fn get_window_fill(&self, a0: *mut c_void, a1: i32) -> i32 {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_get_fill(a0, a1) }
     }
     #[inline]
@@ -2364,7 +2364,7 @@ impl WindowHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn validate_virtual_column(&self, a0: *mut c_void) {
+    pub unsafe fn validate_virtual_column(&self, a0: *mut c_void) {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol(a0) }
     }
 }
@@ -2373,14 +2373,14 @@ pub(crate) use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
 
 pub(crate) use frame::reovim_win_free_all;
 
-pub(crate) use frame::reovim_buf_ensure_loaded;
+pub use frame::reovim_buf_ensure_loaded;
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_can_close_in_cmdwin, reovim_win_close_othertab, reovim_win_new_tabpage,
     reovim_win_set_buf,
 };
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_check_split_disallowed_err, reovim_clear_float_config, reovim_merge_win_config,
     reovim_win_append, reovim_win_float_find_altwin, reovim_win_new_float, reovim_win_remove,
     reovim_win_set_minimal_style, reovim_win_split_ins, reovim_win_valid_any_tab,
@@ -2388,7 +2388,7 @@ pub(crate) use frame::{
     reovim_winframe_restore,
 };
 
-pub(crate) use frame::reovim_wipe_buffer;
+pub use frame::reovim_wipe_buffer;
 
 pub(crate) use frame::reovim_swbuf_goto_win_with_buf;
 

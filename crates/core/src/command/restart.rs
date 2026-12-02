@@ -10,7 +10,7 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
     garray::string_len,
     message::{FormatArg, emsg, semsg_fmt},
-    ui::ui_flush,
+    upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush,
     value::expression::evaluator::direct::set_vim_var_string,
 };
 use core::{

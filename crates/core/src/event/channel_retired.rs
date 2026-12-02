@@ -36,12 +36,12 @@ pub(super) use crate::event::libuv_proc::retired::{
 };
 use crate::runtime_rs::uv::error::UvError;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_close as terminal_close;
-pub(crate) use crate::upcalls_l6_grid::{
+pub use crate::upcalls_l6_grid::{
     reovim_upcall_l6g_terminal_buf as terminal_buf,
     reovim_upcall_l6g_terminal_destroy as terminal_destroy,
 };
 
-pub(crate) unsafe fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void {
+pub unsafe fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void {
     unsafe {
         crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_alloc(
             buf,
@@ -166,7 +166,7 @@ pub(super) unsafe extern "C" fn reovim_channel_json(tv: *mut Value) -> *mut u8 {
     unsafe { retired_encode_tv2json(tv, ptr::null_mut()) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_channel_autocmd(
+pub unsafe extern "C" fn reovim_channel_autocmd(
     event: i32,
     pattern: *const u8,
     fname: *const u8,

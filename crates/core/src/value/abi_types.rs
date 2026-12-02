@@ -53,8 +53,8 @@ pub struct MarkView {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Mark {
-    pub(crate) position: Position,
-    pub(crate) number: i32,
+    pub position: Position,
+    pub number: i32,
     pub(crate) timestamp: u64,
     pub(crate) view: MarkView,
     pub(crate) additional: *mut c_void,
@@ -63,8 +63,8 @@ pub struct Mark {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ExtendedMark {
-    pub(crate) mark: Mark,
-    pub(crate) name: *mut u8,
+    pub mark: Mark,
+    pub name: *mut u8,
 }
 
 #[repr(C)]
@@ -146,7 +146,7 @@ pub struct ScriptContext {
     pub id: i32,
     pub sequence: i32,
     pub line: i32,
-    pub(crate) channel: u64,
+    pub channel: u64,
 }
 
 #[repr(C)]
@@ -212,7 +212,7 @@ pub struct UpdateCallbacks {
     pub utf_sizes: bool,
     pub preview: bool,
     /// Engine owning the five refs above (one listener never mixes engines).
-    pub(crate) engine: crate::script::ScriptEngine,
+    pub engine: crate::script::ScriptEngine,
 }
 
 #[repr(C)]

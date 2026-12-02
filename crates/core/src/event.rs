@@ -5,7 +5,7 @@ pub mod lifecycle;
 pub mod loop_state;
 pub use crate::event_multiqueue as multiqueue;
 pub mod packer;
-pub(crate) mod packer_retired;
+pub mod packer_retired;
 pub mod proc;
 pub mod proc_host;
 pub mod rstream;
@@ -21,7 +21,7 @@ pub mod wstream;
 pub mod server;
 
 pub mod unpacker;
-pub(crate) mod unpacker_retired;
+pub mod unpacker_retired;
 
 pub mod rpc_channel;
 

@@ -77,7 +77,7 @@ pub struct DataBlock {
     pub indices: [u32; 0],
 }
 /// `offsetof(buf_T, b_ml)`.
-pub(crate) const LINES_OFFSET: usize = 8;
+pub const LINES_OFFSET: usize = 8;
 /// `offsetof(buf_T, b_prev_line_count)`.
 pub(crate) const PREVIOUS_LINES: usize = 12648;
 /// `offsetof(buf_T, deleted_bytes)`.
@@ -2245,21 +2245,15 @@ pub mod recovery;
 
 pub mod native;
 
-pub(crate) unsafe fn ml_append_buf(
-    b: *mut c_void,
-    n: i32,
-    text: *mut u8,
-    len: i32,
-    newfile: bool,
-) -> i32 {
+pub unsafe fn ml_append_buf(b: *mut c_void, n: i32, text: *mut u8, len: i32, newfile: bool) -> i32 {
     unsafe { reovim_ml_append_buffer(b, n, text, len, newfile, crate::host_tables::memline()) }
 }
 
-pub(crate) unsafe fn ml_delete_buf(b: *mut c_void, n: i32, message: bool) -> i32 {
+pub unsafe fn ml_delete_buf(b: *mut c_void, n: i32, message: bool) -> i32 {
     unsafe { reovim_ml_delete_buffer(b, n, message, crate::host_tables::memline()) }
 }
 
-pub(crate) unsafe fn ml_replace_buf(
+pub unsafe fn ml_replace_buf(
     b: *mut c_void,
     n: i32,
     text: *mut u8,

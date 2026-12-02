@@ -76,6 +76,10 @@ mod table {
         }
     }
     include!(concat!(env!("OUT_DIR"), "/eval_funcs.rs"));
+    /// Link stub for `cargo test -p reovim-state`: the real table lives in `reovim-ui`.
+    #[cfg(test)]
+    #[unsafe(export_name = "method_handlers")]
+    static METHOD_HANDLERS_TEST_STUB: [usize; 1] = [0];
     pub(super) fn positions() -> &'static [u8] {
         &POSITIONS
     }
@@ -116,7 +120,7 @@ pub static reovim_funcs_native_constants: [i64; 18] = [
 ];
 
 /// The C globals and functions the retired `eval/funcs.c` hosts and callbacks name.
-pub(crate) mod native {
+pub mod native {
     #![allow(non_upper_case_globals, non_snake_case)]
     use super::*;
     use crate::allocation::Arena;
@@ -644,7 +648,7 @@ pub(crate) mod native {
         do_dialog, msg_clr_eos, msg_ext_set_kind, msg_puts, msg_scroll_flush, msg_start,
         str2special_save, verb_msg,
     };
-    pub(crate) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+    pub use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
     #[cfg(unix)]
     pub(crate) use crate::os_pty::pty_proc_resize;
     #[cfg(windows)]

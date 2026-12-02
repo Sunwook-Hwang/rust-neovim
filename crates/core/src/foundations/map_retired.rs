@@ -69,7 +69,7 @@ const INIT_MTDAMAGE_PAIR: MtDamagePair = MtDamagePair {
 /// `map_value_impl.c.h` for one value type of the enclosing key module.
 macro_rules! values {
     ($key_name:literal, $K:ty, $kind:expr; $($module:ident $name:literal $V:ty = $init:expr;)*) => {$(
-        pub(crate) mod $module {
+        pub mod $module {
             use super::*;
             type V = $V;
             const INIT: V = $init;
@@ -116,7 +116,7 @@ macro_rules! values {
 macro_rules! keys {
     ($module:ident $name:literal $K:ty, $kind:expr, u32_get = $u32_get:literal;
      $($values:tt)*) => {
-        pub(crate) mod $module {
+        pub mod $module {
             use super::*;
 
             /// # Safety

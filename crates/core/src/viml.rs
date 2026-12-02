@@ -10,21 +10,21 @@ use core::{
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Line {
-    pub(crate) data: *const u8,
-    pub(crate) size: usize,
-    pub(crate) allocated: bool,
+    pub data: *const u8,
+    pub size: usize,
+    pub allocated: bool,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Position {
-    pub(crate) line: usize,
-    pub(crate) column: usize,
+    pub line: usize,
+    pub column: usize,
 }
 #[repr(C)]
 pub struct Vector<T, const N: usize> {
-    pub(crate) size: usize,
+    pub size: usize,
     capacity: usize,
-    pub(crate) items: *mut T,
+    pub items: *mut T,
     inline: [MaybeUninit<T>; N],
 }
 #[repr(C)]
@@ -42,26 +42,26 @@ pub struct Reader {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Highlight {
-    pub(crate) start: Position,
-    pub(crate) end: usize,
-    pub(crate) group: *const u8,
+    pub start: Position,
+    pub end: usize,
+    pub group: *const u8,
 }
 #[repr(C)]
 pub struct State {
     pub(crate) reader: Reader,
-    pub(crate) position: Position,
+    pub position: Position,
     pub(crate) stack: Vector<StateItem, 16>,
     pub(crate) colors: *mut Vector<Highlight, 16>,
     pub(crate) can_continue: bool,
 }
-pub(crate) unsafe fn initialize<T, const N: usize>(vector: *mut Vector<T, N>) {
+pub unsafe fn initialize<T, const N: usize>(vector: *mut Vector<T, N>) {
     unsafe {
         (*vector).size = 0;
         (*vector).capacity = N;
         (*vector).items = ptr::addr_of_mut!((*vector).inline).cast();
     }
 }
-pub(crate) unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, item: T) {
+pub unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, item: T) {
     unsafe {
         if (*vector).size == (*vector).capacity {
             let capacity = (*vector).capacity.wrapping_mul(2);
@@ -81,7 +81,7 @@ pub(crate) unsafe fn push<T: Copy, const N: usize>(vector: *mut Vector<T, N>, it
         (*vector).size = (*vector).size.wrapping_add(1);
     }
 }
-pub(crate) unsafe fn destroy<T, const N: usize>(vector: *mut Vector<T, N>) {
+pub unsafe fn destroy<T, const N: usize>(vector: *mut Vector<T, N>) {
     unsafe {
         if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
             crate::allocation::xfree((*vector).items.cast());

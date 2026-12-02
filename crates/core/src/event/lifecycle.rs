@@ -4,8 +4,11 @@ use crate::{
     autocmd::commands as autocmd_commands,
     environment::reovim_env_init,
     os_signal::{reovim_signal_init, reovim_signal_teardown},
-    terminal::{reovim_terminal_init, reovim_terminal_teardown},
     upcalls_l2_storage::reovim_upcall_l2s_ml_close_all,
+    upcalls_l6_grid::{
+        reovim_upcall_l6g_terminal_init as reovim_terminal_init,
+        reovim_upcall_l6g_terminal_teardown as reovim_terminal_teardown,
+    },
 };
 use core::{ffi::c_void, ptr};
 

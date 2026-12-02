@@ -35,8 +35,8 @@ use crate::{
     maps::{Map, MapHash, Set},
     script::api_object::UiArena,
     startup::globals_retired,
-    ui::retired::ui_call_hl_group_set,
     upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as c_source_runtime_vim_lua,
+    upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
     value::abi_types::exestack,
     value::{abi_types::ScriptContext, window::eval_retired::REOVIM_WINDOW_HOST},
 };

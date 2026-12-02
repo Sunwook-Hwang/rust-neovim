@@ -65,7 +65,7 @@ unsafe impl Sync for InputHost {}
 pub static reovim_input_host: InputHost = InputHost(0);
 
 #[allow(unused_unsafe, dead_code)]
-pub(crate) mod input_hf {
+pub mod input_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn history() -> *mut *mut HistoryEntry {
@@ -128,7 +128,7 @@ pub(crate) mod input_hf {
         (&raw const e_val_too_large).cast()
     }
     #[inline(always)]
-    pub(crate) fn messages() -> *const crate::message::Host {
+    pub fn messages() -> *const crate::message::Host {
         &raw const reovim_message_core_host
     }
 }

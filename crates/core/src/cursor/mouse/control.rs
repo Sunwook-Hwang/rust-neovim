@@ -202,6 +202,6 @@ pub unsafe extern "C" fn reovim_move_tab_to_mouse(_host: *const Host) {
     }
 }
 
-pub(crate) unsafe fn do_mousescroll(cap: *mut Command) {
+pub unsafe fn do_mousescroll(cap: *mut Command) {
     unsafe { reovim_do_mousescroll(cap, crate::cursor::hosts::mouse_control()) }
 }

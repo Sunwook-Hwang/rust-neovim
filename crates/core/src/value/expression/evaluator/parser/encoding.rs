@@ -3,15 +3,15 @@ use super::*;
 use crate::viml::{self, Vector};
 use core::mem::MaybeUninit;
 type Stack = Vector<ConversionValue, 8>;
-pub(crate) struct Event {
-    pub(crate) kind: i32,
+pub struct Event {
+    pub kind: i32,
     pub(crate) value: *mut Value,
-    pub(crate) bytes: *const u8,
-    pub(crate) length: usize,
-    pub(crate) number: i64,
+    pub bytes: *const u8,
+    pub length: usize,
+    pub number: i64,
     pub(crate) unsigned_number: u64,
-    pub(crate) floating: f64,
-    pub(crate) container: *const c_void,
+    pub floating: f64,
+    pub container: *const c_void,
     pub(crate) container_kind: i32,
     pub(crate) prefix: *const u8,
 }
@@ -1211,7 +1211,7 @@ pub(super) unsafe fn encode(
 }
 
 /// API Object output uses ordinary dictionaries and consumes funcrefs atomically.
-pub(crate) unsafe fn encode_api_objects(
+pub unsafe fn encode_api_objects(
     evaluator: *const EvaluatorHost,
     output: *mut c_void,
     root: *mut Value,

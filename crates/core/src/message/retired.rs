@@ -313,7 +313,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
 impl Host {
     #[cfg(not(test))]
     #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const crate::allocation::AllocationHost {
+    pub fn allocation(&self) -> *const crate::allocation::AllocationHost {
         &raw const reovim_allocation_host
     }
     #[cfg(test)]
@@ -351,7 +351,7 @@ impl Host {
         (&raw mut msg_hist_off).cast()
     }
     #[inline(always)]
-    pub(crate) fn silent(&self) -> *mut i32 {
+    pub fn silent(&self) -> *mut i32 {
         (&raw mut msg_silent).cast()
     }
     #[inline(always)]
@@ -427,7 +427,7 @@ impl Host {
         (&raw mut msg_row).cast()
     }
     #[inline(always)]
-    pub(crate) fn options(&self) -> *const crate::options::OptionHost {
+    pub fn options(&self) -> *const crate::options::OptionHost {
         (&raw const REOVIM_OPTION_HOST).cast()
     }
     #[cfg(not(test))]
@@ -460,11 +460,11 @@ impl Host {
         K_OPT_DY_FLAG_UHEX
     }
     #[inline(always)]
-    pub(crate) fn interrupt(&self) -> *mut bool {
+    pub fn interrupt(&self) -> *mut bool {
         (&raw mut got_int).cast()
     }
     #[inline(always)]
-    pub(crate) fn column(&self) -> *mut i32 {
+    pub fn column(&self) -> *mut i32 {
         (&raw mut msg_col).cast()
     }
     #[inline(always)]
@@ -542,11 +542,11 @@ impl Host {
         (&raw mut msg_scrolled_ign).cast()
     }
     #[inline(always)]
-    pub(crate) fn wait_return(&self) -> *mut bool {
+    pub fn wait_return(&self) -> *mut bool {
         (&raw mut need_wait_return).cast()
     }
     #[inline(always)]
-    pub(crate) fn did_any(&self) -> *mut bool {
+    pub fn did_any(&self) -> *mut bool {
         (&raw mut msg_didany).cast()
     }
     #[inline(always)]
@@ -570,7 +570,7 @@ impl Host {
         (&raw mut need_fileinfo).cast()
     }
     #[inline(always)]
-    pub(crate) fn redirect_off(&self) -> *mut bool {
+    pub fn redirect_off(&self) -> *mut bool {
         (&raw mut redir_off).cast()
     }
     #[inline(always)]
@@ -586,7 +586,7 @@ impl Host {
         (&raw const redir_vname).cast()
     }
     #[inline(always)]
-    pub(crate) fn capture(&self) -> *const *mut crate::garray::GArray {
+    pub fn capture(&self) -> *const *mut crate::garray::GArray {
         (&raw const capture_ga).cast()
     }
     #[inline(always)]
@@ -646,7 +646,7 @@ impl Host {
         (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
     }
     #[inline(always)]
-    pub(crate) fn view(&self) -> *mut crate::value::abi_types::GridView {
+    pub fn view(&self) -> *mut crate::value::abi_types::GridView {
         (&raw mut msg_grid_adj).cast()
     }
     #[inline(always)]
@@ -703,11 +703,11 @@ impl Host {
         (&raw mut p_more).cast()
     }
     #[inline(always)]
-    pub(crate) fn no_more(&self) -> *const bool {
+    pub fn no_more(&self) -> *const bool {
         (&raw const msg_no_more).cast()
     }
     #[inline(always)]
-    pub(crate) fn lines_left(&self) -> *mut i32 {
+    pub fn lines_left(&self) -> *mut i32 {
         (&raw mut lines_left).cast()
     }
     #[inline(always)]
@@ -791,7 +791,7 @@ impl Host {
         (&raw const nvim_testing).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_mode(&self) -> i32 {
+    pub fn command_mode(&self) -> i32 {
         MODE_CMDLINE
     }
     #[inline(always)]
@@ -945,7 +945,7 @@ impl Host {
         VV_WARNINGMSG
     }
     #[inline(always)]
-    pub(crate) fn warning_highlight(&self) -> i32 {
+    pub fn warning_highlight(&self) -> i32 {
         HLF_W
     }
     #[inline(always)]

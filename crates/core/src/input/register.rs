@@ -16,7 +16,7 @@ pub(crate) const OPERATOR_REGISTER_OFFSET: usize = 4;
 #[repr(C)]
 pub struct RegisterHost(pub u8);
 #[allow(unused)]
-pub(crate) mod reg_hf {
+pub mod reg_hf {
     use super::*;
     #[inline(always)]
     pub(crate) fn input() -> *const InputHost {
@@ -119,7 +119,7 @@ pub(crate) mod reg_hf {
         (&raw const crate::startup::globals_retired::curbuf).cast()
     }
     #[inline(always)]
-    pub(crate) fn put_host() -> *const put::PutHost {
+    pub fn put_host() -> *const put::PutHost {
         &raw const retired::reovim_register_put_host
     }
     #[inline(always)]

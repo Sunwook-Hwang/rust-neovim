@@ -40,7 +40,7 @@ const WIN_BOTLINE: usize = 608;
 const WIN_SIGN_WIDTH: usize = 672;
 const WIN_NRWIDTH_LINE_COUNT: usize = 10912;
 const WIN_NRWIDTH_WIDTH: usize = 10920;
-pub(crate) const BUF_HANDLE: usize = 0;
+pub const BUF_HANDLE: usize = 0;
 const BUF_LINES: usize = 8;
 const BUF_MARKTREE: usize = 12504;
 const TREE_KEYS: usize = 32;
@@ -375,7 +375,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
 ///
 /// # Safety
 /// Must be called on Neovim's main thread while `DECOR_PROVIDERS` is not being mutated.
-pub(crate) unsafe fn has_active_line_or_range_provider() -> bool {
+pub unsafe fn has_active_line_or_range_provider() -> bool {
     if crate::decoration_provider::has_native_on_range() {
         return true;
     }
@@ -773,15 +773,15 @@ impl DecorationHost {
         &raw mut crate::decoration_retired::SIGN_ADD_ID
     }
     #[inline(always)]
-    pub(crate) fn win_min_sign_width(&self) -> usize {
+    pub fn win_min_sign_width(&self) -> usize {
         676
     }
     #[inline(always)]
-    pub(crate) fn buf_sign_count(&self) -> usize {
+    pub fn buf_sign_count(&self) -> usize {
         12440
     }
     #[inline(always)]
-    pub(crate) fn buf_sign_max(&self) -> usize {
+    pub fn buf_sign_max(&self) -> usize {
         12432
     }
     #[inline(always)]
@@ -789,23 +789,23 @@ impl DecorationHost {
         &raw const crate::storage::change::retired::reovim_storage_view_host
     }
     #[inline(always)]
-    pub(crate) fn buf_marktree(&self) -> usize {
+    pub fn buf_marktree(&self) -> usize {
         12504
     }
     #[inline(always)]
-    pub(crate) fn win_conceallevel(&self) -> usize {
+    pub fn win_conceallevel(&self) -> usize {
         1128
     }
     #[inline(always)]
-    pub(crate) fn buf_sign_auto(&self) -> usize {
+    pub fn buf_sign_auto(&self) -> usize {
         12476
     }
     #[inline(always)]
-    pub(crate) unsafe fn meta_total(&self, buffer: *mut c_void, index: i32) -> u32 {
+    pub unsafe fn meta_total(&self, buffer: *mut c_void, index: i32) -> u32 {
         unsafe { crate::decoration_retired::meta_total(buffer, index) }
     }
     #[inline(always)]
-    pub(crate) fn provider_host(&self) -> *const ProviderHost {
+    pub fn provider_host(&self) -> *const ProviderHost {
         (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST.0).cast()
     }
     #[inline(always)]
@@ -2245,7 +2245,7 @@ unsafe fn redraw_col(
 /// # Safety
 /// Window and state reference live native editor marktree and decoration ranges.
 #[inline(always)]
-pub(crate) unsafe fn decor_redraw_col(
+pub unsafe fn decor_redraw_col(
     window: *mut c_void,
     col: i32,
     win_col: i32,
@@ -3301,7 +3301,7 @@ pub unsafe extern "C" fn reovim_render_layout_inlinedecoration(
 }
 
 // Native api_clear_error preserves unset errors and frees the message before resetting its tag.
-pub(crate) unsafe fn clear_api_error(
+pub unsafe fn clear_api_error(
     error: *mut ApiError,
     allocation: *const crate::allocation::AllocationHost,
 ) {

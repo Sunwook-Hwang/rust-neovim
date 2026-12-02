@@ -84,7 +84,7 @@ unsafe fn copy_number(arena: *mut c_void, value: i64) -> ApiString {
 }
 /// # Safety
 /// Buffer/command storage, arena and Lua-ref services obey commands_array's Native contract.
-pub(crate) unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> ApiDict {
+pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> ApiDict {
     unsafe {
         let array: *mut crate::garray::GArray = if buffer.is_null() {
             &raw mut retired::ucmds

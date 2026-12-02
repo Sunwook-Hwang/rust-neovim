@@ -21,7 +21,7 @@ use ::core::{
 static HL_TABLE_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
-pub(crate) fn hl_table_epoch() -> u64 {
+pub fn hl_table_epoch() -> u64 {
     HL_TABLE_EPOCH.load(Ordering::Relaxed)
 }
 pub mod abi;
@@ -113,7 +113,7 @@ impl Host {
         &raw mut retired::reovim_namespace_recursive
     }
     #[inline(always)]
-    pub(crate) fn attributes(&self) -> *mut i32 {
+    pub fn attributes(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::highlight_attr).cast()
     }
     #[inline(always)]
@@ -121,7 +121,7 @@ impl Host {
         (&raw mut crate::startup::globals_retired::highlight_attr_last).cast()
     }
     #[inline(always)]
-    pub(crate) fn active_attributes(&self) -> *mut *mut i32 {
+    pub fn active_attributes(&self) -> *mut *mut i32 {
         (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
     }
     #[inline(always)]
@@ -140,7 +140,7 @@ impl Host {
         ]
     }
     #[inline(always)]
-    pub(crate) fn ns_fast(&self) -> *const i32 {
+    pub fn ns_fast(&self) -> *const i32 {
         (&raw const crate::startup::globals_retired::ns_hl_fast).cast()
     }
     #[inline(always)]
@@ -148,7 +148,7 @@ impl Host {
         (&raw mut crate::startup::globals_retired::ns_hl_win).cast()
     }
     #[inline(always)]
-    pub(crate) fn ns_global(&self) -> *const i32 {
+    pub fn ns_global(&self) -> *const i32 {
         (&raw const crate::startup::globals_retired::ns_hl_global).cast()
     }
     #[inline(always)]
@@ -172,7 +172,7 @@ impl Host {
         (&raw mut crate::startup::globals_retired::must_redraw_pum).cast()
     }
     #[inline(always)]
-    pub(crate) fn window_offsets(&self) -> [usize; 13] {
+    pub fn window_offsets(&self) -> [usize; 13] {
         retired::WINDOW_OFFSETS
     }
     #[inline(always)]
@@ -645,7 +645,7 @@ pub unsafe fn hl_apply_winblend(blend: i32, id: i32, h: &Host) -> i32 {
 }
 // Only a read-only cache hit can be reused without invoking Native callbacks.
 #[inline(always)]
-pub(crate) unsafe fn cached_combination(low: i32, high: i32, h: &Host) -> i32 {
+pub unsafe fn cached_combination(low: i32, high: i32, h: &Host) -> i32 {
     unsafe {
         if low == 0 {
             return high;

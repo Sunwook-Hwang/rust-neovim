@@ -21,7 +21,7 @@ pub(crate) unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) }
 }
 #[inline]
-pub(crate) unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
+pub unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
 }
 #[repr(C)]
@@ -58,7 +58,7 @@ pub struct Conversion {
 pub struct MbyteHost(pub u8);
 impl MbyteHost {
     #[inline(always)]
-    pub(crate) fn arabic_shaping() -> bool {
+    pub fn arabic_shaping() -> bool {
         unsafe {
             *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
                 && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0
@@ -1248,10 +1248,10 @@ pub(crate) unsafe fn string_convert(
     }
 }
 
-pub(crate) mod direct {
+pub mod direct {
     use super::{c_void, reovim_mb_check_adjust_col};
 
-    pub(crate) unsafe fn mb_check_adjust_col(window: *mut c_void) {
+    pub unsafe fn mb_check_adjust_col(window: *mut c_void) {
         unsafe { reovim_mb_check_adjust_col(window, crate::host_tables::mbyte()) }
     }
 }
