@@ -1203,3 +1203,155 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_redraw_later(w: *mut c_void, ki
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, kind);
     }
 }
+
+/// # Safety
+/// Queries syntax spell-check eligibility for `(w, lnum, col)`.
+#[unsafe(export_name = "reovim_upcall_l3_syn_can_spell")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
+    w: *mut c_void,
+    lnum: i32,
+    col: i32,
+) -> bool {
+    // SAFETY: caller guarantees `w` is a live window pointer.
+    unsafe {
+        let mut can = false;
+        crate::syntax::reovim_syn_get_id(
+            w,
+            lnum,
+            col,
+            0,
+            &mut can,
+            0,
+            &raw const crate::syntax::reovim_syntax_host,
+        );
+        can
+    }
+}
+
+/// # Safety
+/// Checks whether syntax highlighting is present on window `w`.
+#[unsafe(export_name = "reovim_upcall_l3_syntax_present")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_syntax_present(w: *mut c_void) -> bool {
+    // SAFETY: caller guarantees `w` is a live window pointer.
+    unsafe { crate::syntax::reovim_syntax_present(w, &raw const crate::syntax::reovim_syntax_host) }
+}
+
+/// # Safety
+/// Queries decoration spell state at `(w, lnum, col)`, updating `*previous`.
+#[unsafe(export_name = "reovim_upcall_l3_decor_spell_col")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_decor_spell_col(
+    w: *mut c_void,
+    lnum: i32,
+    previous: *mut i32,
+    col: i32,
+) -> i32 {
+    // SAFETY: caller guarantees `w` is a live window pointer and `previous` is writable.
+    unsafe {
+        let dh = &raw const crate::decoration_retired::reovim_decoration_host;
+        let state = (&raw mut crate::startup::globals_retired::decor_state)
+            .cast::<crate::decoration::DecorState>();
+        if *previous != lnum {
+            crate::decoration::reovim_decor_redraw_reset(w, state, dh);
+            crate::decoration::reovim_decor_providers_invoke_spell(
+                w,
+                lnum - 1,
+                col,
+                lnum - 1,
+                -1,
+                (*dh).provider_host(),
+            );
+            crate::decoration::reovim_decor_redraw_line(w, lnum - 1, state, dh);
+            *previous = lnum;
+        }
+        crate::decoration::decor_redraw_col(w, col, 0, false, state, i32::MAX, dh);
+        (*state).spell
+    }
+}
+
+/// # Safety
+/// Saves global `decor_state` into a heap box and zeroes the live `decor_state`.
+#[unsafe(export_name = "reovim_upcall_l3_decor_state_push")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_decor_state_push() -> *mut c_void {
+    // SAFETY: `decor_state` is a valid global `DecorState`; ownership of saved copy transfers to caller.
+    unsafe {
+        let state = (&raw mut crate::startup::globals_retired::decor_state)
+            .cast::<crate::decoration::DecorState>();
+        let saved = Box::new(core::ptr::read(state));
+        core::ptr::write(state, core::mem::zeroed());
+        Box::into_raw(saved).cast()
+    }
+}
+
+/// # Safety
+/// Frees the temporary `decor_state` and restores the saved copy returned by `decor_state_push`.
+#[unsafe(export_name = "reovim_upcall_l3_decor_state_pop")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_decor_state_pop(saved: *mut c_void) {
+    // SAFETY: `saved` was created by `reovim_upcall_l3_decor_state_push`.
+    unsafe {
+        let state = (&raw mut crate::startup::globals_retired::decor_state)
+            .cast::<crate::decoration::DecorState>();
+        crate::decoration_lifecycle::reovim_decor_state_free(state);
+        let boxed = Box::from_raw(saved.cast::<crate::decoration::DecorState>());
+        core::ptr::write(state, *boxed);
+    }
+}
+
+/// # Safety
+/// Executes `*prog` against `input` and returns whether match end equals `endpoint`, updating `*prog`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_exec_end")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_end(
+    prog: *mut *mut reovim_text::regex_types::Prog,
+    input: *mut u8,
+    endpoint: *mut u8,
+) -> bool {
+    // SAFETY: caller guarantees valid `prog` slot and NUL-terminated `input`.
+    unsafe {
+        let mut matched: crate::regex::Match = core::mem::zeroed();
+        matched.prog = (*prog).cast();
+        let hit = crate::regex::boundaries::reovim_regex_exec(
+            &mut matched,
+            input,
+            0,
+            &raw const crate::regex::reovim_regex_boundary_host,
+        ) && matched.end[0] == endpoint;
+        *prog = matched.prog.cast();
+        hit
+    }
+}
+
+/// # Safety
+/// Forwards `memline::reovim_ml_get_length` for `reovim-text::spell_navigation`.
+#[unsafe(export_name = "reovim_upcall_l3_ml_get_length")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_ml_get_length(buf: *mut c_void, lnum: i32) -> i32 {
+    // SAFETY: caller guarantees `buf` is a live buffer pointer and `lnum` is a valid 1-based line.
+    unsafe {
+        crate::storage::memline::reovim_ml_get_length(
+            buf,
+            lnum,
+            crate::spell::retired::memline_host() as *const _,
+        )
+    }
+}
+
+/// # Safety
+/// Reads `*p_ws_ptr()` for `reovim-text::spell_navigation`.
+#[unsafe(export_name = "reovim_upcall_l3_p_ws_val")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_ws_val() -> i32 {
+    // SAFETY: `p_ws` is a static global `i32`.
+    unsafe { *crate::spell::retired::p_ws_ptr() }
+}
+
+/// # Safety
+/// Emits the wrap-around navigation warning unless `shortmess` contains `'s'`.
+#[unsafe(export_name = "reovim_upcall_l3_nav_wrap_warn")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_nav_wrap_warn(backwards: bool) {
+    // SAFETY: uses global option host and navigation warning handler.
+    unsafe {
+        if !crate::options::reovim_shortmess(
+            b's'.into(),
+            crate::spell::retired::option_host() as *const _,
+        ) {
+            crate::spell::retired::reovim_spell_navigation_warning(backwards);
+        }
+    }
+}

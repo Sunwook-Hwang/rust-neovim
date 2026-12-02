@@ -9,7 +9,7 @@ pub mod incoming;
 pub use reovim_text::spell_language as language;
 pub use reovim_text::spell_lookup as lookup;
 pub use reovim_text::spell_models as models;
-pub mod navigation;
+pub use reovim_text::spell_navigation as navigation;
 pub mod output;
 pub use reovim_text::spell_phonetic as phonetic;
 pub mod retired;

@@ -171,4 +171,22 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_bufref_init(bufref: *mut c_void, buf: *mut c_void);
     pub fn reovim_upcall_l3_bufref_and_win_valid(bufref: *mut c_void, w: *mut c_void) -> bool;
     pub fn reovim_upcall_l3_redraw_later(w: *mut c_void, kind: i32);
+    pub fn reovim_upcall_l3_syn_can_spell(w: *mut c_void, lnum: i32, col: i32) -> bool;
+    pub fn reovim_upcall_l3_syntax_present(w: *mut c_void) -> bool;
+    pub fn reovim_upcall_l3_decor_spell_col(
+        w: *mut c_void,
+        lnum: i32,
+        previous: *mut i32,
+        col: i32,
+    ) -> i32;
+    pub fn reovim_upcall_l3_decor_state_push() -> *mut c_void;
+    pub fn reovim_upcall_l3_decor_state_pop(saved: *mut c_void);
+    pub fn reovim_upcall_l3_regex_exec_end(
+        prog: *mut *mut crate::regex_types::Prog,
+        input: *mut u8,
+        endpoint: *mut u8,
+    ) -> bool;
+    pub fn reovim_upcall_l3_ml_get_length(buf: *mut c_void, lnum: i32) -> i32;
+    pub fn reovim_upcall_l3_p_ws_val() -> i32;
+    pub fn reovim_upcall_l3_nav_wrap_warn(backwards: bool);
 }

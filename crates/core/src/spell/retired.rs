@@ -40,8 +40,8 @@ use crate::{
         },
         undo::retired::entry_bufIsChanged as bufIsChanged,
     },
-    upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp,
     upcalls_l4_eval::{
+        reovim_upcall_l4e_alist_exp as get_arglist_exp,
         reovim_upcall_l4e_v_spell_expr as entry_eval_spell_expr,
         reovim_upcall_l4e_v_spellword as entry_get_spellword,
     },
@@ -59,9 +59,7 @@ use core::{
 
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::regex::reovim_regex_boundary_host;
 pub(super) use crate::search::patterns::retired::reovim_search_host;
-pub(super) use crate::syntax::reovim_syntax_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 
 #[inline]
@@ -69,7 +67,7 @@ pub(crate) fn storage_buffer_host() -> *const BufferHost {
     (&raw const storage_buffer_host_raw).cast()
 }
 #[inline]
-pub(super) fn option_host() -> &'static OptionHost {
+pub(crate) fn option_host() -> &'static OptionHost {
     &crate::options::retired::REOVIM_OPTION_HOST.0
 }
 #[inline]
@@ -192,12 +190,10 @@ unsafe fn strerror(errnum: c_int) -> *const c_char {
 pub(super) const IOSIZE: usize = 1025;
 const MAXPATHL: usize = 4096;
 pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
-pub(super) const OPT_SPO_FLAG_NOPLAINBUFFER: u32 = 2;
 pub const HLF_SPB: i32 = 37;
 pub const HLF_SPC: i32 = 38;
 pub const HLF_SPR: i32 = 39;
 pub const HLF_SPL: i32 = 40;
-pub(super) const HLF_COUNT: i32 = 76;
 pub(crate) const EVENT_SPELLFILEMISSING: i32 = 106;
 pub(super) const UPD_NOT_VALID: i32 = 40;
 pub(super) const OPT_SPELLLANG: i32 = 286;
@@ -234,14 +230,7 @@ fn s(text: &CStr) -> *const u8 {
 
 pub use reovim_text::spell_dictionary::{first_lang, int_wordlist, repl_from, repl_to};
 
-pub static mut spelltab: Table = Table {
-    word: [false; 256],
-    upper: [false; 256],
-    fold: [0; 256],
-    capitals: [0; 256],
-};
-
-pub static mut did_set_spelltab: bool = false;
+pub use reovim_text::spell_characters::{did_set_spelltab, spelltab};
 
 pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr().cast();
 
@@ -249,7 +238,6 @@ pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr(
 // File-private static state from spell.c, spellfile.c, spellsuggest.c
 // ============================================================================
 
-pub(super) static mut spell_expand_need_cap: bool = false;
 pub(super) use reovim_text::spell_suggest_drive::sps_limit;
 pub(super) use reovim_text::spell_suggest_sound::sps_flags;
 pub(super) use reovim_text::spell_suggest_walk::spell_suggest_timeout;
@@ -258,7 +246,7 @@ pub(super) use reovim_text::spell_suggest_walk::spell_suggest_timeout;
 // Static callbacks ported from spell.c, spellfile.c, spellsuggest.c
 // ============================================================================
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards: bool) {
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_navigation_warning(backwards: bool) {
     let text = if backwards {
         c"search hit TOP, continuing at BOTTOM"
     } else {
@@ -697,7 +685,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
 
 // SAFETY: Both host tables are immutable static descriptors pointing to
 // process-lifetime Neovim/Rust globals and functions.
-unsafe impl Sync for NavigationHost {}
 
 #[inline]
 pub(crate) unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
