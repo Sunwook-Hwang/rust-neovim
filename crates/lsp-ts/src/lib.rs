@@ -5,6 +5,8 @@ pub(crate) use reovim_features::fold;
 pub(crate) use reovim_features::{profile, profile_retired};
 pub(crate) use reovim_runtime::runtime;
 #[cfg(test)]
+extern crate reovim_events;
+#[cfg(test)]
 extern crate reovim_features;
 #[cfg(test)]
 extern crate reovim_lua;
