@@ -289,11 +289,29 @@ fn steel_buf_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             "buf-call: second argument (thunk) must be callable".into(),
         ));
     }
-    let id = crate::steel::register_ref(args[1].clone())?;
-    let fun = crate::script::ScriptFn::from_steel_ref(id);
-    let out = crate::api::buffer::buf_call_fn(buf as i32, &fun)
+    let (fun, out) = raw_result_thunk(args[1].clone());
+    crate::api::buffer::buf_call_fn(buf as i32, &fun)
         .map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
-    crate::steel::object_to_steel(&out)
+    Ok(out.take().unwrap_or(SteelVal::Void))
+}
+
+/// Wrap a Steel thunk for `buf_call_fn`/`win_call_fn` so its result comes back as the raw
+/// Steel value: never converted to an editor value (a pair or box would fail) and back.
+fn raw_result_thunk(
+    thunk: SteelVal,
+) -> (
+    crate::script::ScriptFn,
+    std::rc::Rc<core::cell::Cell<Option<SteelVal>>>,
+) {
+    let out = std::rc::Rc::new(core::cell::Cell::new(None));
+    let slot = std::rc::Rc::clone(&out);
+    let fun = crate::script::ScriptFn::from_closure(move |_| {
+        let value = crate::steel::call_value(thunk.clone(), Vec::new())
+            .map_err(|e| crate::script::ScriptError::new(crate::steel::error_text(&e)))?;
+        slot.set(Some(value));
+        Ok(Object::Nil)
+    });
+    (fun, out)
 }
 
 fn steel_win_call(
@@ -323,11 +341,10 @@ fn steel_win_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             "win-call: second argument (thunk) must be callable".into(),
         ));
     }
-    let id = crate::steel::register_ref(args[1].clone())?;
-    let fun = crate::script::ScriptFn::from_steel_ref(id);
-    let out = crate::api::window::win_call_fn(win as i32, &fun)
+    let (fun, out) = raw_result_thunk(args[1].clone());
+    crate::api::window::win_call_fn(win as i32, &fun)
         .map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
-    crate::steel::object_to_steel(&out)
+    Ok(out.take().unwrap_or(SteelVal::Void))
 }
 
 fn collect_write_bytes(content: &SteelVal) -> Result<Vec<u8>, SteelErr> {

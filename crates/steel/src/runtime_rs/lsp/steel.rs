@@ -266,7 +266,7 @@ fn handler(f: crate::script::ScriptFn) -> Handler {
             Ok(SteelVal::Void) => HandlerOutcome::Nothing,
             Ok(value) => match data(&value) {
                 Ok(result) => HandlerOutcome::Result(result),
-                Err(err) => HandlerOutcome::Failed(err.to_string()),
+                Err(err) => HandlerOutcome::Unencodable(err.to_string()),
             },
             Err(err) => HandlerOutcome::Failed(err.to_string()),
         }
@@ -334,7 +334,7 @@ fn outcome(outcome: HandlerOutcome) -> Result<SteelVal> {
         HandlerOutcome::SelectMessageAction { .. } => Err(invalid(
             "window/showMessageRequest actions require the LSP server request context",
         )),
-        HandlerOutcome::Failed(err) => Err(invalid(err)),
+        HandlerOutcome::Failed(err) | HandlerOutcome::Unencodable(err) => Err(invalid(err)),
     }
 }
 

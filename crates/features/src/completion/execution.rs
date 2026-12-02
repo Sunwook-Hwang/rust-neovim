@@ -210,7 +210,7 @@ unsafe fn steel_preview(id: i32, options: crate::script::Object) -> i32 {
             Object::Int(i64::from(buffer))
         },
     ];
-    match crate::script::call_ref(ScriptEngine::Steel, id, &arguments) {
+    match crate::script::call_scalar(ScriptEngine::Steel, id, &arguments) {
         Ok(Object::Int(result @ 0..=2)) => result as i32,
         Ok(_) => 0,
         Err(error) => {

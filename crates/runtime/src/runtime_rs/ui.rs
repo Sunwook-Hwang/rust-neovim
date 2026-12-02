@@ -229,7 +229,7 @@ pub fn select(
 ) -> Result<(), ScriptError> {
     let custom = HANDLERS.with(|h| h.borrow().select.clone());
     if let Some(handler) = custom {
-        handler.call(&[
+        handler.call_scalar(&[
             Object::Array(items),
             opts.to_object(),
             Object::Fn(on_choice),
@@ -252,9 +252,9 @@ pub fn select(
     let choice = call_inputlist(&choices)?;
     if choice >= 1 && (choice as usize) <= items.len() {
         let chosen = items[(choice as usize) - 1].clone();
-        on_choice.call(&[chosen, Object::Int(choice)])?;
+        on_choice.call_scalar(&[chosen, Object::Int(choice)])?;
     } else {
-        on_choice.call(&[Object::Nil, Object::Nil])?;
+        on_choice.call_scalar(&[Object::Nil, Object::Nil])?;
     }
     Ok(())
 }

@@ -154,14 +154,24 @@ unsafe fn listener_call(
                 let mut args = Vec::with_capacity(array.size + 1);
                 args.push(Object::Str(name.to_string_lossy().into_owned()));
                 args.extend(api_object::api_array(array));
-                if mode == 0 {
-                    #[cfg(feature = "steel")]
-                    crate::script::steel_hooks::call_ref_discard(reference, &args);
-                    false
-                } else {
-                    crate::script::call_reported(ScriptEngine::Steel, reference, &args)
-                        .is_some_and(|result| result.is_truthy())
+                // The return value is never converted (a pair or box would fail to convert
+                // and raise into the edit); only an explicit `#t` detaches.
+                let detach;
+                #[cfg(feature = "steel")]
+                {
+                    detach = if mode == 0 {
+                        crate::script::steel_hooks::call_ref_discard(reference, &args);
+                        false
+                    } else {
+                        crate::script::steel_hooks::call_ref_detaches(reference, &args)
+                    };
                 }
+                #[cfg(not(feature = "steel"))]
+                {
+                    let _ = (mode, args);
+                    detach = false;
+                }
+                detach
             }
         };
         *h.textlock() -= 1;

@@ -36,8 +36,8 @@ use std::path::Path;
 
 #[allow(unused_imports)]
 pub use callbacks::{
-    call_autocmd_ref, call_lua_ref_compat, call_ref_discard, call_ref_object, call_user_complete,
-    object_to_steel, steel_to_object,
+    call_autocmd_ref, call_lua_ref_compat, call_ref_detaches, call_ref_discard, call_ref_object,
+    call_ref_scalar, call_user_complete, object_to_steel, steel_to_object,
 };
 pub(crate) use config_cache::{BINDER_METHOD_GLOBAL, flush_pending_write};
 #[allow(unused_imports)]
@@ -67,7 +67,9 @@ pub(crate) fn register_script_hooks() {
         copy_ref,
         ref_is_function: |id| ref_value(id).is_some_and(|v| v.is_function()),
         call_ref_discard,
+        call_ref_detaches,
         call_ref_object,
+        call_ref_scalar,
         call_autocmd_ref,
         call_lua_ref_compat,
         call_user_complete: |id, pattern, line, column| {

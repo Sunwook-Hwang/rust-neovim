@@ -97,6 +97,27 @@ pub fn call_reported(engine: ScriptEngine, id: i32, args: &[Object]) -> Option<O
     }
 }
 
+/// Call a script ref whose result the host reads only as a flag or a scalar, or ignores.
+/// A Steel result that is not a scalar is not converted (it reads as `Bool(true)`), so a
+/// Scheme function whose last expression is a pair or a box cannot raise into the caller.
+pub fn call_scalar(engine: ScriptEngine, id: i32, args: &[Object]) -> Result<Object, ScriptError> {
+    match engine {
+        #[cfg(feature = "steel")]
+        ScriptEngine::Steel => crate::script::steel_hooks::call_ref_scalar(id, args),
+        _ => call_ref(engine, id, args),
+    }
+}
+
+/// [`call_scalar`] with errors reported like [`call_reported`].
+pub fn call_scalar_reported(engine: ScriptEngine, id: i32, args: &[Object]) -> Option<Object> {
+    if engine == ScriptEngine::Native {
+        return call_reported(engine, id, args);
+    }
+    call_scalar(engine, id, args)
+        .map_err(|err| report_error(engine.callback_prefix(), &err.message))
+        .ok()
+}
+
 impl Object {
     /// Lua truthiness (`LUARET_TRUTHY`): everything but `nil` and `false`.
     pub fn is_truthy(&self) -> bool {
@@ -206,6 +227,11 @@ impl ScriptFn {
     /// Call the function. Never unwinds: script errors and Rust panics are `Err`.
     pub fn call(&self, args: &[Object]) -> Result<Object, ScriptError> {
         call_ref(self.engine, self.id, args)
+    }
+
+    /// [`call_scalar`] for this function: use when the result is ignored or only a scalar.
+    pub fn call_scalar(&self, args: &[Object]) -> Result<Object, ScriptError> {
+        call_scalar(self.engine, self.id, args)
     }
 }
 

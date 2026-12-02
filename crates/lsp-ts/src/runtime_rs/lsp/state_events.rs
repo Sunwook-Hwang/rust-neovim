@@ -197,7 +197,7 @@ fn run_server_request(id: ClientId, request_id: RequestId, method: &str, params:
                 _ => return,
             }
         }
-        HandlerOutcome::Failed(msg) => {
+        HandlerOutcome::Failed(msg) | HandlerOutcome::Unencodable(msg) => {
             on_error(
                 id,
                 ClientErrorKind::ServerRequestHandlerError,

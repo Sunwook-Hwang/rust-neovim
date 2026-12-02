@@ -2533,7 +2533,7 @@ evaluation!(callback_call, reovim_callback_call, (e: *const EvaluatorHost, callb
             4 | 5 => {
                 let engine = crate::script::ScriptEngine::from_callback_kind((*callback).kind)
                     .expect("script kind");
-                return crate::script::call_reported(engine, (*callback).data.lua_ref, &[])
+                return crate::script::call_scalar_reported(engine, (*callback).data.lua_ref, &[])
                     .is_some_and(|result| result.is_truthy());
             }
             0 => return false,

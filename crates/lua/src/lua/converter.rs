@@ -552,7 +552,7 @@ unsafe extern "C-unwind" fn lua_call_script_ref(state: *mut State) -> i32 {
             lua_pushnil(state);
             return 1;
         };
-        let _ = crate::script::call_reported(engine, (*ud).id, &[]);
+        let _ = crate::script::call_scalar_reported(engine, (*ud).id, &[]);
         lua_pushnil(state);
         1
     }

@@ -46,6 +46,8 @@ pub struct SteelHooks {
     pub copy_ref: fn(i32) -> i32,
     pub ref_is_function: fn(i32) -> bool,
     pub call_ref_discard: fn(i32, &[Object]),
+    pub call_ref_detaches: fn(i32, &[Object]) -> bool,
+    pub call_ref_scalar: fn(i32, &[Object]) -> Result<Object, ScriptError>,
     pub call_ref_object: fn(i32, &[Object]) -> Result<Object, ScriptError>,
     pub call_autocmd_ref: unsafe fn(i32, ApiDict) -> bool,
     pub call_lua_ref_compat:
@@ -119,6 +121,22 @@ pub fn ref_is_function(id: i32) -> bool {
 pub fn call_ref_discard(id: i32, args: &[Object]) {
     if let Some(h) = STEEL_HOOKS.get() {
         (h.call_ref_discard)(id, args);
+    }
+}
+
+/// Call a Steel detach-style callback; `true` only when it returned exactly `#t`.
+#[cfg(feature = "steel")]
+pub fn call_ref_detaches(id: i32, args: &[Object]) -> bool {
+    STEEL_HOOKS
+        .get()
+        .is_some_and(|h| (h.call_ref_detaches)(id, args))
+}
+
+#[cfg(feature = "steel")]
+pub fn call_ref_scalar(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
+    match STEEL_HOOKS.get() {
+        Some(h) => (h.call_ref_scalar)(id, args),
+        None => Err(ScriptError::new("Steel hooks not registered")),
     }
 }
 

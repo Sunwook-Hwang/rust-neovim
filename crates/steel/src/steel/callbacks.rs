@@ -312,7 +312,8 @@ pub fn call_user_complete(
         .collect())
 }
 
-pub fn call_ref_discard(id: i32, args: &[Object]) {
+/// Call a Steel ref and return its raw result; errors are reported, never raised.
+fn call_ref_reported(id: i32, args: &[Object]) -> Option<SteelVal> {
     let result = if args.is_empty() {
         super::call_ref_0(id)
     } else {
@@ -321,9 +322,43 @@ pub fn call_ref_discard(id: i32, args: &[Object]) {
             .collect::<Result<Vec<_>, _>>()
             .and_then(|args| super::call_ref_vec(id, args))
     };
-    if let Err(error) = result {
-        crate::script::report_error("Steel callback", &super::error_text(&error));
-    }
+    result
+        .map_err(|error| {
+            crate::script::report_error("Steel callback", &super::error_text(&error));
+        })
+        .ok()
+}
+
+/// Call a Steel ref whose result the host reads only as a flag or a scalar, or ignores.
+/// Only nil, booleans, numbers and strings are converted; any other value (a pair, box,
+/// struct, hash, closure) comes back as `Bool(true)`, an opaque truthy value, instead of
+/// failing to convert and raising into the caller.
+pub fn call_ref_scalar(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
+    let to_script = |e: SteelErr| ScriptError::new(super::runtime::error_text(&e));
+    let args = args
+        .iter()
+        .map(object_to_steel)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(to_script)?;
+    Ok(match super::call_ref_vec(id, args).map_err(to_script)? {
+        value @ (SteelVal::Void
+        | SteelVal::BoolV(_)
+        | SteelVal::IntV(_)
+        | SteelVal::NumV(_)
+        | SteelVal::StringV(_)) => steel_to_object(&value).map_err(to_script)?,
+        _ => Object::Bool(true),
+    })
+}
+
+pub fn call_ref_discard(id: i32, args: &[Object]) {
+    call_ref_reported(id, args);
+}
+
+/// Call a detach-style callback (`nvim_buf_attach` on_lines/on_bytes/on_changedtick).
+/// The return value is never converted: Scheme returns its last expression, so only an
+/// explicit `#t` detaches and any other value is ignored.
+pub fn call_ref_detaches(id: i32, args: &[Object]) -> bool {
+    matches!(call_ref_reported(id, args), Some(SteelVal::BoolV(true)))
 }
 
 /// `ScriptFn::call` for the Steel engine.

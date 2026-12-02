@@ -29,6 +29,9 @@ pub enum HandlerOutcome {
     },
     /// The handler raised; upstream's `pcall` caught this message.
     Failed(String),
+    /// The handler returned a value with no JSON form. Ignored for notifications and
+    /// replies (upstream ignores those returns); an error for server requests.
+    Unencodable(String),
 }
 
 /// `lsp.HandlerContext`.
