@@ -40,16 +40,19 @@
     h))
 
 (define (extract-version-string s strict?)
-  (let* ((m (if strict?
-                (string/match s "^v?(%d+)%.(%d+)%.(%d+)%-?([0-9A-Za-z.-]*)%+?([0-9A-Za-z.-]*)$")
-                (string/match s "v?(%d+)%.?(%d*)%.?(%d*)%-?([0-9A-Za-z.-]*)%+?([0-9A-Za-z.-]*)"))))
+  (let* ((source (if strict? s (string/match s "%d[^ ]*")))
+         (m (and (string? source)
+                 (string/match source
+                   (if strict?
+                       "^v?(%d+)%.(%d+)%.(%d+)%-?([0-9A-Za-z.-]*)%+?([0-9A-Za-z.-]*)$"
+                       "^(%d+)%.?(%d*)%.?(%d*)")))))
     (if (or (not m) (void? m) (not (vector? m)))
         void
         (let* ((maj-s (vector-ref m 0))
                (min-s (vector-ref m 1))
                (pat-s (vector-ref m 2))
-               (pre-s (vector-ref m 3))
-               (bld-s (vector-ref m 4))
+               (pre-s (if strict? (vector-ref m 3) (string/match source "%-([^+]*)")))
+               (bld-s (if strict? (vector-ref m 4) (string/match source "%+(.*)$")))
                (maj (parse-int-strict maj-s))
                (min-v (if (= (string-length min-s) 0) 0 (parse-int-strict min-s)))
                (pat-v (if (= (string-length pat-s) 0) 0 (parse-int-strict pat-s))))
@@ -174,7 +177,7 @@
                       "0" void))))
 
 (define (make-range from to)
-  (let ((h (hash "from" from)))
+  (let ((h (if (void? from) (hash) (hash "from" from))))
     (if (and to (not (void? to)))
         (hash-insert h "to" to)
         h)))
@@ -206,15 +209,14 @@
        (and found (not (void? found)) (vector? found)))
      (let* ((found (string/find spec " - " 1 #t))
             (idx (vector-ref found 0))
-            (a (substring spec 0 (- idx 1)))
-            (b (substring spec (+ idx 2) (string-length spec)))
+            (a (string/sub spec 1 (- idx 1)))
+            (b (string/sub spec (+ idx 3)))
             (parts (split-many b "."))
             (ra (version/range a))
             (rb (version/range b)))
-       (make-range (hash-get ra "from")
-                   (if (= (length parts) 3)
-                       (hash-get rb "from")
-                       (if (hash-contains? rb "to") (hash-get rb "to") void)))))
+       (let ((to-key (if (= (length parts) 3) "from" "to")))
+         (make-range (if (and (hash? ra) (hash-contains? ra "from")) (hash-get ra "from") void)
+                     (if (and (hash? rb) (hash-contains? rb to-key)) (hash-get rb to-key) void)))))
     (else
      (let* ((low (string/gsub spec "[A-Z]" (lambda (c) (string (integer->char (+ 32 (char->integer (car (string->list c)))))))))
             (low-s (if (vector? low) (vector-ref low 0) spec))

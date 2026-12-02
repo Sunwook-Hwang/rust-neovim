@@ -426,6 +426,7 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         let mut pos = (0u32, 0u32);
         let mut opts = FloatOpts::default();
         let mut source_if_many = false;
+        let mut header_hl = None;
         if let Some(val) = args.first()
             && let Object::Dict(entries) = steel_to_object(val)?
         {
@@ -441,6 +442,20 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                         if let (Object::Int(l), Object::Int(c)) = (&arr[0], &arr[1]) {
                             pos = ((*l).max(0) as u32, (*c).max(0) as u32);
                         }
+                    }
+                    // Upstream `header`: a string, `false`, or `{text, hl_group}`; empty text
+                    // means no header line.
+                    ("header", Object::Str(s)) => opts.header = Some(s),
+                    ("header", Object::Bool(false)) => opts.header = None,
+                    ("header", Object::Array(arr)) => {
+                        opts.header = match arr.first() {
+                            Some(Object::Str(s)) => Some(s.clone()),
+                            _ => None,
+                        };
+                        header_hl = match arr.get(1) {
+                            Some(Object::Str(s)) => Some(s.clone()),
+                            _ => None,
+                        };
                     }
                     ("scope", Object::Str(ref s)) => {
                         opts.scope = match s.as_str() {
@@ -488,6 +503,10 @@ fn diagnostic_open_float(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                     (
                         "header".to_string(),
                         content.header.map_or(Object::Nil, Object::Str),
+                    ),
+                    (
+                        "header_hl".to_string(),
+                        header_hl.map_or(Object::Nil, Object::Str),
                     ),
                     ("highlights".to_string(), hl_arr),
                 ]);

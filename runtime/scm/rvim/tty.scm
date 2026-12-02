@@ -6,6 +6,7 @@
 (require-builtin rvim/uv)
 (require-builtin rvim/string)
 (require-builtin rvim/schedule-native)
+(require "rvim/text")
 
 (provide
   tty/query)
@@ -27,26 +28,9 @@
                           (substring *hex-digits* lo (+ lo 1)))
                         acc)))))))
 
-(define (hex-nibble ch)
-  (let ((b (string/byte ch 1)))
-    (cond
-      ((and (>= b 48) (<= b 57)) (- b 48))
-      ((and (>= b 65) (<= b 70)) (+ 10 (- b 65)))
-      ((and (>= b 97) (<= b 102)) (+ 10 (- b 97)))
-      (else #f))))
-
 (define (hex-decode enc)
-  (let ((len (string/byte-len enc)))
-    (if (not (= (remainder len 2) 0))
-        #f
-        (let loop ((i 0) (acc '()))
-          (if (>= i len)
-              (apply string-append (reverse acc))
-              (let ((hi (hex-nibble (substring enc i (+ i 1))))
-                    (lo (hex-nibble (substring enc (+ i 1) (+ i 2)))))
-                (if (and hi lo)
-                    (loop (+ i 2) (cons (string/char (+ (* hi 16) lo)) acc))
-                    #f)))))))
+  (let ((decoded (car (text/hexdecode enc))))
+    (if (void? decoded) #f decoded)))
 
 (define (unescape-terminfo-seq s)
   (let* ((s1 (vector-ref (string/gsub s "\\E" *esc*) 0))

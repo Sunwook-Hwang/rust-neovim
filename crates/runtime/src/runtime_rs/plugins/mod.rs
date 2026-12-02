@@ -14,6 +14,7 @@ pub mod net;
 pub mod osc52;
 pub mod shada;
 pub mod snippet;
+pub mod snippet_indent;
 #[cfg(feature = "steel")]
 pub mod snippet_session;
 pub mod spellfile;

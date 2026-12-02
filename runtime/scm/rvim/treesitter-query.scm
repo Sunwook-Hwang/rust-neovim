@@ -197,12 +197,14 @@
               (ts-get-lang (list-ref parts (- n 2)))
               #f)))))
 
+;; `offset` is tree-sitter's byte offset; the result is a 0-based (line, byte column).
 (define (offset->line-col text offset)
-  (let ((len (string-length text)))
+  (let* ((bytes (string->bytes text))
+         (len (bytes-length bytes)))
     (let loop ((i 0) (line 0) (col 0))
       (if (or (>= i offset) (>= i len))
           (list line col)
-          (if (equal? (string-ref text i) #\newline)
+          (if (= (bytes-ref bytes i) 10)
               (loop (+ i 1) (+ line 1) 0)
               (loop (+ i 1) line (+ col 1)))))))
 
@@ -267,7 +269,8 @@
       (let* ((line (nvim_get_current_line))
              (cursor (to-list (nvim_win_get_cursor 0)))
              (col (cadr cursor))
-             (prefix (substring line 0 (min col (string-length line))))
+             ;; The cursor column is a byte column: cut by bytes, as `line:sub(1, col)`.
+             (prefix (string/sub line 1 col))
              (m (string/find prefix "[\"#%-%w]*$")))
         (if (vector? m)
             (- (vector-ref m 0) 1)

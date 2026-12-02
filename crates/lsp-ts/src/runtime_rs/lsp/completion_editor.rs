@@ -549,137 +549,52 @@ fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Re
     .map(drop)
 }
 
-fn expand_snippet_text(
-    input: &str,
-    row: usize,
-    col: usize,
-) -> Result<(String, crate::runtime_rs::plugins::snippet::SnippetSpan), String> {
-    #[cfg(feature = "steel")]
-    {
-        crate::runtime_rs::plugins::snippet_session::expand_snippet_session(input, row, col)
-    }
-    #[cfg(not(feature = "steel"))]
-    {
-        let env = crate::runtime_rs::plugins::snippet::SnippetEnv::new();
-        let mut session = crate::runtime_rs::plugins::snippet::SnippetSession::new();
-        session
-            .expand(input, row, col, &env)
-            .map_err(|e| e.to_string())
-    }
-}
-
-fn indent_snippet_body(
-    buf: Bufnr,
-    start_row: usize,
-    start_col: usize,
-    snippet_body: &str,
-) -> Result<String, String> {
-    let line = match api::call(
-        "nvim_buf_get_lines",
-        &[
-            Object::Int(buf.0.into()),
-            Object::Int(start_row as i64),
-            Object::Int(start_row as i64 + 1),
-            Object::Bool(false),
-        ],
-    )? {
-        Object::Array(mut lines) if !lines.is_empty() => match lines.remove(0) {
-            Object::Str(s) => s,
-            _ => String::new(),
-        },
-        _ => String::new(),
-    };
-    let prefix_len = start_col.min(line.len());
-    let base_indent: String = line
-        .as_bytes()
-        .iter()
-        .take(prefix_len)
-        .take_while(|b| matches!(b, b' ' | b'\t'))
-        .map(|&b| b as char)
-        .collect();
-    let expandtab = api::call(
-        "nvim_get_option_value",
-        &[
-            Object::Str("expandtab".into()),
-            Object::Dict(vec![("buf".into(), Object::Int(buf.0.into()))]),
-        ],
-    )?
-    .is_truthy();
-    let sw = api::int_of("shiftwidth", &[])
-        .ok()
-        .or_else(|| match api::call_function("shiftwidth", vec![]) {
-            Ok(Object::Int(n)) => Some(n),
-            _ => None,
-        })
-        .unwrap_or(2)
-        .max(0) as usize;
-    let tab_replacement = if expandtab {
-        " ".repeat(sw)
-    } else {
-        "\t".to_string()
-    };
-    let mut out = String::with_capacity(snippet_body.len() + base_indent.len() * 4);
-    for (i, part) in snippet_body.split('\n').enumerate() {
-        if i > 0 {
-            out.push('\n');
-            out.push_str(&base_indent);
-        }
-        if expandtab {
-            out.push_str(&part.replace('\t', &tab_replacement));
-        } else {
-            out.push_str(part);
-        }
-    }
-    Ok(out)
-}
-
 fn apply_snippet_at(
     buf: Bufnr,
     start_row: usize,
     start_col: usize,
     snippet_body: &str,
 ) -> Result<(), String> {
-    let indented = indent_snippet_body(buf, start_row, start_col, snippet_body)?;
-    let (rendered, span) = expand_snippet_text(&indented, start_row, start_col)?;
-    let lines: Vec<Object> = rendered
-        .split('\n')
-        .map(|s| Object::Str(s.to_owned()))
-        .collect();
-    let line_count = lines.len();
-    api::call(
-        "nvim_buf_set_text",
-        &[
-            Object::Int(buf.0.into()),
-            Object::Int(start_row as i64),
-            Object::Int(start_col as i64),
-            Object::Int(start_row as i64),
-            Object::Int(start_col as i64),
-            Object::Array(lines),
-        ],
+    let indented = crate::runtime_rs::plugins::snippet_indent::indent_snippet_body(
+        buf.0.into(),
+        start_row,
+        Some(start_col),
+        snippet_body,
     )?;
     #[cfg(feature = "steel")]
     {
-        let end_row = start_row + line_count.saturating_sub(1);
-        let last_line_len = rendered.rsplit('\n').next().map_or(0, str::len);
-        let end_col = if line_count <= 1 {
-            start_col + last_line_len
-        } else {
-            last_line_len
-        };
-        crate::runtime_rs::plugins::snippet_session::activate_snippet_editor_session(
+        crate::runtime_rs::plugins::snippet_session::insert_snippet_session(
             buf.0.into(),
             start_row,
             start_col,
-            end_row,
-            end_col,
-        )?;
-        crate::runtime_rs::plugins::snippet_session::select_snippet_span(&span)?;
+            &indented,
+        )
+        .map(drop)
     }
     #[cfg(not(feature = "steel"))]
     {
-        let _ = (line_count, span);
+        use crate::runtime_rs::plugins::snippet::{SnippetEnv, SnippetSession};
+
+        let (rendered, _) = SnippetSession::new()
+            .expand(&indented, start_row, start_col, &SnippetEnv::new())
+            .map_err(|e| e.to_string())?;
+        let lines = rendered
+            .split('\n')
+            .map(|line| Object::Str(line.into()))
+            .collect();
+        api::call(
+            "nvim_buf_set_text",
+            &[
+                Object::Int(buf.0.into()),
+                Object::Int(start_row as i64),
+                Object::Int(start_col as i64),
+                Object::Int(start_row as i64),
+                Object::Int(start_col as i64),
+                Object::Array(lines),
+            ],
+        )
+        .map(drop)
     }
-    Ok(())
 }
 
 fn complete_done(buf: Bufnr) -> Result<(), String> {

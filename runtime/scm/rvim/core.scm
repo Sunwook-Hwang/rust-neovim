@@ -2,6 +2,7 @@
 
 (require-builtin rvim/api)
 (require-builtin rvim/core-native)
+(require-builtin rvim/string)
 (require-builtin rvim/util)
 (require "rvim/fn")
 (require "rvim/notify")
@@ -84,7 +85,7 @@
   (cond
     ((string? p)
      (let ((gp (nvim_call_function "getpos" (vector p))))
-       (list (- (list-ref gp 1) 1) (- (list-ref gp 2) 1))))
+       (list (- (vector-ref gp 1) 1) (- (vector-ref gp 2) 1))))
     ((vector? p)
      (list (vector-ref p 0) (vector-ref p 1)))
     ((list? p)
@@ -114,7 +115,7 @@
                                   (string->number (substring regtype 1 (string-length regtype)))
                                   0))
                  (start-col (if is-block?
-                                (let ((bufline (car (nvim_buf_get_lines bufnr r1 (+ r1 1) #t))))
+                                (let ((bufline (vector-ref (nvim_buf_get_lines bufnr r1 (+ r1 1) #t) 0)))
                                   (str-utfindex bufline "utf-32" c1-init))
                                 c1-init)))
             (let loop ((l r1) (acc (hash)))
@@ -123,15 +124,16 @@
                   (let ((pair
                          (cond
                            (is-block?
-                            (let* ((bufline (car (nvim_buf_get_lines bufnr l (+ l 1) #t)))
-                                   (utflen (str-utfindex bufline "utf-32" (string-length bufline)))
+                            (let* ((bufline (vector-ref (nvim_buf_get_lines bufnr l (+ l 1) #t) 0))
+                                   (byte-len (string/byte-len bufline))
+                                   (utflen (str-utfindex bufline "utf-32" byte-len))
                                    (bc1 (if (<= start-col utflen)
                                             (str-byteindex bufline "utf-32" start-col)
-                                            (+ (string-length bufline) 1)))
+                                            (+ byte-len 1)))
                                    (bc2-raw (+ start-col block-width))
                                    (bc2 (if (<= bc2-raw utflen)
                                             (str-byteindex bufline "utf-32" bc2-raw)
-                                            (+ (string-length bufline) 1))))
+                                            (+ byte-len 1))))
                               (list bc1 bc2)))
                            ((equal? regtype "V")
                             (list 0 -1))
@@ -139,7 +141,7 @@
                             (let* ((lc1 (if (= l r1) c1-init 0))
                                    (lc2 (if (= l r2)
                                             (if inclusive?
-                                                (let* ((bufline (car (nvim_buf_get_lines bufnr r2 (+ r2 1) #t)))
+                                                (let* ((bufline (vector-ref (nvim_buf_get_lines bufnr r2 (+ r2 1) #t) 0))
                                                        (chidx (nvim_call_function "charidx" (vector bufline c2-init))))
                                                   (nvim_call_function "byteidx" (vector bufline (+ chidx 1))))
                                                 c2-init)

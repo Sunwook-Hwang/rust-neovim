@@ -37,25 +37,6 @@
 
 ;; Internal string/path helpers
 
-(define (replace-backslashes s)
-  (string-join (split-many s "\\") "/"))
-
-(define (strip-trailing-slashes path)
-  (let ((len (string-length path)))
-    (cond
-      ((<= len 1) path)
-      ((equal? (substring path (- len 1) len) "/")
-       (strip-trailing-slashes (substring path 0 (- len 1))))
-      (else path))))
-
-(define (strip-leading-slashes path)
-  (let ((len (string-length path)))
-    (cond
-      ((= len 0) path)
-      ((equal? (substring path 0 1) "/")
-       (strip-leading-slashes (substring path 1 len)))
-      (else path))))
-
 (define (path-absolute? path)
   (and (> (string-length path) 0)
        (equal? (substring path 0 1) "/")))
@@ -79,77 +60,122 @@
           (else
            (collapse-segments rest (cons seg acc) absolute?))))))
 
-;; 1. fs/basename
-(define (fs/basename path)
-  (let* ((clean (strip-trailing-slashes (replace-backslashes path))))
-    (cond
-      ((equal? clean "") "")
-      ((equal? clean "/") "")
-      (else
-       (let ((parts (split-many clean "/")))
-         (car (reverse parts)))))))
+;; Path functions below are line-for-line ports of runtime/lua/vim/fs.lua (non-Windows
+;; branch: `\` is not a separator, as in nvim on Linux and macOS).
 
-;; 2. fs/dirname
+;; Index of the last "/" in `s`, or #f.
+(define (last-slash s)
+  (let loop ((i (- (string-length s) 1)))
+    (cond
+      ((< i 0) #f)
+      ((char=? (string-ref s i) #\/) i)
+      (else (loop (- i 1))))))
+
+(define (ends-with-slash? s)
+  (let ((len (string-length s)))
+    (and (> len 0) (char=? (string-ref s (- len 1)) #\/))))
+
+(define (starts-with? s prefix)
+  (let ((n (string-length prefix)))
+    (and (>= (string-length s) n) (equal? (substring s 0 n) prefix))))
+
+;; vim.fs.dirname
 (define (fs/dirname path)
-  (let* ((clean (strip-trailing-slashes (replace-backslashes path))))
+  (let ((slash (last-slash path))
+        (len (string-length path)))
     (cond
-      ((equal? clean "") #f)
-      ((equal? clean "/") "/")
-      (else
-       (let* ((parts (split-many clean "/"))
-              (parent-parts (reverse (cdr (reverse parts)))))
-         (cond
-           ((null? parent-parts) ".")
-           ((and (= (length parent-parts) 1) (equal? (car parent-parts) "")) "/")
-           (else (string-join parent-parts "/"))))))))
+      ((not slash) ".")
+      ;; "/" or "/name" (exactly one slash, the leading one)
+      ((= slash 0) "/")
+      ((ends-with-slash? path) (substring path 0 (- len 1)))
+      ;; `file:match('^(/?.+)/')`: everything before the last slash
+      (else (substring path 0 slash)))))
 
-;; 3. fs/joinpath
+;; vim.fs.basename
+(define (fs/basename path)
+  (let ((slash (last-slash path)))
+    (cond
+      ((ends-with-slash? path) "")
+      ((not slash) path)
+      (else (substring path (+ slash 1) (string-length path))))))
+
+;; Collapse runs of "/" into one (`gsub('//+', '/')`).
+(define (squeeze-slashes s)
+  (let loop ((chars (string->list s)) (prev-slash? #f) (acc '()))
+    (cond
+      ((null? chars) (list->string (reverse acc)))
+      ((char=? (car chars) #\/)
+       (loop (cdr chars) #t (if prev-slash? acc (cons #\/ acc))))
+      (else (loop (cdr chars) #f (cons (car chars) acc))))))
+
+;; vim.fs.joinpath
 (define (fs/joinpath . parts)
-  (define (join-acc rem acc)
-    (if (null? rem)
-        acc
-        (let ((p (car rem)))
-          (cond
-            ((or (not (string? p)) (equal? p ""))
-             (join-acc (cdr rem) acc))
-            ((equal? acc "")
-             (join-acc (cdr rem) (replace-backslashes p)))
-            (else
-             (let ((left (strip-trailing-slashes acc))
-                   (right (strip-leading-slashes (replace-backslashes p))))
-               (if (equal? left "/")
-                   (join-acc (cdr rem) (string-append "/" right))
-                   (join-acc (cdr rem) (string-append left "/" right)))))))))
-  (join-acc parts ""))
+  (squeeze-slashes
+   (string-join (filter (lambda (p) (and (string? p) (> (string-length p) 0))) parts) "/")))
 
-;; 4. fs/normalize
+;; `expand_home`: a leading "~" becomes the home directory (uv.os_homedir: $HOME first).
+(define (home-dir)
+  (let* ((env (nvim_call_function "getenv" (vector "HOME")))
+         (home (if (and (string? env) (> (string-length env) 0))
+                   env
+                   (nvim_call_function "expand" (vector "~"))))
+         (len (string-length home)))
+    (if (and (> len 0) (char=? (string-ref home (- len 1)) #\/))
+        (substring home 0 (- len 1))
+        home)))
+
+(define (expand-home path)
+  (if (starts-with? path "~")
+      (string-append (home-dir) (substring path 1 (string-length path)))
+      path))
+
+;; `path:gsub('%$([%w_]+)', uv.os_getenv)`: unset variables are left as written.
+(define (env-name-char? c)
+  (let ((n (char->integer c)))
+    (or (and (>= n 48) (<= n 57)) (and (>= n 65) (<= n 90)) (and (>= n 97) (<= n 122)) (= n 95))))
+
+(define (expand-env-vars path)
+  (let loop ((chars (string->list path)) (acc '()))
+    (cond
+      ((null? chars) (list->string (reverse acc)))
+      ((and (char=? (car chars) #\$) (pair? (cdr chars)) (env-name-char? (cadr chars)))
+       (let take ((rest (cdr chars)) (name '()))
+         (if (and (pair? rest) (env-name-char? (car rest)))
+             (take (cdr rest) (cons (car rest) name))
+             (let* ((var (list->string (reverse name)))
+                    (value (nvim_call_function "getenv" (vector var)))
+                    (text (if (string? value) value (string-append "$" var))))
+               (loop rest (append (reverse (string->list text)) acc))))))
+      (else (loop (cdr chars) (cons (car chars) acc))))))
+
+;; `path_resolve_dot`
+(define (resolve-dot path)
+  (let ((absolute? (path-absolute? path)))
+    (string-append (if absolute? "/" "")
+                   (string-join (collapse-segments (split-many path "/") '() absolute?) "/"))))
+
+;; vim.fs.normalize (opts: expand_env)
 (define (fs/normalize path . rest)
   (let* ((opts (if (null? rest) (hash) (car rest)))
          (expand-env? (if (and (hash? opts) (hash-contains? opts "expand_env"))
                           (hash-get opts "expand_env")
-                          #t))
-         (p0 (replace-backslashes path))
-         (p1 (if (and expand-env?
-                      (> (string-length p0) 0)
-                      (equal? (substring p0 0 1) "~"))
-                 (replace-backslashes (nvim_call_function "expand" (vector p0)))
-                 p0))
-         (abs? (path-absolute? p1))
-         (segs (collapse-segments (split-many p1 "/") '() abs?)))
-    (cond
-      ((and abs? (null? segs)) "/")
-      (abs? (string-append "/" (string-join segs "/")))
-      ((null? segs) ".")
-      (else (string-join segs "/")))))
+                          #t)))
+    (if (equal? path "")
+        ""
+        (let* ((p1 (expand-home path))
+               (p2 (if expand-env? (expand-env-vars p1) p1))
+               (double-slash? (and (starts-with? p2 "//") (not (starts-with? p2 "///"))))
+               (p3 (string-append (if double-slash? "/" "") (resolve-dot p2))))
+          (if (equal? p3 "") "." p3)))))
 
 ;; 5. fs/parents
 (define (fs/parents start)
   (define (walk cur acc)
     (let ((parent (fs/dirname cur)))
-      (if (or (not parent) (equal? parent cur))
+      (if (equal? parent cur)
           (reverse acc)
           (walk parent (cons parent acc)))))
-  (walk (fs/normalize start) '()))
+  (walk start '()))
 
 ;; Internal filesystem entry helpers via rvim/api
 
@@ -278,41 +304,36 @@
   (let* ((path
           (cond
             ((integer? source)
-             (let ((bname (nvim_call_function "bufname" (vector source))))
-               (if (or (not (string? bname)) (equal? bname ""))
-                   (nvim_call_function "getcwd" (vector))
-                   (nvim_call_function "fnamemodify" (vector bname ":p")))))
+             (if (equal? (nvim_get_option_value "buftype" (hash "buf" source)) "")
+                 (nvim_buf_get_name source)
+                 (nvim_call_function "getcwd" (vector))))
             ((string? source) source)
-            (else (nvim_call_function "getcwd" (vector)))))
-         (found (fs/find marker (hash "path" path "upward" #t "limit" 1))))
-    (if (null? found)
-        #f
-        (fs/dirname (car found)))))
+            (else (error! "fs/root: source must be a string or buffer number"))))
+         (opts (hash "path" (fs/abspath path) "upward" #t))
+         (markers (cond
+                    ((list? marker) marker)
+                    ((vector? marker) (vector->list marker))
+                    (else (list marker)))))
+    (let search ((remaining markers))
+      (if (null? remaining)
+          #f
+          (let* ((mark (car remaining))
+                 (found (fs/find (if (vector? mark) (vector->list mark) mark) opts)))
+            (if (null? found)
+                (search (cdr remaining))
+                (fs/dirname (car found))))))))
 
 ;; 9. fs/abspath (matches vim.fs.abspath)
-(define (expand-home-prefix path)
-  (let ((len (string-length path)))
-    (if (and (> len 0) (equal? (substring path 0 1) "~"))
-        (if (or (= len 1)
-                (equal? (substring path 1 2) "/")
-                (equal? (substring path 1 2) "\\"))
-            (let ((home (nvim_call_function "expand" (vector "~"))))
-              (if (= len 1)
-                  home
-                  (string-append home (substring path 1 len))))
-            path)
-        path)))
-
 (define (fs/abspath path)
   (unless (string? path)
     (error! "fs/abspath: path must be a string"))
-  (let* ((p0 (replace-backslashes (expand-home-prefix path))))
-    (if (path-absolute? p0)
-        p0
-        (let ((cwd (replace-backslashes (nvim_call_function "getcwd" (vector)))))
-          (if (equal? p0 ".")
+  (let ((p (expand-home path)))
+    (if (path-absolute? p)
+        p
+        (let ((cwd (nvim_call_function "getcwd" (vector))))
+          (if (equal? p ".")
               cwd
-              (fs/joinpath cwd p0))))))
+              (fs/joinpath cwd p))))))
 
 ;; 10. fs/relpath (matches vim.fs.relpath)
 (define (fs/relpath base target . _rest)

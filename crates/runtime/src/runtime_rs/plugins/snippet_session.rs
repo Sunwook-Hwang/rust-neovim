@@ -36,7 +36,7 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-pub fn select_snippet_span(span: &snippet::SnippetSpan) -> Result<(), String> {
+fn select_snippet_span(span: &snippet::SnippetSpan) -> Result<(), String> {
     use crate::api::native_call as api;
     use crate::script::Object;
 
@@ -379,7 +379,7 @@ pub fn clear_snippet_editor_session() {
     SNIPPET_SESSION.with(|cell| cell.borrow_mut().stop());
 }
 
-pub fn activate_snippet_editor_session(
+fn activate_snippet_editor_session(
     buf: i64,
     start_row: usize,
     start_col: usize,
@@ -557,15 +557,51 @@ pub fn activate_snippet_editor_session(
     Ok(())
 }
 
-pub fn expand_snippet_session(
-    input: &str,
+/// Inserts a snippet at a zero-based buffer row and byte column and selects its first tabstop.
+pub fn insert_snippet_session(
+    buf: i64,
     row: usize,
     col: usize,
+    input: &str,
 ) -> Result<(String, snippet::SnippetSpan), String> {
-    let env = snippet::SnippetEnv::new();
-    SNIPPET_SESSION
-        .with(|cell| cell.borrow_mut().expand(input, row, col, &env))
-        .map_err(|e| e.to_string())
+    use crate::api::native_call as api;
+    use crate::script::Object;
+
+    let mut session = snippet::SnippetSession::new();
+    let (text, span) = session
+        .expand(input, row, col, &snippet::SnippetEnv::new())
+        .map_err(|e| e.to_string())?;
+    let lines: Vec<_> = text
+        .split('\n')
+        .map(|line| Object::Str(line.into()))
+        .collect();
+    let end_row = row + lines.len() - 1;
+    let last_line_len = text.rsplit('\n').next().map_or(0, str::len);
+    let end_col = if end_row == row {
+        col + last_line_len
+    } else {
+        last_line_len
+    };
+    api::call(
+        "nvim_buf_set_text",
+        &[
+            Object::Int(buf),
+            Object::Int(row as i64),
+            Object::Int(col as i64),
+            Object::Int(row as i64),
+            Object::Int(col as i64),
+            Object::Array(lines),
+        ],
+    )?;
+
+    SNIPPET_SESSION.with(|cell| cell.replace(session));
+    if let Err(err) = activate_snippet_editor_session(buf, row, col, end_row, end_col)
+        .and_then(|()| select_snippet_span(&span))
+    {
+        clear_snippet_editor_session();
+        return Err(err);
+    }
+    Ok((text, span))
 }
 
 pub fn snippet_is_active(direction: Option<i32>) -> bool {

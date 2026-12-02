@@ -14,6 +14,7 @@
 (require "rvim/snippet")
 (require-builtin rvim/steel)
 (require-builtin rvim/stdlib-native)
+(require-builtin rvim/string)
 (require-builtin rvim/treesitter-nodes)
 
 (provide
@@ -137,16 +138,13 @@
         cs)))
 
 ;; `{ left, right }` around the first `%s`; empty parts for an empty 'commentstring'.
-;; `stridx` returns a byte offset while Steel `substring`/`string-length` index characters,
-;; so convert via `charidx` before slicing multibyte commentstrings like `«%s»`.
 (define (defaults/comment-parts cs)
-  (cond
-    ((not cs) (list "" ""))
-    ((< (fn/call "stridx" cs "%s") 0)
-     (error (string-append (fn/call "string" cs) " is not a valid 'commentstring'.")))
-    (else
-      (let ((i (fn/call "charidx" cs (fn/call "stridx" cs "%s"))))
-        (list (substring cs 0 i) (substring cs (+ i 2) (string-length cs)))))))
+  (if (not cs)
+      (list "" "")
+      (let ((i (fn/call "stridx" cs "%s")))
+        (when (< i 0)
+          (error (string-append (fn/call "string" cs) " is not a valid 'commentstring'.")))
+        (list (string/sub cs 1 i) (string/sub cs (+ i 3))))))
 
 (define (defaults/line-commented? line parts)
   (let ((t (shared/trim line))
@@ -249,7 +247,7 @@
   (lsp-buf-code-action))
 
 (define (defaults/lsp-codelens-run)
-  #t)
+  (lsp-codelens-run))
 
 (define (defaults/lsp-references)
   (lsp-buf-references))

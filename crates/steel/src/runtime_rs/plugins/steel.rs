@@ -14,7 +14,7 @@ use steel::steel_vm::builtin::{Arity, BuiltInModule};
 use steel::{HashMap, SteelErr, SteelVal};
 
 use super::snippet_session::{
-    clear_snippet_editor_session, expand_snippet_session, jump_snippet_session,
+    clear_snippet_editor_session, insert_snippet_session, jump_snippet_session,
 };
 pub(crate) use super::snippet_session::{snippet_is_active, snippet_jump_in_editor};
 use super::{comment, editorconfig, osc52, snippet, ui_open, version};
@@ -110,16 +110,26 @@ fn snippet_expand(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let input = expect_string(args.first(), "snippet-expand")?;
         let row = match args.get(1) {
-            Some(SteelVal::IntV(n)) => (*n).max(0) as usize,
-            Some(SteelVal::Void) | None => 0,
+            Some(SteelVal::IntV(n)) => Some((*n).max(0) as usize),
+            Some(SteelVal::Void) | None => None,
             _ => return Err(type_err("snippet-expand row must be an integer")),
         };
         let col = match args.get(2) {
-            Some(SteelVal::IntV(n)) => (*n).max(0) as usize,
-            Some(SteelVal::Void) | None => 0,
+            Some(SteelVal::IntV(n)) => Some((*n).max(0) as usize),
+            Some(SteelVal::Void) | None => None,
             _ => return Err(type_err("snippet-expand col must be an integer")),
         };
-        let (text, span) = expand_snippet_session(&input, row, col).map_err(generic_err)?;
+        let (row, col) = match (row, col) {
+            (None, None) => {
+                let (row, col) = crate::api::native_call::win_cursor(0).map_err(generic_err)?;
+                ((row - 1) as usize, col as usize)
+            }
+            (row, col) => (row.unwrap_or_default(), col.unwrap_or_default()),
+        };
+        let buf = crate::api::native_call::current_buf();
+        let input = super::snippet_indent::indent_snippet_body(buf, row, None, &input)
+            .map_err(generic_err)?;
+        let (text, span) = insert_snippet_session(buf, row, col, &input).map_err(generic_err)?;
         Ok(span_to_hash(&span, Some(text)))
     })
 }
@@ -540,40 +550,6 @@ mod tests {
         let mut engine = Engine::new();
         engine.register_module(module());
         engine
-    }
-
-    #[test]
-    fn snippet_lifecycle_in_steel() {
-        let mut engine = vm();
-        let res = engine
-            .run(
-                r#"
-                (require-builtin rvim/stdlib-native)
-                (snippet-stop)
-                (define before (snippet-active?))
-                (define expanded (snippet-expand "fn ${1:name}(${2:arg}) { $0 }" 1 0))
-                (define active-after (snippet-active?))
-                (define can-fwd (snippet-active? 1))
-                (define jump1 (snippet-jump 1))
-                (define jump0 (snippet-jump 1))
-                (define active-end (snippet-active?))
-                (list
-                  before
-                  (hash-get expanded "text")
-                  (hash-get expanded "start")
-                  (hash-get expanded "end")
-                  active-after
-                  can-fwd
-                  (hash-get jump1 "index")
-                  (hash-get jump0 "index")
-                  active-end)
-                "#,
-            )
-            .expect("snippet lifecycle failed");
-        assert_eq!(
-            format!("{:?}", res.last().unwrap()),
-            r#"'(#false "fn name(arg) {  }" 3 7 #true #true 2 0 #false)"#
-        );
     }
 
     #[test]

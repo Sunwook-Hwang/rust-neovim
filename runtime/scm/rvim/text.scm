@@ -10,8 +10,33 @@
   text/hexdecode
   text/indent)
 
+(define (text-arg-type value)
+  (cond
+    ((void? value) "nil")
+    ((number? value) "number")
+    ((string? value) "string")
+    ((boolean? value) "boolean")
+    ((or (hash? value) (list? value) (vector? value)) "table")
+    ((procedure? value) "function")
+    (else "userdata")))
+
+(define (text-expect name expected value)
+  (let ((actual (text-arg-type value)))
+    (unless (equal? actual expected)
+      (error (string-append name ": expected " expected ", got " actual)))))
+
 (define (text/diff a b . rest)
-  (apply text-diff a b rest))
+  (let ((opts (if (null? rest) void (car rest))))
+    (cond
+      ((not (or (string? a) (bytevector? a)))
+       (error "bad argument #1 to '?' (expected string)"))
+      ((not (or (string? b) (bytevector? b)))
+       (error "bad argument #2 to '?' (expected string)"))
+      ((or (void? opts) (null? opts) (and (vector? opts) (= (vector-length opts) 0)))
+       (text-diff a b))
+      ((hash? opts) (text-diff a b opts))
+      ((or (list? opts) (vector? opts)) (error "invalid key: 1"))
+      (else (error "bad argument #3 to '?' (expected table)")))))
 
 (define HEX-DIGITS "0123456789ABCDEF")
 
@@ -26,10 +51,22 @@
       ((and (>= c 97) (<= c 102)) (+ 10 (- c 97)))
       (else #f))))
 
+(define (hex-input-length value name)
+  (cond
+    ((string? value) (string/byte-len value))
+    ((list? value) (length value))
+    ((vector? value) (vector-length value))
+    ((hash? value) 0)
+    (else
+      (error (string-append "attempt to get length of local '" name "' (a "
+                            (text-arg-type value) " value)")))))
+
 (define (text/hexencode str)
-  (let ((len (string/byte-len str)))
-    (if (= len 0)
-        ""
+  (let ((len (hex-input-length str "str")))
+    (cond
+      ((= len 0) "")
+      ((not (string? str)) (error "attempt to call method 'byte' (a nil value)"))
+      (else
         (let loop ((i 1) (acc '()))
           (if (> i len)
               (apply string-append (reverse acc))
@@ -38,22 +75,26 @@
                      (lo (modulo b 16)))
                 (loop (+ i 1)
                       (cons (hex-nibble-char lo)
-                            (cons (hex-nibble-char hi) acc)))))))))
+                            (cons (hex-nibble-char hi) acc))))))))))
 
 (define (text/hexdecode enc)
-  (let ((len (string-length enc)))
-    (if (not (= (modulo len 2) 0))
-        (list void "string must have an even number of hex characters")
-        (let ((chars (string->list enc)))
-          (let loop ((cs chars) (acc '()))
-            (if (null? cs)
-                (list (apply string-append (reverse acc)) void)
-                (let ((u (hex-char-val (car cs)))
-                      (l (hex-char-val (cadr cs))))
-                  (if (or (not u) (not l))
-                      (list void "string must contain only hex characters")
-                      (loop (cddr cs)
-                            (cons (string/char (+ (* u 16) l)) acc))))))))))
+  (let ((len (hex-input-length enc "enc")))
+    (cond
+      ((not (= (modulo len 2) 0))
+       (list void "string must have an even number of hex characters"))
+      ((= len 0) (list "" void))
+      ((not (string? enc)) (error "attempt to call method 'sub' (a nil value)"))
+      ((not (= len (string-length enc)))
+       (list void "string must contain only hex characters"))
+      (else
+       (let loop ((cs (string->list enc)) (acc '()))
+         (if (null? cs)
+             (list (apply string/char (reverse acc)) void)
+             (let ((u (hex-char-val (car cs)))
+                   (l (hex-char-val (cadr cs))))
+               (if (or (not u) (not l))
+                   (list void "string must contain only hex characters")
+                   (loop (cddr cs) (cons (+ (* u 16) l) acc))))))))))
 
 (define (repeat-str s n)
   (if (<= n 0) "" (string/rep s n)))
@@ -101,14 +142,24 @@
         (else
          (loop (+ i 1) start acc))))))
 
+(define (indent-tabspaces opts)
+  (let ((expandtab (if (and (hash? opts) (hash-contains? opts "expandtab"))
+                       (hash-get opts "expandtab")
+                       #f)))
+    (if (or (not expandtab) (void? expandtab))
+        #f
+        (let ((width (if (string? expandtab) (string->number expandtab) expandtab)))
+          (unless (number? width)
+            (error (string-append "bad argument #1 to 'rep' (number expected, got "
+                                  (text-arg-type expandtab) ")")))
+          (repeat-str " " width)))))
+
 (define (text/indent size text . rest)
-  (let* ((opts (if (or (null? rest) (void? (car rest))) (hash) (car rest)))
-         (expandtab (if (and (hash? opts) (hash-contains? opts "expandtab"))
-                        (hash-get opts "expandtab")
-                        #f))
-         (tabspaces (if (and expandtab (integer? expandtab))
-                        (repeat-str " " expandtab)
-                        #f))
+  (text-expect "size" "number" size)
+  (text-expect "text" "string" text)
+  (let* ((opts (if (null? rest) void (car rest)))
+         (_ (unless (void? opts) (text-expect "opts" "table" opts)))
+         (tabspaces (indent-tabspaces opts))
          (lines (split-lines-keep-empty text)))
     ;; Compute minimum common indent across non-empty lines
     (let loop ((ls lines) (old-indent #f) (prefix (if tabspaces #\space #f)))

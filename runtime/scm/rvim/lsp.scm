@@ -1,6 +1,7 @@
 ;; rvim/lsp — native LSP exports and slash-named wrappers (zero Lua bridge).
 
 (require-builtin rvim/lsp)
+(require "rvim/schedule")
 
 (provide
   json-null
@@ -28,6 +29,10 @@
   lsp-client-is-stopped?
   lsp-client-set-settings!
   lsp-client-wrap-requests!
+  lsp-codelens-enable!
+  lsp-codelens-enabled?
+  lsp-codelens-get
+  lsp-codelens-run
   lsp-completion-enable!
   lsp-completion-extend-triggers!
   lsp-completion-get
@@ -47,6 +52,12 @@
   lsp-get-log-path
   lsp-get-offset-encoding
   lsp-health-check
+  lsp-document-color-enable!
+  lsp-document-color-enabled?
+  lsp-document-color-presentation
+  lsp-inlay-hint-enable!
+  lsp-inlay-hint-enabled?
+  lsp-inlay-hint-get
   lsp-is-enabled?
   lsp-json-null
   lsp-json-null?
@@ -288,13 +299,13 @@
   (lsp-tagfunc pattern flags))
 
 (define (lsp/foldexpr . rest)
-  "0")
+  (apply lsp-foldexpr rest))
 
 (define (lsp/foldtext . rest)
-  "")
+  (apply lsp-foldtext rest))
 
 (define (lsp/foldclose . rest)
-  #f)
+  (apply lsp-foldclose rest))
 
 (define (make-lsp-feature-state default-enabled)
   (let ((global-enabled default-enabled)
@@ -321,38 +332,53 @@
         void))
     (hash "is_enabled" is-enabled "enable" enable)))
 
-(define %lsp-codelens-state (make-lsp-feature-state #f))
-(define %lsp-inlay-hint-state (make-lsp-feature-state #f))
 (define %lsp-document-color-state (make-lsp-feature-state #t))
+(define %lsp-codelens-state (make-lsp-feature-state #f))
 (define %lsp-inline-completion-state (make-lsp-feature-state #f))
-(define %lsp-linked-editing-range-state (make-lsp-feature-state #f))
-(define %lsp-on-type-formatting-state (make-lsp-feature-state #f))
+(define %lsp-on-type-formatting-key #f)
 
+(define (%lsp-on-type-formatting-enable . args)
+  (let ((listen? (apply lsp-on-type-formatting-enable! args)))
+    (cond
+      [(and listen? (not %lsp-on-type-formatting-key))
+       (set! %lsp-on-type-formatting-key
+             (on-key (lambda (_key typed) (lsp-on-type-formatting-key typed))))]
+      [(and (not listen?) %lsp-on-type-formatting-key)
+       (on-key #f %lsp-on-type-formatting-key)
+       (set! %lsp-on-type-formatting-key #f)]))
+  void)
+
+;; `vim.lsp.codelens`: native requests, resolve, `virt_lines` and `run` (`grx`).
+;; `clear`/`refresh` keep their deprecated upstream meaning; `display`/`save` are
+;; deprecated no-ops upstream too.
 (define (lsp/codelens fn-name . args)
   (cond
-    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-codelens-state "is_enabled") args)]
-    [(equal? fn-name "enable") (apply (hash-get %lsp-codelens-state "enable") args)]
-    [(equal? fn-name "get") '()]
-    [(or (equal? fn-name "clear")
-         (equal? fn-name "refresh")
-         (equal? fn-name "run")
-         (equal? fn-name "display")
-         (equal? fn-name "save"))
-     void]
+    [(equal? fn-name "is_enabled") (apply lsp-codelens-enabled? args)]
+    [(equal? fn-name "enable") (apply lsp-codelens-enable! args)]
+    [(equal? fn-name "get") (apply lsp-codelens-get args)]
+    [(equal? fn-name "run") (apply lsp-codelens-run args)]
+    [(equal? fn-name "clear")
+     (let ((client (if (pair? args) (car args) void))
+           (buf (if (and (pair? args) (pair? (cdr args))) (cadr args) void)))
+       (lsp-codelens-enable! #f (hash "bufnr" buf "client_id" client)))]
+    [(equal? fn-name "refresh")
+     (let ((opts (if (pair? args) (car args) (hash))))
+       (lsp-codelens-enable! #t (hash "bufnr" (if (hash? opts) (hash-try-get opts "bufnr") void))))]
+    [(or (equal? fn-name "display") (equal? fn-name "save") (equal? fn-name "on_codelens")) void]
     [else (error (string-append "lsp/codelens: unsupported function " fn-name))]))
 
 (define (lsp/inlay-hint fn-name . args)
   (cond
-    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-inlay-hint-state "is_enabled") args)]
-    [(equal? fn-name "enable") (apply (hash-get %lsp-inlay-hint-state "enable") args)]
-    [(equal? fn-name "get") '()]
+    [(equal? fn-name "is_enabled") (apply lsp-inlay-hint-enabled? args)]
+    [(equal? fn-name "enable") (apply lsp-inlay-hint-enable! args)]
+    [(equal? fn-name "get") (apply lsp-inlay-hint-get args)]
     [else (error (string-append "lsp/inlay-hint: unsupported function " fn-name))]))
 
 (define (lsp/document-color fn-name . args)
   (cond
-    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-document-color-state "is_enabled") args)]
-    [(equal? fn-name "enable") (apply (hash-get %lsp-document-color-state "enable") args)]
-    [(equal? fn-name "color_presentation") void]
+    [(equal? fn-name "is_enabled") (apply lsp-document-color-enabled? args)]
+    [(equal? fn-name "enable") (apply lsp-document-color-enable! args)]
+    [(equal? fn-name "color_presentation") (apply lsp-document-color-presentation args)]
     [else (error (string-append "lsp/document-color: unsupported function " fn-name))]))
 
 (define (lsp/inline-completion fn-name . args)
@@ -365,14 +391,14 @@
 
 (define (lsp/linked-editing-range fn-name . args)
   (cond
-    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-linked-editing-range-state "is_enabled") args)]
-    [(equal? fn-name "enable") (apply (hash-get %lsp-linked-editing-range-state "enable") args)]
+    [(equal? fn-name "is_enabled") (apply lsp-linked-editing-range-enabled? args)]
+    [(equal? fn-name "enable") (apply lsp-linked-editing-range-enable! args)]
     [else (error (string-append "lsp/linked-editing-range: unsupported function " fn-name))]))
 
 (define (lsp/on-type-formatting fn-name . args)
   (cond
-    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-on-type-formatting-state "is_enabled") args)]
-    [(equal? fn-name "enable") (apply (hash-get %lsp-on-type-formatting-state "enable") args)]
+    [(equal? fn-name "is_enabled") (apply lsp-on-type-formatting-enabled? args)]
+    [(equal? fn-name "enable") (apply %lsp-on-type-formatting-enable args)]
     [else (error (string-append "lsp/on-type-formatting: unsupported function " fn-name))]))
 
 (define (lsp/buf fn-name . args)

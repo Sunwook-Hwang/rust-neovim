@@ -20,6 +20,8 @@ use steel::steel_vm::builtin::{
 };
 use steel::{SteelErr, SteelVal};
 
+use crate::steel::convert::{bytes_to_steel_string, steel_str_to_bytes};
+
 thread_local! {
     static MAX_STACK: Cell<usize> = const { Cell::new(400) };
 }
@@ -62,7 +64,7 @@ impl RuleKey {
 #[derive(Clone)]
 enum DivTarget {
     Func(SteelVal),
-    Str(String),
+    Str(Vec<u8>),
     Table(SteelHashMap),
     Num(usize),
 }
@@ -137,7 +139,9 @@ fn to_pattern(v: &SteelVal) -> Result<Rc<PatNode>, SteelErr> {
             if s.is_empty() {
                 Ok(Rc::new(PatNode::True))
             } else {
-                Ok(Rc::new(PatNode::Literal(s.as_bytes().to_vec())))
+                Ok(Rc::new(PatNode::Literal(
+                    steel_str_to_bytes(s.as_str()).into_owned(),
+                )))
             }
         }
         SteelVal::IntV(n) => {
@@ -299,6 +303,10 @@ struct CapEntry {
     end: usize,
     name: Option<String>,
     values: Vec<SteelVal>,
+}
+
+fn capture_bytes(bytes: &[u8]) -> SteelVal {
+    SteelVal::StringV(bytes_to_steel_string(bytes))
 }
 
 struct MatchCtx<'a> {
@@ -485,13 +493,12 @@ impl<'a> MatchCtx<'a> {
                     caps.truncate(cap_mark);
                     return Ok(None);
                 };
-                let slice_str = String::from_utf8_lossy(&self.subject[pos..end]).into_owned();
                 let inner: Vec<CapEntry> = caps.drain(cap_mark..).collect();
                 caps.push(CapEntry {
                     start: pos,
                     end,
                     name: None,
-                    values: vec![SteelVal::StringV(SteelString::from(slice_str))],
+                    values: vec![capture_bytes(&self.subject[pos..end])],
                 });
                 caps.extend(inner);
                 Ok(Some(end))
@@ -557,8 +564,7 @@ impl<'a> MatchCtx<'a> {
                     }
                 }
                 if vals.is_empty() {
-                    let s = String::from_utf8_lossy(&self.subject[pos..end]).into_owned();
-                    vals.push(SteelVal::StringV(SteelString::from(s)));
+                    vals.push(capture_bytes(&self.subject[pos..end]));
                 }
                 caps.push(CapEntry {
                     start: pos,
@@ -614,19 +620,25 @@ impl<'a> MatchCtx<'a> {
                     return Ok(None);
                 };
                 let inner: Vec<CapEntry> = caps.drain(cap_mark..).collect();
-                let mut out = String::new();
+                let mut out = Vec::new();
                 let mut cursor = pos;
                 for c in inner {
                     if c.name.is_some() {
                         continue;
                     }
                     if c.start >= cursor && c.end <= end {
-                        out.push_str(&String::from_utf8_lossy(&self.subject[cursor..c.start]));
+                        out.extend_from_slice(&self.subject[cursor..c.start]);
                         if let Some(first) = c.values.first() {
                             match first {
-                                SteelVal::StringV(s) => out.push_str(s.as_str()),
-                                SteelVal::IntV(n) => out.push_str(&n.to_string()),
-                                SteelVal::NumV(f) => out.push_str(&f.to_string()),
+                                SteelVal::StringV(s) => {
+                                    out.extend_from_slice(&steel_str_to_bytes(s.as_str()))
+                                }
+                                SteelVal::IntV(n) => {
+                                    out.extend_from_slice(n.to_string().as_bytes())
+                                }
+                                SteelVal::NumV(f) => {
+                                    out.extend_from_slice(f.to_string().as_bytes())
+                                }
                                 _ => {
                                     return Err(err_type(
                                         "lpeg.Cs: replacement capture must be a string or number",
@@ -638,13 +650,13 @@ impl<'a> MatchCtx<'a> {
                     }
                 }
                 if cursor <= end {
-                    out.push_str(&String::from_utf8_lossy(&self.subject[cursor..end]));
+                    out.extend_from_slice(&self.subject[cursor..end]);
                 }
                 caps.push(CapEntry {
                     start: pos,
                     end,
                     name: None,
-                    values: vec![SteelVal::StringV(SteelString::from(out))],
+                    values: vec![capture_bytes(&out)],
                 });
                 Ok(Some(end))
             }
@@ -691,9 +703,9 @@ impl<'a> MatchCtx<'a> {
                         vals.extend(c.values);
                     }
                 }
-                let matched_slice = String::from_utf8_lossy(&self.subject[pos..end]).into_owned();
+                let matched_slice = &self.subject[pos..end];
                 if vals.is_empty() {
-                    vals.push(SteelVal::StringV(SteelString::from(matched_slice.clone())));
+                    vals.push(capture_bytes(matched_slice));
                 }
                 let out_vals: Vec<SteelVal> = match target {
                     DivTarget::Num(0) => Vec::new(),
@@ -704,19 +716,18 @@ impl<'a> MatchCtx<'a> {
                             return Err(err_generic(format!("no capture '{n}'")));
                         }
                     }
-                    DivTarget::Str(tmpl) => {
-                        let mut rendered = String::new();
-                        let bytes = tmpl.as_bytes();
+                    DivTarget::Str(bytes) => {
+                        let mut rendered = Vec::new();
                         let mut i = 0;
                         while i < bytes.len() {
                             if bytes[i] == b'%' && i + 1 < bytes.len() {
                                 let next = bytes[i + 1];
                                 if next == b'%' {
-                                    rendered.push('%');
+                                    rendered.push(b'%');
                                     i += 2;
                                     continue;
                                 } else if next == b'0' {
-                                    rendered.push_str(&matched_slice);
+                                    rendered.extend_from_slice(matched_slice);
                                     i += 2;
                                     continue;
                                 } else if next.is_ascii_digit() {
@@ -728,9 +739,14 @@ impl<'a> MatchCtx<'a> {
                                         ))
                                     })?;
                                     match v {
-                                        SteelVal::StringV(s) => rendered.push_str(s.as_str()),
-                                        SteelVal::IntV(n) => rendered.push_str(&n.to_string()),
-                                        SteelVal::NumV(f) => rendered.push_str(&f.to_string()),
+                                        SteelVal::StringV(s) => rendered
+                                            .extend_from_slice(&steel_str_to_bytes(s.as_str())),
+                                        SteelVal::IntV(n) => {
+                                            rendered.extend_from_slice(n.to_string().as_bytes())
+                                        }
+                                        SteelVal::NumV(f) => {
+                                            rendered.extend_from_slice(f.to_string().as_bytes())
+                                        }
                                         _ => {
                                             return Err(err_type(
                                                 "lpeg string capture expects string or number",
@@ -741,10 +757,10 @@ impl<'a> MatchCtx<'a> {
                                     continue;
                                 }
                             }
-                            rendered.push(bytes[i] as char);
+                            rendered.push(bytes[i]);
                             i += 1;
                         }
-                        vec![SteelVal::StringV(SteelString::from(rendered))]
+                        vec![capture_bytes(&rendered)]
                     }
                     DivTarget::Table(tbl) => {
                         let key = &vals[0];
@@ -871,7 +887,7 @@ fn lpeg_r(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         let SteelVal::StringV(s) = arg else {
             return Err(err_type("lpeg/R: range must be a 2-character string"));
         };
-        let bytes = s.as_bytes();
+        let bytes = steel_str_to_bytes(s.as_str());
         if bytes.len() != 2 {
             return Err(err_generic("lpeg/R: range must have two characters"));
         }
@@ -895,7 +911,7 @@ fn lpeg_s(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         return LpegPattern::new(PatNode::False).into_val();
     }
     let mut table = [false; 256];
-    for &b in s.as_bytes() {
+    for &b in steel_str_to_bytes(s.as_str()).iter() {
         table[b as usize] = true;
     }
     LpegPattern::new(PatNode::Set(table)).into_val()
@@ -1161,7 +1177,7 @@ fn lpeg_div(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     }
     let p = to_pattern(&args[0])?;
     let target = match &args[1] {
-        SteelVal::StringV(s) => DivTarget::Str(s.to_string()),
+        SteelVal::StringV(s) => DivTarget::Str(steel_str_to_bytes(s.as_str()).into_owned()),
         SteelVal::IntV(n) if *n >= 0 => DivTarget::Num(*n as usize),
         SteelVal::HashMapV(h) => DivTarget::Table(h.clone()),
         v if is_callable(v) => DivTarget::Func(v.clone()),
@@ -1184,7 +1200,7 @@ fn lpeg_match_impl(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let SteelVal::StringV(subj) = &args[1] else {
         return Err(err_type("lpeg/match: subject must be a string"));
     };
-    let bytes = subj.as_bytes();
+    let bytes = steel_str_to_bytes(subj.as_str());
     let len = bytes.len();
     let start_pos: usize = match args.get(2) {
         None | Some(SteelVal::Void) | Some(SteelVal::BoolV(false)) => 0,
@@ -1207,7 +1223,7 @@ fn lpeg_match_impl(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let extra = if args.len() > 3 { &args[3..] } else { &[] };
     let max_stack = MAX_STACK.with(Cell::get);
     let mut ctx = MatchCtx {
-        subject: bytes,
+        subject: &bytes,
         subject_str: subj.as_str(),
         extra_args: extra,
         max_stack,

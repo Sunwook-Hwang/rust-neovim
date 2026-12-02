@@ -13,6 +13,8 @@ use steel::steel_vm::builtin::{
 };
 use steel::{SteelErr, SteelVal};
 
+use crate::steel::convert::{bytes_to_steel_string, steel_str_to_bytes};
+
 use crate::codec;
 use crate::regex::{Match as RegexMatch, entry_vim_regcomp, entry_vim_regexec, entry_vim_regfree};
 use crate::spell::{
@@ -34,7 +36,7 @@ fn err_type(msg: impl Into<String>) -> SteelErr {
 
 fn extract_bytes(val: &SteelVal, label: &str) -> Result<Vec<u8>, SteelErr> {
     match val {
-        SteelVal::StringV(s) => Ok(s.as_bytes().to_vec()),
+        SteelVal::StringV(s) => Ok(steel_str_to_bytes(s.as_str()).into_owned()),
         SteelVal::ByteVector(bv) => Ok(bv.to_vec()),
         SteelVal::ListV(list) => {
             let mut out = Vec::with_capacity(list.len());
@@ -96,7 +98,7 @@ fn steel_base64_decode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         slice
     };
     match String::from_utf8(out_bytes) {
-        Ok(s) => Ok(SteelVal::StringV(SteelString::from(s.as_str()))),
+        Ok(s) => Ok(SteelVal::StringV(bytes_to_steel_string(s.as_bytes()))),
         Err(e) => Ok(SteelVal::ByteVector(SteelByteVector::new(e.into_bytes()))),
     }
 }
@@ -150,7 +152,7 @@ fn mpack_write_val(val: &SteelVal, out: &mut Vec<u8>, depth: usize) -> Result<()
             out.extend_from_slice(&f.to_be_bytes());
         }
         SteelVal::StringV(s) => {
-            let b = s.as_bytes();
+            let b = steel_str_to_bytes(s.as_str());
             let len = b.len();
             if len <= 31 {
                 out.push(0xa0 | (len as u8));
@@ -164,7 +166,7 @@ fn mpack_write_val(val: &SteelVal, out: &mut Vec<u8>, depth: usize) -> Result<()
                 out.push(0xdb);
                 out.extend_from_slice(&(len as u32).to_be_bytes());
             }
-            out.extend_from_slice(b);
+            out.extend_from_slice(&b);
         }
         SteelVal::ByteVector(bv) => {
             let bytes = bv.to_vec();
@@ -359,7 +361,7 @@ impl<'a> MpackReader<'a> {
     fn read_str(&mut self, len: usize) -> Result<SteelVal, SteelErr> {
         let bytes = self.take(len)?;
         match core::str::from_utf8(bytes) {
-            Ok(s) => Ok(SteelVal::StringV(SteelString::from(s))),
+            Ok(_) => Ok(SteelVal::StringV(bytes_to_steel_string(bytes))),
             Err(_) => Ok(SteelVal::ByteVector(SteelByteVector::new(bytes.to_vec()))),
         }
     }
@@ -411,10 +413,10 @@ fn steel_vim_regex_match_str(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let SteelVal::StringV(text) = &args[1] else {
         return Err(err_type("vim-regex-match-str: text must be a string"));
     };
-    let c_pat =
-        CString::new(pat.as_str()).map_err(|_| err_generic("vim-regex: NUL byte in pattern"))?;
-    let c_text =
-        CString::new(text.as_str()).map_err(|_| err_generic("vim-regex: NUL byte in text"))?;
+    let c_pat = CString::new(steel_str_to_bytes(pat.as_str()).into_owned())
+        .map_err(|_| err_generic("vim-regex: NUL byte in pattern"))?;
+    let c_text = CString::new(steel_str_to_bytes(text.as_str()).into_owned())
+        .map_err(|_| err_generic("vim-regex: NUL byte in text"))?;
 
     // SAFETY: `c_pat` and `c_text` are NUL-terminated strings; `entry_vim_regcomp`
     // returns an owned `Prog` pointer that is unconditionally released via
@@ -456,8 +458,8 @@ fn steel_spell_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let SteelVal::StringV(input) = &args[0] else {
         return Err(err_type("spell-check: expected string"));
     };
-    let c_text =
-        CString::new(input.as_str()).map_err(|_| err_generic("spell-check: NUL byte in text"))?;
+    let c_text = CString::new(steel_str_to_bytes(input.as_str()).into_owned())
+        .map_err(|_| err_generic("spell-check: NUL byte in text"))?;
 
     // SAFETY: Mirrors `crates/core/src/lua/spell.rs::reovim_lua_spell_check`.
     // Runs on the main editor thread with valid `curwin` and audited window/syntax offsets;
@@ -497,7 +499,6 @@ fn steel_spell_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             );
             if attribute != HLF_COUNT {
                 let word_slice = core::slice::from_raw_parts(text, length);
-                let word = String::from_utf8_lossy(word_slice);
                 let kind = if attribute == HLF_SPB {
                     "bad"
                 } else if attribute == HLF_SPR {
@@ -511,7 +512,7 @@ fn steel_spell_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 };
                 out.push(SteelVal::ListV(
                     vec![
-                        SteelVal::StringV(SteelString::from(word.as_ref())),
+                        SteelVal::StringV(bytes_to_steel_string(word_slice)),
                         SteelVal::StringV(SteelString::from(kind)),
                         SteelVal::IntV(position as isize + 1),
                     ]

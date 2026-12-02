@@ -2,7 +2,10 @@
 //! `Client:_on_detach`) and the buffer event hooks that drive change tracking.
 
 use super::*;
-use crate::runtime_rs::lsp::{changetracking, diagnostics, handlers, log, semantic_tokens_editor};
+use crate::runtime_rs::lsp::{
+    changetracking, codelens, diagnostics, document_color, handlers, inlay_hint, log,
+    semantic_tokens_editor,
+};
 
 /// `client:_get_language_id(bufnr)`.
 pub fn language_id(id: ClientId, buf: Bufnr) -> String {
@@ -71,6 +74,7 @@ fn did_open_with_lang(id: ClientId, buf: Bufnr, lang: &str) {
     let params = Json::Object(vec![("textDocument".into(), Json::Object(document))]);
     notify(id, "textDocument/didOpen", Some(params), Some(buf));
     editor().schedule(Box::new(move || {
+        document_color::on_attach(id, buf);
         if editor().buf_is_valid(buf) {
             handlers::diagnostic_show(id, buf);
         }
@@ -201,6 +205,11 @@ pub fn client_on_attach(id: ClientId, buf: Bufnr) {
         {
             editor().echo_err(&err);
         }
+        if editor().buf_is_valid(buf)
+            && let Err(err) = codelens::on_client_attach(id, buf)
+        {
+            editor().echo_err(&err);
+        }
     }));
 }
 
@@ -214,6 +223,9 @@ pub fn on_detach(id: ClientId, buf: Bufnr) {
         editor().echo_err(&err);
     }
     semantic_tokens_editor::detach(id, buf);
+    inlay_hint::on_detach(id, buf);
+    codelens::on_detach(id, buf);
+    document_color::on_detach(id, buf);
     changetracking::reset_buf(id, buf);
     did_close(id, buf);
     with_client(id, |c| c.attached_buffers.remove(&buf));

@@ -531,12 +531,15 @@ rvim/fs — Pure Steel + rvim/api implementations of all 8 FLASH vim.fs function
 
                                                               *scm-fs/abspath*
 (fs/abspath path)
+	9. fs/abspath (matches vim.fs.abspath)
 
                                                              *scm-fs/basename*
 (fs/basename path)
+	vim.fs.basename
 
                                                               *scm-fs/dirname*
 (fs/dirname path)
+	vim.fs.dirname
 
                                                                   *scm-fs/ext*
 (fs/ext file . _rest)
@@ -544,9 +547,11 @@ rvim/fs — Pure Steel + rvim/api implementations of all 8 FLASH vim.fs function
 
                                                              *scm-fs/joinpath*
 (fs/joinpath . parts)
+	vim.fs.joinpath
 
                                                             *scm-fs/normalize*
 (fs/normalize path . rest)
+	vim.fs.normalize (opts: expand_env)
 
                                                               *scm-fs/parents*
 (fs/parents start)
@@ -1077,6 +1082,18 @@ rvim/lsp — native LSP exports and slash-named wrappers (zero Lua bridge).
                                                *scm-lsp-client-wrap-requests!*
 (lsp-client-wrap-requests! ...)  native
 
+                                                    *scm-lsp-codelens-enable!*
+(lsp-codelens-enable! ...)  native
+
+                                                   *scm-lsp-codelens-enabled?*
+(lsp-codelens-enabled? ...)  native
+
+                                                        *scm-lsp-codelens-get*
+(lsp-codelens-get ...)  native
+
+                                                        *scm-lsp-codelens-run*
+(lsp-codelens-run ...)  native
+
                                                   *scm-lsp-completion-enable!*
 (lsp-completion-enable! ...)  native
 
@@ -1133,6 +1150,24 @@ rvim/lsp — native LSP exports and slash-named wrappers (zero Lua bridge).
 
                                                         *scm-lsp-health-check*
 (lsp-health-check ...)  native
+
+                                              *scm-lsp-document-color-enable!*
+(lsp-document-color-enable! ...)  native
+
+                                             *scm-lsp-document-color-enabled?*
+(lsp-document-color-enabled? ...)  native
+
+                                         *scm-lsp-document-color-presentation*
+(lsp-document-color-presentation ...)  native
+
+                                                  *scm-lsp-inlay-hint-enable!*
+(lsp-inlay-hint-enable! ...)  native
+
+                                                 *scm-lsp-inlay-hint-enabled?*
+(lsp-inlay-hint-enabled? ...)  native
+
+                                                      *scm-lsp-inlay-hint-get*
+(lsp-inlay-hint-get ...)  native
 
                                                          *scm-lsp-is-enabled?*
 (lsp-is-enabled? ...)  native
@@ -1301,6 +1336,9 @@ rvim/lsp — native LSP exports and slash-named wrappers (zero Lua bridge).
 
                                                             *scm-lsp/codelens*
 (lsp/codelens fn-name . args)
+	`vim.lsp.codelens`: native requests, resolve, `virt_lines` and `run` (`grx`).
+	`clear`/`refresh` keep their deprecated upstream meaning; `display`/`save` are
+	deprecated no-ops upstream too.
 
                                                       *scm-lsp/document-color*
 (lsp/document-color fn-name . args)
@@ -1966,7 +2004,7 @@ Exact Lua 5.1 / LuaJIT 2.1 string pattern matcher, byte-string primitives,
 (string/char ...)  native, 0+ args
 
                                                               *scm-string/rep*
-(string/rep ...)  native, 2 args
+(string/rep ...)  native, 2-3 args
 
                                                                 *scm-lua-find*
 (lua-find ...)  native

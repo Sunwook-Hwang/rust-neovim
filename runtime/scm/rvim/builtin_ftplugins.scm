@@ -9,6 +9,7 @@
 (require-builtin rvim/api as %ft.)
 (require-builtin rvim/steel as %ft.)
 (require-builtin rvim/treesitter as %ft.)
+(require-builtin rvim/string as %ft.)
 
 (define (ft-seq->list x)
   (if (vector? x) (vector->list x) x))
@@ -82,16 +83,6 @@
   (%ft.ts-stop 0)
   (%ft.nvim_exec2 "unlet! b:ts_highlight | setlocal spelloptions-=noplainbuffer" (hash)))
 
-(define (ft-query-word-char? ch)
-  (let ((c (char->integer ch)))
-    (or (and (>= c 65) (<= c 90))
-        (and (>= c 97) (<= c 122))
-        (and (>= c 48) (<= c 57))
-        (equal? c 95)
-        (equal? c 34)
-        (equal? c 35)
-        (equal? c 45))))
-
 (define (ft-str-find-plain hay needle)
   (let ((hlen (string-length hay))
         (nlen (string-length needle)))
@@ -145,14 +136,11 @@
 
 (define (rvim-ft-query-omnifunc findstart base)
   (if (equal? findstart 1)
+      ;; Upstream: `line:sub(1, col):find('["#%-%w]*$') - 1`, in bytes.
       (let* ((line (%ft.nvim_get_current_line))
              (col (cadr (ft-seq->list (%ft.nvim_win_get_cursor 0))))
-             (prefix (substring line 0 (min col (string-length line))))
-             (chars (string->list prefix)))
-        (let loop ((idx (length chars)))
-          (if (and (> idx 0) (ft-query-word-char? (list-ref chars (- idx 1))))
-              (loop (- idx 1))
-              idx)))
+             (prefix (%ft.string/sub line 1 col)))
+        (- (vector-ref (%ft.string/find prefix "[\"#%-%w]*$") 0) 1))
       (let ((lang (ft-guess-query-lang)))
         (if (not lang)
             -2

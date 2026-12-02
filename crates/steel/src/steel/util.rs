@@ -5,6 +5,11 @@
 
 #![allow(dead_code)]
 
+use std::borrow::Cow;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+
 use steel::rerrs::ErrorKind;
 use steel::rvals::{SteelByteVector, SteelString};
 use steel::steel_vm::builtin::{
@@ -13,6 +18,7 @@ use steel::steel_vm::builtin::{
 use steel::{SteelErr, SteelVal};
 
 use crate::script::Object;
+use crate::steel::convert::{bytes_to_steel_string, steel_str_to_bytes};
 
 // ---------------------------------------------------------------------------
 // E-7: LSP 3.17 / `vim.glob.to_lpeg` glob matcher
@@ -347,9 +353,28 @@ fn steel_win_call_inner(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     Ok(out.take().unwrap_or(SteelVal::Void))
 }
 
+fn fs_path(path: &str) -> io::Result<Cow<'_, Path>> {
+    match steel_str_to_bytes(path) {
+        Cow::Borrowed(_) => Ok(Cow::Borrowed(Path::new(path))),
+        Cow::Owned(bytes) => {
+            #[cfg(unix)]
+            let path = {
+                use std::os::unix::ffi::OsStringExt;
+                OsString::from_vec(bytes)
+            };
+            #[cfg(not(unix))]
+            let path = OsString::from(
+                String::from_utf8(bytes)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
+            );
+            Ok(Cow::Owned(PathBuf::from(path)))
+        }
+    }
+}
+
 fn collect_write_bytes(content: &SteelVal) -> Result<Vec<u8>, SteelErr> {
     match content {
-        SteelVal::StringV(s) => Ok(s.as_bytes().to_vec()),
+        SteelVal::StringV(s) => Ok(steel_str_to_bytes(s.as_str()).into_owned()),
         SteelVal::ByteVector(bv) => Ok(bv.to_vec()),
         SteelVal::ListV(list) => {
             let mut buf = Vec::new();
@@ -358,7 +383,7 @@ fn collect_write_bytes(content: &SteelVal) -> Result<Vec<u8>, SteelErr> {
                     buf.push(b'\n');
                 }
                 match item {
-                    SteelVal::StringV(s) => buf.extend_from_slice(s.as_bytes()),
+                    SteelVal::StringV(s) => buf.extend_from_slice(&steel_str_to_bytes(s.as_str())),
                     SteelVal::ByteVector(bv) => buf.extend_from_slice(&bv.to_vec()),
                     _ => {
                         return Err(SteelErr::new(
@@ -377,7 +402,7 @@ fn collect_write_bytes(content: &SteelVal) -> Result<Vec<u8>, SteelErr> {
                     buf.push(b'\n');
                 }
                 match item {
-                    SteelVal::StringV(s) => buf.extend_from_slice(s.as_bytes()),
+                    SteelVal::StringV(s) => buf.extend_from_slice(&steel_str_to_bytes(s.as_str())),
                     SteelVal::ByteVector(bv) => buf.extend_from_slice(&bv.to_vec()),
                     _ => {
                         return Err(SteelErr::new(
@@ -397,7 +422,7 @@ fn collect_write_bytes(content: &SteelVal) -> Result<Vec<u8>, SteelErr> {
                     buf.push(b'\n');
                 }
                 match item {
-                    SteelVal::StringV(s) => buf.extend_from_slice(s.as_bytes()),
+                    SteelVal::StringV(s) => buf.extend_from_slice(&steel_str_to_bytes(s.as_str())),
                     SteelVal::ByteVector(bv) => buf.extend_from_slice(&bv.to_vec()),
                     _ => {
                         return Err(SteelErr::new(
@@ -424,7 +449,8 @@ fn steel_fs_write_file_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         ));
     };
     let bytes = collect_write_bytes(&args[1])?;
-    std::fs::write(path.as_str(), &bytes)
+    fs_path(path.as_str())
+        .and_then(|path| std::fs::write(path, &bytes))
         .map_err(|e| SteelErr::new(ErrorKind::Io, format!("fs-write-file: {e}")))?;
     Ok(SteelVal::IntV(0))
 }
@@ -436,13 +462,10 @@ fn steel_fs_read_file_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             "fs-read-file: first argument (path) must be a string".into(),
         ));
     };
-    let bytes = std::fs::read(path.as_str())
+    let bytes = fs_path(path.as_str())
+        .and_then(std::fs::read)
         .map_err(|e| SteelErr::new(ErrorKind::Io, format!("fs-read-file: {e}")))?;
-    let s = match core::str::from_utf8(&bytes) {
-        Ok(valid) => SteelString::from(valid),
-        Err(_) => SteelString::from(String::from_utf8_lossy(&bytes).into_owned()),
-    };
-    Ok(SteelVal::StringV(s))
+    Ok(SteelVal::StringV(bytes_to_steel_string(&bytes)))
 }
 
 fn steel_fs_read_bytes_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
@@ -452,7 +475,8 @@ fn steel_fs_read_bytes_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             "fs-read-bytes: first argument (path) must be a string".into(),
         ));
     };
-    let bytes = std::fs::read(path.as_str())
+    let bytes = fs_path(path.as_str())
+        .and_then(std::fs::read)
         .map_err(|e| SteelErr::new(ErrorKind::Io, format!("fs-read-bytes: {e}")))?;
     Ok(SteelVal::ByteVector(SteelByteVector::new(bytes)))
 }
@@ -566,7 +590,7 @@ fn steel_fs_find_upward_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 candidate.push('/');
                 candidate.push_str(clean_name);
             }
-            if let Ok(meta) = std::fs::metadata(&candidate) {
+            if let Ok(meta) = fs_path(&candidate).and_then(std::fs::metadata) {
                 let ft = meta.file_type();
                 let type_ok = match want_type {
                     None => true,
@@ -703,7 +727,9 @@ fn steel_fs_rm_raw(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     };
     let recursive = !matches!(recursive_val, SteelVal::BoolV(false) | SteelVal::Void);
     let force = !matches!(force_val, SteelVal::BoolV(false) | SteelVal::Void);
-    let path = std::path::Path::new(path_s.as_str());
+    let path = fs_path(path_s.as_str())
+        .map_err(|e| SteelErr::new(ErrorKind::Generic, format!("fs/rm: {path_s}: {e}")))?;
+    let path = path.as_ref();
 
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,

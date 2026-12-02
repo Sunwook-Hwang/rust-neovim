@@ -89,9 +89,15 @@
     (diagnostic/open-float
       (%keep (if (hash? float) float (hash)) (hash "bufnr" bufnr "scope" "cursor" "focus" #f)))))
 
+;; The global `float` config: upstream `open_float` fills missing keys from it.
+(define *float-config* (hash))
+
 (define (diagnostic/config . rest)
   (let ((opts (if (pair? rest) (car rest) #f))
         (ns (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) #f)))
+    (when (and (hash? opts) (not ns) (or (hash-contains? opts "float") (hash-contains? opts 'float)))
+      (let ((float (%opt opts "float" #f)))
+        (set! *float-config* (if (hash? float) float (hash)))))
     (when (and (hash? opts) (not ns))
       (let ((jump (%opt opts "jump" #f)))
         (when (hash? jump)
@@ -184,7 +190,7 @@
 (define diagnostic-jump diagnostic/jump)
 
 (define (diagnostic/open-float . rest)
-  (let* ((raw-opts (if (and (pair? rest) (hash? (car rest))) (car rest) (hash)))
+  (let* ((raw-opts (%keep (if (and (pair? rest) (hash? (car rest))) (car rest) (hash)) *float-config*))
          (has-pos? (or (hash-contains? raw-opts "pos") (hash-contains? raw-opts "lnum")))
          (opts (if has-pos?
                    raw-opts
@@ -203,7 +209,8 @@
                      (all-lines (if (and (string? header) (> (string-length header) 0))
                                     (cons header lines)
                                     lines))
-                     (width (max 1 (apply max (map string-length all-lines))))
+                     ;; Upstream `_make_floating_popup_size`: display cells, not chars.
+                     (width (max 1 (apply max (map nvim_strwidth all-lines))))
                      (height (max 1 (length all-lines)))
                      (fbuf (nvim_create_buf #f #t))
                      (border
@@ -252,7 +259,8 @@
                        (hl-list (if (vector? hl-vec) (vector->list hl-vec) '())))
                   (when has-header?
                     (nvim_buf_set_extmark fbuf hl-ns 0 0
-                      (hash "end_row" 0 "end_col" (string-length header) "hl_group" "Bold")))
+                      (hash "end_row" 0 "end_col" (string/byte-len header)
+                            "hl_group" (let ((hl (hash-try-get res "header_hl"))) (if (string? hl) hl "Bold")))))
                   (for-each
                     (lambda (span)
                       (when (and (vector? span) (>= (vector-length span) 4))
@@ -261,7 +269,7 @@
                                (ce (vector-ref span 2))
                                (grp (vector-ref span 3))
                                (line-str (list-ref all-lines row))
-                               (line-len (string-length line-str)))
+                               (line-len (string/byte-len line-str)))
                           (when (> cs 0)
                             (nvim_buf_set_extmark fbuf hl-ns row 0
                               (hash "end_row" row "end_col" cs "hl_group" "NormalFloat")))

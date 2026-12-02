@@ -60,15 +60,15 @@
   (let ((len (string/byte-len str)))
     (let loop ((i 1) (acc '()))
       (cond
-        ((> i len) (apply string-append (reverse acc)))
+        ((> i len) (apply string/char (reverse acc)))
         ((and (= (string/byte str i) 37) (<= (+ i 2) len))
          (let ((h1 (hex-val (integer->char (string/byte str (+ i 1)))))
                (h2 (hex-val (integer->char (string/byte str (+ i 2))))))
            (if (and h1 h2)
-               (loop (+ i 3) (cons (string/char (+ (* h1 16) h2)) acc))
-               (loop (+ i 1) (cons "%" acc)))))
+               (loop (+ i 3) (cons (+ (* h1 16) h2) acc))
+               (loop (+ i 1) (cons 37 acc)))))
         (else
-         (loop (+ i 1) (cons (string/char (string/byte str i)) acc)))))))
+         (loop (+ i 1) (cons (string/byte str i) acc)))))))
 
 (define (ascii-alpha? c)
   (or (and (>= c 65) (<= c 90))

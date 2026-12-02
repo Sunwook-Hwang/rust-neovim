@@ -4,6 +4,7 @@
 ;; plus low-level helpers hl/set, hl/get, hl/hl-op.
 
 (require-builtin rvim/api)
+(require-builtin rvim/string)
 (require "rvim/schedule")
 
 (provide
@@ -86,7 +87,7 @@
         (list b r c0 off)
         (let* ((line (let ((ls (to-list (nvim_buf_get_lines buf (- r 1) r #f))))
                        (if (null? ls) "" (car ls))))
-               (max-col (+ (string-length line) 1))
+               (max-col (+ (string/byte-len line) 1))
                (c (if (= c0 v-maxcol) v-maxcol (min c0 max-col))))
           (list b r c off)))))
 

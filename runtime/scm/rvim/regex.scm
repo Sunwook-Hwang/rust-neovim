@@ -2,6 +2,7 @@
 
 (require-builtin rvim/api)
 (require-builtin rvim/codecs)
+(require-builtin rvim/string)
 
 (provide
   regex
@@ -17,15 +18,15 @@
                  ((vector? lines) (if (= (vector-length lines) 0) "" (vector-ref lines 0)))
                  ((list? lines) (if (null? lines) "" (car lines)))
                  (else "")))
+         (len (string/byte-len line))
          (start (if (or (null? rest) (void? (car rest))) 0 (car rest)))
-         (end-opt (if (or (null? rest) (null? (cdr rest)) (void? (cadr rest)))
-                      (string-length line)
-                      (cadr rest)))
-         (sub (substring line start (min end-opt (string-length line))))
-         (m (vim-regex-match-str pattern sub)))
-    (if (void? m)
-        void
-        (vector (+ start (vector-ref m 0)) (+ start (vector-ref m 1))))))
+         (end (if (or (null? rest) (null? (cdr rest)) (void? (cadr rest)))
+                  len
+                  (cadr rest))))
+    (cond
+      ((or (not (integer? start)) (< start 0) (> start len)) (error "invalid start"))
+      ((or (not (integer? end)) (< end start) (> end len)) (error "invalid end"))
+      (else (vim-regex-match-str pattern (string/sub line (+ start 1) end))))))
 
 (define (regex pattern)
   (hash

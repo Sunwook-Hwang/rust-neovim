@@ -19,7 +19,9 @@ use steel::{SteelErr, SteelVal};
 use crate::allocation;
 use crate::api::helpers::entry_api_set_error as api_set_error;
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject};
-use crate::steel::convert::{ArenaGuard, api_error_to_steel, object_to_steel, steel_to_object};
+use crate::steel::convert::{
+    ArenaGuard, api_error_to_steel, object_to_steel, steel_str_to_bytes, steel_to_object,
+};
 
 const ERROR_NONE: i32 = -1;
 pub(crate) use crate::script::steel_hooks::STEEL_UI_REF_OFFSET;
@@ -237,11 +239,13 @@ fn steel_stricmp(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         ));
     };
     // Match `reovim_lua_std_stricmp`: compare NUL-delimited segments with `mb_stricmp`.
+    let a = steel_str_to_bytes(a.as_str());
+    let b = steel_str_to_bytes(b.as_str());
     let mut left_buf = Vec::with_capacity(a.len() + 1);
-    left_buf.extend_from_slice(a.as_bytes());
+    left_buf.extend_from_slice(&a);
     left_buf.push(0);
     let mut right_buf = Vec::with_capacity(b.len() + 1);
-    right_buf.extend_from_slice(b.as_bytes());
+    right_buf.extend_from_slice(&b);
     right_buf.push(0);
 
     let mut left = &left_buf[..a.len()];
@@ -285,7 +289,7 @@ fn steel_str_utf_pos(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             "str-utf-pos: argument must be a string".into(),
         ));
     };
-    let bytes = s.as_bytes();
+    let bytes = steel_str_to_bytes(s.as_str());
     let len = bytes.len();
     let mut positions = Vec::new();
     let mut index = 0usize;
@@ -319,7 +323,7 @@ fn steel_str_utf_bound(args: &[SteelVal], is_end: bool) -> Result<SteelVal, Stee
             "str-utf-start/end: second argument must be an integer".into(),
         ));
     };
-    let bytes = s.as_bytes();
+    let bytes = steel_str_to_bytes(s.as_str());
     let len = bytes.len();
     if *offset <= 0 || (*offset as usize) > len {
         return Err(SteelErr::new(
@@ -387,7 +391,7 @@ fn steel_str_byteindex(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             ));
         }
     };
-    let bytes = s.as_bytes();
+    let bytes = steel_str_to_bytes(s.as_str());
     let len = bytes.len();
     if index == 0 || len == 0 {
         return Ok(SteelVal::IntV(0));
@@ -467,7 +471,7 @@ fn steel_str_utfindex(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             "str-utfindex: encoding must be a string".into(),
         ));
     };
-    let bytes = s.as_bytes();
+    let bytes = steel_str_to_bytes(s.as_str());
     let len = bytes.len();
     let (index_opt, default_strict) = match args.get(2) {
         None | Some(SteelVal::Void) | Some(SteelVal::BoolV(false)) => (None, false),

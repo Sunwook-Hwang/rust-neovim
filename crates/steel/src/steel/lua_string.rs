@@ -10,7 +10,7 @@
 
 #![allow(dead_code)]
 
-use std::fmt::Write as _;
+use std::{borrow::Cow, fmt::Write as _};
 
 use steel::rerrs::ErrorKind;
 use steel::rvals::{SteelHashMap, SteelString, SteelVector};
@@ -18,6 +18,8 @@ use steel::steel_vm::builtin::{
     Arity, BuiltInFunctionType, BuiltInModule, NativeFunctionDefinition,
 };
 use steel::{SteelErr, SteelVal};
+
+use crate::steel::convert::{bytes_to_steel_string as encode_steel_bytes, steel_str_to_bytes};
 
 const LUA_MAXCAPTURES: usize = 32;
 const MAX_MATCH_DEPTH: usize = 200;
@@ -79,9 +81,7 @@ fn arity_err(msg: impl Into<String>) -> SteelErr {
 
 #[inline]
 fn bytes_to_steel_string(bytes: &[u8]) -> SteelVal {
-    SteelVal::StringV(SteelString::from(
-        String::from_utf8_lossy(bytes).into_owned(),
-    ))
+    SteelVal::StringV(encode_steel_bytes(bytes))
 }
 
 /// Lua 5.1 `posrelat`: converts 1-based (possibly negative) index to 0-based byte offset,
@@ -536,23 +536,55 @@ fn captures_to_match_val(ms: &MatchState<'_>, s: usize, e: usize) -> Result<Stee
 // Argument extraction helpers
 // ---------------------------------------------------------------------------
 
-fn expect_str<'a>(val: &'a SteelVal, fn_name: &str, arg_pos: usize) -> Result<&'a str, SteelErr> {
+fn coerce_string(val: &SteelVal) -> Option<Cow<'_, str>> {
     match val {
-        SteelVal::StringV(s) => Ok(s.as_str()),
-        _ => Err(type_err(format!(
-            "{fn_name}: argument #{arg_pos} must be a string"
-        ))),
+        SteelVal::StringV(s) => Some(Cow::Borrowed(s.as_str())),
+        SteelVal::IntV(n) => Some(Cow::Owned(format_lua_integer(*n))),
+        SteelVal::NumV(f) => Some(Cow::Owned(format_lua_number(*f))),
+        _ => None,
     }
 }
 
-fn expect_isize(val: &SteelVal, fn_name: &str, arg_pos: usize) -> Result<isize, SteelErr> {
-    match val {
-        SteelVal::IntV(n) => Ok(*n),
-        SteelVal::NumV(f) => Ok(*f as isize),
-        _ => Err(type_err(format!(
-            "{fn_name}: argument #{arg_pos} must be an integer"
-        ))),
+fn expect_str<'a>(
+    val: &'a SteelVal,
+    fn_name: &str,
+    arg_pos: usize,
+) -> Result<Cow<'a, str>, SteelErr> {
+    coerce_string(val).ok_or_else(|| {
+        type_err(format!(
+            "{fn_name}: argument #{arg_pos} must be a string or number"
+        ))
+    })
+}
+
+fn string_bytes(s: Cow<'_, str>) -> Cow<'_, [u8]> {
+    match s {
+        Cow::Borrowed(s) => steel_str_to_bytes(s),
+        Cow::Owned(s) => Cow::Owned(s.into_bytes()),
     }
+}
+
+fn expect_bytes<'a>(
+    val: &'a SteelVal,
+    fn_name: &str,
+    arg_pos: usize,
+) -> Result<Cow<'a, [u8]>, SteelErr> {
+    expect_str(val, fn_name, arg_pos).map(string_bytes)
+}
+
+fn expect_isize(val: &SteelVal, fn_name: &str, arg_pos: usize) -> Result<isize, SteelErr> {
+    let number = match val {
+        SteelVal::IntV(n) => Some(*n),
+        SteelVal::NumV(f) => Some(*f as isize),
+        SteelVal::StringV(s) => s
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|f| f.is_finite())
+            .map(|f| f as isize),
+        _ => None,
+    };
+    number.ok_or_else(|| type_err(format!("{fn_name}: argument #{arg_pos} must be an integer")))
 }
 
 fn is_truthy(val: &SteelVal) -> bool {
@@ -569,8 +601,8 @@ fn lua_string_find(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.len() < 2 || args.len() > 4 {
         return Err(arity_err("string/find: expected 2 to 4 arguments"));
     }
-    let s = expect_str(&args[0], "string/find", 1)?.as_bytes();
-    let pat = expect_str(&args[1], "string/find", 2)?.as_bytes();
+    let s = expect_bytes(&args[0], "string/find", 1)?;
+    let pat = expect_bytes(&args[1], "string/find", 2)?;
     let init_arg = if args.len() >= 3 && !matches!(args[2], SteelVal::Void) {
         expect_isize(&args[2], "string/find", 3)?
     } else {
@@ -579,8 +611,8 @@ fn lua_string_find(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let plain = args.len() >= 4 && is_truthy(&args[3]);
     let init = posrelat_zero_based(init_arg, s.len());
 
-    if plain || !has_specials(pat) {
-        if let Some(pos) = lmemfind(s, init, pat) {
+    if plain || !has_specials(&pat) {
+        if let Some(pos) = lmemfind(&s, init, &pat) {
             let start = (pos + 1) as isize;
             let end = (pos + pat.len()) as isize;
             return Ok(SteelVal::VectorV(SteelVector::from_iter([
@@ -592,8 +624,8 @@ fn lua_string_find(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     }
 
     let anchor = pat.first() == Some(&b'^');
-    let pat_body = if anchor { &pat[1..] } else { pat };
-    let mut ms = MatchState::new(s);
+    let pat_body = if anchor { &pat[1..] } else { pat.as_ref() };
+    let mut ms = MatchState::new(&s);
     let mut s_pos = init;
     loop {
         ms.level = 0;
@@ -625,8 +657,8 @@ fn lua_string_match(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.len() < 2 || args.len() > 3 {
         return Err(arity_err("string/match: expected 2 or 3 arguments"));
     }
-    let s = expect_str(&args[0], "string/match", 1)?.as_bytes();
-    let pat = expect_str(&args[1], "string/match", 2)?.as_bytes();
+    let s = expect_bytes(&args[0], "string/match", 1)?;
+    let pat = expect_bytes(&args[1], "string/match", 2)?;
     let init_arg = if args.len() == 3 && !matches!(args[2], SteelVal::Void) {
         expect_isize(&args[2], "string/match", 3)?
     } else {
@@ -635,8 +667,8 @@ fn lua_string_match(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let init = posrelat_zero_based(init_arg, s.len());
 
     let anchor = pat.first() == Some(&b'^');
-    let pat_body = if anchor { &pat[1..] } else { pat };
-    let mut ms = MatchState::new(s);
+    let pat_body = if anchor { &pat[1..] } else { pat.as_ref() };
+    let mut ms = MatchState::new(&s);
     let mut s_pos = init;
     loop {
         ms.level = 0;
@@ -661,11 +693,11 @@ fn lua_string_gmatch(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.len() != 2 {
         return Err(arity_err("string/gmatch: expected 2 arguments"));
     }
-    let s = expect_str(&args[0], "string/gmatch", 1)?.as_bytes();
-    let pat = expect_str(&args[1], "string/gmatch", 2)?.as_bytes();
+    let s = expect_bytes(&args[0], "string/gmatch", 1)?;
+    let pat = expect_bytes(&args[1], "string/gmatch", 2)?;
 
     // Note: in Lua 5.1 / LuaJIT 2.1, `gmatch` does NOT strip leading `^` as an anchor.
-    let mut ms = MatchState::new(s);
+    let mut ms = MatchState::new(&s);
     let mut matches = Vec::new();
     let mut pos: usize = 0;
     while pos <= s.len() {
@@ -673,7 +705,7 @@ fn lua_string_gmatch(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         let mut src = pos;
         while src <= s.len() {
             ms.level = 0;
-            if let Some(end) = match_pat(&mut ms, src, pat, 0)? {
+            if let Some(end) = match_pat(&mut ms, src, &pat, 0)? {
                 matches.push(captures_to_match_val(&ms, src, end)?);
                 pos = if end == src { end + 1 } else { end };
                 matched = true;
@@ -720,8 +752,10 @@ fn add_s_replacement(
                 let idx = (c - b'1') as usize;
                 let cap = capture_to_steel(ms, idx, s, e)?;
                 match cap {
-                    SteelVal::StringV(cs) => out.extend_from_slice(cs.as_bytes()),
-                    SteelVal::IntV(n) => out.extend_from_slice(n.to_string().as_bytes()),
+                    SteelVal::StringV(cs) => {
+                        out.extend_from_slice(&steel_str_to_bytes(cs.as_str()))
+                    }
+                    SteelVal::IntV(n) => out.extend_from_slice(format_lua_integer(n).as_bytes()),
                     _ => unreachable!(),
                 }
             }
@@ -743,8 +777,8 @@ fn add_table_replacement(
         None | Some(SteelVal::BoolV(false)) | Some(SteelVal::Void) => {
             out.extend_from_slice(&ms.src[s..e]);
         }
-        Some(SteelVal::StringV(rep)) => out.extend_from_slice(rep.as_bytes()),
-        Some(SteelVal::IntV(n)) => out.extend_from_slice(n.to_string().as_bytes()),
+        Some(SteelVal::StringV(rep)) => out.extend_from_slice(&steel_str_to_bytes(rep.as_str())),
+        Some(SteelVal::IntV(n)) => out.extend_from_slice(format_lua_integer(*n).as_bytes()),
         Some(SteelVal::NumV(f)) => out.extend_from_slice(format_lua_number(*f).as_bytes()),
         Some(_) => {
             return Err(type_err(
@@ -755,12 +789,23 @@ fn add_table_replacement(
     Ok(())
 }
 
-fn format_lua_number(f: f64) -> String {
-    if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e14 {
-        format!("{}", f as i64)
+fn format_lua_integer(n: isize) -> String {
+    if (n.unsigned_abs() as u64) < 100_000_000_000_000 {
+        n.to_string()
     } else {
-        format!("{f}")
+        format_lua_number(n as f64)
     }
+}
+
+fn format_lua_number(f: f64) -> String {
+    format_float(
+        f,
+        'g',
+        &FormatSpec {
+            precision: Some(14),
+            ..FormatSpec::default()
+        },
+    )
 }
 
 fn is_callable(val: &SteelVal) -> bool {
@@ -791,8 +836,8 @@ fn append_replacement_val(
 ) -> Result<(), SteelErr> {
     match val {
         SteelVal::BoolV(false) | SteelVal::Void => out.extend_from_slice(&ms.src[s..e]),
-        SteelVal::StringV(rep) => out.extend_from_slice(rep.as_bytes()),
-        SteelVal::IntV(n) => out.extend_from_slice(n.to_string().as_bytes()),
+        SteelVal::StringV(rep) => out.extend_from_slice(&steel_str_to_bytes(rep.as_str())),
+        SteelVal::IntV(n) => out.extend_from_slice(format_lua_integer(n).as_bytes()),
         SteelVal::NumV(f) => out.extend_from_slice(format_lua_number(f).as_bytes()),
         _ => {
             return Err(type_err(
@@ -822,12 +867,16 @@ fn lua_string_gsub_impl(
     if args.len() < 3 || args.len() > 4 {
         return Err(arity_err("string/gsub: expected 3 or 4 arguments"));
     }
-    let s = expect_str(&args[0], "string/gsub", 1)?.as_bytes();
-    let pat = expect_str(&args[1], "string/gsub", 2)?.as_bytes();
+    let s = expect_bytes(&args[0], "string/gsub", 1)?;
+    let pat = expect_bytes(&args[1], "string/gsub", 2)?;
     let repl = &args[2];
-    if callable_ref.is_none() && !matches!(repl, SteelVal::StringV(_) | SteelVal::HashMapV(_)) {
+    let replacement_bytes = coerce_string(repl).map(string_bytes);
+    if replacement_bytes.is_none()
+        && callable_ref.is_none()
+        && !matches!(repl, SteelVal::HashMapV(_))
+    {
         return Err(type_err(
-            "string/gsub: argument #3 must be a string, hash map, or function",
+            "string/gsub: argument #3 must be a string, number, hash map, or function",
         ));
     }
     let max_s: usize = if args.len() == 4 && !matches!(args[3], SteelVal::Void) {
@@ -838,9 +887,9 @@ fn lua_string_gsub_impl(
     };
 
     let anchor = pat.first() == Some(&b'^');
-    let pat_body = if anchor { &pat[1..] } else { pat };
+    let pat_body = if anchor { &pat[1..] } else { pat.as_ref() };
 
-    let mut ms = MatchState::new(s);
+    let mut ms = MatchState::new(&s);
     let mut out: Vec<u8> = Vec::with_capacity(s.len());
     let mut src: usize = 0;
     let mut count: usize = 0;
@@ -852,14 +901,10 @@ fn lua_string_gsub_impl(
             count += 1;
             if let Some(ref_id) = callable_ref {
                 add_callable_replacement(&ms, &mut out, src, end, ref_id)?;
-            } else {
-                match repl {
-                    SteelVal::StringV(rs) => {
-                        add_s_replacement(&ms, &mut out, src, end, rs.as_bytes())?
-                    }
-                    SteelVal::HashMapV(map) => add_table_replacement(&ms, &mut out, src, end, map)?,
-                    _ => unreachable!(),
-                }
+            } else if let Some(bytes) = &replacement_bytes {
+                add_s_replacement(&ms, &mut out, src, end, bytes)?;
+            } else if let SteelVal::HashMapV(map) = repl {
+                add_table_replacement(&ms, &mut out, src, end, map)?;
             }
             if end > src {
                 src = end;
@@ -929,13 +974,13 @@ fn posrelat(pos: isize, len: usize) -> isize {
     }
 }
 
-/// `(string/byte-len s)` -> exact UTF-8 byte length.
+/// `(string/byte-len s)` -> original byte length.
 fn lua_string_byte_len(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.len() != 1 {
         return Err(arity_err("string/byte-len: expected 1 argument"));
     }
-    let s = expect_str(&args[0], "string/byte-len", 1)?;
-    Ok(SteelVal::IntV(s.len() as isize))
+    let bytes = expect_bytes(&args[0], "string/byte-len", 1)?;
+    Ok(SteelVal::IntV(bytes.len() as isize))
 }
 
 /// `(string/sub s i [j])` -> 1-based byte slice with negative index wrap-around.
@@ -943,7 +988,7 @@ fn lua_string_sub(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.len() < 2 || args.len() > 3 {
         return Err(arity_err("string/sub: expected 2 or 3 arguments"));
     }
-    let bytes = expect_str(&args[0], "string/sub", 1)?.as_bytes();
+    let bytes = expect_bytes(&args[0], "string/sub", 1)?;
     let len = bytes.len();
     let i_arg = expect_isize(&args[1], "string/sub", 2)?;
     let j_arg = if args.len() == 3 && !matches!(args[2], SteelVal::Void) {
@@ -974,7 +1019,7 @@ fn lua_string_byte(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.is_empty() || args.len() > 3 {
         return Err(arity_err("string/byte: expected 1 to 3 arguments"));
     }
-    let bytes = expect_str(&args[0], "string/byte", 1)?.as_bytes();
+    let bytes = expect_bytes(&args[0], "string/byte", 1)?;
     let len = bytes.len();
     let i_arg = if args.len() >= 2 && !matches!(args[1], SteelVal::Void) {
         expect_isize(&args[1], "string/byte", 2)?
@@ -1022,17 +1067,32 @@ fn lua_string_char(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     Ok(bytes_to_steel_string(&out))
 }
 
-/// `(string/rep s n)` -> repeat string `n` times (`n <= 0` -> `""`).
+/// `(string/rep s n [sep])` -> repeat string `n` times (`n <= 0` -> `""`).
 fn lua_string_rep(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
-    if args.len() != 2 {
-        return Err(arity_err("string/rep: expected 2 arguments"));
+    if !(2..=3).contains(&args.len()) {
+        return Err(arity_err("string/rep: expected 2 or 3 arguments"));
     }
     let s = expect_str(&args[0], "string/rep", 1)?;
     let n = expect_isize(&args[1], "string/rep", 2)?;
+    let sep = match args.get(2) {
+        None | Some(SteelVal::Void) => Cow::Borrowed(""),
+        Some(sep) => expect_str(sep, "string/rep", 3)?,
+    };
     if n <= 0 {
         return Ok(SteelVal::StringV(SteelString::from("")));
     }
-    Ok(SteelVal::StringV(SteelString::from(s.repeat(n as usize))))
+    let out = if sep.is_empty() {
+        s.repeat(n as usize)
+    } else {
+        let mut out = s.into_owned();
+        let first_len = out.len();
+        for _ in 1..n {
+            out.push_str(&sep);
+            out.extend_from_within(..first_len);
+        }
+        out
+    };
+    Ok(SteelVal::StringV(SteelString::from(out)))
 }
 
 // ---------------------------------------------------------------------------
@@ -1050,64 +1110,35 @@ struct FormatSpec {
     precision: Option<usize>,
 }
 
-fn format_lua_quoted(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = String::with_capacity(bytes.len() + 2);
-    out.push('"');
+fn push_lua_quoted(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.push(b'"');
     for (idx, &b) in bytes.iter().enumerate() {
         match b {
-            b'"' | b'\\' | b'\n' => {
-                out.push('\\');
-                out.push(b as char);
-            }
+            b'"' | b'\\' | b'\n' => out.extend_from_slice(&[b'\\', b]),
             c if c.is_ascii_control() => {
-                let next_is_digit = bytes.get(idx + 1).is_some_and(|nb| nb.is_ascii_digit());
-                if next_is_digit {
-                    let _ = write!(out, "\\{:03}", c);
+                let next_is_digit = bytes.get(idx + 1).is_some_and(u8::is_ascii_digit);
+                let escape = if next_is_digit {
+                    format!("\\{:03}", c)
                 } else {
-                    let _ = write!(out, "\\{}", c);
-                }
+                    format!("\\{}", c)
+                };
+                out.extend_from_slice(escape.as_bytes());
             }
-            _ => {
-                // Preserve UTF-8 characters intact by slicing on char boundaries below.
-                // Since we only need special handling for ASCII bytes, delegate to char loop.
-                out.clear();
-                return format_lua_quoted_utf8(s);
-            }
+            _ => out.push(b),
         }
     }
-    out.push('"');
-    out
+    out.push(b'"');
 }
 
-fn format_lua_quoted_utf8(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = String::with_capacity(bytes.len() + 2);
-    out.push('"');
-    for (idx, ch) in s.char_indices() {
-        if ch.is_ascii() {
-            let b = ch as u8;
-            match b {
-                b'"' | b'\\' | b'\n' => {
-                    out.push('\\');
-                    out.push(ch);
-                }
-                c if c.is_ascii_control() => {
-                    let next_is_digit = bytes.get(idx + 1).is_some_and(|nb| nb.is_ascii_digit());
-                    if next_is_digit {
-                        let _ = write!(out, "\\{:03}", c);
-                    } else {
-                        let _ = write!(out, "\\{}", c);
-                    }
-                }
-                _ => out.push(ch),
-            }
-        } else {
-            out.push(ch);
-        }
+fn push_padded_bytes(out: &mut Vec<u8>, bytes: &[u8], spec: &FormatSpec) {
+    let padding = spec.width.unwrap_or(0).saturating_sub(bytes.len());
+    if !spec.left_align {
+        out.extend(std::iter::repeat_n(b' ', padding));
     }
-    out.push('"');
-    out
+    out.extend_from_slice(bytes);
+    if spec.left_align {
+        out.extend(std::iter::repeat_n(b' ', padding));
+    }
 }
 
 fn arg_as_i64(val: &SteelVal, spec: char) -> Result<i64, SteelErr> {
@@ -1163,7 +1194,7 @@ fn arg_as_f64(val: &SteelVal, spec: char) -> Result<f64, SteelErr> {
 fn arg_as_display_string(val: &SteelVal) -> String {
     match val {
         SteelVal::StringV(s) => s.to_string(),
-        SteelVal::IntV(n) => n.to_string(),
+        SteelVal::IntV(n) => format_lua_integer(*n),
         SteelVal::NumV(f) => format_lua_number(*f),
         SteelVal::BoolV(b) => if *b { "true" } else { "false" }.to_owned(),
         SteelVal::CharV(c) => c.to_string(),
@@ -1386,18 +1417,15 @@ fn lua_string_format(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.is_empty() {
         return Err(arity_err("string/format: expected at least 1 argument"));
     }
-    let fmt = expect_str(&args[0], "string/format", 1)?;
-    let bytes = fmt.as_bytes();
-    let mut out = String::with_capacity(fmt.len());
+    let bytes = expect_bytes(&args[0], "string/format", 1)?;
+    let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     let mut arg_idx = 1;
 
     while i < bytes.len() {
         if bytes[i] != b'%' {
-            // Copy UTF-8 character safely.
-            let ch = fmt[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
+            out.push(bytes[i]);
+            i += 1;
             continue;
         }
         i += 1;
@@ -1405,7 +1433,7 @@ fn lua_string_format(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             return Err(pattern_err("invalid option '%' to 'format'"));
         }
         if bytes[i] == b'%' {
-            out.push('%');
+            out.push(b'%');
             i += 1;
             continue;
         }
@@ -1466,45 +1494,32 @@ fn lua_string_format(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         match conv {
             'd' | 'i' => {
                 let n = arg_as_i64(val, conv)?;
-                out.push_str(&format_signed_int(n, &spec));
+                out.extend_from_slice(format_signed_int(n, &spec).as_bytes());
             }
             'u' | 'o' | 'x' | 'X' => {
                 let n = arg_as_u64(val, conv)?;
-                out.push_str(&format_unsigned_int(n, conv, &spec));
+                out.extend_from_slice(format_unsigned_int(n, conv, &spec).as_bytes());
             }
             'f' | 'F' | 'e' | 'E' | 'g' | 'G' => {
                 let f = arg_as_f64(val, conv)?;
-                out.push_str(&format_float(f, conv, &spec));
+                out.extend_from_slice(format_float(f, conv, &spec).as_bytes());
             }
             'c' => {
                 let n = arg_as_i64(val, 'c')?;
-                let ch = (n as u8) as char;
-                let mut body = String::new();
-                body.push(ch);
-                out.push_str(&pad_formatted("", &body, &spec, false));
+                push_padded_bytes(&mut out, &[n as u8], &spec);
             }
             's' => {
-                let mut s = arg_as_display_string(val);
-                if let Some(prec) = spec.precision
-                    && prec < s.len()
-                {
-                    // Truncate at byte boundary (falling back to char boundary if multibyte).
-                    let mut cut = prec;
-                    while cut > 0 && !s.is_char_boundary(cut) {
-                        cut -= 1;
-                    }
-                    s.truncate(cut);
-                }
-                out.push_str(&pad_formatted("", &s, &spec, false));
+                let bytes = match val {
+                    SteelVal::StringV(s) => steel_str_to_bytes(s.as_str()),
+                    _ => Cow::Owned(arg_as_display_string(val).into_bytes()),
+                };
+                let len = spec.precision.unwrap_or(bytes.len()).min(bytes.len());
+                push_padded_bytes(&mut out, &bytes[..len], &spec);
             }
             'q' => {
-                let s = match val {
-                    SteelVal::StringV(sv) => sv.as_str(),
-                    _ => {
-                        return Err(type_err("string/format: expected string for '%q'"));
-                    }
-                };
-                out.push_str(&format_lua_quoted(s));
+                let s = coerce_string(val)
+                    .ok_or_else(|| type_err("string/format: expected string or number for '%q'"))?;
+                push_lua_quoted(&mut out, &string_bytes(s));
             }
             other => {
                 return Err(pattern_err(format!(
@@ -1514,7 +1529,7 @@ fn lua_string_format(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         }
     }
 
-    Ok(SteelVal::StringV(SteelString::from(out)))
+    Ok(bytes_to_steel_string(&out))
 }
 
 // ---------------------------------------------------------------------------
@@ -1585,7 +1600,7 @@ pub(crate) fn build_string_module() -> BuiltInModule {
                 "string/rep",
                 &["lua-rep"],
                 BuiltInFunctionType::Reference(lua_string_rep),
-                Arity::Exact(2),
+                Arity::Range(2, 3),
             ),
         ],
     );

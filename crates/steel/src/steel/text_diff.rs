@@ -12,6 +12,7 @@ use steel::{SteelErr, SteelVal};
 use xdiff::{EmitConfig, Params};
 
 use crate::linematch::{File, linematch_nbuffers};
+use crate::steel::convert::{bytes_to_steel_string, steel_str_to_bytes};
 use crate::steel::runtime::generic;
 
 #[derive(Default)]
@@ -106,7 +107,7 @@ impl<'a> Options<'a> {
 
 fn bytes(value: &SteelVal) -> Result<Cow<'_, [u8]>, SteelErr> {
     match value {
-        SteelVal::StringV(text) => Ok(Cow::Borrowed(text.as_bytes())),
+        SteelVal::StringV(text) => Ok(steel_str_to_bytes(text.as_str())),
         SteelVal::ByteVector(bytes) => Ok(Cow::Owned(Vec::from_steelval(&bytes_to_list(bytes)?)?)),
         _ => Err(generic("text-diff: inputs must be strings or bytevectors")),
     }
@@ -220,8 +221,11 @@ fn diff(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         0
     })
     .map_err(failed)?;
+    if matches!((left, right), (SteelVal::StringV(_), SteelVal::StringV(_))) {
+        return Ok(SteelVal::StringV(bytes_to_steel_string(&output)));
+    }
     Ok(match String::from_utf8(output) {
-        Ok(text) => SteelVal::StringV(text.into()),
+        Ok(text) => SteelVal::StringV(bytes_to_steel_string(text.as_bytes())),
         Err(error) => SteelVal::ByteVector(SteelByteVector::new(error.into_bytes())),
     })
 }

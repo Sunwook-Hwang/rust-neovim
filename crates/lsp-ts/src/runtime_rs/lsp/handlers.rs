@@ -22,6 +22,18 @@ pub fn default_handler(method: &str) -> Option<Handler> {
         "textDocument/publishDiagnostics" => |_, params, ctx| diagnostics::on_publish(params, ctx),
         "textDocument/diagnostic" => diagnostics::on_diagnostic,
         "workspace/diagnostic/refresh" => |err, _, ctx| diagnostics::on_refresh(err, ctx),
+        "workspace/codeLens/refresh" => |err, _, ctx| {
+            if err.is_none() {
+                super::codelens::on_refresh(ctx.client_id);
+            }
+            HandlerOutcome::Result(Json::Null)
+        },
+        "workspace/inlayHint/refresh" => |err, _, ctx| {
+            if err.is_none() {
+                super::inlay_hint::on_refresh(ctx.client_id);
+            }
+            HandlerOutcome::Result(Json::Null)
+        },
         "workspace/semanticTokens/refresh" => {
             |err, _, ctx| super::semantic_tokens_editor::refresh(err, ctx)
         }

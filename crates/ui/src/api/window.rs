@@ -50,6 +50,25 @@ unsafe fn win(id: i32, e: *mut Error) -> *mut c_void {
         )
     }
 }
+/// Re-evaluate expression fold levels without resetting manually opened folds.
+pub fn update_folds(id: i32, last: i32) {
+    let mut err = Error {
+        kind: -1,
+        message: ptr::null_mut(),
+    };
+    // SAFETY: Called on the editor main thread, with window lookup before fold evaluation.
+    unsafe {
+        let window = win(id, &raw mut err);
+        if !window.is_null() {
+            reovim_features::reovim_upcall_feat_fold_update(window, 1, last);
+        }
+        helpers::reovim_api_api_clear_error(
+            &raw const helpers::reovim_api_helpers_host,
+            &raw mut err,
+        );
+    }
+}
+
 unsafe fn tab(id: i32, e: *mut Error) -> *mut c_void {
     unsafe {
         helpers::reovim_api_find_tab_by_handle(

@@ -4,6 +4,7 @@
 ;;   re/compile, re/find, re/gsub, re/match, re/updatelocale
 
 (require-builtin rvim/lpeg)
+(require-builtin rvim/string)
 
 (provide
   re/compile
@@ -47,9 +48,6 @@
 ;; Recursive-descent parser for LPeg `re` syntax
 ;; ---------------------------------------------------------------------------
 
-(define (char-at s i)
-  (substring s i (+ i 1)))
-
 (define (is-ws? c)
   (or (equal? c " ") (equal? c "\t") (equal? c "\n") (equal? c "\r")))
 
@@ -72,12 +70,14 @@
   (unless (string? src)
     (error "re/compile: expected string pattern"))
   (let* ((defs (if (and (not (null? rest)) (hash? (car rest))) (car rest) (hash)))
-         (len (string-length src))
+         (len (string/byte-len src))
          (pos 0))
 
+    ;; LPeg grammar and character class atoms use byte positions.
+    (define (slice start end) (string/sub src (+ start 1) end))
     (define (eof?) (>= pos len))
-    (define (peek) (if (< pos len) (char-at src pos) ""))
-    (define (peek2) (if (< (+ pos 1) len) (substring src pos (+ pos 2)) ""))
+    (define (peek) (if (< pos len) (slice pos (+ pos 1)) ""))
+    (define (peek2) (if (< (+ pos 1) len) (slice pos (+ pos 2)) ""))
     (define (advance! n) (set! pos (+ pos n)))
 
     (define (skip-ws!)
@@ -101,7 +101,7 @@
           (when (and (not (eof?)) (is-ident-char? (peek)))
             (advance! 1)
             (loop)))
-        (substring src start pos)))
+        (slice start pos)))
 
     (define (read-number!)
       (let ((start pos))
@@ -109,7 +109,7 @@
           (when (and (not (eof?)) (is-digit? (peek)))
             (advance! 1)
             (loop)))
-        (string->number (substring src start pos))))
+        (string->number (slice start pos))))
 
     (define (read-quoted-string! quote-ch)
       (advance! 1)
@@ -118,7 +118,7 @@
           (cond
             ((eof?) (error "re/compile: unterminated string literal"))
             ((equal? (peek) quote-ch)
-             (let ((lit (substring src start pos)))
+             (let ((lit (slice start pos)))
                (advance! 1)
                lit))
             (else
@@ -156,7 +156,7 @@
                  (advance! 1)
                  (if (and (< (+ pos 1) len)
                           (equal? (peek) "-")
-                          (not (equal? (char-at src (+ pos 1)) "]")))
+                          (not (equal? (slice (+ pos 1) (+ pos 2)) "]")))
                      (begin
                        (advance! 1)
                        (let ((c2 (peek)))

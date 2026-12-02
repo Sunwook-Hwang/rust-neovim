@@ -89,7 +89,7 @@
          (basename (vector-ref (string/gsub m2 "%." "/") 0))
          (dot-idx (string/find m2 "." 1 #t))
          (topmod (if (and (vector? dot-idx) (> (vector-length dot-idx) 0))
-                     (substring m2 0 (- (vector-ref dot-idx 0) 1))
+                     (string/sub m2 1 (- (vector-ref dot-idx 0) 1))
                      m2))
          (raw-pats (if (and (hash-contains? opts "patterns")
                             (not (void? (hash-get opts "patterns"))))

@@ -24,7 +24,8 @@ use super::json::Json;
 use super::rpc::ResponseError;
 use super::state::{self, Bufnr};
 use super::{
-    ClientId, OffsetEncoding, api, apply, diagnostics, editor, float, position, protocol, util,
+    ClientId, OffsetEncoding, api, apply, diagnostics, editor, float, folding_range, position,
+    protocol, util,
 };
 
 type Method = fn(&mut VmCore<'_>, &[SteelVal]) -> Option<Result<SteelVal>>;
@@ -102,6 +103,28 @@ fn buf_nr(value: &SteelVal) -> Result<Bufnr> {
     } else {
         Bufnr(nr)
     })
+}
+
+/// The `bufnr` of an optional filter hash, resolved (0 = current buffer).
+fn filter_buf(filter: Option<&SteelVal>) -> Result<Option<Bufnr>> {
+    let Some(filter) = filter else {
+        return Ok(None);
+    };
+    crate::runtime_rs::uv::steel::field(filter, "bufnr")?
+        .filter(|v| !absent(v))
+        .map(buf_nr)
+        .transpose()
+}
+
+/// The `client_id` of an optional filter hash.
+fn filter_client(filter: Option<&SteelVal>) -> Result<Option<ClientId>> {
+    let Some(filter) = filter.filter(|f| matches!(f, SteelVal::HashMapV(_))) else {
+        return Ok(None);
+    };
+    crate::runtime_rs::uv::steel::field(filter, "client_id")?
+        .filter(|v| !absent(v))
+        .map(client_id)
+        .transpose()
 }
 
 fn client_id(value: &SteelVal) -> Result<ClientId> {
@@ -984,6 +1007,26 @@ pub(crate) fn module() -> BuiltInModule {
         let out = buf::formatexpr(&objs).map_err(invalid)?;
         object_to_steel(&out)
     });
+    bind!(m, "lsp-foldexpr", 0, 1, |args| {
+        let line = value(args, 0).map(integer).transpose()?;
+        Ok(SteelVal::StringV(
+            folding_range::foldexpr(line).map_err(invalid)?.into(),
+        ))
+    });
+    bind!(m, "lsp-foldtext", 0, 0, |_args| {
+        Ok(SteelVal::StringV(
+            folding_range::foldtext().map_err(invalid)?.into(),
+        ))
+    });
+    bind!(m, "lsp-foldclose", 0, 2, |args| {
+        let Some(kind) = value(args, 0) else {
+            return Ok(SteelVal::BoolV(false));
+        };
+        let win = value(args, 1).map(integer).transpose()?;
+        Ok(SteelVal::BoolV(
+            folding_range::foldclose(&text(kind)?, win).map_err(invalid)?,
+        ))
+    });
     bind!(m, "lsp-tagfunc", 0, 3, |args| {
         with_editor();
         let objs = args
@@ -1150,6 +1193,175 @@ pub(crate) fn module() -> BuiltInModule {
         outcome(super::semantic_tokens_editor::refresh(
             value(args, 0).map(response_error).transpose()?.as_ref(),
             &handler_context(&args[2])?,
+        ))
+    });
+    bind!(m, "lsp-codelens-enabled?", 0, 1, |args| {
+        with_editor();
+        Ok(SteelVal::BoolV(super::codelens::is_enabled(
+            filter_buf(value(args, 0))?,
+            filter_client(value(args, 0))?,
+        )))
+    });
+    bind!(m, "lsp-codelens-enable!", 0, 2, |args| {
+        with_editor();
+        // `value` treats #f as absent; here #f means disable, absent means enable.
+        let flag = !matches!(args.first(), Some(SteelVal::BoolV(false)));
+        super::codelens::enable(
+            flag,
+            filter_buf(value(args, 1))?,
+            filter_client(value(args, 1))?,
+        )
+        .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-codelens-get", 0, 1, |args| {
+        with_editor();
+        // Deprecated `get(bufnr)`: the lenses only.
+        if let Some(SteelVal::IntV(_)) = value(args, 0) {
+            let lenses = super::codelens::get(buf_nr(&args[0])?, None);
+            return to_val(&Json::Array(
+                lenses.into_iter().map(|(_, lens)| lens).collect(),
+            ));
+        }
+        let buf = filter_buf(value(args, 0))?.unwrap_or_else(|| state::editor().current_buf());
+        let items = super::codelens::get(buf, filter_client(value(args, 0))?);
+        to_val(&Json::Array(
+            items
+                .into_iter()
+                .map(|(id, lens)| {
+                    Json::Object(vec![
+                        ("client_id".into(), Json::Int(id.0.into())),
+                        ("lens".into(), lens),
+                    ])
+                })
+                .collect(),
+        ))
+    });
+    bind!(m, "lsp-codelens-run", 0, 1, |args| {
+        with_editor();
+        super::codelens::run(filter_client(value(args, 0))?).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-document-color-enabled?", 0, 1, |args| {
+        with_editor();
+        let filter = value(args, 0);
+        Ok(SteelVal::BoolV(super::document_color::is_enabled(
+            filter_buf(filter)?,
+            filter_client(filter)?,
+        )))
+    });
+    bind!(m, "lsp-document-color-enable!", 0, 3, |args| {
+        use super::document_color::Style;
+        with_editor();
+        let flag = match args.first() {
+            None | Some(SteelVal::Void) => true,
+            Some(value) => bool::from_steelval(value)?,
+        };
+        let filter = value(args, 1);
+        let style = match args.get(2) {
+            None | Some(SteelVal::Void) => None,
+            Some(opts) => crate::runtime_rs::uv::steel::field(opts, "style")?,
+        }
+        .map(|style| -> Result<Style> {
+            match style {
+                SteelVal::StringV(text) => Ok(match text.as_str() {
+                    "background" => Style::Background,
+                    "foreground" => Style::Foreground,
+                    "virtual" => Style::Swatch(" ".into()),
+                    text => Style::Swatch(text.into()),
+                }),
+                style => Ok(Style::Callback(procedure(style)?)),
+            }
+        })
+        .transpose()?;
+        super::document_color::enable(flag, filter_buf(filter)?, filter_client(filter)?, style)
+            .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-document-color-presentation", 0, 0, |_args| {
+        with_editor();
+        super::document_color::color_presentation().map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-linked-editing-range-enabled?", 0, 1, |args| {
+        with_editor();
+        let filter = value(args, 0);
+        Ok(SteelVal::BoolV(super::linked_editing_range::is_enabled(
+            filter_buf(filter)?,
+            filter_client(filter)?,
+        )))
+    });
+    bind!(m, "lsp-linked-editing-range-enable!", 0, 2, |args| {
+        with_editor();
+        let enable = !matches!(args.first(), Some(SteelVal::BoolV(false)));
+        let filter = value(args, 1);
+        super::linked_editing_range::enable(enable, filter_buf(filter)?, filter_client(filter)?)
+            .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-on-type-formatting-enabled?", 0, 1, |args| {
+        with_editor();
+        let filter = value(args, 0);
+        Ok(SteelVal::BoolV(super::on_type_formatting::is_enabled(
+            filter_buf(filter)?,
+            filter_client(filter)?,
+        )))
+    });
+    bind!(m, "lsp-on-type-formatting-enable!", 0, 2, |args| {
+        with_editor();
+        let enable = !matches!(args.first(), Some(SteelVal::BoolV(false)));
+        let filter = value(args, 1);
+        Ok(SteelVal::BoolV(
+            super::on_type_formatting::enable(enable, filter_buf(filter)?, filter_client(filter)?)
+                .map_err(invalid)?,
+        ))
+    });
+    bind!(m, "lsp-on-type-formatting-key", 1, 1, |args| {
+        super::on_type_formatting::on_key(&text(&args[0])?);
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-inlay-hint-enabled?", 0, 1, |args| {
+        with_editor();
+        Ok(SteelVal::BoolV(super::inlay_hint::is_enabled(filter_buf(
+            value(args, 0),
+        )?)))
+    });
+    bind!(m, "lsp-inlay-hint-enable!", 0, 2, |args| {
+        with_editor();
+        // `value` treats #f as absent; here #f means disable, absent means enable.
+        let flag = !matches!(args.first(), Some(SteelVal::BoolV(false)));
+        super::inlay_hint::enable(flag, filter_buf(value(args, 1))?).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-inlay-hint-get", 0, 1, |args| {
+        with_editor();
+        let filter = opt_data(value(args, 0))?.unwrap_or(Json::Null);
+        let range = filter.get("range").map(|r| {
+            let at = |p: &str, k: &str| {
+                r.get(p)
+                    .and_then(|p| p.get(k))
+                    .and_then(Json::as_i64)
+                    .unwrap_or(0)
+            };
+            (
+                at("start", "line"),
+                at("start", "character"),
+                at("end", "line"),
+                at("end", "character"),
+            )
+        });
+        let items = super::inlay_hint::get(filter_buf(value(args, 0))?, range).map_err(invalid)?;
+        to_val(&Json::Array(
+            items
+                .into_iter()
+                .map(|item| {
+                    Json::Object(vec![
+                        ("bufnr".into(), Json::Int(item.bufnr.0.into())),
+                        ("client_id".into(), Json::Int(item.client_id.0.into())),
+                        ("inlay_hint".into(), item.inlay_hint),
+                    ])
+                })
+                .collect(),
         ))
     });
     bind!(m, "lsp-diagnostic-get-namespace", 1, 3, |args| {
