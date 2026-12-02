@@ -137,7 +137,7 @@ pub(crate) mod upcalls_l4_eval;
 pub(crate) mod upcalls_l5_cursor;
 pub(crate) mod upcalls_l5_edit;
 pub(crate) mod upcalls_l5_input;
-pub(crate) mod upcalls_l6_api;
+pub mod upcalls_l6_api;
 pub mod upcalls_l6_grid;
 pub(crate) mod upcalls_l6_screen;
 pub mod upcalls_l6_ui;

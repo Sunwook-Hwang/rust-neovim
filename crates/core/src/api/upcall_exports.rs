@@ -157,3 +157,8 @@ upcall_export!(
 upcall_export!(reovim_upcall_l6a_nvim_set_hl, (id: u64, ns: i64, name: String, opts: *mut KeyHighlight, err: *mut Error), super::vim::nvim_set_hl(id, ns, name, opts, err));
 upcall_export!(reovim_upcall_l6a_nvim_set_var, (name: String, o: Object, err: *mut Error), super::vim::nvim_set_var(name, o, err));
 upcall_export!(reovim_upcall_l6a_reovim_api_win_config_winborder, (c: *mut Config, value: *mut u8, e: *mut Error) -> bool, super::win_config::reovim_api_win_config_winborder(c, value, e));
+upcall_export!(
+    reovim_upcall_l6a_dump_dispatch_stats,
+    (),
+    super::native_call::dump_dispatch_stats()
+);

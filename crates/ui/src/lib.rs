@@ -15,11 +15,13 @@ pub(crate) use reovim_state::{
     upcalls_l6_grid, upcalls_l6_ui, value, viml,
 };
 
+pub mod help_native;
 pub mod terminfo;
 pub mod tui;
 pub mod ui_client;
 
 /// Link-time downcall shims for `tui` and `ui_client` (called by `reovim-state`).
+#[allow(improper_ctypes_definitions)]
 pub mod upcall_exports {
     use crate::script::api_object::{ApiError, ApiString};
     use crate::tui::retired as tuir;
@@ -143,5 +145,33 @@ pub mod upcall_exports {
     ) -> crate::script::api_object::ApiObject {
         // SAFETY: Caller obeys RPC dispatch ABI.
         unsafe { ucr::handle_ui_client_redraw(channel_id, args, arena.cast(), error) }
+    }
+    #[unsafe(export_name = "reovim_upcall_l6a_help_escape_subject")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_escape_subject(
+        word_ptr: *const u8,
+        word_len: usize,
+        out: *mut Vec<u8>,
+    ) {
+        // SAFETY: Caller passes a valid byte slice and writable `Vec<u8>` output slot.
+        let word = unsafe { core::slice::from_raw_parts(word_ptr, word_len) };
+        let escaped = crate::help_native::escape_subject(word);
+        // SAFETY: Caller owns the `Vec<u8>` slot at `out`.
+        unsafe { *out = escaped };
+    }
+    #[unsafe(export_name = "reovim_upcall_l6a_help_local_additions")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_local_additions(
+        err_out: *mut Option<String>,
+    ) {
+        if let Err(msg) = crate::help_native::local_additions() {
+            // SAFETY: Caller owns the `Option<String>` slot at `err_out`.
+            unsafe { *err_out = Some(msg) };
+        }
+    }
+    #[unsafe(export_name = "reovim_upcall_l6a_help_resolve_tag")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_resolve_tag(out: *mut Option<Vec<u8>>) {
+        if let Ok(Some(tag)) = crate::help_native::resolve_tag() {
+            // SAFETY: Caller owns the `Option<Vec<u8>>` slot at `out`.
+            unsafe { *out = Some(tag) };
+        }
     }
 }

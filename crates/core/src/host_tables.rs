@@ -152,7 +152,7 @@ pub unsafe fn compositor() -> *const crate::compositor::CompositorHost {
 }
 
 pub unsafe fn decode() -> *const crate::value::decode::DecodeHost {
-    crate::api::helpers::helpers_hf::decode()
+    &raw const crate::value::decode::json::retired::reovim_decode_host
 }
 
 pub unsafe fn ex_exception() -> *const crate::ex_eval::ExceptionHost {
@@ -196,7 +196,7 @@ pub unsafe fn provider() -> *const crate::value::expression::evaluator::provider
 }
 
 pub unsafe fn register() -> *const crate::input::register::RegisterHost {
-    crate::api::vim::vim_hf::registers()
+    &raw const crate::input::register::retired::reovim_register_host
 }
 
 pub unsafe fn screen() -> *const crate::screen::ScreenHost {
@@ -213,7 +213,7 @@ pub unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
 
 pub unsafe fn user_function()
 -> *const crate::value::expression::evaluator::userfunc::UserFunctionHost {
-    crate::api::helpers::helpers_hf::user()
+    &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host
 }
 
 pub unsafe fn viewport() -> *const crate::cursor::viewport::Host {

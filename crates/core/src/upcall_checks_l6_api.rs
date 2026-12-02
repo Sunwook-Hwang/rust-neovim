@@ -263,3 +263,4 @@ check_upcall_l6a!(
 );
 check_upcall_l6a!(reovim_upcall_l6a_nvim_set_var, (String, Object, E));
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, (*mut Config, *mut u8, E) -> bool);
+check_upcall_l6a!(reovim_upcall_l6a_dump_dispatch_stats, ());

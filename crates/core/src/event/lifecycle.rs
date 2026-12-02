@@ -83,7 +83,8 @@ pub unsafe extern "C" fn reovim_event_teardown(
     // SAFETY: Exit-time L2 highlight stats dump has no preconditions.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_dump_hl_inspect_stats() };
     crate::options::dump_set_option_copy_stats();
-    crate::api::native_call::dump_dispatch_stats();
+    // SAFETY: Exit-time L6 API dispatch stats dump has no preconditions.
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_dump_dispatch_stats() };
     crate::autocmd::engine::dump_fire_stats();
     unsafe {
         if events.is_null() {

@@ -1,5 +1,4 @@
 //! Help subjects, windows and translated tag generation.
-mod native;
 pub(crate) mod retired;
 use super::ranges::{Exarg, RangeHost};
 use crate::ffi::libc_ext::fprintf;
@@ -317,7 +316,13 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
     unsafe {
         let h = &*host;
         // SAFETY: `arg` is the NUL-terminated `:help` argument the C caller passes.
-        let mut pattern = native::escape_subject(core::ffi::CStr::from_ptr(arg.cast()).to_bytes());
+        let word = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        let mut pattern = Vec::new();
+        crate::upcalls_l6_api::reovim_upcall_l6a_help_escape_subject(
+            word.as_ptr(),
+            word.len(),
+            &raw mut pattern,
+        );
         pattern.push(0);
         crate::text::reovim_text_strlcpy(h.io(), pattern.as_ptr(), h.io_size());
         *matches = ptr::null_mut();
@@ -437,7 +442,10 @@ fn native_error(message: &str) {
 /// API objects and errors returned by the Lua service are freed in original order.
 pub unsafe extern "C-unwind" fn reovim_help_local_additions(_host: *const HelpHost) {
     if crate::runtime::steel_loader::is_steel_startup_mode() {
-        if let Err(message) = native::local_additions() {
+        let mut err: Option<String> = None;
+        // SAFETY: `err` is a valid stack-owned slot populated on error.
+        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_help_local_additions(&raw mut err) };
+        if let Some(message) = err {
             native_error(&message);
         }
         return;
@@ -510,7 +518,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
         let mut owned = ptr::null_mut();
         if bang && crate::runtime::steel_loader::is_steel_startup_mode() {
             // Like the Lua call, a failed lookup reports only "no subject".
-            if let Ok(Some(tag)) = native::resolve_tag()
+            let mut resolved: Option<Vec<u8>> = None;
+            crate::upcalls_l6_api::reovim_upcall_l6a_help_resolve_tag(&raw mut resolved);
+            if let Some(tag) = resolved
                 && !tag.is_empty()
             {
                 let tag = std::ffi::CString::new(tag).unwrap_or_default();
