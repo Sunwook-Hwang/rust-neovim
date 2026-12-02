@@ -2,16 +2,16 @@
 use crate::{
     regex_types::Prog,
     spell_characters::{self as characters, OFF_B_LANGP},
+    spell_dictionary::{
+        reovim_spell_dictionary_compound, reovim_spell_dictionary_compound_pattern,
+        reovim_spell_dictionary_compound_rule, reovim_spell_dictionary_count_word,
+        reovim_spell_dictionary_prefix,
+    },
     spell_models::Language,
     upcalls::{
         reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
         reovim_upcall_l3_regex_exec_cap as regex_exec_cap,
-        reovim_upcall_l3_spell_dictionary_compound as reovim_spell_dictionary_compound,
-        reovim_upcall_l3_spell_dictionary_compound_pattern as reovim_spell_dictionary_compound_pattern,
-        reovim_upcall_l3_spell_dictionary_compound_rule as reovim_spell_dictionary_compound_rule,
-        reovim_upcall_l3_spell_dictionary_count_word as reovim_spell_dictionary_count_word,
-        reovim_upcall_l3_spell_dictionary_prefix as reovim_spell_dictionary_prefix,
         reovim_upcall_l3_utf_head_off as utf_head_off,
     },
 };

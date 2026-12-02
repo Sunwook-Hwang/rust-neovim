@@ -1,34 +1,65 @@
 //! Dictionary lifetime, compound and syllable rules use canonical Rust owners.
-use super::{
-    characters::{self, OFF_B_P_SPL, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB, OFF_W_P_SPELL},
-    models::*,
-    retired::{
-        BUF_SIZE, first_lang, firstbuf_ptr, firstwin_ptr, hash_host, int_wordlist, p_arshape_ptr,
-        p_tbidi_ptr, reovim_allocation_host, reovim_regex_boundary_host, reovim_value_host,
-        repl_from, repl_to, storage_lifecycle_host, utf8proc_grapheme_break_stateful,
+use crate::{
+    spell_characters::{
+        self as characters, OFF_B_P_SPL, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB, OFF_W_P_SPELL,
+    },
+    spell_models::*,
+    upcalls::{
+        reovim_upcall_l3_firstbuf_ptr as firstbuf_ptr,
+        reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
+        reovim_upcall_l3_log_open_memline_err as log_open_memline_err,
+        reovim_upcall_l3_os_remove as os_remove, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
+        reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
+        reovim_upcall_l3_regex_exec_program as regex_exec_program,
+        reovim_upcall_l3_regex_free_program as regex_free_program,
+        reovim_upcall_l3_spell_language_parse_direct as reovim_spell_language_parse_direct,
+        reovim_upcall_l3_storage_close as storage_close,
+        reovim_upcall_l3_storage_open as storage_open,
+        reovim_upcall_l3_storage_open_file as storage_open_file,
     },
 };
-use crate::{
+use core::{ffi::c_void, mem, ptr};
+use reovim_base::{
     allocation,
     garray::{self, GArray},
-    hashtab,
-    regex::boundaries,
-    storage::memline::lifecycle,
-    text, text_unicode, unicode,
+    grapheme::{self, utf8proc_grapheme_break_stateful},
+    hash::reovim_hash_hash,
+    hashtab::{self, HashHost},
+    hashtab_retired::REOVIM_HASH_HOST,
+    memory_retired::reovim_allocation_host,
+    render, text, text_unicode, unicode,
 };
-use core::{ffi::c_void, mem, ptr};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+
+const BUF_SIZE: usize = 12752;
+
+#[allow(non_upper_case_globals)]
+pub static mut first_lang: *mut Slang = ptr::null_mut();
+
+#[allow(non_upper_case_globals)]
+pub static mut int_wordlist: *mut u8 = ptr::null_mut();
+
+#[allow(non_upper_case_globals)]
+pub static mut repl_from: *mut u8 = ptr::null_mut();
+
+#[allow(non_upper_case_globals)]
+pub static mut repl_to: *mut u8 = ptr::null_mut();
 
 const OFF_B_SPELL: usize = 11171;
 const OFF_B_P_SWF: usize = 10672;
-pub(super) const OFF_B_NEXT: usize = 120;
-pub(super) const OFF_BUF_LANGP: usize = 12056;
-pub(super) const OFF_W_NEXT: usize = 112;
+pub const OFF_B_NEXT: usize = 120;
+pub const OFF_BUF_LANGP: usize = 12056;
+pub const OFF_W_NEXT: usize = 112;
 
 // Reuse the first scalar only within this live cluster; never cache option state.
 unsafe fn character_length(p: *const u8) -> (i32, usize) {
     unsafe {
-        let decoded = crate::render::decode_bounded(p, usize::MAX).unwrap();
-        let length = crate::grapheme::decoded_cluster::<false>(
+        let decoded = render::decode_bounded(p, usize::MAX).unwrap();
+        let length = grapheme::decoded_cluster::<false>(
             p,
             usize::MAX,
             decoded,
@@ -43,7 +74,7 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 }
 unsafe fn free_slot<T>(p: *mut *mut T) {
     unsafe {
-        crate::allocation::xfree((*p).cast());
+        allocation::xfree((*p).cast());
         *p = ptr::null_mut();
     }
 }
@@ -58,14 +89,8 @@ unsafe fn alloc(lang: *mut u8) -> *mut Slang {
         if !lang.is_null() {
             (*p).sl_name = allocation::reovim_xstrdup(lang, &raw const reovim_allocation_host);
         }
-        let array = reovim_value_host.array();
-        garray::reovim_ga_init(array, &mut (*p).sl_rep, mem::size_of::<FromTo>() as i32, 10);
-        garray::reovim_ga_init(
-            array,
-            &mut (*p).sl_repsal,
-            mem::size_of::<FromTo>() as i32,
-            10,
-        );
+        garray::ga_init(&mut (*p).sl_rep, mem::size_of::<FromTo>() as i32, 10);
+        garray::ga_init(&mut (*p).sl_repsal, mem::size_of::<FromTo>() as i32, 10);
         (*p).sl_compmax = 254;
         (*p).sl_compsylmax = 254;
         hashtab::reovim_hash_init(&mut (*p).sl_wordcount);
@@ -73,14 +98,16 @@ unsafe fn alloc(lang: *mut u8) -> *mut Slang {
     }
 }
 unsafe fn free_fromto(p: *mut FromTo) {
+    // SAFETY: caller guarantees `p` points to a valid `FromTo` entry.
     unsafe {
-        crate::allocation::xfree((*p).ft_from.cast());
-        crate::allocation::xfree((*p).ft_to.cast());
+        allocation::xfree((*p).ft_from.cast());
+        allocation::xfree((*p).ft_to.cast());
     }
 }
 unsafe fn free_sal(p: *mut SalItem) {
+    // SAFETY: caller guarantees `p` points to a valid `SalItem` entry.
     unsafe {
-        let free = crate::allocation::xfree;
+        let free = allocation::xfree;
         free((*p).sm_lead.cast());
         free((*p).sm_to.cast());
         free((*p).sm_lead_w.cast());
@@ -89,6 +116,7 @@ unsafe fn free_sal(p: *mut SalItem) {
     }
 }
 unsafe fn clear_deep<T, F: FnMut(*mut T)>(g: *mut GArray, mut free: F) {
+    // SAFETY: caller guarantees `g` points to a valid growarray of `T`.
     unsafe {
         if !(*g).data.is_null() {
             let mut i = 0;
@@ -97,16 +125,17 @@ unsafe fn clear_deep<T, F: FnMut(*mut T)>(g: *mut GArray, mut free: F) {
                 i += 1;
             }
         }
-        garray::reovim_ga_clear(reovim_value_host.array(), g);
+        garray::ga_clear(g);
     }
 }
 unsafe fn close_buffer(b: *mut c_void) {
+    // SAFETY: caller guarantees `b` is null or a live spell suggestion buffer.
     unsafe {
         if b.is_null() {
             return;
         }
-        lifecycle::reovim_storage_close(b, 1, storage_lifecycle_host() as *const _);
-        crate::allocation::xfree(b);
+        storage_close(b, 1);
+        allocation::xfree(b);
     }
 }
 unsafe fn clear_suggestion(p: *mut Slang) {
@@ -130,33 +159,27 @@ unsafe fn clear(p: *mut Slang) {
         clear_deep(&mut (*p).sl_rep, |x| free_fromto(x));
         clear_deep(&mut (*p).sl_repsal, |x| free_fromto(x));
         if (*p).sl_sofo {
-            clear_deep::<*mut c_void, _>(&mut (*p).sl_sal, |x| crate::allocation::xfree(*x));
+            clear_deep::<*mut c_void, _>(&mut (*p).sl_sal, |x| allocation::xfree(*x));
         } else {
             clear_deep(&mut (*p).sl_sal, |x| free_sal(x));
         }
         let mut i = 0;
         while i < (*p).sl_prefixcnt {
-            boundaries::reovim_regex_free_program(
-                *(*p).sl_prefprog.add(i as usize),
-                &raw const reovim_regex_boundary_host,
-            );
+            regex_free_program(*(*p).sl_prefprog.add(i as usize));
             i += 1;
         }
         (*p).sl_prefixcnt = 0;
         free_slot(&mut (*p).sl_prefprog);
         free_slot(&mut (*p).sl_info);
         free_slot(&mut (*p).sl_midword);
-        boundaries::reovim_regex_free_program(
-            (*p).sl_compprog,
-            &raw const reovim_regex_boundary_host,
-        );
+        regex_free_program((*p).sl_compprog);
         (*p).sl_compprog = ptr::null_mut();
         free_slot(&mut (*p).sl_comprules);
         free_slot(&mut (*p).sl_compstartflags);
         free_slot(&mut (*p).sl_compallflags);
         free_slot(&mut (*p).sl_syllable);
-        garray::reovim_ga_clear(reovim_value_host.array(), &mut (*p).sl_syl_items);
-        garray::reovim_ga_clear_strings(reovim_value_host.array(), &mut (*p).sl_comppat);
+        garray::ga_clear(&mut (*p).sl_syl_items);
+        garray::ga_clear_strings(&mut (*p).sl_comppat);
         hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2, hash_host() as *const _);
         hashtab::reovim_hash_init(&mut (*p).sl_wordcount);
         hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0, hash_host() as *const _);
@@ -169,10 +192,10 @@ unsafe fn clear(p: *mut Slang) {
 }
 unsafe fn free(p: *mut Slang) {
     unsafe {
-        crate::allocation::xfree((*p).sl_name.cast());
-        crate::allocation::xfree((*p).sl_fname.cast());
+        allocation::xfree((*p).sl_name.cast());
+        allocation::xfree((*p).sl_fname.cast());
         clear(p);
-        crate::allocation::xfree(p.cast());
+        allocation::xfree(p.cast());
     }
 }
 unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
@@ -187,7 +210,7 @@ unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
             bytes[len as usize] = 0;
             bytes.as_mut_ptr()
         };
-        let hash = crate::reovim_hash_hash(key);
+        let hash = reovim_hash_hash(key);
         let size = text::length(key);
         let table = &mut (*p).sl_wordcount;
         let item = hashtab::reovim_hash_lookup_host(
@@ -222,12 +245,7 @@ unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
 }
 unsafe fn init_syllables(p: *mut Slang) -> i32 {
     unsafe {
-        garray::reovim_ga_init(
-            reovim_value_host.array(),
-            &mut (*p).sl_syl_items,
-            mem::size_of::<Syllable>() as i32,
-            4,
-        );
+        garray::ga_init(&mut (*p).sl_syl_items, mem::size_of::<Syllable>() as i32, 4);
         let mut slash = text_unicode::reovim_text_strchr((*p).sl_syllable, 47);
         while !slash.is_null() {
             *slash = 0;
@@ -245,7 +263,7 @@ unsafe fn init_syllables(p: *mut Slang) -> i32 {
                 return -2;
             }
             let a = &mut (*p).sl_syl_items;
-            garray::reovim_ga_grow(reovim_value_host.array(), a, 1);
+            garray::ga_grow(a, 1);
             let syl = a.data.cast::<Syllable>().add(a.len as usize);
             a.len += 1;
             ptr::copy_nonoverlapping(start, (*syl).sy_chars.as_mut_ptr(), len);
@@ -255,7 +273,7 @@ unsafe fn init_syllables(p: *mut Slang) -> i32 {
         1
     }
 }
-use crate::ffi::libc_ext::strncmp as native_strncmp;
+use reovim_base::libc_ext::strncmp as native_strncmp;
 unsafe fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     unsafe { native_strncmp(a.cast(), b.cast(), n) }
 }
@@ -337,7 +355,7 @@ unsafe fn midword(p: *mut Slang, w: *mut c_void) {
                         n + len,
                         &raw const reovim_allocation_host,
                     );
-                    crate::allocation::xfree((*slot).cast());
+                    allocation::xfree((*slot).cast());
                     *slot = new;
                     ptr::copy_nonoverlapping(s, new.add(n), len);
                     *new.add(n + len) = 0;
@@ -393,13 +411,7 @@ unsafe fn can_compound(p: *mut Slang, word: *const u8, flags: *const u8) -> bool
             i += 1;
         }
         *dst = 0;
-        if !boundaries::reovim_regex_exec_program(
-            &mut (*p).sl_compprog,
-            false,
-            encoded.as_ptr(),
-            0,
-            &raw const reovim_regex_boundary_host,
-        ) {
+        if !regex_exec_program(&mut (*p).sl_compprog, false, encoded.as_ptr(), 0) {
             return false;
         }
         if (*p).sl_compsylmax < 254 && syllables(p, word) > (*p).sl_compsylmax {
@@ -469,13 +481,7 @@ unsafe fn prefix(
                 .sl_prefprog
                 .add((((value as u32) >> 8) & 0xffff) as usize);
             if !(*prog).is_null() {
-                if !boundaries::reovim_regex_exec_program(
-                    prog,
-                    false,
-                    word,
-                    0,
-                    &raw const reovim_regex_boundary_host,
-                ) {
+                if !regex_exec_program(prog, false, word, 0) {
                     continue;
                 }
             } else if required {
@@ -491,17 +497,10 @@ unsafe fn open_buffer() -> *mut c_void {
         let b = allocation::reovim_xcalloc(1, BUF_SIZE, &raw const reovim_allocation_host);
         *field::<bool>(b, OFF_B_SPELL) = true;
         *field::<i32>(b, OFF_B_P_SWF) = 1;
-        if lifecycle::reovim_storage_open(b, storage_lifecycle_host() as *const _) == 0 {
-            crate::logging::log_cstr(
-                4,
-                ptr::null(),
-                c"open_buffer",
-                line!(),
-                true,
-                c"Error opening a new memline",
-            );
+        if storage_open(b) == 0 {
+            log_open_memline_err(line!());
         }
-        lifecycle::reovim_storage_open_file(b, storage_lifecycle_host() as *const _);
+        storage_open_file(b);
         b
     }
 }
@@ -529,9 +528,9 @@ unsafe fn delete_wordlist() {
             return;
         }
         let mut file = [0; 4096];
-        crate::filesystem::operations::reovim_os_remove(int_wordlist);
+        os_remove(int_wordlist);
         wordlist_filename(file.as_mut_ptr());
-        crate::filesystem::operations::reovim_os_remove(file.as_ptr());
+        os_remove(file.as_ptr());
         free_slot(&raw mut int_wordlist);
     }
 }
@@ -539,7 +538,7 @@ unsafe fn free_all() {
     unsafe {
         let mut b = *firstbuf_ptr();
         while !b.is_null() {
-            garray::reovim_ga_clear(reovim_value_host.array(), field(b, OFF_BUF_LANGP));
+            garray::ga_clear(field(b, OFF_BUF_LANGP));
             b = *field(b, OFF_B_NEXT);
         }
         while !first_lang.is_null() {
@@ -560,7 +559,7 @@ unsafe fn reload() {
         while !w.is_null() {
             let s = characters::syntax(w);
             if **field::<*const u8>(s, OFF_B_P_SPL) != 0 && *field::<i32>(w, OFF_W_P_SPELL) != 0 {
-                super::language::reovim_spell_language_parse_direct(w);
+                reovim_spell_language_parse_direct(w);
                 break;
             }
             w = *field(w, OFF_W_NEXT);

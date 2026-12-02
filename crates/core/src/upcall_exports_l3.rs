@@ -83,18 +83,24 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_sugtable_append(
 }
 
 /// # Safety
-/// Forwards `reovim_spell_dictionary_open` for `reovim-text::spell_sugtable`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_open")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_open() -> *mut c_void {
-    // SAFETY: editor buffer table is initialized before building suggestion tables.
-    unsafe { crate::spell::dictionary::reovim_spell_dictionary_open() }
-}
-
-/// # Safety
 /// Returns the live global `curbuf` pointer for `reovim-text::spell_characters`.
 #[unsafe(export_name = "reovim_upcall_l3_curbuf_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void {
     crate::spell::retired::curbuf_ptr()
+}
+
+/// # Safety
+/// Returns the live global `firstbuf` pointer for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_firstbuf_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_firstbuf_ptr() -> *mut *mut c_void {
+    crate::spell::retired::firstbuf_ptr()
+}
+
+/// # Safety
+/// Returns the live global `firstwin` pointer for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_firstwin_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_firstwin_ptr() -> *mut *mut c_void {
+    crate::spell::retired::firstwin_ptr()
 }
 
 /// # Safety
@@ -261,6 +267,14 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_fopen(
 }
 
 /// # Safety
+/// Forwards `reovim_os_remove` for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_os_remove")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_remove(path: *const u8) -> i32 {
+    // SAFETY: caller guarantees NUL-terminated `path`.
+    unsafe { crate::filesystem::operations::reovim_os_remove(path) }
+}
+
+/// # Safety
 /// Forwards single-string `message::semsg_fmt` for `reovim-text::spell_write`.
 #[unsafe(export_name = "reovim_upcall_l3_semsg_str")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_str(fmt: *const u8, arg: *const u8) {
@@ -271,66 +285,91 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_str(fmt: *const u8, arg: 
 }
 
 /// # Safety
-/// Forwards `reovim_spell_dictionary_count_word` for `reovim-text::spell_lookup`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_count_word")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_count_word(
-    p: *mut reovim_text::spell_models::Slang,
-    w: *mut u8,
-    n: i32,
-    c: u8,
-) {
-    // SAFETY: caller guarantees valid `Slang` pointer and word buffer.
-    unsafe { crate::spell::dictionary::reovim_spell_dictionary_count_word(p, w, n, c) }
+/// Forwards `reovim_storage_open` for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_storage_open")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_storage_open(b: *mut c_void) -> i32 {
+    // SAFETY: caller guarantees `b` points to a newly allocated buffer struct.
+    unsafe {
+        crate::storage::memline::lifecycle::reovim_storage_open(
+            b,
+            crate::spell::retired::storage_lifecycle_host() as *const _,
+        )
+    }
 }
 
 /// # Safety
-/// Forwards `reovim_spell_dictionary_compound_pattern` for `reovim-text::spell_lookup`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_compound_pattern")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_compound_pattern(
-    p: *mut u8,
-    n: i32,
-    a: *mut reovim_base::garray::GArray,
+/// Forwards `reovim_storage_open_file` for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_storage_open_file")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_storage_open_file(b: *mut c_void) {
+    // SAFETY: caller guarantees `b` points to a live buffer struct.
+    unsafe {
+        crate::storage::memline::lifecycle::reovim_storage_open_file(
+            b,
+            crate::spell::retired::storage_lifecycle_host() as *const _,
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_storage_close` for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_storage_close")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_storage_close(b: *mut c_void, del: i32) {
+    // SAFETY: caller guarantees `b` points to a live buffer struct.
+    unsafe {
+        crate::storage::memline::lifecycle::reovim_storage_close(
+            b,
+            del,
+            crate::spell::retired::storage_lifecycle_host() as *const _,
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_regex_exec_program` for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_exec_program")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_program(
+    prog: *mut *mut reovim_text::regex_types::Prog,
+    ic: bool,
+    line: *const u8,
+    col: i32,
 ) -> bool {
-    // SAFETY: caller guarantees valid word buffer and growarray pointer.
-    unsafe { crate::spell::dictionary::reovim_spell_dictionary_compound_pattern(p, n, a) }
+    // SAFETY: caller guarantees valid `prog` pointer and NUL-terminated `line`.
+    unsafe {
+        crate::regex::boundaries::reovim_regex_exec_program(
+            prog,
+            ic,
+            line,
+            col,
+            &raw const crate::regex::reovim_regex_boundary_host,
+        )
+    }
 }
 
 /// # Safety
-/// Forwards `reovim_spell_dictionary_compound` for `reovim-text::spell_lookup`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_compound")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_compound(
-    p: *mut reovim_text::spell_models::Slang,
-    w: *const u8,
-    f: *const u8,
-) -> bool {
-    // SAFETY: caller guarantees valid `Slang` pointer and NUL-terminated strings.
-    unsafe { crate::spell::dictionary::reovim_spell_dictionary_compound(p, w, f) }
+/// Forwards `reovim_spell_language_parse_direct` for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_language_parse_direct")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_language_parse_direct(w: *mut c_void) {
+    // SAFETY: caller guarantees `w` is a live window pointer.
+    unsafe {
+        crate::spell::language::reovim_spell_language_parse_direct(w);
+    }
 }
 
 /// # Safety
-/// Forwards `reovim_spell_dictionary_compound_rule` for `reovim-text::spell_lookup`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_compound_rule")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_compound_rule(
-    p: *mut reovim_text::spell_models::Slang,
-    f: *const u8,
-) -> bool {
-    // SAFETY: caller guarantees valid `Slang` pointer and NUL-terminated flags string.
-    unsafe { crate::spell::dictionary::reovim_spell_dictionary_compound_rule(p, f) }
-}
-
-/// # Safety
-/// Forwards `reovim_spell_dictionary_prefix` for `reovim-text::spell_lookup`.
-#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_prefix")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_prefix(
-    n: i32,
-    i: i32,
-    f: i32,
-    w: *mut u8,
-    p: *mut reovim_text::spell_models::Slang,
-    r: bool,
-) -> i32 {
-    // SAFETY: caller guarantees valid `Slang` pointer and word buffer.
-    unsafe { crate::spell::dictionary::reovim_spell_dictionary_prefix(n, i, f, w, p, r) }
+/// Logs a memline open failure for `reovim-text::spell_dictionary`.
+#[unsafe(export_name = "reovim_upcall_l3_log_open_memline_err")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_log_open_memline_err(line: u32) {
+    // SAFETY: static C string literals.
+    unsafe {
+        crate::logging::log_cstr(
+            4,
+            core::ptr::null(),
+            c"open_buffer",
+            line,
+            true,
+            c"Error opening a new memline",
+        );
+    }
 }
 
 /// # Safety

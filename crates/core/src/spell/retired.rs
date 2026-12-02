@@ -78,7 +78,7 @@ pub(super) fn hash_host() -> &'static HashHost {
     &crate::foundations::hashtab_retired::REOVIM_HASH_HOST
 }
 #[inline]
-pub(super) fn storage_lifecycle_host() -> &'static LifecycleHost {
+pub(crate) fn storage_lifecycle_host() -> &'static LifecycleHost {
     &REOVIM_STORAGE_LIFECYCLE_HOST.0
 }
 #[inline]
@@ -229,7 +229,6 @@ const OK: i32 = 1;
 const FAIL: i32 = 0;
 
 // Struct sizes and field offsets verified against macOS arm64 Neovim C headers.
-pub(super) const BUF_SIZE: usize = 12752;
 pub(super) const SPELLINFO_SIZE: usize = 736;
 pub(super) const BUF_ML_LINE_COUNT: usize = 8;
 const BUF_ML_MFP: usize = 16;
@@ -252,17 +251,11 @@ fn s(text: &CStr) -> *const u8 {
 // Exported C globals from spell.c (7 symbols)
 // ============================================================================
 
-pub static mut first_lang: *mut Slang = ptr::null_mut();
-
-pub static mut int_wordlist: *mut u8 = ptr::null_mut();
+pub use reovim_text::spell_dictionary::{first_lang, int_wordlist, repl_from, repl_to};
 
 pub use reovim_text::spell_characters::{did_set_spelltab, spelltab};
 
 pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr().cast();
-
-pub static mut repl_from: *mut u8 = ptr::null_mut();
-
-pub static mut repl_to: *mut u8 = ptr::null_mut();
 
 // ============================================================================
 // File-private static state from spell.c, spellfile.c, spellsuggest.c

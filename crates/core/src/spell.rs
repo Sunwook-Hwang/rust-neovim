@@ -3,7 +3,7 @@ pub mod affix;
 pub mod builder;
 pub use reovim_text::spell_characters as characters;
 pub mod commands;
-pub mod dictionary;
+pub use reovim_text::spell_dictionary as dictionary;
 pub mod file_read;
 pub mod incoming;
 pub mod language;

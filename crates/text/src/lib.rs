@@ -7,6 +7,7 @@ pub mod regex_nfa_op;
 pub mod regex_types;
 pub mod search;
 pub mod spell_characters;
+pub mod spell_dictionary;
 pub mod spell_lookup;
 pub mod spell_models;
 pub mod spell_phonetic;

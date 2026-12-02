@@ -23,8 +23,9 @@ unsafe extern "C-unwind" {
         line: *mut u8,
         len: i32,
     ) -> bool;
-    pub fn reovim_upcall_l3_spell_dictionary_open() -> *mut c_void;
     pub fn reovim_upcall_l3_curbuf_ptr() -> *mut *mut c_void;
+    pub fn reovim_upcall_l3_firstbuf_ptr() -> *mut *mut c_void;
+    pub fn reovim_upcall_l3_firstwin_ptr() -> *mut *mut c_void;
     pub fn reovim_upcall_l3_p_enc_ptr() -> *mut *mut u8;
     pub fn reovim_upcall_l3_p_arshape_ptr() -> *mut i32;
     pub fn reovim_upcall_l3_p_tbidi_ptr() -> *mut i32;
@@ -43,35 +44,20 @@ unsafe extern "C-unwind" {
     ) -> usize;
     pub fn reovim_upcall_l3_text_fname(c: i32) -> bool;
     pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
+    pub fn reovim_upcall_l3_os_remove(path: *const u8) -> i32;
     pub fn reovim_upcall_l3_semsg_str(fmt: *const u8, arg: *const u8);
-    pub fn reovim_upcall_l3_spell_dictionary_count_word(
-        p: *mut crate::spell_models::Slang,
-        w: *mut u8,
-        n: i32,
-        c: u8,
-    );
-    pub fn reovim_upcall_l3_spell_dictionary_compound_pattern(
-        p: *mut u8,
-        n: i32,
-        a: *mut reovim_base::garray::GArray,
+    pub fn reovim_upcall_l3_storage_open(b: *mut c_void) -> i32;
+    pub fn reovim_upcall_l3_storage_open_file(b: *mut c_void);
+    pub fn reovim_upcall_l3_storage_close(b: *mut c_void, del: i32);
+    pub fn reovim_upcall_l3_regex_free_program(prog: *mut crate::regex_types::Prog);
+    pub fn reovim_upcall_l3_regex_exec_program(
+        prog: *mut *mut crate::regex_types::Prog,
+        ic: bool,
+        line: *const u8,
+        col: i32,
     ) -> bool;
-    pub fn reovim_upcall_l3_spell_dictionary_compound(
-        p: *mut crate::spell_models::Slang,
-        w: *const u8,
-        f: *const u8,
-    ) -> bool;
-    pub fn reovim_upcall_l3_spell_dictionary_compound_rule(
-        p: *mut crate::spell_models::Slang,
-        f: *const u8,
-    ) -> bool;
-    pub fn reovim_upcall_l3_spell_dictionary_prefix(
-        n: i32,
-        i: i32,
-        f: i32,
-        w: *mut u8,
-        p: *mut crate::spell_models::Slang,
-        r: bool,
-    ) -> i32;
+    pub fn reovim_upcall_l3_spell_language_parse_direct(w: *mut c_void);
+    pub fn reovim_upcall_l3_log_open_memline_err(line: u32);
     pub fn reovim_upcall_l3_regex_exec_cap(
         prog: *mut *mut crate::regex_types::Prog,
         input: *mut u8,
