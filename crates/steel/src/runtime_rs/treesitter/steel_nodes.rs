@@ -15,7 +15,7 @@ use steel::steel_vm::builtin::{Arity, BuiltInModule};
 use steel::steel_vm::register_fn::RegisterFn;
 use steel::{HashMap, SteelErr, SteelVal};
 
-use super::{highlighter, language};
+use super::language;
 
 #[derive(Debug, Clone)]
 struct NodeSnap {
@@ -40,6 +40,60 @@ struct ParsedDoc {
     bufnr: Option<i32>,
     source: String,
     root: NodeSnap,
+}
+
+/// One `:InspectTree` node: what `vim/treesitter/dev.lua` reads from each traversed `TSNode`.
+#[derive(Debug, Clone)]
+struct InspectRow {
+    depth: usize,
+    field: Option<String>,
+    kind: String,
+    named: bool,
+    missing: bool,
+    range: [u32; 4],
+    lang: String,
+}
+
+impl InspectRow {
+    /// The node text before the field prefix and closing parens: `(MISSING type` for named
+    /// nodes, Lua `%q` of the type (newline shown as `\n`) for anonymous ones.
+    fn label(&self) -> String {
+        if self.named {
+            let missing = if self.missing { "MISSING " } else { "" };
+            return format!("({missing}{}", self.kind);
+        }
+        let quoted = lua_quote(&self.kind);
+        if self.missing {
+            format!("(MISSING {quoted})")
+        } else {
+            quoted
+        }
+    }
+}
+
+/// Lua's `string.format('%q', s)` followed by `:gsub('\n', 'n')`.
+fn lua_quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\0' if !chars.peek().is_some_and(char::is_ascii_digit) => out.push_str("\\0"),
+            c if c.is_ascii_control() => {
+                if chars.peek().is_some_and(char::is_ascii_digit) {
+                    out.push_str(&format!("\\{:03}", c as u32));
+                } else {
+                    out.push_str(&format!("\\{}", c as u32));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 thread_local! {
@@ -243,14 +297,13 @@ mod live_ts {
     use std::ffi::{CStr, CString, c_void};
     use std::path::PathBuf;
 
-    use crate::ffi::treesitter::{Node as TsNode, QueryMatch as TsQueryMatch};
+    use crate::ffi::treesitter::{Node as TsNode, Point as TsPoint};
     use crate::ffi::treesitter::{
-        ts_node_end_byte, ts_node_end_point, ts_node_is_named, ts_node_is_null,
-        ts_node_named_child, ts_node_named_child_count, ts_node_start_byte, ts_node_start_point,
-        ts_node_type, ts_parser_delete, ts_parser_new, ts_parser_parse_string,
-        ts_parser_set_language, ts_query_capture_name_for_id, ts_query_cursor_delete,
-        ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_match, ts_query_delete,
-        ts_query_new, ts_tree_delete, ts_tree_root_node,
+        ts_node_child, ts_node_child_count, ts_node_descendant_for_point_range, ts_node_end_byte,
+        ts_node_end_point, ts_node_field_name_for_child, ts_node_is_missing, ts_node_is_named,
+        ts_node_is_null, ts_node_named_child, ts_node_named_child_count, ts_node_start_byte,
+        ts_node_start_point, ts_node_type, ts_parser_delete, ts_parser_new, ts_parser_parse_string,
+        ts_parser_set_language, ts_tree_delete, ts_tree_root_node,
     };
 
     unsafe extern "C" fn collect_rtp(
@@ -424,84 +477,54 @@ mod live_ts {
         }
     }
 
-    #[derive(Clone, Copy)]
-    struct CachedHighlightQuery {
-        rtp_gen: u64,
-        query_gen: u64,
-        query_ptr: usize,
-    }
-
-    thread_local! {
-        /// Cached compiled `TSQuery *` per resolved language, keyed with `(rtp_gen, query_gen)`
-        /// so `&runtimepath` changes and `query.set` overrides invalidate and free stale queries.
-        static CACHED_HIGHLIGHT_QUERIES: std::cell::RefCell<HashMap<String, CachedHighlightQuery>> =
-            std::cell::RefCell::new(HashMap::new());
-    }
-
-    unsafe fn get_or_compile_highlight_query(lang: &str, ts_lang: *const c_void) -> *mut c_void {
-        // SAFETY: Ensures `RTP_GENERATION` reflects any recent `&runtimepath` update.
-        unsafe { crate::runtime::reovim_runtime_search_path_validate() };
-        let rtp_gen = crate::runtime::cache::rtp_generation();
-        let query_gen = super::super::query::query_source_gen();
-        let existing = CACHED_HIGHLIGHT_QUERIES.with(|cell| cell.borrow().get(lang).copied());
-        if let Some(entry) = existing {
-            if entry.rtp_gen == rtp_gen && entry.query_gen == query_gen {
-                return entry.query_ptr as *mut c_void;
-            }
-            if entry.query_ptr != 0 {
-                // SAFETY: Superseded `TSQuery *` owned by this thread-local cache.
-                unsafe { ts_query_delete(entry.query_ptr as *mut c_void) };
+    /// Appends `node` and, depth-first, every child (anonymous ones too) as `traverse` in
+    /// `vim/treesitter/dev.lua` lists them.
+    unsafe fn push_inspect_rows(
+        node: TsNode,
+        depth: usize,
+        field: Option<String>,
+        lang: &str,
+        out: &mut Vec<InspectRow>,
+    ) {
+        // SAFETY: `node` belongs to a live `TSTree`.
+        unsafe {
+            let ty_ptr = ts_node_type(node);
+            let kind = if ty_ptr.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(ty_ptr.cast()).to_string_lossy().into_owned()
+            };
+            let sp = ts_node_start_point(node);
+            let ep = ts_node_end_point(node);
+            out.push(InspectRow {
+                depth,
+                field,
+                kind,
+                named: ts_node_is_named(node),
+                missing: ts_node_is_missing(node),
+                range: [sp.row, sp.column, ep.row, ep.column],
+                lang: lang.to_string(),
+            });
+            for i in 0..ts_node_child_count(node) {
+                let child = ts_node_child(node, i);
+                let name = ts_node_field_name_for_child(node, i);
+                let field = (!name.is_null())
+                    .then(|| CStr::from_ptr(name.cast()).to_string_lossy().into_owned());
+                push_inspect_rows(child, depth + 1, field, lang, out);
             }
         }
-        let query = if let Ok(Some(source)) = super::super::editor::query_source(lang, "highlights")
-        {
-            let mut err_off = 0u32;
-            let mut err_type = 0i32;
-            // SAFETY: `ts_lang` is a resident `TSLanguage *`; `source` is valid UTF-8.
-            unsafe {
-                ts_query_new(
-                    ts_lang,
-                    source.as_ptr(),
-                    source.len() as u32,
-                    &mut err_off,
-                    &mut err_type,
-                )
-            }
-        } else {
-            core::ptr::null_mut()
-        };
-        CACHED_HIGHLIGHT_QUERIES.with(|cell| {
-            cell.borrow_mut().insert(
-                lang.to_string(),
-                CachedHighlightQuery {
-                    rtp_gen,
-                    query_gen,
-                    query_ptr: query.addr(),
-                },
-            );
-        });
-        query
     }
 
-    pub(super) fn query_captures_at(
-        lang: &str,
-        source: &str,
-        row: usize,
-        col: usize,
-    ) -> Result<Vec<String>, String> {
+    pub(super) fn inspect_rows(lang: &str, source: &str) -> Result<Vec<InspectRow>, String> {
         let ts_lang = load_lang(lang)?;
-        // SAFETY: `ts_lang` is resident; cached `TSQuery *` stays resident while `parser`/`tree`/`cursor` are freed before returning.
+        // SAFETY: `ts_lang` is resident; `parser` and `tree` are freed before returning.
         unsafe {
-            let query = get_or_compile_highlight_query(lang, ts_lang);
-            if query.is_null() {
-                return Ok(Vec::new());
-            }
             let parser = ts_parser_new();
             if parser.is_null() || !ts_parser_set_language(parser, ts_lang) {
                 if !parser.is_null() {
                     ts_parser_delete(parser);
                 }
-                return Ok(Vec::new());
+                return Err(format!("ts_parser_set_language failed for '{lang}'"));
             }
             let tree = ts_parser_parse_string(
                 parser,
@@ -511,36 +534,102 @@ mod live_ts {
             );
             ts_parser_delete(parser);
             if tree.is_null() {
-                return Ok(Vec::new());
+                return Err(format!("ts_parser_parse_string failed for '{lang}'"));
             }
-            let cursor = ts_query_cursor_new();
-            ts_query_cursor_exec(cursor, query, ts_tree_root_node(tree));
-            let mut m: TsQueryMatch = core::mem::zeroed();
-            let mut out = Vec::new();
-            while ts_query_cursor_next_match(cursor, &mut m) {
-                for i in 0..(m.count as usize) {
-                    let cap = *m.captures.add(i);
-                    let sp = ts_node_start_point(cap.node);
-                    let ep = ts_node_end_point(cap.node);
-                    let in_range = (row > sp.row as usize
-                        || (row == sp.row as usize && col >= sp.column as usize))
-                        && (row < ep.row as usize
-                            || (row == ep.row as usize && col < ep.column as usize));
-                    if in_range {
-                        let mut len = 0u32;
-                        let name_ptr = ts_query_capture_name_for_id(query, cap.index, &mut len);
-                        if !name_ptr.is_null() && len > 0 {
-                            let bytes = core::slice::from_raw_parts(name_ptr, len as usize);
-                            if let Ok(name) = core::str::from_utf8(bytes)
-                                && !out.iter().any(|s| s == name)
-                            {
-                                out.push(name.to_string());
-                            }
-                        }
-                    }
+            let mut rows = Vec::new();
+            push_inspect_rows(ts_tree_root_node(tree), 0, None, lang, &mut rows);
+            ts_tree_delete(tree);
+            Ok(rows)
+        }
+    }
+
+    /// `vim.treesitter.get_captures_at_pos` on `source`: the highlights query's captures in
+    /// rows `row..row+1` (predicates applied) whose node holds `(row, col)`.
+    pub(super) fn query_captures_at(
+        lang: &str,
+        source: &str,
+        row: usize,
+        col: usize,
+    ) -> Result<Vec<String>, String> {
+        let Some(query) = super::super::editor::query_source(lang, "highlights")? else {
+            return Ok(Vec::new());
+        };
+        let caps = super::super::editor::query_captures_in_text(
+            lang,
+            &query,
+            source,
+            row as u32,
+            row as u32 + 1,
+        )
+        .unwrap_or_default();
+        let (row, col) = (row as u32, col as u32);
+        let mut caps: Vec<_> = caps
+            .into_iter()
+            .filter(|c| {
+                let n = c.node_range;
+                (n.start_row, n.start_col) <= (row, col) && (n.end_row, n.end_col) >= (row, col + 1)
+            })
+            .collect();
+        // `iter_captures` order: node start, then pattern index (stable within a match).
+        caps.sort_by_key(|c| (c.node_range.start_row, c.node_range.start_col, c.pattern));
+        Ok(caps.into_iter().map(|c| c.name).collect())
+    }
+
+    /// The anonymous node `node_for_range({row, col, row, col})` finds, when the smallest node
+    /// holding `(row, col)` is anonymous: `(type, start, end, start_byte, end_byte)`.
+    pub(super) fn anonymous_node_at(
+        lang: &str,
+        source: &str,
+        row: usize,
+        col: usize,
+    ) -> Result<Option<(String, [usize; 6])>, String> {
+        let ts_lang = load_lang(lang)?;
+        // SAFETY: `ts_lang` is resident; `parser` and `tree` are freed before returning.
+        unsafe {
+            let parser = ts_parser_new();
+            if parser.is_null() || !ts_parser_set_language(parser, ts_lang) {
+                if !parser.is_null() {
+                    ts_parser_delete(parser);
                 }
+                return Err(format!("ts_parser_set_language failed for '{lang}'"));
             }
-            ts_query_cursor_delete(cursor);
+            let tree = ts_parser_parse_string(
+                parser,
+                core::ptr::null(),
+                source.as_ptr(),
+                source.len() as u32,
+            );
+            ts_parser_delete(parser);
+            if tree.is_null() {
+                return Err(format!("ts_parser_parse_string failed for '{lang}'"));
+            }
+            let point = TsPoint {
+                row: row as u32,
+                column: col as u32,
+            };
+            let node = ts_node_descendant_for_point_range(ts_tree_root_node(tree), point, point);
+            let out = if ts_node_is_null(node) || ts_node_is_named(node) {
+                None
+            } else {
+                let ty = ts_node_type(node);
+                let kind = if ty.is_null() {
+                    String::new()
+                } else {
+                    CStr::from_ptr(ty.cast()).to_string_lossy().into_owned()
+                };
+                let (sp, ep) = (ts_node_start_point(node), ts_node_end_point(node));
+                Some((
+                    kind,
+                    [
+                        sp.row as usize,
+                        sp.column as usize,
+                        ep.row as usize,
+                        ep.column as usize,
+                        ts_node_start_byte(node) as usize,
+                        ts_node_end_byte(node) as usize,
+                    ],
+                ))
+            };
             ts_tree_delete(tree);
             Ok(out)
         }
@@ -589,23 +678,6 @@ fn find_deepest_node(node: &NodeSnap, row: usize, col: usize) -> Option<&NodeSna
     Some(node)
 }
 
-fn format_sexp_tree(node: &NodeSnap, indent: usize, out: &mut String) {
-    for _ in 0..indent {
-        out.push_str("  ");
-    }
-    out.push('(');
-    out.push_str(&node.kind);
-    out.push_str(&format!(
-        " ; [{}, {}] - [{}, {}]",
-        node.start_row, node.start_col, node.end_row, node.end_col
-    ));
-    for ch in &node.children {
-        out.push('\n');
-        format_sexp_tree(ch, indent + 1, out);
-    }
-    out.push(')');
-}
-
 fn compute_fold_level(node: &NodeSnap, row: usize, depth: usize) -> usize {
     let mut best = 0usize;
     if node.end_row > node.start_row && row >= node.start_row && row <= node.end_row {
@@ -637,16 +709,71 @@ fn ts_get_range(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 "ts-get-range expects (node [source [meta]])".to_string(),
             )
         })?;
-        let [sr, sc, sb, er, ec, eb] = extract_node_range6(node)?;
-        Ok(SteelVal::VectorV(SteelVector::from_iter([
-            SteelVal::IntV(sr),
-            SteelVal::IntV(sc),
-            SteelVal::IntV(sb),
-            SteelVal::IntV(er),
-            SteelVal::IntV(ec),
-            SteelVal::IntV(eb),
-        ])))
+        let range = match args.get(2) {
+            Some(meta @ SteelVal::HashMapV(_)) => metadata_range(node, args.get(1), meta)?,
+            _ => None,
+        };
+        let range = match range {
+            Some(r) => r,
+            None => extract_node_range6(node)?,
+        };
+        Ok(SteelVal::VectorV(SteelVector::from_iter(
+            range.into_iter().map(SteelVal::IntV),
+        )))
     })
+}
+
+fn hash_get(val: &SteelVal, key: &str) -> Option<SteelVal> {
+    let SteelVal::HashMapV(map) = val else {
+        return None;
+    };
+    map.get(&SteelVal::StringV(key.into())).cloned()
+}
+
+/// `get_range(node, source, metadata)` for a `range` or `offset` directive in `meta`; `None`
+/// when neither applies (the node's own range).
+fn metadata_range(
+    node: &SteelVal,
+    source: Option<&SteelVal>,
+    meta: &SteelVal,
+) -> Result<Option<[isize; 6]>, SteelErr> {
+    let range4 = if let Some(range) = hash_get(meta, "range") {
+        let ints = seq_to_ints(&range).unwrap_or_default();
+        if let [sr, sc, sb, er, ec, eb] = ints[..] {
+            return Ok(Some([sr, sc, sb, er, ec, eb]));
+        }
+        extract_node_range4(&range)?
+    } else if let Some(offset) = hash_get(meta, "offset") {
+        let [sr, sc, er, ec] = extract_node_range4(node)?;
+        let [dsr, dsc, der, dec] = extract_node_range4(&offset)?;
+        let r = [sr + dsr, sc + dsc, er + der, ec + dec];
+        if (r[0], r[1]) > (r[2], r[3]) {
+            return Ok(None);
+        }
+        r
+    } else {
+        return Ok(None);
+    };
+    let Some(SteelVal::StringV(source)) = source else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "ts-get-range: metadata range needs the source".to_string(),
+        ));
+    };
+    let offset = |row: isize| -> Result<isize, SteelErr> {
+        let row = usize::try_from(row).unwrap_or(0);
+        if row == 0 {
+            return Ok(0);
+        }
+        source
+            .as_str()
+            .match_indices('\n')
+            .nth(row - 1)
+            .map(|(i, _)| i as isize + 1)
+            .ok_or_else(|| SteelErr::new(ErrorKind::Generic, "Index out of bounds".to_string()))
+    };
+    let [sr, sc, er, ec] = range4;
+    Ok(Some([sr, sc, offset(sr)? + sc, er, ec, offset(er)? + ec]))
 }
 
 fn ts_get_node_text(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
@@ -799,18 +926,59 @@ fn ts_node_at_pos(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             _ => {
                 return Err(SteelErr::new(
                     ErrorKind::TypeMismatch,
-                    "ts-node-at-pos expects (source lang row col)".to_string(),
+                    "ts-node-at-pos expects (source lang row col [anonymous?])".to_string(),
                 ));
             }
         };
+        let anonymous = matches!(args.get(4), Some(SteelVal::BoolV(true)));
         let resolved = language::get_lang(&lang).unwrap_or(lang);
         let root =
             parse_doc(&resolved, &source).map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
-        match find_deepest_node(&root, row, col) {
-            Some(node) => Ok(node_snap_to_steel(node, &source)),
-            None => Ok(SteelVal::Void),
-        }
+        let Some(named) = find_deepest_node(&root, row, col) else {
+            return Ok(SteelVal::Void);
+        };
+        #[cfg(not(test))]
+        let leaf = if anonymous {
+            live_ts::anonymous_node_at(&resolved, &source, row, col)
+                .map_err(|e| SteelErr::new(ErrorKind::Generic, e))?
+        } else {
+            None
+        };
+        #[cfg(test)]
+        let leaf: Option<(String, [usize; 6])> = {
+            let _ = anonymous;
+            None
+        };
+        let Some((kind, [sr, sc, er, ec, sb, eb])) = leaf else {
+            return Ok(node_snap_to_steel(named, &source));
+        };
+        // An anonymous leaf of `named`: ids past every named node keep `is-ancestor` exact.
+        let mut ancestors = named.ancestors.clone();
+        ancestors.push(named.id);
+        let anon = NodeSnap {
+            id: max_node_id(&root) + 1,
+            parent_id: Some(named.id),
+            ancestors,
+            kind,
+            named: false,
+            start_row: sr,
+            start_col: sc,
+            start_byte: sb,
+            end_row: er,
+            end_col: ec,
+            end_byte: eb,
+            lang: named.lang.clone(),
+            children: Vec::new(),
+        };
+        Ok(node_snap_to_steel(&anon, &source))
     })
+}
+
+fn max_node_id(node: &NodeSnap) -> usize {
+    node.children
+        .iter()
+        .map(max_node_id)
+        .fold(node.id, usize::max)
 }
 
 fn ts_captures_at_source_pos(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
@@ -859,14 +1027,99 @@ fn ts_captures_at_source_pos(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     })
 }
 
-fn ts_format_tree(source: String, lang: String) -> Result<SteelVal, SteelErr> {
+fn inspect_rows(lang: &str, source: &str) -> Result<Vec<InspectRow>, String> {
+    #[cfg(not(test))]
+    {
+        live_ts::inspect_rows(lang, source)
+    }
+    #[cfg(test)]
+    {
+        let root = parse_doc(lang, source)?;
+        Ok(vec![InspectRow {
+            depth: 0,
+            field: None,
+            kind: root.kind,
+            named: root.named,
+            missing: false,
+            range: [
+                root.start_row as u32,
+                root.start_col as u32,
+                root.end_row as u32,
+                root.end_col as u32,
+            ],
+            lang: root.lang,
+        }])
+    }
+}
+
+fn ints(values: [u32; 4]) -> impl Iterator<Item = SteelVal> {
+    values.into_iter().map(|v| SteelVal::IntV(v as isize))
+}
+
+/// `(ts-inspect-nodes source lang)`: every node of the tree, anonymous ones too, in the order
+/// `:InspectTree` lists them, each `#(depth field label named? sr sc er ec lang)` (`field` is
+/// `#f` when the node has none).
+fn ts_inspect_nodes(source: String, lang: String) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let resolved = language::get_lang(&lang).unwrap_or(lang);
-        let root =
-            parse_doc(&resolved, &source).map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
-        let mut out = String::new();
-        format_sexp_tree(&root, 0, &mut out);
-        Ok(SteelVal::StringV(out.into()))
+        let rows =
+            inspect_rows(&resolved, &source).map_err(|e| SteelErr::new(ErrorKind::Generic, e))?;
+        let items = rows.into_iter().map(|row| {
+            let head = [
+                SteelVal::IntV(row.depth as isize),
+                row.field.as_ref().map_or(SteelVal::BoolV(false), |f| {
+                    SteelVal::StringV(f.clone().into())
+                }),
+                SteelVal::StringV(row.label().into()),
+                SteelVal::BoolV(row.named),
+            ];
+            let tail = SteelVal::StringV(row.lang.into());
+            SteelVal::VectorV(SteelVector::from_iter(
+                head.into_iter().chain(ints(row.range)).chain([tail]),
+            ))
+        });
+        Ok(SteelVal::VectorV(SteelVector::from_iter(items)))
+    })
+}
+
+/// `(ts-query-captures-in-rows lang query source start-row end-row)`: `#(name sr sc er ec)` for
+/// each capture `query:iter_captures(root, source, start-row, end-row)` yields, or `#f` when
+/// `query` does not parse.
+fn ts_query_captures_in_rows(
+    lang: String,
+    query: String,
+    source: String,
+    start_row: isize,
+    end_row: isize,
+) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let resolved = language::get_lang(&lang).unwrap_or(lang);
+        #[cfg(not(test))]
+        let caps = super::editor::query_captures_in_text(
+            &resolved,
+            &query,
+            &source,
+            start_row.max(0) as u32,
+            end_row.max(0) as u32,
+        );
+        #[cfg(test)]
+        let caps: Option<Vec<super::editor::TextCapture>> = {
+            let _ = (&resolved, &query, &source, start_row, end_row);
+            None
+        };
+        let Some(caps) = caps else {
+            return Ok(SteelVal::BoolV(false));
+        };
+        let items = caps.into_iter().map(|cap| {
+            let r = cap.range;
+            let range = [r.start_row, r.start_col, r.end_row, r.end_col];
+            SteelVal::VectorV(SteelVector::from_iter(
+                [SteelVal::StringV(cap.name.into())]
+                    .into_iter()
+                    .chain(ints(range)),
+            ))
+        });
+        Ok(SteelVal::VectorV(SteelVector::from_iter(items)))
     })
 }
 
@@ -897,9 +1150,10 @@ fn ts_fold_level_for_source(
 
 fn ts_highlighter_state(bufnr: isize) -> Result<SteelVal, SteelErr> {
     guard(|| {
-        let b = bufnr as i32;
-        let active = highlighter::is_active(b);
-        let lang = highlighter::with_active(b, |hl| hl.lang().to_string());
+        // The editor's native highlighter (what `treesitter/start` attaches), as upstream
+        // `highlighter.active[buf]`.
+        let lang = super::editor::active_highlight_lang(bufnr as i32);
+        let active = lang.is_some();
         Ok(make_hash_map([
             (SteelVal::StringV("bufnr".into()), SteelVal::IntV(bufnr)),
             (SteelVal::StringV("active".into()), SteelVal::BoolV(active)),
@@ -971,7 +1225,7 @@ pub(crate) fn module() -> BuiltInModule {
                 ts_parse_string_doc,
                 Arity::Range(2, 3),
             ),
-            ("ts-node-at-pos", ts_node_at_pos, Arity::Exact(4)),
+            ("ts-node-at-pos", ts_node_at_pos, Arity::Range(4, 5)),
             (
                 "ts-captures-at-source-pos",
                 ts_captures_at_source_pos,
@@ -979,7 +1233,8 @@ pub(crate) fn module() -> BuiltInModule {
             ),
         ],
     );
-    m.register_fn("ts-format-tree", ts_format_tree);
+    m.register_fn("ts-inspect-nodes", ts_inspect_nodes);
+    m.register_fn("ts-query-captures-in-rows", ts_query_captures_in_rows);
     m.register_fn("ts-fold-level-for-source", ts_fold_level_for_source);
     m.register_fn("ts-highlighter-state", ts_highlighter_state);
     m.register_fn("ts-select", ts_select);

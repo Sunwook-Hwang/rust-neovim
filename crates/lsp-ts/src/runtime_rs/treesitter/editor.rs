@@ -2063,6 +2063,111 @@ unsafe fn query_spans_on_tree(
     finalize_query_spans(spans)
 }
 
+/// One capture [`query_captures_in_text`] yields.
+#[derive(Debug, Clone)]
+pub struct TextCapture {
+    pub name: String,
+    /// `vim.treesitter.get_range(node, src, metadata)`: directives applied.
+    pub range: CaptureRange,
+    /// The captured node's own range.
+    pub node_range: CaptureRange,
+    /// Index of the query pattern that matched.
+    pub pattern: usize,
+}
+
+/// Captures of `query_src` on `text` in rows `start_row..end_row`, as `query:iter_captures`
+/// yields them: name and `vim.treesitter.get_range(node, src, metadata)` range. Predicates
+/// filter matches and `#offset!`/`#trim!` move ranges. `None` when the query does not parse.
+#[cfg(not(test))]
+pub fn query_captures_in_text(
+    lang: &str,
+    query_src: &str,
+    text: &str,
+    start_row: u32,
+    end_row: u32,
+) -> Option<Vec<TextCapture>> {
+    let ts_lang = load_ts_language(lang).ok()?;
+    let mut out = Vec::new();
+    // SAFETY: `ts_lang` is resident; the query, tree and cursor are freed before returning.
+    unsafe {
+        let compiled = compile_query_from_source(ts_lang, query_src)?;
+        let tree = parse_text_to_tree(ts_lang, text.as_bytes());
+        let cursor = ts_query_cursor_new();
+        if tree.is_null() || cursor.is_null() {
+            if !tree.is_null() {
+                ts_tree_delete(tree);
+            }
+            return Some(out);
+        }
+        ts_query_cursor_set_point_range(
+            cursor,
+            TsPoint {
+                row: start_row,
+                column: 0,
+            },
+            TsPoint {
+                row: end_row,
+                column: 0,
+            },
+        );
+        ts_query_cursor_exec(cursor, compiled.query, ts_tree_root_node(tree));
+        let no_rules = PatternRules::default();
+        let mut m: TsQueryMatch = core::mem::zeroed();
+        while ts_query_cursor_next_match(cursor, &raw mut m) {
+            if m.captures.is_null() {
+                continue;
+            }
+            let caps = core::slice::from_raw_parts(m.captures, usize::from(m.count));
+            let nodes = caps
+                .iter()
+                .map(|cap| {
+                    let sp = ts_node_start_point(cap.node);
+                    let ep = ts_node_end_point(cap.node);
+                    let parent = ts_node_parent(cap.node);
+                    let mut ancestor_types = Vec::new();
+                    let mut p = parent;
+                    while !ts_node_is_null(p) {
+                        ancestor_types.push(node_type_string(p));
+                        p = ts_node_parent(p);
+                    }
+                    CapturedNode {
+                        capture_id: cap.index,
+                        capture_name: compiled
+                            .capture_names
+                            .get(cap.index as usize)
+                            .cloned()
+                            .unwrap_or_default(),
+                        range: CaptureRange::new(sp.row, sp.column, ep.row, ep.column),
+                        text: read_node_text(NodeTextSource::Slice(text), cap.node, sp, ep),
+                        node_type: node_type_string(cap.node),
+                        parent_type: ancestor_types.first().cloned(),
+                        ancestor_types,
+                    }
+                })
+                .collect();
+            let rules = compiled
+                .pattern_rules
+                .get(usize::from(m.pattern))
+                .unwrap_or(&no_rules);
+            let qmatch = QueryMatch::new(usize::from(m.pattern), nodes);
+            let Some(qmatch) = evaluate_pattern_match(rules, qmatch) else {
+                continue;
+            };
+            for node in &qmatch.captures {
+                out.push(TextCapture {
+                    name: node.capture_name.clone(),
+                    range: qmatch.effective_range(node),
+                    node_range: node.range,
+                    pattern: usize::from(m.pattern),
+                });
+            }
+        }
+        ts_query_cursor_delete(cursor);
+        ts_tree_delete(tree);
+    }
+    Some(out)
+}
+
 #[cfg(not(test))]
 unsafe fn parse_text_to_tree(ts_lang: *const c_void, text: &[u8]) -> *mut c_void {
     // SAFETY: same contract as `parse_text_to_tree_with_old` with no old tree.

@@ -19,8 +19,6 @@
 
 (provide
   defaults/inspect
-  defaults/inspect-tree
-  defaults/edit-query
   defaults/open
   defaults/visual-search
   defaults/gx
@@ -56,28 +54,10 @@
       (nvim_echo (list (list (to-string (inspect-pos)))) #t (hash))
       (show-pos)))
 
-(define (defaults/inspect-tree . rest)
-  (let ((lang (if (or (null? rest) (equal? (car rest) "")) #f (car rest))))
-    (nvim_echo
-      (list (list (if lang
-                      (string-append "InspectTree(" lang ") requires treesitter")
-                      "InspectTree")))
-      #f
-      (hash))))
-
-(define (defaults/edit-query . rest)
-  (let ((lang (if (or (null? rest) (equal? (car rest) "")) #f (car rest))))
-    (nvim_echo
-      (list (list (if lang (string-append "EditQuery(" lang ")") "EditQuery")))
-      #f
-      (hash))))
-
 (define (defaults/open target)
   (ui/open target))
 
 (steel-export! 'rvim_defaults_inspect defaults/inspect)
-(steel-export! 'rvim_defaults_inspect_tree defaults/inspect-tree)
-(steel-export! 'rvim_defaults_edit_query defaults/edit-query)
 (steel-export! 'rvim_defaults_open defaults/open)
 
 ;; Searching backwards from a cursor that is not at the start of the selection would first
@@ -261,10 +241,8 @@
 (define (defaults/lsp-document-symbol)
   (lsp-buf-document-symbol))
 
-;; No Steel signatureHelp client yet. Without clients Lua is silent too (the
-;; `buf_request_all` handler never runs).
 (define (defaults/lsp-signature-help)
-  #t)
+  (lsp-buf-signature-help))
 
 (define (defaults/lsp-definition)
   (lsp-buf-definition))

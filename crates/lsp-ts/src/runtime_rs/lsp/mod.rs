@@ -40,6 +40,7 @@ pub mod protocol;
 pub mod rpc;
 pub mod semantic_tokens;
 pub mod semantic_tokens_editor;
+pub mod signature_help;
 pub mod state;
 pub mod sync;
 pub mod transport;

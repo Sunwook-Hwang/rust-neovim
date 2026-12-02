@@ -1007,6 +1007,23 @@ pub(crate) fn module() -> BuiltInModule {
         buf::hover(preview, silent).map_err(invalid)?;
         Ok(SteelVal::Void)
     });
+    bind!(m, "lsp-buf-signature-help", 0, 1, |args| {
+        with_editor();
+        let opts_val = value(args, 0);
+        let opts_obj = opts_val
+            .map(steel_to_object)
+            .transpose()?
+            .unwrap_or(Object::Nil);
+        // Upstream shows the message unless `silent == true`.
+        let silent = opts_val
+            .map(|v| crate::runtime_rs::uv::steel::field(v, "silent"))
+            .transpose()?
+            .flatten()
+            .is_some_and(|v| matches!(v, SteelVal::BoolV(true)));
+        let preview = float::PreviewOpts::from_object(&opts_obj).map_err(invalid)?;
+        super::signature_help::signature_help(preview, silent).map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
     bind!(m, "lsp-buf-declaration", 0, 1, |args| {
         with_editor();
         let opts = parse_loc_opts(value(args, 0).unwrap_or(&SteelVal::Void))?;

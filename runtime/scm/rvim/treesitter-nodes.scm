@@ -4,6 +4,7 @@
 (require-builtin rvim/treesitter-nodes)
 (require-builtin rvim/treesitter)
 (require-builtin rvim/api)
+(require "rvim/treesitter-query")
 
 (provide
   treesitter/get-parser
@@ -42,8 +43,10 @@
          (lang-opt (if (and (pair? args) (pair? (cdr args))) (cadr args) #f))
          (lang (resolve-buf-lang bufnr lang-opt))
          (src (buf->source bufnr))
-         (parsed (ts-get-string-parser src lang)))
-    (hash-insert parsed "bufnr" bufnr)))
+         ;; Upstream returns nil (with or without `opts.error = false`) when no parser can be
+         ;; created, e.g. for a language that does not load.
+         (parsed (with-handler (lambda (_e) #f) (ts-get-string-parser src lang))))
+    (and parsed (hash-insert parsed "bufnr" bufnr))))
 
 (define (treesitter/languagetree source lang . opts)
   (let ((src (if (number? source) (buf->source source) source)))
@@ -66,18 +69,36 @@
                       (list (- r 1) c)))))
          (row (if (vector? pos) (vector-ref pos 0) (car pos)))
          (col (if (vector? pos) (vector-ref pos 1) (cadr pos)))
-         (src (buf->source bufnr)))
-    (ts-node-at-pos src lang row col)))
+         (src (buf->source bufnr))
+         (anonymous (and (hash-contains? opts "include_anonymous")
+                         (hash-ref opts "include_anonymous")
+                         #t)))
+    (ts-node-at-pos src lang row col anonymous)))
 
 (define (treesitter/get-node-range node)
   (ts-get-node-range node))
 
 (define (treesitter/get-range node . rest)
-  (apply ts-get-range (cons node rest)))
+  (let ((source (if (pair? rest) (car rest) void)))
+    (apply ts-get-range
+           (cons node (if (pair? rest)
+                          (cons (if (number? source) (buf->source source) source) (cdr rest))
+                          rest)))))
 
+;; Like upstream: `metadata.text` wins; a buffer source reads the metadata-adjusted range,
+;; a string source the node's own bytes.
 (define (treesitter/get-node-text node source . opts)
-  (let ((src (if (number? source) (buf->source source) source)))
-    (apply ts-get-node-text (cons node (cons src opts)))))
+  (let* ((o (if (and (pair? opts) (hash? (car opts))) (car opts) (hash)))
+         (meta (if (and (hash-contains? o "metadata") (hash? (hash-ref o "metadata")))
+                   (hash-ref o "metadata")
+                   (hash))))
+    (cond
+      [(hash-contains? meta "text") (hash-ref meta "text")]
+      [(number? source)
+       (let ((r (treesitter/get-range node source meta)))
+         (ts-get-node-text (vector (vector-ref r 0) (vector-ref r 1) (vector-ref r 3) (vector-ref r 4))
+                           (buf->source source)))]
+      [else (ts-get-node-text node source)])))
 
 (define (treesitter/is-ancestor dest source)
   (ts-is-ancestor dest source))
@@ -88,10 +109,13 @@
 (define (treesitter/node-contains node range)
   (ts-node-contains node range))
 
+;; Upstream reads the buffer's active highlighter: no highlighter, no captures.
 (define (treesitter/get-captures-at-pos bufnr row col)
-  (let* ((lang (resolve-buf-lang bufnr #f))
-         (src (buf->source bufnr)))
-    (ts-captures-at-source-pos src lang row col)))
+  (let* ((buf (if (equal? bufnr 0) (nvim_get_current_buf) bufnr))
+         (hl (ts-highlighter-state buf)))
+    (if (hash-ref hl "active")
+        (ts-captures-at-source-pos (buf->source buf) (hash-ref hl "lang") row col)
+        (vector))))
 
 (define (treesitter/get-captures-at-cursor . args)
   (let* ((winnr (if (pair? args) (car args) 0))
@@ -110,19 +134,10 @@
     (ts-foldexpr lnum minlines nestmax ft)))
 
 (define (treesitter/inspect-tree . args)
-  (let* ((opts (if (and (pair? args) (hash? (car args))) (car args) (hash)))
-         (bufnr (if (hash-contains? opts "bufnr") (hash-get opts "bufnr") 0))
-         (lang (resolve-buf-lang bufnr (if (hash-contains? opts "lang") (hash-get opts "lang") #f)))
-         (src (buf->source bufnr))
-         (tree-str (ts-format-tree src lang))
-         (out-buf (nvim_create_buf #f #t)))
-    (nvim_buf_set_lines out-buf 0 -1 #f (split-many tree-str "\n"))
-    (nvim_set_option_value "filetype" "query" (hash "buf" out-buf))
-    out-buf))
+  (apply treesitter/dev-inspect-tree args))
 
+;; `vim.treesitter.select(target, count)`: target is parent, child, next, prev, extend_next or
+;; extend_prev; selects the node in Visual mode.
 (define (treesitter/select . args)
-  (let* ((opts (if (and (pair? args) (hash? (car args))) (car args) (hash)))
-         (node (treesitter/get-node opts)))
-    (if (hash? node)
-        (treesitter/get-node-range node)
-        void)))
+  (ts-select (car args) (if (pair? (cdr args)) (cadr args) 1))
+  void)

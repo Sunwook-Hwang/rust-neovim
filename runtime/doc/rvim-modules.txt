@@ -1058,6 +1058,9 @@ rvim/lsp — native LSP exports and slash-named wrappers (zero Lua bridge).
                                                      *scm-lsp-buf-request-all*
 (lsp-buf-request-all ...)  native
 
+                                                  *scm-lsp-buf-signature-help*
+(lsp-buf-signature-help ...)  native
+
                                                  *scm-lsp-buf-type-definition*
 (lsp-buf-type-definition ...)  native
 
@@ -2137,6 +2140,8 @@ rvim/treesitter-nodes — Native Tree-sitter parser, LanguageTree, highlighter,
 
                                                 *scm-treesitter/get-node-text*
 (treesitter/get-node-text node source . opts)
+	Like upstream: `metadata.text` wins; a buffer source reads the metadata-adjusted range,
+	a string source the node's own bytes.
 
                                                     *scm-treesitter/get-range*
 (treesitter/get-range node . rest)
@@ -2152,6 +2157,7 @@ rvim/treesitter-nodes — Native Tree-sitter parser, LanguageTree, highlighter,
 
                                           *scm-treesitter/get-captures-at-pos*
 (treesitter/get-captures-at-pos bufnr row col)
+	Upstream reads the buffer's active highlighter: no highlighter, no captures.
 
                                        *scm-treesitter/get-captures-at-cursor*
 (treesitter/get-captures-at-cursor . args)
@@ -2164,11 +2170,16 @@ rvim/treesitter-nodes — Native Tree-sitter parser, LanguageTree, highlighter,
 
                                                        *scm-treesitter/select*
 (treesitter/select . args)
+	`vim.treesitter.select(target, count)`: target is parent, child, next, prev, extend_next or
+	extend_prev; selects the node in Visual mode.
 
 ==============================================================================
 rvim/treesitter-query                          *rvim-treesitter-query-exports*
 
 rvim/treesitter-query — Tree-sitter query file resolution, predicates/directives registry,
+
+                                             *scm-treesitter/dev-inspect-tree*
+(treesitter/dev-inspect-tree . args)
 
                                           *scm-treesitter/query-add-directive*
 (treesitter/query-add-directive name handler . rest)

@@ -21,6 +21,7 @@
   lsp-buf-rename
   lsp-buf-request
   lsp-buf-request-all
+  lsp-buf-signature-help
   lsp-buf-type-definition
   lsp-buf-version
   lsp-character-offset
@@ -436,6 +437,7 @@
     [(equal? fn-name "document_symbol") (apply lsp-buf-document-symbol args)]
     [(equal? fn-name "references") (apply lsp-buf-references args)]
     [(equal? fn-name "code_action") (apply lsp-buf-code-action args)]
+    [(equal? fn-name "signature_help") (apply lsp-buf-signature-help args)]
     [else (error (string-append "lsp/buf: unsupported function " fn-name))]))
 
 (define (lsp/completion fn-name . args)

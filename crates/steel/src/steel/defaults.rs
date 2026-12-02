@@ -58,6 +58,9 @@ fn nil_object() -> ApiObject {
 /// every call into the module first runs this as its own top-level command.
 const REQUIRE_DEFAULTS: &str = r#"steel (require "rvim/defaults")"#;
 
+/// Loads `rvim/treesitter-query`, which holds `:InspectTree` and `:EditQuery`.
+const REQUIRE_TREESITTER_QUERY: &str = r#"steel (require "rvim/treesitter-query")"#;
+
 /// Loads `rvim/defaults` and evaluates `call` now.
 pub(super) fn run_steel(call: &str) {
     run_ex(REQUIRE_DEFAULTS);
@@ -91,14 +94,20 @@ fn run_ex(cmd: &str) {
 /// (quotes, pipes, backslashes, UTF-8) pass directly without string interpolation or nested
 /// `:steel` evaluation.
 fn steel_command_ex(name: &str) -> Option<String> {
-    let call = match name {
-        "Inspect" => "v:steel.rvim_defaults_inspect(<q-bang>)",
-        "InspectTree" => "v:steel.rvim_defaults_inspect_tree(<q-args>)",
-        "EditQuery" => "v:steel.rvim_defaults_edit_query(<q-args>)",
-        "Open" => "v:steel.rvim_defaults_open(<q-args>)",
+    let (require, call) = match name {
+        "Inspect" => (REQUIRE_DEFAULTS, "v:steel.rvim_defaults_inspect(<q-bang>)"),
+        "InspectTree" => (
+            REQUIRE_TREESITTER_QUERY,
+            "v:steel.rvim_ts_inspect_tree(<q-args>, <q-mods>, <count>)",
+        ),
+        "EditQuery" => (
+            REQUIRE_TREESITTER_QUERY,
+            "v:steel.rvim_ts_edit_query(<q-args>)",
+        ),
+        "Open" => (REQUIRE_DEFAULTS, "v:steel.rvim_defaults_open(<q-args>)"),
         _ => return None,
     };
-    Some(format!("execute '{REQUIRE_DEFAULTS}' | call {call}"))
+    Some(format!("execute '{require}' | call {call}"))
 }
 
 fn unimpaired_rhs(action: UnimpairedAction) -> String {
@@ -863,6 +872,12 @@ pub(crate) fn eval_native_statusline_fn(name: &[u8]) -> Option<String> {
         }
         b"_rvim_popup_qflist" => {
             let _ = call_defaults_named("defaults/diag-setqflist");
+            Some(String::new())
+        }
+        b"_rvim_lsp_signature_cycle" => {
+            if let Err(err) = crate::runtime_rs::lsp::signature_help::cycle_current() {
+                crate::script::report_error("vim.lsp.buf.signature_help", &err);
+            }
             Some(String::new())
         }
         b"_rvim_snippet_next" => {
