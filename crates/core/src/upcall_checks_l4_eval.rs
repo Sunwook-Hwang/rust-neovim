@@ -71,8 +71,6 @@ c!(reovim_upcall_l4e_should_abort, (N) -> B);
 c!(reovim_upcall_l4e_cause_errthrow, (U, B, B, B, *mut B) -> B);
 c!(reovim_upcall_l4e_enter_cleanup, (V));
 c!(reovim_upcall_l4e_leave_cleanup, (V));
-c!(reovim_upcall_l4e_put_eol, (V) -> N);
-c!(reovim_upcall_l4e_put_line, (V, U) -> N);
 c!(reovim_upcall_l4e_menu_is_separator, (U) -> B);
 c!(reovim_upcall_l4e_prof_child_enter, (*mut u64));
 c!(reovim_upcall_l4e_prof_child_exit, (*mut u64));

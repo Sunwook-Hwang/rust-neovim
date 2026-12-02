@@ -228,7 +228,7 @@ impl NativePathHost {
         unsafe { reovim_path_with_extension(path, extension) }
     }
 
-    pub(crate) unsafe extern "C" fn add_pathsep(&self, path: *mut u8) -> bool {
+    pub unsafe extern "C" fn add_pathsep(&self, path: *mut u8) -> bool {
         unsafe { reovim_path_add_separator(path, MAXPATHL, self.platform(), *PATHSEP_STR as _) }
     }
     pub(crate) fn is_pathsep(&self, c: i32) -> bool {

@@ -25,6 +25,7 @@ selftest = ["reovim-state/selftest", "reovim-ui/selftest", "reovim-lua/selftest"
 [dependencies]
 reovim-base = { path = "../base" }
 reovim-edit = { path = "../edit" }
+reovim-eval = { path = "../eval" }
 reovim-lsp-ts = { path = "../lsp-ts" }
 reovim-runtime = { path = "../runtime" }
 reovim-lua = { path = "../lua" }

@@ -4261,7 +4261,7 @@ pub unsafe fn format_to_buf(
     unsafe { format_values(dst, capacity, format, args, &reovim_message_core_host) }
 }
 
-pub(crate) unsafe fn format_to_buf_safelen(
+pub unsafe fn format_to_buf_safelen(
     dst: *mut u8,
     capacity: usize,
     format: *const u8,
@@ -4287,7 +4287,7 @@ pub unsafe fn msg_putchar(code: i32) {
     unsafe { reovim_msg_putchar(code, &raw const reovim_message_core_host) }
 }
 
-pub(crate) unsafe fn semsg_bytes(text: &[u8]) -> bool {
+pub unsafe fn semsg_bytes(text: &[u8]) -> bool {
     unsafe {
         let h = &reovim_message_core_host;
         if error_not_now(h) {

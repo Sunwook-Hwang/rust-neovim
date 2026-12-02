@@ -254,4 +254,4 @@ pub unsafe extern "C" fn reovim_jobwait(args: *mut Value, result: *mut Value) {
 }
 
 #[path = "channel_builtins_funcs_retired.rs"]
-pub(crate) mod channel_builtins_funcs_retired;
+pub mod channel_builtins_funcs_retired;

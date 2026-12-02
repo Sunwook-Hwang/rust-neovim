@@ -821,6 +821,7 @@ dependencies = [
  "mimalloc",
  "reovim-base",
  "reovim-edit",
+ "reovim-eval",
  "reovim-lsp-ts",
  "reovim-lua",
  "reovim-runtime",
@@ -833,6 +834,15 @@ dependencies = [
 
 [[package]]
 name = "reovim-edit"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-eval",
+ "reovim-state",
+]
+
+[[package]]
+name = "reovim-eval"
 version = "0.1.0"
 dependencies = [
  "reovim-base",

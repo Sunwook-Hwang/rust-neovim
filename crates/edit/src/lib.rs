@@ -5,14 +5,15 @@ pub(crate) use reovim_base::{
     allocation, codec, garray, grapheme, hashtab, key_trace, keycodes, maps, render, text_unicode,
     unicode, utf8, utf8proc,
 };
+pub(crate) use reovim_eval::ex_session;
 pub(crate) use reovim_state::{
     arglist, autocmd, command, completion, decoration, decoration_lifecycle, decoration_provider,
-    decoration_retired, diff, environment, event, ex_eval, ex_session, extmark, ffi, fileio,
-    filesystem, fold, format, fuzzy, highlight, highlight_group, linematch, logging, marktree,
-    matches, menu, message, mpack, options, os_proc, os_shell, os_time, paths, profile,
-    profile_retired, quickfix, regex, runtime, runtime_rs, script, search, shada, signs, spell,
-    startup, storage, syntax, tag, text, upcalls, upcalls_l6_api, upcalls_l6_grid,
-    upcalls_l6_screen, upcalls_l6_ui, upcalls_l8_l9, version, viml,
+    decoration_retired, diff, environment, event, ex_eval, extmark, ffi, fileio, filesystem, fold,
+    format, fuzzy, highlight, highlight_group, linematch, logging, marktree, matches, menu,
+    message, mpack, options, os_proc, os_shell, os_time, paths, profile, profile_retired, quickfix,
+    regex, runtime, runtime_rs, script, search, shada, signs, spell, startup, storage, syntax, tag,
+    text, upcalls, upcalls_l6_api, upcalls_l6_grid, upcalls_l6_screen, upcalls_l6_ui,
+    upcalls_l8_l9, version, viml,
 };
 
 pub mod foundations {
@@ -88,7 +89,7 @@ pub mod host_tables {
 }
 
 pub mod value {
-    pub use reovim_state::value::*;
+    pub use reovim_eval::value::*;
 
     // The private imports of `reovim_state::value` that the moved `use super::*` files rely on.
     use crate::garray::{self, ArrayHost, GArray};

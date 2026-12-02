@@ -84,7 +84,7 @@ impl SyntaxHost {
         &raw mut REOVIM_SYNTAX_DEPTH
     }
     #[inline(always)]
-    pub(crate) fn hash_removed(&self) -> *const u8 {
+    pub fn hash_removed(&self) -> *const u8 {
         &raw const hash_removed
     }
     #[inline(always)]

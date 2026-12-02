@@ -82,8 +82,6 @@ e!(reovim_upcall_l4e_should_abort, (a: N) -> B, er::c_should_abort(a));
 e!(reovim_upcall_l4e_cause_errthrow, (a: U, b: B, c: B, d: B, e: *mut B) -> B, ep::reovim_cause_errthrow(a, b, c, d, e, &raw const er::reovim_ex_pending_host));
 e!(reovim_upcall_l4e_enter_cleanup, (a: V), ec::reovim_enter_cleanup(a.cast(), &raw const er::reovim_ex_cleanup_host));
 e!(reovim_upcall_l4e_leave_cleanup, (a: V), ec::reovim_leave_cleanup(a.cast(), &raw const er::reovim_ex_cleanup_host));
-e!(reovim_upcall_l4e_put_eol, (a: V) -> N, crate::ex_session::reovim_put_eol(a));
-e!(reovim_upcall_l4e_put_line, (a: V, b: U) -> N, crate::ex_session::reovim_put_line(a, b));
 e!(reovim_upcall_l4e_menu_is_separator, (a: U) -> B, crate::menu::reovim_menu_is_separator(a));
 e!(reovim_upcall_l4e_prof_child_enter, (a: *mut u64), prr::prof_child_enter(a));
 e!(reovim_upcall_l4e_prof_child_exit, (a: *mut u64), prr::prof_child_exit(a));

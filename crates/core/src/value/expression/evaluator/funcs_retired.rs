@@ -86,12 +86,25 @@ mod table {
     #[cfg(test)]
     #[unsafe(export_name = "method_handlers")]
     static METHOD_HANDLERS_TEST_STUB: [usize; 1] = [0];
-    // Link stubs for `cargo test -p reovim-state`: these table entries now live in reovim-edit.
+    // Link stubs for `cargo test -p reovim-state`: these table entries now live in upper crates.
     #[cfg(test)]
     mod link_test_stubs {
         #[allow(unused_imports)]
         use super::*;
         crate::upcall_link_test_stubs! {
+            f_assert_beeps(*mut Value, *mut Value, Data);
+            f_assert_equal(*mut Value, *mut Value, Data);
+            f_assert_equalfile(*mut Value, *mut Value, Data);
+            f_assert_exception(*mut Value, *mut Value, Data);
+            f_assert_fails(*mut Value, *mut Value, Data);
+            f_assert_false(*mut Value, *mut Value, Data);
+            f_assert_inrange(*mut Value, *mut Value, Data);
+            f_assert_match(*mut Value, *mut Value, Data);
+            f_assert_nobeep(*mut Value, *mut Value, Data);
+            f_assert_notequal(*mut Value, *mut Value, Data);
+            f_assert_notmatch(*mut Value, *mut Value, Data);
+            f_assert_report(*mut Value, *mut Value, Data);
+            f_assert_true(*mut Value, *mut Value, Data);
             f_cindent(*mut Value, *mut Value, Data);
             f_complete(*mut Value, *mut Value, Data);
             f_complete_add(*mut Value, *mut Value, Data);
@@ -111,13 +124,19 @@ mod table {
             f_histget(*mut Value, *mut Value, Data);
             f_histnr(*mut Value, *mut Value, Data);
             f_indent(*mut Value, *mut Value, Data);
+            f_last_buffer_nr(*mut Value, *mut Value, Data);
             f_lispindent(*mut Value, *mut Value, Data);
             f_maparg(*mut Value, *mut Value, Data);
             f_mapcheck(*mut Value, *mut Value, Data);
             f_maplist(*mut Value, *mut Value, Data);
             f_mapset(*mut Value, *mut Value, Data);
             f_preinserted(*mut Value, *mut Value, Data);
+            f_rpcstart(*mut Value, *mut Value, Data);
+            f_rpcstop(*mut Value, *mut Value, Data);
             f_screenpos(*mut Value, *mut Value, Data);
+            f_termopen(*mut Value, *mut Value, Data);
+            f_test_garbagecollect_now(*mut Value, *mut Value, Data);
+            f_test_write_list_log(*mut Value, *mut Value, Data);
             f_virtcol2col(*mut Value, *mut Value, Data);
         }
     }

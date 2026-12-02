@@ -3,7 +3,7 @@ mod autoload;
 pub(crate) use autoload::{reovim_autoload_name, reovim_free_autoload_scriptnames};
 mod build;
 pub mod cache;
-pub(crate) mod commands;
+pub mod commands;
 mod complete;
 mod defaults;
 pub(crate) mod engine;

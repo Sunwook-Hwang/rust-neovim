@@ -3,7 +3,7 @@ use super::*;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct StackEntry {
-    pub(crate) line: i32,
+    pub line: i32,
     pub(crate) name: *mut u8,
     pub(crate) kind: i32,
     pub(crate) info: *mut c_void,

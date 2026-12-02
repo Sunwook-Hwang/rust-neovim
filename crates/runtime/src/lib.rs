@@ -5,6 +5,7 @@ pub(crate) use reovim_base::{
     allocation, codec, grapheme, key_trace, render, text_unicode, unicode, utf8, utf8proc,
 };
 pub(crate) use reovim_edit::{cursor, foundations, input, value};
+
 pub(crate) use reovim_state::{
     arglist, autocmd, command, completion, decoration, decoration_lifecycle, decoration_provider,
     decoration_retired, diff, environment, event, extmark, ffi, filesystem, fold, format, fuzzy,

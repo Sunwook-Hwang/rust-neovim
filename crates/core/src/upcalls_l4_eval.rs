@@ -71,8 +71,8 @@ unsafe extern "C-unwind" {
     pub(crate) fn reovim_upcall_l4e_cause_errthrow(a: U, b: B, c: B, d: B, e: *mut B) -> B;
     pub(crate) fn reovim_upcall_l4e_enter_cleanup(a: V);
     pub(crate) fn reovim_upcall_l4e_leave_cleanup(a: V);
-    pub(crate) fn reovim_upcall_l4e_put_eol(a: V) -> N;
-    pub(crate) fn reovim_upcall_l4e_put_line(a: V, b: U) -> N;
+    pub fn reovim_upcall_l4e_put_eol(a: V) -> N;
+    pub fn reovim_upcall_l4e_put_line(a: V, b: U) -> N;
     pub(crate) fn reovim_upcall_l4e_menu_is_separator(a: U) -> B;
     pub(crate) fn reovim_upcall_l4e_prof_child_enter(a: *mut u64);
     pub(crate) fn reovim_upcall_l4e_prof_child_exit(a: *mut u64);

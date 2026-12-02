@@ -9,4 +9,5 @@ steel = ["reovim-state/steel"]
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-eval = { path = "../eval" }
 reovim-state = { path = "../state" }

@@ -885,7 +885,7 @@ parser!(check_luafunc_name, (e, source: *const u8, paren: bool) -> i32, {
         }
     }
 });
-pub(crate) unsafe fn classify_variable(source: *const u8) -> i32 {
+pub unsafe fn classify_variable(source: *const u8) -> i32 {
     unsafe {
         if !(*source).is_ascii_uppercase() {
             return 1;

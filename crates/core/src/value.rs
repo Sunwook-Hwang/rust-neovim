@@ -5,17 +5,17 @@ use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
 
-const UNKNOWN: i32 = 0;
-const NUMBER: i32 = 1;
-const STRING: i32 = 2;
-const FUNC: i32 = 3;
-const LIST: i32 = 4;
-const DICT: i32 = 5;
-const FLOAT: i32 = 6;
-const BOOL: i32 = 7;
-const SPECIAL: i32 = 8;
-const PARTIAL: i32 = 9;
-const BLOB: i32 = 10;
+pub const UNKNOWN: i32 = 0;
+pub const NUMBER: i32 = 1;
+pub const STRING: i32 = 2;
+pub const FUNC: i32 = 3;
+pub const LIST: i32 = 4;
+pub const DICT: i32 = 5;
+pub const FLOAT: i32 = 6;
+pub const BOOL: i32 = 7;
+pub const SPECIAL: i32 = 8;
+pub const PARTIAL: i32 = 9;
+pub const BLOB: i32 = 10;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -260,7 +260,7 @@ pub unsafe extern "C" fn reovim_value_clear_scalar(tv: *mut Value) -> bool {
     unsafe { clear_scalar(tv) }
 }
 #[inline(always)]
-pub(crate) unsafe fn clear_value(_host: &ValueHost, tv: *mut Value) {
+pub unsafe fn clear_value(_host: &ValueHost, tv: *mut Value) {
     // SAFETY: primitive values clear without C reentry; all owning values use the original host traversal.
     unsafe {
         if !clear_scalar(tv) {
@@ -1769,11 +1769,7 @@ pub mod control;
 
 pub mod fs;
 
-pub mod deprecated;
-
 pub mod builtin;
-
-pub mod testing;
 
 pub mod headers;
 

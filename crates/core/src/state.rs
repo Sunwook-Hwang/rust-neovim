@@ -89,8 +89,6 @@ pub mod runtime_rs;
 pub mod profile;
 pub mod profile_retired;
 
-pub mod ex_session;
-
 pub mod ex_eval;
 
 pub mod storage;
@@ -132,7 +130,7 @@ pub mod upcalls;
 pub(crate) mod upcalls_l2;
 pub(crate) mod upcalls_l2_storage;
 pub(crate) mod upcalls_l3;
-pub(crate) mod upcalls_l4_eval;
+pub mod upcalls_l4_eval;
 pub mod upcalls_l5_cursor;
 pub mod upcalls_l5_edit;
 pub mod upcalls_l5_input;

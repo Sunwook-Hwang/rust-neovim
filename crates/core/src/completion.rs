@@ -285,11 +285,7 @@ export!(reovim_find_cmd_after_substitute_cmd, (argument:*const u8) -> *const u8,
     while *argument != 0 && !matches!(*argument,b'|' | b'"' | b'#') { argument = argument.add(1); }
     if *argument != 0 { argument } else { ptr::null() }
 });
-pub(crate) unsafe fn escape_text(
-    h: &OptionHost,
-    text: *const u8,
-    characters: *const u8,
-) -> *mut u8 {
+pub unsafe fn escape_text(h: &OptionHost, text: *const u8, characters: *const u8) -> *mut u8 {
     unsafe {
         crate::text_unicode::reovim_text_escape(
             text,

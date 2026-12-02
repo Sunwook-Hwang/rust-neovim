@@ -7,7 +7,7 @@ pub use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_os_open}
 pub(crate) use reovim_base::filesystem_attributes as attributes;
 pub use reovim_storage::filesystem_buffered as buffered;
 pub use reovim_storage::filesystem_descriptors as descriptors;
-pub(crate) mod executable;
+pub mod executable;
 #[cfg(unix)]
 pub(crate) use executable::chdir;
 pub use executable::reovim_os_can_exe;
@@ -180,7 +180,7 @@ pub(crate) unsafe fn has_nonempty_file(path: *const u8) -> bool {
     unsafe { metadata(Query::Path(path)).is_ok_and(|stat| stat.size != 0) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_isdir(path: *const u8) -> bool {
+pub unsafe extern "C" fn reovim_os_isdir(path: *const u8) -> bool {
     unsafe {
         metadata(Query::Path(path))
             .is_ok_and(|s| s.mode & reovim_fs_modes.type_mask == reovim_fs_modes.directory)

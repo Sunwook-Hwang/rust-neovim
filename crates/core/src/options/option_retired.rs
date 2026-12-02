@@ -33,7 +33,7 @@ pub(super) struct VimOption {
 mod table {
     use super::*;
     include!(concat!(env!("OUT_DIR"), "/options_table.rs"));
-    // Link stubs for `cargo test -p reovim-state`: these table entries now live in reovim-edit.
+    // Link stubs for `cargo test -p reovim-state`: these table entries now live in upper crates.
     #[cfg(test)]
     mod link_test_stubs {
         #[allow(unused_imports)]

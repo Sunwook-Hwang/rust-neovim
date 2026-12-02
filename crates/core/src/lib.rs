@@ -12,6 +12,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub use reovim_edit::{cursor, input, value};
+pub use reovim_eval::ex_session;
 pub use reovim_lua::lua;
 pub use reovim_state::*;
 #[cfg(feature = "steel")]
@@ -22,6 +23,7 @@ pub use reovim_ui::{
 };
 
 mod upcall_checks;
+mod upcall_checks_l4_eval_b7;
 mod upcall_checks_l5_cursor;
 mod upcall_checks_l5_edit;
 mod upcall_checks_l5_input;

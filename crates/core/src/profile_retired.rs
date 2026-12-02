@@ -31,7 +31,7 @@ pub(crate) use crate::value::expression::evaluator::userfunc::retired::{
     entry_func_tbl_get as func_tbl_get, entry_get_current_funccal as get_current_funccal,
 };
 
-pub(crate) use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
+pub use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
 use crate::ffi::libc_ext::stderr;
 

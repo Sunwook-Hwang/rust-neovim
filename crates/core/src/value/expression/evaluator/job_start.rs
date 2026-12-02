@@ -293,4 +293,4 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
 }
 
 #[path = "job_start_funcs_retired.rs"]
-pub(crate) mod job_start_funcs_retired;
+pub mod job_start_funcs_retired;

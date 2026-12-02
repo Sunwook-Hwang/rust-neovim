@@ -792,7 +792,7 @@ impl CommandHost {
 
 impl TryHost {
     #[inline(always)]
-    pub(crate) fn commands(&self) -> *const CommandHost {
+    pub fn commands(&self) -> *const CommandHost {
         &raw const reovim_ex_command_host
     }
     #[inline(always)]
