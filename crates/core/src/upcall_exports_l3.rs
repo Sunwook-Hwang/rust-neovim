@@ -28,7 +28,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_got_int_ptr() -> *mut bool {
 #[unsafe(export_name = "reovim_upcall_l3_veryfast_breakcheck")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_veryfast_breakcheck() {
     // SAFETY: global OS input host is live during editor execution.
-    unsafe { crate::input::os::reovim_veryfast_breakcheck(crate::host_tables::os_input()) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_veryfast_breakcheck() }
 }
 
 /// # Safety
@@ -36,7 +36,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_veryfast_breakcheck() {
 #[unsafe(export_name = "reovim_upcall_l3_fast_breakcheck")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_fast_breakcheck() {
     // SAFETY: global OS input host is live during editor execution.
-    unsafe { crate::input::os::reovim_fast_breakcheck(crate::host_tables::os_input()) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck() }
 }
 
 /// # Safety
@@ -912,7 +912,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_getdigits_int(
 #[unsafe(export_name = "reovim_upcall_l3_plain_vgetc")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_plain_vgetc() -> i32 {
     // SAFETY: global input buffer state is live during editor execution.
-    unsafe { crate::input::buffer::reovim_plain_vgetc(crate::input::os::os_hf::buffers()) }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc() }
 }
 
 /// # Safety

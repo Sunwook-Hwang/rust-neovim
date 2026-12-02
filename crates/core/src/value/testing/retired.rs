@@ -112,7 +112,7 @@ pub(super) fn e_cant_read_file_str() -> *const u8 {
 pub(super) use crate::message::retired::msg::msg_reset_scroll;
 
 /// `IOSIZE` (`1024 + 1`).
-pub(super) const IOSIZE: usize = 1025;
+pub const IOSIZE: usize = 1025;
 /// `EOF`.
 pub(super) const EOF: i32 = -1;
 /// `VV_ERRMSG`, `VV_EXCEPTION` and `VV_TESTING` of `VimVarIndex`.

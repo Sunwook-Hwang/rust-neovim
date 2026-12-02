@@ -14,7 +14,7 @@ use crate::{
 use core::{ptr, slice};
 
 #[repr(transparent)]
-pub(crate) struct PatternHost(pub(super) u8);
+pub struct PatternHost(pub(super) u8);
 
 impl PatternHost {
     pub(crate) unsafe extern "C-unwind" fn translate(

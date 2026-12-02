@@ -80,7 +80,7 @@ pub unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
     unsafe { meta(buffer, index as usize) }
 }
 /// `ns_in_win` (static inline in `api/extmark.h`).
-pub(crate) unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> bool {
+pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> bool {
     unsafe {
         let has = |set: *mut u8| {
             crate::maps::reovim_set_has(

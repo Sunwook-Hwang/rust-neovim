@@ -74,7 +74,7 @@ pub struct Host(pub u8);
 #[path = "rpc_channel_retired.rs"]
 pub mod retired;
 
-pub(crate) unsafe fn native_host() -> &'static Host {
+pub unsafe fn native_host() -> &'static Host {
     &retired::reovim_rpc_channel_host
 }
 unsafe fn state(ch: Channel, h: &Host) -> *mut State {

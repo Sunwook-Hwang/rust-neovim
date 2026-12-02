@@ -4,7 +4,7 @@ mod messages;
 mod names;
 #[cfg(windows)]
 pub(crate) use names::reovim_fileio_forward_slash;
-pub(crate) mod patterns;
+pub mod patterns;
 pub(crate) mod read;
 use reovim_storage::fileio_read_block as read_block;
 use reovim_storage::fileio_read_decode as read_decode;
@@ -14,7 +14,7 @@ mod read_report;
 mod read_stream;
 pub(crate) mod read_support;
 mod reload;
-pub(crate) mod retired;
+pub mod retired;
 pub(crate) use reovim_storage::fileio_stdio as stdio;
 pub(crate) use retired::{c_modname, c_vim_rename};
 mod timestamps;

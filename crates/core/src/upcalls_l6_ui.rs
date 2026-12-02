@@ -171,6 +171,10 @@ mod link_test_stubs {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
+        singleton reovim_upcall_l6u_count() -> *mut usize;
+        reovim_upcall_l6u_ext() -> *mut B;
+    }
+    crate::upcall_link_test_stubs! {
         reovim_upcall_l6u_active() -> usize;
         reovim_upcall_l6u_any_ui_has_hlstate() -> B;
         reovim_upcall_l6u_busy_start();
@@ -203,14 +207,12 @@ mod link_test_stubs {
         reovim_upcall_l6u_c_win_hide(I);
         reovim_upcall_l6u_c_win_viewport_margins(I, N, I, I, I, I);
         reovim_upcall_l6u_check_mouse();
-        singleton reovim_upcall_l6u_count() -> *mut usize;
         reovim_upcall_l6u_current_col() -> N;
         reovim_upcall_l6u_current_row() -> N;
         reovim_upcall_l6u_cursor_goto(N, N);
         reovim_upcall_l6u_cursor_shape();
         reovim_upcall_l6u_cursor_shape_no_check_conceal();
         reovim_upcall_l6u_default_colors_set();
-        singleton reovim_upcall_l6u_ext() -> *mut B;
         reovim_upcall_l6u_flush();
         reovim_upcall_l6u_grid_cursor_goto(N, N, N);
         reovim_upcall_l6u_gui_attached() -> B;

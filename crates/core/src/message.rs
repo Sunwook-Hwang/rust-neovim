@@ -479,7 +479,7 @@ unsafe fn cluster(text: *const u8, size: i32, bounded: bool, h: &Host) -> i32 {
         )
     }
 }
-pub(crate) unsafe fn translated(code: i32, byte: bool, h: &Host) -> *mut u8 {
+pub unsafe fn translated(code: i32, byte: bool, h: &Host) -> *mut u8 {
     unsafe {
         let buf = crate::upcalls_l4_eval::reovim_upcall_l4e_t_transchar_buf();
         let uhex = *h.display_flags() & h.uhex_mask() != 0;
@@ -3838,7 +3838,7 @@ unsafe fn typed_format(
         );
     }
 }
-pub(crate) unsafe fn typed_error(format: *const u8, text: *const u8, internal: bool, h: &Host) {
+pub unsafe fn typed_error(format: *const u8, text: *const u8, internal: bool, h: &Host) {
     unsafe {
         typed_error_value(
             format,
@@ -3854,7 +3854,7 @@ pub(crate) unsafe fn typed_error(format: *const u8, text: *const u8, internal: b
         )
     }
 }
-pub(crate) unsafe fn typed_error_value(
+pub unsafe fn typed_error_value(
     format: *const u8,
     value: crate::value::Value,
     internal: bool,
@@ -4239,7 +4239,7 @@ pub unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> u
     copy_fixed_message(slice, text)
 }
 
-pub(crate) unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
+pub unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
     if capacity == 0 || dst.is_null() {
         return 0;
     }
@@ -4305,7 +4305,7 @@ pub(crate) unsafe fn semsg_bytes(text: &[u8]) -> bool {
     }
 }
 
-pub(crate) unsafe fn siemsg_bytes(text: &[u8]) {
+pub unsafe fn siemsg_bytes(text: &[u8]) {
     unsafe {
         let h = &reovim_message_core_host;
         if error_not_now(h) {
@@ -4427,7 +4427,7 @@ pub(crate) unsafe fn msg_schedule_semsg_multiline_bytes(text: &[u8]) {
 
 /// Zero-allocation stack formatter for OOM and small fixed-buffer messages.
 /// Truncates cleanly at `N - 1` bytes, stops at any embedded NUL, and always NUL-terminates.
-pub(crate) fn format_into_stack_buf<const N: usize>(
+pub fn format_into_stack_buf<const N: usize>(
     buf: &mut [u8; N],
     args: core::fmt::Arguments<'_>,
 ) -> usize {

@@ -50,7 +50,7 @@ pub struct StringMatch {
     pub score: i32,
 }
 /// `offsetof(buf_T, b_chartab)`.
-pub(crate) const BUFFER_CHARTAB: usize = 5592;
+pub const BUFFER_CHARTAB: usize = 5592;
 
 #[repr(C)]
 pub struct FuzzyHost(pub u8);

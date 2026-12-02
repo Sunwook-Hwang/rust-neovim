@@ -120,7 +120,7 @@ pub unsafe extern "C" fn reovim_value_message(s: *const u8) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
+pub unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
     unsafe {
         crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(n)]);
     }
@@ -132,7 +132,7 @@ pub(crate) unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *co
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_string(
+pub unsafe extern "C" fn reovim_value_string(
     tv: *const Value,
     buf: *mut u8,
     check: bool,
@@ -230,7 +230,7 @@ pub static reovim_value_host: ValueHost = ValueHost(0);
 
 impl ValueHost {
     #[inline(always)]
-    pub(crate) fn array(&self) -> *const ArrayHost {
+    pub fn array(&self) -> *const ArrayHost {
         &raw const reovim_array_host
     }
     #[inline(always)]
@@ -250,7 +250,7 @@ impl ValueHost {
         c"E684: List index out of range: %lld".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn empty(&self) -> *const u8 {
+    pub fn empty(&self) -> *const u8 {
         c"".as_ptr().cast()
     }
     #[inline(always)]
@@ -266,7 +266,7 @@ impl ValueHost {
         &raw const tv_in_free_unref_items
     }
     #[inline(always)]
-    pub(crate) fn got_int(&self) -> *const bool {
+    pub fn got_int(&self) -> *const bool {
         (&raw const crate::startup::globals_retired::got_int).cast()
     }
     #[inline(always)]

@@ -43,7 +43,7 @@ const VV_PROFILING: i32 = 37;
 /// `_IOFBF` (stdio.h).
 pub(crate) const IOFBF: i32 = 0;
 /// `IOSIZE` (globals.h).
-pub(crate) const IOSIZE: i32 = 1025;
+pub const IOSIZE: i32 = 1025;
 /// `offsetof(expand_T, xp_context)`, `offsetof(expand_T, xp_pattern)`.
 const EXPAND_OFFSETS: [usize; 2] = [8, 0];
 /// `EXPAND_PROFILE`, `EXPAND_FILES`, `EXPAND_USER_FUNC`, `EXPAND_NOTHING` (cmdexpand_defs.h).

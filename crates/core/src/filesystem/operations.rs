@@ -19,7 +19,7 @@ const PATHSEP: u8 = b'\\';
 #[cfg(not(windows))]
 const PATHSEP: u8 = b'/';
 
-pub(crate) unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {
+pub unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {
     unsafe {
         let mut size = capacity;
         let status = os::cwd_into(buf, &mut size);

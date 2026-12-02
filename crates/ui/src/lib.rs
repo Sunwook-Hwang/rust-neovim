@@ -5,18 +5,19 @@ pub(crate) use reovim_base::{
     allocation, codec, garray, grapheme, hashtab, key_trace, keycodes, maps, paths, render,
     text_unicode, unicode, utf8, utf8proc,
 };
+pub(crate) use reovim_edit::{cursor, foundations, input, value};
 pub(crate) use reovim_state::{
-    arglist, autocmd, command, completion, cursor, decoration, decoration_lifecycle,
-    decoration_provider, decoration_retired, diff, environment, event, ex_eval, extmark, ffi,
-    fileio, filesystem, fold, format, foundations, fuzzy, highlight, highlight_group, input,
-    linematch, logging, marktree, matches, menu, message, mpack, options, os_proc, os_shell,
-    os_time, profile, profile_retired, quickfix, regex, runtime, runtime_rs, script, search, shada,
-    signs, spell, startup, storage, syntax, tag, text, upcalls, upcalls_l6_api, upcalls_l6_grid,
-    upcalls_l6_screen, upcalls_l6_ui, upcalls_l8_l9, value, version, viml,
+    arglist, autocmd, command, completion, decoration, decoration_lifecycle, decoration_provider,
+    decoration_retired, diff, environment, event, ex_eval, extmark, ffi, fileio, filesystem, fold,
+    format, fuzzy, highlight, highlight_group, linematch, logging, marktree, matches, menu,
+    message, mpack, options, os_proc, os_shell, os_time, profile, profile_retired, quickfix, regex,
+    runtime, runtime_rs, script, search, shada, signs, spell, startup, storage, syntax, tag, text,
+    upcalls, upcalls_l6_api, upcalls_l6_grid, upcalls_l6_screen, upcalls_l6_ui, upcalls_l8_l9,
+    version, viml,
 };
 
 pub mod host_tables {
-    pub use reovim_state::host_tables::*;
+    pub use reovim_edit::host_tables::*;
 
     pub fn api_helpers() -> *const crate::api::helpers::Host {
         &raw const crate::api::helpers::reovim_api_helpers_host

@@ -405,9 +405,6 @@ pub static reovim_indent_native_callbacks: [Callback; 32] = [
 ];
 
 // Host tables of the retired file.
-// SAFETY: the tables are immutable; their pointers name process-lifetime objects.
-unsafe impl Sync for IndentHost {}
-
 #[unsafe(no_mangle)]
 pub static reovim_indent_host: IndentHost = IndentHost(0);
 

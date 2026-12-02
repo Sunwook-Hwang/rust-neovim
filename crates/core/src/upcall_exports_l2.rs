@@ -84,7 +84,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_cloexec(fd: i32) {
 #[unsafe(export_name = "reovim_upcall_l2_mf_os_breakcheck")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_breakcheck() {
     // SAFETY: forwards to `input::os::retired::os_breakcheck`.
-    unsafe { crate::input::os::retired::os_breakcheck() }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck() }
 }
 
 /// # Safety
@@ -92,7 +92,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_breakcheck() {
 #[unsafe(export_name = "reovim_upcall_l2_mf_os_char_avail")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_char_avail() -> bool {
     // SAFETY: forwards to `input::os::retired::os_char_avail`.
-    unsafe { crate::input::os::retired::os_char_avail() }
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_char_avail() }
 }
 
 /// # Safety

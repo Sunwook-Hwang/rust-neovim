@@ -180,6 +180,6 @@ pub mod try_commands;
 
 pub mod retired;
 
-pub(crate) unsafe fn aborting() -> bool {
+pub unsafe fn aborting() -> bool {
     unsafe { reovim_aborting(crate::host_tables::ex_exception()) }
 }

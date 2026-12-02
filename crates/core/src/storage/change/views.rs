@@ -28,7 +28,7 @@ impl ViewHost {
         &raw const super::retired::reovim_storage_change_host
     }
     #[inline(always)]
-    pub(crate) fn updates(&self) -> *const UpdateHost {
+    pub fn updates(&self) -> *const UpdateHost {
         (&raw const super::retired::reovim_storage_update_host).cast()
     }
 }

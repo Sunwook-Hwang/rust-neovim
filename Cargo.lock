@@ -820,6 +820,7 @@ version = "0.1.0"
 dependencies = [
  "mimalloc",
  "reovim-base",
+ "reovim-edit",
  "reovim-lsp-ts",
  "reovim-lua",
  "reovim-runtime",
@@ -828,6 +829,14 @@ dependencies = [
  "reovim-storage",
  "reovim-text",
  "reovim-ui",
+]
+
+[[package]]
+name = "reovim-edit"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-state",
 ]
 
 [[package]]
@@ -844,6 +853,7 @@ name = "reovim-lsp-ts"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-edit",
  "reovim-lua",
  "reovim-runtime",
  "reovim-state",
@@ -855,6 +865,7 @@ name = "reovim-lua"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-edit",
  "reovim-lpeg",
  "reovim-state",
  "reovim-ui",
@@ -865,6 +876,7 @@ name = "reovim-runtime"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-edit",
  "reovim-state",
  "reovim-ui",
 ]
@@ -885,6 +897,7 @@ name = "reovim-steel"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-edit",
  "reovim-lsp-ts",
  "reovim-lua",
  "reovim-runtime",
@@ -915,6 +928,7 @@ name = "reovim-ui"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-edit",
  "reovim-state",
 ]
 

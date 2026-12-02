@@ -92,7 +92,7 @@ pub fn poll_main(timeout_ms: i64) -> UvResult<bool> {
             }
             if *interrupt {
                 *interrupt = false;
-                crate::input::buffer::vgetc();
+                crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc();
                 return Ok(false);
             }
         }

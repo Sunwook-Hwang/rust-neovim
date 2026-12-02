@@ -2,14 +2,14 @@
 #![allow(clippy::missing_safety_doc, clippy::new_without_default)]
 
 pub(crate) use reovim_base::{key_trace, utf8};
+pub(crate) use reovim_edit::{cursor, foundations, input, value};
 #[cfg(feature = "steel")]
 pub(crate) use reovim_state::upcalls_l8_l9;
 pub(crate) use reovim_state::{
-    allocation, autocmd, codec, command, completion, cursor, decoration, decoration_provider, diff,
-    environment, event, ex_eval, ffi, filesystem, fold, format, foundations, garray, hashtab,
-    highlight_group, input, keycodes, linematch, logging, maps, message, os_shell, os_time, paths,
-    profile_retired, regex, runtime, runtime_rs, script, spell, startup, storage, text,
-    text_unicode, value,
+    allocation, autocmd, codec, command, completion, decoration, decoration_provider, diff,
+    environment, event, ex_eval, ffi, filesystem, fold, format, garray, hashtab, highlight_group,
+    keycodes, linematch, logging, maps, message, os_shell, os_time, paths, profile_retired, regex,
+    runtime, runtime_rs, script, spell, startup, storage, text, text_unicode,
 };
 pub(crate) use reovim_ui::{api, host_tables, screen, ui};
 

@@ -9,7 +9,7 @@ pub mod retired;
 #[path = "state.rs"]
 pub mod state;
 pub use crate::value::abi_types::{SearchOffset as Offset, SearchPattern as Pattern};
-pub(crate) use path::{PathHost, reovim_find_pattern_in_path};
+pub use path::{PathHost, reovim_find_pattern_in_path};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SearchStat {
@@ -3406,7 +3406,7 @@ impl SearchHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn magic_set(&self) -> bool {
+    pub unsafe fn magic_set(&self) -> bool {
         unsafe {
             crate::options::reovim_magic_isset(
                 (&raw const reovim_option_host).cast::<crate::options::OptionHost>(),
@@ -3414,7 +3414,7 @@ impl SearchHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn history(&self, pat: *mut u8, len: usize) {
+    pub unsafe fn history(&self, pat: *mut u8, len: usize) {
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_add(1, pat, len, true, 0) }
     }
     #[inline]

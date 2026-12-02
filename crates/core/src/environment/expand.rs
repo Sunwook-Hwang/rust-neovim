@@ -212,11 +212,7 @@ pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_expand_env(
-    src: *const u8,
-    dst: *mut u8,
-    capacity: i32,
-) -> usize {
+pub unsafe extern "C" fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
     unsafe { reovim_expand_env_esc(src, dst, capacity, false, false, ptr::null()) }
 }
 

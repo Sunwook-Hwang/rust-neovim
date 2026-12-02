@@ -51,7 +51,7 @@ pub extern "C" fn reovim_get_menu_mode_flag(
 }
 /// # Safety
 /// State snapshot and live Native menu/event services follow show_popupmenu.
-pub(crate) unsafe fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: bool) {
+pub unsafe fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: bool) {
     unsafe {
         let mode = reovim_get_menu_mode(state, active, select, finish);
         if mode == -1 {

@@ -66,7 +66,7 @@ const OPT_VAL_STRING: i32 = 2;
 /// `HLF_E`
 const HLF_E: i32 = 6;
 /// `IOSIZE`
-pub(super) const IOSIZE: usize = 1025;
+pub const IOSIZE: usize = 1025;
 /// `offsetof(buf_T, b_fnum)` (`b_fnum` is `handle`)
 const BUF_FNUM: usize = 0;
 /// `offsetof(buf_T, b_fname)`
@@ -124,7 +124,7 @@ pub(crate) use crate::fileio::retired::{
 };
 use crate::filesystem::operations::os_mkdir_recurse_c as os_mkdir_recurse;
 use crate::runtime_rs::uv::error::UvError;
-pub(super) unsafe fn copy_option_part(
+pub unsafe fn copy_option_part(
     option: *mut *mut u8,
     buf: *mut u8,
     size: usize,

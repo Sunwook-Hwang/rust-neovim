@@ -347,7 +347,7 @@ impl Host {
         &raw mut DO_CLEAR_HIST_TEMP
     }
     #[inline(always)]
-    pub(crate) fn history_off(&self) -> *mut bool {
+    pub fn history_off(&self) -> *mut bool {
         (&raw mut msg_hist_off).cast()
     }
     #[inline(always)]
@@ -415,7 +415,7 @@ impl Host {
         (&raw mut msg_ext_skip_verbose).cast()
     }
     #[inline(always)]
-    pub(crate) fn scroll(&self) -> *mut i32 {
+    pub fn scroll(&self) -> *mut i32 {
         (&raw mut msg_scroll).cast()
     }
     #[inline(always)]
@@ -432,7 +432,7 @@ impl Host {
     }
     #[cfg(not(test))]
     #[inline(always)]
-    pub(crate) fn breaks(&self) -> crate::grapheme::Break {
+    pub fn breaks(&self) -> crate::grapheme::Break {
         utf8proc_grapheme_break_stateful
     }
     #[cfg(test)]
@@ -444,19 +444,19 @@ impl Host {
         test_breaks
     }
     #[inline(always)]
-    pub(crate) fn arabic(&self) -> *const i32 {
+    pub fn arabic(&self) -> *const i32 {
         (&raw const p_arshape).cast()
     }
     #[inline(always)]
-    pub(crate) fn bidi(&self) -> *const i32 {
+    pub fn bidi(&self) -> *const i32 {
         (&raw const p_tbidi).cast()
     }
     #[inline(always)]
-    pub(crate) fn display_flags(&self) -> *const u32 {
+    pub fn display_flags(&self) -> *const u32 {
         (&raw const dy_flags).cast()
     }
     #[inline(always)]
-    pub(crate) fn uhex_mask(&self) -> u32 {
+    pub fn uhex_mask(&self) -> u32 {
         K_OPT_DY_FLAG_UHEX
     }
     #[inline(always)]
@@ -530,11 +530,11 @@ impl Host {
         &raw mut MESSAGE_SHOWMODE_CLEAR
     }
     #[inline(always)]
-    pub(crate) fn scrolled(&self) -> *mut i32 {
+    pub fn scrolled(&self) -> *mut i32 {
         (&raw mut msg_scrolled).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_height(&self) -> *const i64 {
+    pub fn command_height(&self) -> *const i64 {
         (&raw const p_ch).cast()
     }
     #[inline(always)]
@@ -566,7 +566,7 @@ impl Host {
         (&raw mut cmdline_was_last_drawn).cast()
     }
     #[inline(always)]
-    pub(crate) fn file_info(&self) -> *mut bool {
+    pub fn file_info(&self) -> *mut bool {
         (&raw mut need_fileinfo).cast()
     }
     #[inline(always)]
@@ -598,7 +598,7 @@ impl Host {
         &raw mut VERBOSE_DID_OPEN
     }
     #[inline(always)]
-    pub(crate) fn value_control(&self) -> *const crate::value::control::ControlHost {
+    pub fn value_control(&self) -> *const crate::value::control::ControlHost {
         &raw const reovim_value_control_host
     }
     #[inline(always)]
@@ -626,7 +626,7 @@ impl Host {
         &raw const stderr
     }
     #[inline(always)]
-    pub(crate) fn did_out(&self) -> *mut bool {
+    pub fn did_out(&self) -> *mut bool {
         (&raw mut msg_didout).cast()
     }
     #[inline(always)]
@@ -666,7 +666,7 @@ impl Host {
         (&raw mut msg_grid_scroll_discount).cast()
     }
     #[inline(always)]
-    pub(crate) fn rows(&self) -> *const i32 {
+    pub fn rows(&self) -> *const i32 {
         (&raw const Rows).cast()
     }
     #[inline(always)]
@@ -674,7 +674,7 @@ impl Host {
         (&raw mut State).cast()
     }
     #[inline(always)]
-    pub(crate) fn redraw_command(&self) -> *mut bool {
+    pub fn redraw_command(&self) -> *mut bool {
         (&raw mut redraw_cmdline).cast()
     }
     #[inline(always)]
@@ -691,7 +691,7 @@ impl Host {
     }
 
     #[inline(always)]
-    pub(crate) fn did_wait(&self) -> *mut bool {
+    pub fn did_wait(&self) -> *mut bool {
         (&raw mut did_wait_return).cast()
     }
     #[inline(always)]
@@ -715,7 +715,7 @@ impl Host {
         (&raw const exmode_active).cast()
     }
     #[inline(always)]
-    pub(crate) fn quit_more(&self) -> *mut bool {
+    pub fn quit_more(&self) -> *mut bool {
         (&raw mut quit_more).cast()
     }
     #[inline(always)]
@@ -723,7 +723,7 @@ impl Host {
         &raw mut CONFIRM_BUTTONS
     }
     #[inline(always)]
-    pub(crate) fn ruler_column(&self) -> *const i32 {
+    pub fn ruler_column(&self) -> *const i32 {
         (&raw const sc_col).cast()
     }
     #[inline(always)]
@@ -731,7 +731,7 @@ impl Host {
         K_OPT_BO_FLAG_SHELL
     }
     #[inline(always)]
-    pub(crate) fn kept(&self) -> *mut *mut u8 {
+    pub fn kept(&self) -> *mut *mut u8 {
         (&raw mut keep_msg).cast()
     }
     #[inline(always)]
@@ -739,7 +739,7 @@ impl Host {
         &raw mut KEEP_MSG_MORE
     }
     #[inline(always)]
-    pub(crate) fn kept_highlight(&self) -> *mut i32 {
+    pub fn kept_highlight(&self) -> *mut i32 {
         (&raw mut keep_msg_hl_id).cast()
     }
     #[inline(always)]
@@ -759,7 +759,7 @@ impl Host {
         &raw mut CONFIRM_MSG_USED
     }
     #[inline(always)]
-    pub(crate) fn skip_redraw(&self) -> *mut bool {
+    pub fn skip_redraw(&self) -> *mut bool {
         (&raw mut skip_redraw).cast()
     }
     #[inline(always)]
@@ -775,15 +775,15 @@ impl Host {
         (&raw const exiting).cast()
     }
     #[inline(always)]
-    pub(crate) fn error_displayed(&self) -> *mut bool {
+    pub fn error_displayed(&self) -> *mut bool {
         (&raw mut emsg_on_display).cast()
     }
     #[inline(always)]
-    pub(crate) fn error_silent(&self) -> *const i32 {
+    pub fn error_silent(&self) -> *const i32 {
         (&raw const emsg_silent).cast()
     }
     #[inline(always)]
-    pub(crate) fn assert_fails(&self) -> *const bool {
+    pub fn assert_fails(&self) -> *const bool {
         (&raw const in_assert_fails).cast()
     }
     #[inline(always)]
@@ -795,7 +795,7 @@ impl Host {
         MODE_CMDLINE
     }
     #[inline(always)]
-    pub(crate) fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
+    pub fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
         &raw const reovim_mbyte_host
     }
     #[inline(always)]
@@ -815,11 +815,11 @@ impl Host {
         &raw mut MSG_WAIT
     }
     #[inline(always)]
-    pub(crate) fn global_busy(&self) -> *mut i32 {
+    pub fn global_busy(&self) -> *mut i32 {
         (&raw mut global_busy).cast()
     }
     #[inline(always)]
-    pub(crate) fn need_timestamps(&self) -> *const bool {
+    pub fn need_timestamps(&self) -> *const bool {
         (&raw const need_check_timestamps).cast()
     }
     #[inline(always)]
@@ -827,7 +827,7 @@ impl Host {
         IGNORED_KEYS
     }
     #[inline(always)]
-    pub(crate) fn do_redraw(&self) -> *mut bool {
+    pub fn do_redraw(&self) -> *mut bool {
         (&raw mut do_redraw).cast()
     }
     #[inline(always)]
@@ -867,7 +867,7 @@ impl Host {
         (&raw mut emsg_severe).cast()
     }
     #[inline(always)]
-    pub(crate) fn did_error(&self) -> *mut i32 {
+    pub fn did_error(&self) -> *mut i32 {
         (&raw mut did_emsg).cast()
     }
     #[inline(always)]
@@ -899,7 +899,7 @@ impl Host {
         (&raw const p_eb).cast()
     }
     #[inline(always)]
-    pub(crate) fn nowait(&self) -> *mut bool {
+    pub fn nowait(&self) -> *mut bool {
         (&raw mut msg_nowait).cast()
     }
     #[inline(always)]
@@ -949,7 +949,7 @@ impl Host {
         HLF_W
     }
     #[inline(always)]
-    pub(crate) fn io_buffer(&self) -> *mut u8 {
+    pub fn io_buffer(&self) -> *mut u8 {
         (&raw mut IObuff).cast()
     }
     #[inline(always)]
@@ -957,15 +957,15 @@ impl Host {
         IOSIZE
     }
     #[inline(always)]
-    pub(crate) fn error_buffer(&self) -> *mut u8 {
+    pub fn error_buffer(&self) -> *mut u8 {
         (&raw mut MESSAGE_ERROR_BUFFER).cast()
     }
     #[inline(always)]
-    pub(crate) fn multiline_buffer(&self) -> *mut u8 {
+    pub fn multiline_buffer(&self) -> *mut u8 {
         (&raw mut MESSAGE_MULTILINE_BUFFER).cast()
     }
     #[inline(always)]
-    pub(crate) fn multiline_capacity(&self) -> usize {
+    pub fn multiline_capacity(&self) -> usize {
         8192
     }
     #[inline(always)]
@@ -1092,13 +1092,13 @@ msg_wrap!(vim_dialog_yesnoallcancel, reovim_vim_dialog_yesnoallcancel, (kind: i3
 msg_wrap!(vim_dialog_yesnocancel, reovim_vim_dialog_yesnocancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
 msg_wrap!(wait_return, reovim_wait_return, (redraw: i32) -> ());
 
-pub(crate) mod msg {
+pub mod msg {
     use crate::message as m;
     macro_rules! wrap {
         ($($c:ident, $k:ident, ($($a:ident: $t:ty),*) -> $r:ty;)*) => {$(
             /// # Safety
             /// Arguments obey the original `src/nvim/message.c` ABI contract.
-            pub(crate) unsafe extern "C-unwind" fn $c($($a: $t),*) -> $r {
+            pub unsafe extern "C-unwind" fn $c($($a: $t),*) -> $r {
                 unsafe { m::$k($($a,)* (&raw const super::reovim_message_core_host).cast()) }
             }
         )*};

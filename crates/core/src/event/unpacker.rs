@@ -162,7 +162,7 @@ pub struct Field {
 pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
 pub type Host = u8;
 pub(crate) mod unpacker_hf {}
-pub(crate) unsafe fn native_host() -> &'static Host {
+pub unsafe fn native_host() -> &'static Host {
     &super::unpacker_retired::reovim_unpacker_host
 }
 fn nil() -> Object {

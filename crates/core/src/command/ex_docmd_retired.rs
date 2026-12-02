@@ -136,6 +136,28 @@ unsafe fn borrowed(text: *const u8) -> ApiString {
 mod cmds {
     use super::SyncCmdDefs;
     include!(concat!(env!("OUT_DIR"), "/ex_cmds_defs.rs"));
+    // Link stubs for `cargo test -p reovim-state`: these table entries now live in reovim-edit.
+    #[cfg(test)]
+    mod link_test_stubs {
+        #[allow(unused_imports)]
+        use super::*;
+        crate::upcall_link_test_stubs! {
+            ex_abbreviate(*mut core::ffi::c_void);
+            ex_abclear(*mut core::ffi::c_void);
+            ex_changes(*mut core::ffi::c_void);
+            ex_clearjumps(*mut core::ffi::c_void);
+            ex_delmarks(*mut core::ffi::c_void);
+            ex_display(*mut core::ffi::c_void);
+            ex_history(*mut core::ffi::c_void);
+            ex_jumps(*mut core::ffi::c_void);
+            ex_loadkeymap(*mut core::ffi::c_void);
+            ex_map(*mut core::ffi::c_void);
+            ex_mapclear(*mut core::ffi::c_void);
+            ex_marks(*mut core::ffi::c_void);
+            ex_retab(*mut core::ffi::c_void);
+            ex_unmap(*mut core::ffi::c_void);
+        }
+    }
 }
 pub(super) use cmds::{CMDIDXS1, CMDIDXS2, CMDNAMES, COMMAND_COUNT};
 
@@ -866,9 +888,9 @@ unsafe extern "C-unwind" fn mark_get(
         crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(win, buf, fmp.cast(), flags, name).cast()
     }
 }
-pub(super) use crate::foundations::state_retired::entry_may_trigger_modechanged as may_trigger_modechanged;
 pub(super) use crate::search::patterns::retired::entry_do_search as do_search;
 pub(super) use crate::search::patterns::retired::entry_searchit as searchit;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_st_may_trigger_modechanged as may_trigger_modechanged;
 #[inline]
 pub(super) unsafe extern "C-unwind" fn msg_scroll_flush() {
     unsafe {
@@ -1982,7 +2004,7 @@ pub mod normal_native {
         (&raw mut crate::startup::globals_retired::pending_end_reg_executing).cast::<bool>()
     }
     #[inline]
-    pub(crate) fn force_restart() -> *mut bool {
+    pub fn force_restart() -> *mut bool {
         (&raw mut crate::startup::globals_retired::force_restart_edit).cast::<bool>()
     }
     #[inline]
@@ -2599,7 +2621,7 @@ pub(super) unsafe fn mark_move_to(fm: *mut c_void, flags: i32) -> i32 {
 }
 // passb-adapter:end_visual_mode
 #[inline]
-pub(super) unsafe fn end_visual_mode() {
+pub unsafe fn end_visual_mode() {
     unsafe { dn_end_visual_mode() }
 }
 

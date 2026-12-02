@@ -182,7 +182,7 @@ unsafe fn put(file: *mut c_void, w: *mut c_void) -> i32 {
     }
 }
 macro_rules! finish_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
- pub(crate) unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 finish_export!(reovim_fold_visual,()->(),h,{visual()});
 finish_export!(reovim_fold_script_closed,(args:*mut c_void,result:*mut c_void,end:bool)->(),h,{closed(args,result,end)});

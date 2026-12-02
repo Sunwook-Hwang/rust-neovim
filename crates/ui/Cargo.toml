@@ -5,10 +5,11 @@ edition = "2024"
 publish = false
 
 [features]
-steel = ["reovim-state/steel"]
+steel = ["reovim-edit/steel", "reovim-state/steel"]
 exitfree = ["reovim-state/exitfree"]
 selftest = ["reovim-state/selftest"]
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-edit = { path = "../edit" }
 reovim-state = { path = "../state" }

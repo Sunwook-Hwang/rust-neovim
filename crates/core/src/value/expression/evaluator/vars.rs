@@ -1967,6 +1967,6 @@ pub(crate) unsafe fn get_vim_var_list(index: i32) -> *mut List {
     unsafe { reovim_vars_get_list(index, crate::host_tables::var_runtime()) }
 }
 
-pub(crate) unsafe fn set_vim_var_nr(index: i32, value: i64) {
+pub unsafe fn set_vim_var_nr(index: i32, value: i64) {
     unsafe { reovim_vars_set_number(index, value, crate::host_tables::var_runtime()) }
 }

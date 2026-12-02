@@ -738,7 +738,7 @@ impl EvaluatorHost {
         (&raw mut globals_retired::empty_string_option).cast()
     }
     #[inline(always)]
-    pub(crate) fn gc(&self) -> *const gc::GcHost {
+    pub fn gc(&self) -> *const gc::GcHost {
         reovim_gc_host()
     }
     #[inline(always)]
@@ -872,7 +872,7 @@ impl VarRuntimeHost {
         &raw const reovim_evaluator_host
     }
     #[inline(always)]
-    pub(crate) fn user(&self) -> *const userfunc::UserFunctionHost {
+    pub fn user(&self) -> *const userfunc::UserFunctionHost {
         &raw const super::super::userfunc::retired::reovim_user_function_host
     }
     #[inline(always)]

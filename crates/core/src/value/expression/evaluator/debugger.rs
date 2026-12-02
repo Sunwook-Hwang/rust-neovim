@@ -3,7 +3,7 @@
 use super::*;
 use crate::garray::GArray;
 use userfunc::ExCommand;
-pub(crate) mod retired;
+pub mod retired;
 
 #[repr(C)]
 pub struct Entry {

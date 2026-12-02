@@ -2,7 +2,7 @@
 pub mod mouse;
 pub mod plines;
 pub mod retired;
-pub(crate) mod upcall_exports;
+pub mod upcall_exports;
 pub mod hosts {
     #[inline(always)]
     pub fn cursor() -> *const super::CursorHost {

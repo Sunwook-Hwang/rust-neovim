@@ -96,3 +96,12 @@ c!(reovim_upcall_l5e_op_cursor_pos_info, (V));
 c!(reovim_upcall_l5e_op_set_ref_in_opfunc, (N) -> B);
 c!(reovim_upcall_l5e_tf_comp_textwidth, (B) -> N);
 c!(reovim_upcall_l5e_tf_has_format_option, (N) -> B);
+
+/// B6 downcalls defined in `reovim_edit::upcall_exports`.
+mod b6 {
+    use super::V;
+    use crate::upcalls_l5_edit as decls;
+    use reovim_edit::upcall_exports as defs;
+    c!(reovim_upcall_l5e_m_get_global_marks, (V));
+    c!(reovim_upcall_l5e_m_get_buf_local_marks, (V, V));
+}

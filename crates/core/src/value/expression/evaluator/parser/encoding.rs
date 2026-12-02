@@ -1228,4 +1228,4 @@ pub unsafe fn encode_api_objects(
     }
 }
 
-pub(crate) mod retired;
+pub mod retired;

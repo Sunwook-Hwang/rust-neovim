@@ -18,12 +18,13 @@ nvim-main = ["reovim-state/nvim-main"]
 # `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
 alloc-hooks = ["reovim-state/alloc-hooks", "reovim-lua/alloc-hooks"]
 # Embedded Steel scripting core (vendored, see vendor/steel/README.md). Off by default.
-steel = ["reovim-state/steel", "reovim-ui/steel", "reovim-lua/steel", "reovim-runtime/steel", "reovim-lsp-ts/steel", "dep:reovim-steel", "dep:mimalloc"]
+steel = ["reovim-edit/steel", "reovim-state/steel", "reovim-ui/steel", "reovim-lua/steel", "reovim-runtime/steel", "reovim-lsp-ts/steel", "dep:reovim-steel", "dep:mimalloc"]
 # Test-only `vim._rvi_selftest` hooks for the script-callback tests (tests/steel/). Off by default.
 selftest = ["reovim-state/selftest", "reovim-ui/selftest", "reovim-lua/selftest"]
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-edit = { path = "../edit" }
 reovim-lsp-ts = { path = "../lsp-ts" }
 reovim-runtime = { path = "../runtime" }
 reovim-lua = { path = "../lua" }

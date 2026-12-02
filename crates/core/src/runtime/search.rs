@@ -27,7 +27,7 @@ pub(super) struct Search {
 }
 use crate::options::retired::REOVIM_OPTION_HOST;
 
-pub(super) fn native_paths() -> &'static crate::paths::NativePathHost {
+pub fn native_paths() -> &'static crate::paths::NativePathHost {
     crate::paths::native_paths()
 }
 

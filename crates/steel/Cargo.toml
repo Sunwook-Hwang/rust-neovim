@@ -13,6 +13,7 @@ steel = []
 reovim-base = { path = "../base" }
 reovim-lsp-ts = { path = "../lsp-ts", features = ["steel"] }
 reovim-runtime = { path = "../runtime", features = ["steel"] }
+reovim-edit = { path = "../edit", features = ["steel"] }
 reovim-state = { path = "../state", features = ["steel"] }
 reovim-ui = { path = "../ui", features = ["steel"] }
 steel-core = { path = "../../vendor/steel/crates/steel-core", default-features = false, features = ["std", "rvi-minimal"] }

@@ -16,31 +16,31 @@ pub struct NativePathHost(
     #[cfg(test)] pub(super) super::Alpha,
 );
 
-pub(crate) fn native_paths() -> &'static NativePathHost {
+pub fn native_paths() -> &'static NativePathHost {
     &super::retired::reovim_native_path_host
 }
 
-pub(crate) unsafe fn path_tail(path: *const u8) -> *mut u8 {
+pub unsafe fn path_tail(path: *const u8) -> *mut u8 {
     unsafe { native_paths().tail(path) }
 }
 
-pub(crate) unsafe fn path_tail_with_sep(path: *mut u8) -> *mut u8 {
+pub unsafe fn path_tail_with_sep(path: *mut u8) -> *mut u8 {
     unsafe { native_paths().tail_with_sep(path) }
 }
 
-pub(crate) fn is_pathsep(c: i32) -> bool {
+pub fn is_pathsep(c: i32) -> bool {
     native_paths().is_pathsep(c)
 }
 
-pub(crate) unsafe fn add_pathsep(path: *mut u8) -> bool {
+pub unsafe fn add_pathsep(path: *mut u8) -> bool {
     unsafe { native_paths().add_pathsep(path) }
 }
 
-pub(crate) unsafe fn after_pathsep(base: *const u8, end: *const u8) -> bool {
+pub unsafe fn after_pathsep(base: *const u8, end: *const u8) -> bool {
     unsafe { native_paths().after_separator(base, end) }
 }
 
-pub(crate) unsafe fn full_name_save(path: *const u8, force: bool) -> *mut u8 {
+pub unsafe fn full_name_save(path: *const u8, force: bool) -> *mut u8 {
     unsafe { native_paths().full_name(path, force) }
 }
 
@@ -176,7 +176,7 @@ impl NativePathHost {
         unsafe { super::resolve::reovim_path_fix_name(name, self.platform()) }
     }
 
-    pub(crate) unsafe fn expand_wildcards(
+    pub unsafe fn expand_wildcards(
         &self,
         count: i32,
         patterns: *mut *mut u8,

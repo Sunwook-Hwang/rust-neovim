@@ -101,7 +101,7 @@ pub(crate) fn should_skip_nowait_poll_at(now_ns: u64, last_ns: u64, wake_pending
 /// `uv_run(UV_RUN_NOWAIT)` because we already polled within `NOWAIT_POLL_COALESCE_NS` and no
 /// cross-thread wakeup has been scheduled since.
 #[inline]
-pub(crate) fn can_skip_nowait_poll(now_ns: u64) -> bool {
+pub fn can_skip_nowait_poll(now_ns: u64) -> bool {
     should_skip_nowait_poll_at(
         now_ns,
         LAST_POLL_NS.load(Ordering::Relaxed),

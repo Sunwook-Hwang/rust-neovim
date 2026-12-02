@@ -13,7 +13,7 @@ pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as ge
 
 const MSG: *const crate::message::Host =
     &raw const crate::decoration_provider::reovim_message_core_host;
-pub(super) unsafe fn msg_start() {
+pub unsafe fn msg_start() {
     unsafe { crate::message::reovim_msg_start(MSG) }
 }
 pub(super) unsafe fn msg_clr_eos() {

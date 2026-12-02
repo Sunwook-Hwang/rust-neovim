@@ -5,7 +5,7 @@ pub mod retired;
 use super::*;
 use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
-pub(crate) unsafe fn isprintc_direct(c: i32) -> bool {
+pub unsafe fn isprintc_direct(c: i32) -> bool {
     unsafe {
         if c < 0x100 {
             c > 0
@@ -17,7 +17,7 @@ pub(crate) unsafe fn isprintc_direct(c: i32) -> bool {
     }
 }
 #[inline]
-pub(crate) unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
+pub unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) }
 }
 #[inline]

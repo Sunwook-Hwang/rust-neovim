@@ -186,7 +186,7 @@ unsafe fn strerror(errnum: c_int) -> *const c_char {
 }
 
 // Constants verified against macOS arm64 Neovim C headers.
-pub(super) const IOSIZE: usize = 1025;
+pub const IOSIZE: usize = 1025;
 const MAXPATHL: usize = 4096;
 pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
 pub const HLF_SPB: i32 = 37;

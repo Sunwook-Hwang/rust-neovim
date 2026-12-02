@@ -461,7 +461,7 @@ impl SearchHost {
         &raw mut saved_last_idx
     }
     #[inline(always)]
-    pub(crate) fn no_smartcase(&self) -> *mut bool {
+    pub fn no_smartcase(&self) -> *mut bool {
         (&raw mut globals::no_smartcase).cast()
     }
     #[inline(always)]
@@ -533,7 +533,7 @@ impl SearchHost {
         (&raw const globals::p_ic).cast()
     }
     #[inline(always)]
-    pub(crate) fn smartcase(&self) -> *const i32 {
+    pub fn smartcase(&self) -> *const i32 {
         (&raw const globals::p_scs).cast()
     }
     #[inline(always)]

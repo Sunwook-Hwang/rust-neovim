@@ -97,7 +97,7 @@ const MAXCOL: i32 = 0x7fffffff;
 #[path = "marks_retired.rs"]
 pub mod retired;
 #[path = "edit_upcall_exports.rs"]
-pub(crate) mod upcall_exports;
+pub mod upcall_exports;
 
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {

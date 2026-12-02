@@ -448,7 +448,7 @@ impl ExceptionHost {
         (&raw mut crate::startup::globals_retired::current_exception).cast::<*mut c_void>()
     }
     #[inline(always)]
-    pub(crate) fn thrown(&self) -> *mut bool {
+    pub fn thrown(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::did_throw).cast::<bool>()
     }
     #[inline(always)]
@@ -617,7 +617,7 @@ impl LifecycleHost {
         reovim_exception_verbose_leave
     }
     #[inline(always)]
-    pub(crate) fn internal_error(&self) -> unsafe extern "C-unwind" fn(*const u8) {
+    pub fn internal_error(&self) -> unsafe extern "C-unwind" fn(*const u8) {
         reovim_exception_internal_error
     }
     #[inline(always)]
@@ -636,7 +636,7 @@ impl LifecycleHost {
 
 impl PendingHost {
     #[inline(always)]
-    pub(crate) fn lifecycle(&self) -> *const LifecycleHost {
+    pub fn lifecycle(&self) -> *const LifecycleHost {
         &raw const reovim_ex_lifecycle_host
     }
     #[inline(always)]

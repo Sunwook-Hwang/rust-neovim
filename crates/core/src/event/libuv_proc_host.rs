@@ -17,6 +17,6 @@ pub(crate) mod libuv_proc_hf {
     }
 }
 pub(crate) use super::libuv_proc::retired::{reovim_libuv_is_cmd, reovim_libuv_to_env};
-pub(crate) unsafe fn native_host() -> &'static Host {
+pub unsafe fn native_host() -> &'static Host {
     &super::libuv_proc::retired::reovim_libuv_proc_host
 }

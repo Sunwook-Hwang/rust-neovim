@@ -181,3 +181,17 @@ c!(reovim_upcall_l5i_h_get_array, (u8, *mut *mut N, *mut *mut N) -> V);
 c!(reovim_upcall_l5i_buf_open_scriptin, (*mut u8) -> B);
 c!(reovim_upcall_l5i_buf_close_all_scripts, ());
 c!(reovim_upcall_l5i_os_input_start, ());
+
+/// B6 downcalls defined in `reovim_edit::upcall_exports`.
+mod b6 {
+    use super::{B, N, V};
+    use crate::upcalls_l5_input as decls;
+    use reovim_edit::upcall_exports as defs;
+    c!(reovim_upcall_l5i_nm_op_pending, () -> B);
+    c!(reovim_upcall_l5i_st_virtual_active, (V) -> B);
+    c!(reovim_upcall_l5i_st_get_mode, (*mut u8));
+    c!(reovim_upcall_l5i_tui_input_timeout, (V));
+    c!(reovim_upcall_l5i_tui_bg_query_timeout, (V));
+    c!(reovim_upcall_l5i_st_get_was_safe_state, () -> B);
+    c!(reovim_upcall_l5i_h_get_history_arg, (V, N) -> *mut u8);
+}

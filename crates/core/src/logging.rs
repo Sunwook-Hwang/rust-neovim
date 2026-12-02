@@ -12,7 +12,7 @@ use crate::{
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 use reovim_base::logging_records as records;
-pub(crate) mod retired;
+pub mod retired;
 mod retired_prep;
 use reovim_base::logging_trace as trace;
 

@@ -21,7 +21,7 @@ macro_rules! e {
     ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
         #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
+        pub unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
             // SAFETY: Caller obeys target L5 edit ABI contract; static host is a singleton.
             unsafe { $b }
         }
@@ -29,7 +29,7 @@ macro_rules! e {
     ($n:ident, ($($a:ident : $t:ty),* $(,)?), $b:expr) => {
         #[unsafe(export_name = stringify!($n))]
         #[allow(unused_unsafe, clippy::too_many_arguments)]
-        pub(crate) unsafe extern "C-unwind" fn $n($($a: $t),*) {
+        pub unsafe extern "C-unwind" fn $n($($a: $t),*) {
             // SAFETY: Caller obeys target L5 edit ABI contract; static host is a singleton.
             unsafe { $b }
         }

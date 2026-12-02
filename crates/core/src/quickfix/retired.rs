@@ -57,7 +57,7 @@ pub(super) use crate::value::typval_retired::{
 pub(super) use crate::value::window::retired::check_lnums;
 
 #[inline]
-pub(super) unsafe fn internal_error(where_: *const u8) {
+pub unsafe fn internal_error(where_: *const u8) {
     unsafe { reovim_internal_error(where_, &raw const reovim_message_core_host) }
 }
 #[inline]
@@ -135,7 +135,7 @@ pub(super) unsafe fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(arg.cast(), eap.cast()).cast() }
 }
 
-pub(super) const IOSIZE: usize = 1025;
+pub const IOSIZE: usize = 1025;
 const OPT_VAL_STRING: i32 = 2;
 pub(super) const OPT_LOCAL: i32 = 2;
 use crate::options::ids::K_OPT_FILETYPE;

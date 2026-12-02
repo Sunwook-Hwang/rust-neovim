@@ -17,7 +17,7 @@ mod direct;
 pub mod initial;
 pub mod lifecycle;
 pub mod lookup;
-pub(crate) mod option_retired;
+pub mod option_retired;
 mod refs;
 pub mod retired;
 pub mod startup;
@@ -4076,7 +4076,7 @@ impl OptionHost {
     }
 }
 
-pub(crate) unsafe fn copy_option_part(
+pub unsafe fn copy_option_part(
     option: *mut *mut u8,
     buffer: *mut u8,
     capacity: usize,

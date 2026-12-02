@@ -2,12 +2,12 @@
 use core::ptr;
 mod compare;
 mod expand;
-pub(crate) mod file_search;
+pub mod file_search;
 mod generate;
 mod identity;
 mod native;
 pub use native::NativePathHost;
-pub(crate) use native::{
+pub use native::{
     add_pathsep, after_pathsep, full_name_save, is_pathsep, native_paths, path_tail,
     path_tail_with_sep,
 };

@@ -364,7 +364,6 @@ pub(super) unsafe fn re_multiline(prog: *const crate::regex::Prog) -> i32 {
 pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
 
 pub(super) use crate::autocmd::retired::augroup_exists;
-pub(super) use crate::foundations::cmdhist_retired::entry_add_to_history as add_to_history;
 pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
 #[cfg(any(target_os = "macos", windows))]
 use crate::paths::retired::entry_path_fix_case as path_fix_case;
@@ -375,6 +374,7 @@ pub(super) use crate::storage::buffer_retired::bt_help;
 pub(super) use crate::storage::memline::native::makeswapname;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_dig_get_for_char as get_digraph_for_char;
+pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_h_add as add_to_history;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;

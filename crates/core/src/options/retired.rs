@@ -265,7 +265,7 @@ pub(crate) unsafe extern "C" fn set_context_in_autocmd(
 ) -> *mut u8 {
     unsafe { crate::autocmd::retired::set_context_in_autocmd(a0, a1, a2) }
 }
-pub(crate) unsafe extern "C" fn xmalloc(a0: usize) -> *mut u8 {
+pub unsafe extern "C" fn xmalloc(a0: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(a0).cast() }
 }
 pub(crate) unsafe extern "C" fn last_search_pattern() -> *mut u8 {
@@ -322,7 +322,7 @@ pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_ch
 pub(crate) unsafe extern "C" fn ptr2cells(a0: *const u8) -> i32 {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(a0) }
 }
-pub(crate) unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
+pub unsafe extern "C" fn rem_backslash(a0: *const u8) -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(a0) }
 }
 pub(crate) unsafe extern "C" fn set_context_for_expression(
@@ -345,7 +345,7 @@ pub(crate) unsafe extern "C" fn transchar(a0: i32) -> *mut u8 {
 pub(crate) unsafe extern "C" fn u_undo_and_forget(a0: i32, a1: bool) -> bool {
     unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_u_undo_and_forget(a0, a1) }
 }
-pub(crate) unsafe extern "C" fn vim_isprintc(a0: i32) -> bool {
+pub unsafe extern "C" fn vim_isprintc(a0: i32) -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc(a0) }
 }
 pub unsafe extern "C" fn vim_iswordc(a0: i32) -> bool {
@@ -354,7 +354,7 @@ pub unsafe extern "C" fn vim_iswordc(a0: i32) -> bool {
 pub(crate) unsafe extern "C" fn vim_strsize(a0: *const u8) -> i32 {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_strsize(a0) }
 }
-pub(crate) unsafe extern "C" fn aborting() -> bool {
+pub unsafe extern "C" fn aborting() -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() }
 }
 pub(crate) use crate::options::option_retired::c_csh_like_shell as csh_like_shell;
@@ -1638,7 +1638,7 @@ pub(crate) unsafe extern "C" fn expand_environment(
     }
 }
 /// `_(text)`: the build has no libintl, so `_()` is the identity.
-pub(crate) unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
+pub unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
     text
 }
 /// `SOURCING_LNUM`: `es_lnum` (offset 0 of the 32-byte `estack_T`) of the top
@@ -2344,7 +2344,7 @@ pub(crate) unsafe extern "C" fn get_listchars_name(context: *mut c_void, index: 
 
 impl OptionHost {
     #[inline(always)]
-    pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
+    pub fn windows(&self) -> *const crate::value::window::WindowHost {
         (&raw const REOVIM_WINDOW_HOST).cast()
     }
     #[inline(always)]
@@ -2366,7 +2366,7 @@ impl OptionHost {
         (&raw mut breakat_flags).cast()
     }
     #[inline(always)]
-    pub(crate) fn keymodel_start(&self) -> *mut bool {
+    pub fn keymodel_start(&self) -> *mut bool {
         (&raw mut km_startsel).cast()
     }
     #[inline(always)]
@@ -2396,11 +2396,11 @@ impl OptionHost {
         ((&raw mut magic_overruled).cast_const()).cast()
     }
     #[inline(always)]
-    pub(crate) fn state(&self) -> *const i32 {
+    pub fn state(&self) -> *const i32 {
         (&raw mut State).cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn global_scrolloff(&self) -> *const i64 {
+    pub fn global_scrolloff(&self) -> *const i64 {
         ((&raw mut p_so).cast_const()).cast()
     }
     #[inline(always)]
@@ -2529,7 +2529,7 @@ impl OptionHost {
         (&raw const p_fic).cast()
     }
     #[inline(always)]
-    pub(crate) fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
+    pub fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
         (&raw const reovim_mbyte_host).cast()
     }
     #[inline(always)]
@@ -2650,7 +2650,7 @@ impl OptionHost {
         STAR_LITERAL_CONTEXTS.as_ptr()
     }
     #[inline(always)]
-    pub(crate) fn completion_error_off(&self) -> *mut i32 {
+    pub fn completion_error_off(&self) -> *mut i32 {
         (&raw mut emsg_off).cast()
     }
     #[inline(always)]
@@ -2683,7 +2683,7 @@ impl OptionHost {
         (&raw mut p_paste).cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdline_no_abbreviation(&self) -> *const bool {
+    pub fn cmdline_no_abbreviation(&self) -> *const bool {
         ((&raw mut no_abbr).cast_const()).cast()
     }
     #[inline(always)]
@@ -2883,7 +2883,7 @@ impl OptionHost {
         (&raw mut mod_mask).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdline_allow_reverse(&self) -> *const i32 {
+    pub fn cmdline_allow_reverse(&self) -> *const i32 {
         ((&raw mut p_ari).cast_const()).cast()
     }
     #[inline(always)]

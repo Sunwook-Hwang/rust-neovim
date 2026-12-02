@@ -376,7 +376,7 @@ impl OptionHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn arena_dict(&self, arena: *mut c_void, size: usize) -> ApiDict {
+    pub unsafe fn arena_dict(&self, arena: *mut c_void, size: usize) -> ApiDict {
         unsafe {
             crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_option_arena_dict(
                 arena.cast(),
@@ -562,11 +562,11 @@ impl OptionHost {
         unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_check_clear() }
     }
     #[inline]
-    pub(crate) unsafe fn fuzzy_string_match(&self, text: *mut u8, pattern: *const u8) -> i32 {
+    pub unsafe fn fuzzy_string_match(&self, text: *mut u8, pattern: *const u8) -> i32 {
         unsafe { crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str(text, pattern) }
     }
     #[inline]
-    pub(crate) unsafe fn fuzzy_string_convert(
+    pub unsafe fn fuzzy_string_convert(
         &self,
         fuzzy: *mut crate::value::abi_types::FuzzyString,
         matches: *mut *mut *mut u8,
@@ -1357,7 +1357,7 @@ impl OptionHost {
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_flags(b) }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_is_changed(&self) -> bool {
+    pub unsafe fn buffer_is_changed(&self) -> bool {
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_current_changed() }
     }
     #[inline]
@@ -1592,7 +1592,7 @@ impl OptionHost {
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_rename(name.cast_mut()) }
     }
     #[inline]
-    pub(crate) unsafe fn cmdline_arena_alloc(
+    pub unsafe fn cmdline_arena_alloc(
         &self,
         arena: *mut crate::script::api_object::UiArena,
         size: usize,

@@ -3,7 +3,7 @@
 // Native callbacks can change the interrupt flag through raw host pointers.
 #![allow(clippy::while_immutable_condition)]
 pub mod buffer;
-pub(crate) mod upcall_exports;
+pub mod upcall_exports;
 pub mod hosts {
     #[inline(always)]
     pub fn input() -> *const super::InputHost {

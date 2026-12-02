@@ -472,4 +472,4 @@ pub unsafe extern "C" fn reovim_f_searchpairpos(args: *mut Value, result: *mut V
 }
 
 #[path = "search_builtins_funcs_retired.rs"]
-pub(crate) mod search_builtins_funcs_retired;
+pub mod search_builtins_funcs_retired;

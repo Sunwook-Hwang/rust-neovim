@@ -199,7 +199,7 @@ pub mod channel_hf {
         ]
     }
 }
-pub(crate) unsafe fn native_host() -> &'static Host {
+pub unsafe fn native_host() -> &'static Host {
     &retired::reovim_channel_host
 }
 fn arena() -> Arena {

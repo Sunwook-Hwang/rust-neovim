@@ -14,7 +14,7 @@ pub use command::{message_host, reovim_call_shell, reovim_text_gettext};
 ///
 /// # Safety
 /// `p` must point to a NUL-terminated UTF-8 byte string while the message host is live.
-pub(crate) unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
+pub unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
     // SAFETY: caller guarantees `p` is NUL-terminated and the global message host is live.
     unsafe {
         let m = &*message_host();

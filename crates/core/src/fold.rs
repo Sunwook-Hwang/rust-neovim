@@ -43,7 +43,7 @@ impl Host {
         (&raw const crate::startup::globals_retired::State).cast()
     }
     #[inline(always)]
-    pub(crate) fn invalid(&self) -> usize {
+    pub fn invalid(&self) -> usize {
         W_FOLDINVALID
     }
     #[inline(always)]
@@ -51,7 +51,7 @@ impl Host {
         W_P_FDM
     }
     #[inline(always)]
-    pub(crate) fn enabled(&self) -> usize {
+    pub fn enabled(&self) -> usize {
         W_P_FEN
     }
 }
@@ -505,7 +505,7 @@ pub struct ControlHost(pub u8);
 
 impl ControlHost {
     #[inline(always)]
-    pub(crate) fn tree(&self) -> *const Host {
+    pub fn tree(&self) -> *const Host {
         &raw const retired::reovim_fold_host
     }
     #[inline(always)]
@@ -533,7 +533,7 @@ impl ControlHost {
         &raw const retired::prev_lnum_lvl
     }
     #[inline(always)]
-    pub(crate) fn foldlevel(&self) -> usize {
+    pub fn foldlevel(&self) -> usize {
         retired::W_P_FDL
     }
 }
@@ -718,7 +718,7 @@ pub struct QueryHost(pub u8);
 
 impl QueryHost {
     #[inline(always)]
-    pub(crate) fn control(&self) -> *const ControlHost {
+    pub fn control(&self) -> *const ControlHost {
         &raw const retired::reovim_fold_control_host
     }
     #[inline(always)]

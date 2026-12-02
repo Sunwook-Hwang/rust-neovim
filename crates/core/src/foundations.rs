@@ -6,6 +6,3 @@ pub mod map_retired;
 
 pub use reovim_base::garray_retired;
 pub use reovim_base::memory_retired;
-
-pub(crate) mod cmdhist_retired;
-pub mod state_retired;

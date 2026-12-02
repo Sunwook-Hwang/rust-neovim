@@ -178,7 +178,7 @@ macro_rules! kernel {
     ($name:ident, $export:ident, ($host:ident: *const ValueHost $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
         // Preserve the existing C operation's argument contract.
         #[allow(clippy::too_many_arguments, unused_variables)]
-        unsafe fn $name($host: &ValueHost, $($arg: $ty),*) -> $ret $body
+        pub unsafe fn $name($host: &ValueHost, $($arg: $ty),*) -> $ret $body
         /// # Safety
         /// host is non-NULL and immutable during the call. Other arguments follow the pinned C contract.
         pub unsafe extern "C" fn $export($host: *const ValueHost, $($arg: $ty),*) -> $ret {
@@ -191,7 +191,7 @@ macro_rules! kernel_abi {
     ($name:ident, $export:ident, ($host:ident: *const ValueHost $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
         // Preserve the existing C operation's argument contract.
         #[allow(clippy::too_many_arguments)]
-        unsafe fn $name($host: &ValueHost, $($arg: $ty),*) -> $ret $body
+        pub unsafe fn $name($host: &ValueHost, $($arg: $ty),*) -> $ret $body
         /// # Safety
         /// host is non-NULL and immutable during the call. Other arguments follow the pinned C contract.
         #[unsafe(no_mangle)]
@@ -224,7 +224,7 @@ unsafe fn item_alloc(_host: &ValueHost) -> *mut ListItem {
     unsafe { crate::allocation::xmalloc(size_of::<ListItem>()).cast() }
 }
 #[inline]
-unsafe fn duplicate(_host: &ValueHost, s: *const u8, n: usize) -> *mut u8 {
+pub unsafe fn duplicate(_host: &ValueHost, s: *const u8, n: usize) -> *mut u8 {
     // SAFETY: readable source of n bytes, disjoint new allocation with a terminator.
     unsafe {
         let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
@@ -1758,24 +1758,6 @@ pub mod expression;
 pub mod mbyte;
 
 pub mod buffer;
-
-pub mod marks;
-
-pub mod indent;
-
-pub mod indent_options;
-
-pub mod textformat;
-
-pub mod normal_events;
-pub mod normal_mode;
-
-pub mod operators;
-
-pub mod cindent;
-
-pub mod textobject;
-pub mod textobject_retired;
 
 pub mod window;
 

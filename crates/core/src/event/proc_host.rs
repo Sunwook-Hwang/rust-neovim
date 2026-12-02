@@ -62,6 +62,6 @@ pub(crate) mod proc_hf {
         (&raw mut crate::startup::globals_retired::ui_client_exit_status).cast()
     }
 }
-pub(crate) unsafe fn native_host() -> &'static Host {
+pub unsafe fn native_host() -> &'static Host {
     &super::libuv_proc::retired::reovim_proc_host
 }

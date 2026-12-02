@@ -43,7 +43,11 @@ use core::{ffi::c_void, ptr};
 
 // The getters the generic-completion table names that live in other files.
 use crate::autocmd::retired::{expand_get_augroup_name, expand_get_event_name};
-use crate::foundations::cmdhist_retired::entry_get_history_arg as get_history_arg;
+/// `get_history_arg` lives in L5 `cmdhist_retired`; the table slot needs a C-ABI function.
+unsafe extern "C" fn get_history_arg(xp: *mut c_void, idx: i32) -> *mut u8 {
+    // SAFETY: Same contract as the C `get_history_arg`; the L5 shim forwards both arguments.
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_h_get_history_arg(xp, idx) }
+}
 use crate::profile_retired::get_profile_name;
 use crate::signs::retired::get_sign_name;
 use crate::syntax::{

@@ -1,6 +1,6 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
-pub(crate) mod retired;
+pub mod retired;
 pub const BUF_VARS: usize = 11160;
 pub type BufferHost = u8;
 trait BufferOps {

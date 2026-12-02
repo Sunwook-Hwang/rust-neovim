@@ -47,7 +47,7 @@ impl LifecycleHost {
         (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
     }
     #[inline(always)]
-    pub(crate) fn undo(&self) -> *const crate::storage::undo::UndoHost {
+    pub fn undo(&self) -> *const crate::storage::undo::UndoHost {
         &raw const crate::storage::undo::retired::reovim_storage_undo_host
     }
     #[inline(always)]

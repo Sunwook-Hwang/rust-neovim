@@ -64,15 +64,15 @@ unsafe fn check_chars_options() -> *const u8 {
     }
 }
 use crate::environment::access::reovim_os_getenv_noalloc as os_getenv_noalloc;
-pub(crate) use crate::foundations::state_retired::entry_virtual_active as virtual_active;
-pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
+pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
+pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
 unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
     unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
 }
 use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc_tab as vim_iswordc_tab;
-pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
+pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
 
 const WIN_W_BUFFER: usize = 8;
 const WIN_W_CURSOR: usize = 136;
@@ -87,7 +87,7 @@ const KS_SPECIAL: i32 = 254;
 const KE_FILLER: i32 = 88;
 const UTF8PROC_CASEFOLD: i32 = 1024;
 const MAXCOL: i32 = i32::MAX;
-pub(crate) const IOSIZE: usize = 1025;
+pub const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
 
 #[cfg(target_os = "macos")]
@@ -1385,7 +1385,7 @@ pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) ->
     }
 }
 
-pub(crate) fn pack_unicode_property(raw: u32) -> u32 {
+pub fn pack_unicode_property(raw: u32) -> u32 {
     (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
 }
 

@@ -2235,7 +2235,7 @@ mod consts;
 mod direct;
 pub mod eval_retired;
 pub mod frame;
-pub(crate) mod retired;
+pub mod retired;
 pub use consts::*;
 mod refs;
 pub use frame::{
@@ -2258,7 +2258,7 @@ pub(crate) use frame::reovim_ExpandBufnames;
 
 pub(crate) use frame::reovim_free_buf_options;
 
-pub(crate) use frame::reovim_buf_valid;
+pub use frame::reovim_buf_valid;
 
 pub use frame::{
     reovim_buf_clear, reovim_buf_set_name, reovim_buflist_add, reovim_buflist_findnr,
@@ -2333,9 +2333,9 @@ pub use frame::reovim_win_new_screensize;
 
 pub use frame::{reovim_buf_hide, reovim_curbuf_reusable, reovim_maketitle};
 
-pub(crate) use frame::{reovim_goto_tabpage, reovim_may_trigger_win_scrolled_resized};
+pub use frame::{reovim_goto_tabpage, reovim_may_trigger_win_scrolled_resized};
 
-pub(crate) use frame::reovim_win_check_anchored_floats;
+pub use frame::reovim_win_check_anchored_floats;
 
 pub(crate) use frame::reovim_win_float_update_statusline;
 
@@ -2392,7 +2392,7 @@ pub use frame::reovim_wipe_buffer;
 
 pub(crate) use frame::reovim_swbuf_goto_win_with_buf;
 
-pub(crate) use frame::reovim_buflist_getfile;
+pub use frame::reovim_buflist_getfile;
 
 pub(crate) use frame::reovim_setfname;
 

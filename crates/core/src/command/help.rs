@@ -1,5 +1,5 @@
 //! Help subjects, windows and translated tag generation.
-pub(crate) mod retired;
+pub mod retired;
 use super::ranges::{Exarg, RangeHost};
 use crate::ffi::libc_ext::fprintf;
 use crate::{

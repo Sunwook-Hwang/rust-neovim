@@ -7,7 +7,7 @@ mod strings_retired_prep;
 
 /// # Safety
 /// `s` must point to a NUL-terminated string.
-pub(crate) unsafe fn vim_strsize(s: *const u8) -> i32 {
+pub unsafe fn vim_strsize(s: *const u8) -> i32 {
     // SAFETY: caller guarantees `s` is NUL-terminated and host/option statics are initialized.
     unsafe {
         let m = &*crate::os_shell::message_host();

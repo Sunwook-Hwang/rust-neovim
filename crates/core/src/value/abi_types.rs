@@ -46,8 +46,8 @@ pub struct SearchPattern {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct MarkView {
-    pub(crate) top_offset: i32,
-    pub(crate) skipcol: i32,
+    pub top_offset: i32,
+    pub skipcol: i32,
 }
 
 #[repr(C)]
@@ -55,9 +55,9 @@ pub struct MarkView {
 pub struct Mark {
     pub position: Position,
     pub number: i32,
-    pub(crate) timestamp: u64,
-    pub(crate) view: MarkView,
-    pub(crate) additional: *mut c_void,
+    pub timestamp: u64,
+    pub view: MarkView,
+    pub additional: *mut c_void,
 }
 
 #[repr(C)]
@@ -400,15 +400,15 @@ pub struct Commands {
     pub capacity: usize,
     pub items: *mut Command,
 }
-pub(crate) const B_P_AI: usize = 10108;
-pub(crate) const B_P_LISP: usize = 10544;
-pub(crate) const B_P_PI: usize = 10600;
-pub(crate) const B_P_TS: usize = 10696;
-pub(crate) const B_P_VTS_ARRAY: usize = 10784;
+pub const B_P_AI: usize = 10108;
+pub const B_P_LISP: usize = 10544;
+pub const B_P_PI: usize = 10600;
+pub const B_P_TS: usize = 10696;
+pub const B_P_VTS_ARRAY: usize = 10784;
 
-pub(crate) const BUFFER_CHARTAB: usize = 5592;
-pub(crate) const W_VALID_CURSOR: usize = 544;
-pub(crate) const W_BOTFILL: usize = 380;
+pub const BUFFER_CHARTAB: usize = 5592;
+pub const W_VALID_CURSOR: usize = 544;
+pub const W_BOTFILL: usize = 380;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -440,7 +440,7 @@ pub struct BlockDefinition {
     pub remaining_fields: [i32; 10],
 }
 
-pub(crate) const LINE_COUNT_OFFSET: usize = 8;
+pub const LINE_COUNT_OFFSET: usize = 8;
 
 #[repr(C)]
 pub struct FuzzyString {

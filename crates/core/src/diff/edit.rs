@@ -189,7 +189,7 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_mark_adjust(
+pub unsafe extern "C" fn reovim_diff_mark_adjust(
     buf: *mut c_void,
     first: i32,
     last: i32,

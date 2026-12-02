@@ -40,15 +40,15 @@ pub struct ChangeHost(pub u8);
 
 impl ChangeHost {
     #[inline(always)]
-    pub(crate) fn views(&self) -> *const views::ViewHost {
+    pub fn views(&self) -> *const views::ViewHost {
         &raw const retired::reovim_storage_view_host
     }
     #[inline(always)]
-    pub(crate) fn options(&self) -> *const crate::options::OptionHost {
+    pub fn options(&self) -> *const crate::options::OptionHost {
         crate::host_tables::option()
     }
     #[inline(always)]
-    pub(crate) fn memline(&self) -> *const MemlineHost {
+    pub fn memline(&self) -> *const MemlineHost {
         (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast()
     }
     #[inline(always)]
@@ -56,7 +56,7 @@ impl ChangeHost {
         (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST).cast()
     }
     #[inline(always)]
-    pub(crate) fn buffer(&self) -> *const BufferHost {
+    pub fn buffer(&self) -> *const BufferHost {
         (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast()
     }
     #[inline(always)]
@@ -64,7 +64,7 @@ impl ChangeHost {
         (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
     }
     #[inline(always)]
-    pub(crate) fn mbyte(&self) -> *const MbyteHost {
+    pub fn mbyte(&self) -> *const MbyteHost {
         (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast()
     }
     #[inline(always)]
@@ -84,7 +84,7 @@ impl ChangeHost {
         (&raw const crate::startup::globals_retired::curbuf_splice_pending).cast()
     }
     #[inline(always)]
-    pub(crate) fn delcombine(&self) -> *const i32 {
+    pub fn delcombine(&self) -> *const i32 {
         (&raw const crate::startup::globals_retired::p_deco).cast()
     }
     #[inline(always)]
@@ -92,7 +92,7 @@ impl ChangeHost {
         (&raw const crate::startup::globals_retired::restart_edit).cast()
     }
     #[inline(always)]
-    pub(crate) fn undo(&self) -> *const super::undo::UndoHost {
+    pub fn undo(&self) -> *const super::undo::UndoHost {
         (&raw const crate::storage::undo::retired::reovim_storage_undo_host).cast()
     }
     #[inline(always)]

@@ -3,7 +3,7 @@
 pub(crate) use descriptors::reovim_os_set_cloexec;
 #[cfg(windows)]
 pub(crate) use descriptors::translate_sys_error;
-pub(crate) use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_os_open};
+pub use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_os_open};
 pub(crate) use reovim_base::filesystem_attributes as attributes;
 pub use reovim_storage::filesystem_buffered as buffered;
 pub use reovim_storage::filesystem_descriptors as descriptors;

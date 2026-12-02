@@ -43,7 +43,7 @@ unsafe fn wait_return(redraw: i32) {
     unsafe { reovim_wait_return(redraw, message_host()) }
 }
 
-pub(crate) unsafe fn getout(exitval: i32) -> ! {
+pub unsafe fn getout(exitval: i32) -> ! {
     unsafe {
         debug_assert!(super::ui_client_channel_id() == 0);
         let exitval = reovim_getout(exitval);

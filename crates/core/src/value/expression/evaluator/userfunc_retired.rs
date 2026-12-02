@@ -50,7 +50,7 @@ pub(super) use crate::value::expression::evaluator::retired::last_set_msg;
 
 use crate::value::expression::evaluator::debugger::retired::entry_dbg_breakpoint as dbg_breakpoint;
 
-pub(crate) const IOSIZE: usize = 1025;
+pub const IOSIZE: usize = 1025;
 pub(crate) const DO_NOT_FREE_CNT: i32 = 1073741823;
 pub(crate) const LUA_NOREF: i32 = -2;
 const EVENT_FUNCUNDEFINED: i32 = 68;

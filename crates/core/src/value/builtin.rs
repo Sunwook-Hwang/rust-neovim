@@ -113,13 +113,13 @@ builtin!(reovim_builtin_state, (h, args, ret), {
         ptr::null()
     };
     use crate::value::expression::evaluator::lifecycle;
-    if !(crate::input::buffer::reovim_stuff_empty(crate::input::hosts::input_buffer())
+    if !(crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
         && *h.typebuf_length() == 0
         && crate::value::expression::evaluator::funcs_retired::native::using_script() == 0)
     {
         state_char(h, array, include, b'm');
     }
-    if crate::value::normal_mode::reovim_op_pending(crate::input::hosts::normal_mode()) {
+    if crate::upcalls_l5_input::reovim_upcall_l5i_nm_op_pending() {
         state_char(h, array, include, b'o');
     }
     if *h.autocmd_busy() {
@@ -379,21 +379,14 @@ unsafe fn mark_dictionary(h: &BuiltinHost, list: *mut List, mark: *const c_void,
 builtin!(reovim_builtin_getmarklist, (h, args, ret), {
     let list = reovim_tv_list_alloc_ret(h.values(), ret, -3);
     if (*args).kind == UNKNOWN {
-        crate::value::marks::reovim_get_global_marks(
-            list,
-            (&raw const crate::value::marks::retired::reovim_mark_host),
-        );
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_global_marks(list.cast());
         return;
     }
     let buffer = builtin_funcs_retired::reovim_builtin_find_buffer(args, false);
     if buffer.is_null() {
         return;
     }
-    crate::value::marks::reovim_get_buf_local_marks(
-        buffer,
-        list,
-        (&raw const crate::value::marks::retired::reovim_mark_host),
-    );
+    crate::upcalls_l5_edit::reovim_upcall_l5e_m_get_buf_local_marks(buffer, list.cast());
 });
 builtin!(reovim_builtin_getjumplist, (h, args, ret), {
     use crate::value::expression::evaluator::lifecycle;
@@ -403,11 +396,7 @@ builtin!(reovim_builtin_getjumplist, (h, args, ret), {
     if window.is_null() {
         return;
     }
-    crate::value::marks::reovim_cleanup_jumplist(
-        window,
-        true,
-        (&raw const crate::value::marks::retired::reovim_mark_host),
-    );
+    crate::upcalls_l5_edit::reovim_upcall_l5e_m_cleanup_jumplist(window, true);
     let list = reovim_tv_list_alloc(h.values(), int_at(window, h.window_offsets()[1]) as isize);
     reovim_tv_list_append_list(h.values(), (*ret).data.list, list);
     reovim_tv_list_append_number(

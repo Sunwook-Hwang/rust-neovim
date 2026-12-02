@@ -29,6 +29,6 @@ pub(crate) mod socket_hf {
         (&raw mut crate::startup::globals_retired::main_loop).cast()
     }
 }
-pub(crate) unsafe fn native_host() -> &'static Host {
+pub unsafe fn native_host() -> &'static Host {
     &super::libuv_proc::retired::reovim_socket_host
 }

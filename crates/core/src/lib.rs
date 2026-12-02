@@ -11,6 +11,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+pub use reovim_edit::{cursor, input, value};
 pub use reovim_lua::lua;
 pub use reovim_state::*;
 #[cfg(feature = "steel")]
@@ -21,6 +22,9 @@ pub use reovim_ui::{
 };
 
 mod upcall_checks;
+mod upcall_checks_l5_cursor;
+mod upcall_checks_l5_edit;
+mod upcall_checks_l5_input;
 mod upcall_checks_l6_api;
 mod upcall_checks_l6_grid;
 mod upcall_checks_l6_screen;

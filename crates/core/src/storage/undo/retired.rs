@@ -18,7 +18,7 @@ pub(super) use crate::fileio::retired::{
     c_get2c as get2c, c_get4c as get4c, c_get8ctime as get8ctime, c_read_eintr as read_eintr,
 };
 use crate::runtime_rs::uv::error::UvError;
-pub(super) unsafe fn copy_option_part(
+pub unsafe fn copy_option_part(
     option: *mut *mut u8,
     buf: *mut u8,
     len: usize,
@@ -61,7 +61,7 @@ pub(super) unsafe fn msg_puts(text: *const u8) {
 unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool) {
     unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history, MSG) }
 }
-pub(super) unsafe fn msg_start() {
+pub unsafe fn msg_start() {
     unsafe { crate::message::reovim_msg_start(MSG) }
 }
 unsafe fn verb_msg(text: *const u8) -> i32 {
@@ -142,7 +142,7 @@ const HLF_T: i32 = 23;
 /// `kOptFdoFlagUndo` (generated option enum).
 pub(super) const FDO_FLAG_UNDO: u32 = 512;
 /// `IOSIZE` (globals.h).
-pub(super) const IOSIZE: usize = 1025;
+pub const IOSIZE: usize = 1025;
 /// `O_RDONLY` and `O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW` of the target C library.
 pub(super) const READ_FLAGS: i32 = 0;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]

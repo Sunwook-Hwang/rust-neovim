@@ -94,7 +94,7 @@ impl Host {
         &raw const crate::storage::memfile::reovim_memfile_host
     }
     #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
+    pub fn allocation(&self) -> *const AllocationHost {
         &raw const crate::foundations::memory_retired::reovim_allocation_host
     }
     #[inline(always)]
@@ -2018,7 +2018,7 @@ pub(crate) unsafe fn reovim_ml_delete_range(
 /// Returns the number of lines successfully appended.
 /// # Safety
 /// Every `(ptr, len)` entry is a valid NUL-terminated buffer of `len` bytes (`len > 0`).
-pub(crate) unsafe fn reovim_ml_append_bulk_ptrs(
+pub unsafe fn reovim_ml_append_bulk_ptrs(
     b: *mut c_void,
     after_lnum: i32,
     items: &[(*mut u8, i32)],

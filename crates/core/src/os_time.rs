@@ -219,7 +219,7 @@ unsafe extern "C" fn reovim_os_strptime(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_time() -> u64 {
+pub unsafe extern "C" fn reovim_os_time() -> u64 {
     unsafe { calendar_seconds() as u64 }
 }
 

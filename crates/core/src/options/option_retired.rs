@@ -33,6 +33,19 @@ pub(super) struct VimOption {
 mod table {
     use super::*;
     include!(concat!(env!("OUT_DIR"), "/options_table.rs"));
+    // Link stubs for `cargo test -p reovim-state`: these table entries now live in reovim-edit.
+    #[cfg(test)]
+    mod link_test_stubs {
+        #[allow(unused_imports)]
+        use super::*;
+        crate::upcall_link_test_stubs! {
+            did_set_completefunc(*mut OptionSet) -> *const u8;
+            did_set_langmap(*mut OptionSet) -> *const u8;
+            did_set_omnifunc(*mut OptionSet) -> *const u8;
+            did_set_operatorfunc(*mut OptionSet) -> *const u8;
+            did_set_thesaurusfunc(*mut OptionSet) -> *const u8;
+        }
+    }
 }
 
 #[inline(always)]

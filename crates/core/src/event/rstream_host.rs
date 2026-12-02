@@ -14,7 +14,7 @@ pub(super) const INITIAL_SIZE: usize = 4096;
 pub(super) const NO_BUFFERS: i32 = -55;
 pub(super) const EOF: i32 = -4095;
 pub const DID_EOF: usize = 400;
-pub(crate) const READ_POS: usize = 416;
+pub const READ_POS: usize = 416;
 pub(crate) const NUM_BYTES: usize = 456;
 pub type Host = u8;
 pub(crate) mod rstream_hf {
@@ -25,6 +25,6 @@ pub(crate) mod rstream_hf {
         &raw const super::super::libuv_proc::retired::reovim_stream_host
     }
 }
-pub(crate) unsafe fn native_host() -> &'static Host {
+pub unsafe fn native_host() -> &'static Host {
     &super::libuv_proc::retired::reovim_rstream_host
 }

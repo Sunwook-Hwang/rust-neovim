@@ -868,4 +868,4 @@ support!(reovim_value_list_item_alloc,(h)->*mut ListItem,{
 
 pub(crate) mod clear;
 
-pub(crate) use clear::reovim_value_clear_full;
+pub use clear::reovim_value_clear_full;

@@ -76,15 +76,50 @@ mod table {
         }
     }
     include!(concat!(env!("OUT_DIR"), "/eval_funcs.rs"));
-    /// Link stub for `cargo test -p reovim-state`: the real table lives in `reovim-ui`.
-    #[cfg(test)]
-    #[unsafe(export_name = "method_handlers")]
-    static METHOD_HANDLERS_TEST_STUB: [usize; 1] = [0];
     pub(super) fn positions() -> &'static [u8] {
         &POSITIONS
     }
     pub(super) fn ranges() -> *const u16 {
         RANGES.as_ptr().cast()
+    }
+    /// Link stub for `cargo test -p reovim-state`: the real table lives in `reovim-ui`.
+    #[cfg(test)]
+    #[unsafe(export_name = "method_handlers")]
+    static METHOD_HANDLERS_TEST_STUB: [usize; 1] = [0];
+    // Link stubs for `cargo test -p reovim-state`: these table entries now live in reovim-edit.
+    #[cfg(test)]
+    mod link_test_stubs {
+        #[allow(unused_imports)]
+        use super::*;
+        crate::upcall_link_test_stubs! {
+            f_cindent(*mut Value, *mut Value, Data);
+            f_complete(*mut Value, *mut Value, Data);
+            f_complete_add(*mut Value, *mut Value, Data);
+            f_complete_check(*mut Value, *mut Value, Data);
+            f_complete_info(*mut Value, *mut Value, Data);
+            f_digraph_get(*mut Value, *mut Value, Data);
+            f_digraph_getlist(*mut Value, *mut Value, Data);
+            f_digraph_set(*mut Value, *mut Value, Data);
+            f_digraph_setlist(*mut Value, *mut Value, Data);
+            f_getchar(*mut Value, *mut Value, Data);
+            f_getcharmod(*mut Value, *mut Value, Data);
+            f_getcharstr(*mut Value, *mut Value, Data);
+            f_getmousepos(*mut Value, *mut Value, Data);
+            f_hasmapto(*mut Value, *mut Value, Data);
+            f_histadd(*mut Value, *mut Value, Data);
+            f_histdel(*mut Value, *mut Value, Data);
+            f_histget(*mut Value, *mut Value, Data);
+            f_histnr(*mut Value, *mut Value, Data);
+            f_indent(*mut Value, *mut Value, Data);
+            f_lispindent(*mut Value, *mut Value, Data);
+            f_maparg(*mut Value, *mut Value, Data);
+            f_mapcheck(*mut Value, *mut Value, Data);
+            f_maplist(*mut Value, *mut Value, Data);
+            f_mapset(*mut Value, *mut Value, Data);
+            f_preinserted(*mut Value, *mut Value, Data);
+            f_screenpos(*mut Value, *mut Value, Data);
+            f_virtcol2col(*mut Value, *mut Value, Data);
+        }
     }
 }
 
@@ -148,15 +183,15 @@ pub mod native {
     #[cfg(windows)]
     pub(crate) use crate::ffi::win32::{CloseHandle, DebugBreakProcess, OpenProcess};
     pub(crate) use crate::foundations::memory_retired::reovim_allocation_host;
-    pub(crate) use crate::foundations::state_retired::entry_get_mode as get_mode;
-    pub(crate) use crate::foundations::state_retired::entry_get_was_safe_state as get_was_safe_state;
-    pub(crate) use crate::foundations::state_retired::entry_virtual_active as virtual_active;
     pub(crate) use crate::highlight_group::boundary::syn_name2id;
     pub(crate) use crate::highlight_group::retired::get_highlight_name_ext;
     pub(crate) use crate::highlight_group::retired::highlight_color;
     pub(crate) use crate::highlight_group::retired::highlight_exists;
     pub(crate) use crate::highlight_group::retired::highlight_has_attr;
     pub(crate) use crate::highlight_group::retired::syn_get_final_id;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_mode as get_mode;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_get_was_safe_state as get_was_safe_state;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
     pub(crate) use crate::upcalls_l5_input::{
         reovim_upcall_l5i_compl_active as ins_compl_active,
         reovim_upcall_l5i_reg_format_type as format_reg_type,
@@ -287,7 +322,7 @@ pub mod native {
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_lvalue_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_position_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_prompt_host;
-    pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_provider_host;
+    pub use crate::value::expression::evaluator::retired::hosts::reovim_provider_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_system_host;
     pub(crate) use crate::value::expression::evaluator::retired::hosts::reovim_timer_host;
     pub(crate) use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;

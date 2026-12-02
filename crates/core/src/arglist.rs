@@ -19,13 +19,13 @@ use crate::value::window::{
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-pub(crate) struct Entry {
+pub struct Entry {
     name: *mut u8,
     number: i32,
 }
 
 #[repr(C)]
-pub(crate) struct ArgList {
+pub struct ArgList {
     entries: GArray,
     refs: i32,
     id: i32,
@@ -264,7 +264,7 @@ unsafe extern "C" fn reovim_arglist_get_name(index: i32, h: &Host) -> *mut u8 {
 }
 
 #[allow(unused_imports)]
-pub(crate) mod retired {
+pub mod retired {
     use super::*;
     use crate::command::{buffer_commands::BufferCommandHost, ranges::Exarg};
     use crate::value::{Value, window::control::ControlHost};
