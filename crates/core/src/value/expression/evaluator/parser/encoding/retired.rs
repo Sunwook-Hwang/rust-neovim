@@ -18,17 +18,8 @@ const IOSIZE: usize = 1025;
 const MP_STRING: usize = 4;
 
 /// `const char *const` name tables indexed by `BoolVarValue` / `SpecialVarValue`.
-#[repr(transparent)]
-pub struct VarNames<const N: usize>([*const u8; N]);
-// SAFETY: the tables only hold pointers to immutable string literals.
-unsafe impl<const N: usize> Sync for VarNames<N> {}
-/// `[kBoolVarFalse] = "v:false", [kBoolVarTrue] = "v:true"`.
-#[unsafe(no_mangle)]
-pub static encode_bool_var_names: VarNames<2> =
-    VarNames([c"v:false".as_ptr().cast(), c"v:true".as_ptr().cast()]);
-/// `[kSpecialVarNull] = "v:null"`.
-#[unsafe(no_mangle)]
-pub static encode_special_var_names: VarNames<1> = VarNames([c"v:null".as_ptr().cast()]);
+#[allow(unused_imports)]
+pub use crate::value::abi_types::{VarNames, encode_bool_var_names, encode_special_var_names};
 
 /// `static bool did_echo_string_emsg` of encode.c.
 pub(crate) static mut did_echo_string_emsg: bool = false;

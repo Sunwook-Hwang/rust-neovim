@@ -124,10 +124,9 @@ unsafe extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
     // SAFETY: Delegates to L5 get_cursor_line_ptr link-time downcall.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr() }
 }
+use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
+use crate::value::expression::evaluator::reovim_evaluator_host;
 use crate::value::expression::evaluator::retired::eval_to_string_safe;
-use crate::value::expression::evaluator::vars::retired::{
-    entry_set_vim_var_string as set_vim_var_string, reovim_evaluator_host,
-};
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::typval_retired::reovim_value_host;
 
@@ -213,14 +212,13 @@ unsafe extern "C" fn fs_expr() -> *mut u8 {
     }
 }
 
-unsafe extern "C" fn fs_expr_script() -> crate::value::expression::evaluator::parser::ScriptContext
-{
+unsafe extern "C" fn fs_expr_script() -> crate::value::abi_types::ScriptContext {
     unsafe {
         let win = &crate::value::window::reovim_window_host;
         *(*win.current_buf())
             .cast::<u8>()
             .add(crate::options::BUFFER_SCRIPT_CONTEXTS)
-            .cast::<crate::value::expression::evaluator::parser::ScriptContext>()
+            .cast::<crate::value::abi_types::ScriptContext>()
             .add(K_BUF_OPT_INCLUDEEXPR)
     }
 }
@@ -321,7 +319,7 @@ static STATE_HOST: StateHost = StateHost {
 static CURSOR_HOST: cursor::CursorCfg = cursor::CursorCfg {
     state: &raw const STATE_HOST,
     script: (&raw mut crate::startup::globals_retired::current_sctx)
-        .cast::<crate::value::expression::evaluator::parser::ScriptContext>(),
+        .cast::<crate::value::abi_types::ScriptContext>(),
     visual: (&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>(),
     file: fs_buffer_name,
     line: get_cursor_line_ptr_c,

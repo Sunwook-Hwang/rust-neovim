@@ -5,7 +5,7 @@ use crate::grapheme::reovim_cluster_len;
 use crate::paths::{reovim_path_drive, reovim_path_separator, reovim_path_url};
 use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
 use crate::text_unicode::starts;
-use crate::value::expression::evaluator::parser::ScriptContext;
+use crate::value::abi_types::ScriptContext;
 use crate::value::mbyte::reovim_utf_head_off;
 use core::{
     ffi::{c_long, c_void},

@@ -208,8 +208,8 @@ use crate::startup::globals_retired::wim_flags;
 use crate::startup::globals_retired::wop_flags;
 use crate::value::abi_types::exestack;
 use crate::value::abi_types::script_items;
+use crate::value::expression::evaluator::reovim_evaluator_host;
 use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
-use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
 pub(crate) unsafe extern "C" fn last_set_msg(a0: OptionContext) {

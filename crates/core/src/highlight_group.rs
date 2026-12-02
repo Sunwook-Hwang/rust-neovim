@@ -1247,9 +1247,8 @@ pub(crate) unsafe fn apply_init_cmdline(h: &GroupHost, reset: bool, init: bool) 
 pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *const GroupHost) {
     unsafe {
         let h = &*host;
-        let name = crate::value::expression::evaluator::vars::reovim_vars_get_var_value(
+        let name = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(
             c"g:colors_name".as_ptr().cast(),
-            (*h.messages()).vars(),
         );
         if !name.is_null() {
             let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
@@ -2043,8 +2042,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
         if clear {
             line = rest;
             if ends_command(*line) {
-                crate::value::expression::evaluator::parser::reovim_do_unlet(
-                    (*(*h.messages()).vars()).evaluator(),
+                crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(
                     c"g:colors_name".as_ptr().cast(),
                     c"g:colors_name".to_bytes().len(),
                     true,

@@ -14,7 +14,6 @@ use crate::{
     upcalls_l4_eval::{
         reovim_upcall_l4e_filter_command as reovim_filter_command, reovim_upcall_l4e_write_secure,
     },
-    value::expression::evaluator::vars::reovim_vars_set_number,
 };
 use core::{ffi::CStr, mem, ptr, slice};
 
@@ -138,7 +137,7 @@ pub unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut
             crate::tag::retired::tag_freematch();
             reovim_os_call_shell(cmd, flags, extra)
         };
-        reovim_vars_set_number(VV_SHELL_ERROR, i64::from(code), msg.vars());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_SHELL_ERROR, i64::from(code));
         if *(&raw const crate::startup::globals_retired::do_profiling).cast::<i32>() == PROF_YES {
             crate::upcalls_l4_eval::reovim_upcall_l4e_prof_child_exit(&raw mut time);
         }

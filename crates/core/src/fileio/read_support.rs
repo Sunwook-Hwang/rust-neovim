@@ -17,10 +17,7 @@ use crate::{
         Host as Lines, reovim_ml_append_current, reovim_ml_delete_current, reovim_ml_get_buf,
     },
     upcalls_l4_eval::reovim_upcall_l4e_aborting,
-    value::{
-        expression::evaluator::vars::reovim_vars_charconvert,
-        window::{WindowHost, reovim_do_modelines, reovim_setfname},
-    },
+    value::window::{WindowHost, reovim_do_modelines, reovim_setfname},
 };
 use core::{ffi::c_void, ptr};
 
@@ -72,7 +69,12 @@ impl ReadHost {
             } else {
                 close(*fd);
                 *fd = -1;
-                if reovim_vars_charconvert(enc, c"utf-8".as_ptr().cast(), name, temp, m.vars()) == 0
+                if crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
+                    enc,
+                    c"utf-8".as_ptr().cast(),
+                    name,
+                    temp,
+                ) == 0
                 {
                     Some(1)
                 } else {

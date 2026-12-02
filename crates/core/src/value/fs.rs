@@ -1367,9 +1367,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                         let input = duplicate_length(h, *filename, *length);
                         *used = end.add(1).offset_from(source) as usize;
                         let mut output_length = 0;
-                        let output = expression::evaluator::parser::reovim_do_string_sub(
-                            (&raw const retired::reovim_evaluator_host),
-                            input,
+                        let output = crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_string_sub(input,
                             *length,
                             pattern,
                             replacement,

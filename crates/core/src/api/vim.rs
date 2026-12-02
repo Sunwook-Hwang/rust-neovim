@@ -2838,7 +2838,7 @@ unsafe fn eval_statusline(
             } else {
                 vim_hf::statusline_groups()[5]
             };
-            let vars = (*vim_hf::messages()).vars();
+            let vars = (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host);
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 s.line_variable(),
                 line as i64,

@@ -252,7 +252,7 @@ impl MappingHost {
     unsafe fn find_function(&self, name: *const u8) -> *mut c_void {
         unsafe {
             crate::value::expression::evaluator::userfunc::reovim_user_find_func(
-                (*(*crate::input::input_hf::messages()).vars()).user(),
+                crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host.user(),
                 name,
             )
             .cast()
@@ -274,7 +274,7 @@ impl MappingHost {
         unsafe {
             crate::value::expression::evaluator::vars::reovim_vars_set_char(
                 character,
-                (*crate::input::input_hf::messages()).vars(),
+                (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
             )
         }
     }

@@ -1,10 +1,6 @@
 //! Recursive expression dispatch and literal/subscript parsing stay in Rust.
 use super::*;
-#[repr(C)]
-pub struct SavedEvent {
-    saved: bool,
-    table: HashTable,
-}
+pub use crate::value::abi_types::SavedEvent;
 #[repr(C)]
 pub struct SavedCall {
     top: *mut c_void,

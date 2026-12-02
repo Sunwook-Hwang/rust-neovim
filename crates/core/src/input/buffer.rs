@@ -340,7 +340,7 @@ impl BufferHost {
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 index,
                 value,
-                (*m).vars(),
+                (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
             )
         }
     }

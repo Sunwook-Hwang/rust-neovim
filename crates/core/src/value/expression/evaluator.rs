@@ -5338,3 +5338,4 @@ pub(crate) mod direct {
         unsafe { reovim_set_vim_var_string(crate::host_tables::evaluator(), index, string, len) }
     }
 }
+pub(crate) use vars::retired::reovim_evaluator_host;

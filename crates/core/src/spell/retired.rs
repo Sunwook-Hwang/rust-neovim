@@ -41,9 +41,12 @@ use crate::{
         undo::retired::entry_bufIsChanged as bufIsChanged,
     },
     upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp,
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_v_spell_expr as entry_eval_spell_expr,
+        reovim_upcall_l4e_v_spellword as entry_get_spellword,
+    },
     value::abi_types::Exarg,
     value::{
-        expression::evaluator::vars::retired::{entry_eval_spell_expr, entry_get_spellword},
         mbyte::{self, Conversion},
         typval_retired::entry_tv_list_unref,
         window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},

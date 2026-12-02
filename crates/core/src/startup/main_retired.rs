@@ -490,10 +490,7 @@ pub(super) unsafe fn entry_has_terminal() -> bool {
 }
 
 pub(super) unsafe fn entry_program_path() -> *const c_char {
-    unsafe {
-        crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str(VV_PROGPATH)
-            .cast()
-    }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH).cast() }
 }
 
 pub(super) unsafe fn entry_server_error() {
@@ -581,13 +578,13 @@ unsafe fn diff_win_options(wp: *mut c_void, addbuf: bool) {
     unsafe { crate::upcalls_l2::reovim_upcall_l2_diff_win_options(wp, addbuf) }
 }
 unsafe fn set_vim_var_nr(idx: c_int, val: i64) {
-    unsafe { crate::value::expression::evaluator::vars::set_vim_var_nr(idx, val) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(idx, val) }
 }
 unsafe fn set_vim_var_string(idx: c_int, val: *const c_char, len: isize) {
     unsafe { crate::value::expression::evaluator::direct::set_vim_var_string(idx, val.cast(), len) }
 }
 unsafe fn get_vim_var_list(idx: c_int) -> *mut c_void {
-    unsafe { crate::value::expression::evaluator::vars::get_vim_var_list(idx).cast() }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_list(idx).cast() }
 }
 unsafe fn init_oldfiles_list() {
     unsafe {
@@ -781,18 +778,13 @@ pub unsafe extern "C" fn preserve_exit(errmsg: *const c_char) -> ! {
 
 pub unsafe extern "C" fn reovim_exit_set_status(status: c_int) {
     unsafe {
-        crate::value::expression::evaluator::vars::retired::entry_set_vim_var_type(
-            VV_EXITING, VAR_NUMBER,
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_type(VV_EXITING, VAR_NUMBER);
         set_vim_var_nr(VV_EXITING, i64::from(status));
     }
 }
 
 pub unsafe extern "C" fn reovim_exit_reason_empty() -> bool {
-    unsafe {
-        *crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str(VV_EXITREASON)
-            == 0
-    }
+    unsafe { *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_EXITREASON) == 0 }
 }
 
 pub unsafe extern "C" fn reovim_exit_set_quit_reason() {

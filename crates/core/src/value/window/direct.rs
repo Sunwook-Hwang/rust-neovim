@@ -1758,19 +1758,13 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn vars_clear(&self, ht: *mut HashTable) {
         unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_clear(
-                ht,
-                crate::host_tables::var_runtime(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear(ht);
         }
     }
     #[inline]
     pub(crate) unsafe fn unref_var_dict(&self, dict: *mut Dict) {
         unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_unref_dict(
-                dict,
-                crate::host_tables::var_runtime(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_unref_dict(dict);
         }
     }
     #[inline]
@@ -1856,21 +1850,12 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn get_event(&self, s: *mut c_void) -> *mut Dict {
-        unsafe {
-            crate::value::expression::evaluator::parser::reovim_get_v_event(
-                crate::host_tables::evaluator(),
-                s.cast(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(s.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn restore_event(&self, event: *mut Dict, s: *mut c_void) {
         unsafe {
-            crate::value::expression::evaluator::parser::reovim_restore_v_event(
-                crate::host_tables::evaluator(),
-                event,
-                s.cast(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(event, s.cast());
         }
     }
     #[inline]
@@ -2196,12 +2181,11 @@ impl WindowHost {
         name: *mut u8,
     ) -> i32 {
         unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_charconvert(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
                 c"utf-8".as_ptr().cast(),
                 encoding,
                 temp,
                 name,
-                crate::host_tables::var_runtime(),
             )
         }
     }

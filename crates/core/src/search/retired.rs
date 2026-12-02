@@ -197,10 +197,7 @@ pub(super) unsafe extern "C" fn set_vv_searchforward() {
 
 pub(super) unsafe extern "C" fn reovim_search_forward_value(value: bool) {
     unsafe {
-        crate::value::expression::evaluator::vars::set_vim_var_nr(
-            VV_SEARCHFORWARD,
-            i64::from(value),
-        )
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_SEARCHFORWARD, i64::from(value))
     }
 }
 

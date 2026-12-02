@@ -953,14 +953,8 @@ impl OptionHost {
     // ── Evaluator / Expression / Vars / Userfunc / Lua / Hashtab ────────────
     #[inline]
     pub(crate) unsafe fn unlet(&self, name: *const u8, len: usize, force: bool) -> i32 {
-        unsafe {
-            crate::value::expression::evaluator::parser::reovim_do_unlet(
-                self.command_evaluator(),
-                name,
-                len,
-                force,
-            )
-        }
+        // SAFETY: link-time L4 eval upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(name, len, force) }
     }
     #[inline]
     pub(crate) unsafe fn option_as_tv(&self, value: OptionValue, numbool: bool) -> Value {
@@ -1001,39 +995,19 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn variable_value(&self, name: *const u8) -> *mut u8 {
-        unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_get_var_value(
-                name,
-                (*self.messages()).vars(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(name) }
     }
     #[inline]
     pub(crate) unsafe fn get_vim_string(&self, index: i32) -> *mut u8 {
-        unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_get_string(
-                index,
-                (*self.messages()).vars(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(index) }
     }
     #[inline]
     pub(crate) unsafe fn set_vim_value(&self, index: i32, value: *mut Value) {
-        unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_set_value(
-                index,
-                value,
-                (*self.messages()).vars(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_tv(index, value) }
     }
     #[inline]
     pub(crate) unsafe fn reset_option_vars(&self) {
-        unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_reset_options(
-                (*self.messages()).vars(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_reset_options() }
     }
     #[inline]
     pub(crate) unsafe fn script_heredoc(
@@ -1042,37 +1016,22 @@ impl OptionHost {
         cmd: *mut u8,
         script: bool,
     ) -> *mut List {
-        unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_heredoc(
-                command.cast(),
-                cmd,
-                script,
-                (*self.messages()).vars(),
-            )
-        }
+        // SAFETY: link-time L4 eval upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_heredoc(command.cast(), cmd, script) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_color_global_dictionary(&self) -> *mut Dict {
-        unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_get_global_dict(
-                (*self.messages()).vars(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_global_dict() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_set_variable_character(&self, c: i32) {
-        unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_set_char(
-                c,
-                (*self.messages()).vars(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_char(c) }
     }
     #[inline]
     pub(crate) unsafe fn scriptlocal_name(&self, name: *mut u8) -> *mut u8 {
         unsafe {
             crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname(
-                (*(*self.messages()).vars()).user(),
+                (&raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host),
                 name,
             )
         }
@@ -1091,7 +1050,7 @@ impl OptionHost {
                 hi,
                 key,
                 hash,
-                (*(*self.messages()).vars()).hash(),
+                (&raw const crate::foundations::hashtab_retired::REOVIM_HASH_HOST),
             )
         }
     }

@@ -1008,8 +1008,7 @@ unsafe fn redirect(text: *const u8, maximum: isize, h: &Host) {
                         1,
                     );
                 } else if *h.redirect_variable() {
-                    crate::value::expression::evaluator::parser::reovim_var_redir_str(
-                        h.evaluator(),
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(
                         c" ".as_ptr().cast(),
                         -1,
                     );
@@ -1039,11 +1038,7 @@ unsafe fn redirect(text: *const u8, maximum: isize, h: &Host) {
             );
         }
         if *h.redirect_variable() {
-            crate::value::expression::evaluator::parser::reovim_var_redir_str(
-                h.evaluator(),
-                cursor,
-                maximum as i32,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(cursor, maximum as i32);
         }
         while *cursor != 0 && (maximum < 0 || (cursor.offset_from(text) as i32 as isize) < maximum)
         {
@@ -2806,11 +2801,7 @@ unsafe fn filtered(text: *const u8, h: &Host) -> bool {
 }
 unsafe fn increment_scrolled(h: &Host) {
     unsafe {
-        if *crate::value::expression::evaluator::vars::reovim_vars_get_string(
-            retired::VV_SCROLLSTART,
-            h.vars(),
-        ) == 0
-        {
+        if *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(retired::VV_SCROLLSTART) == 0 {
             let mut text = (*source_frame(h)).name;
             let mut owned = ptr::null_mut::<u8>();
             let length;

@@ -186,20 +186,12 @@ pub(crate) unsafe extern "C" fn reovim_server_runtime_dir() -> *mut u8 {
 }
 
 pub unsafe extern "C" fn reovim_server_primary() -> *const u8 {
-    unsafe {
-        crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str(VV_SEND_SERVER)
-            .cast_const()
-    }
+    // SAFETY: `VV_SEND_SERVER` is a valid vimvar index; returns borrowed NUL-terminated string.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_SEND_SERVER).cast_const() }
 }
 
 pub(crate) unsafe extern "C" fn reovim_server_primary_set(value: *const u8) {
-    unsafe {
-        crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string(
-            VV_SEND_SERVER,
-            value,
-            -1,
-        )
-    }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_SEND_SERVER, value, -1) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, status: i32) {

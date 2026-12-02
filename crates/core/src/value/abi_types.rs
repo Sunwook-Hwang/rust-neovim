@@ -534,3 +534,26 @@ pub struct Replacement {
     pub timestamp: i64,
     pub additional_data: *mut c_void,
 }
+
+#[repr(C)]
+pub struct SavedEvent {
+    pub saved: bool,
+    pub table: crate::hashtab::HashTable,
+}
+
+#[repr(transparent)]
+pub struct VarNames<const N: usize>(pub [*const u8; N]);
+// SAFETY: points only to static immutable C string literals.
+unsafe impl<const N: usize> Sync for VarNames<N> {}
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static encode_bool_var_names: VarNames<2> =
+    VarNames([c"v:false".as_ptr().cast(), c"v:true".as_ptr().cast()]);
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static encode_special_var_names: VarNames<1> = VarNames([c"v:null".as_ptr().cast()]);
+
+#[allow(non_upper_case_globals)]
+pub static mut eval_msgpack_type_lists: [*const crate::value::List; 8] = [core::ptr::null(); 8];

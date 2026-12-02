@@ -13,7 +13,7 @@ use reovim_state::script::api_object::{ApiArray, ApiError, ApiObject, ApiString}
 use reovim_state::script::lua_abi::RuntimeHost;
 use reovim_state::upcalls;
 use reovim_state::value::Value;
-use reovim_state::value::expression::evaluator::parser::ScriptContext;
+use reovim_state::value::abi_types::ScriptContext;
 use reovim_state::value::expression::evaluator::userfunc::ExCommand;
 
 macro_rules! check_upcall {

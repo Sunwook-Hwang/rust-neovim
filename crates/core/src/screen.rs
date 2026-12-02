@@ -796,7 +796,7 @@ pub unsafe extern "C" fn reovim_comp_col(host: *const ScreenHost) {
         crate::value::expression::evaluator::vars::reovim_vars_set_number(
             ECHO_SPACE_INDEX,
             (*COMMAND_COLUMN - 1) as i64,
-            (*h.messages()).vars(),
+            (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
         );
     }
 }

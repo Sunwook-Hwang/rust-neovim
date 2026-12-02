@@ -1,5 +1,5 @@
 //! Run editor diffs against in-memory inputs, a diff expression or temporary files.
-use super::{DiffTabs, engine, hunk, patch};
+use super::{DiffTabs, engine, hunk};
 use crate::{
     allocation::xstrdup,
     environment::{reovim_os_env_exists as os_env_exists, reovim_os_unsetenv as os_unsetenv},
@@ -10,10 +10,7 @@ use crate::{
     options::{field, load, strings::reovim_free_string_option},
     os_shell::reovim_call_shell as call_shell,
     upcalls_l4_eval::reovim_upcall_l4e_append_redir as append_redir,
-    value::{
-        expression::evaluator::vars::reovim_vars_diff,
-        window::{control::frames_locked, reovim_buf_write},
-    },
+    value::window::{control::frames_locked, reovim_buf_write},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -119,7 +116,7 @@ pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 
             (*io).output.filename,
         );
         if **h.expr != 0 {
-            reovim_vars_diff(a, b, out, patch::var_runtime_host());
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_diff(a, b, out);
             return 1;
         }
         let flags = *(*h.tabs).flags;

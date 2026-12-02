@@ -21,7 +21,7 @@ use crate::runtime_rs::uv::{error::UvError, legacy, os};
 use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channel_id};
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;
-use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str as get_vim_var_str;
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::backtrace;

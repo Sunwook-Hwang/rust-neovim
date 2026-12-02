@@ -11,7 +11,6 @@ use crate::event::{
     },
 };
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all;
-use crate::value::expression::evaluator::vars::reovim_vars_set_number;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -202,11 +201,7 @@ fn signal_name(signum: i32) -> &'static CStr {
 
 unsafe fn deadly_signal(signum: i32) -> ! {
     unsafe {
-        reovim_vars_set_number(
-            VV_DYING,
-            1,
-            &raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host,
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
         *(&raw mut crate::startup::globals_retired::v_dying).cast::<i32>() = 1;
         let name = signal_name(signum);
         crate::logging::log_fmt(

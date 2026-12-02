@@ -174,9 +174,7 @@ pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
 };
 use crate::value::abi_types::exestack;
-use crate::value::expression::evaluator::vars::retired::{
-    reovim_evaluator_host, reovim_var_runtime_host,
-};
+use crate::value::expression::evaluator::reovim_evaluator_host;
 use crate::value::mbyte::retired::{reovim_mb_unescape_buffer, reovim_mbyte_host};
 use crate::value::typval_retired::reovim_value_control_host;
 
@@ -930,10 +928,6 @@ impl Host {
                 .add(OFF_CMDMOD_FILTER_FORCE)
                 .cast()
         }
-    }
-    #[inline(always)]
-    pub(crate) fn vars(&self) -> *const crate::value::expression::evaluator::vars::VarRuntimeHost {
-        &raw const reovim_var_runtime_host
     }
     #[inline(always)]
     pub(crate) fn progress_target(&self) -> *mut i32 {

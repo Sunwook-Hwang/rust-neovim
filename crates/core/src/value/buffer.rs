@@ -213,8 +213,7 @@ impl BufferOps for BufferHost {
     }
     #[inline(always)]
     fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost {
-        (&raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host)
-            .cast()
+        (&raw const crate::value::expression::evaluator::reovim_evaluator_host).cast()
     }
     #[inline(always)]
     fn expression(&self) -> *const expression::ExpressionHost {
@@ -797,8 +796,7 @@ unsafe fn set_buffer_lines(
                 item = (*list).first;
             }
         } else {
-            line =
-                expression::evaluator::parser::reovim_typval_tostring(h.evaluator(), lines, false);
+            line = crate::upcalls_l4_eval::reovim_upcall_l4e_p_tv_tostring(lines, false);
         }
         if !empty {
             loop {
@@ -807,8 +805,7 @@ unsafe fn set_buffer_lines(
                         break;
                     }
                     crate::allocation::xfree(line.cast());
-                    line = expression::evaluator::parser::reovim_typval_tostring(
-                        h.evaluator(),
+                    line = crate::upcalls_l4_eval::reovim_upcall_l4e_p_tv_tostring(
                         ptr::addr_of_mut!((*item).value),
                         false,
                     );

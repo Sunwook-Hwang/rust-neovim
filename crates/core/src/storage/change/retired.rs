@@ -58,6 +58,7 @@ pub(super) use crate::upcalls_l3::{
     reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
     reovim_upcall_l3_spell_check_window as spell_check_window,
 };
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 pub(super) use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_t_getwhitecols_curline as getwhitecols_curline,
     reovim_upcall_l4e_t_ptr2cells as ptr2cells, reovim_upcall_l4e_t_vim_strnsize as vim_strnsize,
@@ -110,7 +111,6 @@ pub(super) use crate::upcalls_l6_screen::{
 pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_active as ui_active, reovim_upcall_l6u_has as ui_has,
 };
-pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
 pub(super) use crate::value::mbyte::retired::{
     mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off, utf_iscomposing_first,
     utfc_ptr2len,

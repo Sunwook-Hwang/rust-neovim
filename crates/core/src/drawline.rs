@@ -1494,7 +1494,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 status.virtual_line_variable(),
                 0,
-                (*status.messages()).vars(),
+                (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
             );
             let count = load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT);
             let width = crate::statusline::reovim_build_statuscol_str(
@@ -1525,7 +1525,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
         crate::value::expression::evaluator::vars::reovim_vars_set_number(
             status.virtual_line_variable(),
             virtual_line as i64,
-            (*status.messages()).vars(),
+            (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
         );
         let width = crate::statusline::reovim_build_statuscol_str(
             win,

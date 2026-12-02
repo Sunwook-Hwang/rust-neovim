@@ -129,7 +129,7 @@ pub(crate) mod channel_hf {
     }
     #[inline(always)]
     pub(crate) fn evaluator() -> *const EvaluatorHost {
-        &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
+        &raw const crate::value::expression::evaluator::reovim_evaluator_host
     }
     #[inline(always)]
     pub(crate) fn rpc() -> *const rpc::Host {

@@ -246,7 +246,7 @@ unsafe fn shorten_directory(text: *mut u8, h: &StatusHost) {
         );
     }
 }
-unsafe fn set_window_id(id: i64, h: &StatusHost) {
+unsafe fn set_window_id(id: i64, _h: &StatusHost) {
     unsafe {
         let name = c"g:statusline_winid";
         crate::value::expression::evaluator::vars::reovim_vars_set(
@@ -254,7 +254,7 @@ unsafe fn set_window_id(id: i64, h: &StatusHost) {
             name.to_bytes().len(),
             &mut number_value(id),
             false,
-            (*h.messages()).vars(),
+            (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
         );
     }
 }
@@ -534,8 +534,8 @@ export!(reovim_win_redr_status, (win: *mut c_void) -> (), h, {
 export!(reovim_build_statuscol_str, (win: *mut c_void, line: i32, relative: i32, buffer: *mut u8, column: *mut StatusColumn) -> i32, h, {
     let fill_click = relative >= 0 && (*column).width > 0 && line == load::<i32>(win, crate::value::window::WIN_TOPLINE);
     if relative >= 0 {
-        crate::value::expression::evaluator::vars::reovim_vars_set_number(h.line_variable(), line as i64, (*h.messages()).vars());
-        crate::value::expression::evaluator::vars::reovim_vars_set_number(h.relative_line_variable(), relative as i64, (*h.messages()).vars());
+        crate::value::expression::evaluator::vars::reovim_vars_set_number(h.line_variable(), line as i64, (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host));
+        crate::value::expression::evaluator::vars::reovim_vars_set_number(h.relative_line_variable(), relative as i64, (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host));
     }
     let mut records = ptr::null_mut();
     let format = crate::allocation::reovim_xstrdup(load(win, crate::value::window::WIN_STATUSCOLUMN), (*h.messages()).allocation());
@@ -1851,7 +1851,7 @@ unsafe fn stl_expression(
         crate::value::expression::evaluator::vars::reovim_vars_internal_string(
             c"g:actual_curbuf".as_ptr().cast(),
             temporary,
-            (*h.messages()).vars(),
+            (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
         );
         format_count(
             temporary,
@@ -1862,7 +1862,7 @@ unsafe fn stl_expression(
         crate::value::expression::evaluator::vars::reovim_vars_internal_string(
             c"g:actual_curwin".as_ptr().cast(),
             temporary,
-            (*h.messages()).vars(),
+            (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
         );
         let saved_buffer = *w.current_buf();
         let saved_window = *w.current_win();
@@ -1873,7 +1873,7 @@ unsafe fn stl_expression(
             *w.visual_active() = false;
         }
         *text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(
-            (*(*h.messages()).vars()).evaluator(),
+            crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host.evaluator(),
             *output,
             sandbox,
             false,
@@ -1883,7 +1883,7 @@ unsafe fn stl_expression(
         *w.visual_active() = saved_visual;
         let defer_ok = if let Some(dirty) = defer_unlet {
             if crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet(
-                (*h.messages()).vars(),
+                (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
             ) {
                 *dirty = false;
                 false
@@ -1896,13 +1896,15 @@ unsafe fn stl_expression(
         };
         if !defer_ok {
             crate::value::expression::evaluator::parser::reovim_do_unlet(
-                (*(*h.messages()).vars()).evaluator(),
+                crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host
+                    .evaluator(),
                 c"g:actual_curbuf".as_ptr().cast(),
                 15,
                 true,
             );
             crate::value::expression::evaluator::parser::reovim_do_unlet(
-                (*(*h.messages()).vars()).evaluator(),
+                crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host
+                    .evaluator(),
                 c"g:actual_curwin".as_ptr().cast(),
                 15,
                 true,
@@ -2252,7 +2254,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                     || load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0)
                 && crate::value::expression::evaluator::vars::reovim_vars_get_number(
                     h.virtual_line_variable(),
-                    (*h.messages()).vars(),
+                    (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
                 ) == 0
             {
                 if load::<i32>(win, crate::screen::WIN_MAX_SIGN_WIDTH) == -2
@@ -2262,7 +2264,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 } else {
                     let relative = crate::value::expression::evaluator::vars::reovim_vars_get_number(
                         h.relative_line_variable(),
-                        (*h.messages()).vars(),
+                        (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
                     ) as i32;
                     let number = load::<i32>(win, crate::value::window::WIN_NUMBER) != 0;
                     let relative_number =
@@ -2270,7 +2272,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                     v.number = if !relative_number || (number && relative == 0) {
                         crate::value::expression::evaluator::vars::reovim_vars_get_number(
                             h.line_variable(),
-                            (*h.messages()).vars(),
+                            (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
                         ) as i32
                     } else {
                         relative
@@ -2316,7 +2318,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
         v.fold_sign = *current;
         *line_number = crate::value::expression::evaluator::vars::reovim_vars_get_number(
             h.line_variable(),
-            (*h.messages()).vars(),
+            (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
         ) as i32;
         if fold_width > 0 {
             let mut folds = [0u32; 9];
@@ -2328,7 +2330,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 fold_width,
                 crate::value::expression::evaluator::vars::reovim_vars_get_number(
                     h.virtual_line_variable(),
-                    (*h.messages()).vars(),
+                    (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
                 ) < 0,
                 ptr::null_mut(),
                 (*column).fold_columns.as_mut_ptr(),
@@ -2357,7 +2359,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 if text[0] != 0
                     && crate::value::expression::evaluator::vars::reovim_vars_get_number(
                         h.virtual_line_variable(),
-                        (*h.messages()).vars(),
+                        (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host),
                     ) == 0
                 {
                     length += crate::signs::abi::reovim_sign_describe_sign_text(
@@ -2476,9 +2478,9 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope, (*h.messages()).options()) != 0);
     if *format == b'%' && *format.add(1) == b'!' {
         set_window_id(load::<i32>(win, crate::value::window::WIN_HANDLE) as i64, h);
-        used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe((*(*h.messages()).vars()).evaluator(), format.add(2), sandbox, false);
+        used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host.evaluator(), format.add(2), sandbox, false);
         if used_format.is_null() { used_format = format; }
-        crate::value::expression::evaluator::parser::reovim_do_unlet((*(*h.messages()).vars()).evaluator(), c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
+        crate::value::expression::evaluator::parser::reovim_do_unlet(crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host.evaluator(), c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
     }
     let fill = if fill == 0 { u32::from_ne_bytes([b' ', 0, 0, 0]) } else { fill };
     let mut line_number = *field::<i32>(win, w.win_cursor());
@@ -2562,13 +2564,13 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     }
     if actual_cur_dirty {
         crate::value::expression::evaluator::parser::reovim_do_unlet(
-            (*(*h.messages()).vars()).evaluator(),
+            crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host.evaluator(),
             c"g:actual_curbuf".as_ptr().cast(),
             15,
             true,
         );
         crate::value::expression::evaluator::parser::reovim_do_unlet(
-            (*(*h.messages()).vars()).evaluator(),
+            crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host.evaluator(),
             c"g:actual_curwin".as_ptr().cast(),
             15,
             true,

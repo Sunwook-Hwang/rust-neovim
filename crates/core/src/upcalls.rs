@@ -12,7 +12,7 @@ use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
 pub use crate::script::lua_abi::RuntimeHost;
 use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::value::Value;
-use crate::value::expression::evaluator::parser::ScriptContext;
+use crate::value::abi_types::ScriptContext;
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::c_void;
 

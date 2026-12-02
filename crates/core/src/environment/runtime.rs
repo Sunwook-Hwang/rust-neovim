@@ -6,7 +6,6 @@ use crate::filesystem::{reovim_os_isdir as os_isdir, reovim_os_path_exists as os
 use crate::message::reovim_internal_error;
 use crate::paths::{after_pathsep, native_paths, path_tail, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
-use crate::value::expression::evaluator::vars::reovim_vars_get_string;
 use core::{ffi::CStr, ptr};
 
 const VV_PROGPATH: i32 = 60;
@@ -51,7 +50,7 @@ pub(crate) unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8)
     unsafe {
         reovim_text_strlcpy(
             out,
-            reovim_vars_get_string(VV_PROGPATH, reovim_message_core_host.vars()),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
             MAXPATHL,
         );
         *path_tail_with_sep(out) = 0;
@@ -145,7 +144,7 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
 pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
     unsafe {
         debug_assert_ne!(
-            *reovim_vars_get_string(VV_PROGPATH, reovim_message_core_host.vars()),
+            *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
             0
         );
         let key = CStr::from_ptr(name.cast());

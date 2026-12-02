@@ -9,7 +9,7 @@ use crate::ex_eval::{cleanup as ec, pending as ep, retired as er};
 use crate::profile::{self as pr};
 use crate::profile_retired as prr;
 use crate::runtime::{self as rt, retired as rtr};
-use crate::value::abi_types::{CommandExprAst, Exarg, Replacement};
+use crate::value::abi_types::{CommandExprAst, Exarg, Replacement, SavedEvent};
 use crate::viml::{self as vl, expressions::retired as vler, retired as vlr};
 use core::ffi::c_void;
 type B = bool;
@@ -289,3 +289,45 @@ e!(reovim_upcall_l4e_t_f_str_builtin, (id: u8, a: V, b: V), match id {
     16 => et::reovim_f_trim(TXT, a.cast(), b.cast()),
     _ => et::reovim_f_utf16idx(TXT, a.cast(), b.cast()),
 });
+
+use crate::value::expression::evaluator::{parser as ep2, vars as ev, vars::retired as evr};
+const EVH: *const crate::value::expression::evaluator::EvaluatorHost =
+    &raw const evr::reovim_evaluator_host;
+const VRH: *const ev::VarRuntimeHost = &raw const evr::reovim_var_runtime_host;
+e!(reovim_upcall_l4e_v_get_nr, (a: N) -> i64, evr::entry_get_vim_var_nr(a));
+e!(reovim_upcall_l4e_v_get_str, (a: N) -> *mut u8, evr::entry_get_vim_var_str(a));
+e!(reovim_upcall_l4e_v_get_list, (a: N) -> *mut crate::value::List, ev::get_vim_var_list(a));
+e!(reovim_upcall_l4e_v_set_nr, (a: N, b: i64), ev::set_vim_var_nr(a, b));
+e!(reovim_upcall_l4e_v_set_str, (a: N, b: U, c: isize), evr::entry_set_vim_var_string(a, b, c));
+e!(reovim_upcall_l4e_v_set_type, (a: N, b: N), evr::entry_set_vim_var_type(a, b));
+e!(reovim_upcall_l4e_v_set_tv, (a: N, b: *mut crate::value::Value), ev::reovim_vars_set_value(a, b, VRH));
+e!(reovim_upcall_l4e_v_set_char, (a: N), ev::reovim_vars_set_char(a, VRH));
+e!(reovim_upcall_l4e_v_set_cmdarg, (a: V, b: *mut u8) -> *mut u8, evr::entry_set_cmdarg(a.cast(), b));
+e!(reovim_upcall_l4e_v_clear, (a: *mut crate::hashtab::HashTable), evr::entry_vars_clear(a));
+e!(reovim_upcall_l4e_v_unref_dict, (a: *mut crate::value::Dict), ev::reovim_vars_unref_dict(a, VRH));
+e!(reovim_upcall_l4e_v_diff, (a: U, b: U, c: U), ev::reovim_vars_diff(a, b, c, VRH));
+e!(reovim_upcall_l4e_v_patch, (a: U, b: U, c: U), ev::reovim_vars_patch(a, b, c, VRH));
+e!(reovim_upcall_l4e_v_charconvert, (a: U, b: U, c: U, d: U) -> N, ev::reovim_vars_charconvert(a, b, c, d, VRH));
+e!(reovim_upcall_l4e_v_get_var_value, (a: U) -> *mut u8, evr::entry_get_var_value(a));
+e!(
+    reovim_upcall_l4e_v_reset_options,
+    (),
+    ev::reovim_vars_reset_options(VRH)
+);
+e!(reovim_upcall_l4e_v_heredoc, (a: V, b: *mut u8, c: B) -> *mut crate::value::List, ev::reovim_vars_heredoc(a.cast(), b, c, VRH));
+e!(reovim_upcall_l4e_v_get_global_dict, () -> *mut crate::value::Dict, ev::reovim_vars_get_global_dict(VRH));
+e!(reovim_upcall_l4e_v_internal_str, (a: U, b: *mut u8), ev::reovim_vars_internal_string(a, b, VRH));
+e!(reovim_upcall_l4e_v_spell_expr, (a: U, b: *mut u8) -> *mut crate::value::List, evr::entry_eval_spell_expr(a, b));
+e!(reovim_upcall_l4e_v_spellword, (a: *mut crate::value::List, b: *mut U) -> N, evr::entry_get_spellword(a, b));
+e!(reovim_upcall_l4e_v_check_ro, (a: N, b: U, c: usize) -> B, evr::entry_var_check_ro(a, b, c));
+e!(reovim_upcall_l4e_p_do_unlet, (a: U, b: usize, c: B) -> N, ep2::reovim_do_unlet(EVH, a, b, c));
+e!(reovim_upcall_l4e_p_var_redir_str, (a: U, b: N), ep2::reovim_var_redir_str(EVH, a, b));
+e!(reovim_upcall_l4e_p_f_string, (a: *mut crate::value::Value, b: *mut crate::value::Value), ep2::reovim_f_string(EVH, a, b));
+e!(reovim_upcall_l4e_p_tv_tostring, (a: *mut crate::value::Value, b: B) -> *mut u8, ep2::reovim_typval_tostring(EVH, a, b));
+e!(reovim_upcall_l4e_p_encode_list_write, (a: V, b: U, c: usize), ep2::reovim_encode_list_write(EVH, a, b, c));
+e!(reovim_upcall_l4e_p_do_string_sub, (a: *mut u8, b: usize, c: *mut u8, d: *mut u8, e: *mut crate::value::Value, f: U, g: *mut usize) -> *mut u8, ep2::reovim_do_string_sub(EVH, a, b, c, d, e, f, g));
+e!(reovim_upcall_l4e_p_get_v_event, (a: *mut SavedEvent) -> *mut crate::value::Dict, ep2::reovim_get_v_event(EVH, a));
+e!(reovim_upcall_l4e_p_restore_v_event, (a: *mut crate::value::Dict, b: *mut SavedEvent), ep2::reovim_restore_v_event(EVH, a, b));
+e!(reovim_upcall_l4e_p_var_item_copy, (a: CV, b: *const crate::value::Value, c: *mut crate::value::Value, d: B, e: N) -> N, ep2::reovim_var_item_copy(EVH, a, b, c, d, e));
+e!(reovim_upcall_l4e_p_set_selfdict, (a: *mut crate::value::Value, b: *mut crate::value::Dict), ep2::reovim_set_selfdict(EVH, a, b));
+e!(reovim_upcall_l4e_p_encode_vim_to_msgpack, (a: V, b: *mut crate::value::Value, c: U) -> N, ep2::encoding::retired::retired_encode_vim_to_msgpack(a.cast(), b, c));

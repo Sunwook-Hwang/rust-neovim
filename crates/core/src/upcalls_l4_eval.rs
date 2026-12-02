@@ -1,5 +1,5 @@
 //! Link-time downcalls from L0-L3 into L4 `eval` (C6b).
-use crate::value::abi_types::{CommandExprAst, Exarg, Replacement};
+use crate::value::abi_types::{CommandExprAst, Exarg, Replacement, SavedEvent};
 use core::ffi::c_void;
 type B = bool;
 type N = i32;
@@ -305,4 +305,66 @@ unsafe extern "C-unwind" {
     pub(crate) fn reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
     pub(crate) fn reovim_upcall_l4e_t_chartab_init() -> B;
     pub(crate) fn reovim_upcall_l4e_t_f_str_builtin(a: u8, b: V, c: V);
+
+    // C6b-2b: value::expression::evaluator::{vars, parser}
+    pub(crate) fn reovim_upcall_l4e_v_get_nr(a: N) -> i64;
+    pub(crate) fn reovim_upcall_l4e_v_get_str(a: N) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_v_get_list(a: N) -> *mut crate::value::List;
+    pub(crate) fn reovim_upcall_l4e_v_set_nr(a: N, b: i64);
+    pub(crate) fn reovim_upcall_l4e_v_set_str(a: N, b: U, c: isize);
+    pub(crate) fn reovim_upcall_l4e_v_set_type(a: N, b: N);
+    pub(crate) fn reovim_upcall_l4e_v_set_tv(a: N, b: *mut crate::value::Value);
+    pub(crate) fn reovim_upcall_l4e_v_set_char(a: N);
+    pub(crate) fn reovim_upcall_l4e_v_set_cmdarg(a: V, b: *mut u8) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_v_clear(a: *mut crate::hashtab::HashTable);
+    pub(crate) fn reovim_upcall_l4e_v_unref_dict(a: *mut crate::value::Dict);
+    pub(crate) fn reovim_upcall_l4e_v_diff(a: U, b: U, c: U);
+    pub(crate) fn reovim_upcall_l4e_v_patch(a: U, b: U, c: U);
+    pub(crate) fn reovim_upcall_l4e_v_charconvert(a: U, b: U, c: U, d: U) -> N;
+    pub(crate) fn reovim_upcall_l4e_v_get_var_value(a: U) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_v_reset_options();
+    pub(crate) fn reovim_upcall_l4e_v_heredoc(a: V, b: *mut u8, c: B) -> *mut crate::value::List;
+    pub(crate) fn reovim_upcall_l4e_v_get_global_dict() -> *mut crate::value::Dict;
+    pub(crate) fn reovim_upcall_l4e_v_internal_str(a: U, b: *mut u8);
+    pub(crate) fn reovim_upcall_l4e_v_spell_expr(a: U, b: *mut u8) -> *mut crate::value::List;
+    pub(crate) fn reovim_upcall_l4e_v_spellword(a: *mut crate::value::List, b: *mut U) -> N;
+    pub(crate) fn reovim_upcall_l4e_v_check_ro(a: N, b: U, c: usize) -> B;
+    pub(crate) fn reovim_upcall_l4e_p_do_unlet(a: U, b: usize, c: B) -> N;
+    pub(crate) fn reovim_upcall_l4e_p_var_redir_str(a: U, b: N);
+    pub(crate) fn reovim_upcall_l4e_p_f_string(
+        a: *mut crate::value::Value,
+        b: *mut crate::value::Value,
+    );
+    pub(crate) fn reovim_upcall_l4e_p_tv_tostring(a: *mut crate::value::Value, b: B) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_p_encode_list_write(a: V, b: U, c: usize);
+    pub(crate) fn reovim_upcall_l4e_p_do_string_sub(
+        a: *mut u8,
+        b: usize,
+        c: *mut u8,
+        d: *mut u8,
+        e: *mut crate::value::Value,
+        f: U,
+        g: *mut usize,
+    ) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_p_get_v_event(a: *mut SavedEvent) -> *mut crate::value::Dict;
+    pub(crate) fn reovim_upcall_l4e_p_restore_v_event(
+        a: *mut crate::value::Dict,
+        b: *mut SavedEvent,
+    );
+    pub(crate) fn reovim_upcall_l4e_p_var_item_copy(
+        a: CV,
+        b: *const crate::value::Value,
+        c: *mut crate::value::Value,
+        d: B,
+        e: N,
+    ) -> N;
+    pub(crate) fn reovim_upcall_l4e_p_set_selfdict(
+        a: *mut crate::value::Value,
+        b: *mut crate::value::Dict,
+    );
+    pub(crate) fn reovim_upcall_l4e_p_encode_vim_to_msgpack(
+        a: V,
+        b: *mut crate::value::Value,
+        c: U,
+    ) -> N;
 }

@@ -18,7 +18,7 @@ use crate::{
     },
     text::length,
     value::{
-        expression::evaluator::{reovim_set_vim_var_string, vars::reovim_vars_get_string},
+        expression::evaluator::reovim_set_vim_var_string,
         window::{self, BufferRef},
     },
 };
@@ -297,7 +297,10 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                             message::reovim_emsg(retired::file_timestamp_translation(10), m);
                         }
                         match CStr::from_ptr(
-                            reovim_vars_get_string(retired::VV_FCS_CHOICE, m.vars()).cast(),
+                            crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(
+                                retired::VV_FCS_CHOICE,
+                            )
+                            .cast(),
                         )
                         .to_bytes()
                         {

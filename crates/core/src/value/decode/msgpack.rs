@@ -254,8 +254,7 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                         data: Payload { list },
                     },
                 );
-                expression::evaluator::parser::reovim_encode_list_write(
-                    crate::host_tables::evaluator(),
+                crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(
                     bytes.cast(),
                     (*node).data[1].pointer.cast(),
                     token.length as usize,

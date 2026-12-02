@@ -38,9 +38,7 @@ use crate::{
     ui::retired::ui_call_hl_group_set,
     upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as c_source_runtime_vim_lua,
     value::abi_types::exestack,
-    value::{
-        expression::evaluator::parser::ScriptContext, window::eval_retired::REOVIM_WINDOW_HOST,
-    },
+    value::{abi_types::ScriptContext, window::eval_retired::REOVIM_WINDOW_HOST},
 };
 use core::{
     ffi::{CStr, c_long, c_void},

@@ -2479,11 +2479,7 @@ use crate::highlight_group::retired::reovim_highlight_group_host;
 use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
 use crate::startup::globals_retired;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
-use crate::value::{
-    expression::evaluator::vars::retired::{reovim_evaluator_host, reovim_var_runtime_host},
-    mbyte::retired::reovim_mbyte_host,
-    typval_retired::reovim_value_host,
-};
+use crate::value::{mbyte::retired::reovim_mbyte_host, typval_retired::reovim_value_host};
 
 static mut SYN_TM: *mut u64 = ptr::null_mut();
 static mut CURRENT_SYN_INC_TAG: i32 = 0;
@@ -6263,14 +6259,8 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn unlet(&self, name: *const u8, len: usize, force: bool) -> i32 {
-        unsafe {
-            crate::value::expression::evaluator::parser::reovim_do_unlet(
-                &raw const reovim_evaluator_host,
-                name,
-                len,
-                force,
-            )
-        }
+        // SAFETY: link-time L4 eval upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_do_unlet(name, len, force) }
     }
     #[inline]
     unsafe fn duplicate(&self, s: *const u8) -> *mut u8 {
@@ -6315,21 +6305,12 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn get_var(&self, name: *const u8) -> *mut u8 {
-        unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_get_var_value(
-                name,
-                &raw const reovim_var_runtime_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_var_value(name) }
     }
     #[inline]
     unsafe fn set_var(&self, name: *const u8, value: *mut u8) {
         unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_internal_string(
-                name,
-                value,
-                &raw const reovim_var_runtime_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str(name, value);
         }
     }
     #[inline]

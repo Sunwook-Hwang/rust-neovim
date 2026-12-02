@@ -20,7 +20,6 @@ unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
     // SAFETY: C callback adapter for L4 rem_backslash upcall.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(s) }
 }
-use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 use crate::value::mbyte::retired::{reovim_mbyte_host, utf_ptr2cells};
 use crate::value::typval_retired::reovim_value_host;
 
@@ -261,13 +260,7 @@ pub unsafe extern "C" fn f_strcharlen(argvars: *mut Value, rettv: *mut Value, _f
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_string(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
-    unsafe {
-        crate::value::expression::evaluator::parser::reovim_f_string(
-            &raw const reovim_evaluator_host,
-            argvars,
-            rettv,
-        )
-    }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_f_string(argvars, rettv) }
 }
 
 /// # Safety

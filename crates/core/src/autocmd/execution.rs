@@ -4,7 +4,7 @@ use crate::{
     garray::string_len,
     script::api_object::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     value::abi_types::{Command, Pattern},
-    value::{Callback, Payload, Value, expression::evaluator::parser::ScriptContext},
+    value::{Callback, Payload, Value, abi_types::ScriptContext},
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 unsafe fn borrowed(text: *const u8) -> ApiString {

@@ -17,16 +17,12 @@ use crate::{
     options::load,
     os_shell::reovim_call_shell as call_shell,
     value::abi_types::Exarg,
-    value::{expression::evaluator::vars, window},
+    value::window,
 };
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-
-pub(crate) unsafe fn var_runtime_host() -> *const vars::VarRuntimeHost {
-    &raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host
-}
 
 struct TempFile(*mut u8);
 impl Drop for TempFile {
@@ -82,12 +78,7 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
             // The argument may have changed during directory handling.
             #[cfg(unix)]
             let patch = if full.is_null() { (*e).arg } else { full };
-            vars::reovim_vars_patch(
-                orig,
-                patch,
-                new,
-                &raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_patch(orig, patch, new);
         } else {
             let mut command = [
                 b"patch -o ".as_slice(),

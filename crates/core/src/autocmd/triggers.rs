@@ -2,7 +2,7 @@
 use super::{dispatch, field};
 use crate::{
     event::multiqueue::{self, Event},
-    value::{self, expression::evaluator::parser::SavedEvent},
+    value::{self, abi_types::SavedEvent},
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 unsafe fn apply(event: i32, buf: *mut c_void) {

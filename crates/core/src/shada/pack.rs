@@ -17,7 +17,7 @@ struct Additional {
 }
 use crate::event::packer_retired::reovim_packer_host;
 use crate::filesystem::buffered::entry_file_flush;
-use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_vim_to_msgpack;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_vim_to_msgpack;
 unsafe fn file_flush(file: *mut File) -> i32 {
     unsafe { entry_file_flush(file.cast()) }
 }
@@ -26,7 +26,7 @@ unsafe fn encode_vim_to_msgpack(
     value: *mut Value,
     description: *const u8,
 ) -> i32 {
-    unsafe { retired_encode_vim_to_msgpack(packer.cast(), value, description) }
+    unsafe { reovim_upcall_l4e_p_encode_vim_to_msgpack(packer.cast(), value, description) }
 }
 unsafe extern "C" fn reovim_shada_check_buffer(b: *mut Packer) {
     unsafe {

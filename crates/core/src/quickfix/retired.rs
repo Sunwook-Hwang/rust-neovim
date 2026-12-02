@@ -43,15 +43,14 @@ pub(super) use crate::regex::reovim_regex_boundary_host;
 pub(super) use crate::search::patterns::retired::{reovim_search_host, reovim_search_state_host};
 pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_internal_string_var;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
 pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
     reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
 };
-pub(super) use crate::value::expression::evaluator::vars::retired::{
-    entry_set_internal_string_var as set_internal_string_var, reovim_evaluator_host,
-};
+pub(super) use crate::value::expression::evaluator::reovim_evaluator_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::typval_retired::{
     entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,

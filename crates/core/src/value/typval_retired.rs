@@ -12,8 +12,8 @@ use crate::foundations::garray_retired::reovim_array_host;
 use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
 use crate::upcalls::api_free_luaref;
-use crate::value::expression::evaluator::parser::encoding::retired::encode_bool_var_names;
-use crate::value::expression::evaluator::parser::encoding::retired::encode_special_var_names;
+use crate::value::abi_types::encode_bool_var_names;
+use crate::value::abi_types::encode_special_var_names;
 use crate::value::expression::reovim_expression_host;
 
 #[repr(transparent)]
@@ -105,7 +105,7 @@ pub(crate) unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
 pub(crate) unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
     unsafe {
         expression::evaluator::reovim_partial_unref(
-            &raw const expression::evaluator::vars::retired::reovim_evaluator_host,
+            &raw const expression::evaluator::reovim_evaluator_host,
             p.cast(),
         )
     }
@@ -182,7 +182,7 @@ pub(crate) unsafe extern "C" fn reovim_value_readonly(
     name: *const u8,
     len: usize,
 ) -> bool {
-    unsafe { expression::evaluator::vars::retired::entry_var_check_ro(i32::from(flags), name, len) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_check_ro(i32::from(flags), name, len) }
 }
 
 pub unsafe extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
@@ -351,7 +351,7 @@ impl ControlHost {
     }
     #[inline(always)]
     pub(crate) fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost {
-        &raw const expression::evaluator::vars::retired::reovim_evaluator_host
+        &raw const expression::evaluator::reovim_evaluator_host
     }
     #[inline(always)]
     pub(crate) fn user(&self) -> *const expression::evaluator::userfunc::UserFunctionHost {

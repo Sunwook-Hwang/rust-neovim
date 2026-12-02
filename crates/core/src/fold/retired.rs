@@ -24,6 +24,10 @@ pub(super) use crate::storage::updates::buf_updates_send_changes;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel as syn_get_foldlevel;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_v_get_nr as get_vim_var_nr, reovim_upcall_l4e_v_get_str as get_vim_var_str,
+    reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
+};
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting as changed_window_setting;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col as check_cursor_col;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_plines_win_nofold as plines_win_nofold;
@@ -41,14 +45,10 @@ pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_later as redraw_later,
 };
 pub(super) use crate::value::expression::evaluator::retired::eval_foldexpr;
-use crate::value::expression::evaluator::vars::retired::{
-    entry_get_vim_var_nr as get_vim_var_nr, entry_get_vim_var_str as get_vim_var_str,
-};
-use crate::value::expression::evaluator::vars::set_vim_var_nr;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
 
 pub(super) use crate::decoration_retired::reovim_decoration_host;
-pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+pub(super) use crate::value::expression::evaluator::reovim_evaluator_host;
 
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
 pub(super) use crate::value::expression::reovim_expression_host;

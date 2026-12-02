@@ -123,8 +123,7 @@ impl ValueHost {
         copy_id: i32,
     ) -> i32 {
         unsafe {
-            crate::value::expression::evaluator::parser::reovim_var_item_copy(
-                crate::host_tables::evaluator(),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_item_copy(
                 conv,
                 from.cast_const(),
                 to,
@@ -190,13 +189,7 @@ impl ValueHost {
     }
     #[inline]
     pub(crate) unsafe fn set_selfdict(&self, tv: *mut Value, dict: *mut Dict) {
-        unsafe {
-            crate::value::expression::evaluator::parser::reovim_set_selfdict(
-                crate::host_tables::evaluator(),
-                tv,
-                dict,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict(tv, dict) }
     }
 }
 

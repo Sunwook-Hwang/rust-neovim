@@ -10,7 +10,7 @@ use super::super::msgpack::{
 use super::*;
 
 pub(crate) use crate::allocation::xrealloc;
-pub(crate) use crate::value::expression::evaluator::vars::retired::eval_msgpack_type_lists;
+pub(crate) use crate::value::abi_types::eval_msgpack_type_lists;
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).

@@ -78,7 +78,7 @@ pub(crate) unsafe fn variable_string(index: i32) -> *mut u8 {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let m = super::messages(e);
-        crate::value::expression::evaluator::vars::reovim_vars_get_string(index, (*m).vars())
+        crate::value::expression::evaluator::vars::reovim_vars_get_string(index, (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host))
     }
 }
 #[inline]

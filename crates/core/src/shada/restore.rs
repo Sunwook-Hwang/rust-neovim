@@ -64,7 +64,7 @@ use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_sub_get_replacement as retired_sub_get_replacement,
     reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement,
 };
-use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+use crate::value::expression::evaluator::reovim_evaluator_host;
 use crate::value::typval_retired::reovim_value_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
 unsafe fn get_search_pattern(p: *mut Pattern) {
