@@ -2365,7 +2365,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                     length += crate::signs::abi::reovim_sign_describe_sign_text(
                         temporary.add(length),
                         text.as_mut_ptr(),
-                        h.signs(),
+                        &raw const crate::signs::retired::reovim_sign_host,
                     );
                     (*item).minimum = -if (*column).sign_cursorline != 0 {
                         (*column).sign_cursorline

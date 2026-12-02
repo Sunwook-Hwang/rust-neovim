@@ -69,7 +69,7 @@ unsafe fn exit_callback(handle: *mut c_void, status: i64, mut signal: i32, _h: &
         callback(p);
     }
 }
-pub(crate) unsafe fn init_proc_object(
+pub unsafe fn init_proc_object(
     out: *mut c_void,
     loop_: *mut c_void,
     data: *mut c_void,

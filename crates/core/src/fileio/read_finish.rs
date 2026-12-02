@@ -8,9 +8,7 @@ use crate::{
     allocation::reovim_xfree,
     autocmd::dispatch::reovim_autocmd_apply,
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
-    diff::reovim_diff_invalidate,
     filesystem::operations::reovim_os_remove,
-    fold::{reovim_fold_update_all, retired::reovim_fold_mutation_host},
     options::{OptionData, OptionString, OptionValue, field, reovim_set_option_direct},
     storage::{
         change::{reovim_change_line_marks, reovim_change_save_format},
@@ -21,6 +19,7 @@ use crate::{
         },
     },
     text::length,
+    upcalls_l4_display::reovim_upcall_l4d_diff_invalidate,
     upcalls_l4_eval::reovim_upcall_l4e_aborting,
     upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later,
     value::mbyte::Position,
@@ -132,8 +131,8 @@ impl Reader {
                 };
                 if i.newfile() || i.buffer() {
                     reovim_upcall_l6s_redraw_curbuf_later(super::retired::UPD_NOT_VALID);
-                    reovim_diff_invalidate(*w.current_buf(), crate::diff::diff_tabs());
-                    reovim_fold_update_all(*w.current_win(), &raw const reovim_fold_mutation_host);
+                    reovim_upcall_l4d_diff_invalidate(*w.current_buf());
+                    crate::upcalls_features::reovim_upcall_feat_fold_update_all(*w.current_win());
                 } else if lines != 0 {
                     reovim_change_line_marks(
                         i.from,

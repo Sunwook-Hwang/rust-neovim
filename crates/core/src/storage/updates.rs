@@ -14,12 +14,7 @@ use crate::{
     value::{Value, mbyte::Position, window::WindowHost},
 };
 use core::{ffi::c_void, mem, ptr};
-#[repr(C)]
-pub struct Vector<T> {
-    pub size: usize,
-    pub capacity: usize,
-    pub items: *mut T,
-}
+pub use reovim_base::Vector;
 // offsetof(buf_T, update_channels / update_callbacks / handle / update_need_codepoints).
 const B_UPDATE_CHANNELS: usize = 12656;
 const B_UPDATE_CALLBACKS: usize = 12680;

@@ -43,7 +43,7 @@ pub(crate) unsafe fn scrolled_resized() {
 pub(crate) unsafe fn syntax(window: *mut c_void) -> bool {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
-        crate::syntax::reovim_syntax_present(window, &raw const crate::syntax::reovim_syntax_host)
+        crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present(window)
     }
 }
 #[inline]

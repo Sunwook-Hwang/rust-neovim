@@ -4065,7 +4065,7 @@ pub unsafe fn schedule_typed(
 
 // The fixed "%s" scheduling bridge only copies bytes into IOSIZE before queueing.
 // Preserve its truncation and owned queue payload without invoking a formatter.
-pub(crate) unsafe fn schedule_text(text: *const u8, multiple: bool, h: &Host) {
+pub unsafe fn schedule_text(text: *const u8, multiple: bool, h: &Host) {
     unsafe {
         let length = crate::garray::string_len(text).min(h.io_capacity() - 1);
         ptr::copy(text, h.io_buffer(), length);
@@ -4089,7 +4089,7 @@ impl Host {
 
 /// Copies literal message bytes into `dst` as a NUL-terminated string,
 /// truncating to `dst.len() - 1` without interpreting any `%` format specifiers.
-pub(crate) fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
+pub fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
     if dst.is_empty() {
         return 0;
     }
@@ -4367,7 +4367,7 @@ pub unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) ->
     }
 }
 
-pub(crate) unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
+pub unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
     unsafe {
         let h = &reovim_message_core_host;
         if error_not_now(h) {

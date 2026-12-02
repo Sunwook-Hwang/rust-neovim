@@ -292,15 +292,10 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
         let pos = cursor(h);
         let top = || load::<i32>(w, crate::value::window::WIN_TOPLINE);
         let bottom = || load::<i32>(w, crate::value::window::WIN_BOTLINE);
-        let concealed = || crate::decoration_lifecycle::reovim_win_lines_concealed(w);
-        let hidden = |row| {
-            crate::decoration::reovim_decor_conceal_line(
-                w,
-                row,
-                true,
-                (&raw const crate::decoration_retired::reovim_decoration_host).cast(),
-            )
-        };
+        let concealed =
+            || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w);
+        let hidden =
+            |row| crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, row, true);
         let fold = |n, a, b| {
             crate::fold::reovim_fold_has(
                 w,

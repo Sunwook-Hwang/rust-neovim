@@ -59,7 +59,7 @@ pub unsafe extern "C" fn os_fsync(fd: i32) -> i32 {
         )
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
+pub unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { i32::from(fs::chmod(CStr::from_ptr(path.cast()), mode).is_ok()) }
 }
@@ -82,7 +82,7 @@ pub(crate) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8)
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { i32::from(fs::rename(CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())).is_ok()) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
+pub unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { UvError::status(fs::mkdir(CStr::from_ptr(path.cast()), mode)) }
 }
@@ -203,7 +203,7 @@ pub(super) unsafe extern "C" fn reovim_os_mkdtemp(
         }))
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
+pub unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { UvError::status(fs::rmdir(CStr::from_ptr(path.cast()))) }
 }
@@ -221,15 +221,11 @@ pub(crate) unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
     // SAFETY: the editor closes each successfully opened directory once.
     unsafe { fs::closedir(req) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
+pub unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { UvError::status(fs::unlink(CStr::from_ptr(path.cast()))) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_realpath(
-    name: *const u8,
-    buf: *mut u8,
-    size: usize,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_os_realpath(name: *const u8, buf: *mut u8, size: usize) -> *mut u8 {
     // SAFETY: name is a C string. If non-null, buf is writable for size bytes.
     unsafe {
         fs::realpath(CStr::from_ptr(name.cast()), |resolved| {
@@ -249,11 +245,11 @@ pub(crate) unsafe fn os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
     unsafe { reovim_os_exepath(buf, size) }
 }
 
-pub(crate) unsafe fn os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
+pub unsafe fn os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
     unsafe { reovim_os_fchown(fd, uid, gid) }
 }
 
-pub(crate) unsafe fn os_mkdir_recurse(
+pub unsafe fn os_mkdir_recurse(
     path: *const u8,
     mode: i32,
     failed: *mut *mut u8,
@@ -263,6 +259,6 @@ pub(crate) unsafe fn os_mkdir_recurse(
     unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, sep) }
 }
 
-pub(crate) unsafe fn os_remove(path: *const u8) -> i32 {
+pub unsafe fn os_remove(path: *const u8) -> i32 {
     unsafe { reovim_os_remove(path) }
 }

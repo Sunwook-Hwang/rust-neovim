@@ -1,6 +1,90 @@
 //! Highlight composition and blending; C owns IDs, caches and UI events.
-pub mod core;
-pub mod theme_json;
+pub mod core {
+    use super::HlAttrs;
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Entry {
+        pub attr: HlAttrs,
+        pub kind: i32,
+        pub id1: i32,
+        pub id2: i32,
+        pub window: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct ColorKey {
+        pub namespace: i32,
+        pub group: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct ColorItem {
+        pub attr: i32,
+        pub link: i32,
+        pub version: i32,
+        pub default: bool,
+        pub global: bool,
+    }
+    pub mod dictionary {
+        use crate::script::api_object::{ApiDict, ApiObject, ApiString};
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct KeyHighlight {
+            pub present: u64,
+            pub altfont: bool,
+            pub blink: bool,
+            pub bold: bool,
+            pub conceal: bool,
+            pub dim: bool,
+            pub italic: bool,
+            pub nocombine: bool,
+            pub overline: bool,
+            pub reverse: bool,
+            pub standout: bool,
+            pub strikethrough: bool,
+            pub undercurl: bool,
+            pub underdashed: bool,
+            pub underdotted: bool,
+            pub underdouble: bool,
+            pub underline: bool,
+            pub default: bool,
+            pub cterm: ApiDict,
+            pub foreground: ApiObject,
+            pub fg: ApiObject,
+            pub background: ApiObject,
+            pub bg: ApiObject,
+            pub ctermfg: ApiObject,
+            pub ctermbg: ApiObject,
+            pub special: ApiObject,
+            pub sp: ApiObject,
+            pub link: i64,
+            pub link_global: i64,
+            pub fallback: bool,
+            pub blend: i64,
+            pub fg_indexed: bool,
+            pub bg_indexed: bool,
+            pub force: bool,
+            pub update: bool,
+            pub url: ApiString,
+        }
+    }
+    pub mod retired {
+        const KEYSET_OPTIDX: [u32; 32] = [
+            14, 6, 12, 26, 25, 34, 33, 32, 23, 35, 16, 4, 10, 17, 22, 30, 28, 24, 15, 2, 29, 1, 27,
+            3, 18, 8, 7, 31, 11, 19, 20, 21,
+        ];
+        const fn masks() -> [u64; 32] {
+            let mut out = [0; 32];
+            let mut i = 0;
+            while i < 32 {
+                out[i] = 1 << KEYSET_OPTIDX[i];
+                i += 1;
+            }
+            out
+        }
+        pub const MASKS: [u64; 32] = masks();
+    }
+}
 const UNDERLINE: i32 = 0x38;
 const NOCOMBINE: i32 = 0x400;
 const BG_INDEXED: i32 = 0x800;
@@ -13,7 +97,7 @@ pub extern "C" fn reovim_hl_combine_ae(low: i32, high: i32) -> i32 {
     (low & !UNDERLINE) | (high & !UNDERLINE) | underline
 }
 
-fn combine(mut low: HlAttrs, high: HlAttrs) -> HlAttrs {
+pub fn combine(mut low: HlAttrs, high: HlAttrs) -> HlAttrs {
     low.cterm_ae_attr = if high.cterm_ae_attr & NOCOMBINE != 0 {
         high.cterm_ae_attr
     } else {

@@ -115,7 +115,7 @@ unsafe fn slash_adjust(path: *mut u8) {
     }
 }
 
-pub(crate) unsafe fn store_display_name(name: &[u8]) {
+pub unsafe fn store_display_name(name: &[u8]) {
     unsafe {
         if name.len() < IO_BUFF_SIZE {
             let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
@@ -125,7 +125,7 @@ pub(crate) unsafe fn store_display_name(name: &[u8]) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
+pub unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
     unsafe {
         let name = (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>();
         if access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast()).is_null() {
@@ -187,7 +187,7 @@ unsafe extern "C" fn reovim_xdg_remove_duplicate(list: *mut u8, sep: *const u8) 
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
+pub unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
     unsafe {
         let env = XDG_ENV_VARS[index].as_ptr().cast::<u8>();
         let mut value = access::reovim_os_getenv(env);
@@ -221,7 +221,7 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mu
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
+pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
     unsafe {
         let dir = reovim_stdpaths_get_xdg_var(index);
         let app = reovim_get_appname(false);
@@ -270,7 +270,7 @@ unsafe extern "C" fn reovim_stdpaths_user_data_subpath(name: *const u8) -> *mut 
     unsafe { user_subpath(DATA, name) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
+pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
     name: *const u8,
     trailing: usize,
     escape_commas: bool,
@@ -317,7 +317,7 @@ pub(crate) unsafe fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_conf_subpath(name) }
 }
 
-pub(crate) unsafe fn stdpaths_user_state_subpath(
+pub unsafe fn stdpaths_user_state_subpath(
     name: *const u8,
     trailing: usize,
     escape_commas: bool,

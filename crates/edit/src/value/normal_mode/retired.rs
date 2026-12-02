@@ -324,8 +324,6 @@ use crate::cursor::viewport::retired::entry_pagescroll as pagescroll;
 pub(super) use crate::cursor::viewport::retired::entry_scroll_redraw as scroll_redraw;
 use crate::cursor::viewport::retired::entry_update_topline as update_topline;
 use crate::cursor::viewport::retired::entry_validate_virtcol as validate_virtcol;
-use crate::diff::retired::ex_diffupdate;
-pub(super) use crate::diff::retired::{diff_move_to, diff_set_topline, nv_diffgetput};
 pub(super) use crate::fold::retired::entry_deleteFold as deleteFold;
 pub(super) use crate::fold::retired::entry_foldAdjustVisual as foldAdjustVisual;
 pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowed;
@@ -367,7 +365,6 @@ use crate::keycodes::retired::entry_simplify_key as simplify_key;
 pub(super) use crate::paths::file_search::grab_file_name;
 use crate::profile_retired::time_finish;
 use crate::profile_retired::time_msg;
-use crate::quickfix::retired::qf_view_result;
 use crate::search::patterns::retired::entry_do_search as do_search;
 use crate::search::patterns::retired::entry_findmatch as findmatch;
 pub(super) use crate::search::patterns::retired::entry_reset_search_dir as reset_search_dir;
@@ -389,9 +386,15 @@ use crate::storage::undo::retired::entry_u_savesub as u_savesub;
 pub(super) use crate::storage::undo::retired::entry_u_undo as u_undo;
 pub(super) use crate::storage::undo::retired::entry_u_undoline as u_undoline;
 use crate::storage::undo::retired::entry_undo_time as undo_time;
-use crate::syntax::entry_syn_stack_free_all as syn_stack_free_all;
-use crate::tag::retired::do_tag;
 use crate::text_unicode::entry_vim_strchr as vim_strchr;
+use crate::upcalls_features::reovim_upcall_feat_qf_view_result as qf_view_result;
+use crate::upcalls_features::reovim_upcall_feat_tag_do_tag as do_tag;
+use crate::upcalls_l4_display::reovim_upcall_l4d_ex_diffupdate as ex_diffupdate;
+pub(super) use crate::upcalls_l4_display::{
+    reovim_upcall_l4d_diff_move_to as diff_move_to,
+    reovim_upcall_l4d_diff_set_topline as diff_set_topline,
+    reovim_upcall_l4d_nv_diffgetput as nv_diffgetput,
+};
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_check_refresh as terminal_check_refresh;
 pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_check_cursor_line as conceal_check_cursor_line;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
@@ -399,6 +402,7 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_win_cursorline_standout as win_cursorline_standout;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_c_msg_showcmd as ui_call_msg_showcmd;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_stack_free_all as syn_stack_free_all;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_reg_var as set_reg_var;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vcount as set_vcount;

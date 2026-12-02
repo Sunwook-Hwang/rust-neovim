@@ -33,9 +33,7 @@ pub(crate) unsafe fn highlight() {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let m = super::messages(e);
-        crate::highlight_group::reovim_highlight_changed(
-            (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast(),
-        )
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed()
     }
 }
 

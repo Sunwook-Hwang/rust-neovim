@@ -6630,20 +6630,15 @@ unsafe fn text_screenpos(
 pub mod direct {
     use super::*;
 
-    pub(crate) unsafe fn buflist_findnr(number: i32) -> *mut c_void {
+    pub unsafe fn buflist_findnr(number: i32) -> *mut c_void {
         unsafe { reovim_buflist_findnr(number, crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn buflist_new(
-        full: *mut u8,
-        short: *mut u8,
-        line: i32,
-        flags: i32,
-    ) -> *mut c_void {
+    pub unsafe fn buflist_new(full: *mut u8, short: *mut u8, line: i32, flags: i32) -> *mut c_void {
         unsafe { reovim_buflist_new(full, short, line, flags, crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn buflist_setfpos(
+    pub unsafe fn buflist_setfpos(
         buffer: *mut c_void,
         window: *mut c_void,
         line: i32,
@@ -6662,19 +6657,19 @@ pub mod direct {
         }
     }
 
-    pub(crate) unsafe fn do_autochdir() {
+    pub unsafe fn do_autochdir() {
         unsafe { reovim_do_autochdir(crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn do_modelines(flags: i32) {
+    pub unsafe fn do_modelines(flags: i32) {
         unsafe { reovim_do_modelines(flags, crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn goto_tabpage(count: i32) {
+    pub unsafe fn goto_tabpage(count: i32) {
         unsafe { reovim_goto_tabpage(count, crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
+    pub unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
         unsafe { reovim_handle_swap_exists(old_buffer, crate::host_tables::window()) }
     }
 
@@ -6690,15 +6685,15 @@ pub mod direct {
         unsafe { reovim_may_trigger_win_scrolled_resized(crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn open_buffer(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
+    pub unsafe fn open_buffer(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
         unsafe { reovim_open_buffer(stdin, args, flags, crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn set_buflisted(on: i32) {
+    pub unsafe fn set_buflisted(on: i32) {
         unsafe { reovim_set_buflisted(on, crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
+    pub unsafe fn set_curbuf(buffer: *mut c_void, action: i32, update_jumplist: bool) {
         unsafe {
             reovim_set_curbuf(
                 buffer,
@@ -6709,7 +6704,7 @@ pub mod direct {
         }
     }
 
-    pub(crate) unsafe fn setfname(
+    pub unsafe fn setfname(
         buffer: *mut c_void,
         full: *mut u8,
         short: *mut u8,
@@ -6722,7 +6717,7 @@ pub mod direct {
         unsafe { reovim_win_alloc_first(crate::host_tables::window()) }
     }
 
-    pub(crate) unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 {
+    pub unsafe fn win_close(window: *mut c_void, free_buffer: bool, force: bool) -> i32 {
         unsafe { reovim_win_close(window, free_buffer, force, crate::host_tables::window()) }
     }
 

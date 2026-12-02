@@ -26,16 +26,16 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-use crate::logging::retired::log_uv_handles;
-#[cfg(unix)]
-pub(crate) use crate::os_pty::{
-    pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resize, pty_proc_resume,
-    pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
-};
-#[cfg(windows)]
-pub(crate) use crate::os_win_pty::{
-    pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resize, pty_proc_resume,
-    pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
+pub use crate::logging::retired::log_uv_handles;
+pub use crate::upcalls_features::{
+    reovim_upcall_feat_pty_proc_close as pty_proc_close,
+    reovim_upcall_feat_pty_proc_close_master as pty_proc_close_master,
+    reovim_upcall_feat_pty_proc_flush_master as pty_proc_flush_master,
+    reovim_upcall_feat_pty_proc_resize as pty_proc_resize,
+    reovim_upcall_feat_pty_proc_resume as pty_proc_resume,
+    reovim_upcall_feat_pty_proc_spawn as pty_proc_spawn,
+    reovim_upcall_feat_pty_proc_teardown as pty_proc_teardown,
+    reovim_upcall_feat_pty_proc_tty_name as pty_proc_tty_name,
 };
 
 const LOGLVL_WRN: i32 = 3;
@@ -59,11 +59,11 @@ pub(crate) static mut REOVIM_SERVER_COUNT: u32 = 0;
 
 // Static callbacks previously defined in `event/libuv_proc.c`.
 
-pub(crate) unsafe extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
+pub unsafe extern "C" fn reovim_libuv_is_cmd(_name: *const c_void) -> bool {
     false
 }
 
-pub(crate) unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
+pub unsafe extern "C" fn reovim_libuv_to_env(dict: *mut c_void) -> *mut c_void {
     unsafe { crate::value::typval_retired::entry_tv_dict_to_env(dict.cast()).cast() }
 }
 

@@ -465,7 +465,7 @@ impl SearchHost {
         (&raw mut globals::no_smartcase).cast()
     }
     #[inline(always)]
-    pub(crate) fn no_highlight(&self) -> *mut bool {
+    pub fn no_highlight(&self) -> *mut bool {
         (&raw mut globals::no_hlsearch).cast()
     }
     #[inline(always)]
@@ -529,7 +529,7 @@ impl SearchHost {
         (&raw const globals::cmdmod).cast()
     }
     #[inline(always)]
-    pub(crate) fn ignorecase(&self) -> *const i32 {
+    pub fn ignorecase(&self) -> *const i32 {
         (&raw const globals::p_ic).cast()
     }
     #[inline(always)]
@@ -541,7 +541,7 @@ impl SearchHost {
         (&raw mut globals::emsg_off).cast()
     }
     #[inline(always)]
-    pub(crate) fn wrapscan(&self) -> *const i32 {
+    pub fn wrapscan(&self) -> *const i32 {
         (&raw const globals::p_ws).cast()
     }
     #[inline(always)]
@@ -557,7 +557,7 @@ impl SearchHost {
         &raw mut last_t_cmd
     }
     #[inline(always)]
-    pub(crate) fn cpo(&self) -> *const *mut u8 {
+    pub fn cpo(&self) -> *const *mut u8 {
         (&raw const globals::p_cpo).cast()
     }
     #[inline(always)]
@@ -585,11 +585,11 @@ impl SearchHost {
         (&raw mut globals::State).cast()
     }
     #[inline(always)]
-    pub(crate) fn fold_flags(&self) -> *const u32 {
+    pub fn fold_flags(&self) -> *const u32 {
         (&raw const globals::fdo_flags).cast()
     }
     #[inline(always)]
-    pub(crate) fn key_typed(&self) -> *const bool {
+    pub fn key_typed(&self) -> *const bool {
         (&raw const globals::KeyTyped).cast()
     }
     #[inline(always)]

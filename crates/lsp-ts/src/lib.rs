@@ -1,6 +1,11 @@
 //! L9 `reovim-lsp-ts`: native Rust LSP client/protocol and Tree-sitter engine.
 #![allow(clippy::missing_safety_doc, dead_code, unused_imports)]
 
+pub(crate) use reovim_features::fold;
+pub(crate) use reovim_features::{profile, profile_retired};
+pub(crate) use reovim_runtime::runtime;
+#[cfg(test)]
+extern crate reovim_features;
 #[cfg(test)]
 extern crate reovim_lua;
 #[cfg(test)]
@@ -20,12 +25,16 @@ pub(crate) use reovim_base::{
 };
 pub(crate) use reovim_edit::{cursor, foundations, input, value};
 
+pub(crate) use reovim_command::{arglist, command};
+pub(crate) use reovim_display::{
+    decoration, decoration_diagnostic, decoration_lifecycle, decoration_provider,
+    decoration_retired,
+};
 pub(crate) use reovim_state::{
-    arglist, autocmd, command, completion, decoration, decoration_provider, decoration_retired,
-    diff, environment, event, extmark, ffi, filesystem, fold, format, fuzzy, garray, hashtab,
-    highlight, highlight_group, keycodes, linematch, logging, maps, marktree, matches, menu,
-    message, mpack, options, os_shell, os_time, paths, quickfix, regex, runtime, script, search,
-    signs, spell, startup, storage, syntax, tag, text, upcalls, upcalls_l8_l9, viml,
+    autocmd, completion, environment, event, extmark, ffi, filesystem, format, garray, hashtab,
+    highlight, keycodes, linematch, logging, maps, marktree, message, mpack, options, os_shell,
+    os_time, paths, regex, script, search, spell, startup, storage, text, upcalls, upcalls_events,
+    upcalls_l4_display, upcalls_l8_l9,
 };
 pub(crate) use reovim_ui::{api, grid, host_tables, popupmenu, screen, statusline, ui};
 
@@ -94,3 +103,5 @@ pub mod upcall_targets_l9 {
         *mut String,
     ) = l9::reovim_upcall_l9_read_memline_line;
 }
+
+pub(crate) use reovim_features::ex_eval;

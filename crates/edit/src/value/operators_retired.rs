@@ -43,7 +43,7 @@ struct Typval {
 }
 const _: () = assert!(size_of::<Typval>() == 16);
 
-use crate::extmark::native::extmark_splice_cols;
+use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 
 #[inline]
 fn restart_edit() -> *mut i32 {
@@ -96,7 +96,6 @@ use crate::cursor::retired::entry_getviscol2 as getviscol2;
 use crate::cursor::retired::entry_getvpos as getvpos;
 use crate::cursor::retired::entry_inc_cursor as inc_cursor;
 use crate::cursor::viewport::retired::entry_validate_virtcol as validate_virtcol;
-use crate::extmark::native::extmark_splice;
 use crate::fold::retired::entry_deleteFold as deleteFold;
 use crate::fold::retired::entry_foldCreate as foldCreate;
 use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
@@ -165,6 +164,7 @@ use crate::storage::undo::retired::entry_u_clearline as u_clearline;
 use crate::storage::undo::retired::entry_u_save as u_save;
 use crate::storage::undo::retired::entry_u_save_cursor as u_save_cursor;
 use crate::text_unicode::entry_vim_strchr as vim_strchr;
+use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;

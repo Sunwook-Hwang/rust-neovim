@@ -1,6 +1,5 @@
 //! Search-pattern ownership and nested saves operate directly on C-owned slots.
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
-use crate::fold::retired::reovim_fold_query_host;
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
 pub(crate) mod path;
@@ -1393,7 +1392,7 @@ fn is_indexable_pattern(pat: &[u8]) -> bool {
 ///
 /// # Safety
 /// Must be called on the editor main thread with a valid buffer pointer.
-pub(crate) unsafe fn lookup_hl_match(
+pub unsafe fn lookup_hl_match(
     buf: *mut c_void,
     lnum: i32,
     min_col: i32,
@@ -2484,7 +2483,7 @@ unsafe fn do_search(
         if options & 1 != 0 {
             dir = if dir == 47 { 63 } else { 47 };
         }
-        let fold = crate::fold::retired::entry_hasFolding;
+        let fold = crate::upcalls_features::reovim_upcall_feat_fold_has_folding;
         if dir == 47 {
             if fold(*h.current_win(), pos.line, ptr::null_mut(), &mut pos.line) {
                 pos.col = i32::MAX - 2;
@@ -3553,7 +3552,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn fold_open(&self) {
-        unsafe { crate::fold::reovim_fold_open_cursor(&raw const reovim_fold_query_host) }
+        unsafe { crate::upcalls_features::reovim_upcall_feat_fold_open_cursor() }
     }
     #[inline]
     unsafe fn start_select(&self) {

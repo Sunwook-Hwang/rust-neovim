@@ -117,29 +117,19 @@ upcall_export!(
 );
 upcall_export!(reovim_upcall_l3_parse_spelllang, (wp: *mut c_void) -> *mut u8, crate::spell::retired::entry_parse_spelllang(wp));
 
-// --- syntax ---
-upcall_export!(reovim_upcall_l3_syn_get_foldlevel, (window: *mut c_void, line: i32) -> i32, crate::syntax::entry_syn_get_foldlevel(window, line));
-upcall_export!(
-    reovim_upcall_l3_reset_expand_highlight,
-    (),
-    crate::syntax::reovim_reset_expand_highlight(&raw const crate::syntax::reovim_syntax_host)
-);
-upcall_export!(reovim_upcall_l3_reset_synblock, (window: *mut c_void), crate::syntax::reovim_reset_synblock(window, &raw const crate::syntax::reovim_syntax_host));
-upcall_export!(reovim_upcall_l3_syntax_clear, (block: *mut c_void), crate::syntax::reovim_syntax_clear(block.cast(), &raw const crate::syntax::reovim_syntax_host));
-
 // --- quickfix ---
 upcall_export!(
     reovim_upcall_l3_qf_init,
     (wp: *mut c_void, efile: *const u8, errorformat: *mut u8, newlist: i32, qf_title: *const u8, enc: *mut u8) -> i32,
-    crate::quickfix::retired::qf_init(wp, efile, errorformat, newlist, qf_title, enc)
+    crate::upcalls_features::reovim_upcall_feat_qf_init(wp, efile, errorformat, newlist, qf_title, enc)
 );
-upcall_export!(reovim_upcall_l3_qf_resize_stack, (n: i32), crate::quickfix::retired::qf_resize_stack(n));
-upcall_export!(reovim_upcall_l3_ll_resize_stack, (wp: *mut c_void, n: i32), crate::quickfix::retired::ll_resize_stack(wp, n));
-upcall_export!(reovim_upcall_l3_qf_jump, (qi: *mut c_void, dir: i32, errornr: i32, forceit: i32), crate::quickfix::retired::qf_jump(qi.cast(), dir, errornr, forceit));
-upcall_export!(reovim_upcall_l3_qf_stack_get_bufnr, () -> i32, crate::quickfix::retired::qf_stack_get_bufnr());
-upcall_export!(reovim_upcall_l3_copy_loclist_stack, (from: *mut c_void, to: *mut c_void), crate::quickfix::retired::copy_loclist_stack(from, to));
-upcall_export!(reovim_upcall_l3_qf_free_all, (wp: *mut c_void), crate::quickfix::retired::qf_free_all(wp));
-upcall_export!(reovim_upcall_l3_qf_view_result, (split: bool), crate::quickfix::retired::qf_view_result(split));
+upcall_export!(reovim_upcall_l3_qf_resize_stack, (n: i32), crate::upcalls_features::reovim_upcall_feat_qf_resize_stack(n));
+upcall_export!(reovim_upcall_l3_ll_resize_stack, (wp: *mut c_void, n: i32), crate::upcalls_features::reovim_upcall_feat_qf_ll_resize_stack(wp, n));
+upcall_export!(reovim_upcall_l3_qf_jump, (qi: *mut c_void, dir: i32, errornr: i32, forceit: i32), crate::upcalls_features::reovim_upcall_feat_qf_jump(qi, dir, errornr, forceit));
+upcall_export!(reovim_upcall_l3_qf_stack_get_bufnr, () -> i32, crate::upcalls_features::reovim_upcall_feat_qf_stack_get_bufnr());
+upcall_export!(reovim_upcall_l3_copy_loclist_stack, (from: *mut c_void, to: *mut c_void), crate::upcalls_features::reovim_upcall_feat_qf_copy_loclist_stack(from, to));
+upcall_export!(reovim_upcall_l3_qf_free_all, (wp: *mut c_void), crate::upcalls_features::reovim_upcall_feat_qf_free_all(wp));
+upcall_export!(reovim_upcall_l3_qf_view_result, (split: bool), crate::upcalls_features::reovim_upcall_feat_qf_view_result(split));
 
 // --- tag ---
 #[unsafe(export_name = "reovim_upcall_l3_free_tagfunc_option")]
@@ -147,19 +137,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l3_free_tagfunc_option() {
     #[cfg(feature = "exitfree")]
     // SAFETY: Matches `free_tagfunc_option` contract under `exitfree`.
     unsafe {
-        crate::tag::retired::free_tagfunc_option()
+        crate::upcalls_features::reovim_upcall_feat_tag_free_tagfunc_option()
     }
 }
-upcall_export!(reovim_upcall_l3_set_buflocal_tfu_callback, (buf: *mut c_void), crate::tag::retired::set_buflocal_tfu_callback(buf));
-upcall_export!(reovim_upcall_l3_expand_tags, (tagnames: bool, pat: *mut u8, num_file: *mut i32, file: *mut *mut *mut u8) -> i32, crate::tag::retired::expand_tags(tagnames, pat, num_file, file));
-upcall_export!(reovim_upcall_l3_tagstack_clear_entry, (item: *mut c_void), crate::tag::retired::tagstack_clear_entry(item.cast()));
+upcall_export!(reovim_upcall_l3_set_buflocal_tfu_callback, (buf: *mut c_void), crate::upcalls_features::reovim_upcall_feat_tag_set_buflocal_tfu_callback(buf));
+upcall_export!(reovim_upcall_l3_expand_tags, (tagnames: bool, pat: *mut u8, num_file: *mut i32, file: *mut *mut *mut u8) -> i32, crate::upcalls_features::reovim_upcall_feat_tag_expand_tags(tagnames, pat, num_file, file));
+upcall_export!(reovim_upcall_l3_tagstack_clear_entry, (item: *mut c_void), crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(item));
 
 // --- matches ---
-upcall_export!(reovim_upcall_l3_match_clear_matches, (wp: *mut c_void), crate::matches::abi::reovim_match_clear_matches(wp));
 
 // --- fuzzy ---
-upcall_export!(reovim_upcall_l3_fuzzy_match_str, (text: *mut u8, pattern: *const u8) -> i32, crate::fuzzy::reovim_fuzzy_match_str(text, pattern, &raw const crate::fuzzy::retired::reovim_fuzzy_host));
-upcall_export!(reovim_upcall_l3_fuzzymatches_to_strmatches, (fuzzy: *mut c_void, matches: *mut *mut *mut u8, count: i32, functions: bool), crate::fuzzy::reovim_fuzzymatches_to_strmatches(fuzzy.cast(), matches, count, functions, &raw const crate::fuzzy::retired::reovim_fuzzy_host));
+upcall_export!(reovim_upcall_l3_fuzzy_match_str, (text: *mut u8, pattern: *const u8) -> i32, crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(text, pattern));
+upcall_export!(reovim_upcall_l3_fuzzymatches_to_strmatches, (fuzzy: *mut c_void, matches: *mut *mut *mut u8, count: i32, functions: bool), crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_fuzzymatches_to_strmatches(fuzzy, matches, count, functions));
 
 // --- exit diagnostics ---
 #[unsafe(export_name = "reovim_upcall_l3_dump_exit_stats")]
@@ -168,6 +157,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l3_dump_exit_stats() {
     crate::search::patterns::dump_search_index_stats();
     super::dump_regex_ic_stats();
     super::dump_nfa_prefilter_stats();
-    crate::fuzzy::dump_fuzzy_stats();
+    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_dump_stats() };
 }
 static REGEX_INDENT_HOST: u8 = 0;

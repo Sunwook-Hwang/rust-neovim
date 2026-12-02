@@ -115,7 +115,7 @@ pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
 }
 
 #[cfg(unix)]
-pub(crate) unsafe fn chdir(path: *const u8) -> i32 {
+pub unsafe fn chdir(path: *const u8) -> i32 {
     unsafe {
         reovim_os_chdir(
             path,
@@ -124,7 +124,7 @@ pub(crate) unsafe fn chdir(path: *const u8) -> i32 {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
+pub unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
     unsafe {
         #[cfg(unix)]
         {

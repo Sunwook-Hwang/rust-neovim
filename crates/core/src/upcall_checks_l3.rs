@@ -161,23 +161,6 @@ check_upcall_l3!(
 );
 
 check_upcall_l3!(
-    reovim_upcall_l3_syn_get_foldlevel,
-    unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32
-);
-check_upcall_l3!(
-    reovim_upcall_l3_reset_expand_highlight,
-    unsafe extern "C-unwind" fn()
-);
-check_upcall_l3!(
-    reovim_upcall_l3_reset_synblock,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-check_upcall_l3!(
-    reovim_upcall_l3_syntax_clear,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-
-check_upcall_l3!(
     reovim_upcall_l3_qf_init,
     unsafe extern "C-unwind" fn(*mut c_void, *const u8, *mut u8, i32, *const u8, *mut u8) -> i32
 );
@@ -224,11 +207,6 @@ check_upcall_l3!(
 );
 check_upcall_l3!(
     reovim_upcall_l3_tagstack_clear_entry,
-    unsafe extern "C-unwind" fn(*mut c_void)
-);
-
-check_upcall_l3!(
-    reovim_upcall_l3_match_clear_matches,
     unsafe extern "C-unwind" fn(*mut c_void)
 );
 

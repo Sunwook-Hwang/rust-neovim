@@ -135,11 +135,11 @@ struct Request {
 }
 
 #[inline]
-pub(super) unsafe fn p_fencs() -> *mut u8 {
+pub(crate) unsafe fn p_fencs() -> *mut u8 {
     unsafe { *(&raw const globals_retired::p_fencs).cast::<*mut u8>() }
 }
 #[inline]
-pub(super) unsafe fn p_ccv() -> *mut u8 {
+pub(crate) unsafe fn p_ccv() -> *mut u8 {
     unsafe { *(&raw const globals_retired::p_ccv).cast::<*mut u8>() }
 }
 #[inline]
@@ -169,7 +169,6 @@ use crate::foundations::garray_retired::reovim_array_host;
 pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::runtime_rs::uv::error::UvError;
 
-use crate::ffi::libc_ext::lseek;
 #[cfg(unix)]
 use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, readlink, symlink, umask};
 
@@ -188,20 +187,6 @@ unsafe fn errno_ptr() -> *const i32 {
     }
 }
 
-pub(super) unsafe extern "C" fn read_errno_address() -> *const i32 {
-    unsafe { errno_ptr() }
-}
-
-pub(super) unsafe extern "C" fn pattern_brace_error(missing_open: bool) {
-    unsafe {
-        if missing_open {
-            emsg(c"E219: Missing {.".as_ptr().cast());
-        } else {
-            emsg(c"E220: Missing }.".as_ptr().cast());
-        }
-    }
-}
-
 pub(super) unsafe extern "C-unwind" fn read_changed_error() {
     unsafe {
         emsg(
@@ -217,16 +202,6 @@ pub(super) unsafe extern "C" fn read_conversion_error(id: i32) -> *const u8 {
         0 => c"Can't find temp file for conversion".as_ptr().cast(),
         1 => c"Conversion with 'charconvert' failed".as_ptr().cast(),
         _ => c"can't read output of 'charconvert'".as_ptr().cast(),
-    }
-}
-
-pub(super) unsafe extern "C" fn read_rewind(fd: i32) -> bool {
-    unsafe { lseek(fd, 0, 0) == 0 }
-}
-
-pub(super) unsafe extern "C-unwind" fn read_failed_conversion() {
-    unsafe {
-        emsg(c"E202: Conversion made file unreadable!".as_ptr().cast());
     }
 }
 
@@ -486,7 +461,6 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
 #[allow(non_upper_case_globals)]
 pub static reovim_file_pattern_host: PatternHost = PatternHost(0);
 
-unsafe impl Sync for PatternHost {}
 unsafe impl Send for ReadHost {}
 unsafe impl Sync for ReadHost {}
 
@@ -510,7 +484,7 @@ pub(super) fn mbyte() -> *const MbyteHost {
     &raw const reovim_mbyte_host
 }
 
-pub(super) fn read_host() -> &'static ReadHost {
+pub(crate) fn read_host() -> &'static ReadHost {
     &READ_HOST
 }
 
@@ -704,7 +678,7 @@ pub unsafe extern "C" fn c_get8ctime(fd: *mut c_void) -> i64 {
     unsafe { stdio::reovim_fileio_read_number(fd, 8) }
 }
 pub unsafe extern "C" fn c_get_fio_flags(name: *const u8) -> i32 {
-    unsafe { encoding::reovim_fileio_encoding_flags(name, &reovim_mbyte_host) }
+    unsafe { encoding::reovim_fileio_encoding_flags(name) }
 }
 #[allow(dead_code)]
 pub unsafe extern "C" fn c_is_dev_fd_file(fname: *const u8) -> bool {
@@ -743,7 +717,7 @@ pub unsafe extern "C-unwind" fn c_msg_add_lines(insert_space: i32, lnum: i32, nc
     unsafe { messages::count(insert_space, lnum, nchars) }
 }
 pub unsafe extern "C" fn c_need_conversion(fenc: *const u8) -> bool {
-    unsafe { encoding::reovim_fileio_need_conversion(fenc, &reovim_mbyte_host) }
+    unsafe { encoding::reovim_fileio_need_conversion(fenc) }
 }
 pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
     unsafe {

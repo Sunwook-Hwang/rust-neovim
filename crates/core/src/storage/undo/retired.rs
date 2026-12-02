@@ -6,17 +6,17 @@
 use super::{codec::Extmark, save::SaveHost, *};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as get_buf_arg;
 use crate::value::Value;
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
 // Declarations mirror the C prototypes; other modules spell the same symbols with
 // u8/i8 pointees or a different unwind marker.
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;
-pub(super) use crate::ffi::libc_ext::{
-    close, fclose, fdopen, fflush, fread, fwrite, getc, strftime,
-};
-pub(super) use crate::fileio::retired::{
-    c_get2c as get2c, c_get4c as get4c, c_get8ctime as get8ctime, c_read_eintr as read_eintr,
-};
+pub(super) use crate::ffi::libc_ext::strftime;
+pub(super) use crate::fileio::retired::c_read_eintr as read_eintr;
 use crate::runtime_rs::uv::error::UvError;
 pub unsafe fn copy_option_part(
     option: *mut *mut u8,
@@ -26,7 +26,6 @@ pub unsafe fn copy_option_part(
 ) -> usize {
     unsafe { crate::options::copy_option_part(option, buf, len, sep.cast_mut()) }
 }
-pub(super) use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 
 const MSG: *const crate::message::Host =
@@ -49,13 +48,13 @@ unsafe fn msg(text: *const u8, highlight: i32) -> bool {
 pub(super) unsafe fn msg_end() -> bool {
     unsafe { crate::message::reovim_msg_end(MSG) }
 }
-pub(super) unsafe fn msg_ext_set_kind(kind: *const u8) {
+pub unsafe fn msg_ext_set_kind(kind: *const u8) {
     unsafe { crate::message::reovim_msg_ext_set_kind(kind, MSG) }
 }
 pub(super) unsafe fn msg_putchar(c: i32) {
     unsafe { crate::message::reovim_msg_putchar(c, MSG) }
 }
-pub(super) unsafe fn msg_puts(text: *const u8) {
+pub unsafe fn msg_puts(text: *const u8) {
     unsafe { crate::message::reovim_msg_puts(text, MSG) }
 }
 unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool) {
@@ -77,43 +76,27 @@ pub(super) unsafe fn verbose_leave() {
     unsafe { crate::message::reovim_verbose_leave(MSG) }
 }
 
-pub(super) use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_winline as redrawWinline;
-
 use crate::allocation::xfree;
 pub(super) use crate::autocmd::retired::{block_autocmds, unblock_autocmds};
-use crate::extmark::native::extmark_apply_undo;
 use crate::filesystem::attributes::{
     reovim_os_free_acl as os_free_acl, reovim_os_get_acl as os_get_acl,
     reovim_os_set_acl as os_set_acl,
 };
-pub(super) use crate::filesystem::descriptors::{
-    reovim_os_fopen as os_fopen, reovim_os_open as os_open,
-};
 #[cfg(unix)]
 use crate::filesystem::operations::reovim_os_fchown as os_fchown;
 pub(super) use crate::filesystem::operations::{
-    os_fsync, os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_remove as os_remove,
-    reovim_os_setperm as os_setperm,
+    os_fsync, os_mkdir_recurse_c as os_mkdir_recurse, reovim_os_setperm as os_setperm,
 };
 #[cfg(unix)]
 use crate::filesystem::reovim_os_fileinfo as os_fileinfo;
-pub(super) use crate::filesystem::{reovim_os_getperm as os_getperm, reovim_os_isdir as os_isdir};
-pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
+pub(super) use crate::filesystem::reovim_os_getperm as os_getperm;
 pub(super) use crate::os_time::{entry_os_localtime_r as os_localtime_r, entry_os_time as os_time};
 pub(super) use crate::paths::retired::entry_full_name_save as FullName_save;
 pub(super) use crate::storage::change::retired::{change_warning, changed};
 #[cfg(unix)]
 use crate::storage::memline::native::resolve_symlink;
-pub(super) use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_text_locked as text_locked,
-    reovim_upcall_l4e_text_locked_msg as text_locked_msg,
-};
-pub(super) use crate::upcalls_l5_cursor::{
-    reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum,
-    reovim_upcall_l5c_check_pos as check_pos,
-};
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline as beginline;
-pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck;
+pub(super) use crate::upcalls_features::reovim_upcall_feat_fold_open_cursor as foldOpenCursor;
+use crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo as extmark_apply_undo;
 use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
 
 /// `FileInfo` (a libuv `uv_stat_t`): only the owner fields are read.
@@ -130,23 +113,12 @@ struct FileInfo {
 }
 
 // File-scope state of the retired C file.
-pub(super) static mut u_newcount: i32 = 0;
-pub(super) static mut u_oldcount: i32 = 0;
-/// 'cpoptions' "u" flag state: whether "u" undoes (vi-compatible undo of undo).
-pub(super) static mut undo_undoes: bool = false;
-pub(super) static mut lastmark: i32 = 0;
 
 /// `NO_LOCAL_UNDOLEVEL` (option_vars.h).
 /// `HLF_T` (highlight_defs.h).
 const HLF_T: i32 = 23;
-/// `kOptFdoFlagUndo` (generated option enum).
-pub(super) const FDO_FLAG_UNDO: u32 = 512;
 /// `IOSIZE` (globals.h).
 pub const IOSIZE: usize = 1025;
-/// `O_RDONLY` and `O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW` of the target C library.
-pub(super) const READ_FLAGS: i32 = 0;
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-pub(super) const WRITE_FLAGS: i32 = 0x200 | 0x1 | 0x800 | 0x100;
 #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
 pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o100000;
 #[cfg(all(
@@ -158,13 +130,11 @@ pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
 pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 
 // `buf_T` field offsets of the original initializers.
-pub(super) const B_FFNAME: usize = 160;
-pub(crate) const B_OP_START: usize = 7704;
-pub(crate) const B_OP_END: usize = 7728;
+pub const B_OP_START: usize = 7704;
+pub const B_OP_END: usize = 7728;
 pub(super) const B_U_SEQ_LAST: usize = 7784;
 pub(super) const B_U_SEQ_CUR: usize = 7792;
 pub(super) const B_U_TIME_CUR: usize = 7800;
-pub(super) const B_P_FS: usize = 10532;
 
 const fn s(text: &CStr) -> *const u8 {
     text.as_ptr().cast()
@@ -569,13 +539,8 @@ pub static reovim_undo_native_callbacks: [Callback; 21] = [
 
 // Host tables of the retired file.
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
-unsafe impl Sync for UndoHost {}
-unsafe impl Sync for SaveHost {}
 
 pub static reovim_storage_undo_host: UndoHost = UndoHost(0);
-pub(super) fn undo_undoes_ptr() -> *mut bool {
-    &raw mut undo_undoes
-}
 
 pub static reovim_storage_undo_save_host: SaveHost = SaveHost(0);
 
@@ -629,3 +594,515 @@ entry!("f_undofile",entry_f_undofile,(args:*mut Value,result:*mut Value,_data:*c
 entry!("f_undotree",entry_f_undotree,(args:*mut Value,result:*mut Value,_data:*const c_void)->(),
     metadata::tree_result(args,result));
 entry!("u_force_get_undo_header",entry_u_force_get_undo_header,(b:*mut c_void)->*mut Header,reovim_undo_force_header(b,UNDO));
+
+mod l2_upcall_exports {
+    use super::*;
+    use core::ffi::c_void;
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_global_ptr")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_global_ptr(which: i32) -> *mut c_void {
+        use crate::startup::globals_retired as g;
+        match which {
+            0 => (&raw mut g::p_ul).cast(),
+            1 => (&raw mut g::no_u_sync).cast(),
+            2 => (&raw mut g::sandbox).cast(),
+            3 => (&raw mut g::textlock).cast(),
+            4 => (&raw mut g::p_verbose).cast(),
+            5 => (&raw mut g::p_udir).cast(),
+            6 => (&raw mut g::p_fs).cast(),
+            7 => (&raw mut g::p_cpo).cast(),
+            8 => (&raw mut g::KeyTyped).cast(),
+            9 => (&raw mut g::IObuff).cast(),
+            10 => (&raw mut g::global_busy).cast(),
+            11 => (&raw mut g::fdo_flags).cast(),
+            12 => (&raw mut g::VIsual_active).cast(),
+            _ => (&raw mut g::VIsual).cast(),
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_curwin_ptr")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_curwin_ptr() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curwin).cast()
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_firstwin_ptr")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_firstwin_ptr() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::firstwin).cast()
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_firstbuf_ptr")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_firstbuf_ptr() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::firstbuf).cast()
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_buffer_empty")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_buffer_empty(buf: *mut c_void) -> bool {
+        // SAFETY: Caller passes valid buffer pointer.
+        unsafe {
+            crate::storage::buffer::reovim_buffer_empty(
+                buf,
+                &raw const crate::storage::buffer_retired::reovim_storage_buffer_host,
+            )
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_buffer_type")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_buffer_type(
+        buf: *mut c_void,
+        kind: i32,
+    ) -> bool {
+        // SAFETY: Caller passes valid buffer pointer.
+        unsafe {
+            crate::storage::buffer::reovim_buffer_type(
+                buf,
+                kind,
+                &raw const crate::storage::buffer_retired::reovim_storage_buffer_host,
+            )
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_bt_dontwrite")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_bt_dontwrite(buf: *mut c_void) -> bool {
+        // SAFETY: Caller passes valid buffer pointer.
+        unsafe {
+            crate::value::window::reovim_bt_dontwrite(
+                buf,
+                &raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST,
+            )
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_change_format_differs")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_format_differs(
+        buf: *mut c_void,
+        check_empty: bool,
+    ) -> bool {
+        // SAFETY: Caller passes valid buffer pointer.
+        unsafe {
+            crate::storage::change::reovim_change_format_differs(
+                buf,
+                check_empty,
+                &raw const crate::storage::change::retired::reovim_storage_change_host,
+            )
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_change_unchanged")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_unchanged(
+        buf: *mut c_void,
+        ff: bool,
+        empty: bool,
+    ) {
+        // SAFETY: Caller passes valid buffer pointer.
+        unsafe {
+            crate::storage::change::reovim_change_unchanged(
+                buf,
+                ff,
+                empty,
+                &raw const crate::storage::change::retired::reovim_storage_change_host,
+            );
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_change_bytes")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_bytes(lnum: i32, col: i32) {
+        // SAFETY: Delegates to `change::views::reovim_change_bytes`.
+        unsafe {
+            let c = &crate::storage::change::retired::reovim_storage_change_host;
+            crate::storage::change::views::reovim_change_bytes(lnum, col, c.views());
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_change_lines")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_lines(
+        buf: *mut c_void,
+        l1: i32,
+        col: i32,
+        l2: i32,
+        xtra: i32,
+        ext: bool,
+    ) {
+        // SAFETY: Delegates to `change::views::reovim_change_lines`.
+        unsafe {
+            let c = &crate::storage::change::retired::reovim_storage_change_host;
+            crate::storage::change::views::reovim_change_lines(
+                buf,
+                l1,
+                col,
+                l2,
+                xtra,
+                ext,
+                c.views(),
+            );
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_change_warning")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_change_warning(
+        buf: *mut c_void,
+        col: i32,
+    ) {
+        // SAFETY: Delegates to `change_warning`.
+        unsafe { change_warning(buf, col) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_changed")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_changed(buf: *mut c_void) {
+        // SAFETY: Delegates to `changed`.
+        unsafe { changed(buf) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_update_tick")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_update_tick(buf: *mut c_void) {
+        // SAFETY: Caller passes valid buffer pointer.
+        unsafe {
+            crate::storage::updates::reovim_update_tick(
+                buf,
+                &raw const crate::storage::updates::reovim_storage_update_host,
+            );
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_update_unload")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_update_unload(
+        buf: *mut c_void,
+        reload: bool,
+    ) {
+        // SAFETY: Caller passes valid buffer pointer.
+        unsafe {
+            crate::storage::updates::reovim_update_unload(
+                buf,
+                reload,
+                &raw const crate::storage::updates::reovim_storage_update_host,
+            );
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_extmark_splice_cols")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_extmark_splice_cols(
+        buf: *mut c_void,
+        start_row: i32,
+        start_col: i32,
+        old_col: i32,
+        new_col: i32,
+        undo: i32,
+    ) {
+        // SAFETY: Caller passes valid buffer pointer and coordinates.
+        unsafe {
+            crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols(
+                buf, start_row, start_col, old_col, new_col, undo,
+            );
+        }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_virtual_active")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_virtual_active(wp: *mut c_void) -> bool {
+        // SAFETY: Caller passes valid window pointer.
+        unsafe { crate::value::window::eval_retired::reovim_window_virtual_active(wp) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_setpcmark")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_setpcmark() {
+        // SAFETY: Delegates to `setpcmark`.
+        unsafe { crate::storage::memline::native::setpcmark() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_concat_fnames")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_concat_fnames(
+        f1: *const u8,
+        f2: *const u8,
+        sep: bool,
+    ) -> *mut u8 {
+        // SAFETY: Caller passes valid NUL-terminated path strings.
+        unsafe { crate::storage::memline::native::concat_fnames(f1, f2, sep) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_vim_ispathsep")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_vim_ispathsep(c: i32) -> bool {
+        // SAFETY: Delegates to `vim_ispathsep`.
+        unsafe { crate::storage::memline::native::vim_ispathsep(c) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_block_autocmds")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_block_autocmds() {
+        // SAFETY: Delegates to `block_autocmds`.
+        unsafe { block_autocmds() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_unblock_autocmds")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_unblock_autocmds() {
+        // SAFETY: Delegates to `unblock_autocmds`.
+        unsafe { unblock_autocmds() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_fold_open_cursor")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_fold_open_cursor() {
+        // SAFETY: Delegates to `foldOpenCursor`.
+        unsafe { foldOpenCursor() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_os_getperm")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_getperm(name: *const u8) -> i32 {
+        // SAFETY: Caller passes valid NUL-terminated path.
+        unsafe { os_getperm(name) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_os_setperm")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_setperm(
+        name: *const u8,
+        perm: i32,
+    ) -> i32 {
+        // SAFETY: Caller passes valid NUL-terminated path.
+        unsafe { os_setperm(name, perm) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_os_fsync")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_fsync(fd: i32) -> i32 {
+        // SAFETY: Caller passes valid open fd.
+        unsafe { os_fsync(fd) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_os_time")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_time() -> u64 {
+        // SAFETY: Delegates to `os_time`.
+        unsafe { os_time() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_os_localtime_r")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_os_localtime_r(
+        t: *const i64,
+        tm: *mut c_void,
+    ) -> *mut c_void {
+        // SAFETY: Caller passes valid time_t and tm pointers.
+        unsafe { os_localtime_r(t, tm.cast()).cast() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_messaging")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_messaging() -> bool {
+        // SAFETY: Delegates to `messaging`.
+        unsafe { messaging() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_msg_start")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_start() {
+        // SAFETY: Delegates to `msg_start`.
+        unsafe { msg_start() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_msg_end")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_end() -> bool {
+        // SAFETY: Delegates to `msg_end`.
+        unsafe { msg_end() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_msg_ext_set_kind")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_ext_set_kind(kind: *const u8) {
+        // SAFETY: Caller passes valid NUL-terminated kind string.
+        unsafe { msg_ext_set_kind(kind) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_msg_putchar")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_putchar(c: i32) {
+        // SAFETY: Delegates to `msg_putchar`.
+        unsafe { msg_putchar(c) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_msg_puts")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_msg_puts(text: *const u8) {
+        // SAFETY: Caller passes valid NUL-terminated text.
+        unsafe { msg_puts(text) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_verbose_enter")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_verbose_enter() {
+        // SAFETY: Delegates to `verbose_enter`.
+        unsafe { verbose_enter() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_verbose_leave")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_verbose_leave() {
+        // SAFETY: Delegates to `verbose_leave`.
+        unsafe { verbose_leave() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_error")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_error(id: i32) {
+        // SAFETY: Delegates to `reovim_undo_native_error`.
+        unsafe { reovim_undo_native_error(id) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_corruption")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_corruption(
+        tag: *const u8,
+        name: *const u8,
+    ) {
+        // SAFETY: Caller passes valid NUL-terminated strings.
+        unsafe { reovim_undo_native_corruption(tag, name) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_replay_message")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_replay_message(kind: i32) {
+        // SAFETY: Delegates to `reovim_undo_native_replay_message`.
+        unsafe { reovim_undo_native_replay_message(kind) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_extmark")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_extmark(
+        object: *const c_void,
+        undo: bool,
+    ) {
+        // SAFETY: Caller passes valid extmark pointer.
+        unsafe { reovim_undo_native_extmark(object.cast(), undo) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_apply_error")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_apply_error() {
+        // SAFETY: Delegates to `reovim_undo_native_apply_error`.
+        unsafe { reovim_undo_native_apply_error() }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_time_error")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_time_error(
+        step: i32,
+        internal: bool,
+    ) {
+        // SAFETY: Delegates to `reovim_undo_native_time_error`.
+        unsafe { reovim_undo_native_time_error(step, internal) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_calendar")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_calendar(
+        out: *mut u8,
+        capacity: usize,
+        stamp: i64,
+        format: *const u8,
+    ) -> usize {
+        // SAFETY: Caller passes valid output buffer and format string.
+        unsafe { reovim_undo_native_calendar(out, capacity, stamp, format) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_seconds")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_seconds(
+        out: *mut u8,
+        capacity: usize,
+        seconds: i64,
+    ) {
+        // SAFETY: Caller passes valid output buffer.
+        unsafe { reovim_undo_native_seconds(out, capacity, seconds) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_summary")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_summary(
+        kind: i32,
+        count: i64,
+        undo: bool,
+        sequence: i32,
+        stamp: *const u8,
+    ) {
+        // SAFETY: Caller passes valid stamp string.
+        unsafe { reovim_undo_native_summary(kind, count, undo, sequence, stamp) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_leaf_prefix")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_leaf_prefix(
+        out: *mut u8,
+        capacity: usize,
+        sequence: i32,
+        changes: i32,
+    ) {
+        // SAFETY: Caller passes valid output buffer.
+        unsafe { reovim_undo_native_leaf_prefix(out, capacity, sequence, changes) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_leaf_saved")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_leaf_saved(
+        out: *mut u8,
+        capacity: usize,
+        saved: i32,
+    ) {
+        // SAFETY: Caller passes valid output buffer.
+        unsafe { reovim_undo_native_leaf_saved(out, capacity, saved) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_list_message")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_list_message(header: bool) {
+        // SAFETY: Delegates to `reovim_undo_native_list_message`.
+        unsafe { reovim_undo_native_list_message(header) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_make_directory")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_make_directory(
+        directory: *const u8,
+    ) -> bool {
+        // SAFETY: Caller passes valid NUL-terminated directory path.
+        unsafe { reovim_undo_native_make_directory(directory) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_metadata_string")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_metadata_string(
+        value: *mut c_void,
+    ) -> *const u8 {
+        // SAFETY: Caller passes valid `Value` pointer.
+        unsafe { reovim_undo_native_metadata_string(value.cast()) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_resolve")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_resolve(
+        name: *const u8,
+        out: *mut u8,
+    ) -> i32 {
+        // SAFETY: Caller passes valid path and output buffer.
+        unsafe { reovim_undo_native_resolve(name, out) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_descriptor_read")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_descriptor_read(
+        fd: i32,
+        out: *mut u8,
+        length: usize,
+    ) -> isize {
+        // SAFETY: Caller passes valid fd and output buffer.
+        unsafe { reovim_undo_native_descriptor_read(fd, out, length) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_file_group")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_file_group(
+        original: *const u8,
+        filename: *const u8,
+        fd: i32,
+        perm: i32,
+    ) {
+        // SAFETY: Caller passes valid paths and fd.
+        unsafe { reovim_undo_native_file_group(original, filename, fd, perm) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_file_acl")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_file_acl(
+        original: *const u8,
+        filename: *const u8,
+    ) {
+        // SAFETY: Caller passes valid paths.
+        unsafe { reovim_undo_native_file_acl(original, filename) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_owner_matches")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_owner_matches(
+        original: *const u8,
+        filename: *const u8,
+    ) -> bool {
+        // SAFETY: Caller passes valid paths.
+        unsafe { reovim_undo_native_owner_matches(original, filename) }
+    }
+
+    #[unsafe(export_name = "reovim_upcall_l2_undo_native_file_message")]
+    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_native_file_message(
+        kind: i32,
+        name: *const u8,
+        tag: *const u8,
+        count: i64,
+        heads: i64,
+    ) {
+        // SAFETY: Caller passes valid strings.
+        unsafe { reovim_undo_native_file_message(kind, name, tag, count, heads) }
+    }
+}

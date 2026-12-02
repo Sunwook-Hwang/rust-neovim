@@ -40,17 +40,11 @@ pub struct Interval {
     first: i32,
     last: i32,
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Position {
-    pub line: i32,
-    pub col: i32,
-    pub extra: i32,
-}
+pub use reovim_text::regex_types::Position;
 #[repr(C)]
 pub struct Conversion {
-    pub(crate) kind: i32,
-    pub(crate) factor: i32,
+    pub kind: i32,
+    pub factor: i32,
     fd: *mut c_void,
     fail: bool,
 }
@@ -1228,15 +1222,11 @@ impl MbyteHost {
     }
 }
 
-pub(crate) unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
+pub unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
     unsafe { reovim_convert_setup_ext(conv, from, true, to, true, crate::host_tables::mbyte()) }
 }
 
-pub(crate) unsafe fn string_convert(
-    conv: *const Conversion,
-    text: *mut u8,
-    len: *mut usize,
-) -> *mut u8 {
+pub unsafe fn string_convert(conv: *const Conversion, text: *mut u8, len: *mut usize) -> *mut u8 {
     unsafe {
         reovim_string_convert_ext(
             conv,

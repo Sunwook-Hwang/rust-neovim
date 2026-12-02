@@ -187,7 +187,7 @@ pub unsafe extern "C" fn reovim_window_block(block: bool) {
         }
     }
 }
-pub(crate) unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
+pub unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
     unsafe {
         if p.is_null() {
             redraw_all_later(level);
@@ -247,7 +247,7 @@ pub(crate) unsafe extern "C" fn reovim_window_copy_loclist(old: *mut c_void, new
 pub unsafe extern "C" fn reovim_window_buffer_changed(b: *mut c_void) -> bool {
     unsafe { bufIsChanged(b) }
 }
-pub(crate) unsafe extern "C" fn reovim_window_set_buffer_ref(r: *mut c_void, b: *mut c_void) {
+pub unsafe extern "C" fn reovim_window_set_buffer_ref(r: *mut c_void, b: *mut c_void) {
     unsafe { set_bufref(r, b) }
 }
 pub unsafe extern "C" fn reovim_window_has_event(event: i32) -> bool {
@@ -264,7 +264,7 @@ pub(crate) unsafe extern "C" fn reovim_window_dirchanged(dir: *mut u8, scope: i3
     };
     unsafe { do_autocmd_dirchanged(dir, scope, CD_CAUSE_WINDOW, pre) }
 }
-pub(crate) unsafe extern "C" fn reovim_window_shorten_names() {
+pub unsafe extern "C" fn reovim_window_shorten_names() {
     unsafe { shorten_fnames(1) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
@@ -339,7 +339,7 @@ pub(crate) unsafe extern "C" fn reovim_window_send_viewport(
         )
     }
 }
-pub(crate) unsafe extern "C" fn reovim_window_help_buffer(b: *mut c_void) -> bool {
+pub unsafe extern "C" fn reovim_window_help_buffer(b: *mut c_void) -> bool {
     unsafe { bt_help(b) }
 }
 pub(crate) unsafe extern "C" fn reovim_window_send_position(p: *mut c_void) {
@@ -415,10 +415,7 @@ pub(crate) unsafe extern "C" fn reovim_window_view_quickfix() {
 pub(crate) unsafe extern "C" fn reovim_buffer_lookup(number: i32) -> *mut c_void {
     unsafe { crate::maps::pmap_get_int((&raw mut buffer_handles).cast(), number) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_replace_home(
-    b: *mut c_void,
-    name: *mut u8,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_buffer_replace_home(b: *mut c_void, name: *mut u8) -> *mut u8 {
     unsafe { home_replace_save(b, name) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
@@ -607,7 +604,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_prepare_read_arguments(
 ) {
     unsafe { prep_exarg(args, buffer) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_open_memline(buffer: *mut c_void) -> i32 {
+pub unsafe extern "C" fn reovim_buffer_open_memline(buffer: *mut c_void) -> i32 {
     unsafe { ml_open(buffer) }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
@@ -632,7 +629,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
 pub unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> i32 {
     unsafe { autowrite(buffer, false) }
 }
-pub(crate) unsafe extern "C" fn reovim_buffer_messages_ui() -> bool {
+pub unsafe extern "C" fn reovim_buffer_messages_ui() -> bool {
     unsafe { ui_has(UI_MESSAGES) }
 }
 pub unsafe extern "C" fn reovim_buffer_terminal_running(terminal: *mut c_void) -> bool {
@@ -1006,7 +1003,7 @@ unsafe fn cstr_as_string(text: *const u8) -> ApiString {
 }
 use crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_init as keymap_init;
 use crate::upcalls_l5_input::reovim_upcall_l5i_map_langmap_adjust_mb as langmap_adjust_mb;
-pub(crate) unsafe fn msg_puts(text: *const u8) {
+pub unsafe fn msg_puts(text: *const u8) {
     unsafe {
         crate::message::reovim_msg_puts(
             text,
@@ -1177,7 +1174,7 @@ unsafe extern "C" fn undo_fmt_time(a0: *mut u8, a1: usize, a2: i64) {
 pub unsafe extern "C" fn end_visual_mode() {
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_end_visual_mode() }
 }
-pub(crate) unsafe extern "C" fn fix_fname(a0: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn fix_fname(a0: *const u8) -> *mut u8 {
     unsafe { crate::paths::retired::entry_fix_fname(a0) }
 }
 pub unsafe extern "C" fn reset_VIsual_and_resel() {
@@ -1303,7 +1300,7 @@ pub(crate) unsafe extern "C" fn set_rw_fname(a0: *mut u8, a1: *mut u8) -> i32 {
     }
 }
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_vim_rename as vim_rename;
-pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg as text_locked_msg;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg as text_locked_msg;
 pub(crate) unsafe extern "C" fn vim_tempname() -> *mut u8 {
     unsafe { crate::upcalls_l2::reovim_upcall_l2_vim_tempname() }
 }
@@ -1333,7 +1330,7 @@ impl WindowHost {
         (&raw mut lastwin).cast()
     }
     #[inline(always)]
-    pub(crate) fn prev_win(&self) -> *mut *mut c_void {
+    pub fn prev_win(&self) -> *mut *mut c_void {
         (&raw mut prevwin).cast()
     }
     #[inline(always)]
@@ -1373,7 +1370,7 @@ impl WindowHost {
         (&raw mut topframe).cast()
     }
     #[inline(always)]
-    pub(crate) fn min_height(&self) -> *const i64 {
+    pub fn min_height(&self) -> *const i64 {
         (&raw const p_wmh).cast()
     }
     #[inline(always)]
@@ -1381,7 +1378,7 @@ impl WindowHost {
         (&raw const p_ch).cast()
     }
     #[inline(always)]
-    pub(crate) fn last_status(&self) -> *const i64 {
+    pub fn last_status(&self) -> *const i64 {
         (&raw const p_ls).cast()
     }
     #[inline(always)]
@@ -1397,11 +1394,11 @@ impl WindowHost {
         (&raw const Columns).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdline_row(&self) -> *mut i32 {
+    pub fn cmdline_row(&self) -> *mut i32 {
         (&raw mut cmdline_row).cast()
     }
     #[inline(always)]
-    pub(crate) fn redraw_cmdline(&self) -> *mut bool {
+    pub fn redraw_cmdline(&self) -> *mut bool {
         (&raw mut redraw_cmdline).cast()
     }
     #[inline(always)]
@@ -1413,19 +1410,19 @@ impl WindowHost {
         (&raw const p_spr).cast()
     }
     #[inline(always)]
-    pub(crate) fn lastused_tab(&self) -> *mut *mut c_void {
+    pub fn lastused_tab(&self) -> *mut *mut c_void {
         (&raw mut lastused_tabpage).cast()
     }
     #[inline(always)]
-    pub(crate) fn tab_move_disallowed(&self) -> *const i32 {
+    pub fn tab_move_disallowed(&self) -> *const i32 {
         (&raw const tabpage_move_disallowed).cast()
     }
     #[inline(always)]
-    pub(crate) fn redraw_tabline(&self) -> *mut bool {
+    pub fn redraw_tabline(&self) -> *mut bool {
         (&raw mut redraw_tabline).cast()
     }
     #[inline(always)]
-    pub(crate) fn skip_cursor_fix(&self) -> *const bool {
+    pub fn skip_cursor_fix(&self) -> *const bool {
         (&raw const skip_win_fix_cursor).cast()
     }
     #[inline(always)]
@@ -1433,11 +1430,11 @@ impl WindowHost {
         (&raw mut skip_update_topline).cast()
     }
     #[inline(always)]
-    pub(crate) fn msg_scrolled(&self) -> *const i32 {
+    pub fn msg_scrolled(&self) -> *const i32 {
         (&raw const msg_scrolled).cast()
     }
     #[inline(always)]
-    pub(crate) fn tab_max(&self) -> *const i64 {
+    pub fn tab_max(&self) -> *const i64 {
         (&raw const p_tpm).cast()
     }
     #[inline(always)]
@@ -1453,7 +1450,7 @@ impl WindowHost {
         (&raw mut diff_need_scrollbind).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmdline_win(&self) -> *mut *mut c_void {
+    pub fn cmdline_win(&self) -> *mut *mut c_void {
         (&raw mut cmdline_win).cast()
     }
     #[inline(always)]
@@ -1461,11 +1458,11 @@ impl WindowHost {
         (&raw mut p_window).cast()
     }
     #[inline(always)]
-    pub(crate) fn equal_always(&self) -> *const i32 {
+    pub fn equal_always(&self) -> *const i32 {
         (&raw const p_ea).cast()
     }
     #[inline(always)]
-    pub(crate) fn split_modifiers(&self) -> *const i32 {
+    pub fn split_modifiers(&self) -> *const i32 {
         (&raw const cmdmod).wrapping_byte_add(CMOD_SPLIT).cast()
     }
     #[inline(always)]
@@ -1481,11 +1478,11 @@ impl WindowHost {
         (&raw mut cmdwin_result).cast()
     }
     #[inline(always)]
-    pub(crate) fn switchbuf_flags(&self) -> *const u32 {
+    pub fn switchbuf_flags(&self) -> *const u32 {
         (&raw const swb_flags).cast()
     }
     #[inline(always)]
-    pub(crate) fn tab_modifier(&self) -> *mut i32 {
+    pub fn tab_modifier(&self) -> *mut i32 {
         (&raw mut cmdmod).wrapping_byte_add(CMOD_TAB).cast()
     }
     #[inline(always)]
@@ -1501,31 +1498,31 @@ impl WindowHost {
         (&raw const autocmd_busy).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_row(&self) -> *mut i32 {
+    pub fn message_row(&self) -> *mut i32 {
         (&raw mut msg_row).cast()
     }
     #[inline(always)]
-    pub(crate) fn ruler(&self) -> *const i32 {
+    pub fn ruler(&self) -> *const i32 {
         (&raw const p_ru).cast()
     }
     #[inline(always)]
-    pub(crate) fn empty_option(&self) -> *mut u8 {
+    pub fn empty_option(&self) -> *mut u8 {
         (&raw mut empty_string_option).cast()
     }
     #[inline(always)]
-    pub(crate) fn tag_preview(&self) -> *mut i32 {
+    pub fn tag_preview(&self) -> *mut i32 {
         (&raw mut g_do_tagpreview).cast()
     }
     #[inline(always)]
-    pub(crate) fn postponed_split(&self) -> *mut i32 {
+    pub fn postponed_split(&self) -> *mut i32 {
         (&raw mut postponed_split).cast()
     }
     #[inline(always)]
-    pub(crate) fn mouse_row(&self) -> *const i32 {
+    pub fn mouse_row(&self) -> *const i32 {
         (&raw const mouse_row).cast()
     }
     #[inline(always)]
-    pub(crate) fn mouse_col(&self) -> *const i32 {
+    pub fn mouse_col(&self) -> *const i32 {
         (&raw const mouse_col).cast()
     }
     #[inline(always)]
@@ -1537,7 +1534,7 @@ impl WindowHost {
         (&raw const readonlymode).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_scroll(&self) -> *mut i32 {
+    pub fn message_scroll(&self) -> *mut i32 {
         (&raw mut msg_scroll).cast()
     }
     #[inline(always)]
@@ -1545,7 +1542,7 @@ impl WindowHost {
         (&raw mut msg_silent).cast()
     }
     #[inline(always)]
-    pub(crate) fn file_ignore_case(&self) -> *const i32 {
+    pub fn file_ignore_case(&self) -> *const i32 {
         (&raw const p_fic).cast()
     }
     #[inline(always)]
@@ -1561,7 +1558,7 @@ impl WindowHost {
         (&raw mut swap_exists_action).cast()
     }
     #[inline(always)]
-    pub(crate) fn buffer_interrupt(&self) -> *const bool {
+    pub fn buffer_interrupt(&self) -> *const bool {
         (&raw const got_int).cast()
     }
     #[inline(always)]
@@ -1569,7 +1566,7 @@ impl WindowHost {
         (&raw mut p_cpo).cast()
     }
     #[inline(always)]
-    pub(crate) fn no_wait_return(&self) -> *mut i32 {
+    pub fn no_wait_return(&self) -> *mut i32 {
         (&raw mut no_wait_return).cast()
     }
     #[inline(always)]
@@ -1581,11 +1578,11 @@ impl WindowHost {
         (&raw mut autocmd_no_leave).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_wait_return(&self) -> *const bool {
+    pub fn message_wait_return(&self) -> *const bool {
         (&raw const need_wait_return).cast()
     }
     #[inline(always)]
-    pub(crate) fn message_column(&self) -> *const i32 {
+    pub fn message_column(&self) -> *const i32 {
         (&raw const msg_col).cast()
     }
     #[inline(always)]

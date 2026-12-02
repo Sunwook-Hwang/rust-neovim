@@ -1876,7 +1876,9 @@ unsafe fn mark_adjust_buf(
             }
         }
         if op != 0 {
-            crate::extmark::abi::reovim_em_extmark_adjust(b, first, last, amount, after, op);
+            crate::upcalls_l4_display::reovim_upcall_l4d_em_adjust(
+                b, first, last, amount, after, op,
+            );
         }
         if load::<*mut c_void>(*h.current_win(), 8_usize) == b {
             for off in [MARKHOST_WIN_PCMARK, MARKHOST_WIN_PREVMARK] {
@@ -1955,7 +1957,9 @@ unsafe fn mark_adjust_buf(
                 }
             }
         });
-        crate::diff::reovim_diff_mark_adjust(b, first, last, amount, after);
+        crate::upcalls_l4_display::reovim_upcall_l4d_diff_mark_adjust(
+            b, first, last, amount, after,
+        );
         let items = load::<*mut *mut c_void>(b, MARKHOST_BUF_WININFO_DATA);
         for i in 0..load::<usize>(b, MARKHOST_BUF_WININFO_LEN) {
             let p = field::<Position>(*items.add(i), MARKHOST_INFO_MARK);

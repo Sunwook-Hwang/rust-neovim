@@ -1,78 +1,13 @@
 //! File search contexts and the stacks and visited sets shared with Neovim.
 use super::identity::FileId;
-use crate::allocation::AllocationHost;
 use crate::decoration::ApiString;
-use crate::grapheme::Break;
-use crate::value::mbyte::MbyteHost;
 
 mod cd;
-mod cursor;
-mod find;
-mod init;
-mod iterate;
-mod state;
+pub use reovim_storage::paths::file_search::{
+    Context, StateCfg, cursor, find, init, iterate, state,
+};
 
-#[repr(C)]
-struct Stack {
-    prev: *mut Stack,
-    fixed: ApiString,
-    wild: ApiString,
-    names: *mut *mut u8,
-    count: i32,
-    index: i32,
-    stage: i32,
-    level: i32,
-    empty_star: i32,
-}
-#[repr(C)]
-struct Visited {
-    next: *mut Visited,
-    wild: *mut u8,
-    valid: bool,
-    id: FileId,
-    name: [u8; 0],
-}
-#[repr(C)]
-struct List {
-    next: *mut List,
-    name: *mut u8,
-    visited: *mut Visited,
-}
-#[repr(C)]
-pub struct Context {
-    stack: *mut Stack,
-    files: *mut List,
-    dirs: *mut List,
-    file_lists: *mut List,
-    dir_lists: *mut List,
-    file: ApiString,
-    start: ApiString,
-    fixed: ApiString,
-    wild: ApiString,
-    level: i32,
-    stops: *mut ApiString,
-    what: i32,
-    tag: i32,
-}
-#[repr(C)]
-struct StateHost {
-    alloc: *const AllocationHost,
-    mbyte: *const MbyteHost,
-    scratch: *mut ApiString,
-    maxpath: usize,
-    ignore_case: *const i32,
-    breaks: Break,
-    compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    compare_n: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    stat: unsafe extern "C" fn(*const u8, *mut FileId) -> bool,
-    trace_list: Option<unsafe extern "C" fn(bool, *const u8)>,
-}
-
-unsafe impl Sync for StateHost {}
 unsafe impl Sync for cd::CdCfg {}
-unsafe impl Sync for cursor::CursorCfg {}
-unsafe impl Sync for find::FindCfg {}
-unsafe impl Sync for iterate::WalkCfg {}
 
 const MAXPATHL: usize = 4096;
 const VV_FNAME: i32 = 12;
@@ -109,15 +44,14 @@ pub(crate) unsafe fn free_findfile() {
 }
 
 use crate::autocmd::apply_autocmds;
-use crate::ffi::libc_ext::{isalpha, strtol};
+use crate::ffi::libc_ext::isalpha;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 use crate::paths::retired::{
-    entry_expand_wildcards as expand_wildcards, entry_full_name_save as FullName_save,
-    entry_path_fnamecmp as path_fnamecmp, entry_path_fnamencmp as path_fnamencmp,
-    entry_pathcmp as pathcmp, entry_simplify_filename as simplify_filename,
-    entry_vim_full_name as vim_FullName,
+    entry_expand_wildcards as expand_wildcards, entry_path_fnamecmp as path_fnamecmp,
+    entry_path_fnamencmp as path_fnamencmp, entry_pathcmp as pathcmp,
+    entry_simplify_filename as simplify_filename,
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
 unsafe extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
@@ -152,10 +86,6 @@ unsafe extern "C-unwind" fn get_visual_text(
     lenp: *mut usize,
 ) -> bool {
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_get_visual_text(cap, pp.cast(), lenp) }
-}
-
-unsafe extern "C" fn fs_full_name(fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32 {
-    unsafe { vim_FullName(fname.cast(), buf.cast(), len, force) }
 }
 
 unsafe extern "C-unwind" fn fs_breakcheck() {
@@ -287,7 +217,7 @@ unsafe extern "C-unwind" fn fs_find_error(message: *const u8, name: *const u8) {
     }
 }
 
-unsafe extern "C-unwind" fn fs_init_error(invalid_depth: bool) {
+pub(crate) unsafe extern "C-unwind" fn fs_init_error(invalid_depth: bool) {
     unsafe {
         if invalid_depth {
             crate::message::semsg_fmt(
@@ -302,9 +232,9 @@ unsafe extern "C-unwind" fn fs_init_error(invalid_depth: bool) {
     }
 }
 
-static STATE_HOST: StateHost = StateHost {
+static STATE_HOST: StateCfg = StateCfg {
     alloc: &raw const reovim_allocation_host,
-    mbyte: &raw const reovim_mbyte_host,
+    mbyte: (&raw const reovim_mbyte_host).cast(),
     scratch: &raw mut FF_EXPAND_BUFFER,
     maxpath: MAXPATHL,
     ignore_case: (&raw const crate::startup::globals_retired::p_fic).cast::<i32>(),
@@ -315,7 +245,7 @@ static STATE_HOST: StateHost = StateHost {
     trace_list: None,
 };
 
-static CURSOR_HOST: cursor::CursorCfg = cursor::CursorCfg {
+static CURSOR_HOST: cursor::CursorCfg<crate::value::abi_types::ScriptContext> = cursor::CursorCfg {
     state: &raw const STATE_HOST,
     script: (&raw mut crate::startup::globals_retired::current_sctx)
         .cast::<crate::value::abi_types::ScriptContext>(),
@@ -595,4 +525,8 @@ pub unsafe extern "C-unwind" fn vim_chdirfile(fname: *const u8, cause: i32) -> i
 
 pub unsafe extern "C-unwind" fn vim_chdir(new_dir: *mut u8) -> i32 {
     unsafe { cd::reovim_file_search_cd(new_dir, &CD_HOST) }
+}
+
+pub(crate) fn state_host_ptr() -> *const core::ffi::c_void {
+    (&raw const STATE_HOST).cast()
 }

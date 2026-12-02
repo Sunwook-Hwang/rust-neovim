@@ -2700,10 +2700,9 @@ fn resolve_capture_hl_id(capture: &str, lang: &str) -> i32 {
     // Using `reovim_syn_check_group` matches upstream `nvim_get_hl_id_by_name("@" .. name .. "." .. lang)`,
     // which links cleared/empty sub-groups to their dot-parent chain automatically.
     unsafe {
-        crate::highlight_group::reovim_syn_check_group(
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
             group_name.as_ptr(),
             group_name.len(),
-            &raw const crate::highlight_group::retired::reovim_highlight_group_host,
         )
     }
 }
@@ -4533,7 +4532,14 @@ pub fn start_in_editor(bufnr: i32, lang: Option<&str>) -> Result<(), String> {
             return Ok(());
         }
         let ns_id = get_hl_namespace();
-        crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
+        crate::upcalls_l4_display::reovim_upcall_l4d_em_clear(
+            buf_ptr,
+            ns_id,
+            0,
+            0,
+            i32::MAX,
+            i32::MAX,
+        );
 
         let ts_lang = load_ts_language(&resolved)?;
         let _ = get_or_compile_query(ts_lang, &resolved);
@@ -4659,7 +4665,14 @@ pub fn stop_in_editor(bufnr: i32) -> bool {
                 );
             }
             let ns_id = get_hl_namespace();
-            crate::extmark::extmark_clear(buf_ptr, ns_id, 0, 0, i32::MAX, i32::MAX);
+            crate::upcalls_l4_display::reovim_upcall_l4d_em_clear(
+                buf_ptr,
+                ns_id,
+                0,
+                0,
+                i32::MAX,
+                i32::MAX,
+            );
             crate::screen::retired::redraw_buf_later(buf_ptr, 40);
             if became_empty {
                 unregister_providers_if_needed();

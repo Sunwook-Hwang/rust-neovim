@@ -139,7 +139,7 @@ unsafe fn popup(button: i32, area: i32, mut pos: Position) -> i32 {
             crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
-        crate::menu::execution::reovim_show_popupmenu(
+        crate::upcalls_l6_ui::reovim_upcall_l6u_menu_show_popupmenu(
             *(&raw const crate::startup::globals_retired::State).cast::<i32>(),
             *wh.visual_active(),
             *crate::input::buffer::buffer_hf::visual_select(),

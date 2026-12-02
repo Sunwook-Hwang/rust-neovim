@@ -484,7 +484,7 @@ macro_rules! export {
     };
     (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
             unsafe { $kernel($($arg,)* &*h) }
         }
     };

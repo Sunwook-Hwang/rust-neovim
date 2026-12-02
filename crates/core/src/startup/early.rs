@@ -12,15 +12,15 @@ use crate::{
     },
     filesystem::operations::os_exepath,
     garray::GArray,
-    highlight::core::abi::direct::highlight_init,
     options::lifecycle::set_init_tablocal,
     os_time::os_realtime,
     paths::{
         path_tail,
         retired::{entry_path_guess_exepath, entry_vim_full_name},
     },
-    quickfix::retired::qf_init_stack,
     text::xstrlcpy,
+    upcalls_features::reovim_upcall_feat_qf_init_stack as qf_init_stack,
+    upcalls_l4_display::reovim_upcall_l4d_hl_init as highlight_init,
     upcalls_l4_eval::{
         reovim_upcall_l4e_cmdline_init as cmdline_init,
         reovim_upcall_l4e_e_set_vim_var_list as set_vim_var_list,

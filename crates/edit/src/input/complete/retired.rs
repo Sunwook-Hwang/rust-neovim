@@ -43,7 +43,7 @@ use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
 use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::search::patterns::retired::reovim_search_path_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
-use crate::tag::retired::find_tags;
+use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find_tags;
 use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
 use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;

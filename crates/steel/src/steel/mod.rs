@@ -26,6 +26,7 @@ mod refs;
 mod runtime;
 pub(crate) mod schedule;
 mod snapshot;
+pub mod theme_json;
 pub(crate) mod ui_module;
 pub(crate) mod wait_module;
 

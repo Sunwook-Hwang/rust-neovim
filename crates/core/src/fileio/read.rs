@@ -43,7 +43,7 @@ pub(crate) unsafe fn lifecycle_host() -> *const LifecycleHost {
     &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0
 }
 
-pub(super) use crate::shada::reovim_check_marks_read as check_marks_read;
+pub(super) use crate::upcalls_l8_l9::reovim_upcall_l8_shada_check_marks_read as check_marks_read;
 pub(super) struct Reader {
     pub(super) i: Input,
     pub(super) short: *mut u8,
@@ -234,7 +234,7 @@ impl Reader {
                 };
             }
             self.kind = if cfg!(unix) { kind } else { 0 };
-            encoding::reovim_fileio_set_options(self.i.set_options, self.i.cmd, o);
+            encoding::reovim_fileio_set_options(self.i.set_options, self.i.cmd.cast(), o);
             let b = *w.current_buf();
             let check_ro = self.i.newfile()
                 && *field::<i32>(b, crate::value::window::BUFFER_FLAGS)
@@ -310,7 +310,7 @@ impl Reader {
                 check_marks_read();
                 if !self.i.cmd.is_null() {
                     encoding::reovim_fileio_set_encoding(
-                        self.i.cmd,
+                        self.i.cmd.cast(),
                         super::retired::K_OPT_FILEENCODING,
                         o,
                         m.allocation(),
@@ -459,7 +459,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
     unsafe {
         let i = Input {
             name,
-            cmd,
+            cmd: cmd.cast(),
             from,
             skip,
             count,
@@ -490,7 +490,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn readfile(
+pub unsafe fn readfile(
     name: *mut u8,
     short: *mut u8,
     from: i32,

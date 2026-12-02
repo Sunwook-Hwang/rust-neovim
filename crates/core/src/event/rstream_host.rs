@@ -17,11 +17,11 @@ pub const DID_EOF: usize = 400;
 pub const READ_POS: usize = 416;
 pub(crate) const NUM_BYTES: usize = 456;
 pub type Host = u8;
-pub(crate) mod rstream_hf {
+pub mod rstream_hf {
     use super::super::stream_host;
 
     #[inline(always)]
-    pub(crate) fn stream() -> *const stream_host::Host {
+    pub fn stream() -> *const stream_host::Host {
         &raw const super::super::libuv_proc::retired::reovim_stream_host
     }
 }

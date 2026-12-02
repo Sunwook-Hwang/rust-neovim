@@ -2,13 +2,13 @@
 use super::stream_host;
 pub(super) const ADDRESS: usize = 0;
 pub(super) const ADDRESS_SIZE: usize = 256;
-pub(super) const UV: usize = 256;
+pub const UV: usize = 256;
 pub(super) const ADDRINFO: usize = 520;
 pub(super) const STREAM: usize = 536;
-pub(super) const DATA: usize = 544;
+pub const DATA: usize = 544;
 pub(super) const CALLBACK: usize = 552;
 pub(super) const CLOSE_CALLBACK: usize = 560;
-pub(super) const EVENTS: usize = 568;
+pub const EVENTS: usize = 568;
 pub(super) const READ_SIZE: usize = 464;
 pub(super) const TCP_TYPE: i32 = 12;
 pub(super) const INVALID: i32 = -22;

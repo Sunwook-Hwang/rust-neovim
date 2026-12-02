@@ -377,7 +377,7 @@ unsafe fn list(size: *mut usize, h: &Host) -> *mut *mut u8 {
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
             unsafe { $kernel($($arg,)* &*h) }
         }
         /// # Safety

@@ -1388,7 +1388,7 @@ impl WindowHost {
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_text_or_buf_locked() }
     }
     #[inline]
-    pub(crate) unsafe fn text_locked(&self) -> bool {
+    pub unsafe fn text_locked(&self) -> bool {
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked() }
     }
     #[inline]
@@ -1575,7 +1575,7 @@ impl WindowHost {
         unsafe { crate::event::lifecycle::leave::getout(0) }
     }
     #[inline]
-    pub(crate) unsafe fn job_running(&self, id: u64) -> bool {
+    pub unsafe fn job_running(&self, id: u64) -> bool {
         unsafe { crate::event::channel::reovim_channel_job_running_native(id) }
     }
     #[inline]
@@ -1866,7 +1866,7 @@ impl WindowHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn status_redraw_all(&self) {
+    pub unsafe fn status_redraw_all(&self) {
         unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all() }
     }
     #[inline]
@@ -1884,7 +1884,7 @@ impl WindowHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_empty(&self, b: *mut c_void) -> bool {
+    pub unsafe fn buffer_empty(&self, b: *mut c_void) -> bool {
         unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_empty(b) }
     }
     #[inline]
@@ -2015,7 +2015,7 @@ impl WindowHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_poll(&self) {
+    pub unsafe fn buffer_poll(&self) {
         unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck() }
     }
     #[inline]
@@ -2049,7 +2049,7 @@ impl WindowHost {
         unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing() }
     }
     #[inline]
-    pub(crate) unsafe fn list_message_filtered(&self, name: *mut u8) -> bool {
+    pub unsafe fn list_message_filtered(&self, name: *mut u8) -> bool {
         unsafe { crate::message::reovim_message_filtered(name, msg_host()) }
     }
     #[inline]

@@ -22,7 +22,7 @@ use crate::value::abi_types::Config;
 use crate::value::abi_types::NativeVec;
 use crate::value::abi_types::ScriptContext;
 use crate::value::abi_types::VirtChunk;
-use crate::value::expression::evaluator::parser::encoding::Event;
+use crate::value::expr_types::Event;
 use core::ffi::c_void;
 type V = *mut c_void;
 type E = *mut Error;

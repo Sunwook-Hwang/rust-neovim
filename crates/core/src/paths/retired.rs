@@ -1,70 +1,20 @@
 //! Retired `path.c`: under REOVIM_RUST_CORE the C file no longer compiles.
 //! Its C entry points and `reovim_native_path_host` live here.
 #![allow(non_upper_case_globals)]
-use super::identity::FileId;
 use super::*;
 use crate::garray::GArray;
-use core::ffi::c_void;
-
-pub(super) use crate::filesystem::executable::reovim_os_can_exe as os_can_exe;
-pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
-pub(super) use crate::filesystem::operations::reovim_os_realpath as os_realpath;
-pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
-pub(super) use crate::filesystem::reovim_os_path_exists as os_path_exists;
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-#[inline]
-pub(super) unsafe extern "C" fn os_fileid(path: *const u8, id: *mut FileId) -> bool {
-    unsafe { crate::filesystem::reovim_os_fileid(path, id.cast()) }
-}
-use crate::environment::access::reovim_os_getenv as os_getenv;
-pub(super) use crate::filesystem::operations::os_scandir_next;
-pub(super) use crate::filesystem::reovim_os_file_is_readable as os_file_is_readable;
-use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
-#[inline]
-pub(super) unsafe fn expand_env(src: *mut u8, dst: *mut u8, dstlen: i32) -> usize {
-    unsafe { crate::environment::expand::reovim_expand_env(src.cast_const().cast(), dst, dstlen) }
-}
-
-pub(super) use crate::ffi::libc_ext::isalpha;
-use crate::ffi::libc_ext::qsort;
-pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
-pub(super) use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
-
-pub(super) use crate::fileio::retired::reovim_file_pattern_host;
-pub(super) use crate::filesystem::operations::{
-    reovim_os_closedir as os_closedir, reovim_os_scandir as os_scandir,
-};
-pub(super) use crate::foundations::garray_retired::reovim_array_host;
-pub(super) unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 {
-    // SAFETY: delegates directly to L1 environment expansion.
-    unsafe { crate::environment::expand::expand_env_save_opt_c(source.cast_const().cast(), one) }
-}
-
-#[inline]
-pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_to_string(arg.cast(), convert, use_sandbox)
-            .cast()
-    }
-}
-
-#[cfg(windows)]
-pub(super) use crate::ffi::libc_ext::_getdrive;
-
-pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_globpath as globpath;
-
-pub(super) use crate::os_shell::command::entry_get_cmd_output as get_cmd_output;
-pub(super) use crate::os_shell::wildcard::entry_os_expand_wildcards as os_expand_wildcards;
 
 #[repr(C, align(8))]
-pub(super) struct DirectoryStorage([u8; 456]);
+struct DirectoryStorage([u8; 456]);
+
+use crate::environment::access::reovim_os_getenv as os_getenv;
+pub(super) use crate::ffi::libc_ext::isalpha;
+pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
+pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 
 pub(super) const MAXPATHL: usize = 4096;
-const BUF_B_P_PATH: usize = 10840;
-const BUF_B_FFNAME: usize = 160;
-pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
-pub(super) const K_SHELL_OPT_SILENT: i32 = 8;
 use crate::options::ids::K_OPT_SUFFIXES;
 
 #[cfg(unix)]
@@ -86,59 +36,6 @@ const PATHSEP_CHAR: core::ffi::c_char = b'\\' as core::ffi::c_char;
 const ENV_SEPCHAR: core::ffi::c_char = b':' as core::ffi::c_char;
 #[cfg(windows)]
 const ENV_SEPCHAR: core::ffi::c_char = b';' as core::ffi::c_char;
-
-pub(super) unsafe extern "C" fn path_link_exists(name: *const u8) -> bool {
-    unsafe {
-        let mut info = crate::filesystem::Stat::default();
-        crate::filesystem::reovim_os_fileinfo_link(name, &mut info)
-    }
-}
-
-pub(super) unsafe extern "C" fn path_link_id(name: *const u8, id: *mut FileId) -> bool {
-    unsafe {
-        let mut info = crate::filesystem::Stat::default();
-        if !crate::filesystem::reovim_os_fileinfo_link(name, &mut info) {
-            return false;
-        }
-        id.cast::<crate::filesystem::FileId>().write(info.id());
-        true
-    }
-}
-
-pub(super) unsafe extern "C-unwind" fn path_breakcheck() {
-    unsafe { os_breakcheck() }
-}
-
-unsafe extern "C" fn path_pstrcmp(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe { compare::reovim_path_compare_slots(a.cast(), b.cast(), PLATFORM) }
-}
-
-pub(super) unsafe extern "C" fn path_sort(names: *mut *mut u8, count: usize) {
-    unsafe {
-        qsort(
-            names.cast(),
-            count,
-            core::mem::size_of::<*mut u8>(),
-            path_pstrcmp,
-        );
-    }
-}
-
-pub(super) unsafe extern "C" fn path_local_option() -> *mut u8 {
-    unsafe {
-        *((*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
-            .add(BUF_B_P_PATH)
-            .cast::<*mut u8>())
-    }
-}
-
-pub(super) unsafe extern "C" fn path_buffer_file() -> *const u8 {
-    unsafe {
-        *((*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
-            .add(BUF_B_FFNAME)
-            .cast::<*const u8>())
-    }
-}
 
 // SAFETY: this host table holds only immutable platform metadata.
 unsafe impl Sync for NativePathHost {}

@@ -2242,9 +2242,9 @@ pub use frame::{
     reovim_buf_write, reovim_do_modelines, reovim_fileinfo, reovim_goto_tabpage_lastused,
     reovim_may_make_initial_scroll_size_snapshot, reovim_scroll_to_fraction,
 };
-pub(crate) use refs::*;
+pub use refs::*;
 pub mod control;
-pub(crate) use frame::reovim_win_comp_scroll;
+pub use frame::reovim_win_comp_scroll;
 
 pub use frame::reovim_win_fdccol_count;
 
@@ -2254,9 +2254,9 @@ pub use frame::{reovim_append_arg_number, reovim_calc_percentage};
 
 pub use frame::{reovim_last_status, reovim_set_winbar_win};
 
-pub(crate) use frame::reovim_ExpandBufnames;
+pub use frame::reovim_ExpandBufnames;
 
-pub(crate) use frame::reovim_free_buf_options;
+pub use frame::reovim_free_buf_options;
 
 pub use frame::reovim_buf_valid;
 
@@ -2269,21 +2269,21 @@ pub use frame::{
     reovim_win_drag_vsep_line, reovim_win_enter_ext, reovim_win_split,
 };
 
-pub(crate) use frame::reovim_buf_set_changedtick;
-pub(crate) use frame::{reovim_win_size_restore, reovim_win_size_save};
+pub use frame::reovim_buf_set_changedtick;
+pub use frame::{reovim_win_size_restore, reovim_win_size_save};
 
 pub use frame::{
     reovim_buf_contents_changed, reovim_buf_open_scratch, reovim_bufref_valid, reovim_close_buffer,
 };
 pub use frame::{reovim_win_close, reovim_win_goto, reovim_win_move_after};
 
-pub(crate) use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfile_buf};
+pub use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfile_buf};
 
-pub(crate) use frame::{bt_nofilename, reovim_bt_dontwrite};
+pub use frame::{bt_nofilename, reovim_bt_dontwrite};
 
-pub(crate) use frame::reovim_buf_jump_open_win;
+pub use frame::reovim_buf_jump_open_win;
 
-pub(crate) unsafe fn one_window_native(win: *mut c_void, tp: *mut c_void) -> bool {
+pub unsafe fn one_window_native(win: *mut c_void, tp: *mut c_void) -> bool {
     unsafe {
         reovim_one_window(
             win,
@@ -2312,7 +2312,7 @@ pub(crate) unsafe fn buf_set_changedtick_native(buf: *mut c_void, tick: i64) {
     }
 }
 
-pub(crate) use frame::reovim_buflist_findname_exp;
+pub use frame::reovim_buflist_findname_exp;
 
 pub use frame::reovim_win_config_float;
 
@@ -2337,7 +2337,7 @@ pub use frame::{reovim_goto_tabpage, reovim_may_trigger_win_scrolled_resized};
 
 pub use frame::reovim_win_check_anchored_floats;
 
-pub(crate) use frame::reovim_win_float_update_statusline;
+pub use frame::reovim_win_float_update_statusline;
 
 pub use frame::{
     reovim_command_height, reovim_set_winbar, reovim_win_equal, reovim_win_new_screen_rows,
@@ -2350,7 +2350,7 @@ impl WindowHost {
         unsafe { frame::reovim_may_open_tabpage(self) }
     }
     #[inline]
-    pub(crate) unsafe fn check_cursor_col(&self, a0: *mut c_void) {
+    pub unsafe fn check_cursor_col(&self, a0: *mut c_void) {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(a0) }
     }
     #[inline]
@@ -2369,7 +2369,7 @@ impl WindowHost {
     }
 }
 
-pub(crate) use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
+pub use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
 
 pub(crate) use frame::reovim_win_free_all;
 
@@ -2390,11 +2390,11 @@ pub use frame::{
 
 pub use frame::reovim_wipe_buffer;
 
-pub(crate) use frame::reovim_swbuf_goto_win_with_buf;
+pub use frame::reovim_swbuf_goto_win_with_buf;
 
 pub use frame::reovim_buflist_getfile;
 
-pub(crate) use frame::reovim_setfname;
+pub use frame::reovim_setfname;
 
 /// Retired `tests/window_layout.c`: the Rust mirrors keep the pinned native layouts
 /// (`bufref_T`, `Error`, `win_execute_T`, `switchwin_T`).

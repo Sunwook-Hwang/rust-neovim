@@ -46,6 +46,7 @@ pub mod logging_trace;
 pub mod maps;
 pub mod memory_retired;
 pub mod mpack;
+pub mod options_consts;
 pub mod os_pty_fallback;
 pub mod os_shell_argv;
 pub mod os_win_pty_quote;
@@ -61,5 +62,39 @@ pub mod utf8proc;
 #[allow(dead_code, unused_imports)]
 pub mod uv_native;
 pub mod uv_registry;
+pub mod viml_vec;
 pub mod vterm;
 pub mod win32;
+
+/// Buffer cursor/match position (`pos_T` ABI: 1-based `line`, 0-based byte `col`, `coladd`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Position {
+    pub line: i32,
+    pub col: i32,
+    pub extra: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MarkView {
+    pub top_offset: i32,
+    pub skipcol: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub position: Position,
+    pub number: i32,
+    pub timestamp: u64,
+    pub view: MarkView,
+    pub additional: *mut core::ffi::c_void,
+}
+
+#[repr(C)]
+pub struct Vector<T> {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut T,
+}

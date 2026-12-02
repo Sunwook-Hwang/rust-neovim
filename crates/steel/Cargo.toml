@@ -7,9 +7,11 @@ build = "build.rs"
 
 [features]
 default = ["steel"]
-steel = []
+steel = ["reovim-command/steel"]
 
 [dependencies]
+reovim-features = { path = "../features" }
+reovim-command = { path = "../command" }
 reovim-base = { path = "../base" }
 reovim-lsp-ts = { path = "../lsp-ts", features = ["steel"] }
 reovim-runtime = { path = "../runtime", features = ["steel"] }
@@ -21,4 +23,6 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 xdiff = { path = "../xdiff" }
 
 [dev-dependencies]
+reovim-events = { path = "../events" }
+reovim-features = { path = "../features" }
 reovim-lua = { path = "../lua" }

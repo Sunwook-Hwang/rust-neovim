@@ -6,15 +6,21 @@ pub(crate) use reovim_base::{
     text_unicode, unicode, utf8, utf8proc,
 };
 pub(crate) use reovim_edit::{cursor, foundations, input, value};
+pub(crate) use reovim_features::fold;
+pub(crate) use reovim_features::{profile, profile_retired};
 
+pub(crate) use reovim_command::{arglist, command};
+pub(crate) use reovim_display::{
+    decoration, decoration_diagnostic, decoration_lifecycle, decoration_provider,
+    decoration_retired, extmark, highlight, highlight_group,
+};
+pub(crate) use reovim_eval::{version, viml};
 pub(crate) use reovim_state::{
-    arglist, autocmd, command, completion, decoration, decoration_lifecycle, decoration_provider,
-    decoration_retired, diff, environment, event, ex_eval, extmark, ffi, fileio, filesystem, fold,
-    format, fuzzy, highlight, highlight_group, linematch, logging, marktree, matches, menu,
-    message, mpack, options, os_proc, os_shell, os_time, profile, profile_retired, quickfix, regex,
-    runtime, runtime_rs, script, search, shada, signs, spell, startup, storage, syntax, tag, text,
-    upcalls, upcalls_l6_api, upcalls_l6_grid, upcalls_l6_screen, upcalls_l6_ui, upcalls_l8_l9,
-    version, viml,
+    autocmd, completion, environment, event, ffi, fileio, filesystem, format, linematch, logging,
+    marktree, message, mpack, options, os_proc, os_shell, os_time, regex, runtime, runtime_rs,
+    script, search, spell, startup, storage, text, upcalls, upcalls_features, upcalls_l4_display,
+    upcalls_l4_eval, upcalls_l5_cursor, upcalls_l5_edit, upcalls_l5_input, upcalls_l6_api,
+    upcalls_l6_grid, upcalls_l6_screen, upcalls_l6_ui, upcalls_l8_l9,
 };
 
 pub mod host_tables {
@@ -39,6 +45,10 @@ pub mod host_tables {
     pub unsafe fn screen() -> *const crate::screen::ScreenHost {
         (&raw const crate::screen::retired::reovim_screen_host).cast()
     }
+
+    pub unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
+        &raw const crate::syntax::reovim_syntax_host
+    }
 }
 
 pub mod api;
@@ -46,9 +56,13 @@ pub mod compositor;
 pub mod drawline;
 pub mod grid;
 pub mod help_native;
+pub mod matches;
+pub mod menu;
 pub mod popupmenu;
 pub mod screen;
+pub mod signs;
 pub mod statusline;
+pub mod syntax;
 pub mod terminal;
 pub mod terminfo;
 pub mod tui;
@@ -248,3 +262,5 @@ pub mod upcall_exports {
         unsafe { crate::ui::retired::ui_call_hl_group_set(name, id) }
     }
 }
+
+pub(crate) use reovim_features::ex_eval;

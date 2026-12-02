@@ -66,7 +66,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
         let mut temp = 0;
         let mut did = false;
         let mut fix = false;
-        if crate::storage::buffer::reovim_buffer_empty(buffer(e).cast(), (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer())
+        if crate::storage::buffer::reovim_buffer_empty(buffer(e).cast(), (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast())
             || (!*((&raw const crate::input::edit::retired::revins_on).cast::<bool>())
                 && (((*cursor(e)).line == 1 && (*cursor(e)).col == 0)
                     || (!crate::input::edit::controller::backspace_allowed(115)
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             && !crate::storage::buffer::reovim_buffer_type(
                                 buffer(e).cast(),
                                 4,
-                                (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer(),
+                                (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
                             ))
                             || ((*cursor(e)).line == (*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).line
                                 && (*cursor(e)).col <= (*(&raw const crate::startup::globals_retired::Insstart_orig).cast::<crate::value::mbyte::Position>()).col)))

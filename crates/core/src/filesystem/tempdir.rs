@@ -150,7 +150,7 @@ unsafe fn make() {
 }
 
 /// `vim_gettempdir()`: the private temp directory, created on first use.
-pub(crate) unsafe fn get() -> *mut u8 {
+pub unsafe fn get() -> *mut u8 {
     unsafe {
         if VIM_TEMPDIR.is_null() || !reovim_os_isdir(VIM_TEMPDIR) {
             if !VIM_TEMPDIR.is_null() {
@@ -171,7 +171,7 @@ pub(crate) unsafe fn get() -> *mut u8 {
 }
 
 /// `vim_tempname()`: a fresh name inside the private temp directory.
-pub(crate) unsafe fn tempname() -> *mut u8 {
+pub unsafe fn tempname() -> *mut u8 {
     unsafe {
         let dir = get();
         if dir.is_null() {

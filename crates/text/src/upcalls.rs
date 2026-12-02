@@ -217,4 +217,95 @@ unsafe extern "C-unwind" {
         orglen: i32,
         wordlen: i32,
     );
+    // Track C already-exported L4/L5 upcalls reused directly by `regex_engine`.
+    pub fn reovim_upcall_l4e_profile_passed_limit(limit: u64) -> bool;
+    pub fn reovim_upcall_l4e_setting_eval(
+        s: *mut u8,
+        use_sandbox: bool,
+        use_curwin: bool,
+    ) -> *mut u8;
+    pub fn reovim_upcall_l5c_getvvcol(
+        w: *mut c_void,
+        pos: *mut c_void,
+        start: *mut i32,
+        cursor: *mut i32,
+        end: *mut i32,
+    );
+    pub fn reovim_upcall_l5e_i_native_message(msg: *const u8);
+    pub fn reovim_upcall_l5e_i_native_message_arg(msg: *const u8, arg: *const u8);
+    pub fn reovim_upcall_l5e_i_native_tabstop() -> i32;
+    // L3 regex engine upcalls.
+    pub fn reovim_upcall_l3_regex_isprintc(c: i32) -> bool;
+    pub fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32;
+    pub fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8;
+    pub fn reovim_upcall_l3_regex_message_arg(msg: *const u8, arg: *const u8);
+    pub fn reovim_upcall_l3_regex_iemsg(msg: *const u8);
+    pub fn reovim_upcall_l3_regex_getdigits(pp: *mut *mut u8, strict: bool, def: i32) -> i32;
+    pub fn reovim_upcall_l3_regex_is_ident(c: i32) -> bool;
+    pub fn reovim_upcall_l3_regex_is_file(c: i32) -> bool;
+    pub fn reovim_upcall_l3_regex_word_text(p: *const u8, buf: *const c_void) -> bool;
+    pub fn reovim_upcall_l3_regex_mark_position(
+        buf: *mut c_void,
+        win: *mut c_void,
+        name: i32,
+        line_out: *mut i32,
+        col_out: *mut i32,
+    ) -> bool;
+    pub fn reovim_upcall_l3_regex_visual_pos_ptr() -> *const c_void;
+    pub fn reovim_upcall_l3_regex_visual_active_ptr() -> *const bool;
+    pub fn reovim_upcall_l3_regex_visual_mode_ptr() -> *const i32;
+    pub fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8;
+    pub fn reovim_upcall_l3_regex_called_emsg_ptr() -> *const i32;
+    pub fn reovim_upcall_l3_regex_arabic_shaping() -> bool;
+    pub fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32;
+    pub fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void;
+    pub fn reovim_upcall_l3_regex_tv_list_append_string(
+        list: *mut c_void,
+        s: *const u8,
+        len: isize,
+    );
+    pub fn reovim_upcall_l3_regex_option_engine_ptr() -> *mut i64;
+    pub fn reovim_upcall_l3_regex_maxmem() -> i64;
+    pub fn reovim_upcall_l3_regex_line_len(buf: *mut c_void, lnum: i32) -> i32;
+    pub fn reovim_upcall_l3_regex_class_error(c: i64);
+    pub fn reovim_upcall_l3_regex_virtual_width(
+        win: *mut c_void,
+        line: i32,
+        text: *const u8,
+        col: i32,
+    ) -> i32;
+    pub fn reovim_upcall_l3_regex_bt_error(kind: i32, magic: bool, c: i32);
+    pub fn reovim_upcall_l3_regex_sub_error(kind: i32);
+    pub fn reovim_upcall_l3_regex_sub_eval_expr(
+        expr: *mut c_void,
+        single_match: *mut crate::regex_types::Match,
+    ) -> *mut u8;
+    // PR A3r (`spell_output`): reuse existing Track C exports + 13 L3 helpers.
+    pub fn reovim_upcall_l5i_compl_add_infercase(
+        a: *mut u8,
+        b: i32,
+        c: bool,
+        d: *mut u8,
+        e: i32,
+        f: bool,
+        g: i32,
+    ) -> i32;
+    pub fn reovim_upcall_l5i_os_line_breakcheck();
+    pub fn reovim_upcall_l5i_compl_interrupted() -> bool;
+    pub fn reovim_upcall_l5i_compl_check_keys(a: i32, b: bool);
+    pub fn reovim_upcall_l4e_sub_message(a: bool) -> bool;
+    pub fn reovim_upcall_l3_out_iobuff_ptr() -> *mut u8;
+    pub fn reovim_upcall_l3_out_p_ic_val() -> i32;
+    pub fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32;
+    pub fn reovim_upcall_l3_out_sub_nsubs_ptr() -> *mut i32;
+    pub fn reovim_upcall_l3_out_sub_nlines_ptr() -> *mut i32;
+    pub fn reovim_upcall_l3_out_ml_append_current(n: i32, p: *mut u8);
+    pub fn reovim_upcall_l3_out_ml_delete_current(n: i32);
+    pub fn reovim_upcall_l3_out_ml_replace_current(lnum: i32, line: *mut u8, copy: bool);
+    pub fn reovim_upcall_l3_out_change_inserted(lnum: i32, col: i32, old_len: i32, new_len: i32);
+    pub fn reovim_upcall_l3_out_do_search(pattern: *const u8, len: usize) -> i32;
+    pub fn reovim_upcall_l3_out_msg_start_list();
+    pub fn reovim_upcall_l3_out_msg_putchar(c: i32);
+    pub fn reovim_upcall_l3_out_msg_end();
+    pub fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool;
 }

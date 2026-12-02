@@ -458,7 +458,9 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn apply_extmark(&self, info: *const crate::storage::undo::codec::Extmark) {
-        unsafe { crate::extmark::extmark_apply_undo(ptr::read(info.cast()), true) }
+        unsafe {
+            crate::upcalls_l4_display::reovim_upcall_l4d_em_apply_undo(ptr::read(info.cast()), true)
+        }
     }
     #[inline]
     pub(crate) unsafe fn splice_extmarks(
@@ -470,7 +472,7 @@ impl CompleteHost {
         marks: *mut c_void,
     ) {
         unsafe {
-            crate::extmark::extmark_splice_delete(
+            crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_delete(
                 buffer,
                 row,
                 start,
@@ -767,13 +769,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_string(&self, text: *mut u8, pattern: *const u8) -> i32 {
-        unsafe {
-            crate::fuzzy::reovim_fuzzy_match_str(
-                text,
-                pattern,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(text, pattern) }
     }
     #[inline]
     pub(crate) unsafe fn fuzzy_in_line(
@@ -785,13 +781,8 @@ impl CompleteHost {
         score: *mut i32,
     ) -> bool {
         unsafe {
-            crate::fuzzy::reovim_fuzzy_match_str_in_line(
-                text,
-                pattern,
-                length,
-                position,
-                score,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
+            crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str_in_line(
+                text, pattern, length, position, score,
             )
         }
     }
@@ -809,16 +800,8 @@ impl CompleteHost {
         score: *mut i32,
     ) -> bool {
         unsafe {
-            crate::fuzzy::reovim_search_for_fuzzy_match(
-                buffer,
-                position,
-                pattern,
-                direction,
-                start,
-                length,
-                text,
-                score,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
+            crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_search_for_match(
+                buffer, position, pattern, direction, start, length, text, score,
             )
         }
     }
@@ -913,7 +896,7 @@ impl CompleteHost {
     }
     #[inline]
     pub(crate) unsafe fn highlight(&self, name: *const u8) -> i32 {
-        unsafe { crate::highlight_group::boundary::reovim_group_syn_name2attr(name) }
+        unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_name2attr(name) }
     }
     #[inline]
     pub(crate) unsafe fn dictionary_string(

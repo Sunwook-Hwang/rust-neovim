@@ -49,10 +49,6 @@ fn text_host() -> *const crate::value::expression::text::TextHost {
     (&raw const crate::value::expression::text::retired::reovim_text_host).cast()
 }
 #[inline]
-fn groups_host() -> *const crate::highlight_group::GroupHost {
-    (&raw const crate::highlight_group::retired::reovim_highlight_group_host).cast()
-}
-#[inline]
 fn commandline_host() -> *const crate::completion::boundary::BoundaryHost {
     (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast()
 }
@@ -210,19 +206,19 @@ unsafe fn parse(h: &Host, what: i32) -> *const u8 {
                             let slash = crate::text_unicode::reovim_text_strchr(p, 47);
                             let mut first = i32::from(initial);
                             if !slash.is_null() && slash < end {
-                                first = crate::highlight_group::reovim_syn_check_group(
-                                    p,
-                                    slash.offset_from(p) as usize,
-                                    groups_host(),
-                                );
+                                first =
+                                    crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
+                                        p,
+                                        slash.offset_from(p) as usize,
+                                    );
                                 p = slash.add(1);
                             }
                             if round == 2 {
-                                let id = crate::highlight_group::reovim_syn_check_group(
-                                    p,
-                                    end.offset_from(p) as usize,
-                                    groups_host(),
-                                );
+                                let id =
+                                    crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
+                                        p,
+                                        end.offset_from(p) as usize,
+                                    );
                                 (*table_ptr().add(idx)).id = id;
                                 (*table_ptr().add(idx)).language_id = id;
                                 if !slash.is_null() && slash < end {
@@ -331,7 +327,7 @@ unsafe fn styles(_h: &Host, arena: *mut c_void) -> ApiArray {
                     let attr = if id == 0 {
                         0
                     } else {
-                        crate::highlight_group::boundary::reovim_group_syn_id2attr(id)
+                        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2attr(id)
                     };
                     put(&mut d, key, number(attr));
                 }

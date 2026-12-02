@@ -152,7 +152,7 @@ unsafe fn iswhite(s: String) -> bool {
 unsafe fn delete_buffer(id: i32, name: String, e: *mut Error) {
     unsafe {
         let array = if id == -1 {
-            &raw mut usercmd_retired::ucmds
+            usercmd_retired::ucmds_ptr()
         } else {
             let b = helpers::reovim_api_find_buffer_by_handle(
                 crate::api::vim::vim_hf::helpers(),
@@ -675,7 +675,7 @@ unsafe fn parse(
             }
         }
         let command = if ea.cmdidx == usercmd_retired::CMD_USER {
-            usercmd_retired::ucmds
+            (*usercmd_retired::ucmds_ptr())
                 .data
                 .cast::<Command>()
                 .add(ea.useridx as usize)

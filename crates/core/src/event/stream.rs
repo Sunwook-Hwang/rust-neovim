@@ -61,7 +61,7 @@ pub(crate) unsafe fn init(
         write(s, stream_host::EVENTS, ptr::null_mut::<c_void>());
     }
 }
-pub(crate) unsafe fn may_close(s: *mut c_void, h: &Host) {
+pub unsafe fn may_close(s: *mut c_void, h: &Host) {
     unsafe {
         if read::<bool>(s, stream_host::CLOSED) {
             return;
@@ -138,7 +138,7 @@ pub unsafe extern "C" fn entry_stream_set_blocking(fd: i32, blocking: bool) -> i
 
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
-        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) {
+        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) {
             unsafe { $kernel($($arg,)* &*h) }
         }
         /// # Safety

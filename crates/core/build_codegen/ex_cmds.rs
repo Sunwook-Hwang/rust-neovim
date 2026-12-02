@@ -291,7 +291,7 @@ pub fn render_ex_cmds_rs_with_resolver(
         };
         writeln!(
             code,
-            "    crate::command::lookup::Definition {{ name: c\"{escaped}\".as_ptr().cast::<u8>().cast_mut(), function: {} as *const core::ffi::c_void, preview: {prev}, flags: {}u32, address: {} }},",
+            "    crate::ex_cmds_table::Definition {{ name: c\"{escaped}\".as_ptr().cast::<u8>().cast_mut(), function: {} as *const core::ffi::c_void, preview: {prev}, flags: {}u32, address: {} }},",
             e.func, e.argt, e.addr
         )
         .unwrap();

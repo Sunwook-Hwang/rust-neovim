@@ -416,7 +416,7 @@ pub unsafe fn apply_render_plan_extmarks(
                 ptr::null_mut(),
                 sh.text.as_mut_ptr(),
                 text_buf.as_mut_ptr(),
-                (*decor_host).signs(),
+                &raw const crate::signs::retired::reovim_sign_host,
             );
             let flags: u16 = if sh.text[0] != 0 { 1 << 9 } else { 0 };
             let index = crate::decoration::reovim_decor_put_sh(sh, decor_host);

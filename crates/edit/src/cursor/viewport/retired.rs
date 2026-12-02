@@ -11,8 +11,8 @@ use super::{
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 
-pub(super) use crate::diff::retired::diff_get_corresponding_line;
 pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
+pub(super) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_get_corresponding_line as diff_get_corresponding_line;
 pub(super) use crate::value::normal_mode::retired::{
     entry_nv_g_home_m_cmd as nv_g_home_m_cmd, entry_nv_screengo as nv_screengo,
 };

@@ -17,9 +17,9 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 #[cfg(feature = "exitfree")]
 #[repr(C)]
 pub struct BufferReference {
-    buffer: *mut c_void,
-    number: i32,
-    free_count: i32,
+    pub buffer: *mut c_void,
+    pub number: i32,
+    pub free_count: i32,
 }
 
 #[cfg(feature = "exitfree")]
@@ -45,16 +45,11 @@ use crate::{
         retired::{autocmd_free_all_mem, free_all_autocmds},
     },
     compositor::retired::entry_ui_comp_free_all_mem as ui_comp_free_all_mem,
-    decoration_provider::{decor_free_all_mem, reovim_message_core_host},
-    diff::retired::diff_clear,
+    decoration_provider::reovim_message_core_host,
     drawline::retired::drawline_free_all_mem,
     environment::{home::free_homedir, users::entry_free_users as free_users},
     event::{channel::retired::channel_free_all_mem, rpc_channel::retired::rpc_free_all_mem},
     grid::retired::entry_grid_free_all_mem as grid_free_all_mem,
-    highlight::core::retired::entry_clear_hl_tables as clear_hl_tables,
-    highlight_group::{
-        boundary::reovim_group_free_highlight, retired::reovim_highlight_group_boundary_host,
-    },
     lua::converter::executor::retired::nlua_free_all_mem,
     message::{
         reovim_clear_sb_text, reovim_msg_hist_clear, reovim_reset_last_sourcing,
@@ -68,7 +63,6 @@ use crate::{
     },
     regex::entry_free_regexp_stuff as free_regexp_stuff,
     search::patterns::retired::entry_free_search_patterns as free_search_patterns,
-    signs::retired::free_signs,
     spell::retired::entry_spell_free_all as spell_free_all,
     startup::shutdown::exitfree::entered_free_all_mem,
     statusline::retired::stl_clear_click_defs,
@@ -77,6 +71,10 @@ use crate::{
         updates::buf_free_callbacks,
     },
     tag::resources::reovim_tag_free_all as free_tag_stuff,
+    upcalls_l4_display::reovim_upcall_l4d_decor_free_all_mem as decor_free_all_mem,
+    upcalls_l4_display::reovim_upcall_l4d_diff_clear as diff_clear,
+    upcalls_l4_display::reovim_upcall_l4d_hg_free_all as reovim_group_free_highlight,
+    upcalls_l4_display::reovim_upcall_l4d_hl_clear_tables as clear_hl_tables,
     upcalls_l4_eval::{
         reovim_upcall_l4e_alist_clear as alist_clear, reovim_upcall_l4e_e_eval_clear as eval_clear,
         reovim_upcall_l4e_ex_comclear as ex_comclear,
@@ -98,6 +96,7 @@ use crate::{
         reovim_upcall_l5i_reg_clear as clear_registers,
         reovim_upcall_l5i_reg_set_expr_line as set_expr_line,
     },
+    upcalls_l6_ui::reovim_upcall_l6u_sign_free_all as free_signs,
     upcalls_l6_ui::{reovim_upcall_l6u_cl_free_all_mem, reovim_upcall_l6u_free_all_mem},
     value::abi_types::Replacement,
     value::{context::ctx_free_all, window::eval_retired::REOVIM_WINDOW_HOST},

@@ -346,7 +346,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                         && crate::storage::buffer::reovim_buffer_type(
                             super::buffer(e).cast(),
                             4,
-                            (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer(),
+                            (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
                         )
                     {
                         if crate::value::expression::evaluator::prompt::reovim_prompt_interrupt(
@@ -355,7 +355,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                             if !crate::storage::buffer::reovim_buffer_type(
                                 super::buffer(e).cast(),
                                 4,
-                                (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer(),
+                                (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
                             ) {
                                 return 0;
                             }
@@ -457,7 +457,8 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     4,
                     (*((&raw const crate::storage::change::retired::reovim_storage_change_host)
                         .cast::<crate::storage::change::ChangeHost>()))
-                    .buffer(),
+                    .buffer()
+                    .cast(),
                 ) && *crate::input::buffer::buffer_hf::modifiers() & 2 == 0
                 {
                     buffer::reovim_stuffcharReadbuff(23, b);
@@ -616,7 +617,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 if crate::storage::buffer::reovim_buffer_type(
                     super::buffer(e).cast(),
                     2,
-                    (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer(),
+                    (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
                 ) && (*s).character == 13
                 {
                     let command = if (*(*crate::input::buffer::buffer_hf::current_window())
@@ -637,7 +638,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     && crate::storage::buffer::reovim_buffer_type(
                         super::buffer(e).cast(),
                         4,
-                        (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer(),
+                        (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
                     )
                 {
                     crate::value::expression::evaluator::prompt::reovim_prompt_submit(
@@ -646,7 +647,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     if !crate::storage::buffer::reovim_buffer_type(
                         super::buffer(e).cast(),
                         4,
-                        (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer(),
+                        (*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).buffer().cast(),
                     ) {
                         return 0;
                     }

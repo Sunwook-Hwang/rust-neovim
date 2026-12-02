@@ -93,19 +93,19 @@ unsafe extern "C" fn reovim_sort_array(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_func_ref(s: *const u8) {
+pub unsafe extern "C" fn reovim_value_func_ref(s: *const u8) {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(s.cast_mut()) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
+pub unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(s.cast_mut()) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
+pub unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref(p.cast()) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
+pub unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
     unsafe {
         if *ref_ptr != LUA_NOREF {
             api_free_luaref(*ref_ptr);
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
+pub unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
     unsafe {
         crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(s)]);
     }
@@ -152,7 +152,7 @@ pub unsafe extern "C" fn reovim_value_string(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
+pub unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
     unsafe {
         crate::message::format_to_buf(
             buf,
@@ -167,15 +167,11 @@ unsafe extern "C" fn reovim_value_compare_string(ic: bool, a: *const u8, b: *con
     unsafe { crate::value::mbyte::retired::mb_strcmp_ic(ic, a, b) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_lock(lock: i32, name: *const u8, len: usize) -> bool {
+pub unsafe extern "C" fn reovim_value_lock(lock: i32, name: *const u8, len: usize) -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_value_check_lock(lock, name, len) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_readonly(
-    flags: u8,
-    name: *const u8,
-    len: usize,
-) -> bool {
+pub unsafe extern "C" fn reovim_value_readonly(flags: u8, name: *const u8, len: usize) -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_check_ro(i32::from(flags), name, len) }
 }
 
@@ -216,10 +212,7 @@ unsafe extern "C" fn reovim_value_invalid_blob(n: i32) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_value_hash_add(
-    table: *mut HashTable,
-    key: *const u8,
-) -> i32 {
+pub unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *const u8) -> i32 {
     unsafe { hash_add(table, key.cast_mut()) }
 }
 
@@ -234,19 +227,19 @@ impl ValueHost {
         &raw const reovim_array_host
     }
     #[inline(always)]
-    pub(crate) fn num_errors(&self) -> *const *const u8 {
+    pub fn num_errors(&self) -> *const *const u8 {
         (&raw const NUM_ERRORS).cast()
     }
     #[inline(always)]
-    pub(crate) fn str_errors(&self) -> *const *const u8 {
+    pub fn str_errors(&self) -> *const *const u8 {
         (&raw const STR_ERRORS).cast()
     }
     #[inline(always)]
-    pub(crate) fn intern_error(&self) -> *const u8 {
+    pub fn intern_error(&self) -> *const u8 {
         c"E685: Internal error: %s".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn list_index_error(&self) -> *const u8 {
+    pub fn list_index_error(&self) -> *const u8 {
         c"E684: List index out of range: %lld".as_ptr().cast()
     }
     #[inline(always)]
@@ -254,15 +247,15 @@ impl ValueHost {
         c"".as_ptr().cast()
     }
     #[inline(always)]
-    pub(crate) fn gc_list(&self) -> *mut *mut List {
+    pub fn gc_list(&self) -> *mut *mut List {
         &raw mut GC_FIRST_LIST
     }
     #[inline(always)]
-    pub(crate) fn gc_dict(&self) -> *mut *mut Dict {
+    pub fn gc_dict(&self) -> *mut *mut Dict {
         &raw mut GC_FIRST_DICT
     }
     #[inline(always)]
-    pub(crate) fn in_free(&self) -> *const bool {
+    pub fn in_free(&self) -> *const bool {
         &raw const tv_in_free_unref_items
     }
     #[inline(always)]

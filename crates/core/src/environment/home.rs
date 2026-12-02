@@ -19,7 +19,7 @@ static mut HOMEDIR_BUF: [u8; MAXPATHL] = [0; MAXPATHL];
 
 use crate::runtime_rs::uv::{error::UvError, os};
 
-use crate::value::fs::retired::entry_modify_fname as modify_fname;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_modify_fname as modify_fname;
 
 unsafe fn os_uv_homedir() -> *mut u8 {
     unsafe {
@@ -137,7 +137,7 @@ unsafe extern "C" fn reovim_os_homedir() -> *const u8 {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_home_replace(
+pub unsafe extern "C" fn reovim_home_replace(
     help: bool,
     mut src: *const u8,
     dst: *mut u8,
@@ -220,7 +220,7 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const u8) -> *mut u8 {
     unsafe {
         let size = 3 + if src.is_null() { 0 } else { length(src) };
         let dst = xmalloc(size).cast();
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn home_replace_save_c(buf: *const c_void, src: *const u8)
     unsafe { reovim_home_replace_save(buf_is_help(buf), src) }
 }
 
-pub(crate) unsafe fn home_replace(
+pub unsafe fn home_replace(
     help: bool,
     src: *const u8,
     dst: *mut u8,
@@ -263,7 +263,7 @@ pub(crate) unsafe fn home_replace(
     unsafe { reovim_home_replace(help, src, dst, capacity, one) }
 }
 
-pub(crate) unsafe fn home_replace_save(help: bool, src: *const u8) -> *mut u8 {
+pub unsafe fn home_replace_save(help: bool, src: *const u8) -> *mut u8 {
     unsafe { reovim_home_replace_save(help, src) }
 }
 

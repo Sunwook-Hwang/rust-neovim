@@ -1,6 +1,6 @@
 //! libuv environment access and Vim's environment-change side effects.
 use crate::allocation::{reovim_xmemcpyz, xfree, xmalloc, xmemdupz};
-pub(super) use crate::text::striequal;
+pub use crate::text::striequal;
 use core::{ffi::CStr, ptr};
 
 #[cfg(any(
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -
 }
 
 #[unsafe(export_name = "env_init")]
-pub(crate) unsafe extern "C" fn reovim_env_init() {
+pub unsafe extern "C" fn reovim_env_init() {
     unsafe {
         *(&raw mut crate::startup::globals_retired::nvim_testing).cast::<bool>() =
             reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false)
@@ -169,7 +169,7 @@ pub(crate) unsafe extern "C" fn reovim_env_init() {
 }
 
 #[unsafe(export_name = "os_unsetenv")]
-pub(crate) unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
+pub unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
     unsafe {
         if *name == 0 {
             return -1;
@@ -184,7 +184,7 @@ pub(crate) unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
 }
 
 #[unsafe(export_name = "os_setenv")]
-pub(crate) unsafe extern "C" fn reovim_os_setenv(
+pub unsafe extern "C" fn reovim_os_setenv(
     name: *const u8,
     value: *const u8,
     overwrite: i32,
@@ -223,7 +223,7 @@ pub(crate) unsafe extern "C" fn reovim_os_setenv(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
+pub unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     unsafe {
         reovim_os_unsetenv(name);
         if striequal(name, c"VIM".as_ptr().cast()) {
@@ -234,7 +234,7 @@ pub(crate) unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
+pub unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
     unsafe {
         reovim_os_setenv(name, value, 1);
         if striequal(name, c"HOME".as_ptr().cast()) {
@@ -274,7 +274,7 @@ pub(crate) unsafe fn os_getenv(name: *const u8) -> *mut u8 {
     unsafe { reovim_os_getenv(name) }
 }
 
-pub(crate) unsafe fn os_getenv_noalloc(name: *const u8) -> *mut u8 {
+pub unsafe fn os_getenv_noalloc(name: *const u8) -> *mut u8 {
     unsafe { reovim_os_getenv_noalloc(name) }
 }
 

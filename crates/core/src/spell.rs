@@ -10,7 +10,33 @@ pub use reovim_text::spell_language as language;
 pub use reovim_text::spell_lookup as lookup;
 pub use reovim_text::spell_models as models;
 pub use reovim_text::spell_navigation as navigation;
-pub mod output;
+pub mod output {
+    use crate::value::abi_types::Exarg;
+    pub use reovim_text::spell_output::{
+        reovim_spell_output_dump, reovim_spell_output_prefixes, reovim_spell_output_word,
+    };
+
+    /// # Safety
+    /// Matches C `ex_spellrepall` ABI contract.
+    pub unsafe extern "C-unwind" fn reovim_spell_output_replace(_e: *mut Exarg) {
+        // SAFETY: Delegates directly to `reovim_text::spell_output`.
+        unsafe { reovim_text::spell_output::reovim_spell_output_replace_inner() }
+    }
+
+    /// # Safety
+    /// Matches C `ex_spellinfo` ABI contract.
+    pub unsafe extern "C-unwind" fn reovim_spell_output_info(_e: *mut Exarg) {
+        // SAFETY: Delegates directly to `reovim_text::spell_output`.
+        unsafe { reovim_text::spell_output::reovim_spell_output_info_inner() }
+    }
+
+    /// # Safety
+    /// Caller guarantees `e` is a valid `Exarg` pointer.
+    pub unsafe extern "C-unwind" fn reovim_spell_output_ex_dump(e: *mut Exarg) {
+        // SAFETY: Caller guarantees `e` is a valid `Exarg` pointer.
+        unsafe { reovim_text::spell_output::reovim_spell_output_ex_dump_force((*e).forceit != 0) }
+    }
+}
 pub use reovim_text::spell_phonetic as phonetic;
 pub mod retired;
 pub use reovim_text::spell_sugfile as sugfile;

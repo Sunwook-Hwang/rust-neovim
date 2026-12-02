@@ -1,0 +1,142 @@
+//! Evaluator entrypoints and EXITFREE cleanup preserve native service order.
+use super::*;
+use crate::autocmd::retired::reovim_autocmd_context_host;
+use crate::event::libuv_proc::retired::reovim_server_host;
+use crate::options::retired::REOVIM_OPTION_HOST;
+use crate::profile_retired::reovim_profile_host;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
+use crate::value::expression::evaluator::vars::retired::{
+    reovim_evaluator_host, reovim_var_runtime_host,
+};
+use crate::value::expression::text::retired::reovim_text_host;
+use crate::value::mbyte::retired::reovim_mbyte_host;
+use crate::value::typval_retired::reovim_value_control_host;
+use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
+
+use crate::decoration_provider::reovim_message_core_host;
+use crate::event::packer_retired::reovim_packer_host;
+use crate::regex::reovim_regex_boundary_host;
+use crate::regex::reovim_regex_host;
+#[inline]
+pub(crate) fn var_runtime_host() -> *const vars::VarRuntimeHost {
+    &raw const reovim_var_runtime_host
+}
+#[inline]
+pub(crate) fn evaluator_host() -> *const EvaluatorHost {
+    &raw const reovim_evaluator_host
+}
+#[inline]
+pub fn message_host() -> *const crate::message::Host {
+    &raw const reovim_message_core_host
+}
+#[inline]
+pub(crate) fn regex_host() -> *const crate::regex::RegexHost {
+    &raw const reovim_regex_host
+}
+#[inline]
+pub(crate) fn regex_boundary_host() -> *const crate::regex::boundaries::BoundaryHost {
+    &raw const reovim_regex_boundary_host
+}
+#[inline]
+pub(crate) fn option_host() -> *const crate::options::OptionHost {
+    (&raw const REOVIM_OPTION_HOST).cast()
+}
+#[inline]
+pub(crate) fn value_control_host() -> *const crate::value::control::ControlHost {
+    &raw const reovim_value_control_host
+}
+#[inline]
+pub(crate) fn autocmd_context_host() -> *const crate::autocmd::context::ContextHost {
+    &raw const reovim_autocmd_context_host
+}
+#[inline]
+pub(crate) fn packer_host() -> *const crate::event::packer::Host {
+    &raw const reovim_packer_host
+}
+#[inline]
+pub(crate) fn memline_host() -> *const crate::storage::memline::Host {
+    (&raw const REOVIM_MEMLINE_HOST).cast()
+}
+#[inline]
+pub(crate) fn profile_host() -> *const crate::profile::ProfileHost {
+    (&raw const reovim_profile_host).cast()
+}
+#[inline]
+pub(crate) fn server_host() -> *const crate::event::server::Host {
+    &raw const reovim_server_host
+}
+#[inline]
+pub(crate) fn window_host() -> *const crate::value::window::WindowHost {
+    (&raw const REOVIM_WINDOW_HOST).cast()
+}
+#[inline]
+pub(crate) fn mbyte_host() -> *const crate::value::mbyte::MbyteHost {
+    &raw const reovim_mbyte_host
+}
+#[inline]
+pub(crate) fn text_host() -> *const crate::value::expression::text::TextHost {
+    &raw const reovim_text_host
+}
+/// `VV_ARGV`
+const ARGV_INDEX: i32 = 89;
+
+macro_rules! lifecycle {
+ ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
+  unsafe fn $name($($arg:$ty),*)->$ret{$body}
+  /// # Safety
+  /// Native evaluator arguments and build-specific cleanup services are valid.
+  pub unsafe extern "C" fn $symbol(_host:*const c_void,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
+ };
+}
+unsafe fn values() -> &'static ValueHost {
+    &crate::value::typval_retired::reovim_value_host
+}
+fn user_host() -> *const userfunc::UserFunctionHost {
+    (&raw const super::retired::hosts::reovim_user_function_host).cast()
+}
+lifecycle!(eval_init,reovim_lifecycle_init,()->(),{
+ unsafe{vars::reovim_vars_init(&raw const reovim_var_runtime_host);userfunc::reovim_user_func_init(user_host());}
+});
+lifecycle!(eval_clear,reovim_lifecycle_clear,()->(),{
+ unsafe{
+  // Native eval_clear (EXITFREE): free_locales() is a no-op without HAVE_WORKING_LIBINTL,
+  // which this build never defines (the removed cleanup table named it NULL).
+  vars::reovim_vars_clear_all(&raw const reovim_var_runtime_host);
+  crate::runtime::reovim_free_scriptnames();
+  crate::runtime::reovim_free_autoload_scriptnames();
+  gc::reovim_gc_collect((*evaluator_host()).gc(),false);userfunc::reovim_user_free_all_functions(user_host());
+ }
+});
+lifecycle!(eval_to_string,reovim_lifecycle_string,(source:*mut u8,join:bool,simple:bool)->*mut u8,{
+ unsafe{reovim_eval_to_string_eap(evaluator_host(),source,join,ptr::null_mut(),simple)}
+});
+lifecycle!(eval_expr,reovim_lifecycle_expression,(source:*mut u8,command:*mut c_void)->*mut Value,{
+ unsafe{parser::reovim_eval_expr_ext(evaluator_host(),source,command,false)}
+});
+lifecycle!(set_argv_var,reovim_lifecycle_argv,(argv:*mut *mut u8,count:i32)->(),{
+ unsafe{
+  let v=values();let list=crate::value::reovim_tv_list_alloc(v,count as isize);(*list).lock=2;
+  for i in 0..count{crate::value::reovim_tv_list_append_string(v,list,*argv.add(i as usize),-1);(*(*list).last).value.lock=2;}
+  reovim_set_vim_var_list(evaluator_host(),ARGV_INDEX,list);
+ }
+});
+lifecycle!(get_callback_depth,reovim_lifecycle_callback_depth,()->i32,{
+ unsafe{*(*evaluator_host()).callback_depth()}
+});
+lifecycle!(is_luafunc,reovim_lifecycle_luafunc,(partial:*mut Partial)->bool,{
+ unsafe{partial==(*evaluator_host()).lua_partial()}
+});
+lifecycle!(tv_is_luafunc,reovim_lifecycle_lua_value,(tv:*mut Value)->bool,{
+ unsafe{(*tv).kind==PARTIAL && is_luafunc((*tv).data.pointer.cast())}
+});
+lifecycle!(eval_fmt_source_name_line,reovim_lifecycle_source_name,(buffer:*mut u8,capacity:usize)->(),{
+ unsafe{
+  let stack = (&raw const super::retired::hosts::exestack).cast::<GArray>();
+  let entry=(*stack).data.cast::<provider::StackEntry>().add(((*stack).len-1) as usize);let source=(*entry).name;
+  if capacity==0{return;}let mut offset=0;
+  let mut emit=|byte:u8|{if offset<capacity-1{*buffer.add(offset)=byte;offset+=1;}};
+  if source.is_null(){emit(b'?');}
+  else{let mut text=source;while *text!=0{emit(*text);text=text.add(1);}emit(b':');let line=(*entry).line;if line<0{emit(b'-');}let mut magnitude=line.unsigned_abs();let mut digits=[0u8;10];let mut n=0;loop{digits[n]=b'0'+(magnitude%10) as u8;n+=1;magnitude/=10;if magnitude==0{break;}}while n>0{n-=1;emit(digits[n]);}}
+  *buffer.add(offset)=0;
+ }
+});

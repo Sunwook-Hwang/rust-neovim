@@ -23,9 +23,11 @@ pub mod server;
 pub mod unpacker;
 pub mod unpacker_retired;
 
-pub mod rpc_channel;
+pub mod rpc_channel_facade;
+pub use rpc_channel_facade as rpc_channel;
 
-pub mod channel;
+pub mod channel_facade;
+pub use channel_facade as channel;
 
 #[cfg(test)]
 mod multiqueue_tests {

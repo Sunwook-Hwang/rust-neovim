@@ -8,4 +8,5 @@ publish = false
 crate-type = ["rlib"]
 
 [dependencies]
+memchr = "2.8"
 reovim-base = { path = "../base" }

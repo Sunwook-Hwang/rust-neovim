@@ -8,7 +8,7 @@
 use super::encode::reovim_lua_push_value;
 use super::*;
 
-pub(super) use crate::highlight_group::retired::syn_check_group;
+pub(super) use reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group as syn_check_group;
 
 // C functions and globals the table and the callbacks name.
 pub(super) unsafe fn internal_error(name: *const u8) {

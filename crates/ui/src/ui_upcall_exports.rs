@@ -127,3 +127,269 @@ e!(
     (),
     u::reovim_ui_free_all_mem(&raw const UH)
 );
+
+/// # Safety
+/// Link-time L3->L6 downcall for `clear_matches`.
+#[unsafe(export_name = "reovim_upcall_l3_match_clear_matches")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_match_clear_matches(wp: *mut c_void) {
+    // SAFETY: caller upholds valid window pointer for `clear_matches`.
+    unsafe { crate::matches::abi::reovim_match_clear_matches(wp) }
+}
+
+macro_rules! syn_upcall {
+    ($name:ident, ($($arg:ident : $ty:ty),* $(,)?) $(-> $ret:ty)?, $body:expr) => {
+        /// # Safety
+        /// Link-time downcall into L6 `reovim-ui::syntax`.
+        #[unsafe(export_name = stringify!($name))]
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            // SAFETY: caller upholds `syntax` FFI preconditions.
+            unsafe { $body }
+        }
+    };
+}
+syn_upcall!(reovim_upcall_l3_syn_get_foldlevel, (window: *mut c_void, line: i32) -> i32, crate::syntax::entry_syn_get_foldlevel(window, line));
+syn_upcall!(
+    reovim_upcall_l3_reset_expand_highlight,
+    (),
+    crate::syntax::reovim_reset_expand_highlight(&raw const crate::syntax::reovim_syntax_host)
+);
+syn_upcall!(reovim_upcall_l3_reset_synblock, (window: *mut c_void), crate::syntax::reovim_reset_synblock(window, &raw const crate::syntax::reovim_syntax_host));
+syn_upcall!(reovim_upcall_l3_syntax_clear, (block: *mut c_void), crate::syntax::reovim_syntax_clear(block.cast(), &raw const crate::syntax::reovim_syntax_host));
+syn_upcall!(reovim_upcall_l6u_syn_set_context_echohl, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_echohl_cmd(xp, arg, &raw const crate::syntax::reovim_syntax_host));
+syn_upcall!(reovim_upcall_l6u_syn_set_context_syntax, (xp: *mut c_void, arg: *const u8), crate::syntax::reovim_set_context_in_syntax_cmd(xp, arg, &raw const crate::syntax::reovim_syntax_host));
+syn_upcall!(reovim_upcall_l6u_syn_get_info, (a0: *mut i32) -> i32, crate::syntax::entry_get_syntax_info(a0));
+syn_upcall!(reovim_upcall_l6u_syn_get_id, (w: *mut c_void, lnum: i32, col: i32, trans: i32, spellp: *mut bool, keep_state: i32) -> i32, crate::syntax::entry_syn_get_id(w, lnum, col, trans, spellp, keep_state));
+syn_upcall!(reovim_upcall_l6u_syn_get_stack_item, (a0: i32) -> i32, crate::syntax::entry_syn_get_stack_item(a0));
+syn_upcall!(reovim_upcall_l6u_syn_get_sub_char, () -> i32, crate::syntax::entry_syn_get_sub_char());
+syn_upcall!(reovim_upcall_l6u_syn_present, (w: *mut c_void) -> bool, crate::syntax::entry_syntax_present(w));
+syn_upcall!(reovim_upcall_l6u_syn_get_syntax_name, (xp: *mut c_void, idx: i32) -> *mut u8, crate::syntax::entry_get_syntax_name(xp, idx));
+syn_upcall!(reovim_upcall_l6u_syn_get_syntime_arg, (xp: *mut c_void, idx: i32) -> *mut u8, crate::syntax::entry_get_syntime_arg(xp, idx));
+syn_upcall!(
+    reovim_upcall_l6u_syn_maybe_enable,
+    (),
+    crate::syntax::direct::syn_maybe_enable()
+);
+syn_upcall!(reovim_upcall_l6u_syn_stack_free_all, (block: *mut c_void), crate::syntax::entry_syn_stack_free_all(block.cast()));
+
+/// # Safety
+/// Queries syntax spell-check eligibility for `(w, lnum, col)`.
+#[unsafe(export_name = "reovim_upcall_l3_syn_can_spell")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
+    w: *mut c_void,
+    lnum: i32,
+    col: i32,
+) -> bool {
+    // SAFETY: caller guarantees `w` is a live window pointer.
+    unsafe {
+        let mut can = false;
+        crate::syntax::reovim_syn_get_id(
+            w,
+            lnum,
+            col,
+            0,
+            &mut can,
+            0,
+            &raw const crate::syntax::reovim_syntax_host,
+        );
+        can
+    }
+}
+
+/// # Safety
+/// Checks whether syntax highlighting is present on window `w`.
+#[unsafe(export_name = "reovim_upcall_l3_syntax_present")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_syntax_present(w: *mut c_void) -> bool {
+    // SAFETY: caller guarantees `w` is a live window pointer.
+    unsafe { crate::syntax::reovim_syntax_present(w, &raw const crate::syntax::reovim_syntax_host) }
+}
+
+/// # Safety
+/// Sets completion context for `:sign` command arguments.
+#[unsafe(export_name = "reovim_upcall_l2_sign_set_context_in_sign_cmd")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_sign_set_context_in_sign_cmd(
+    xp: *mut c_void,
+    arg: *mut u8,
+) {
+    // SAFETY: caller guarantees `xp` and `arg` are valid pointers.
+    unsafe {
+        crate::signs::abi::reovim_sign_set_context_in_sign_cmd(
+            xp,
+            arg,
+            &raw const crate::signs::retired::reovim_sign_host,
+        )
+    }
+}
+
+/// # Safety
+/// Reports whether buffer `buf` currently has any signs placed.
+#[unsafe(export_name = "reovim_upcall_l2_buf_has_signs")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void) -> bool {
+    // SAFETY: caller guarantees `buf` is a live buffer pointer.
+    unsafe { crate::signs::retired::buf_has_signs(buf) }
+}
+
+/// # Safety
+/// Returns the Vimscript list of signs placed in buffer `buf`.
+#[unsafe(export_name = "reovim_upcall_l2_get_buffer_signs")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_get_buffer_signs(
+    buf: *mut c_void,
+) -> *mut crate::value::List {
+    // SAFETY: caller guarantees `buf` is a live buffer pointer.
+    unsafe { crate::signs::retired::get_buffer_signs(buf) }
+}
+
+/// # Safety
+/// Describes sign text cells from `text` into `buf`.
+#[unsafe(export_name = "reovim_upcall_l6u_sign_describe_text")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_describe_text(buf: *mut u8, text: *mut u32) {
+    // SAFETY: caller guarantees `buf` and `text` are valid pointers.
+    unsafe {
+        let _ = crate::signs::abi::reovim_sign_describe_sign_text(
+            buf,
+            text,
+            &raw const crate::signs::retired::reovim_sign_host,
+        );
+    }
+}
+
+/// # Safety
+/// Returns the `idx`-th defined sign name for command-line completion.
+#[unsafe(export_name = "reovim_upcall_l6u_sign_get_name")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_get_name(
+    xp: *mut c_void,
+    idx: i32,
+) -> *mut u8 {
+    // SAFETY: caller guarantees `xp` is a valid expand context pointer.
+    unsafe { crate::signs::retired::get_sign_name(xp, idx) }
+}
+
+/// # Safety
+/// Frees all sign definitions during shutdown.
+#[unsafe(export_name = "reovim_upcall_l6u_sign_free_all")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_sign_free_all() {
+    // SAFETY: invoked during shutdown on the main thread.
+    unsafe { crate::signs::retired::free_signs() }
+}
+
+/// # Safety
+/// Reports whether menu entry `name` is a separator.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_is_separator")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_is_separator(name: *const u8) -> bool {
+    // SAFETY: caller guarantees `name` is a valid C string pointer.
+    unsafe { crate::menu::reovim_menu_is_separator(name) }
+}
+
+/// # Safety
+/// Shows the popup menu for the current mouse/editor state.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_show_popupmenu")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_show_popupmenu(
+    state: i32,
+    visual_active: bool,
+    visual_select: bool,
+    finish_op: bool,
+) {
+    // SAFETY: invoked on the main thread during mouse handling.
+    unsafe {
+        crate::menu::execution::reovim_show_popupmenu(
+            state,
+            visual_active,
+            visual_select,
+            finish_op,
+        )
+    }
+}
+
+/// # Safety
+/// Returns the `idx`-th menu name for command-line completion.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_get_name")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get_name(
+    xp: *mut c_void,
+    idx: i32,
+) -> *mut u8 {
+    // SAFETY: caller guarantees `xp` is a valid expand context pointer.
+    unsafe { crate::menu::retired::get_menu_name(xp, idx) }
+}
+
+/// # Safety
+/// Returns the `idx`-th menu entry name for command-line completion.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_get_names")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get_names(
+    xp: *mut c_void,
+    idx: i32,
+) -> *mut u8 {
+    // SAFETY: caller guarantees `xp` is a valid expand context pointer.
+    unsafe { crate::menu::retired::get_menu_names(xp, idx) }
+}
+
+/// # Safety
+/// Sets completion context for `:menu` command arguments.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_set_context")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_set_context(
+    xp: *mut c_void,
+    cmd: *const u8,
+    arg: *mut u8,
+    forceit: bool,
+) -> *mut u8 {
+    // SAFETY: caller guarantees `xp`, `cmd`, and `arg` are valid pointers.
+    unsafe { crate::menu::retired::set_context_in_menu_cmd(xp, cmd, arg, forceit) }
+}
+
+/// # Safety
+/// Parses menu command mode prefix flags.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_get_cmd_modes")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get_cmd_modes(
+    cmd: *const u8,
+    forceit: bool,
+    noremap: *mut i32,
+    unmenu: *mut bool,
+) -> i32 {
+    // SAFETY: caller guarantees `cmd`, `noremap`, and `unmenu` are valid pointers.
+    unsafe { crate::menu::retired::get_menu_cmd_modes(cmd, forceit, noremap, unmenu) }
+}
+
+/// # Safety
+/// Populates `list` with menu entries matching `path_name` and `modes`.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_get")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_get(
+    path_name: *mut u8,
+    modes: i32,
+    list: *mut crate::value::List,
+) -> bool {
+    // SAFETY: caller guarantees `path_name` and `list` are valid pointers.
+    unsafe { crate::menu::retired::menu_get(path_name, modes, list) }
+}
+
+/// # Safety
+/// Executes `:menu` command dispatch in `reovim-ui`.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_ex_menu")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_ex_menu(eap: *const c_void) {
+    // SAFETY: `eap` is a live Ex command argument.
+    unsafe { crate::menu::retired::ex_menu(eap) }
+}
+
+/// # Safety
+/// Executes `:emenu` command dispatch in `reovim-ui`.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_ex_emenu")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_ex_emenu(eap: *const c_void) {
+    // SAFETY: `eap` is a live Ex command argument.
+    unsafe { crate::menu::retired::ex_emenu(eap) }
+}
+
+/// # Safety
+/// Executes `menu_info()` builtin dispatch in `reovim-ui`.
+#[unsafe(export_name = "reovim_upcall_l6u_menu_f_menu_info")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l6u_menu_f_menu_info(
+    argvars: *mut crate::value::Value,
+    rettv: *mut crate::value::Value,
+) {
+    // SAFETY: `argvars` and `rettv` follow the Vimscript builtin contract.
+    unsafe {
+        crate::menu::retired::f_menu_info(
+            argvars,
+            rettv,
+            crate::value::expression::evaluator::funcs_retired::Data {
+                null: core::ptr::null_mut(),
+            },
+        )
+    }
+}

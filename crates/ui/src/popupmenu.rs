@@ -82,10 +82,6 @@ fn command_host() -> *const crate::completion::boundary::BoundaryHost {
     (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast()
 }
 #[inline(always)]
-fn fuzzy_host() -> *const crate::fuzzy::FuzzyHost {
-    (&raw const crate::fuzzy::retired::reovim_fuzzy_host).cast()
-}
-#[inline(always)]
 fn storage_buffer_host() -> *const crate::storage::buffer::Host {
     (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast()
 }
@@ -696,18 +692,21 @@ unsafe fn fuzzy_positions(text: *const u8, leader: *const u8) -> bool {
             let index = match cache.rows.iter().position(|(row, _)| row == text_bytes) {
                 Some(index) => index,
                 None => {
-                    let matches = crate::fuzzy::reovim_fuzzy_match_str_with_pos(
-                        text.cast_mut(),
-                        leader,
-                        fuzzy_host(),
-                    );
+                    let matches =
+                        crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str_with_pos(
+                            text.cast_mut(),
+                            leader,
+                        );
                     let positions = (!matches.is_null()).then(|| {
                         let found = core::slice::from_raw_parts(
                             (*matches).data.cast::<u32>(),
                             (*matches).len as usize,
                         )
                         .to_vec();
-                        crate::garray::reovim_ga_clear((*fuzzy_host()).arrays(), matches);
+                        crate::garray::reovim_ga_clear(
+                            &raw const crate::foundations::garray_retired::reovim_array_host,
+                            matches,
+                        );
                         crate::allocation::reovim_xfree(
                             matches.cast(),
                             (*grid_host()).allocation(),

@@ -2,6 +2,7 @@
 #![allow(clippy::missing_safety_doc, clippy::new_without_default)]
 
 pub mod regex_cache;
+pub mod regex_engine;
 pub mod regex_equivalence;
 pub mod regex_nfa_op;
 pub mod regex_types;
@@ -16,6 +17,7 @@ pub mod spell_language;
 pub mod spell_lookup;
 pub mod spell_models;
 pub mod spell_navigation;
+pub mod spell_output;
 pub mod spell_phonetic;
 pub mod spell_sugfile;
 pub mod spell_suggest_command;

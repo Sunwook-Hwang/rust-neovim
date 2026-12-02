@@ -11,23 +11,30 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+pub use reovim_command::{arglist, command};
+pub use reovim_display::{
+    decoration_diagnostic, decoration_lifecycle, decoration_retired, diff, extmark, fuzzy,
+    highlight_core, highlight_group,
+};
 pub use reovim_edit::{cursor, input, value};
-pub use reovim_eval::ex_session;
+pub use reovim_eval::{ex_session, version, viml};
+extern crate reovim_events;
+pub use reovim_features::tag;
 pub use reovim_lua::lua;
+extern crate reovim_options;
+pub use reovim_runtime::shada;
 pub use reovim_state::*;
 #[cfg(feature = "steel")]
 pub use reovim_steel::steel;
 pub use reovim_ui::{
-    api, compositor, drawline, grid, popupmenu, screen, statusline, terminal, terminfo, tui, ui,
-    ui_client,
+    api, compositor, drawline, grid, matches, menu, popupmenu, screen, signs, statusline, syntax,
+    terminal, terminfo, tui, ui, ui_client,
 };
 
 mod upcall_checks;
-mod upcall_checks_l4_eval_b7;
-mod upcall_checks_l5_cursor;
-mod upcall_checks_l5_edit;
-mod upcall_checks_l5_input;
-mod upcall_checks_l6_api;
-mod upcall_checks_l6_grid;
-mod upcall_checks_l6_screen;
-mod upcall_checks_l6_ui;
+mod upcall_checks_all;
+
+#[cfg(unix)]
+pub use reovim_features::os_pty;
+#[cfg(windows)]
+pub use reovim_features::os_win_pty;

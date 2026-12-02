@@ -172,7 +172,7 @@ pub unsafe extern "C-unwind" fn nvim_exec_steel(
 }
 
 /// `(apply-theme-json ns json-str)` -> bulk-applies JSON theme highlights via
-/// `crate::highlight::theme_json::apply_theme_json`.
+/// `crate::steel::theme_json::apply_theme_json`.
 fn theme_apply_json(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     if args.len() != 2 {
         return Err(SteelErr::new(
@@ -194,7 +194,7 @@ fn theme_apply_json(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // SAFETY: Runs on the main editor thread after highlight tables are initialized.
-        let count = unsafe { crate::highlight::theme_json::apply_theme_json(ns as i64, json) }
+        let count = unsafe { crate::steel::theme_json::apply_theme_json(ns as i64, json) }
             .map_err(|e| SteelErr::new(ErrorKind::Generic, format!("apply-theme-json: {e}")))?;
         Ok(SteelVal::IntV(count as isize))
     }))
@@ -228,16 +228,16 @@ fn theme_apply_json_file(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         ));
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let snapshot = crate::highlight::theme_json::parse_theme_json_file(std::path::Path::new(
-            path.as_str(),
-        ))
-        .map_err(|e| SteelErr::new(ErrorKind::Generic, format!("apply-theme-json-file: {e}")))?;
-        // SAFETY: Runs on the main editor thread after highlight tables are initialized.
-        let count =
-            unsafe { crate::highlight::theme_json::apply_theme_snapshot(ns as i64, &snapshot) }
+        let snapshot =
+            crate::steel::theme_json::parse_theme_json_file(std::path::Path::new(path.as_str()))
                 .map_err(|e| {
                     SteelErr::new(ErrorKind::Generic, format!("apply-theme-json-file: {e}"))
                 })?;
+        // SAFETY: Runs on the main editor thread after highlight tables are initialized.
+        let count = unsafe { crate::steel::theme_json::apply_theme_snapshot(ns as i64, &snapshot) }
+            .map_err(|e| {
+                SteelErr::new(ErrorKind::Generic, format!("apply-theme-json-file: {e}"))
+            })?;
         Ok(SteelVal::IntV(count as isize))
     }))
     .unwrap_or_else(|_| {

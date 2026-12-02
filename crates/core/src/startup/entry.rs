@@ -6,13 +6,11 @@ use super::{
     params::StartupParams as Params, remote, scan, windows,
 };
 use crate::{
-    diff::windows::diff_win_options,
     environment::stdpaths::appname_is_valid,
     event::server::server_init,
-    highlight_group::init_highlight,
-    shada::shada_read_everything,
-    syntax::direct::syn_maybe_enable,
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
+    upcalls_l4_display::reovim_upcall_l4d_diff_win_options as diff_win_options,
+    upcalls_l4_display::reovim_upcall_l4d_hg_init as init_highlight,
     upcalls_l4_eval::{
         reovim_upcall_l4e_e_eval_has_provider as eval_has_provider,
         reovim_upcall_l4e_e_set_reg_var as set_reg_var,
@@ -38,11 +36,15 @@ use crate::{
         reovim_upcall_l6s_default_grid_alloc as default_grid_alloc,
         reovim_upcall_l6s_screenclear as screenclear,
     },
-    upcalls_l6_ui::reovim_upcall_l6u_do_autocmd_uienter_all as do_autocmd_uienter_all,
     upcalls_l6_ui::{
         reovim_upcall_l6u_cl_run as ui_client_run,
         reovim_upcall_l6u_cl_start_server as ui_client_start_server,
     },
+    upcalls_l6_ui::{
+        reovim_upcall_l6u_do_autocmd_uienter_all as do_autocmd_uienter_all,
+        reovim_upcall_l6u_syn_maybe_enable as syn_maybe_enable,
+    },
+    upcalls_l8_l9::reovim_upcall_l8_shada_read_everything as shada_read_everything,
     value::window::frame::direct::{do_autochdir, win_init_size, win_new_screensize},
 };
 use core::ffi::{CStr, c_char, c_void};

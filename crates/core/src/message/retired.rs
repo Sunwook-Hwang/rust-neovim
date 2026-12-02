@@ -177,9 +177,8 @@ use crate::value::abi_types::exestack;
 use crate::value::mbyte::retired::{reovim_mb_unescape_buffer, reovim_mbyte_host};
 use crate::value::typval_retired::reovim_value_control_host;
 
-pub(super) use crate::ffi::libc_ext::fputc;
+pub use crate::ffi::libc_ext::fputc;
 use crate::ffi::libc_ext::{stderr, stdout};
-use crate::options::option_retired::p_vfile;
 
 pub(super) unsafe fn reovim_api_direct_api_free_array(array: ApiArray) {
     unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(array) }
@@ -375,11 +374,11 @@ impl Host {
         &raw mut DO_CLEAR_SB_TEXT
     }
     #[inline(always)]
-    pub(crate) fn keys(&self) -> *const crate::keycodes::KeyHost {
+    pub fn keys(&self) -> *const crate::keycodes::KeyHost {
         &raw const reovim_key_host
     }
     #[inline(always)]
-    pub(crate) fn arrays(&self) -> *const crate::garray::ArrayHost {
+    pub fn arrays(&self) -> *const crate::garray::ArrayHost {
         &raw const reovim_array_host
     }
     #[inline(always)]
@@ -400,7 +399,10 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn verbose_file(&self) -> *const *const u8 {
-        (&raw const p_vfile).cast()
+        // SAFETY: returns `&p_vfile`, a process-lifetime static in reovim-options.
+        unsafe { crate::upcalls_options::reovim_upcall_opt_p_vfile_ptr() }
+            .cast_const()
+            .cast()
     }
     #[inline(always)]
     pub(crate) fn previous_verbose_kind(&self) -> *mut *const u8 {
@@ -468,7 +470,7 @@ impl Host {
         (&raw mut msg_col).cast()
     }
     #[inline(always)]
-    pub(crate) fn columns(&self) -> *const i32 {
+    pub fn columns(&self) -> *const i32 {
         (&raw const Columns).cast()
     }
     #[inline(always)]
@@ -480,7 +482,7 @@ impl Host {
         (&raw mut mode_displayed).cast()
     }
     #[inline(always)]
-    pub(crate) fn ui_ext(&self) -> *mut bool {
+    pub fn ui_ext(&self) -> *mut bool {
         // SAFETY: Link-time L6 ui downcall returning singleton ui_ext flag pointer.
         unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_ext() }
     }
@@ -953,7 +955,7 @@ impl Host {
         (&raw mut IObuff).cast()
     }
     #[inline(always)]
-    pub(crate) fn io_capacity(&self) -> usize {
+    pub fn io_capacity(&self) -> usize {
         IOSIZE
     }
     #[inline(always)]

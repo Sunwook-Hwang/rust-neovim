@@ -1,22 +1,22 @@
 //! Environment snapshots, completion names, and delimited path lists.
 pub mod access;
-pub(crate) use access::reovim_os_setenv;
+pub use access::reovim_os_setenv;
 pub mod expand;
 pub mod home;
-pub(crate) use home::{reovim_home_replace, reovim_home_replace_save};
+pub use home::{reovim_home_replace, reovim_home_replace_save};
 pub use reovim_base::environment_identity as identity;
 pub mod locale;
 pub mod runtime;
 pub mod stdpaths;
 #[cfg(windows)]
-pub(crate) use access::reovim_restore_env_var;
-pub(crate) use access::{reovim_env_init, reovim_os_unsetenv};
+pub use access::reovim_restore_env_var;
+pub use access::{reovim_env_init, reovim_os_unsetenv};
 pub use access::{reovim_os_env_exists, reovim_os_getenv, reovim_os_getenv_noalloc};
 pub use expand::reovim_expand_env;
-pub(crate) use identity::reovim_os_get_pid;
+pub use identity::reovim_os_get_pid;
 pub use reovim_base::environment_users as users;
-pub(crate) use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
-pub(crate) use stdpaths::{
+pub use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
+pub use stdpaths::{
     reovim_get_appname, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var,
     reovim_stdpaths_user_state_subpath, store_display_name,
 };
@@ -143,11 +143,11 @@ unsafe fn copy_name(entry: *const u8, skip: usize) -> *mut u8 {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
+pub unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
     unsafe { native::entries().count() }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
+pub unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
     unsafe {
         for (i, entry) in native::entries().take(size).enumerate() {
             let copy = native::copy(entry);
@@ -160,7 +160,7 @@ pub(crate) unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: 
 }
 
 #[unsafe(export_name = "os_free_fullenv")]
-pub(crate) unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
+pub unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     if env.is_null() {
         return;
     }
@@ -199,13 +199,12 @@ unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 
 
 pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
-        let host = &crate::syntax::reovim_syntax_host;
-        let buf = xp.cast::<u8>().add(host.xp_buf());
-        reovim_get_env_name(buf, host.xp_buf_len(), index)
+        let buf = xp.cast::<u8>().add(120);
+        reovim_get_env_name(buf, 256, index)
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_vim_env_iter(
+pub unsafe extern "C" fn reovim_vim_env_iter(
     delim: c_char,
     value: *const u8,
     iter: *const u8,

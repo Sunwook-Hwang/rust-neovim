@@ -33,7 +33,7 @@ impl ReadHost {
         &raw const crate::autocmd::retired::reovim_autocmd_dispatch_host
     }
     #[inline(always)]
-    pub(crate) fn lines(&self) -> *const Lines {
+    pub fn lines(&self) -> *const Lines {
         &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0
     }
     #[inline(always)]
@@ -55,7 +55,7 @@ impl ReadHost {
     pub(crate) unsafe fn windows(&self) -> &WindowHost {
         unsafe { &*(*(*self.messages()).options()).windows() }
     }
-    pub(super) unsafe extern "C-unwind" fn convert(
+    pub(crate) unsafe extern "C-unwind" fn convert(
         &self,
         name: *mut u8,
         enc: *mut u8,

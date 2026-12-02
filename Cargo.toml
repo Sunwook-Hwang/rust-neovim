@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/base", "crates/core", "crates/edit", "crates/eval", "crates/lpeg", "crates/lsp-ts", "crates/lua", "crates/runtime", "crates/rvi", "crates/state", "crates/steel", "crates/storage", "crates/text", "crates/ui", "crates/xdiff"]
+members = ["crates/base", "crates/command", "crates/core", "crates/display", "crates/edit", "crates/eval", "crates/events", "crates/expr", "crates/features", "crates/lpeg", "crates/lsp-ts", "crates/lua", "crates/options", "crates/runtime", "crates/rvi", "crates/state", "crates/steel", "crates/storage", "crates/text", "crates/ui", "crates/value", "crates/xdiff"]
 default-members = ["crates/core"]
 exclude = ["vendor"]
 resolver = "3"

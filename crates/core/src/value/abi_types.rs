@@ -9,16 +9,8 @@ use core::ffi::c_void;
 
 // --- L3 (`regex`, `search::patterns`) ---
 
+pub use reovim_text::regex_types::Match;
 pub use reovim_text::regex_types::Prog;
-
-#[repr(C)]
-pub struct Match {
-    pub prog: *mut Prog,
-    pub start: [*mut u8; 10],
-    pub end: [*mut u8; 10],
-    pub col: i32,
-    pub ic: bool,
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -43,22 +35,7 @@ pub struct SearchPattern {
 
 // --- L5 (`value::marks`, `input::buffer`) ---
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct MarkView {
-    pub top_offset: i32,
-    pub skipcol: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Mark {
-    pub position: Position,
-    pub number: i32,
-    pub timestamp: u64,
-    pub view: MarkView,
-    pub additional: *mut c_void,
-}
+pub use reovim_base::{Mark, MarkView};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -560,22 +537,22 @@ pub static mut eval_msgpack_type_lists: [*const crate::value::List; 8] = [core::
 
 #[repr(C)]
 pub struct BufferReference {
-    pub(crate) buffer: *mut c_void,
-    pub(crate) number: i32,
-    pub(crate) free_count: i32,
+    pub buffer: *mut c_void,
+    pub number: i32,
+    pub free_count: i32,
 }
 
 #[repr(C)]
 pub struct AutoCommandSave {
-    pub(crate) window_index: i32,
-    pub(crate) window_handle: i32,
-    pub(crate) new_window: i32,
-    pub(crate) previous_window: i32,
-    pub(crate) buffer: BufferReference,
-    pub(crate) tab_dir: *mut u8,
-    pub(crate) global_dir: *mut u8,
-    pub(crate) visual: bool,
-    pub(crate) prompt: i32,
+    pub window_index: i32,
+    pub window_handle: i32,
+    pub new_window: i32,
+    pub previous_window: i32,
+    pub buffer: BufferReference,
+    pub tab_dir: *mut u8,
+    pub global_dir: *mut u8,
+    pub visual: bool,
+    pub prompt: i32,
 }
 
 #[repr(C)]
@@ -592,23 +569,23 @@ pub struct CallbackReader {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NativeString {
-    pub(crate) data: *mut u8,
-    pub(crate) len: usize,
+    pub data: *mut u8,
+    pub len: usize,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union OptionData {
-    pub(crate) boolean: i32,
-    pub(crate) number: i64,
-    pub(crate) string: NativeString,
+    pub boolean: i32,
+    pub number: i64,
+    pub string: NativeString,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OptionValue {
-    pub(crate) kind: i32,
-    pub(crate) data: OptionData,
+    pub kind: i32,
+    pub data: OptionData,
 }
 
 #[repr(C)]
@@ -663,4 +640,4 @@ pub struct ExCommand {
     pub stack: *mut c_void,
 }
 
-pub(crate) static mut G_CHARTAB: [u8; 256] = [0; 256];
+pub static mut G_CHARTAB: [u8; 256] = [0; 256];

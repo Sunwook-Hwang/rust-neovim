@@ -100,14 +100,13 @@ fn native_fuzzy_match(text_c: &[u8], pat_c: &[u8], sequence: bool) -> Option<(i3
     // SAFETY: `text_c` and `pat_c` are valid NUL-terminated buffers, `matches` holds
     // `FUZZY_MAX_MATCHES` entries, and `reovim_fuzzy_host` is a process-lifetime static table.
     let ok = unsafe {
-        crate::fuzzy::reovim_fuzzy_match(
+        reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match(
             text_c.as_ptr().cast_mut(),
             pat_c.as_ptr(),
             sequence,
             &mut score,
             matches.as_mut_ptr(),
             FUZZY_MAX_MATCHES as i32,
-            &raw const crate::fuzzy::retired::reovim_fuzzy_host,
         )
     };
     if ok {

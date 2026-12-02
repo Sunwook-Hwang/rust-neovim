@@ -1,5 +1,5 @@
 //! Change directories and publish the matching DirChanged event payload.
-use super::{Context, StateHost, state::reovim_file_search_cleanup};
+use super::{Context, StateCfg, state::reovim_file_search_cleanup};
 use crate::allocation::reovim_xfree;
 use crate::paths::{Alpha, reovim_path_tail_sep, wildcard::reovim_path_adjust_slashes};
 use crate::text::{length, reovim_text_strlcpy};
@@ -17,7 +17,7 @@ use core::{
 
 #[repr(C)]
 pub(super) struct CdCfg {
-    pub(super) state: *const StateHost,
+    pub(super) state: *const StateCfg,
     pub(super) values: *const ValueHost,
     pub(super) namebuf: *mut u8,
     pub(super) namecap: usize,

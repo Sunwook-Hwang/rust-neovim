@@ -86,7 +86,7 @@ unsafe extern "C" fn reovim_os_now() -> u64 {
     unsafe { os::now_ms() }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
+pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     unsafe {
         let event_loop = (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>();
         let mut remaining = ms.min(i32::MAX as u64) as i64;

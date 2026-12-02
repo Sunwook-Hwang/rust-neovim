@@ -50,19 +50,14 @@ pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {
 }
 #[inline]
 pub(crate) unsafe fn concealed(window: *mut c_void) -> bool {
-    unsafe { crate::decoration_lifecycle::reovim_win_lines_concealed(window) }
+    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(window) }
 }
 #[inline]
 pub(crate) unsafe fn conceal_line(window: *mut c_void, row: i32, check_cursor: bool) -> bool {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
         let m = super::messages(e);
-        crate::decoration::reovim_decor_conceal_line(
-            window,
-            row,
-            check_cursor,
-            &raw const crate::decoration_retired::reovim_decoration_host,
-        )
+        crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(window, row, check_cursor)
     }
 }
 

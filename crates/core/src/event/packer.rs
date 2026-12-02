@@ -205,7 +205,7 @@ unsafe fn handle(kind: i32, value: i32, buffer: *mut Buffer, _h: &Host) {
     }
 }
 #[inline]
-pub(crate) unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
+pub unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
     unsafe {
         if len < 16 {
             byte(out, (if map { 0x80 } else { 0x90 }) | len as u8);
@@ -706,7 +706,7 @@ unsafe fn flush(buffer: *mut Buffer, _h: &Host) {
 }
 // Only the Rust string-buffer factory installs this flush callback. Streaming
 // buffers keep their refill ordering and are never resized by this helper.
-pub(crate) unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
+pub unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
     unsafe {
         if !ptr::fn_addr_eq(
             (*buffer).flush,

@@ -434,15 +434,13 @@ impl EditorPort for RealEditor {
     }
 
     fn has_autocmds(&self, event: &str) -> bool {
-        crate::autocmd::retired::EVENT_NAMES
-            .iter()
-            .find(|e| {
-                // SAFETY: `EVENT_NAMES` entries point at static C strings of `length` bytes.
-                let name = unsafe { core::slice::from_raw_parts(e.name, e.length) };
-                name == event.as_bytes()
-            })
-            // SAFETY: main thread; `has_event` reads the autocmd table for a valid event id.
-            .is_none_or(|e| unsafe { crate::autocmd::dispatch::direct::has_event(e.event.abs()) })
+        // SAFETY: main thread; `event` is a valid UTF-8 slice for the duration of the call.
+        unsafe {
+            crate::upcalls_events::reovim_upcall_ev_ac_has_event_by_name(
+                event.as_ptr(),
+                event.len(),
+            )
+        }
     }
 
     fn buf_text(&self, buf: Bufnr, line_ending: &str) -> String {

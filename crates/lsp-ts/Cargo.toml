@@ -5,15 +5,20 @@ edition = "2024"
 publish = false
 
 [features]
-steel = ["reovim-edit/steel", "reovim-state/steel", "reovim-runtime/steel"]
+steel = ["reovim-command/steel", "reovim-edit/steel", "reovim-state/steel", "reovim-runtime/steel"]
 
 [dependencies]
+reovim-features = { path = "../features" }
+reovim-command = { path = "../command" }
 reovim-base = { path = "../base" }
+reovim-display = { path = "../display" }
 reovim-edit = { path = "../edit" }
 reovim-runtime = { path = "../runtime" }
 reovim-state = { path = "../state" }
 reovim-ui = { path = "../ui" }
 
 [dev-dependencies]
+reovim-events = { path = "../events" }
+reovim-features = { path = "../features" }
 reovim-lua = { path = "../lua" }
 reovim-ui = { path = "../ui" }

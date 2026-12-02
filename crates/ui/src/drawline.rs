@@ -838,7 +838,7 @@ pub(crate) unsafe fn reovim_apply_cursorline_highlight(win: *mut c_void, line: *
                     2,
                     (*(*screen_host()).status()).storage_buffer(),
                 )
-                && crate::quickfix::retired::qf_current_entry(win) == (*line).line
+                && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(win) == (*line).line
             {
                 (*line).line_attribute =
                     combine((*line).cursorline_attribute, (*line).line_attribute);

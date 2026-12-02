@@ -32,7 +32,7 @@ pub(crate) const SPLIT_KEEP: *const *mut u8 =
 pub(crate) const EXITING: *const bool =
     (&raw const crate::value::window::eval_retired::exiting).cast();
 /// `&clear_cmdline`
-pub(crate) const CLEAR_CMDLINE: *mut bool =
+pub const CLEAR_CMDLINE: *mut bool =
     (&raw mut crate::value::window::eval_retired::clear_cmdline).cast();
 /// `&stop_insert_mode`
 pub(crate) const STOP_INSERT: *mut bool =
@@ -88,7 +88,7 @@ pub(crate) const COMMAND_FLAGS: *const i32 =
 pub(crate) const CMDLINE_ROW_MUT: *mut i32 =
     (&raw mut crate::value::window::eval_retired::cmdline_row).cast();
 /// `&full_screen`
-pub(crate) const FULL_SCREEN: *const bool =
+pub const FULL_SCREEN: *const bool =
     (&raw const crate::value::window::eval_retired::full_screen).cast();
 /// `&default_grid`
 pub(crate) const DEFAULT_GRID: *mut c_void =

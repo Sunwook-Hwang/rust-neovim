@@ -1,0 +1,17 @@
+[package]
+name = "reovim-events"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "reovim_events"
+path = "src/lib.rs"
+
+[features]
+exitfree = []
+steel = ["reovim-base/steel", "reovim-state/steel"]
+
+[dependencies]
+reovim-base = { path = "../base" }
+reovim-state = { path = "../state" }

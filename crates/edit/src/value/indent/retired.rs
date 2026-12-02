@@ -17,7 +17,6 @@ use core::{
 
 pub(super) use crate::command::ex_docmd_retired::handle_did_throw;
 use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
-use crate::extmark::native::extmark_splice_cols;
 use crate::input::edit::retired::entry_get_nolist_virtcol as get_nolist_virtcol;
 pub(super) use crate::input::edit::retired::{
     entry_backspace_until_column as backspace_until_column, entry_beginline as beginline,
@@ -43,6 +42,7 @@ pub(super) use crate::storage::undo::retired::{
     entry_u_save as u_save, entry_u_savesub as u_savesub,
 };
 pub(super) use crate::text::vim_strsize;
+use crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols as extmark_splice_cols;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 use crate::value::cindent::retired::native_in_cinkeys as in_cinkeys;
 pub(super) use crate::value::cindent::retired::{

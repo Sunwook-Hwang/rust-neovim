@@ -19,7 +19,7 @@ unsafe fn changed() {
         let c = &native::reovim_storage_change_host;
         let m = &*c.memline();
         change::reovim_change_internal(*m.current(), &raw const native::reovim_storage_change_host);
-        buffer::reovim_buffer_increment_tick(*m.current(), c.buffer());
+        buffer::reovim_buffer_increment_tick(*m.current(), c.buffer().cast());
     }
 }
 /// # Safety

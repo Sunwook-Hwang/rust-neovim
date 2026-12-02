@@ -1,6 +1,6 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
 #[cfg(unix)]
-pub(crate) use descriptors::reovim_os_set_cloexec;
+pub use descriptors::reovim_os_set_cloexec;
 #[cfg(windows)]
 pub(crate) use descriptors::translate_sys_error;
 pub use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_os_open};
@@ -9,10 +9,10 @@ pub use reovim_storage::filesystem_buffered as buffered;
 pub use reovim_storage::filesystem_descriptors as descriptors;
 pub mod executable;
 #[cfg(unix)]
-pub(crate) use executable::chdir;
+pub use executable::chdir;
 pub use executable::reovim_os_can_exe;
 pub mod operations;
-pub(crate) mod tempdir;
+pub mod tempdir;
 #[cfg(windows)]
 mod windows_links;
 
@@ -50,7 +50,7 @@ pub(crate) struct FileId {
 impl Stat {
     // libuv's uv_timespec_t uses C long, which is 32 bits on Windows.
     #[allow(clippy::unnecessary_cast)]
-    pub(crate) fn modified_time(&self) -> (i64, i64) {
+    pub fn modified_time(&self) -> (i64, i64) {
         (self.times[1][0] as i64, self.times[1][1] as i64)
     }
 
@@ -115,13 +115,13 @@ unsafe fn fileinfo(query: Query, out: *mut Stat) -> bool {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
+pub unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Path(path), out) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
+pub unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Link(path), out) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
+pub unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Fd(fd), out) }
 }
 
@@ -168,15 +168,15 @@ unsafe extern "C" fn reovim_os_fileid_equal_fileinfo(id: *const FileId, info: *c
 }
 
 #[unsafe(export_name = "os_getperm")]
-pub(crate) unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
+pub unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
     unsafe { metadata(Query::Path(path)).map_or_else(|error| error.0, |s| s.mode as i32) }
 }
 #[unsafe(export_name = "os_path_exists")]
-pub(crate) unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
+pub unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
     unsafe { metadata(Query::Path(path)).is_ok() }
 }
 
-pub(crate) unsafe fn has_nonempty_file(path: *const u8) -> bool {
+pub unsafe fn has_nonempty_file(path: *const u8) -> bool {
     unsafe { metadata(Query::Path(path)).is_ok_and(|stat| stat.size != 0) }
 }
 
@@ -212,10 +212,10 @@ unsafe fn accessible(path: *const u8, mode: i32) -> bool {
     fs::access(unsafe { CStr::from_ptr(path.cast()) }, mode).is_ok()
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
+pub unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
     unsafe { accessible(path, reovim_fs_modes.read_mode) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
+pub unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
     unsafe {
         if !accessible(path, reovim_fs_modes.write_mode) {
             0
@@ -227,14 +227,14 @@ pub(crate) unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i
     }
 }
 
-pub(crate) unsafe fn os_getperm(path: *const u8) -> i32 {
+pub unsafe fn os_getperm(path: *const u8) -> i32 {
     unsafe { reovim_os_getperm(path) }
 }
 
-pub(crate) unsafe fn os_isdir(path: *const u8) -> bool {
+pub unsafe fn os_isdir(path: *const u8) -> bool {
     unsafe { reovim_os_isdir(path) }
 }
 
-pub(crate) unsafe fn os_path_exists(path: *const u8) -> bool {
+pub unsafe fn os_path_exists(path: *const u8) -> bool {
     unsafe { reovim_os_path_exists(path) }
 }

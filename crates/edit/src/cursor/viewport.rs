@@ -23,10 +23,6 @@ pub(super) fn options_host() -> *const crate::options::OptionHost {
         .cast()
 }
 #[inline]
-pub(super) fn decorations_host() -> *const crate::decoration::DecorationHost {
-    (&raw const crate::decoration_retired::reovim_decoration_host).cast()
-}
-#[inline]
 pub(super) fn scrolljump_ptr() -> *const i64 {
     (&raw const crate::startup::globals_retired::p_sj).cast()
 }
@@ -201,16 +197,14 @@ pub(crate) unsafe fn check_moved(h: &Host, w: *mut c_void) {
                 && (*old).line > 0
                 && load::<i32>(w, crate::value::window::WIN_CONCEAL) >= 2
                 && !crate::upcalls_l6_screen::reovim_upcall_l6s_conceal_cursor_line(w)
-                && (crate::decoration::reovim_decor_conceal_line(
+                && (crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
                     w,
                     (*p).line - 1,
                     true,
-                    decorations_host(),
-                ) || crate::decoration::reovim_decor_conceal_line(
+                ) || crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
                     w,
                     (*old).line - 1,
                     true,
-                    decorations_host(),
                 ))
             {
                 changed(h, w);
@@ -534,12 +528,13 @@ unsafe fn cursor_rows(h: &Host, w: *mut c_void) {
                 let mut folded = false;
                 let rows = correct_topline(h, w, n, &mut last, true, &mut folded);
                 n = last + 1;
-                if n + i32::from(crate::decoration::reovim_decor_conceal_line(
-                    w,
-                    n - 1,
-                    false,
-                    decorations_host(),
-                )) > (*position(h, w)).line
+                if n + i32::from(
+                    crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
+                        w,
+                        n - 1,
+                        false,
+                    ),
+                ) > (*position(h, w)).line
                 {
                     break;
                 }

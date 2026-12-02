@@ -44,12 +44,16 @@ pub(crate) mod garray {
         unsafe { crate::upcalls::ga_concat_len(gap, s, len) }
     }
 }
-pub(crate) use reovim_base::maps;
+pub(crate) use reovim_base::{grapheme, maps, unicode, utf8};
 
+pub mod change;
 pub mod diff_engine;
+pub mod fileio_encoding;
+pub mod fileio_patterns;
 pub mod fileio_read_block;
 pub mod fileio_read_decode;
 pub mod fileio_read_lines;
+pub mod fileio_read_stream;
 pub mod fileio_stdio;
 pub mod filesystem_buffered;
 pub mod filesystem_descriptors;
@@ -57,4 +61,7 @@ pub mod highlight_init_tables;
 pub mod linematch;
 pub mod marktree;
 pub mod memfile;
+pub mod memline;
+pub mod paths;
+pub mod undo;
 pub mod upcalls;

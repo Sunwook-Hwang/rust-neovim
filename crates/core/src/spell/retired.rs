@@ -10,14 +10,10 @@ use super::{
     navigation::{self, NavigationHost},
     output, phonetic, sugfile, suggest_command, suggest_drive, sugload, wordlist,
 };
-pub(super) use crate::storage::{
-    change::retired::reovim_storage_change_host, undo::retired::reovim_storage_undo_host,
-};
 use crate::{
     environment::home::home_replace_c,
     fileio::retired::c_buf_reload as buf_reload,
     garray::{GArray, string_len},
-    hashtab::HashHost,
     message::{
         emsg, reovim_give_warning, reovim_msg, reovim_msg_clr_eos, reovim_msg_outtrans_long,
         reovim_msg_puts, reovim_msg_start, reovim_verbose_enter, reovim_verbose_leave,
@@ -58,8 +54,6 @@ use core::{
 };
 
 pub(super) use crate::decoration_provider::reovim_message_core_host;
-pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
-pub(super) use crate::search::patterns::retired::reovim_search_host;
 
 #[inline]
 pub(crate) fn storage_buffer_host() -> *const BufferHost {
@@ -68,10 +62,6 @@ pub(crate) fn storage_buffer_host() -> *const BufferHost {
 #[inline]
 pub(crate) fn option_host() -> &'static OptionHost {
     &crate::options::retired::REOVIM_OPTION_HOST.0
-}
-#[inline]
-pub(super) fn hash_host() -> &'static HashHost {
-    &crate::foundations::hashtab_retired::REOVIM_HASH_HOST
 }
 #[inline]
 pub(crate) fn storage_lifecycle_host() -> &'static LifecycleHost {
@@ -179,8 +169,6 @@ unsafe fn home_replace(
     unsafe { home_replace_c(buf.cast_const(), src, dst, len, one) }
 }
 
-pub(super) use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
-
 unsafe fn strerror(errnum: c_int) -> *const c_char {
     unsafe { crate::ffi::libc_ext::strerror(errnum).cast() }
 }
@@ -188,15 +176,11 @@ unsafe fn strerror(errnum: c_int) -> *const c_char {
 // Constants verified against macOS arm64 Neovim C headers.
 pub const IOSIZE: usize = 1025;
 const MAXPATHL: usize = 4096;
-pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
 pub const HLF_SPB: i32 = 37;
 pub const HLF_SPC: i32 = 38;
 pub const HLF_SPR: i32 = 39;
 pub const HLF_SPL: i32 = 40;
 pub(crate) const EVENT_SPELLFILEMISSING: i32 = 106;
-pub(super) const UPD_NOT_VALID: i32 = 40;
-pub(super) const OPT_SPELLLANG: i32 = 286;
-pub(super) const OPT_SPELL: i32 = 283;
 const OPT_SPELLFILE: i32 = 285;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;
@@ -682,7 +666,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_spell_sugcommand_message(
 // process-lifetime Neovim/Rust globals and functions.
 
 #[inline]
-pub(crate) unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
+pub unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
     unsafe {
         let syn = *window.cast::<u8>().add(OFF_W_S).cast::<*mut c_void>();
         *syn.cast::<u8>().add(OFF_B_P_SPL).cast::<*const u8>()

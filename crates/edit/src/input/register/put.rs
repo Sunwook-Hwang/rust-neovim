@@ -64,7 +64,7 @@ pub(crate) unsafe fn splice(
     unsafe {
         let m = crate::input::input_hf::messages();
         let _ = m;
-        crate::extmark::extmark_splice(
+        crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
             buffer, row, col, old_row, old_col, old_bytes, new_row, new_col, new_bytes, op,
         )
     }
@@ -214,7 +214,9 @@ unsafe fn head(_h: &PutHost, base: *const u8, p: *const u8) -> i32 {
         crate::value::mbyte::reovim_utf_head_off(
             base,
             p,
-            crate::storage::change::retired::reovim_storage_change_host.mbyte(),
+            crate::storage::change::retired::reovim_storage_change_host
+                .mbyte()
+                .cast(),
         )
     }
 }
@@ -280,7 +282,16 @@ unsafe fn next(info: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
     }
 }
 unsafe fn splice_columns(_h: &PutHost, line: i32, col: i32, old: i32, new: i32) {
-    unsafe { crate::extmark::native::extmark_splice_cols(buffer(), line, col, old, new, 1) }
+    unsafe {
+        crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols(
+            buffer(),
+            line,
+            col,
+            old,
+            new,
+            1,
+        )
+    }
 }
 unsafe fn changed_lines(_h: &PutHost, first: i32, col: i32, last: i32, extra: i32) {
     unsafe {
@@ -484,7 +495,7 @@ pub unsafe extern "C" fn reovim_do_put(
                         (*cursor()).line,
                         1,
                         1,
-                        (*changes.views()).updates(),
+                        (*changes.views()).updates().cast(),
                     );
                 }
                 if flags & 32 != 0 {
@@ -516,7 +527,10 @@ pub unsafe extern "C" fn reovim_do_put(
                 if direction == 1 {
                     number += 1;
                 }
-                if !if crate::storage::buffer::reovim_buffer_empty(buffer(), changes.buffer()) {
+                if !if crate::storage::buffer::reovim_buffer_empty(
+                    buffer(),
+                    changes.buffer().cast(),
+                ) {
                     save(h, 0, 2)
                 } else {
                     save(h, number - 1, number)

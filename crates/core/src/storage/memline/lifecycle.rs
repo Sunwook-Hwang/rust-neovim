@@ -39,7 +39,7 @@ pub struct LifecycleHost(pub u8);
 
 impl LifecycleHost {
     #[inline(always)]
-    pub(crate) fn lines(&self) -> *const Host {
+    pub fn lines(&self) -> *const Host {
         &raw const super::native::REOVIM_MEMLINE_HOST.0
     }
     #[inline(always)]

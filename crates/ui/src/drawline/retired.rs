@@ -18,10 +18,12 @@ pub(super) unsafe fn linebuf_attr() -> *mut i32 {
 pub(super) unsafe fn linebuf_vcol() -> *mut i32 {
     unsafe { *(&raw const globals::linebuf_vcol).cast() }
 }
-pub(super) use crate::diff::retired::{
-    diff_change_parse, diff_check_with_linestatus, diff_find_change,
-};
 pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as terminal_get_line_attributes;
+pub(super) use crate::upcalls_l4_display::{
+    reovim_upcall_l4d_diff_change_parse as diff_change_parse,
+    reovim_upcall_l4d_diff_check_with_linestatus as diff_check_with_linestatus,
+    reovim_upcall_l4d_diff_find_change as diff_find_change,
+};
 
 /// `typedef struct { NS ns_id; uint64_t mark_id; int win_row; int win_col; } WinExtmark;`
 #[repr(C)]

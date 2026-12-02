@@ -1444,9 +1444,7 @@ unsafe fn set_mark(
                     ptr::null_mut(),
                     sign.text.as_mut_ptr(),
                     o.sign_text.data,
-                    (*(&raw const reovim_decoration_host)
-                        .cast::<crate::decoration::DecorationHost>())
-                    .signs(),
+                    &raw const crate::signs::retired::reovim_sign_host,
                 ) == 0
                 {
                     helpers::invalid(

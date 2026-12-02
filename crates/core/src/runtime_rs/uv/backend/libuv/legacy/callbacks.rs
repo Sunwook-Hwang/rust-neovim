@@ -44,9 +44,9 @@ trampoline!(tui_startup_timeout(timer: *mut c_void) => crate::upcalls_l6_grid::r
 trampoline!(tui_input_timeout(timer: *mut c_void) => crate::upcalls_l5_input::reovim_upcall_l5i_tui_input_timeout);
 trampoline!(tui_bg_query_timeout(timer: *mut c_void) => crate::upcalls_l5_input::reovim_upcall_l5i_tui_bg_query_timeout);
 #[cfg(unix)]
-trampoline!(pty_child_signal(handle: *mut c_void, _signal: i32) => crate::os_pty::handle_pty_child_signal);
+trampoline!(pty_child_signal(handle: *mut c_void, _signal: i32) => crate::upcalls_features::reovim_upcall_feat_handle_pty_child_signal);
 #[cfg(windows)]
-trampoline!(win_pty_connect_complete(req: *mut c_void, status: i32) => crate::os_win_pty::handle_win_pty_connect_complete);
+trampoline!(win_pty_connect_complete(req: *mut c_void, status: i32) => crate::upcalls_features::reovim_upcall_feat_handle_win_pty_connect_complete);
 
 #[cfg(windows)]
 trampoline!(win_pty_free_console(console: *mut c_void) => crate::os_win_conpty::reovim_os_conpty_free);

@@ -44,7 +44,7 @@ static mut reovim_move_mark: Mark = Mark {
 };
 
 pub(super) unsafe extern "C" fn reovim_mark_tag_clear(t: *mut c_void) {
-    unsafe { crate::tag::retired::tagstack_clear_entry(t.cast()) }
+    unsafe { crate::upcalls_features::reovim_upcall_feat_tag_tagstack_clear_entry(t.cast()) }
 }
 
 pub(super) unsafe extern "C" fn reovim_mark_paragraph(d: i32) -> bool {
@@ -143,7 +143,10 @@ pub(super) unsafe extern "C" fn reovim_mark_qf(
     amount: i32,
     after: i32,
 ) -> bool {
-    unsafe { crate::quickfix::retired::qf_mark_adjust(b, w, l1, l2, amount, after) }
+    // SAFETY: Caller obeys Neovim `qf_mark_adjust` C ABI.
+    unsafe {
+        crate::upcalls_features::reovim_upcall_feat_qf_mark_adjust(b, w, l1, l2, amount, after)
+    }
 }
 
 pub(crate) unsafe extern "C" fn reovim_mark_directory(buf: *mut u8, len: usize) -> bool {

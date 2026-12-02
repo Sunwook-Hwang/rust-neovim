@@ -11,9 +11,9 @@ type Finalizer = unsafe extern "C" fn(*mut c_void);
 type WriteCallback = unsafe extern "C" fn(*mut c_void, *mut c_void, i32);
 #[repr(C)]
 pub struct Buffer {
-    pub(crate) size: usize,
+    pub size: usize,
     refcount: usize,
-    pub(crate) data: *mut c_void,
+    pub data: *mut c_void,
     callback: Option<Finalizer>,
 }
 const REQUEST_SIZE: usize = 208;
@@ -27,7 +27,7 @@ pub(crate) mod wstream_hf {
     use super::stream_host;
 
     #[inline(always)]
-    pub(crate) fn stream() -> *const stream_host::Host {
+    pub fn stream() -> *const stream_host::Host {
         &raw const super::super::libuv_proc::retired::reovim_stream_host
     }
 }
@@ -101,7 +101,7 @@ unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
 /// queuing a write. Standard `wstream_write` must keep the async `uv_write` path because
 /// callers such as `os_shell::process` register `wstream_set_write_cb(write_done)` right
 /// after `wstream_write` to close child stdin on completion.
-pub(crate) unsafe fn reovim_event_wstream_wstream_write_try(
+pub unsafe fn reovim_event_wstream_wstream_write_try(
     s: *mut c_void,
     buffer: *mut Buffer,
     h: *const Host,

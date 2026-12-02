@@ -207,10 +207,10 @@ pub unsafe extern "C" fn reovim_header_checked_float(
 /// address live Native records, and mutation targets are exclusively owned.
 pub unsafe extern "C" fn reovim_header_watcher_node(
     node: *mut Queue,
-) -> *mut expression::DictWatcher {
+) -> *mut expr_types::DictWatcher {
     unsafe {
         node.cast::<u8>()
-            .sub(offset_of!(expression::DictWatcher, node))
+            .sub(offset_of!(expr_types::DictWatcher, node))
             .cast()
     }
 }

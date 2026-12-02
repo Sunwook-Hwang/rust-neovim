@@ -1,6 +1,5 @@
 //! Lua diff option selection and hunk emission retain the external diff engine.
 use super::*;
-use crate::diff::engine::{Configuration, Emit, Parameters, xdl_diff};
 use crate::ffi::luajit::{
     lua_concat, lua_error, lua_isnumber, lua_objlen, lua_pcall, luaL_argerror, luaL_error,
     luaL_where,
@@ -8,6 +7,7 @@ use crate::ffi::luajit::{
 use crate::linematch::File;
 use crate::lua::converter::executor::retired::api_free_luaref;
 use core::ffi::{CStr, c_long};
+use reovim_state::diff_engine::{Configuration, Emit, Parameters, xdl_diff};
 #[repr(C)]
 pub struct Hunk {
     state: *mut State,

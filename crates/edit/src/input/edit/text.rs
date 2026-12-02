@@ -193,10 +193,10 @@ text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),_h,{
   let length=crate::storage::change::leader::reovim_change_leader_length(line,&mut option,false,true,(&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>());
   if length>0&&!CStr::from_ptr(option.cast()).to_bytes().iter().all(|byte|*byte!=b'm'){
    while *option!=0&&*option.sub(1)!=b':'{option=option.add(1);}
-   let mut middle=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast(),(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).options())as i32;
+   let mut middle=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast(),(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).options().cast())as i32;
    while middle>0&&white(leader[(middle-1)as usize]as i32){middle-=1;}
    while *option!=0&&*option.sub(1)!=b':'{option=option.add(1);}
-   let end=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast(),(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).options())as i32;
+   let end=crate::options::reovim_copy_option_part(&mut option,leader.as_mut_ptr(),50,c",".as_ptr().cast_mut().cast(),(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).options().cast())as i32;
    let mut index=(*super::cursor(e)).col;loop{index-=1;if index<0||!white(*line.add(index as usize)as i32){break;}}index+=1;index-=middle;
    if index>=0&&end>0&&leader[(end-1)as usize]as i32== *(&raw mut crate::startup::globals_retired::end_comment_pending).cast::<i32>(){
     super::lifecycle::reovim_backspace_until_column(index,l);

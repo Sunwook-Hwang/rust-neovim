@@ -815,21 +815,48 @@ name = "reovim-base"
 version = "0.1.0"
 
 [[package]]
+name = "reovim-command"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-expr",
+ "reovim-features",
+ "reovim-state",
+]
+
+[[package]]
 name = "reovim-core"
 version = "0.1.0"
 dependencies = [
  "mimalloc",
  "reovim-base",
+ "reovim-command",
+ "reovim-display",
  "reovim-edit",
  "reovim-eval",
+ "reovim-events",
+ "reovim-expr",
+ "reovim-features",
  "reovim-lsp-ts",
  "reovim-lua",
+ "reovim-options",
  "reovim-runtime",
  "reovim-state",
  "reovim-steel",
  "reovim-storage",
  "reovim-text",
  "reovim-ui",
+ "reovim-value",
+]
+
+[[package]]
+name = "reovim-display"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-features",
+ "reovim-state",
+ "reovim-storage",
 ]
 
 [[package]]
@@ -837,7 +864,9 @@ name = "reovim-edit"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-command",
  "reovim-eval",
+ "reovim-features",
  "reovim-state",
 ]
 
@@ -846,6 +875,37 @@ name = "reovim-eval"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-command",
+ "reovim-expr",
+ "reovim-features",
+ "reovim-state",
+]
+
+[[package]]
+name = "reovim-events"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-state",
+]
+
+[[package]]
+name = "reovim-expr"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-features",
+ "reovim-state",
+ "reovim-text",
+ "reovim-value",
+]
+
+[[package]]
+name = "reovim-features"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-options",
  "reovim-state",
 ]
 
@@ -863,7 +923,11 @@ name = "reovim-lsp-ts"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-command",
+ "reovim-display",
  "reovim-edit",
+ "reovim-events",
+ "reovim-features",
  "reovim-lua",
  "reovim-runtime",
  "reovim-state",
@@ -875,10 +939,20 @@ name = "reovim-lua"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-command",
  "reovim-edit",
+ "reovim-features",
  "reovim-lpeg",
  "reovim-state",
  "reovim-ui",
+]
+
+[[package]]
+name = "reovim-options"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-state",
 ]
 
 [[package]]
@@ -886,7 +960,10 @@ name = "reovim-runtime"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-command",
+ "reovim-display",
  "reovim-edit",
+ "reovim-features",
  "reovim-state",
  "reovim-ui",
 ]
@@ -907,7 +984,10 @@ name = "reovim-steel"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-command",
  "reovim-edit",
+ "reovim-events",
+ "reovim-features",
  "reovim-lsp-ts",
  "reovim-lua",
  "reovim-runtime",
@@ -930,6 +1010,7 @@ dependencies = [
 name = "reovim-text"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "reovim-base",
 ]
 
@@ -938,7 +1019,19 @@ name = "reovim-ui"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+ "reovim-command",
+ "reovim-display",
  "reovim-edit",
+ "reovim-eval",
+ "reovim-features",
+ "reovim-state",
+]
+
+[[package]]
+name = "reovim-value"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
  "reovim-state",
 ]
 

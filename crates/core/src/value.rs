@@ -107,14 +107,14 @@ pub static mut GC_FIRST_DICT: *mut Dict = ptr::null_mut();
 #[unsafe(export_name = "gc_first_list")]
 pub static mut GC_FIRST_LIST: *mut List = ptr::null_mut();
 /// `TV_CSTRING` / `TV_TRANSLATE` name-length sentinels (formerly `ValueHost` fields).
-pub(crate) const TV_CSTRING: usize = (-2isize) as usize;
-pub(crate) const TV_TRANSLATE: usize = (-1isize) as usize;
+pub const TV_CSTRING: usize = (-2isize) as usize;
+pub const TV_TRANSLATE: usize = (-1isize) as usize;
 /// Host services operate on C allocations; kernels retain no Rust references across callbacks.
 #[repr(C)]
 pub struct ValueHost(pub u8);
 impl ValueHost {
     #[inline]
-    pub(crate) unsafe fn deep_copy(
+    pub unsafe fn deep_copy(
         &self,
         conv: *const c_void,
         from: *mut Value,
@@ -203,7 +203,7 @@ macro_rules! kernel_abi {
 }
 
 #[inline(always)]
-unsafe fn first(l: *const List) -> *mut ListItem {
+pub unsafe fn first(l: *const List) -> *mut ListItem {
     // SAFETY: nullable live host list.
     unsafe {
         if l.is_null() {
@@ -214,7 +214,7 @@ unsafe fn first(l: *const List) -> *mut ListItem {
     }
 }
 #[inline(always)]
-unsafe fn list_len(l: *const List) -> i32 {
+pub unsafe fn list_len(l: *const List) -> i32 {
     // SAFETY: nullable live host list.
     unsafe { if l.is_null() { 0 } else { (*l).len } }
 }
@@ -645,7 +645,7 @@ kernel!(value_float, reovim_tv_get_float, (host: *const ValueHost, tv: *const Va
     }
 });
 #[inline]
-unsafe fn write_number(buf: *mut u8, number: i64) {
+pub unsafe fn write_number(buf: *mut u8, number: i64) {
     // SAFETY: the C NUMBUFLEN output holds every i64 decimal representation plus NUL.
     unsafe {
         let mut digits = [0u8; 20];
@@ -922,22 +922,22 @@ kernel!(list_flatten, reovim_tv_list_flatten, (host: *const ValueHost, l: *mut L
 });
 
 #[inline]
-pub(crate) unsafe fn dict_key(di: *const DictItem) -> *const u8 {
+pub unsafe fn dict_key(di: *const DictItem) -> *const u8 {
     // SAFETY: the variable-sized key lives at the pinned C flexible-array offset.
     unsafe { ptr::addr_of!((*di).key).cast() }
 }
 #[inline]
-unsafe fn dict_slot_item(slot: *const HashItem) -> *mut DictItem {
+pub unsafe fn dict_slot_item(slot: *const HashItem) -> *mut DictItem {
     // SAFETY: live slot keys are embedded in separately allocated dictionary items.
     unsafe { (*slot).key.sub(offset_of!(DictItem, key)).cast_mut().cast() }
 }
 #[inline]
-unsafe fn dict_len(d: *const Dict) -> usize {
+pub unsafe fn dict_len(d: *const Dict) -> usize {
     // SAFETY: nullable live dictionary.
     unsafe { if d.is_null() { 0 } else { (*d).table.used } }
 }
 #[inline]
-pub(crate) unsafe fn each_dict(
+pub unsafe fn each_dict(
     host: &ValueHost,
     d: *const Dict,
     mut f: impl FnMut(*mut HashItem, *mut DictItem) -> bool,
@@ -1061,7 +1061,7 @@ kernel!(dict_get_tv, reovim_tv_dict_get_tv, (host: *const ValueHost, d: *mut Dic
         value_copy(host, ptr::addr_of!((*di).value), tv); 1
     }
 });
-pub(crate) unsafe fn dict_find_known(
+pub unsafe fn dict_find_known(
     host: *const ValueHost,
     d: *const Dict,
     key: *const u8,
@@ -1089,7 +1089,7 @@ pub(crate) unsafe fn dict_find_known(
     }
 }
 // Fixed tag-stack keys reuse canonical conversion and ownership services.
-pub(crate) unsafe fn dict_number_known(
+pub unsafe fn dict_number_known(
     host: *const ValueHost,
     d: *const Dict,
     key: *const u8,
@@ -1106,7 +1106,7 @@ pub(crate) unsafe fn dict_number_known(
         value_number(host, ptr::addr_of!((*di).value), &mut error)
     }
 }
-pub(crate) unsafe fn dict_owned_string_known(
+pub unsafe fn dict_owned_string_known(
     host: *const ValueHost,
     d: *const Dict,
     key: *const u8,
@@ -1278,12 +1278,12 @@ kernel!(dict_alloc_ret, reovim_tv_dict_alloc_ret, (host: *const ValueHost, tv: *
 });
 
 #[inline(always)]
-unsafe fn blob_len(b: *const Blob) -> i32 {
+pub unsafe fn blob_len(b: *const Blob) -> i32 {
     // SAFETY: nullable live blob, matching the host accessor.
     unsafe { if b.is_null() { 0 } else { (*b).array.len } }
 }
 #[inline]
-unsafe fn blob_set_ret(tv: *mut Value, b: *mut Blob) {
+pub unsafe fn blob_set_ret(tv: *mut Value, b: *mut Blob) {
     // SAFETY: borrowed output; the host setter deliberately retains the existing lock.
     unsafe {
         (*tv).kind = BLOB;
@@ -1753,29 +1753,19 @@ kernel!(value_bool, reovim_tv2bool, (host: *const ValueHost, tv: *const Value) -
 
 pub mod abi_types;
 
-pub mod expression;
+pub mod expr_types;
 
 pub mod mbyte;
 
-pub mod buffer;
-
 pub mod window;
 
-pub mod decode;
-
-pub mod context;
-
 pub mod control;
-
-pub mod fs;
-
-pub mod builtin;
 
 pub mod headers;
 
 pub mod typval_retired;
 
-pub(crate) unsafe fn tv_copy(from: *const Value, to: *mut Value) {
+pub unsafe fn tv_copy(from: *const Value, to: *mut Value) {
     unsafe { reovim_tv_copy(crate::host_tables::value(), from, to) }
 }
 
@@ -1795,7 +1785,7 @@ pub unsafe fn tv_list_alloc(len: isize) -> *mut List {
     unsafe { reovim_tv_list_alloc(crate::host_tables::value(), len) }
 }
 
-pub(crate) unsafe fn tv_list_append_allocated_string(l: *mut List, string: *mut u8) {
+pub unsafe fn tv_list_append_allocated_string(l: *mut List, string: *mut u8) {
     unsafe { reovim_tv_list_append_allocated_string(crate::host_tables::value(), l, string) }
 }
 

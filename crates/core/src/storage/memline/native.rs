@@ -301,14 +301,7 @@ unsafe fn msg_end() -> bool {
 }
 
 // File-scope state of the retired memline.c.
-static mut LOWEST_MARKED: i32 = 0;
-static mut RECURSIVE: i32 = 0;
-static mut QUESTIONS: [u8; 4] = [0; 4];
-static mut FLUSHING: bool = false;
-static mut LAST_BUFFER: *mut c_void = ptr::null_mut();
-static mut LAST_LINE: i32 = 0;
-static mut LAST_CHUNK_LINE: i32 = 0;
-static mut LAST_CHUNK: i32 = 0;
+
 /// PID of swapfile owner, or zero if not running.
 pub(super) static mut PROC_RUNNING: i32 = 0;
 
@@ -361,31 +354,6 @@ pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, num
 }
 pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
     unsafe { open_buffer(false, ptr::null_mut(), 0) }
-}
-
-pub(super) fn recursive_ptr() -> *mut i32 {
-    &raw mut RECURSIVE
-}
-pub(super) fn questions_ptr() -> *mut u8 {
-    (&raw mut QUESTIONS).cast()
-}
-pub(super) fn flushing_ptr() -> *mut bool {
-    &raw mut FLUSHING
-}
-pub(super) fn lowest_ptr() -> *mut i32 {
-    &raw mut LOWEST_MARKED
-}
-pub(super) fn last_buffer_ptr() -> *mut *mut c_void {
-    &raw mut LAST_BUFFER
-}
-pub(super) fn last_line_ptr() -> *mut i32 {
-    &raw mut LAST_LINE
-}
-pub(super) fn last_chunk_line_ptr() -> *mut i32 {
-    &raw mut LAST_CHUNK_LINE
-}
-pub(super) fn last_chunk_ptr() -> *mut i32 {
-    &raw mut LAST_CHUNK
 }
 
 pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host(0));
@@ -1122,5 +1090,144 @@ mod tests {
         assert_eq!(offset_of!(OptVal, data), 8);
         assert_eq!(size_of::<StringBuilder>(), 24);
         assert_eq!(offset_of!(StringBuilder, items), 16);
+    }
+}
+
+#[cfg(test)]
+mod memline_tests {
+    use crate::{
+        grapheme::reovim_utfc_ptr2len,
+        value::mbyte::{MbyteHost, reovim_utf_head_off},
+    };
+
+    unsafe extern "C" fn compose_combining(
+        _first: *const u8,
+        second: *const u8,
+        _state: *mut i32,
+    ) -> bool {
+        // Treat U+0301 COMBINING ACUTE ACCENT (0xCC 0x81) as composing.
+        unsafe { *second == 0xcc && *second.add(1) == 0x81 }
+    }
+
+    fn mock_mbyte_host(_arabic: &i32, _bidi: &i32) -> MbyteHost {
+        MbyteHost(0)
+    }
+
+    #[test]
+    fn memline_has_no_utf_extern_trampolines() {
+        let src = include_str!("../../../../storage/src/memline.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            !src.contains("fn utf_head_off("),
+            "storage/memline.rs must call crate::value::mbyte::reovim_utf_head_off directly"
+        );
+        assert!(
+            !src.contains("fn utfc_ptr2len("),
+            "storage/memline.rs must call crate::grapheme::reovim_utfc_ptr2len directly"
+        );
+    }
+
+    #[test]
+    fn direct_utf_head_off_and_utfc_ptr2len_handle_ascii_multibyte_and_invalid() {
+        let (arabic, bidi) = (0i32, 0i32);
+        let host = mock_mbyte_host(&arabic, &bidi);
+        // SAFETY: Test passes valid NUL-terminated local byte slices and mock host.
+        unsafe {
+            // ASCII + NUL
+            let ascii = b"ab\0";
+            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr(), compose_combining), 1);
+            assert_eq!(
+                reovim_utfc_ptr2len(ascii.as_ptr().add(2), compose_combining),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr().add(1), &host),
+                0
+            );
+
+            // 2-byte ('é' = C3 A9), 3-byte ('日' = E6 97 A5), 4-byte ('😀' = F0 9F 98 80)
+            let multi = "é日😀\0".as_bytes();
+            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr(), compose_combining), 2);
+            assert_eq!(
+                reovim_utfc_ptr2len(multi.as_ptr().add(2), compose_combining),
+                3
+            );
+            assert_eq!(
+                reovim_utfc_ptr2len(multi.as_ptr().add(5), compose_combining),
+                4
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(1), &host),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(4), &host),
+                2
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(8), &host),
+                3
+            );
+
+            // Composing cluster: 'e' + U+0301 (0x65 0xCC 0x81)
+            let cluster = b"e\xcc\x81x\0";
+            assert_eq!(reovim_utfc_ptr2len(cluster.as_ptr(), compose_combining), 3);
+            assert_eq!(
+                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(1), &host),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(2), &host),
+                2
+            );
+
+            // Invalid lead bytes and lone continuation bytes
+            let invalid = b"\xff\x80\xe2x\0";
+            assert_eq!(reovim_utfc_ptr2len(invalid.as_ptr(), compose_combining), 1);
+            assert_eq!(
+                reovim_utfc_ptr2len(invalid.as_ptr().add(1), compose_combining),
+                1
+            );
+            assert_eq!(
+                reovim_utfc_ptr2len(invalid.as_ptr().add(2), compose_combining),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(1), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(2), &host),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn rs_088_097_130_has_bulk_range_delete_and_append() {
+        let src = include_str!("../../../../storage/src/memline.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            src.contains("fn reovim_ml_delete_range(")
+                && src.contains("fn reovim_ml_append_bulk_ptrs(")
+                && src.contains("fn delete_block_lines_one_by_one("),
+            "RS-088/097/130: memline.rs must provide bulk range delete (with null-chunks fallback) and bulk append helpers"
+        );
     }
 }

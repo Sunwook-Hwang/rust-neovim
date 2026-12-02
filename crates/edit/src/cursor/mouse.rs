@@ -154,12 +154,7 @@ unsafe fn compose(
             n += 1;
         }
         while n < load::<i32>(buffer(h, w), crate::cursor::BUF_LINES)
-            && crate::decoration::reovim_decor_conceal_line(
-                w,
-                n - 1,
-                false,
-                (&raw const crate::decoration_retired::reovim_decoration_host).cast(),
-            )
+            && crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, n - 1, false)
         {
             n += 1;
             crate::value::window::eval_retired::reovim_window_folding(

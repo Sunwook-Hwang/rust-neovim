@@ -146,8 +146,13 @@ pub unsafe extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void, host: *const
     }
 }
 
-pub(crate) unsafe fn is_empty(b: *mut c_void) -> bool {
-    unsafe { reovim_buffer_empty(b, crate::diff::storage_buffer_host()) }
+pub unsafe fn is_empty(b: *mut c_void) -> bool {
+    unsafe {
+        reovim_buffer_empty(
+            b,
+            (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
+        )
+    }
 }
 /// # Safety
 /// Window and current buffer are live; their history uses the existing Rust setfpos implementation.
@@ -254,11 +259,11 @@ pub unsafe extern "C-unwind" fn reovim_buffer_current_no_write(host: *const Host
     unsafe { reovim_buffer_no_write(*(*(*host).window()).current_buf(), true, host) }
 }
 
-pub(crate) unsafe fn bt_quickfix(b: *mut c_void) -> bool {
+pub unsafe fn bt_quickfix(b: *mut c_void) -> bool {
     unsafe { reovim_buffer_type(b, 2, crate::host_tables::storage_buffer()) }
 }
 
-pub(crate) unsafe fn bt_terminal(b: *mut c_void) -> bool {
+pub unsafe fn bt_terminal(b: *mut c_void) -> bool {
     unsafe { reovim_buffer_type(b, 3, crate::host_tables::storage_buffer()) }
 }
 

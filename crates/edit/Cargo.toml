@@ -5,9 +5,11 @@ edition = "2024"
 publish = false
 
 [features]
-steel = ["reovim-state/steel"]
+steel = ["reovim-command/steel", "reovim-state/steel"]
 
 [dependencies]
+reovim-features = { path = "../features" }
+reovim-command = { path = "../command" }
 reovim-base = { path = "../base" }
 reovim-eval = { path = "../eval" }
 reovim-state = { path = "../state" }

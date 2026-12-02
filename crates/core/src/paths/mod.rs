@@ -1,24 +1,18 @@
-//! Path byte operations (core primitives moved to `reovim-base`) + OS/editor path helpers.
+//! Path byte operations (core primitives in `reovim-base`, path ops in `reovim-storage`) + editor path helpers.
 use core::ptr;
-mod compare;
-mod expand;
 pub mod file_search;
-mod generate;
-mod identity;
 mod native;
 pub use native::NativePathHost;
 pub use native::{
     add_pathsep, after_pathsep, full_name_save, is_pathsep, native_paths, path_tail,
     path_tail_with_sep,
 };
-mod resolve;
 pub mod retired;
-mod search;
-mod tree;
-mod unique;
-mod wildcard;
 
 pub use reovim_base::paths::*;
+pub use reovim_storage::paths::{
+    compare, expand, generate, identity, resolve, search, tree, unique, wildcard,
+};
 
 #[cfg(test)]
 mod tests {

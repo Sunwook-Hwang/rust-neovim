@@ -3,11 +3,6 @@ use super::retired;
 use crate::{
     allocation::reovim_xfree,
     autocmd::{context, retired::reovim_autocmd_context_host},
-    diff,
-    fold::{
-        self,
-        retired::{reovim_fold_host, reovim_fold_mutation_host},
-    },
     options::{field, reovim_shortmess},
     storage::{
         buffer,
@@ -158,7 +153,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
         if backup_valid() {
             window::reovim_wipe_buffer(backup, false, w);
         }
-        diff::reovim_diff_invalidate(*current, diff::diff_tabs());
+        crate::upcalls_l4_display::reovim_upcall_l4d_diff_invalidate(*current);
         *field::<i32>(*win, crate::value::window::WIN_TOPLINE) = old_top.min(lines(*current));
         *field::<Position>(*win, w.win_cursor()) = old_cursor;
         crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*win);
@@ -174,9 +169,9 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             while !window.is_null() {
                 if *field::<*mut c_void>(window, crate::value::window::WIN_BUFFER)
                     == *field::<*mut c_void>(*win, crate::value::window::WIN_BUFFER)
-                    && !fold::reovim_fold_method_manual(window, &raw const reovim_fold_host)
+                    && !crate::upcalls_features::reovim_upcall_feat_fold_method_manual(window)
                 {
-                    fold::reovim_fold_update_all(window, &raw const reovim_fold_mutation_host);
+                    crate::upcalls_features::reovim_upcall_feat_fold_update_all(window);
                 }
                 window = *field::<*mut c_void>(window, crate::value::window::WIN_NEXT);
             }

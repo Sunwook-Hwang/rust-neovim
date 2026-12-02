@@ -2,15 +2,12 @@
 #![allow(clippy::missing_safety_doc)]
 
 pub use reovim_base::allocation;
-pub mod arglist;
-pub mod autocmd;
+pub mod autocmd_facade;
+pub use autocmd_facade as autocmd;
 pub use reovim_base::codec;
-pub mod command;
-pub mod completion;
-pub mod decoration_diagnostic;
-pub mod decoration_lifecycle;
+pub mod completion_facade;
+pub use completion_facade as completion;
 pub mod decoration_provider;
-pub mod diff;
 pub mod environment;
 pub mod event;
 #[path = "../../state/src/event_multiqueue.rs"]
@@ -19,10 +16,8 @@ pub mod extmark;
 pub mod ffi;
 pub mod fileio;
 pub mod filesystem;
-pub mod fold;
 pub mod format;
 pub mod foundations;
-pub mod fuzzy;
 pub use reovim_base::grapheme;
 pub use reovim_base::hashtab;
 pub mod highlight;
@@ -33,63 +28,49 @@ pub use reovim_storage::linematch;
 pub mod logging;
 pub use reovim_base::maps;
 pub use reovim_storage::marktree;
-pub mod matches;
-pub mod menu;
 pub mod mpack;
-pub mod options;
-mod os_libcall;
+pub mod options_facade;
+pub use options_facade as options;
+pub mod os_libcall;
 pub mod os_proc;
-#[cfg(unix)]
-mod os_pty;
 pub mod os_shell;
-mod os_signal;
+pub mod os_signal;
 pub mod os_time;
 #[cfg(windows)]
 mod os_win_conpty;
 #[cfg(windows)]
 mod os_win_console;
-#[cfg(windows)]
-mod os_win_pty;
 pub mod paths;
-pub mod quickfix;
 pub mod regex;
 pub use reovim_base::render;
 pub mod script;
 pub mod search;
-pub mod shada;
-pub mod signs;
 pub mod spell;
 pub mod startup;
 
 // Upstream Ex IDs remain stable. Steel commands extend the end of the table.
-const EX_COMMAND_COUNT: i32 = 557 + if cfg!(feature = "steel") { 3 } else { 0 };
+pub const EX_COMMAND_COUNT: i32 = 557 + if cfg!(feature = "steel") { 3 } else { 0 };
 pub mod text;
 pub use reovim_base::text_unicode;
 pub use reovim_base::unicode;
 pub use reovim_base::utf8;
 pub use reovim_base::utf8proc;
-pub mod version;
 
 pub use reovim_base::hash::{reovim_hash_hash, reovim_hash_hash_len};
 
 pub use reovim_base::garray;
 pub mod value;
-pub mod viml;
-
-pub mod syntax;
+pub use reovim_base::viml_vec;
 
 pub mod decoration;
-pub mod decoration_retired;
+pub use reovim_storage::diff_engine;
 
-pub mod highlight_group;
-
-pub mod runtime;
+pub mod runtime_facade;
+pub use runtime_facade as runtime;
 pub mod runtime_rs;
 
-pub mod profile;
-pub mod profile_retired;
-
-pub mod ex_eval;
+pub mod eval_funcs_table;
+pub mod ex_cmds_table;
 
 pub mod storage;
 
@@ -122,14 +103,17 @@ pub(crate) use upcall_link_test_stubs;
 mod upcall_checks_l2;
 mod upcall_checks_l2_storage;
 mod upcall_checks_l3;
-mod upcall_checks_l4_eval;
 pub mod upcall_exports_l0;
 pub mod upcall_exports_l2;
 pub mod upcall_exports_l3;
+pub mod upcall_exports_l4;
 pub mod upcalls;
-pub(crate) mod upcalls_l2;
-pub(crate) mod upcalls_l2_storage;
-pub(crate) mod upcalls_l3;
+pub mod upcalls_events;
+pub mod upcalls_features;
+pub mod upcalls_l2;
+pub mod upcalls_l2_storage;
+pub mod upcalls_l3;
+pub mod upcalls_l4_display;
 pub mod upcalls_l4_eval;
 pub mod upcalls_l5_cursor;
 pub mod upcalls_l5_edit;
@@ -139,5 +123,7 @@ pub mod upcalls_l6_grid;
 pub mod upcalls_l6_screen;
 pub mod upcalls_l6_ui;
 pub mod upcalls_l8_l9;
+pub mod upcalls_options;
+pub mod upcalls_runtime;
 
-pub mod tag;
+pub const RVI_VERSION_CSTR: &[u8] = concat!("rvim ", env!("RVI_VERSION"), "\0").as_bytes();

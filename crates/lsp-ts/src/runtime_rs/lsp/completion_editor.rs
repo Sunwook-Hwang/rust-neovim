@@ -410,7 +410,7 @@ fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Re
     let options = MatchOptions {
         ignorecase: api::global_option("ignorecase")?.is_truthy(),
         smartcase: api::global_option("smartcase")?.is_truthy(),
-        fuzzy_score: option("fuzzy").then_some(crate::fuzzy::match_score),
+        fuzzy_score: option("fuzzy").then_some(crate::upcalls_l4_display::fuzzy_match_score),
         nosort: option("nosort"),
         custom_comparator: user_options.compare.is_some(),
     };

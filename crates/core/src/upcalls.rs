@@ -131,29 +131,25 @@ unsafe extern "C-unwind" {
         host: *const RuntimeHost,
     ) -> ApiObject;
     pub fn reovim_lua_ex_lua(
-        command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
+        command: *mut crate::value::abi_types::ExCommand,
         host: *const RuntimeHost,
     );
     pub fn reovim_lua_ex_luado(
-        command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
+        command: *mut crate::value::abi_types::ExCommand,
         host: *const RuntimeHost,
     );
     pub fn reovim_lua_ex_luafile(
-        command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
+        command: *mut crate::value::abi_types::ExCommand,
         host: *const RuntimeHost,
     );
     #[link_name = "ex_trust"]
-    pub fn reovim_lua_ex_trust(
-        command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
-    );
+    pub fn reovim_lua_ex_trust(command: *mut crate::value::abi_types::ExCommand);
 }
 
 /// # Safety
 /// `command` must be a valid `exarg_T` pointer.
 #[inline(always)]
-pub unsafe extern "C-unwind" fn ex_lua(
-    command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
-) {
+pub unsafe extern "C-unwind" fn ex_lua(command: *mut crate::value::abi_types::ExCommand) {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
     unsafe { reovim_lua_ex_lua(command, &raw const reovim_lua_runtime_host) }
 }
@@ -161,9 +157,7 @@ pub unsafe extern "C-unwind" fn ex_lua(
 /// # Safety
 /// `command` must be a valid `exarg_T` pointer.
 #[inline(always)]
-pub unsafe extern "C-unwind" fn ex_trust(
-    command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
-) {
+pub unsafe extern "C-unwind" fn ex_trust(command: *mut crate::value::abi_types::ExCommand) {
     // SAFETY: Caller guarantees `command` is a valid `exarg_T` pointer.
     unsafe { reovim_lua_ex_trust(command) }
 }
@@ -171,9 +165,7 @@ pub unsafe extern "C-unwind" fn ex_trust(
 /// # Safety
 /// `command` must be a valid `exarg_T` pointer.
 #[inline(always)]
-pub unsafe extern "C-unwind" fn ex_luado(
-    command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
-) {
+pub unsafe extern "C-unwind" fn ex_luado(command: *mut crate::value::abi_types::ExCommand) {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
     unsafe { reovim_lua_ex_luado(command, &raw const reovim_lua_runtime_host) }
 }
@@ -181,9 +173,7 @@ pub unsafe extern "C-unwind" fn ex_luado(
 /// # Safety
 /// `command` must be a valid `exarg_T` pointer.
 #[inline(always)]
-pub unsafe extern "C-unwind" fn ex_luafile(
-    command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
-) {
+pub unsafe extern "C-unwind" fn ex_luafile(command: *mut crate::value::abi_types::ExCommand) {
     // SAFETY: `reovim_lua_runtime_host` is a static marker valid for the program lifetime.
     unsafe { reovim_lua_ex_luafile(command, &raw const reovim_lua_runtime_host) }
 }

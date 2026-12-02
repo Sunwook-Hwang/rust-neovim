@@ -85,12 +85,13 @@ unsafe fn backwards(_h: &Host, w: *mut c_void, lp: *mut LineOffset, limit: bool)
             ptr::addr_of_mut!((*lp).line),
             ptr::null_mut(),
         ) {
-            i32::from(!crate::decoration::reovim_decor_conceal_line(
-                w,
-                (*lp).line - 1,
-                false,
-                decorations_host(),
-            ))
+            i32::from(
+                !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
+                    w,
+                    (*lp).line - 1,
+                    false,
+                ),
+            )
         } else {
             plines::reovim_plines_win_nofill(w, (*lp).line, limit, plines_host())
         };
@@ -113,12 +114,13 @@ unsafe fn forwards(h: &Host, w: *mut c_void, lp: *mut LineOffset) {
             ptr::null_mut(),
             ptr::addr_of_mut!((*lp).line),
         ) {
-            i32::from(!crate::decoration::reovim_decor_conceal_line(
-                w,
-                (*lp).line - 1,
-                false,
-                decorations_host(),
-            ))
+            i32::from(
+                !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
+                    w,
+                    (*lp).line - 1,
+                    false,
+                ),
+            )
         } else {
             plines::reovim_plines_win_nofill(w, (*lp).line, true, plines_host())
         };
@@ -129,7 +131,7 @@ unsafe fn top_offset(h: &Host, w: *mut c_void) -> bool {
         let so = crate::options::reovim_get_scrolloff_value(w, options_host());
         let top = load::<i32>(w, crate::value::window::WIN_TOPLINE);
         if i64::from((*position(h, w)).line) < i64::from(top) + so
-            || crate::decoration_lifecycle::reovim_win_lines_concealed(w)
+            || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w)
         {
             let mut lo = LineOffset {
                 line: (*position(h, w)).line,
@@ -444,7 +446,7 @@ unsafe fn correct(_s: &ScrollHost, w: *mut c_void) {
             >= i64::from(load::<i32>(w, crate::value::window::WIN_TOPLINE)) + above_wanted
             && i64::from(cln)
                 < i64::from(load::<i32>(w, crate::value::window::WIN_BOTLINE)) - below_wanted
-            && !crate::decoration_lifecycle::reovim_win_lines_concealed(w)
+            && !crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w)
         {
             return;
         }
@@ -577,23 +579,23 @@ unsafe fn down(_s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> boo
                     &mut first,
                     ptr::null_mut(),
                 ) {
-                    done += i32::from(!crate::decoration::reovim_decor_conceal_line(
-                        w,
-                        first - 1,
-                        false,
-                        decorations_host(),
-                    ));
+                    done += i32::from(
+                        !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
+                            w,
+                            first - 1,
+                            false,
+                        ),
+                    );
                     if !byfold {
                         todo -= load::<i32>(w, crate::value::window::WIN_TOPLINE) - first - 1;
                     }
                     *field::<i32>(w, crate::value::window::WIN_BOTLINE) -=
                         load::<i32>(w, crate::value::window::WIN_TOPLINE) - first;
                     *field::<i32>(w, crate::value::window::WIN_TOPLINE) = first;
-                } else if crate::decoration::reovim_decor_conceal_line(
+                } else if crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
                     w,
                     load::<i32>(w, crate::value::window::WIN_TOPLINE) - 1,
                     false,
-                    decorations_host(),
                 ) {
                     todo += 1;
                 } else if sms {
@@ -626,11 +628,10 @@ unsafe fn down(_s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> boo
             todo -= 1;
         }
         while load::<i32>(w, crate::value::window::WIN_TOPLINE) > 1
-            && crate::decoration::reovim_decor_conceal_line(
+            && crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
                 w,
                 load::<i32>(w, crate::value::window::WIN_TOPLINE) - 2,
                 false,
-                decorations_host(),
             )
         {
             *field::<i32>(w, crate::value::window::WIN_TOPLINE) -= 1;
@@ -670,12 +671,13 @@ unsafe fn down(_s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> boo
                 &mut first,
                 ptr::null_mut(),
             ) {
-                row -= i32::from(!crate::decoration::reovim_decor_conceal_line(
-                    w,
-                    n - 1,
-                    false,
-                    decorations_host(),
-                ));
+                row -= i32::from(
+                    !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
+                        w,
+                        n - 1,
+                        false,
+                    ),
+                );
                 (*position(h, w)).line = (first - 1).max(1);
             } else {
                 row -= plines::reovim_plines_win(w, n, true, plines_host());
@@ -702,7 +704,7 @@ unsafe fn up(_s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool 
         let sms = load::<i32>(w, crate::value::window::WIN_WRAP) != 0
             && load::<i32>(w, super::W_P_SMS) != 0;
         if sms
-            || (byfold && crate::decoration_lifecycle::reovim_win_lines_concealed(w))
+            || (byfold && crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w))
             || plines::reovim_win_may_fill(w, plines_host())
         {
             let width1 = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - col_off(h, w);
@@ -718,12 +720,13 @@ unsafe fn up(_s: &ScrollHost, w: *mut c_void, count: i32, byfold: bool) -> bool 
             }
             let mut todo = count;
             while todo > 0 {
-                todo += i32::from(crate::decoration::reovim_decor_conceal_line(
-                    w,
-                    load::<i32>(w, crate::value::window::WIN_TOPLINE) - 1,
-                    false,
-                    decorations_host(),
-                ));
+                todo += i32::from(
+                    crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
+                        w,
+                        load::<i32>(w, crate::value::window::WIN_TOPLINE) - 1,
+                        false,
+                    ),
+                );
                 if load::<i32>(w, crate::value::window::WIN_TOPFILL) > 0 {
                     *field::<i32>(w, crate::value::window::WIN_TOPFILL) -= 1;
                 } else {
@@ -1430,7 +1433,9 @@ unsafe fn page(
                     + load::<i32>(current(), crate::value::window::WIN_VIEW_HEIGHT)
                     + count
                     > length
-                    || crate::decoration_lifecycle::reovim_win_lines_concealed(current()))
+                    || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(
+                        current(),
+                    ))
             {
                 let mut n = correct_topline(
                     h,
@@ -1830,7 +1835,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
             if check_top {
                 let half = (load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) / 2 - 1).max(2);
                 let mut n = 0i64;
-                if crate::decoration_lifecycle::reovim_win_lines_concealed(w) {
+                if crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w) {
                     let mut line = (*position(h, w)).line;
                     while i64::from(line)
                         < i64::from(load::<i32>(w, crate::value::window::WIN_TOPLINE)) + *so
@@ -1838,12 +1843,11 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
                         if line >= load::<i32>(buffer(h, w), crate::cursor::BUF_LINES) {
                             break;
                         }
-                        n += i64::from(!crate::decoration::reovim_decor_conceal_line(
-                            w,
-                            line,
-                            false,
-                            decorations_host(),
-                        ));
+                        n += i64::from(
+                            !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
+                                w, line, false,
+                            ),
+                        );
                         if n >= i64::from(half) {
                             break;
                         }
@@ -1885,7 +1889,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
                 if (*position(h, w)).line < load::<i32>(w, crate::value::window::WIN_BOTLINE) {
                     if i64::from((*position(h, w)).line)
                         >= i64::from(load::<i32>(w, crate::value::window::WIN_BOTLINE)) - *so
-                        || crate::decoration_lifecycle::reovim_win_lines_concealed(w)
+                        || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w)
                     {
                         let mut n = load::<i32>(w, super::W_EMPTY_ROWS);
                         let mut lo = LineOffset {
@@ -1919,7 +1923,7 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
                 }
                 if check_bot {
                     let mut n = 0i64;
-                    if crate::decoration_lifecycle::reovim_win_lines_concealed(w) {
+                    if crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w) {
                         let mut line = (*position(h, w)).line;
                         while i64::from(line)
                             >= i64::from(load::<i32>(w, crate::value::window::WIN_BOTLINE)) - *so
@@ -1927,12 +1931,13 @@ unsafe fn update_top(s: &ScrollHost, w: *mut c_void) {
                             if line <= 0 {
                                 break;
                             }
-                            n += i64::from(!crate::decoration::reovim_decor_conceal_line(
-                                w,
-                                line - 1,
-                                false,
-                                decorations_host(),
-                            ));
+                            n += i64::from(
+                                !crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(
+                                    w,
+                                    line - 1,
+                                    false,
+                                ),
+                            );
                             if n > i64::from(
                                 load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT) + 1,
                             ) {

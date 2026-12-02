@@ -1,5 +1,5 @@
-//! `reovim_state::value` plus the L4 evaluator modules.
-pub use reovim_state::value::*;
+//! `reovim_expr::value` plus the L4 evaluator modules.
+pub use reovim_expr::value::*;
 
 // The private imports of `reovim_state::value` that the moved `use super::*` files rely on.
 use crate::garray::{self, ArrayHost, GArray};

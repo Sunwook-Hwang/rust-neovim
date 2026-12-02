@@ -1,7 +1,7 @@
 //! ABI metadata for the foundations migration, generated from the production layouts.
 pub use reovim_base::layout;
 
-pub(crate) use reovim_base::hashtab_retired;
+pub use reovim_base::hashtab_retired;
 pub mod map_retired;
 
 pub use reovim_base::garray_retired;

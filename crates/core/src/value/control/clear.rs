@@ -1,7 +1,10 @@
 //! Iterative value release uses the original inline conversion frames and allocator.
 use super::*;
-use crate::value::expression::evaluator::{self, parser::*};
-use crate::viml::{self, Vector};
+use crate::value::expr_types::{
+    ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
+    ConversionValue,
+};
+use crate::viml_vec::{self as viml, Vector};
 use core::mem::MaybeUninit;
 type Stack = Vector<ConversionValue, 8>;
 
@@ -102,10 +105,7 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
                     if partial.is_null() {
                         ptr::null_mut()
                     } else {
-                        evaluator::reovim_partial_name(
-                            &raw const crate::value::expression::evaluator::reovim_evaluator_host,
-                            partial,
-                        )
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_x_partial_name(partial)
                     }
                 } else {
                     (*value).data.string
@@ -164,7 +164,7 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
                 }
             }
             UNKNOWN => {
-                crate::value::expression::evaluator::retired::hosts::internal_error(
+                crate::message::retired::msg::internal_error(
                     c"_typval_encode_nothing_convert_one_value()"
                         .as_ptr()
                         .cast(),
@@ -188,9 +188,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
             return 1;
         }
         let h = &*host;
-        let copy_id = evaluator::reovim_get_copyID(
-            &raw const crate::value::expression::evaluator::reovim_evaluator_host,
-        );
+        let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
         if detach_shared(value, copy_id) {
             return 1;
         }
@@ -311,7 +309,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
     }
 }
 
-pub(crate) unsafe fn tv_clear(value: *mut Value) {
+pub unsafe fn tv_clear(value: *mut Value) {
     let result = unsafe { reovim_value_clear_full(crate::host_tables::value_control(), value) };
     debug_assert_eq!(result, 1);
 }

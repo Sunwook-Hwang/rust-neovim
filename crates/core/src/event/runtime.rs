@@ -3,11 +3,11 @@ pub type Host = u8;
 
 pub const LOOP_EVENTS: usize = 1072;
 pub(crate) const LOOP_THREAD_EVENTS: usize = 1080;
-pub(crate) const LOOP_FAST_EVENTS: usize = 1088;
-pub(crate) const CHILDREN_SIZE: usize = 1096;
+pub const LOOP_FAST_EVENTS: usize = 1088;
+pub const CHILDREN_SIZE: usize = 1096;
 pub(crate) const CHILDREN_CAPACITY: usize = 1104;
-pub(crate) const CHILDREN_ITEMS: usize = 1112;
-pub(crate) const CHILDREN_WATCHER: usize = 1120;
+pub const CHILDREN_ITEMS: usize = 1112;
+pub const CHILDREN_WATCHER: usize = 1120;
 pub(crate) const CHILDREN_KILL_TIMER: usize = 1272;
 pub(crate) const POLL_TIMER: usize = 1424;
 pub(crate) const EXIT_DELAY_TIMER: usize = 1576;

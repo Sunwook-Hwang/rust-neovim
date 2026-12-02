@@ -293,11 +293,11 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
         reovim_base::upcalls::reovim_upcall_l0_get_var_value;
     let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
-        crate::upcall_exports_l0::reovim_upcall_l0_get_var_value;
+        reovim_expr::upcall_exports::reovim_upcall_l0_get_var_value;
     let _: unsafe extern "C-unwind" fn(i32) -> *const u8 =
         reovim_base::upcalls::reovim_upcall_l0_transchar;
     let _: unsafe extern "C-unwind" fn(i32) -> *const u8 =
-        crate::upcall_exports_l0::reovim_upcall_l0_transchar;
+        reovim_expr::upcall_exports::reovim_upcall_l0_transchar;
     let _: unsafe extern "C-unwind" fn() -> i64 = reovim_base::upcalls::reovim_upcall_l0_os_get_pid;
     let _: unsafe extern "C-unwind" fn() -> i64 =
         crate::upcall_exports_l0::reovim_upcall_l0_os_get_pid;
@@ -387,19 +387,7 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*const u8, *const u8, core::ffi::c_char, bool) -> *mut u8 =
         reovim_base::upcalls::reovim_upcall_l0_escape_text;
     let _: unsafe extern "C-unwind" fn(*const u8, *const u8, core::ffi::c_char, bool) -> *mut u8 =
-        crate::upcall_exports_l0::reovim_upcall_l0_escape_text;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
-        reovim_storage::upcalls::reovim_upcall_l2_diff_cluster;
-    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
-        crate::upcall_exports_l2::reovim_upcall_l2_diff_cluster;
-    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
-        reovim_storage::upcalls::reovim_upcall_l2_diff_fold;
-    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
-        crate::upcall_exports_l2::reovim_upcall_l2_diff_fold;
-    let _: unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32 =
-        reovim_storage::upcalls::reovim_upcall_l2_diff_xdiff_out;
-    let _: unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32 =
-        crate::upcall_exports_l2::reovim_upcall_l2_diff_xdiff_out;
+        reovim_expr::upcall_exports::reovim_upcall_l0_escape_text;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32) =
         reovim_storage::upcalls::reovim_upcall_l2_diff_ml_lines_info;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32) =
@@ -480,6 +468,242 @@ const _: () = {
         let _: unsafe extern "C-unwind" fn() =
             crate::upcall_exports_l2::reovim_upcall_l2_fs_replace_stdin_to_conin;
     }
+    // PR A4i (`memline` core)
+    let _: unsafe extern "C-unwind" fn() -> *mut *mut c_void =
+        reovim_storage::upcalls::reovim_upcall_l2_ml_curbuf_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut *mut c_void =
+        crate::upcall_exports_l2::reovim_upcall_l2_ml_curbuf_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_ml_inhibit_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_ml_inhibit_ptr;
+    let _: unsafe extern "C-unwind" fn(i32, *mut c_void, i64) =
+        reovim_storage::upcalls::reovim_upcall_l2_ml_error;
+    let _: unsafe extern "C-unwind" fn(i32, *mut c_void, i64) =
+        crate::upcall_exports_l2::reovim_upcall_l2_ml_error;
+    let _: unsafe extern "C-unwind" fn() -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_ml_open_buffer;
+    let _: unsafe extern "C-unwind" fn() -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_ml_open_buffer;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_ml_get_fileformat;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_ml_get_fileformat;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_ml_utf_head_off;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_ml_utf_head_off;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_ml_utfc_ptr2len;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_ml_utfc_ptr2len;
+    // PR A4j (`fileio_encoding`, `fileio_patterns`, `fileio_read_stream`)
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_p_enc;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_p_enc;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_p_ccv;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_p_ccv;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_p_fencs;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_p_fencs;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_p_ffs;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_p_ffs;
+    let _: unsafe extern "C-unwind" fn() -> *mut bool =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_got_int_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_got_int_ptr;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_enc_canon_props;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_enc_canon_props;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_enc_canonize;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_enc_canonize;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> *mut c_void =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_my_iconv_open;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> *mut c_void =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_my_iconv_open;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_get_fileformat_force;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_get_fileformat_force;
+    let _: unsafe extern "C-unwind" fn(i32, i32) =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_set_ff;
+    let _: unsafe extern "C-unwind" fn(i32, i32) =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_set_ff;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_os_remove;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_os_remove;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_has_undofile;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_has_undofile;
+    let _: unsafe extern "C-unwind" fn(*const u8) =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_emsg;
+    let _: unsafe extern "C-unwind" fn(*const u8) =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_emsg;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_iconv_close;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_iconv_close;
+    let _: unsafe extern "C-unwind" fn() -> *const c_void =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_read_host_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const c_void =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_read_host_ptr;
+    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_convert;
+    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut i32) -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_convert;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32, *mut *mut u8) =
+        reovim_storage::upcalls::reovim_upcall_l2_fileio_exarg_info;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32, *mut *mut u8) =
+        crate::upcall_exports_l2::reovim_upcall_l2_fileio_exarg_info;
+    let _: unsafe extern "C-unwind" fn(*mut u8) -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_pat_tail;
+    let _: unsafe extern "C-unwind" fn(*mut u8) -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_pat_tail;
+    let _: unsafe extern "C-unwind" fn(*mut *mut u8, *mut u8, usize, *mut u8) -> usize =
+        reovim_storage::upcalls::reovim_upcall_l2_pat_copy_option_part;
+    let _: unsafe extern "C-unwind" fn(*mut *mut u8, *mut u8, usize, *mut u8) -> usize =
+        crate::upcall_exports_l2::reovim_upcall_l2_pat_copy_option_part;
+    let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> *mut c_void =
+        reovim_storage::upcalls::reovim_upcall_l2_pat_regcomp;
+    let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> *mut c_void =
+        crate::upcall_exports_l2::reovim_upcall_l2_pat_regcomp;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut u8) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_pat_regexec_file;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut u8) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_pat_regexec_file;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) =
+        reovim_storage::upcalls::reovim_upcall_l2_pat_regfree;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) =
+        crate::upcall_exports_l2::reovim_upcall_l2_pat_regfree;
+    // PR A4k (`paths` core 9 modules)
+    let _: unsafe extern "C-unwind" fn(*const u8, *mut *mut u8, bool) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_can_exe;
+    let _: unsafe extern "C-unwind" fn(*const u8, *mut *mut u8, bool) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_can_exe;
+    let _: unsafe extern "C-unwind" fn(*mut u8, usize) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_dirname;
+    let _: unsafe extern "C-unwind" fn(*mut u8, usize) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_dirname;
+    let _: unsafe extern "C-unwind" fn(*const u8, *mut u8, usize) -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_realpath;
+    let _: unsafe extern "C-unwind" fn(*const u8, *mut u8, usize) -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_realpath;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_isdir;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_isdir;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_path_exists;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_path_exists;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_file_is_readable;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_file_is_readable;
+    let _: unsafe extern "C-unwind" fn(*const u8, *mut c_void) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_fileid;
+    let _: unsafe extern "C-unwind" fn(*const u8, *mut c_void) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_fileid;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_scandir;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_scandir;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) -> *const u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_scandir_next;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) -> *const u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_scandir_next;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_closedir;
+    let _: unsafe extern "C-unwind" fn(*mut c_void) =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_os_closedir;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_link_exists;
+    let _: unsafe extern "C-unwind" fn(*const u8) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_link_exists;
+    let _: unsafe extern "C-unwind" fn(*const u8, *mut c_void) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_link_id;
+    let _: unsafe extern "C-unwind" fn(*const u8, *mut c_void) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_link_id;
+    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32) -> usize =
+        reovim_storage::upcalls::reovim_upcall_l2_path_expand_env;
+    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32) -> usize =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_expand_env;
+    let _: unsafe extern "C-unwind" fn(*mut u8, bool) -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_expand_env_save_opt;
+    let _: unsafe extern "C-unwind" fn(*mut u8, bool) -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_expand_env_save_opt;
+    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, *mut usize) -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_get_cmd_output;
+    let _: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, *mut usize) -> *mut u8 =
+        reovim_display::upcall_exports::reovim_upcall_l2_path_get_cmd_output;
+    let _: unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_os_expand_wildcards;
+    let _: unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32 =
+        reovim_display::upcall_exports::reovim_upcall_l2_path_os_expand_wildcards;
+    let _: unsafe extern "C-unwind" fn(i32) -> *const c_void =
+        reovim_storage::upcalls::reovim_upcall_l2_path_option_var;
+    let _: unsafe extern "C-unwind" fn(i32) -> *const c_void =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_option_var;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_mb_isalpha;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_mb_isalpha;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_mb_toupper;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_mb_toupper;
+    let _: unsafe extern "C-unwind" fn(bool, *const u8, *const u8) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_mb_strcmp_ic;
+    let _: unsafe extern "C-unwind" fn(bool, *const u8, *const u8) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_mb_strcmp_ic;
+    let _: unsafe extern "C-unwind" fn() -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_arabic_shaping;
+    let _: unsafe extern "C-unwind" fn() -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_arabic_shaping;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_emsg_off_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_emsg_off_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_emsg_silent_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_emsg_silent_ptr;
+    let _: unsafe extern "C-unwind" fn(*mut u8) =
+        reovim_storage::upcalls::reovim_upcall_l2_path_fix_case;
+    let _: unsafe extern "C-unwind" fn(*mut u8) =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_fix_case;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, bool, *mut u8) -> bool =
+        reovim_storage::upcalls::reovim_upcall_l2_path_regexec_ic;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, bool, *mut u8) -> bool =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_regexec_ic;
+    // PR A4l (`paths/file_search` 5 submodules)
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_path_mb_tolower;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_path_mb_tolower;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_p_cpo;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_p_cpo;
+    let _: unsafe extern "C-unwind" fn(bool) =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_init_error;
+    let _: unsafe extern "C-unwind" fn(bool) =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_init_error;
+    let _: unsafe extern "C-unwind" fn() -> *const c_void =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_state_host_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const c_void =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_state_host_ptr;
 };
 
 // L10 `reovim-steel` startup & Ex/eval/API upcalls.
@@ -627,7 +851,7 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_text_fname;
     let _: unsafe extern "C-unwind" fn(i32) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_text_fname;
+        reovim_expr::upcall_exports::reovim_upcall_l3_text_fname;
     let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> *mut c_void =
         reovim_text::upcalls::reovim_upcall_l3_os_fopen;
     let _: unsafe extern "C-unwind" fn(*const u8, *const u8) -> *mut c_void =
@@ -843,11 +1067,11 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(i64) -> u64 =
         reovim_text::upcalls::reovim_upcall_l3_profile_setlimit;
     let _: unsafe extern "C-unwind" fn(i64) -> u64 =
-        crate::upcall_exports_l3::reovim_upcall_l3_profile_setlimit;
+        reovim_features::reovim_upcall_l3_profile_setlimit;
     let _: unsafe extern "C-unwind" fn(u64) -> bool =
         reovim_text::upcalls::reovim_upcall_l3_profile_passed_limit;
     let _: unsafe extern "C-unwind" fn(u64) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_profile_passed_limit;
+        reovim_features::reovim_upcall_l3_profile_passed_limit;
     let _: unsafe extern "C-unwind" fn() -> *mut *mut u8 =
         reovim_text::upcalls::reovim_upcall_l3_p_sps_ptr;
     let _: unsafe extern "C-unwind" fn() -> *mut *mut u8 =
@@ -855,7 +1079,7 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*mut *mut u8, bool, i32) -> i32 =
         reovim_text::upcalls::reovim_upcall_l3_getdigits_int;
     let _: unsafe extern "C-unwind" fn(*mut *mut u8, bool, i32) -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_getdigits_int;
+        reovim_expr::upcall_exports::reovim_upcall_l3_getdigits_int;
     let _: unsafe extern "C-unwind" fn() -> i32 =
         reovim_text::upcalls::reovim_upcall_l3_plain_vgetc;
     let _: unsafe extern "C-unwind" fn() -> i32 =
@@ -966,7 +1190,7 @@ const _: () = {
     let _: unsafe extern "C-unwind" fn(*const u8) =
         reovim_text::upcalls::reovim_upcall_l3_do_cmdline_cmd;
     let _: unsafe extern "C-unwind" fn(*const u8) =
-        crate::upcall_exports_l3::reovim_upcall_l3_do_cmdline_cmd;
+        reovim_command::upcall_exports::reovim_upcall_l3_do_cmdline_cmd;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) =
         reovim_text::upcalls::reovim_upcall_l3_bufref_init;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) =
@@ -979,26 +1203,7 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_redraw_later;
     let _: unsafe extern "C-unwind" fn(*mut c_void, i32) =
         crate::upcall_exports_l3::reovim_upcall_l3_redraw_later;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_syn_can_spell;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, i32) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_syn_can_spell;
-    let _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
-        reovim_text::upcalls::reovim_upcall_l3_syntax_present;
-    let _: unsafe extern "C-unwind" fn(*mut c_void) -> bool =
-        crate::upcall_exports_l3::reovim_upcall_l3_syntax_present;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut i32, i32) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_decor_spell_col;
-    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut i32, i32) -> i32 =
-        crate::upcall_exports_l3::reovim_upcall_l3_decor_spell_col;
-    let _: unsafe extern "C-unwind" fn() -> *mut c_void =
-        reovim_text::upcalls::reovim_upcall_l3_decor_state_push;
-    let _: unsafe extern "C-unwind" fn() -> *mut c_void =
-        crate::upcall_exports_l3::reovim_upcall_l3_decor_state_push;
-    let _: unsafe extern "C-unwind" fn(*mut c_void) =
-        reovim_text::upcalls::reovim_upcall_l3_decor_state_pop;
-    let _: unsafe extern "C-unwind" fn(*mut c_void) =
-        crate::upcall_exports_l3::reovim_upcall_l3_decor_state_pop;
+
     let _: unsafe extern "C-unwind" fn(
         *mut *mut reovim_text::regex_types::Prog,
         *mut u8,
@@ -1070,6 +1275,173 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_sugcmd_apply_replace;
     let _: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32, i32, i32) =
         crate::upcall_exports_l3::reovim_upcall_l3_sugcmd_apply_replace;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) =
+        reovim_text::upcalls::reovim_upcall_l3_regex_message_arg;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const u8) =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_message_arg;
+    let _: unsafe extern "C-unwind" fn(*const u8) =
+        reovim_text::upcalls::reovim_upcall_l3_regex_iemsg;
+    let _: unsafe extern "C-unwind" fn(*const u8) =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_iemsg;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool =
+        reovim_text::upcalls::reovim_upcall_l3_regex_isprintc;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_isprintc;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_mb_tolower;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_mb_tolower;
+    let _: unsafe extern "C-unwind" fn() -> *const *mut u8 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_p_cpo_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const *mut u8 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_p_cpo_ptr;
+    let _: unsafe extern "C-unwind" fn(*mut *mut u8, bool, i32) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_getdigits;
+    let _: unsafe extern "C-unwind" fn(*mut *mut u8, bool, i32) -> i32 =
+        reovim_expr::upcall_exports::reovim_upcall_l3_regex_getdigits;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool =
+        reovim_text::upcalls::reovim_upcall_l3_regex_is_ident;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool =
+        reovim_expr::upcall_exports::reovim_upcall_l3_regex_is_ident;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool =
+        reovim_text::upcalls::reovim_upcall_l3_regex_is_file;
+    let _: unsafe extern "C-unwind" fn(i32) -> bool =
+        reovim_expr::upcall_exports::reovim_upcall_l3_regex_is_file;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const c_void) -> bool =
+        reovim_text::upcalls::reovim_upcall_l3_regex_word_text;
+    let _: unsafe extern "C-unwind" fn(*const u8, *const c_void) -> bool =
+        reovim_expr::upcall_exports::reovim_upcall_l3_regex_word_text;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, i32, *mut i32, *mut i32) -> bool =
+        reovim_text::upcalls::reovim_upcall_l3_regex_mark_position;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, i32, *mut i32, *mut i32) -> bool =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_mark_position;
+    let _: unsafe extern "C-unwind" fn() -> *const c_void =
+        reovim_text::upcalls::reovim_upcall_l3_regex_visual_pos_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const c_void =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_visual_pos_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const bool =
+        reovim_text::upcalls::reovim_upcall_l3_regex_visual_active_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const bool =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_visual_active_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const i32 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_visual_mode_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_visual_mode_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const *mut u8 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_p_sel_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const *mut u8 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_p_sel_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const i32 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_called_emsg_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *const i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_called_emsg_ptr;
+    let _: unsafe extern "C-unwind" fn() -> bool =
+        reovim_text::upcalls::reovim_upcall_l3_regex_arabic_shaping;
+    let _: unsafe extern "C-unwind" fn() -> bool =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_arabic_shaping;
+    let _: unsafe extern "C-unwind" fn(i32) -> u32 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_input_unicode_property;
+    let _: unsafe extern "C-unwind" fn(i32) -> u32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_input_unicode_property;
+    let _: unsafe extern "C-unwind" fn(i64) -> *mut c_void =
+        reovim_text::upcalls::reovim_upcall_l3_regex_tv_list_alloc;
+    let _: unsafe extern "C-unwind" fn(i64) -> *mut c_void =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_tv_list_alloc;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8, isize) =
+        reovim_text::upcalls::reovim_upcall_l3_regex_tv_list_append_string;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, *const u8, isize) =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_tv_list_append_string;
+    let _: unsafe extern "C-unwind" fn() -> *mut i64 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_option_engine_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i64 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_option_engine_ptr;
+    let _: unsafe extern "C-unwind" fn() -> i64 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_maxmem;
+    let _: unsafe extern "C-unwind" fn() -> i64 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_maxmem;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_line_len;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_line_len;
+    let _: unsafe extern "C-unwind" fn(i64) =
+        reovim_text::upcalls::reovim_upcall_l3_regex_class_error;
+    let _: unsafe extern "C-unwind" fn(i64) =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_class_error;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8, i32) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_regex_virtual_width;
+    let _: unsafe extern "C-unwind" fn(*mut c_void, i32, *const u8, i32) -> i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_virtual_width;
+    let _: unsafe extern "C-unwind" fn(i32, bool, i32) =
+        reovim_text::upcalls::reovim_upcall_l3_regex_bt_error;
+    let _: unsafe extern "C-unwind" fn(i32, bool, i32) =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_bt_error;
+    let _: unsafe extern "C-unwind" fn(i32) =
+        reovim_text::upcalls::reovim_upcall_l3_regex_sub_error;
+    let _: unsafe extern "C-unwind" fn(i32) =
+        crate::upcall_exports_l3::reovim_upcall_l3_regex_sub_error;
+    let _: unsafe extern "C-unwind" fn(
+        *mut c_void,
+        *mut reovim_text::regex_types::Match,
+    ) -> *mut u8 = reovim_text::upcalls::reovim_upcall_l3_regex_sub_eval_expr;
+    let _: unsafe extern "C-unwind" fn(
+        *mut c_void,
+        *mut reovim_text::regex_types::Match,
+    ) -> *mut u8 = reovim_expr::upcall_exports::reovim_upcall_l3_regex_sub_eval_expr;
+    // PR A3r (`spell_output`)
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        reovim_text::upcalls::reovim_upcall_l3_out_iobuff_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut u8 =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_iobuff_ptr;
+    let _: unsafe extern "C-unwind" fn() -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_out_p_ic_val;
+    let _: unsafe extern "C-unwind" fn() -> i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_p_ic_val;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        reovim_text::upcalls::reovim_upcall_l3_out_p_ws_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_p_ws_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        reovim_text::upcalls::reovim_upcall_l3_out_sub_nsubs_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_sub_nsubs_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        reovim_text::upcalls::reovim_upcall_l3_out_sub_nlines_ptr;
+    let _: unsafe extern "C-unwind" fn() -> *mut i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_sub_nlines_ptr;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8) =
+        reovim_text::upcalls::reovim_upcall_l3_out_ml_append_current;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8) =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_ml_append_current;
+    let _: unsafe extern "C-unwind" fn(i32) =
+        reovim_text::upcalls::reovim_upcall_l3_out_ml_delete_current;
+    let _: unsafe extern "C-unwind" fn(i32) =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_ml_delete_current;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, bool) =
+        reovim_text::upcalls::reovim_upcall_l3_out_ml_replace_current;
+    let _: unsafe extern "C-unwind" fn(i32, *mut u8, bool) =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_ml_replace_current;
+    let _: unsafe extern "C-unwind" fn(i32, i32, i32, i32) =
+        reovim_text::upcalls::reovim_upcall_l3_out_change_inserted;
+    let _: unsafe extern "C-unwind" fn(i32, i32, i32, i32) =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_change_inserted;
+    let _: unsafe extern "C-unwind" fn(*const u8, usize) -> i32 =
+        reovim_text::upcalls::reovim_upcall_l3_out_do_search;
+    let _: unsafe extern "C-unwind" fn(*const u8, usize) -> i32 =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_do_search;
+    let _: unsafe extern "C-unwind" fn() =
+        reovim_text::upcalls::reovim_upcall_l3_out_msg_start_list;
+    let _: unsafe extern "C-unwind" fn() =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_msg_start_list;
+    let _: unsafe extern "C-unwind" fn(i32) =
+        reovim_text::upcalls::reovim_upcall_l3_out_msg_putchar;
+    let _: unsafe extern "C-unwind" fn(i32) =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_msg_putchar;
+    let _: unsafe extern "C-unwind" fn() = reovim_text::upcalls::reovim_upcall_l3_out_msg_end;
+    let _: unsafe extern "C-unwind" fn() = crate::upcall_exports_l3::reovim_upcall_l3_out_msg_end;
+    let _: unsafe extern "C-unwind" fn() -> bool =
+        reovim_text::upcalls::reovim_upcall_l3_out_ex_dump_open_new_buf;
+    let _: unsafe extern "C-unwind" fn() -> bool =
+        crate::upcall_exports_l3::reovim_upcall_l3_out_ex_dump_open_new_buf;
 };
 
 // L9 `reovim-lsp-ts` link-time upcalls.
@@ -1187,6 +1559,49 @@ check_upcall!(
     reovim_upcall_l8_discard_processes,
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_DISCARD_PROCESSES,
     unsafe extern "C-unwind" fn()
+);
+const _: unsafe extern "C-unwind" fn(i32) -> i32 =
+    reovim_state::upcalls_l2::reovim_upcall_l2_get_shada_parameter;
+const _: unsafe extern "C-unwind" fn(i32) -> i32 =
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L2_GET_SHADA_PARAMETER;
+const _: unsafe extern "C-unwind" fn(*const core::ffi::c_char, bool) -> i32 =
+    reovim_state::upcalls_l2::reovim_upcall_l2_shada_write_file;
+const _: unsafe extern "C-unwind" fn(*const core::ffi::c_char, bool) -> i32 =
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L2_SHADA_WRITE_FILE;
+check_upcall!(
+    reovim_upcall_l8_shada_check_marks_read,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_CHECK_MARKS_READ,
+    unsafe extern "C-unwind" fn()
+);
+check_upcall!(
+    reovim_upcall_l8_shada_read_everything,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_READ_EVERYTHING,
+    unsafe extern "C-unwind" fn(*const u8, bool, bool) -> i32
+);
+check_upcall!(
+    reovim_upcall_l8_shada_encode_buflist,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_ENCODE_BUFLIST,
+    unsafe extern "C-unwind" fn() -> crate::script::api_object::ApiString
+);
+check_upcall!(
+    reovim_upcall_l8_shada_encode_gvars,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_ENCODE_GVARS,
+    unsafe extern "C-unwind" fn() -> crate::script::api_object::ApiString
+);
+check_upcall!(
+    reovim_upcall_l8_shada_encode_jumps,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_ENCODE_JUMPS,
+    unsafe extern "C-unwind" fn() -> crate::script::api_object::ApiString
+);
+check_upcall!(
+    reovim_upcall_l8_shada_encode_regs,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_ENCODE_REGS,
+    unsafe extern "C-unwind" fn() -> crate::script::api_object::ApiString
+);
+check_upcall!(
+    reovim_upcall_l8_shada_read_string,
+    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_SHADA_READ_STRING,
+    unsafe extern "C-unwind" fn(crate::script::api_object::ApiString, i32)
 );
 
 // L6 `reovim-ui` (`tui` + `ui_client`) link-time upcalls.

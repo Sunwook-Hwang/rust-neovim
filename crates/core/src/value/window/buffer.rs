@@ -340,7 +340,7 @@ unsafe fn get_winopts(h: &WindowHost, buffer: *mut c_void) {
     }
 }
 export!(reovim_get_winopts,get_winopts,(buffer:*mut c_void)->());
-pub(crate) unsafe fn bt_nofilename(_h: &WindowHost, buffer: *mut c_void) -> bool {
+pub unsafe fn bt_nofilename(_h: &WindowHost, buffer: *mut c_void) -> bool {
     unsafe {
         if buffer.is_null() {
             return false;

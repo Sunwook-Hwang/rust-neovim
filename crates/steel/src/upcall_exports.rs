@@ -5,7 +5,7 @@
 use reovim_base::allocation::Arena;
 use reovim_state::script::api_object::{ApiArray, ApiError, ApiObject, ApiString};
 use reovim_state::value::Value;
-use reovim_state::value::expression::evaluator::userfunc::ExCommand;
+use reovim_state::value::abi_types::ExCommand;
 
 #[unsafe(export_name = "reovim_upcall_l10_ex_steel")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l10_ex_steel(command: *mut ExCommand) {
@@ -29,7 +29,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l10_ex_steelfile(command: *mut ExC
 pub unsafe extern "C-unwind" fn reovim_upcall_l10_f_steeleval(
     args: *mut Value,
     result: *mut Value,
-    data: reovim_state::value::expression::evaluator::funcs_retired::Data,
+    data: reovim_state::value::abi_types::EvalFuncData,
 ) {
     // SAFETY: Caller upholds Vimscript eval argument/result pointer contract.
     unsafe { crate::steel::commands::f_steeleval(args, result, data) }

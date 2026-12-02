@@ -1,0 +1,611 @@
+//! Spell dump traversal, information and replacement share canonical editor owners.
+use crate::{
+    regex_types::Position,
+    spell_characters::{self as characters, OFF_B_LANGP},
+    spell_dictionary::{self as dictionary, repl_from, repl_to},
+    spell_language as language,
+    spell_models::{Language, Slang},
+    upcalls::{
+        reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
+        reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
+        reovim_upcall_l3_ml_get_buf as ml_get_buf, reovim_upcall_l3_ml_get_length as ml_get_length,
+        reovim_upcall_l3_out_change_inserted as change_inserted,
+        reovim_upcall_l3_out_do_search as do_search,
+        reovim_upcall_l3_out_ex_dump_open_new_buf as ex_dump_open_new_buf,
+        reovim_upcall_l3_out_iobuff_ptr as iobuff_ptr,
+        reovim_upcall_l3_out_ml_append_current as ml_append_current,
+        reovim_upcall_l3_out_ml_delete_current as ml_delete_current,
+        reovim_upcall_l3_out_ml_replace_current as ml_replace_current,
+        reovim_upcall_l3_out_msg_end as msg_end, reovim_upcall_l3_out_msg_putchar as msg_putchar,
+        reovim_upcall_l3_out_msg_start_list as msg_start_list,
+        reovim_upcall_l3_out_p_ic_val as p_ic_val, reovim_upcall_l3_out_p_ws_ptr as p_ws_ptr,
+        reovim_upcall_l3_out_sub_nlines_ptr as sub_nlines_ptr,
+        reovim_upcall_l3_out_sub_nsubs_ptr as sub_nsubs_ptr,
+        reovim_upcall_l3_redraw_later as redraw_later, reovim_upcall_l3_semsg_str as semsg_str,
+        reovim_upcall_l3_sugcmd_msg_puts as msg_puts,
+        reovim_upcall_l3_sugcmd_undo_save_cursor as undo_save_cursor,
+        reovim_upcall_l4e_sub_message as sub_message,
+        reovim_upcall_l5i_compl_add_infercase as compl_add_infercase,
+        reovim_upcall_l5i_compl_check_keys as compl_check_keys,
+        reovim_upcall_l5i_compl_interrupted as compl_interrupted,
+        reovim_upcall_l5i_os_line_breakcheck as os_line_breakcheck,
+    },
+};
+use core::{ffi::c_void, ptr};
+use reovim_base::{
+    allocation,
+    garray::GArray,
+    hashtab::{self, HashHost},
+    hashtab_retired::REOVIM_HASH_HOST,
+    libc_ext::{strcmp, strncmp},
+    memory_retired::reovim_allocation_host,
+    render, text,
+    text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
+};
+
+const BUF_ML_LINE_COUNT: usize = 8;
+const IOSIZE: usize = 1025;
+const UPD_NOT_VALID: i32 = 40;
+const UTF8PROC_CASEFOLD: i32 = 1024;
+const OFF_W_CURSOR: usize = 136;
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+const KEEP: i32 = 1;
+const COUNT: i32 = 2;
+const ICASE: i32 = 4;
+const ONE: i32 = 8;
+const ALL: i32 = 16;
+unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
+    unsafe { p.cast::<u8>().add(off).cast() }
+}
+unsafe fn window() -> *mut c_void {
+    unsafe { *curwin_ptr() }
+}
+unsafe fn cursor() -> *mut Position {
+    unsafe { field(window(), OFF_W_CURSOR) }
+}
+unsafe fn buffer() -> *mut c_void {
+    unsafe { *curbuf_ptr() }
+}
+unsafe fn line_count() -> i32 {
+    unsafe { *field(buffer(), BUF_ML_LINE_COUNT) }
+}
+unsafe fn languages() -> *mut GArray {
+    unsafe { field(characters::syntax(window()), OFF_B_LANGP) }
+}
+unsafe fn entry(index: i32) -> *mut Language {
+    unsafe { (*languages()).data.cast::<Language>().add(index as usize) }
+}
+unsafe fn case_equal(a: *const u8, b: *const u8, n: usize) -> bool {
+    unsafe {
+        text_unicode::reovim_text_utf_compare(
+            a,
+            b,
+            n,
+            n,
+            UTF8PROC_CASEFOLD,
+            utf8proc_decompose_char,
+        ) == 0
+    }
+}
+unsafe fn append(n: i32, p: *mut u8) {
+    // SAFETY: Caller passes valid line number and NUL-terminated buffer.
+    unsafe {
+        ml_append_current(n, p);
+    }
+}
+unsafe fn format(parts: &[*const u8]) {
+    unsafe {
+        language::join(iobuff_ptr(), IOSIZE, parts);
+    }
+}
+// Keep the Native argument boundary without an extra one-use context type.
+#[allow(clippy::too_many_arguments)]
+unsafe fn word(
+    lang: *mut Slang,
+    input: *mut u8,
+    pattern: *mut u8,
+    direction: *mut i32,
+    dumpflags: i32,
+    wordflags: i32,
+    n: i32,
+) {
+    unsafe {
+        let mut fixed = [0u8; 254];
+        let mut tagged = [0u8; 264];
+        let mut keep = false;
+        let mut flags = wordflags;
+        if dumpflags & ONE != 0 {
+            flags |= 2;
+        }
+        if dumpflags & ALL != 0 {
+            flags |= 4;
+        }
+        let mut p = if dumpflags & KEEP == 0 && flags & 0xc6 != 0 {
+            characters::reovim_spell_make_case(input, fixed.as_mut_ptr(), flags);
+            fixed.as_mut_ptr()
+        } else {
+            if dumpflags & KEEP != 0
+                && (characters::reovim_spell_caps(input, ptr::null()) & 0x80 == 0
+                    || flags & 0x40 != 0)
+            {
+                keep = true;
+            }
+            input
+        };
+        let untagged = p;
+        if pattern.is_null() {
+            if flags & (0x10 | 8 | 1) != 0 || keep {
+                let mut len = text::length(p);
+                ptr::copy_nonoverlapping(p, tagged.as_mut_ptr(), len);
+                tagged[len] = b'/';
+                len += 1;
+                if keep {
+                    tagged[len] = b'=';
+                    len += 1;
+                }
+                if flags & 0x10 != 0 {
+                    tagged[len] = b'!';
+                    len += 1;
+                } else if flags & 8 != 0 {
+                    tagged[len] = b'?';
+                    len += 1;
+                }
+                if flags & 1 != 0 {
+                    for i in 0..7 {
+                        if flags & (0x10000 << i) != 0 {
+                            tagged[len] = b'1' + i;
+                            len += 1;
+                        }
+                    }
+                }
+                tagged[len] = 0;
+                p = tagged.as_mut_ptr();
+            }
+            if dumpflags & COUNT != 0 {
+                let table = &mut (*lang).sl_wordcount;
+                let item = hashtab::reovim_hash_find(
+                    table.array,
+                    table.mask,
+                    untagged,
+                    hash_host().removed(),
+                );
+                let key = (*item).key;
+                if !key.is_null() && key != hash_host().removed() {
+                    let count = *key.sub(2).cast::<u16>();
+                    let mut digits = [0u8; 6];
+                    let mut at = 5;
+                    let mut count = u32::from(count);
+                    loop {
+                        at -= 1;
+                        digits[at] = b'0' + (count % 10) as u8;
+                        count /= 10;
+                        if count == 0 {
+                            break;
+                        }
+                    }
+                    format(&[untagged, c"\t".as_ptr().cast(), digits.as_ptr().add(at)]);
+                    p = iobuff_ptr();
+                }
+            }
+            append(n, p);
+        } else {
+            let size = text::length(pattern);
+            let equal = if dumpflags & ICASE != 0 {
+                case_equal(p, pattern, size)
+            } else {
+                strncmp(p.cast(), pattern.cast(), size) == 0
+            };
+            if equal
+                && compl_add_infercase(
+                    p,
+                    text::length(p) as i32,
+                    p_ic_val() != 0,
+                    ptr::null_mut(),
+                    *direction,
+                    false,
+                    0,
+                ) == 1
+            {
+                *direction = 1;
+            }
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+unsafe fn prefixes(
+    lang: *mut Slang,
+    input: *mut u8,
+    pattern: *mut u8,
+    direction: *mut i32,
+    dumpflags: i32,
+    flags: i32,
+    start: i32,
+) -> i32 {
+    unsafe {
+        let mut indices = [0i32; 254];
+        let mut current = [0i32; 254];
+        let mut prefix = [0u8; 254];
+        let mut upper = [0u8; 254];
+        let mut n = start;
+        let c = render::decode_bounded(input, usize::MAX).unwrap().1;
+        let has_upper = characters::capital(c) != c;
+        if has_upper {
+            characters::reovim_spell_onecap(input, upper.as_mut_ptr(), true);
+        }
+        let bytes = (*lang).sl_pbyts;
+        let next = (*lang).sl_pidxs;
+        if !bytes.is_null() {
+            let mut depth: i32 = 0;
+            current[0] = 1;
+            while depth >= 0 && !*got_int_ptr() {
+                let d = depth as usize;
+                let mut node = indices[d];
+                let length = i32::from(*bytes.add(node as usize));
+                if current[d] > length {
+                    depth -= 1;
+                    os_line_breakcheck();
+                } else {
+                    node += current[d];
+                    current[d] += 1;
+                    let byte = *bytes.add(node as usize);
+                    if byte == 0 {
+                        let mut count = 1;
+                        while count < length {
+                            if *bytes.add((node + count) as usize) != 0 {
+                                break;
+                            }
+                            count += 1;
+                        }
+                        current[d] += count - 1;
+                        let accepted = dictionary::reovim_spell_dictionary_prefix(
+                            count, node, flags, input, lang, false,
+                        );
+                        if accepted != 0 {
+                            text::reovim_text_strlcpy(prefix.as_mut_ptr().add(d), input, 254 - d);
+                            word(
+                                lang,
+                                prefix.as_mut_ptr(),
+                                pattern,
+                                direction,
+                                dumpflags,
+                                if accepted & 0x01000000 != 0 {
+                                    flags | 8
+                                } else {
+                                    flags
+                                },
+                                n,
+                            );
+                            if n != 0 {
+                                n += 1;
+                            }
+                        }
+                        if has_upper {
+                            let accepted = dictionary::reovim_spell_dictionary_prefix(
+                                count,
+                                node,
+                                flags,
+                                upper.as_mut_ptr(),
+                                lang,
+                                true,
+                            );
+                            if accepted != 0 {
+                                text::reovim_text_strlcpy(
+                                    prefix.as_mut_ptr().add(d),
+                                    upper.as_ptr(),
+                                    254 - d,
+                                );
+                                word(
+                                    lang,
+                                    prefix.as_mut_ptr(),
+                                    pattern,
+                                    direction,
+                                    dumpflags,
+                                    if accepted & 0x01000000 != 0 {
+                                        flags | 8
+                                    } else {
+                                        flags
+                                    },
+                                    n,
+                                );
+                                if n != 0 {
+                                    n += 1;
+                                }
+                            }
+                        }
+                    } else {
+                        prefix[d] = byte;
+                        depth += 1;
+                        indices[depth as usize] = *next.add(node as usize);
+                        current[depth as usize] = 1;
+                    }
+                }
+            }
+        }
+        n
+    }
+}
+unsafe fn dump(pattern: *mut u8, ignore: i32, direction: *mut i32, initial: i32) {
+    unsafe {
+        let mut indices = [0i32; 254];
+        let mut current = [0i32; 254];
+        let mut input = [0u8; 254];
+        let mut n = 0;
+        let mut regions: *const u8 = ptr::null();
+        let mut do_region = true;
+        let mut flags = initial;
+        if !pattern.is_null() {
+            if ignore != 0 {
+                flags |= ICASE;
+            } else {
+                let caps = characters::reovim_spell_caps(pattern, ptr::null());
+                if caps == 2 {
+                    flags |= ONE;
+                } else if caps == 4
+                    && text::length(pattern)
+                        > characters::advance(pattern).offset_from(pattern) as usize
+                {
+                    flags |= ALL;
+                }
+            }
+        }
+        let mut i = 0;
+        while i < (*languages()).len {
+            let p = (*(*entry(i)).lp_slang).sl_regions.as_ptr();
+            if *p != 0 {
+                if regions.is_null() {
+                    regions = p;
+                } else if strcmp(regions, p) != 0 {
+                    do_region = false;
+                    break;
+                }
+            }
+            i += 1;
+        }
+        if do_region && !regions.is_null() && pattern.is_null() {
+            format(&[c"/regions=".as_ptr().cast(), regions]);
+            append(n, iobuff_ptr());
+            n += 1;
+        } else {
+            do_region = false;
+        }
+        let mut i = 0;
+        while i < (*languages()).len {
+            let lp = entry(i);
+            let lang = (*lp).lp_slang;
+            i += 1;
+            if (*lang).sl_fbyts.is_null() {
+                continue;
+            }
+            if pattern.is_null() {
+                format(&[c"# file: ".as_ptr().cast(), (*lang).sl_fname]);
+                append(n, iobuff_ptr());
+                n += 1;
+            }
+            let patlen = if !pattern.is_null() && (*lang).sl_pbyts.is_null() {
+                text::length(pattern) as i32
+            } else {
+                -1
+            };
+            for round in 1..=2 {
+                let (bytes, next) = if round == 1 {
+                    flags &= !KEEP;
+                    ((*lang).sl_fbyts, (*lang).sl_fidxs)
+                } else {
+                    flags |= KEEP;
+                    ((*lang).sl_kbyts, (*lang).sl_kidxs)
+                };
+                if bytes.is_null() {
+                    continue;
+                }
+                let mut depth: i32 = 0;
+                indices[0] = 0;
+                current[0] = 1;
+                while depth >= 0 && !*got_int_ptr() && (pattern.is_null() || !compl_interrupted()) {
+                    let d = depth as usize;
+                    if current[d] > i32::from(*bytes.add(indices[d] as usize)) {
+                        depth -= 1;
+                        os_line_breakcheck();
+                        compl_check_keys(50, false);
+                    } else {
+                        let node = indices[d] + current[d];
+                        current[d] += 1;
+                        let code = *bytes.add(node as usize);
+                        if code == 0 || depth >= 253 {
+                            let mut wordflags = *next.add(node as usize);
+                            if (round == 2 || wordflags & 0x80 == 0)
+                                && wordflags & 0x200 == 0
+                                && (do_region
+                                    || wordflags & 1 == 0
+                                    || (wordflags as u32 >> 16) & (*lp).lp_region as u32 != 0)
+                            {
+                                input[d] = 0;
+                                if !do_region {
+                                    wordflags &= !1;
+                                }
+                                let prefix = (wordflags as u32 >> 24) as i32;
+                                if prefix == 0 || current[d] == 2 {
+                                    word(
+                                        lang,
+                                        input.as_mut_ptr(),
+                                        pattern,
+                                        direction,
+                                        flags,
+                                        wordflags,
+                                        n,
+                                    );
+                                    if pattern.is_null() {
+                                        n += 1;
+                                    }
+                                }
+                                if prefix != 0 {
+                                    n = prefixes(
+                                        lang,
+                                        input.as_mut_ptr(),
+                                        pattern,
+                                        direction,
+                                        flags,
+                                        wordflags,
+                                        n,
+                                    );
+                                }
+                            }
+                        } else {
+                            input[d] = code;
+                            depth += 1;
+                            indices[depth as usize] = *next.add(node as usize);
+                            current[depth as usize] = 1;
+                            if depth <= patlen
+                                && !case_equal(input.as_ptr(), pattern, depth as usize)
+                            {
+                                depth -= 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+unsafe fn info() {
+    // SAFETY: Caller invokes `:spellinfo` on a live editor window with valid spell language table.
+    unsafe {
+        if characters::reovim_spell_no_check(window()) {
+            return;
+        }
+        msg_start_list();
+        let mut i = 0;
+        while i < (*languages()).len && !*got_int_ptr() {
+            let lp = entry(i);
+            msg_puts(c"file: ".as_ptr().cast());
+            msg_puts((*(*lp).lp_slang).sl_fname);
+            let p = (*(*lp).lp_slang).sl_info;
+            if i < (*languages()).len || !p.is_null() {
+                msg_putchar(10);
+            }
+            if !p.is_null() {
+                msg_puts(p);
+                if i < (*languages()).len - 1 {
+                    msg_putchar(10);
+                }
+            }
+            i += 1;
+        }
+        msg_end();
+    }
+}
+unsafe fn ex_dump(forceit: bool) {
+    // SAFETY: Caller invokes `:spelldump` on a live editor window.
+    unsafe {
+        if characters::reovim_spell_no_check(window()) {
+            return;
+        }
+        if !ex_dump_open_new_buf() {
+            return;
+        }
+        dump(
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            if forceit { COUNT } else { 0 },
+        );
+        if line_count() > 1 {
+            ml_delete_current(line_count());
+        }
+        redraw_later(window(), UPD_NOT_VALID);
+    }
+}
+unsafe fn replace() {
+    // SAFETY: Caller invokes `:spellrepall` on a live editor buffer and window.
+    unsafe {
+        let saved = *cursor();
+        let wrap = *p_ws_ptr() != 0;
+        let mut previous = 0;
+        let from = repl_from;
+        let to = repl_to;
+        if from.is_null() || to.is_null() {
+            emsg(c"E752: No previous spell replacement".as_ptr().cast());
+            return;
+        }
+        let fromlen = text::length(from);
+        let tolen = text::length(to);
+        let difference = tolen as i64 - fromlen as i64;
+        let pattern =
+            allocation::reovim_xmalloc(fromlen + 7, &raw const reovim_allocation_host).cast::<u8>();
+        language::join(
+            pattern,
+            fromlen + 7,
+            &[c"\\V\\<".as_ptr().cast(), from, c"\\>".as_ptr().cast()],
+        );
+        let length = text::length(pattern);
+        *p_ws_ptr() = 0;
+        *sub_nsubs_ptr() = 0;
+        *sub_nlines_ptr() = 0;
+        (*cursor()).line = 0;
+        loop {
+            if *got_int_ptr() || do_search(pattern, length) == 0 || !undo_save_cursor() {
+                break;
+            }
+            let old = ml_get_buf(buffer(), (*cursor()).line);
+            if difference <= 0
+                || strncmp(
+                    old.add((*cursor()).col as usize).cast(),
+                    repl_to.cast(),
+                    tolen,
+                ) != 0
+            {
+                let size =
+                    (i64::from(ml_get_length(buffer(), (*cursor()).line)) + difference) as usize;
+                let new = allocation::reovim_xmalloc(size + 1, &raw const reovim_allocation_host)
+                    .cast::<u8>();
+                let col = (*cursor()).col as usize;
+                ptr::copy_nonoverlapping(old, new, col);
+                ptr::copy_nonoverlapping(repl_to, new.add(col), tolen + 1);
+                let suffix = old.add((*cursor()).col as usize + fromlen);
+                ptr::copy_nonoverlapping(
+                    suffix,
+                    new.add(text::length(new)),
+                    text::length(suffix) + 1,
+                );
+                ml_replace_current((*cursor()).line, new, false);
+                change_inserted(
+                    (*cursor()).line,
+                    (*cursor()).col,
+                    fromlen as i32,
+                    tolen as i32,
+                );
+                if (*cursor()).line != previous {
+                    *sub_nlines_ptr() += 1;
+                    previous = (*cursor()).line;
+                }
+                *sub_nsubs_ptr() += 1;
+            }
+            (*cursor()).col += tolen as i32;
+        }
+        *p_ws_ptr() = i32::from(wrap);
+        *cursor() = saved;
+        allocation::reovim_xfree(pattern.cast(), &raw const reovim_allocation_host);
+        if *sub_nsubs_ptr() == 0 {
+            semsg_str(c"E753: Not found: %s".as_ptr().cast(), repl_from);
+        } else {
+            sub_message(false);
+        }
+    }
+}
+macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
+/// # Safety
+/// Native records and callbacks follow the original dump,completion and edit ownership contracts.
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{
+    // SAFETY: Caller satisfies the exported spell output ABI contract.
+    unsafe{$inner($($a),*)}
+}
+};}
+export!(reovim_spell_output_replace_inner,replace,()->());
+export!(reovim_spell_output_info_inner,info,()->());
+export!(reovim_spell_output_ex_dump_force,ex_dump,(forceit:bool)->());
+export!(reovim_spell_output_dump,dump,(p:*mut u8,i:i32,d:*mut i32,f:i32)->());
+export!(reovim_spell_output_word,word,(s:*mut Slang,w:*mut u8,p:*mut u8,d:*mut i32,f:i32,b:i32,n:i32)->());
+export!(reovim_spell_output_prefixes,prefixes,(s:*mut Slang,w:*mut u8,p:*mut u8,d:*mut i32,f:i32,b:i32,n:i32)->i32);

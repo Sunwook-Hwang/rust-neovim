@@ -770,7 +770,12 @@ mod host {
     /// The id `nvim_buf_set_extmark` gives `hl_group = name` (creates the group).
     pub fn hl_id(name: &str) -> i32 {
         // SAFETY: `name` is `len` readable bytes.
-        unsafe { crate::highlight_group::retired::syn_check_group(name.as_ptr(), name.len()) }
+        unsafe {
+            crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
+                name.as_ptr(),
+                name.len(),
+            )
+        }
     }
 
     /// `nvim_buf_set_extmark(buf, ns, line, start_col, { end_line, end_col,
@@ -806,7 +811,7 @@ mod host {
                     },
                 },
             };
-            crate::extmark::extmark_set(
+            crate::upcalls_l4_display::reovim_upcall_l4d_em_set(
                 b,
                 ns,
                 ptr::null_mut(),

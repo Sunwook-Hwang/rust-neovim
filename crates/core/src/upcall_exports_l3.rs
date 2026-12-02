@@ -243,19 +243,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_copy_option_part(
 }
 
 /// # Safety
-/// Forwards `text::reovim_text_fname` using `reovim_text_host` for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_text_fname")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_text_fname(c: i32) -> bool {
-    // SAFETY: `reovim_text_host` is a static live host table.
-    unsafe {
-        reovim_base::text::reovim_text_fname(
-            c,
-            crate::value::expression::text::retired::reovim_text_host.chartab(),
-        )
-    }
-}
-
-/// # Safety
 /// Forwards `reovim_os_fopen` for `reovim-text::spell_write`.
 #[unsafe(export_name = "reovim_upcall_l3_os_fopen")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_fopen(
@@ -866,45 +853,10 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_breakcheck() {
 }
 
 /// # Safety
-/// Forwards `profile::reovim_profile_setlimit` with `os_time::reovim_os_hrtime`.
-#[unsafe(export_name = "reovim_upcall_l3_profile_setlimit")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_profile_setlimit(msec: i64) -> u64 {
-    // SAFETY: `reovim_os_hrtime` is a pure monotonic timer callback.
-    unsafe { crate::profile::reovim_profile_setlimit(msec, crate::os_time::reovim_os_hrtime) }
-}
-
-/// # Safety
-/// Forwards `profile::reovim_profile_passed_limit` with `os_time::reovim_os_hrtime`.
-#[unsafe(export_name = "reovim_upcall_l3_profile_passed_limit")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_profile_passed_limit(tm: u64) -> bool {
-    // SAFETY: `reovim_os_hrtime` is a pure monotonic timer callback.
-    unsafe { crate::profile::reovim_profile_passed_limit(tm, crate::os_time::reovim_os_hrtime) }
-}
-
-/// # Safety
 /// Returns the live global `p_sps` pointer for `reovim-text::spell_suggest_drive`.
 #[unsafe(export_name = "reovim_upcall_l3_p_sps_ptr")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8 {
     crate::spell::retired::p_sps_ptr()
-}
-
-/// # Safety
-/// Forwards `reovim_getdigits_int` for `reovim-text::spell_suggest_drive`.
-#[unsafe(export_name = "reovim_upcall_l3_getdigits_int")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_getdigits_int(
-    pp: *mut *mut u8,
-    strict: bool,
-    def: i32,
-) -> i32 {
-    // SAFETY: caller guarantees valid pointer to a NUL-terminated byte cursor.
-    unsafe {
-        crate::value::expression::text::reovim_getdigits_int(
-            &raw const crate::value::expression::text::retired::reovim_text_host,
-            pp,
-            strict,
-            def,
-        )
-    }
 }
 
 /// # Safety
@@ -1150,19 +1102,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_starting_val() -> i32 {
 }
 
 /// # Safety
-/// Forwards `command::services::reovim_do_cmdline_cmd` for `reovim-text::spell_language`.
-#[unsafe(export_name = "reovim_upcall_l3_do_cmdline_cmd")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_do_cmdline_cmd(cmd: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated `cmd`.
-    unsafe {
-        crate::command::services::reovim_do_cmdline_cmd(
-            cmd,
-            &raw const crate::command::ex_docmd_retired::reovim_ex_service_host,
-        );
-    }
-}
-
-/// # Safety
 /// Initializes a `storage::buffer::Reference` for `reovim-text::spell_language`.
 #[unsafe(export_name = "reovim_upcall_l3_bufref_init")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_bufref_init(
@@ -1201,98 +1140,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_redraw_later(w: *mut c_void, ki
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe {
         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(w, kind);
-    }
-}
-
-/// # Safety
-/// Queries syntax spell-check eligibility for `(w, lnum, col)`.
-#[unsafe(export_name = "reovim_upcall_l3_syn_can_spell")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_syn_can_spell(
-    w: *mut c_void,
-    lnum: i32,
-    col: i32,
-) -> bool {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe {
-        let mut can = false;
-        crate::syntax::reovim_syn_get_id(
-            w,
-            lnum,
-            col,
-            0,
-            &mut can,
-            0,
-            &raw const crate::syntax::reovim_syntax_host,
-        );
-        can
-    }
-}
-
-/// # Safety
-/// Checks whether syntax highlighting is present on window `w`.
-#[unsafe(export_name = "reovim_upcall_l3_syntax_present")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_syntax_present(w: *mut c_void) -> bool {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe { crate::syntax::reovim_syntax_present(w, &raw const crate::syntax::reovim_syntax_host) }
-}
-
-/// # Safety
-/// Queries decoration spell state at `(w, lnum, col)`, updating `*previous`.
-#[unsafe(export_name = "reovim_upcall_l3_decor_spell_col")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_decor_spell_col(
-    w: *mut c_void,
-    lnum: i32,
-    previous: *mut i32,
-    col: i32,
-) -> i32 {
-    // SAFETY: caller guarantees `w` is a live window pointer and `previous` is writable.
-    unsafe {
-        let dh = &raw const crate::decoration_retired::reovim_decoration_host;
-        let state = (&raw mut crate::startup::globals_retired::decor_state)
-            .cast::<crate::decoration::DecorState>();
-        if *previous != lnum {
-            crate::decoration::reovim_decor_redraw_reset(w, state, dh);
-            crate::decoration::reovim_decor_providers_invoke_spell(
-                w,
-                lnum - 1,
-                col,
-                lnum - 1,
-                -1,
-                (*dh).provider_host(),
-            );
-            crate::decoration::reovim_decor_redraw_line(w, lnum - 1, state, dh);
-            *previous = lnum;
-        }
-        crate::decoration::decor_redraw_col(w, col, 0, false, state, i32::MAX, dh);
-        (*state).spell
-    }
-}
-
-/// # Safety
-/// Saves global `decor_state` into a heap box and zeroes the live `decor_state`.
-#[unsafe(export_name = "reovim_upcall_l3_decor_state_push")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_decor_state_push() -> *mut c_void {
-    // SAFETY: `decor_state` is a valid global `DecorState`; ownership of saved copy transfers to caller.
-    unsafe {
-        let state = (&raw mut crate::startup::globals_retired::decor_state)
-            .cast::<crate::decoration::DecorState>();
-        let saved = Box::new(core::ptr::read(state));
-        core::ptr::write(state, core::mem::zeroed());
-        Box::into_raw(saved).cast()
-    }
-}
-
-/// # Safety
-/// Frees the temporary `decor_state` and restores the saved copy returned by `decor_state_push`.
-#[unsafe(export_name = "reovim_upcall_l3_decor_state_pop")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_decor_state_pop(saved: *mut c_void) {
-    // SAFETY: `saved` was created by `reovim_upcall_l3_decor_state_push`.
-    unsafe {
-        let state = (&raw mut crate::startup::globals_retired::decor_state)
-            .cast::<crate::decoration::DecorState>();
-        crate::decoration_lifecycle::reovim_decor_state_free(state);
-        let boxed = Box::from_raw(saved.cast::<crate::decoration::DecorState>());
-        core::ptr::write(state, *boxed);
     }
 }
 
@@ -1583,5 +1430,669 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_sugcmd_apply_replace(
         let ch = &raw const crate::storage::change::retired::reovim_storage_change_host;
         crate::storage::memline::reovim_ml_replace_current(lnum, new_line, false, (*ch).memline());
         crate::storage::change::reovim_change_inserted(lnum, col, orglen, wordlen, ch);
+    }
+}
+
+/// # Safety
+/// Formats `msg` with `arg` via `snprintf` and reports via `reovim_semsg`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_message_arg")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_message_arg(msg: *const u8, arg: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated `msg` format and `arg`.
+    unsafe {
+        let mh = &raw const crate::decoration_provider::reovim_message_core_host;
+        crate::ffi::libc_ext::snprintf((*mh).error_buffer(), (*mh).io_capacity(), msg, arg);
+        crate::message::reovim_semsg(mh);
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_iemsg` for `reovim-text::regex_engine`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_iemsg")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_iemsg(msg: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated `msg`.
+    unsafe {
+        crate::message::reovim_iemsg(
+            msg,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `mbyte::isprintc_direct` for `reovim-text::regex_engine`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_isprintc")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_isprintc(c: i32) -> bool {
+    // SAFETY: pure codepoint printability lookup.
+    unsafe { crate::value::mbyte::isprintc_direct(c) }
+}
+
+/// # Safety
+/// Forwards `mbyte::reovim_mb_tolower` for `reovim-text::regex_engine`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_mb_tolower")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mb_tolower(c: i32) -> i32 {
+    // SAFETY: pure codepoint lowercase conversion.
+    unsafe {
+        crate::value::mbyte::reovim_mb_tolower(
+            c,
+            &raw const crate::value::mbyte::retired::reovim_mbyte_host,
+        )
+    }
+}
+
+/// # Safety
+/// Returns `&raw const globals_retired::p_cpo` for `reovim-text::regex_engine::boundaries`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_p_cpo_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_p_cpo_ptr() -> *const *mut u8 {
+    (&raw const crate::startup::globals_retired::p_cpo).cast()
+}
+
+/// # Safety
+/// Resolves mark `name` in `(buf, win)` into `(line_out, col_out)`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_mark_position")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_mark_position(
+    buf: *mut c_void,
+    win: *mut c_void,
+    name: i32,
+    line_out: *mut i32,
+    col_out: *mut i32,
+) -> bool {
+    // SAFETY: caller guarantees writable `line_out`/`col_out` and live `buf`/`win`.
+    unsafe {
+        let fm = crate::upcalls_l5_edit::reovim_upcall_l5e_m_get(
+            buf,
+            win,
+            core::ptr::null_mut(),
+            0,
+            name,
+        );
+        if fm.is_null() {
+            return false;
+        }
+        *line_out = (*fm).position.line;
+        *col_out = (*fm).position.col;
+        true
+    }
+}
+
+/// # Safety
+/// Returns `&raw const globals_retired::VIsual`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_visual_pos_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_pos_ptr() -> *const c_void {
+    (&raw const crate::startup::globals_retired::VIsual).cast()
+}
+
+/// # Safety
+/// Returns `&raw const globals_retired::VIsual_active`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_visual_active_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_active_ptr() -> *const bool {
+    (&raw const crate::startup::globals_retired::VIsual_active).cast()
+}
+
+/// # Safety
+/// Returns `&raw const globals_retired::VIsual_mode`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_visual_mode_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_visual_mode_ptr() -> *const i32 {
+    (&raw const crate::startup::globals_retired::VIsual_mode).cast()
+}
+
+/// # Safety
+/// Returns `&raw const globals_retired::p_sel`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_p_sel_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_p_sel_ptr() -> *const *mut u8 {
+    (&raw const crate::startup::globals_retired::p_sel).cast()
+}
+
+/// # Safety
+/// Returns `&raw const globals_retired::called_emsg`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_called_emsg_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_called_emsg_ptr() -> *const i32 {
+    (&raw const crate::startup::globals_retired::called_emsg).cast()
+}
+
+/// # Safety
+/// Forwards `MbyteHost::arabic_shaping()`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_arabic_shaping")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_arabic_shaping() -> bool {
+    crate::value::mbyte::MbyteHost::arabic_shaping()
+}
+
+/// # Safety
+/// Forwards `reovim_input_unicode_property` for `reovim-text::regex_engine`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_input_unicode_property")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_input_unicode_property(c: i32) -> u32 {
+    // SAFETY: pure Unicode codepoint property lookup.
+    unsafe { crate::value::mbyte::retired::reovim_input_unicode_property(c) }
+}
+
+/// # Safety
+/// Forwards `reovim_tv_list_alloc` and increments `refs` for `reovim-text::regex_engine`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_alloc")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_alloc(len: i64) -> *mut c_void {
+    // SAFETY: allocates a VimScript list via `reovim_value_host` and bumps its refcount.
+    unsafe {
+        let list = crate::value::reovim_tv_list_alloc(
+            &raw const crate::value::typval_retired::reovim_value_host,
+            len as isize,
+        );
+        if !list.is_null() {
+            (*list).refs += 1;
+        }
+        list.cast()
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_tv_list_append_string` for `reovim-text::regex_engine`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_tv_list_append_string")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_tv_list_append_string(
+    list: *mut c_void,
+    s: *const u8,
+    len: isize,
+) {
+    // SAFETY: caller guarantees `list` came from `tv_list_alloc` and `s` is valid.
+    unsafe {
+        crate::value::reovim_tv_list_append_string(
+            &raw const crate::value::typval_retired::reovim_value_host,
+            list.cast(),
+            s,
+            len,
+        );
+    }
+}
+
+/// # Safety
+/// Returns the `'regexpengine'` option variable pointer.
+#[unsafe(export_name = "reovim_upcall_l3_regex_option_engine_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_option_engine_ptr() -> *mut i64 {
+    // SAFETY: caches the static option variable address for `'regexpengine'`.
+    unsafe {
+        static mut CACHED: *mut i64 = core::ptr::null_mut();
+        if CACHED.is_null() {
+            let idx = crate::options::lookup::reovim_find_option(c"regexpengine".as_ptr().cast());
+            let opt = crate::options::retired::get_option(idx);
+            CACHED = *opt
+                .cast::<u8>()
+                .add(crate::options::OPTION_VAR)
+                .cast::<*mut i64>();
+        }
+        CACHED
+    }
+}
+
+/// # Safety
+/// Reads the `'maxmempattern'` option value.
+#[unsafe(export_name = "reovim_upcall_l3_regex_maxmem")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_maxmem() -> i64 {
+    // SAFETY: caches the static option variable address for `'maxmempattern'`.
+    unsafe {
+        static mut CACHED: *const i64 = core::ptr::null();
+        if CACHED.is_null() {
+            let idx = crate::options::lookup::reovim_find_option(c"maxmempattern".as_ptr().cast());
+            let opt = crate::options::retired::get_option(idx);
+            CACHED = *opt
+                .cast::<u8>()
+                .add(crate::options::OPTION_VAR)
+                .cast::<*const i64>();
+        }
+        *CACHED
+    }
+}
+
+/// # Safety
+/// Forwards `memline::native::ml_get_buf_len` for `reovim-text::regex_engine`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_line_len")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_line_len(
+    buf: *mut c_void,
+    lnum: i32,
+) -> i32 {
+    // SAFETY: caller guarantees live `buf` and valid 1-based `lnum`.
+    unsafe { crate::storage::memline::native::ml_get_buf_len(buf, lnum) }
+}
+
+/// # Safety
+/// Reports E877 invalid character class error via `reovim_siemsg`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_class_error")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_class_error(c: i64) {
+    // SAFETY: formats into global error buffer and calls `reovim_siemsg`.
+    unsafe {
+        let mh = &raw const crate::decoration_provider::reovim_message_core_host;
+        crate::ffi::libc_ext::snprintf(
+            (*mh).error_buffer(),
+            (*mh).io_capacity(),
+            c"E877: (NFA regexp) Invalid character class: %lld"
+                .as_ptr()
+                .cast(),
+            c,
+        );
+        crate::message::reovim_siemsg(mh);
+    }
+}
+
+/// # Safety
+/// Computes virtual column width at `(win, line, text, col)` via L5 cursor upcalls.
+#[unsafe(export_name = "reovim_upcall_l3_regex_virtual_width")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_virtual_width(
+    win: *mut c_void,
+    line: i32,
+    text: *const u8,
+    col: i32,
+) -> i32 {
+    // SAFETY: `csarg` is stack-allocated `CharacterSizeContext` passed to L5 cursor upcalls.
+    unsafe {
+        let mut csarg: crate::decoration::CharacterSizeContext = core::mem::zeroed();
+        let cstype = crate::upcalls_l5_cursor::reovim_upcall_l5c_init_charsize_arg(
+            (&raw mut csarg).cast(),
+            win,
+            line,
+            text.cast_mut(),
+        );
+        if cstype == 1 {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_linesize_fast(
+                (&raw const csarg).cast(),
+                0,
+                col,
+            )
+        } else {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_linesize_regular(
+                (&raw mut csarg).cast(),
+                0,
+                col,
+            )
+        }
+    }
+}
+
+/// # Safety
+/// Reports regex compiler/engine errors (`kind` 0..=17).
+#[unsafe(export_name = "reovim_upcall_l3_regex_bt_error")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_bt_error(kind: i32, magic: bool, c: i32) {
+    let slash: *const u8 = if magic {
+        c"".as_ptr().cast()
+    } else {
+        c"\\".as_ptr().cast()
+    };
+    // SAFETY: formats into global error buffer and reports via `reovim_semsg`/`reovim_iemsg`.
+    unsafe {
+        let mh = &raw const crate::decoration_provider::reovim_message_core_host;
+        let buf = (*mh).error_buffer();
+        let cap = (*mh).io_capacity();
+        match kind {
+            0 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E59: Invalid character after %s@".as_ptr().cast(),
+                    slash,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            1 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E60: Too many complex %s{...}s".as_ptr().cast(),
+                    slash,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            2 => {
+                crate::ffi::libc_ext::snprintf(buf, cap, c"E61: Nested %s*".as_ptr().cast(), slash);
+                crate::message::reovim_semsg(mh);
+            }
+            3 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E62: Nested %s%c".as_ptr().cast(),
+                    slash,
+                    c,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            4 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E51: Too many %s(".as_ptr().cast(),
+                    slash,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            5 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E53: Unmatched %s%%(".as_ptr().cast(),
+                    slash,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            6 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E54: Unmatched %s(".as_ptr().cast(),
+                    slash,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            7 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E55: Unmatched %s)".as_ptr().cast(),
+                    slash,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            8 => {
+                crate::message::reovim_iemsg(c"E38: Null argument".as_ptr().cast(), mh);
+            }
+            9 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E869: (NFA) Unknown operator '\\@%c'".as_ptr().cast(),
+                    c,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            10 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E1281: Atom '\\%%#=%c' must be at the start of the pattern"
+                        .as_ptr()
+                        .cast(),
+                    c,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            11 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E1204: No Number allowed after .: '\\%%%c'"
+                        .as_ptr()
+                        .cast(),
+                    c,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            12 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E64: %s%c follows nothing".as_ptr().cast(),
+                    slash,
+                    c,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            13 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E877: (NFA regexp) Invalid character class: %lld"
+                        .as_ptr()
+                        .cast(),
+                    i64::from(c),
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            14 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E866: (NFA regexp) Misplaced %c".as_ptr().cast(),
+                    c as i8 as i32,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            15 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E867: (NFA) Unknown operator '\\z%c'".as_ptr().cast(),
+                    c,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            16 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E1273: (NFA regexp) missing value in '\\%%%c'"
+                        .as_ptr()
+                        .cast(),
+                    c,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            17 => {
+                crate::ffi::libc_ext::snprintf(
+                    buf,
+                    cap,
+                    c"E867: (NFA) Unknown operator '\\%%%c'".as_ptr().cast(),
+                    c,
+                );
+                crate::message::reovim_semsg(mh);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// # Safety
+/// Reports regex substitute errors (`kind` 0..=3).
+#[unsafe(export_name = "reovim_upcall_l3_regex_sub_error")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_sub_error(kind: i32) {
+    // SAFETY: uses process-lifetime `reovim_message_core_host`.
+    unsafe {
+        let mh = &raw const crate::decoration_provider::reovim_message_core_host;
+        match kind {
+            0 => {
+                crate::message::reovim_emsg(c"E38: Null argument".as_ptr().cast(), mh);
+            }
+            1 => {
+                crate::message::reovim_emsg(
+                    c"E1290: substitute nesting too deep".as_ptr().cast(),
+                    mh,
+                );
+            }
+            2 => crate::message::reovim_iemsg(
+                c"vim_regsub_both(): not enough space".as_ptr().cast(),
+                mh,
+            ),
+            3 => crate::message::reovim_iemsg(c"E43: Damaged match string".as_ptr().cast(), mh),
+            _ => {}
+        }
+    }
+}
+
+/// Returns mutable pointer to `IObuff` for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_iobuff_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_iobuff_ptr() -> *mut u8 {
+    crate::spell::retired::iobuff_ptr()
+}
+
+/// Returns global `p_ic` flag for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_p_ic_val")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ic_val() -> i32 {
+    // SAFETY: `p_ic` is a process-global i32 option flag.
+    unsafe { *(&raw const crate::startup::globals_retired::p_ic).cast::<i32>() }
+}
+
+/// Returns mutable pointer to `p_ws` for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_p_ws_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_p_ws_ptr() -> *mut i32 {
+    crate::spell::retired::p_ws_ptr()
+}
+
+/// Returns mutable pointer to `sub_nsubs` for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_sub_nsubs_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_sub_nsubs_ptr() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::sub_nsubs).cast::<i32>()
+}
+
+/// Returns mutable pointer to `sub_nlines` for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_sub_nlines_ptr")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_sub_nlines_ptr() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::sub_nlines).cast::<i32>()
+}
+
+/// Appends a line to the current buffer for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_ml_append_current")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ml_append_current(n: i32, p: *mut u8) {
+    // SAFETY: Caller passes valid line number and NUL-terminated line buffer.
+    unsafe {
+        crate::storage::memline::reovim_ml_append_current(
+            n,
+            p,
+            0,
+            0,
+            crate::spell::retired::memline_host() as *const _,
+        );
+    }
+}
+
+/// Deletes a line in the current buffer for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_ml_delete_current")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ml_delete_current(n: i32) {
+    // SAFETY: Caller passes valid 1-based line number in current buffer.
+    unsafe {
+        crate::storage::memline::reovim_ml_delete_current(
+            n,
+            0,
+            crate::spell::retired::memline_host() as *const _,
+        );
+    }
+}
+
+/// Replaces a line in the current buffer for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_ml_replace_current")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ml_replace_current(
+    lnum: i32,
+    line: *mut u8,
+    copy: bool,
+) {
+    // SAFETY: Caller passes valid line number and heap-allocated line buffer.
+    unsafe {
+        crate::storage::memline::reovim_ml_replace_current(
+            lnum,
+            line,
+            copy,
+            crate::spell::retired::memline_host() as *const _,
+        );
+    }
+}
+
+/// Notifies change tracking after spell replacement for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_change_inserted")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_change_inserted(
+    lnum: i32,
+    col: i32,
+    old_len: i32,
+    new_len: i32,
+) {
+    // SAFETY: Caller passes valid buffer coordinates and byte lengths.
+    unsafe {
+        crate::storage::change::reovim_change_inserted(
+            lnum,
+            col,
+            old_len,
+            new_len,
+            &raw const crate::storage::change::retired::reovim_storage_change_host,
+        );
+    }
+}
+
+/// Runs `do_search` for `:spellrepall` in `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_do_search")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_do_search(
+    pattern: *const u8,
+    len: usize,
+) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated search pattern and byte length.
+    unsafe {
+        crate::search::patterns::reovim_do_search(
+            core::ptr::null_mut(),
+            47,
+            47,
+            pattern.cast_mut(),
+            len,
+            1,
+            0x400,
+            core::ptr::null_mut(),
+            &raw const crate::search::patterns::retired::reovim_search_host,
+        )
+    }
+}
+
+/// Starts a `list_cmd` message output block for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_msg_start_list")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_msg_start_list() {
+    // SAFETY: `reovim_message_core_host` is a static immutable host descriptor.
+    unsafe {
+        crate::message::reovim_msg_ext_set_kind(
+            c"list_cmd".as_ptr().cast(),
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        );
+        crate::message::reovim_msg_start(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        );
+    }
+}
+
+/// Emits a single character via `msg_putchar` for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_msg_putchar")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_msg_putchar(c: i32) {
+    // SAFETY: `reovim_message_core_host` is a static immutable host descriptor.
+    unsafe {
+        crate::message::reovim_msg_putchar(
+            c,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        );
+    }
+}
+
+/// Ends a message output block for `reovim-text::spell_output`.
+#[unsafe(export_name = "reovim_upcall_l3_out_msg_end")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_msg_end() {
+    // SAFETY: `reovim_message_core_host` is a static immutable host descriptor.
+    unsafe {
+        crate::message::reovim_msg_end(
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        );
+    }
+}
+
+/// Opens a new window with copied `'spelllang'` and `'spell'` enabled for `:spelldump`,
+/// returning `true` when the new buffer is empty and ready for dumping.
+#[unsafe(export_name = "reovim_upcall_l3_out_ex_dump_open_new_buf")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_out_ex_dump_open_new_buf() -> bool {
+    const OPT_SPELL: i32 = 283;
+    const OPT_SPELLLANG: i32 = 286;
+    // SAFETY: Mirrors the original `spell::output::ex_dump` option and buffer setup.
+    unsafe {
+        let opts = crate::spell::retired::option_host() as *const _;
+        let language = crate::options::reovim_get_option_value(OPT_SPELLLANG, 2, opts);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(c"new".as_ptr().cast());
+        crate::options::reovim_set_option_value_give_err(
+            OPT_SPELL,
+            crate::options::OptionValue {
+                kind: 0,
+                data: crate::options::OptionData { boolean: 1 },
+            },
+            2,
+            opts,
+        );
+        crate::options::reovim_set_option_value_give_err(OPT_SPELLLANG, language, 2, opts);
+        crate::options::reovim_optval_free(language, opts);
+        let buf = *crate::spell::retired::curbuf_ptr();
+        crate::storage::buffer::reovim_buffer_empty(
+            buf,
+            crate::spell::retired::storage_buffer_host(),
+        )
     }
 }
