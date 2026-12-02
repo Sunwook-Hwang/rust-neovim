@@ -6,6 +6,7 @@ pub mod regex_equivalence;
 pub mod regex_nfa_op;
 pub mod regex_types;
 pub mod search;
+pub mod spell_affix;
 pub mod spell_characters;
 pub mod spell_dictionary;
 pub mod spell_lookup;

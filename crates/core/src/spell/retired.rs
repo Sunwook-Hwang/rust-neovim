@@ -208,15 +208,6 @@ pub(super) const OPT_SPELL: i32 = 283;
 const OPT_SPELLFILE: i32 = 285;
 const OPT_LOCAL: i32 = 2;
 const OPT_VAL_STRING: i32 = 2;
-pub(super) const PFX_FLAGS: i32 = -256;
-pub(super) const WFP_NC: i32 = 2;
-pub(super) const WFP_UP: i32 = 4;
-pub(super) const WFP_COMPPERMIT: i32 = 8;
-pub(super) const WFP_COMPFORBID: i32 = 16;
-pub(super) const COMP_CHECKDUP: i32 = 1;
-pub(super) const COMP_CHECKREP: i32 = 2;
-pub(super) const COMP_CHECKCASE: i32 = 4;
-pub(super) const COMP_CHECKTRIPLE: i32 = 8;
 pub(super) const CMD_SPELLWRONG: i32 = 427;
 pub(super) const CMD_SPELLRARE: i32 = 425;
 pub(super) const CMD_SPELLUNDO: i32 = 426;
@@ -330,7 +321,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_wordtree_compressed(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_affix_reading(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_affix_reading(
     spin: *mut c_void,
     fname: *const u8,
 ) {
@@ -346,11 +337,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_affix_reading(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_affix_conv_active(spin: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_active(spin: *mut c_void) -> bool {
     unsafe { *spin.cast::<u8>().add(SI_CONV + VC_TYPE).cast::<i32>() != CONV_NONE }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_affix_convert(
+pub(crate) unsafe extern "C" fn reovim_spell_affix_convert(
     spin: *mut c_void,
     line: *mut u8,
 ) -> *mut u8 {
@@ -360,7 +351,7 @@ pub(super) unsafe extern "C" fn reovim_spell_affix_convert(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
+pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
     spin: *mut c_void,
     enc: *mut u8,
 ) -> bool {
@@ -370,7 +361,7 @@ pub(super) unsafe extern "C" fn reovim_spell_affix_conv_setup_failed(
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_spell_affix_conv_fail(spin: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_fail(spin: *mut c_void) {
     unsafe {
         *spin.cast::<u8>().add(SI_CONV + VC_FAIL).cast::<bool>() = true;
     }

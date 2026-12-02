@@ -63,4 +63,22 @@ unsafe extern "C-unwind" {
         input: *mut u8,
         cap: *mut i32,
     );
+    pub fn reovim_upcall_l3_vim_regcomp(
+        expr: *const u8,
+        flags: i32,
+    ) -> *mut crate::regex_types::Prog;
+    pub fn reovim_upcall_l3_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool;
+    pub fn reovim_upcall_l3_line_breakcheck();
+    pub fn reovim_upcall_l3_enc_canonize(enc: *const u8) -> *mut u8;
+    pub fn reovim_upcall_l3_spell_affix_reading(spin: *mut c_void, fname: *const u8);
+    pub fn reovim_upcall_l3_spell_affix_conv_active(spin: *mut c_void) -> bool;
+    pub fn reovim_upcall_l3_spell_affix_convert(spin: *mut c_void, line: *mut u8) -> *mut u8;
+    pub fn reovim_upcall_l3_spell_affix_conv_setup_failed(spin: *mut c_void, enc: *mut u8) -> bool;
+    pub fn reovim_upcall_l3_spell_affix_conv_fail(spin: *mut c_void);
+    pub fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize);
+    pub fn reovim_upcall_l3_smsg_s(fmt: *const u8, s1: *const u8);
+    pub fn reovim_upcall_l3_smsg_ss(fmt: *const u8, s1: *const u8, s2: *const u8);
+    pub fn reovim_upcall_l3_smsg_sss(fmt: *const u8, s1: *const u8, s2: *const u8, s3: *const u8);
+    pub fn reovim_upcall_l3_smsg_su(fmt: *const u8, s1: *const u8, n: u64);
+    pub fn reovim_upcall_l3_smsg_sus(fmt: *const u8, s1: *const u8, n: u64, s2: *const u8);
 }

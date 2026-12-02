@@ -1,32 +1,61 @@
 //! Affix (.aff) file reader for building spell files.
 //! Records live in Native-visible blocks owned by `spellinfo_T`; nothing is cached across calls.
-use super::retired::{
-    COMP_CHECKCASE, COMP_CHECKDUP, COMP_CHECKREP, COMP_CHECKTRIPLE, PFX_FLAGS, WFP_COMPFORBID,
-    WFP_COMPPERMIT, WFP_NC, WFP_UP, curwin_ptr, got_int_ptr, hash_host, hash_removed, p_enc_ptr,
-    reovim_allocation_host, reovim_mbyte_host, reovim_regex_boundary_host,
-    reovim_spell_affix_conv_active, reovim_spell_affix_conv_fail,
-    reovim_spell_affix_conv_setup_failed, reovim_spell_affix_convert, reovim_spell_affix_reading,
-};
-use super::wordtree::{self, at};
 use crate::{
-    allocation,
-    garray::GArray,
-    hashtab::{self, HashItem, HashTable},
+    spell_characters as characters,
+    spell_wordtree::{self as wordtree, at},
+    upcalls::{
+        reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_enc_canonize as enc_canonize,
+        reovim_upcall_l3_got_int_ptr as got_int_ptr,
+        reovim_upcall_l3_line_breakcheck as line_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
+        reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
+        reovim_upcall_l3_regex_free_program as regex_free_program,
+        reovim_upcall_l3_spell_affix_conv_active as reovim_spell_affix_conv_active,
+        reovim_upcall_l3_spell_affix_conv_fail as reovim_spell_affix_conv_fail,
+        reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
+        reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
+        reovim_upcall_l3_spell_affix_reading as reovim_spell_affix_reading,
+        reovim_upcall_l3_utf_head_off as utf_head_off,
+        reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len, reovim_upcall_l3_vim_fgets as vim_fgets,
+        reovim_upcall_l3_vim_regcomp as vim_regcomp,
+    },
 };
 use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
+use reovim_base::{
+    allocation,
+    garray::{self, GArray},
+    hashtab::{self, HashHost, HashItem, HashTable},
+    hashtab_retired::{HASH_REMOVED as hash_removed, REOVIM_HASH_HOST},
+    memory_retired::reovim_allocation_host,
+    text_unicode, utf8,
+};
 
-pub(super) const MAXLINELEN: usize = 500;
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+
+const PFX_FLAGS: i32 = -256;
+const WFP_NC: i32 = 2;
+const WFP_UP: i32 = 4;
+const WFP_COMPPERMIT: i32 = 8;
+const WFP_COMPFORBID: i32 = 16;
+const COMP_CHECKDUP: i32 = 1;
+const COMP_CHECKREP: i32 = 2;
+const COMP_CHECKCASE: i32 = 4;
+const COMP_CHECKTRIPLE: i32 = 8;
+
+pub const MAXLINELEN: usize = 500;
 const MAXITEMCNT: usize = 30;
-pub(super) const MAXWLEN: usize = 254;
-pub(super) const AH_KEY_LEN: usize = 17;
+pub const MAXWLEN: usize = 254;
+pub const AH_KEY_LEN: usize = 17;
 const ZERO_FLAG: i32 = 65009;
 const AFT_CHAR: i32 = 0;
 const AFT_LONG: i32 = 1;
 const AFT_CAPLONG: i32 = 2;
-pub(super) const AFT_NUM: i32 = 3;
+pub const AFT_NUM: i32 = 3;
 
 // Message kinds; the Native side owns the translated format strings.
 const M_NOTOPEN: i32 = 1;
@@ -64,54 +93,54 @@ const M_NAME_TOO_LONG: i32 = 32;
 
 #[repr(C)]
 pub struct AffFile {
-    pub(super) enc: *mut u8,
-    pub(super) flagtype: i32,
-    pub(super) rare: u32,
-    pub(super) keepcase: u32,
-    pub(super) bad: u32,
-    pub(super) needaffix: u32,
-    pub(super) circumfix: u32,
-    pub(super) needcomp: u32,
-    pub(super) comproot: u32,
-    pub(super) compforbid: u32,
-    pub(super) comppermit: u32,
-    pub(super) nosuggest: u32,
-    pub(super) pfxpostpone: i32,
-    pub(super) ignoreextra: bool,
-    pub(super) pref: HashTable,
-    pub(super) suff: HashTable,
-    pub(super) comp: HashTable,
+    pub enc: *mut u8,
+    pub flagtype: i32,
+    pub rare: u32,
+    pub keepcase: u32,
+    pub bad: u32,
+    pub needaffix: u32,
+    pub circumfix: u32,
+    pub needcomp: u32,
+    pub comproot: u32,
+    pub compforbid: u32,
+    pub comppermit: u32,
+    pub nosuggest: u32,
+    pub pfxpostpone: i32,
+    pub ignoreextra: bool,
+    pub pref: HashTable,
+    pub suff: HashTable,
+    pub comp: HashTable,
 }
 #[repr(C)]
 pub struct AffEntry {
-    pub(super) next: *mut AffEntry,
-    pub(super) chop: *mut u8,
-    pub(super) add: *mut u8,
-    pub(super) flags: *mut u8,
-    pub(super) cond: *mut u8,
-    pub(super) prog: *mut c_void,
-    pub(super) compforbid: u8,
-    pub(super) comppermit: u8,
+    pub next: *mut AffEntry,
+    pub chop: *mut u8,
+    pub add: *mut u8,
+    pub flags: *mut u8,
+    pub cond: *mut u8,
+    pub prog: *mut c_void,
+    pub compforbid: u8,
+    pub comppermit: u8,
 }
 #[repr(C)]
 pub struct AffHeader {
-    pub(super) key: [u8; AH_KEY_LEN],
-    pub(super) flag: u32,
-    pub(super) new_id: i32,
-    pub(super) combine: i32,
-    pub(super) follows: i32,
-    pub(super) first: *mut AffEntry,
+    pub key: [u8; AH_KEY_LEN],
+    pub flag: u32,
+    pub new_id: i32,
+    pub combine: i32,
+    pub follows: i32,
+    pub first: *mut AffEntry,
 }
 #[repr(C)]
 pub struct CompItem {
-    pub(super) key: [u8; AH_KEY_LEN],
-    pub(super) flag: u32,
-    pub(super) new_id: i32,
+    pub key: [u8; AH_KEY_LEN],
+    pub flag: u32,
+    pub new_id: i32,
 }
 #[repr(C)]
 pub struct FromTo {
-    pub(super) from: *mut u8,
-    pub(super) to: *mut u8,
+    pub from: *mut u8,
+    pub to: *mut u8,
 }
 // The same numbers are asserted against the Native records in spellfile.c.
 const _: () = {
@@ -130,8 +159,7 @@ const _: () = {
     assert!(mem::size_of::<FromTo>() == 16);
 };
 
-use crate::ffi::libc_ext::{atoi, isdigit, strcmp};
-pub(super) use reovim_text::spell_models::{
+pub use crate::spell_models::{
     OFF_SI_ASCII, OFF_SI_CLEAR_CHARTAB, OFF_SI_COLLAPSE, OFF_SI_COMMONWORDS, OFF_SI_COMPFLAGS,
     OFF_SI_COMPMAX, OFF_SI_COMPMINLEN, OFF_SI_COMPOPTIONS, OFF_SI_COMPPAT, OFF_SI_COMPSYLMAX,
     OFF_SI_FOLLOWUP, OFF_SI_INFO, OFF_SI_MAP, OFF_SI_MIDWORD, OFF_SI_NEWCOMPID, OFF_SI_NEWPREFID,
@@ -139,10 +167,11 @@ pub(super) use reovim_text::spell_models::{
     OFF_SI_PREFROOT, OFF_SI_REM_ACCENTS, OFF_SI_REP, OFF_SI_REPSAL, OFF_SI_SAL, OFF_SI_SOFOFR,
     OFF_SI_SOFOTO, OFF_SI_SYLLABLE,
 };
-pub(super) unsafe fn strlen(s: *const u8) -> usize {
+use reovim_base::libc_ext::{atoi, fclose, isdigit, strcmp};
+pub unsafe fn strlen(s: *const u8) -> usize {
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }
-pub(super) unsafe fn getdigits_int(pp: *mut *mut u8) -> i32 {
+pub unsafe fn getdigits_int(pp: *mut *mut u8) -> i32 {
     unsafe {
         let mut p = *pp;
         let neg = *p == b'-';
@@ -160,35 +189,65 @@ pub(super) unsafe fn getdigits_int(pp: *mut *mut u8) -> i32 {
 }
 unsafe fn char_adv(pp: *mut *mut u8) -> i32 {
     unsafe {
-        let (len, ch) = crate::utf8::decode_with_length(*pp);
+        let (len, ch) = utf8::decode_with_length(*pp);
         *pp = (*pp).add(len);
         ch
     }
 }
-pub(super) unsafe fn hash_find(
-    ht: *const HashTable,
-    key: *const u8,
-    removed: *const u8,
-) -> *mut HashItem {
-    unsafe { crate::hashtab::reovim_hash_find((*ht).array, (*ht).mask, key, removed) }
+pub unsafe fn hash_find(ht: *const HashTable, key: *const u8, removed: *const u8) -> *mut HashItem {
+    unsafe { hashtab::reovim_hash_find((*ht).array, (*ht).mask, key, removed) }
 }
 unsafe fn regcomp(expr: *const u8, strict: bool) -> *mut c_void {
+    // SAFETY: caller guarantees NUL-terminated `expr`.
     unsafe {
         let flags = 1 + 2 + if strict { 4 } else { 0 };
-        crate::regex::reovim_vim_regcomp(expr, flags, &raw const crate::regex::reovim_regex_host)
-            .cast()
+        vim_regcomp(expr, flags).cast()
     }
 }
 unsafe fn regfree(prog: *mut c_void) {
+    // SAFETY: caller guarantees `prog` is null or a compiled regex program.
     unsafe {
-        crate::regex::boundaries::reovim_regex_free_program(
-            prog.cast(),
-            &raw const reovim_regex_boundary_host,
-        );
+        regex_free_program(prog.cast());
     }
 }
 unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8) {
-    use crate::message::{FormatArg, semsg_fmt, smsg_bytes, smsg_fmt};
+    enum FormatArg {
+        Str(*const u8),
+        Unsigned(u64),
+    }
+    unsafe fn smsg_bytes(_: i32, b: &[u8]) {
+        // SAFETY: slice pointer and length are valid.
+        unsafe { crate::upcalls::reovim_upcall_l3_smsg_bytes(b.as_ptr(), b.len()) }
+    }
+    unsafe fn semsg_fmt(fmt: *const u8, args: &[FormatArg]) {
+        // SAFETY: `M_NOTOPEN` passes one NUL-terminated string argument.
+        if let [FormatArg::Str(s1)] = *args {
+            unsafe { crate::upcalls::reovim_upcall_l3_semsg_str(fmt, s1) }
+        }
+    }
+    unsafe fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
+        // SAFETY: caller guarantees NUL-terminated format and string arguments.
+        unsafe {
+            match *args {
+                [FormatArg::Str(s1)] => crate::upcalls::reovim_upcall_l3_smsg_s(fmt, s1),
+                [FormatArg::Str(s1), FormatArg::Str(s2)] => {
+                    crate::upcalls::reovim_upcall_l3_smsg_ss(fmt, s1, s2)
+                }
+                [FormatArg::Str(s1), FormatArg::Str(s2), FormatArg::Str(s3)] => {
+                    crate::upcalls::reovim_upcall_l3_smsg_sss(fmt, s1, s2, s3)
+                }
+                [FormatArg::Str(s1), FormatArg::Unsigned(n)] => {
+                    crate::upcalls::reovim_upcall_l3_smsg_su(fmt, s1, n)
+                }
+                [
+                    FormatArg::Str(s1),
+                    FormatArg::Unsigned(n),
+                    FormatArg::Str(s2),
+                ] => crate::upcalls::reovim_upcall_l3_smsg_sus(fmt, s1, n, s2),
+                _ => {}
+            }
+        }
+    }
     let s = FormatArg::Str;
     let u = |v: i32| FormatArg::Unsigned(v as u64);
     unsafe {
@@ -425,13 +484,13 @@ unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8) {
         }
     }
 }
-pub(super) unsafe fn eq(s: *const u8, name: &CStr) -> bool {
+pub unsafe fn eq(s: *const u8, name: &CStr) -> bool {
     unsafe { strcmp(s, name.as_ptr().cast()) == 0 }
 }
 unsafe fn cat(dst: *mut u8, src: *const u8) {
     unsafe { ptr::copy_nonoverlapping(src, dst.add(strlen(dst)), strlen(src) + 1) }
 }
-pub(super) unsafe fn save(spin: *mut c_void, s: *const u8) -> *mut u8 {
+pub unsafe fn save(spin: *mut c_void, s: *const u8) -> *mut u8 {
     unsafe {
         let size = strlen(s) + 1;
         let p = wordtree::room(spin, size, false);
@@ -439,10 +498,10 @@ pub(super) unsafe fn save(spin: *mut c_void, s: *const u8) -> *mut u8 {
         p
     }
 }
-pub(super) unsafe fn empty(hi: *const HashItem) -> bool {
+pub unsafe fn empty(hi: *const HashItem) -> bool {
     unsafe { (*hi).key.is_null() || (*hi).key == &raw const hash_removed }
 }
-pub(super) unsafe fn non_ascii(s: *const u8) -> bool {
+pub unsafe fn non_ascii(s: *const u8) -> bool {
     unsafe {
         if !s.is_null() {
             let mut p = s;
@@ -484,7 +543,7 @@ unsafe fn str_equal(s1: *const u8, s2: *const u8) -> bool {
 unsafe fn sal_bool(s: *const u8) -> bool {
     unsafe { eq(s, c"1") || eq(s, c"true") }
 }
-pub(super) unsafe fn get_item(flagtype: i32, pp: *mut *mut u8) -> u32 {
+pub unsafe fn get_item(flagtype: i32, pp: *mut *mut u8) -> u32 {
     unsafe {
         let mut res;
         if flagtype == AFT_NUM {
@@ -529,11 +588,11 @@ unsafe fn item_flag(flagtype: i32, item: *mut u8, fname: *const u8, lnum: i32) -
         res
     }
 }
-pub(super) unsafe fn in_list(flagtype: i32, afflist: *mut u8, flag: u32) -> bool {
+pub unsafe fn in_list(flagtype: i32, afflist: *mut u8, flag: u32) -> bool {
     unsafe {
         match flagtype {
             AFT_CHAR => {
-                return !crate::text_unicode::reovim_text_strchr(afflist, flag as i32).is_null();
+                return !text_unicode::reovim_text_strchr(afflist, flag as i32).is_null();
             }
             AFT_CAPLONG | AFT_LONG => {
                 let mut p = afflist;
@@ -621,8 +680,7 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
         let mut tp = out.add(strlen(out));
         let mut p = flags;
         while *p != 0 {
-            if !crate::text_unicode::reovim_text_strchr(c"/?*+[]".as_ptr().cast(), i32::from(*p))
-                .is_null()
+            if !text_unicode::reovim_text_strchr(c"/?*+[]".as_ptr().cast(), i32::from(*p)).is_null()
             {
                 *tp = *p;
                 tp = tp.add(1);
@@ -649,18 +707,15 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
                             renumber(spin);
                             next = *comp;
                             *comp -= 1;
-                            if crate::text_unicode::reovim_text_strchr(
-                                c"/?*+[]\\-^".as_ptr().cast(),
-                                next,
-                            )
-                            .is_null()
+                            if text_unicode::reovim_text_strchr(c"/?*+[]\\-^".as_ptr().cast(), next)
+                                .is_null()
                             {
                                 break;
                             }
                         }
                         id = next;
                         (*ci).new_id = id;
-                        crate::hashtab::reovim_hash_add(
+                        hashtab::reovim_hash_add(
                             &mut (*aff).comp,
                             (*ci).key.as_mut_ptr(),
                             hash_host() as *const _,
@@ -680,9 +735,8 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
 unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *const u8) {
     unsafe {
         let mut word = [0u8; MAXWLEN];
-        let ftp: *mut FromTo =
-            crate::garray::ga_append_via_ptr(gap, mem::size_of::<FromTo>()).cast();
-        super::characters::reovim_spell_casefold(
+        let ftp: *mut FromTo = garray::ga_append_via_ptr(gap, mem::size_of::<FromTo>()).cast();
+        characters::reovim_spell_casefold(
             *curwin_ptr(),
             from,
             strlen(from) as i32,
@@ -690,7 +744,7 @@ unsafe fn add_fromto(spin: *mut c_void, gap: *mut GArray, from: *const u8, to: *
             MAXWLEN as i32,
         );
         (*ftp).from = save(spin, word.as_ptr());
-        super::characters::reovim_spell_casefold(
+        characters::reovim_spell_casefold(
             *curwin_ptr(),
             to,
             strlen(to) as i32,
@@ -744,11 +798,11 @@ unsafe fn underscores(s: *mut u8) {
             if *p == b'_' {
                 *p = b' ';
             }
-            p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
+            p = p.add(utfc_ptr2len(p) as usize);
         }
     }
 }
-pub(super) unsafe fn free_aff(aff: *mut AffFile) {
+pub unsafe fn free_aff(aff: *mut AffFile) {
     unsafe {
         allocation::reovim_xfree((*aff).enc.cast(), &raw const reovim_allocation_host);
         for ht in [
@@ -770,13 +824,13 @@ pub(super) unsafe fn free_aff(aff: *mut AffFile) {
             }
         }
         let hashes = hash_host() as *const _;
-        crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).pref), hashes);
-        crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).suff), hashes);
-        crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).comp), hashes);
+        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).pref), hashes);
+        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).suff), hashes);
+        hashtab::reovim_hash_clear(ptr::addr_of_mut!((*aff).comp), hashes);
     }
 }
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
-pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
+pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
     unsafe {
         let allocator = &raw const reovim_allocation_host;
         let mut rline = [0u8; MAXLINELEN];
@@ -796,7 +850,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         let mut sofofrom: *mut u8 = ptr::null_mut();
         let mut sofoto: *mut u8 = ptr::null_mut();
 
-        let fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
+        let fd = os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
             message(M_NOTOPEN, fname, 0, ptr::null());
             return ptr::null_mut();
@@ -820,10 +874,8 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         hashtab::reovim_hash_init(ptr::addr_of_mut!((*aff).suff));
         hashtab::reovim_hash_init(ptr::addr_of_mut!((*aff).comp));
 
-        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
-            && !*got_int_ptr()
-        {
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+        while !vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr() {
+            line_breakcheck();
             lnum += 1;
             if rline[0] == b'#' {
                 continue;
@@ -880,10 +932,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             let is_prefix = *items[0] == b'P';
 
             if rule(c"SET", 2) && (*aff).enc.is_null() {
-                (*aff).enc = crate::value::mbyte::reovim_enc_canonize(
-                    items[1],
-                    &raw const reovim_mbyte_host,
-                );
+                (*aff).enc = enc_canonize(items[1]);
                 if !ascii && reovim_spell_affix_conv_setup_failed(spin, (*aff).enc) {
                     message(M_CONV_UNSUPPORTED, fname, 0, (*aff).enc);
                 }
@@ -1026,7 +1075,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     i += 2;
                 }
                 if i >= (*gap).len {
-                    crate::garray::ga_grow(gap, 2);
+                    garray::ga_grow(gap, 2);
                     for item in [items[1], items[2]] {
                         let data = (*gap).data.cast::<*mut u8>();
                         *data.add((*gap).len as usize) = save(spin, item);
@@ -1086,11 +1135,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                         message(M_AFFIX_ALSO_USED, fname, lnum, items[1]);
                     }
                     ptr::copy_nonoverlapping(items[1], (*cur).key.as_mut_ptr(), name_len + 1);
-                    crate::hashtab::reovim_hash_add(
-                        tp,
-                        (*cur).key.as_mut_ptr(),
-                        hash_host() as *const _,
-                    );
+                    hashtab::reovim_hash_add(tp, (*cur).key.as_mut_ptr(), hash_host() as *const _);
                     (*cur).combine = combine;
                 }
 
@@ -1140,7 +1185,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 if !eq(items[3], c"0") {
                     (*e).add = save(spin, items[3]);
                     // Flags after a slash belong to the affix itself.
-                    (*e).flags = crate::text_unicode::reovim_text_strchr((*e).add, i32::from(b'/'));
+                    (*e).flags = text_unicode::reovim_text_strchr((*e).add, i32::from(b'/'));
                     if !(*e).flags.is_null() {
                         *(*e).flags = 0;
                         (*e).flags = (*e).flags.add(1);
@@ -1169,32 +1214,22 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                         let mut upper = false;
                         if !(*e).chop.is_null()
                             && !(*e).add.is_null()
-                            && *(*e)
-                                .chop
-                                .add(crate::os_shell::utfc_ptr2len((*e).chop) as usize)
-                                == 0
+                            && *(*e).chop.add(utfc_ptr2len((*e).chop) as usize) == 0
                         {
-                            let c = crate::utf8::reovim_utf_ptr2char((*e).chop);
-                            let c_up = super::characters::capital(c);
+                            let c = utf8::reovim_utf_ptr2char((*e).chop);
+                            let c_up = characters::capital(c);
                             if c_up != c
                                 && ((*e).cond.is_null()
-                                    || crate::utf8::reovim_utf_ptr2char((*e).cond) == c)
+                                    || utf8::reovim_utf_ptr2char((*e).cond) == c)
                             {
                                 let mut p = (*e).add.add(strlen((*e).add));
-                                p = p.sub(
-                                    crate::value::mbyte::reovim_utf_head_off(
-                                        (*e).add,
-                                        p.sub(1),
-                                        &raw const reovim_mbyte_host,
-                                    ) as usize
-                                        + 1,
-                                );
-                                if crate::utf8::reovim_utf_ptr2char(p) == c_up {
+                                p = p.sub(utf_head_off((*e).add, p.sub(1)) as usize + 1);
+                                if utf8::reovim_utf_ptr2char(p) == c_up {
                                     upper = true;
                                     (*e).chop = ptr::null_mut();
                                     *p = 0;
                                     if !(*e).cond.is_null() {
-                                        super::characters::reovim_spell_onecap(
+                                        characters::reovim_spell_onecap(
                                             items[4],
                                             buf.as_mut_ptr(),
                                             true,
@@ -1224,11 +1259,9 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                             }
                             if idx < 0 {
                                 idx = (*gap).len;
-                                let pp: *mut *mut u8 = crate::garray::ga_append_via_ptr(
-                                    gap,
-                                    mem::size_of::<*mut u8>(),
-                                )
-                                .cast();
+                                let pp: *mut *mut u8 =
+                                    garray::ga_append_via_ptr(gap, mem::size_of::<*mut u8>())
+                                        .cast();
                                 *pp = if (*e).cond.is_null() {
                                     ptr::null_mut()
                                 } else {
@@ -1307,14 +1340,14 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     while *p != 0 {
                         let c = char_adv(&mut p);
                         if ((*map).len > 0
-                            && !crate::text_unicode::reovim_text_strchr((*map).data, c).is_null())
-                            || !crate::text_unicode::reovim_text_strchr(p, c).is_null()
+                            && !text_unicode::reovim_text_strchr((*map).data, c).is_null())
+                            || !text_unicode::reovim_text_strchr(p, c).is_null()
                         {
                             message(M_MAP_DUPLICATE, fname, lnum, ptr::null());
                         }
                     }
-                    crate::garray::ga_concat(map, items[1]);
-                    crate::garray::ga_append(map, b'/');
+                    garray::ga_concat(map, items[1]);
+                    garray::ga_append(map, b'/');
                 }
             } else if rule(c"SAL", 3) {
                 if do_sal {
@@ -1344,7 +1377,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                         let size = strlen(*item) + 1;
                         let p: *mut u8 = allocation::reovim_xmalloc(size, allocator).cast();
                         ptr::copy_nonoverlapping(*item, p, size);
-                        crate::hashtab::reovim_hash_add(common, p, hash_host() as *const _);
+                        hashtab::reovim_hash_add(common, p, hash_host() as *const _);
                     }
                 }
             } else {
@@ -1355,7 +1388,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         if fol || low || upp {
             let clear: *mut i32 = at(spin, OFF_SI_CLEAR_CHARTAB);
             if *clear != 0 {
-                super::characters::reovim_spell_table_init();
+                characters::reovim_spell_table_init();
                 *clear = 0;
             }
         }
@@ -1428,7 +1461,7 @@ pub(super) unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         }
 
         allocation::reovim_xfree(pc.cast(), allocator);
-        super::file_read::close_file(fd);
+        fclose(fd);
         aff
     }
 }

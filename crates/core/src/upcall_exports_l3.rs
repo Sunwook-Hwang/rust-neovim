@@ -397,3 +397,191 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_cap(
         }
     }
 }
+
+/// # Safety
+/// Forwards `fileio::vim_fgets` for `reovim-text::spell_affix`.
+#[unsafe(export_name = "reovim_upcall_l3_vim_fgets")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_vim_fgets(
+    buf: *mut u8,
+    size: i32,
+    fp: *mut c_void,
+) -> bool {
+    // SAFETY: caller guarantees `buf` holds `size` bytes and `fp` is a valid `FILE*`.
+    unsafe { crate::fileio::vim_fgets(buf, size, fp) }
+}
+
+/// # Safety
+/// Forwards `reovim_line_breakcheck` for `reovim-text::spell_affix`.
+#[unsafe(export_name = "reovim_upcall_l3_line_breakcheck")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_line_breakcheck() {
+    // SAFETY: global OS input host is live during editor execution.
+    unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
+}
+
+/// # Safety
+/// Forwards `reovim_enc_canonize` for `reovim-text::spell_affix`.
+#[unsafe(export_name = "reovim_upcall_l3_enc_canonize")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_enc_canonize(enc: *const u8) -> *mut u8 {
+    // SAFETY: caller guarantees NUL-terminated `enc`.
+    unsafe {
+        crate::value::mbyte::reovim_enc_canonize(
+            enc.cast_mut(),
+            &raw const crate::value::mbyte::retired::reovim_mbyte_host,
+        )
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_affix_reading` for `reovim-text::spell_affix`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_affix_reading")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_reading(
+    spin: *mut c_void,
+    fname: *const u8,
+) {
+    // SAFETY: caller guarantees valid `spin` and NUL-terminated `fname`.
+    unsafe { crate::spell::retired::reovim_spell_affix_reading(spin, fname) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_affix_conv_active` for `reovim-text::spell_affix`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_affix_conv_active")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_conv_active(
+    spin: *mut c_void,
+) -> bool {
+    // SAFETY: caller guarantees valid `spin`.
+    unsafe { crate::spell::retired::reovim_spell_affix_conv_active(spin) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_affix_convert` for `reovim-text::spell_affix`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_affix_convert")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_convert(
+    spin: *mut c_void,
+    line: *mut u8,
+) -> *mut u8 {
+    // SAFETY: caller guarantees valid `spin` and NUL-terminated `line`.
+    unsafe { crate::spell::retired::reovim_spell_affix_convert(spin, line) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_affix_conv_setup_failed` for `reovim-text::spell_affix`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_affix_conv_setup_failed")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_conv_setup_failed(
+    spin: *mut c_void,
+    enc: *mut u8,
+) -> bool {
+    // SAFETY: caller guarantees valid `spin` and NUL-terminated `enc`.
+    unsafe { crate::spell::retired::reovim_spell_affix_conv_setup_failed(spin, enc) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_affix_conv_fail` for `reovim-text::spell_affix`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_affix_conv_fail")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_affix_conv_fail(spin: *mut c_void) {
+    // SAFETY: caller guarantees valid `spin`.
+    unsafe { crate::spell::retired::reovim_spell_affix_conv_fail(spin) }
+}
+
+/// # Safety
+/// Forwards `message::smsg_bytes` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_smsg_bytes")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_bytes(ptr: *const u8, len: usize) {
+    // SAFETY: caller guarantees `[ptr, ptr + len)` is a valid byte slice.
+    unsafe {
+        crate::message::smsg_bytes(0, core::slice::from_raw_parts(ptr, len));
+    }
+}
+
+/// # Safety
+/// Forwards 1-string `message::smsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_smsg_s")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_s(fmt: *const u8, s1: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated format and string argument.
+    unsafe {
+        crate::message::smsg_fmt(0, fmt, &[crate::message::FormatArg::Str(s1)]);
+    }
+}
+
+/// # Safety
+/// Forwards 2-string `message::smsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_smsg_ss")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_ss(
+    fmt: *const u8,
+    s1: *const u8,
+    s2: *const u8,
+) {
+    // SAFETY: caller guarantees NUL-terminated format and string arguments.
+    unsafe {
+        crate::message::smsg_fmt(
+            0,
+            fmt,
+            &[
+                crate::message::FormatArg::Str(s1),
+                crate::message::FormatArg::Str(s2),
+            ],
+        );
+    }
+}
+
+/// # Safety
+/// Forwards 3-string `message::smsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_smsg_sss")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_sss(
+    fmt: *const u8,
+    s1: *const u8,
+    s2: *const u8,
+    s3: *const u8,
+) {
+    // SAFETY: caller guarantees NUL-terminated format and string arguments.
+    unsafe {
+        crate::message::smsg_fmt(
+            0,
+            fmt,
+            &[
+                crate::message::FormatArg::Str(s1),
+                crate::message::FormatArg::Str(s2),
+                crate::message::FormatArg::Str(s3),
+            ],
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `(str, u64)` `message::smsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_smsg_su")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_su(fmt: *const u8, s1: *const u8, n: u64) {
+    // SAFETY: caller guarantees NUL-terminated format and string argument.
+    unsafe {
+        crate::message::smsg_fmt(
+            0,
+            fmt,
+            &[
+                crate::message::FormatArg::Str(s1),
+                crate::message::FormatArg::Unsigned(n),
+            ],
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `(str, u64, str)` `message::smsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_smsg_sus")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_sus(
+    fmt: *const u8,
+    s1: *const u8,
+    n: u64,
+    s2: *const u8,
+) {
+    // SAFETY: caller guarantees NUL-terminated format and string arguments.
+    unsafe {
+        crate::message::smsg_fmt(
+            0,
+            fmt,
+            &[
+                crate::message::FormatArg::Str(s1),
+                crate::message::FormatArg::Unsigned(n),
+                crate::message::FormatArg::Str(s2),
+            ],
+        );
+    }
+}

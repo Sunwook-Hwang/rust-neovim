@@ -1,5 +1,5 @@
 //! Spell checking owners share the existing Unicode and option contracts.
-pub mod affix;
+pub use reovim_text::spell_affix as affix;
 pub mod builder;
 pub use reovim_text::spell_characters as characters;
 pub mod commands;
