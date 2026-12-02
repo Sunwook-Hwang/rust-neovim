@@ -3,6 +3,8 @@
 
 #[cfg(test)]
 extern crate reovim_lua;
+#[cfg(test)]
+extern crate reovim_ui;
 
 #[cfg(test)]
 #[unsafe(export_name = "reovim_upcall_l9_read_memline_line")]

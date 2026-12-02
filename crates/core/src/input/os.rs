@@ -1,6 +1,6 @@
 //! OS input buffers and polling keep native stream and event ownership.
 #[path = "os_retired.rs"]
-pub(crate) mod retired;
+pub mod retired;
 
 use super::{buffer::BufferHost, state::StateHost};
 use core::{ffi::c_void, ptr};

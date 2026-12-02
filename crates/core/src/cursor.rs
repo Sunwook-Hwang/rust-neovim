@@ -34,7 +34,7 @@ pub(crate) mod hosts {
     }
 }
 pub mod shape;
-pub(crate) mod shape_retired;
+pub mod shape_retired;
 pub mod viewport;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};

@@ -100,8 +100,3 @@ check_upcall_l6g!(reovim_upcall_l6g_terminal_notify_theme, (V, bool));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_buf, (V) -> i32);
 check_upcall_l6g!(reovim_upcall_l6g_terminal_open, (*mut V, V));
 check_upcall_l6g!(reovim_upcall_l6g_terminal_check_refresh, ());
-check_upcall_l6g!(reovim_upcall_l6g_tui_tinput_layout, () -> *const c_void);
-check_upcall_l6g!(reovim_upcall_l6g_tui_enable_extended_underline, (V));
-check_upcall_l6g!(reovim_upcall_l6g_tui_handle_term_mode, (V, i32, i32));
-check_upcall_l6g!(reovim_upcall_l6g_tui_query_bg_color, (V));
-check_upcall_l6g!(reovim_upcall_l6g_tui_set_size, (V, i32, i32));

@@ -113,11 +113,7 @@ pub mod popupmenu;
 
 pub mod message;
 
-pub mod ui_client;
-
 mod terminal;
-mod terminfo;
-mod tui;
 
 mod upcall_checks_l2;
 mod upcall_checks_l2_storage;
@@ -142,9 +138,9 @@ pub(crate) mod upcalls_l5_cursor;
 pub(crate) mod upcalls_l5_edit;
 pub(crate) mod upcalls_l5_input;
 pub(crate) mod upcalls_l6_api;
-pub(crate) mod upcalls_l6_grid;
+pub mod upcalls_l6_grid;
 pub(crate) mod upcalls_l6_screen;
-pub(crate) mod upcalls_l6_ui;
+pub mod upcalls_l6_ui;
 pub mod upcalls_l8_l9;
 
 pub mod tag;

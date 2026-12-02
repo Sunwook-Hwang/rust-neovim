@@ -710,7 +710,7 @@ pub struct Builder {
     pub items: *mut u8,
 }
 
-pub(crate) unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
+pub unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
     unsafe {
         let len = bytes.len();
         let remaining = (*builder).capacity.saturating_sub((*builder).size);
@@ -737,7 +737,7 @@ pub(crate) unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
     }
 }
 
-pub(crate) unsafe fn kv_push_fmt(builder: *mut Builder, args: core::fmt::Arguments<'_>) -> i32 {
+pub unsafe fn kv_push_fmt(builder: *mut Builder, args: core::fmt::Arguments<'_>) -> i32 {
     let text = std::fmt::format(args);
     unsafe { kv_push_bytes(builder, text.as_bytes()) }
 }

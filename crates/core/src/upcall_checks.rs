@@ -1028,3 +1028,106 @@ check_upcall!(
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_DISCARD_PROCESSES,
     unsafe extern "C-unwind" fn()
 );
+
+// L6 `reovim-ui` (`tui` + `ui_client`) link-time upcalls.
+const _: () = {
+    use reovim_state::script::api_object::{ApiArray, ApiError, ApiObject};
+    use reovim_state::upcalls_l6_grid as l6g;
+    use reovim_state::upcalls_l6_ui as l6u;
+    use reovim_state::value::abi_types::UiClientHandler;
+    use reovim_ui::upcall_exports as ui_ex;
+
+    macro_rules! check_upcall_l6_ui {
+        ($name:ident, $mod:ident, $ty:ty) => {
+            let _: $ty = $mod::$name;
+            let _: $ty = ui_ex::$name;
+        };
+    }
+
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_tui_tinput_layout,
+        l6g,
+        unsafe extern "C-unwind" fn() -> *const c_void
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_tui_enable_extended_underline,
+        l6g,
+        unsafe extern "C-unwind" fn(*mut c_void)
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_tui_handle_term_mode,
+        l6g,
+        unsafe extern "C-unwind" fn(*mut c_void, i32, i32)
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_tui_query_bg_color,
+        l6g,
+        unsafe extern "C-unwind" fn(*mut c_void)
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_tui_set_size,
+        l6g,
+        unsafe extern "C-unwind" fn(*mut c_void, i32, i32)
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6g_tui_startup_timeout,
+        l6g,
+        unsafe extern "C-unwind" fn(*mut c_void)
+    );
+
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_cl_free_all_mem,
+        l6u,
+        unsafe extern "C-unwind" fn()
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_cl_ascii_runs_negotiated,
+        l6u,
+        unsafe extern "C-unwind" fn() -> bool
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_cl_attach_to_restarted_server,
+        l6u,
+        unsafe extern "C-unwind" fn()
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_cl_get_redraw_handler,
+        l6u,
+        unsafe extern "C-unwind" fn(*const u8, usize, *mut ApiError) -> UiClientHandler
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_cl_stop,
+        l6u,
+        unsafe extern "C-unwind" fn()
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_cl_run,
+        l6u,
+        unsafe extern "C-unwind" fn() -> !
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_cl_start_server,
+        l6u,
+        unsafe extern "C-unwind" fn(*const u8, usize, *const *const u8) -> u64
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_cl_event_raw_line,
+        l6u,
+        unsafe extern "C-unwind" fn(*mut c_void)
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_is_grid_line_handler,
+        l6u,
+        unsafe extern "C-unwind" fn(*const c_void) -> bool
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_is_redraw_handler,
+        l6u,
+        unsafe extern "C-unwind" fn(*const c_void) -> bool
+    );
+    check_upcall_l6_ui!(
+        reovim_upcall_l6u_handle_ui_client_redraw,
+        l6u,
+        unsafe extern "C-unwind" fn(u64, ApiArray, *mut c_void, *mut ApiError) -> ApiObject
+    );
+};

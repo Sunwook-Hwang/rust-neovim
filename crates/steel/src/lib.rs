@@ -56,3 +56,5 @@ pub mod upcall_exports;
 
 #[cfg(test)]
 extern crate reovim_lua;
+#[cfg(test)]
+extern crate reovim_ui;

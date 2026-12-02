@@ -580,13 +580,13 @@ pub struct AutoCommandSave {
 
 #[repr(C)]
 pub struct CallbackReader {
-    pub(crate) callback: crate::value::Callback,
-    pub(crate) dict: *mut crate::value::Dict,
-    pub(crate) buffer: crate::garray::GArray,
-    pub(crate) eof: bool,
-    pub(crate) buffered: bool,
-    pub(crate) forward_error: bool,
-    pub(crate) kind: *const u8,
+    pub callback: crate::value::Callback,
+    pub dict: *mut crate::value::Dict,
+    pub buffer: crate::garray::GArray,
+    pub eof: bool,
+    pub buffered: bool,
+    pub forward_error: bool,
+    pub kind: *const u8,
 }
 
 #[repr(C)]

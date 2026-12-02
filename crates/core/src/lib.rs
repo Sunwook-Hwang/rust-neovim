@@ -15,5 +15,6 @@ pub use reovim_lua::lua;
 pub use reovim_state::*;
 #[cfg(feature = "steel")]
 pub use reovim_steel::steel;
+pub use reovim_ui::{terminfo, tui, ui_client};
 
 mod upcall_checks;

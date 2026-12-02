@@ -73,7 +73,7 @@ unsafe fn retry_read(name: *const u8, size: &mut usize) -> (*mut u8, i32) {
 }
 
 #[unsafe(export_name = "os_getenv")]
-pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
     unsafe {
         if *name == 0 {
             return ptr::null_mut();

@@ -10,8 +10,8 @@ pub mod runtime;
 pub mod stdpaths;
 #[cfg(windows)]
 pub(crate) use access::reovim_restore_env_var;
-pub(crate) use access::{reovim_env_init, reovim_os_env_exists, reovim_os_unsetenv};
-pub(crate) use access::{reovim_os_getenv, reovim_os_getenv_noalloc};
+pub(crate) use access::{reovim_env_init, reovim_os_unsetenv};
+pub use access::{reovim_os_env_exists, reovim_os_getenv, reovim_os_getenv_noalloc};
 pub(crate) use expand::reovim_expand_env;
 pub(crate) use identity::reovim_os_get_pid;
 pub use reovim_base::environment_users as users;

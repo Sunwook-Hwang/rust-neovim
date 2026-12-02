@@ -35,7 +35,7 @@ pub mod mapping;
 pub mod os;
 pub mod reader;
 pub mod state;
-pub(crate) mod tui;
+pub mod tui;
 use crate::regex::{Match, Prog};
 use core::ffi::{CStr, c_void};
 use core::ptr;

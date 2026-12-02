@@ -7,7 +7,6 @@ use crate::popupmenu as pum;
 use crate::script::api_object::ApiString;
 use crate::statusline as stl;
 use crate::terminal as term;
-use crate::tui::retired as tuir;
 use crate::value::Dict;
 use crate::value::abi_types::{ClickDefinition, GridView, ScreenGrid, TerminalOptions};
 use comp::retired::reovim_compositor_host as CH;
@@ -124,8 +123,3 @@ upcall_export!(
     (),
     term::retired::c_terminal_check_refresh()
 );
-upcall_export!(reovim_upcall_l6g_tui_tinput_layout, () -> *const c_void, (&raw const tuir::reovim_tinput_layout).cast());
-upcall_export!(reovim_upcall_l6g_tui_enable_extended_underline, (tui: *mut c_void), tuir::c_tui_enable_extended_underline(tui.cast()));
-upcall_export!(reovim_upcall_l6g_tui_handle_term_mode, (tui: *mut c_void, mode: i32, state: i32), tuir::c_tui_handle_term_mode(tui.cast(), mode, state));
-upcall_export!(reovim_upcall_l6g_tui_query_bg_color, (tui: *mut c_void), tuir::c_tui_query_bg_color(tui.cast()));
-upcall_export!(reovim_upcall_l6g_tui_set_size, (tui: *mut c_void, width: i32, height: i32), tuir::c_tui_set_size(tui.cast(), width, height));

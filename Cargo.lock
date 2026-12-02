@@ -827,6 +827,7 @@ dependencies = [
  "reovim-steel",
  "reovim-storage",
  "reovim-text",
+ "reovim-ui",
 ]
 
 [[package]]
@@ -846,6 +847,7 @@ dependencies = [
  "reovim-lua",
  "reovim-runtime",
  "reovim-state",
+ "reovim-ui",
 ]
 
 [[package]]
@@ -885,6 +887,7 @@ dependencies = [
  "reovim-lua",
  "reovim-runtime",
  "reovim-state",
+ "reovim-ui",
  "steel-core",
  "xdiff",
  "xxhash-rust",
@@ -903,6 +906,14 @@ name = "reovim-text"
 version = "0.1.0"
 dependencies = [
  "reovim-base",
+]
+
+[[package]]
+name = "reovim-ui"
+version = "0.1.0"
+dependencies = [
+ "reovim-base",
+ "reovim-state",
 ]
 
 [[package]]

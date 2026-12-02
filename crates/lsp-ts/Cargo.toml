@@ -14,3 +14,4 @@ reovim-state = { path = "../state" }
 
 [dev-dependencies]
 reovim-lua = { path = "../lua" }
+reovim-ui = { path = "../ui" }

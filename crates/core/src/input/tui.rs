@@ -1,5 +1,5 @@
 //! Translate terminal keyboard and mouse events into Neovim input notation.
-pub(crate) mod stream;
+pub mod stream;
 pub(crate) mod termkey;
 
 use core::{ffi::CStr, ptr};

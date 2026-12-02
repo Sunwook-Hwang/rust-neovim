@@ -48,7 +48,7 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
     }
 }
 
-pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
+pub unsafe extern "C" fn tinput_destroy(input: Input) {
     unsafe {
         let h = tinput_layout();
         legacy::close_handle(input.byte_add(h.timer), None);
@@ -66,7 +66,7 @@ pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
     }
 }
 
-pub(crate) unsafe extern "C" fn tinput_start(input: Input) {
+pub unsafe extern "C" fn tinput_start(input: Input) {
     unsafe {
         rs::reovim_event_rstream_rstream_start(
             input.byte_add(tinput_layout().stream),
@@ -77,7 +77,7 @@ pub(crate) unsafe extern "C" fn tinput_start(input: Input) {
     }
 }
 
-pub(crate) unsafe extern "C" fn tinput_stop(input: Input) {
+pub unsafe extern "C" fn tinput_stop(input: Input) {
     unsafe {
         let h = tinput_layout();
         rs::reovim_event_rstream_rstream_stop(

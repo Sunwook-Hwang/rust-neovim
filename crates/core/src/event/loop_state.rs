@@ -9,10 +9,10 @@ use crate::{
     os_time::reovim_os_hrtime,
 };
 use core::{ffi::c_void, mem, ptr};
-pub(crate) unsafe fn read<T: Copy>(base: *mut c_void, offset: usize) -> T {
+pub unsafe fn read<T: Copy>(base: *mut c_void, offset: usize) -> T {
     unsafe { ptr::read(base.byte_add(offset).cast::<T>()) }
 }
-pub(crate) unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
+pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
     unsafe { ptr::write(base.byte_add(offset).cast::<T>(), value) }
 }
 unsafe fn queue(loop_: *mut c_void, offset: usize) -> *mut q::Queue {
@@ -310,7 +310,7 @@ unsafe fn timer_close(handle: *mut c_void, _h: &Host) {
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const Host) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* host: *const Host) -> $ret {
             unsafe { $kernel($($arg,)* &*host) }
         }
         /// # Safety

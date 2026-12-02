@@ -213,7 +213,7 @@ macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Native watcher/loop layout and static host services are valid; queued callbacks retain their watcher and callback until consumption.
-        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const Host) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* host: *const Host) -> $ret {
             unsafe { $kernel($($arg,)* &*host) }
         }
         /// # Safety

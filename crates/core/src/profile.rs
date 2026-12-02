@@ -471,7 +471,7 @@ pub(crate) mod startup;
 pub(crate) unsafe fn time_finish() {
     unsafe { startup::reovim_startup_finish(crate::runtime::startup_host()) }
 }
-pub(crate) use startup::{StartupHost, reovim_startup_finish, reovim_startup_message};
+pub use startup::{StartupHost, reovim_startup_finish, reovim_startup_message};
 
 /// # Safety
 /// Native script/function tables and profile filename ownership match the host ABI.

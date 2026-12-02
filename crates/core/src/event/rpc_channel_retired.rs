@@ -93,7 +93,7 @@ impl Host {
         &raw const reovim_wstream_host
     }
     #[inline(always)]
-    pub(crate) fn main_loop(&self) -> *mut c_void {
+    pub fn main_loop(&self) -> *mut c_void {
         (&raw mut main_loop).cast()
     }
     #[inline(always)]

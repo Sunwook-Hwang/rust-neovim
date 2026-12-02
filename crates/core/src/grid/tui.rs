@@ -4,21 +4,21 @@ use core::{ptr, slice};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(crate) struct Cell {
-    pub(crate) data: u32,
-    pub(crate) attr: i32,
+pub struct Cell {
+    pub data: u32,
+    pub attr: i32,
 }
 
 #[repr(C)]
-pub(crate) struct Grid {
-    pub(crate) row: i32,
-    pub(crate) col: i32,
-    pub(crate) width: i32,
-    pub(crate) height: i32,
-    pub(crate) cells: *mut *mut Cell,
+pub struct Grid {
+    pub row: i32,
+    pub col: i32,
+    pub width: i32,
+    pub height: i32,
+    pub cells: *mut *mut Cell,
 }
 
-pub(crate) unsafe extern "C" fn ugrid_init(grid: *mut Grid) {
+pub unsafe extern "C" fn ugrid_init(grid: *mut Grid) {
     // The caller may supply uninitialized storage. Only initialize the row table.
     unsafe { (&raw mut (*grid).cells).write(ptr::null_mut()) };
 }
@@ -35,11 +35,11 @@ unsafe fn destroy_cells(grid: *mut Grid) {
     }
 }
 
-pub(crate) unsafe extern "C" fn ugrid_free(grid: *mut Grid) {
+pub unsafe extern "C" fn ugrid_free(grid: *mut Grid) {
     unsafe { destroy_cells(grid) };
 }
 
-pub(crate) unsafe extern "C" fn ugrid_resize(grid: *mut Grid, width: i32, height: i32) {
+pub unsafe extern "C" fn ugrid_resize(grid: *mut Grid, width: i32, height: i32) {
     unsafe {
         destroy_cells(grid);
         (*grid).cells = xmalloc(height as usize * size_of::<*mut Cell>()).cast();
@@ -73,11 +73,11 @@ unsafe fn clear_region(
     }
 }
 
-pub(crate) unsafe extern "C" fn ugrid_clear(grid: *mut Grid) {
+pub unsafe extern "C" fn ugrid_clear(grid: *mut Grid) {
     unsafe { clear_region(grid, 0..(*grid).height, 0, (*grid).width, 0) };
 }
 
-pub(crate) unsafe extern "C" fn ugrid_clear_chunk(
+pub unsafe extern "C" fn ugrid_clear_chunk(
     grid: *mut Grid,
     row: i32,
     col: i32,
@@ -87,7 +87,7 @@ pub(crate) unsafe extern "C" fn ugrid_clear_chunk(
     unsafe { clear_region(grid, row..row + 1, col, endcol, attr) };
 }
 
-pub(crate) unsafe extern "C" fn ugrid_scroll(
+pub unsafe extern "C" fn ugrid_scroll(
     grid: *mut Grid,
     top: i32,
     bot: i32,

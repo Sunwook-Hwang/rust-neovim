@@ -26,9 +26,25 @@ use crate::{
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString},
     event::unpacker::Handler,
     startup::globals_retired::{e_textlock, textlock},
-    ui_client::retired::handle_ui_client_redraw,
 };
 use core::ffi::c_void;
+
+pub unsafe extern "C" fn handle_ui_client_redraw(
+    channel_id: u64,
+    args: ApiArray,
+    arena: *mut Arena,
+    error: *mut ApiError,
+) -> ApiObject {
+    // SAFETY: Caller obeys RPC dispatch ABI; link-time upcall target verified in `upcall_checks`.
+    unsafe {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_handle_ui_client_redraw(
+            channel_id,
+            args,
+            arena.cast(),
+            error,
+        )
+    }
+}
 
 #[repr(transparent)]
 pub struct SyncKeyTable<const N: usize>(pub [Key; N]);

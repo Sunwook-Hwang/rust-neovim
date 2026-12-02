@@ -1,20 +1,15 @@
 //! L6 (`ui` and `ui_client`) link-time downcall shims for L1–L5 (`upcalls_l6_ui.rs`).
-use crate::script::api_object::{ApiArray, ApiError, ApiObject, ApiString, HlAttrs};
+use crate::script::api_object::{ApiArray, ApiObject, ApiString, HlAttrs};
 use crate::ui as u;
 use crate::ui::retired as ur;
 use crate::ui::retired::reovim_ui_host as UH;
-use crate::ui_client as uc;
-use crate::ui_client::retired as ucr;
-use crate::value::abi_types::{ScreenGrid, UiClientHandler};
+use crate::value::abi_types::ScreenGrid;
 use core::ffi::c_void;
 type S = ApiString;
 type A = ApiArray;
 type O = ApiObject;
 type G = *mut ScreenGrid;
 type CV = *const c_void;
-type V = *mut c_void;
-type E = *mut ApiError;
-type U = *const u8;
 type B = bool;
 type I = i64;
 type N = i32;
@@ -132,21 +127,3 @@ e!(
     (),
     u::reovim_ui_free_all_mem(&raw const UH)
 );
-e!(
-    reovim_upcall_l6u_cl_free_all_mem,
-    (),
-    uc::reovim_ui_client_free_all_mem(&raw const ucr::reovim_ui_client_host)
-);
-e!(reovim_upcall_l6u_cl_ascii_runs_negotiated, () -> B, uc::ascii_runs_negotiated());
-e!(
-    reovim_upcall_l6u_cl_attach_to_restarted_server,
-    (),
-    ucr::ui_client_attach_to_restarted_server()
-);
-e!(reovim_upcall_l6u_cl_get_redraw_handler, (a: U, b: usize, c: E) -> UiClientHandler, ucr::ui_client_get_redraw_handler(a, b, c));
-e!(reovim_upcall_l6u_cl_stop, (), ucr::ui_client_stop());
-e!(reovim_upcall_l6u_cl_run, () -> !, ucr::ui_client_run());
-e!(reovim_upcall_l6u_cl_start_server, (a: U, b: usize, c: *const U) -> u64, ucr::ui_client_start_server(a, b, c));
-e!(reovim_upcall_l6u_cl_event_raw_line, (a: V), ucr::ui_client_event_raw_line(a.cast()));
-e!(reovim_upcall_l6u_is_grid_line_handler, (a: CV) -> B, core::ptr::eq(a, ucr::ui_client_event_grid_line as *const () as CV));
-e!(reovim_upcall_l6u_is_redraw_handler, (a: CV) -> B, core::ptr::eq(a, ucr::handle_ui_client_redraw as *const () as CV));

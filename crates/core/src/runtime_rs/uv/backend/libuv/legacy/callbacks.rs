@@ -40,7 +40,7 @@ trampoline!(socket_connection(handle: *mut c_void, status: i32) => crate::event:
 trampoline!(socket_closed(handle: *mut c_void) => crate::event::socket::handle_socket_closed);
 trampoline!(socket_connect_complete(req: *mut c_void, status: i32) => crate::event::socket::handle_socket_connect_complete);
 trampoline!(socket_retry_closed(handle: *mut c_void) => crate::event::socket::handle_socket_retry_closed);
-trampoline!(tui_startup_timeout(timer: *mut c_void) => crate::tui::handle_tui_startup_timeout);
+trampoline!(tui_startup_timeout(timer: *mut c_void) => crate::upcalls_l6_grid::reovim_upcall_l6g_tui_startup_timeout);
 trampoline!(tui_input_timeout(timer: *mut c_void) => crate::input::tui::stream::controller::handle_tui_input_timeout);
 trampoline!(tui_bg_query_timeout(timer: *mut c_void) => crate::input::tui::stream::replies::handle_tui_bg_query_timeout);
 #[cfg(unix)]

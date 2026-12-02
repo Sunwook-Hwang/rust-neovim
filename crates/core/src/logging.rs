@@ -82,7 +82,7 @@ pub unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str> {
     }
 }
 
-pub(crate) unsafe fn log_cstr(
+pub unsafe fn log_cstr(
     level: i32,
     context: *const u8,
     function: &CStr,
@@ -102,7 +102,7 @@ pub(crate) unsafe fn log_cstr(
     }
 }
 
-pub(crate) unsafe fn log_fmt(
+pub unsafe fn log_fmt(
     level: i32,
     context: *const u8,
     function: &CStr,

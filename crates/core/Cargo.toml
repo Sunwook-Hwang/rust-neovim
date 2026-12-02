@@ -28,6 +28,7 @@ reovim-lsp-ts = { path = "../lsp-ts" }
 reovim-runtime = { path = "../runtime" }
 reovim-lua = { path = "../lua" }
 reovim-state = { path = "../state" }
+reovim-ui = { path = "../ui" }
 reovim-storage = { path = "../storage" }
 reovim-text = { path = "../text" }
 mimalloc = { version = "0.1.48", default-features = false, optional = true }

@@ -230,7 +230,7 @@ unsafe fn schar_get_first_byte(sc: u32, _h: &Host) -> i8 {
         }
     }
 }
-pub(crate) fn schar_get_ascii(sc: u32) -> i8 {
+pub fn schar_get_ascii(sc: u32) -> i8 {
     let b = sc.to_ne_bytes();
     if b[0] < 128 && b[1..] == [0, 0, 0] {
         b[0] as i8
@@ -891,7 +891,7 @@ unsafe fn grid_clear(
     }
 }
 #[path = "abi.rs"]
-pub(crate) mod abi;
+pub mod abi;
 pub(crate) unsafe fn schar_cells(sc: u32, h: &Host) -> i32 {
     unsafe {
         if schar_get_ascii(sc) != 0 || sc == 0 {

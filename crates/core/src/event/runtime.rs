@@ -1,7 +1,7 @@
 //! Editor event loop and watcher metadata.
 pub type Host = u8;
 
-pub(crate) const LOOP_EVENTS: usize = 1072;
+pub const LOOP_EVENTS: usize = 1072;
 pub(crate) const LOOP_THREAD_EVENTS: usize = 1080;
 pub(crate) const LOOP_FAST_EVENTS: usize = 1088;
 pub(crate) const CHILDREN_SIZE: usize = 1096;
@@ -28,20 +28,20 @@ pub(crate) const SIGNAL_CLOSE_CB: usize = 168;
 pub(crate) const SIGNAL_EVENTS: usize = 176;
 pub(crate) const RUN_ONCE: i32 = 1;
 pub(crate) const RUN_NOWAIT: i32 = 2;
-pub(crate) const RUN_DEFAULT: i32 = 0;
+pub const RUN_DEFAULT: i32 = 0;
 pub(crate) const BUSY: i32 = -16;
 pub(crate) const EXITFREE: bool = cfg!(feature = "exitfree");
 
-pub(crate) mod runtime_hf {
+pub mod runtime_hf {
     use crate::allocation::AllocationHost;
 
     #[inline(always)]
-    pub(crate) fn allocation() -> *const AllocationHost {
+    pub fn allocation() -> *const AllocationHost {
         &raw const crate::foundations::memory_retired::reovim_allocation_host
     }
 }
 
 /// The Native descriptor is immutable and static; callbacks do not cache mutable state.
-pub(crate) unsafe fn native_host() -> &'static Host {
+pub unsafe fn native_host() -> &'static Host {
     &super::libuv_proc::retired::reovim_event_runtime_host
 }

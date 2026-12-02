@@ -91,14 +91,73 @@ unsafe extern "C-unwind" {
     pub(crate) fn reovim_upcall_l6u_c_win_viewport(a: I, b: N, c: I, d: I, e: I, f: I, g: I, h: I);
     pub(crate) fn reovim_upcall_l6u_c_win_viewport_margins(a: I, b: N, c: I, d: I, e: I, f: I);
     pub(crate) fn reovim_upcall_l6u_free_all_mem();
-    pub(crate) fn reovim_upcall_l6u_cl_free_all_mem();
-    pub(crate) fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> B;
-    pub(crate) fn reovim_upcall_l6u_cl_attach_to_restarted_server();
-    pub(crate) fn reovim_upcall_l6u_cl_get_redraw_handler(a: U, b: usize, c: E) -> UiClientHandler;
-    pub(crate) fn reovim_upcall_l6u_cl_stop();
-    pub(crate) fn reovim_upcall_l6u_cl_run() -> !;
-    pub(crate) fn reovim_upcall_l6u_cl_start_server(a: U, b: usize, c: *const U) -> u64;
-    pub(crate) fn reovim_upcall_l6u_cl_event_raw_line(a: V);
-    pub(crate) fn reovim_upcall_l6u_is_grid_line_handler(a: CV) -> B;
-    pub(crate) fn reovim_upcall_l6u_is_redraw_handler(a: CV) -> B;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_cl_free_all_mem();
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> B;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_cl_attach_to_restarted_server();
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_cl_get_redraw_handler(a: U, b: usize, c: E) -> UiClientHandler;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_cl_stop();
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_cl_run() -> !;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_cl_start_server(a: U, b: usize, c: *const U) -> u64;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_cl_event_raw_line(a: V);
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_is_grid_line_handler(a: CV) -> B;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_is_redraw_handler(a: CV) -> B;
+    #[cfg(not(test))]
+    pub fn reovim_upcall_l6u_handle_ui_client_redraw(a: u64, b: A, c: V, d: E) -> O;
+}
+
+#[cfg(test)]
+pub use ui_client_test_stubs::*;
+
+#[cfg(test)]
+#[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
+mod ui_client_test_stubs {
+    use super::*;
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> B {
+        false
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_attach_to_restarted_server() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_get_redraw_handler(
+        _: U,
+        _: usize,
+        _: E,
+    ) -> UiClientHandler {
+        unreachable!("reovim-ui not linked in reovim-state --lib unit tests")
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_stop() {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_run() -> ! {
+        unreachable!("reovim-ui not linked in reovim-state --lib unit tests")
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_start_server(
+        _: U,
+        _: usize,
+        _: *const U,
+    ) -> u64 {
+        0
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_event_raw_line(_: V) {}
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(_: CV) -> B {
+        false
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_redraw_handler(_: CV) -> B {
+        false
+    }
+    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_handle_ui_client_redraw(
+        _: u64,
+        _: A,
+        _: V,
+        _: E,
+    ) -> O {
+        unreachable!("reovim-ui not linked in reovim-state --lib unit tests")
+    }
 }

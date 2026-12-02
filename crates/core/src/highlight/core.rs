@@ -27,7 +27,7 @@ pub(crate) fn hl_table_epoch() -> u64 {
 pub mod abi;
 pub mod dictionary;
 pub mod namespace;
-pub(crate) mod retired;
+pub mod retired;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Entry {

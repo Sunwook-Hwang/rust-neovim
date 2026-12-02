@@ -20,3 +20,4 @@ xdiff = { path = "../xdiff" }
 
 [dev-dependencies]
 reovim-lua = { path = "../lua" }
+reovim-ui = { path = "../ui" }

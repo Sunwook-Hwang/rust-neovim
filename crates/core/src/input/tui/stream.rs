@@ -1,7 +1,7 @@
 //! Route raw terminal chunks through focus, bracketed paste, or libtermkey.
-pub(crate) mod controller;
+pub mod controller;
 pub(crate) mod replies;
-pub(crate) use controller::{tinput_destroy, tinput_start, tinput_stop};
+pub use controller::{tinput_destroy, tinput_start, tinput_stop};
 
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::event::rpc_channel::retired::reovim_rpc_channel_host;
@@ -53,7 +53,7 @@ unsafe fn tinput_layout() -> &'static Layout {
     unsafe { &*crate::upcalls_l6_grid::reovim_upcall_l6g_tui_tinput_layout().cast::<Layout>() }
 }
 
-pub(crate) fn boolean(n: bool) -> ApiObject {
+pub fn boolean(n: bool) -> ApiObject {
     ApiObject {
         kind: 1,
         data: ApiData { boolean: n },
@@ -65,7 +65,7 @@ fn integer(n: i64) -> ApiObject {
         data: ApiData { integer: n },
     }
 }
-pub(crate) fn string(data: *const u8, size: usize) -> ApiObject {
+pub fn string(data: *const u8, size: usize) -> ApiObject {
     ApiObject {
         kind: 4,
         data: ApiData {
@@ -76,7 +76,7 @@ pub(crate) fn string(data: *const u8, size: usize) -> ApiObject {
         },
     }
 }
-pub(crate) unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
+pub unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
     let array = ApiArray {
         size: args.len(),
         capacity: args.len(),
