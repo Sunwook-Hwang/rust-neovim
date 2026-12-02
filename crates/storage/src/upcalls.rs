@@ -18,8 +18,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_mf_read_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
     /// `write_eintr` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_write_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
-    /// `os_open` callback for `memfile`.
-    pub fn reovim_upcall_l2_mf_os_open(path: *const u8, flags: i32, mode: i32) -> i32;
     /// `os_fsync` callback for `memfile`.
     pub fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32;
     /// `os_remove` callback for `memfile`.
@@ -100,32 +98,20 @@ unsafe extern "C-unwind" {
         line_count: *mut i32,
         is_binary: *mut bool,
     );
-    pub fn reovim_upcall_l2_fs_os_close(fd: i32) -> i32;
-    pub fn reovim_upcall_l2_fs_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32;
-    pub fn reovim_upcall_l2_fs_os_read(
-        fd: i32,
-        eof: *mut bool,
-        buf: *mut u8,
-        len: usize,
-        nonblocking: bool,
-        errno: *mut i32,
-    ) -> isize;
-    pub fn reovim_upcall_l2_fs_os_write(
-        fd: i32,
-        buf: *const u8,
-        len: usize,
-        nonblocking: bool,
-        errno: *mut i32,
-    ) -> isize;
-    #[cfg(unix)]
-    pub fn reovim_upcall_l2_fs_os_readv(
-        fd: i32,
-        eof: *mut bool,
-        iov: *mut reovim_base::libc_ext::Iovec,
-        count: usize,
-        nonblocking: bool,
-        errno: *mut i32,
-    ) -> isize;
     pub fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8, mode: i32) -> i32;
     pub fn reovim_upcall_l2_fs_stdin_fd() -> i32;
+    pub fn reovim_upcall_l2_fs_uv_open(path: *const u8, flags: i32, mode: i32) -> i32;
+    pub fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32;
+    pub fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32;
+    #[cfg(unix)]
+    pub fn reovim_upcall_l2_fs_log_cloexec_err(
+        level: i32,
+        prefix: *const u8,
+        prefix_len: usize,
+        fd: i32,
+        saved_errno: i32,
+        line: u32,
+    );
+    #[cfg(windows)]
+    pub fn reovim_upcall_l2_fs_replace_stdin_to_conin();
 }

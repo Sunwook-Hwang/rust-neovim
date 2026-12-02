@@ -52,6 +52,7 @@ pub mod fileio_read_decode;
 pub mod fileio_read_lines;
 pub mod fileio_stdio;
 pub mod filesystem_buffered;
+pub mod filesystem_descriptors;
 pub mod highlight_init_tables;
 pub mod linematch;
 pub mod marktree;

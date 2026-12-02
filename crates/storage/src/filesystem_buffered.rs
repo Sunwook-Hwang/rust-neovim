@@ -1,62 +1,18 @@
 //! Buffered reads and writes over Neovim-owned descriptors and borrowed byte buffers.
-use crate::memfile::reovim_memfile_host;
 #[cfg(unix)]
-use crate::upcalls::reovim_upcall_l2_fs_os_readv as reovim_os_readv;
+use crate::filesystem_descriptors::{Iovec, reovim_os_readv};
+use crate::filesystem_descriptors::{
+    reovim_fs_io, reovim_os_close, reovim_os_open, reovim_os_open_stdin_fd, reovim_os_read,
+    reovim_os_write,
+};
+use crate::memfile::reovim_memfile_host;
 use crate::upcalls::{
-    reovim_upcall_l2_fs_os_close as reovim_os_close,
     reovim_upcall_l2_fs_os_file_mkdir as os_file_mkdir,
-    reovim_upcall_l2_fs_os_open_stdin_fd as reovim_os_open_stdin_fd,
-    reovim_upcall_l2_fs_os_read as reovim_os_read, reovim_upcall_l2_fs_os_write as reovim_os_write,
     reovim_upcall_l2_fs_stdin_fd as stdin_fd_val,
     reovim_upcall_l2_mf_os_fsync as reovim_os_fsync_fd,
-    reovim_upcall_l2_mf_os_open as reovim_os_open,
 };
 use core::ptr;
 use reovim_base::allocation::{reovim_alloc_block, reovim_free_block};
-#[cfg(unix)]
-use reovim_base::libc_ext::Iovec;
-
-struct IoFlags {
-    read_only: i32,
-    write_only: i32,
-    create: i32,
-    truncate: i32,
-    append: i32,
-}
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "dragonfly",
-    target_os = "openbsd",
-    target_os = "netbsd",
-))]
-const FS_IO_FLAGS: IoFlags = IoFlags {
-    read_only: 0,
-    write_only: 1,
-    create: 0x0200,
-    truncate: 0x0400,
-    append: 0x0008,
-};
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-const FS_IO_FLAGS: IoFlags = IoFlags {
-    read_only: 0,
-    write_only: 1,
-    create: 0o100,
-    truncate: 0o1000,
-    append: 0o2000,
-};
-
-#[cfg(windows)]
-const FS_IO_FLAGS: IoFlags = IoFlags {
-    read_only: 0,
-    write_only: 1,
-    create: 0x0100,
-    truncate: 0x0200,
-    append: 0x0008,
-};
 
 #[cfg(unix)]
 const UV_EINVAL: i32 = -22;
@@ -172,7 +128,7 @@ unsafe extern "C" fn reovim_file_open(
     mode: i32,
 ) -> i32 {
     unsafe {
-        let io = &FS_IO_FLAGS;
+        let io = &reovim_fs_io;
         let mf = &reovim_memfile_host;
         let o_excl = mf.flags()[1];
         let o_nofollow = mf.flags()[4];

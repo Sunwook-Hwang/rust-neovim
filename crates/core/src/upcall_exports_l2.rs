@@ -28,18 +28,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_write_eintr(
 }
 
 /// # Safety
-/// Forwards `os_open` for `reovim-storage::memfile`.
-#[unsafe(export_name = "reovim_upcall_l2_mf_os_open")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_open(
-    path: *const u8,
-    flags: i32,
-    mode: i32,
-) -> i32 {
-    // SAFETY: caller guarantees NUL-terminated path.
-    unsafe { crate::filesystem::descriptors::reovim_os_open(path, flags, mode) }
-}
-
-/// # Safety
 /// Forwards `os_fsync` for `reovim-storage::memfile`.
 #[unsafe(export_name = "reovim_upcall_l2_mf_os_fsync")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_mf_os_fsync(fd: i32) -> i32 {
@@ -350,73 +338,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_decode_context(
 }
 
 /// # Safety
-/// Forwards `filesystem::descriptors::reovim_os_close` for `reovim-storage::filesystem_buffered`.
-#[unsafe(export_name = "reovim_upcall_l2_fs_os_close")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_close(fd: i32) -> i32 {
-    // SAFETY: caller guarantees valid file descriptor `fd`.
-    unsafe { crate::filesystem::descriptors::reovim_os_close(fd) }
-}
-
-/// # Safety
-/// Forwards `reovim_os_open_stdin_fd` for `reovim-storage::filesystem_buffered`.
-#[unsafe(export_name = "reovim_upcall_l2_fs_os_open_stdin_fd")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_open_stdin_fd(
-    saved: i32,
-    stdin_: i32,
-    errno: *mut i32,
-) -> i32 {
-    // SAFETY: caller guarantees writable `errno`.
-    unsafe { crate::filesystem::descriptors::reovim_os_open_stdin_fd(saved, stdin_, errno) }
-}
-
-/// # Safety
-/// Forwards `reovim_os_read` for `reovim-storage::filesystem_buffered`.
-#[unsafe(export_name = "reovim_upcall_l2_fs_os_read")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_read(
-    fd: i32,
-    eof: *mut bool,
-    buf: *mut u8,
-    len: usize,
-    nonblocking: bool,
-    errno: *mut i32,
-) -> isize {
-    // SAFETY: caller guarantees valid buffer of `len` bytes and writable `eof`/`errno`.
-    unsafe { crate::filesystem::descriptors::reovim_os_read(fd, eof, buf, len, nonblocking, errno) }
-}
-
-/// # Safety
-/// Forwards `reovim_os_write` for `reovim-storage::filesystem_buffered`.
-#[unsafe(export_name = "reovim_upcall_l2_fs_os_write")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_write(
-    fd: i32,
-    buf: *const u8,
-    len: usize,
-    nonblocking: bool,
-    errno: *mut i32,
-) -> isize {
-    // SAFETY: caller guarantees readable buffer of `len` bytes and writable `errno`.
-    unsafe { crate::filesystem::descriptors::reovim_os_write(fd, buf, len, nonblocking, errno) }
-}
-
-/// # Safety
-/// Forwards `reovim_os_readv` for `reovim-storage::filesystem_buffered`.
-#[cfg(unix)]
-#[unsafe(export_name = "reovim_upcall_l2_fs_os_readv")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_readv(
-    fd: i32,
-    eof: *mut bool,
-    iov: *mut reovim_base::libc_ext::Iovec,
-    count: usize,
-    nonblocking: bool,
-    errno: *mut i32,
-) -> isize {
-    // SAFETY: caller guarantees valid `iov` array of `count` entries and writable `eof`/`errno`.
-    unsafe {
-        crate::filesystem::descriptors::reovim_os_readv(fd, eof, iov, count, nonblocking, errno)
-    }
-}
-
-/// # Safety
 /// Forwards `filesystem::operations::os_file_mkdir` for `reovim-storage::filesystem_buffered`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_os_file_mkdir")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
@@ -425,9 +346,80 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8,
 }
 
 /// # Safety
-/// Reads the global `stdin_fd` value for `reovim-storage::filesystem_buffered`.
+/// Reads the global `stdin_fd` value for `reovim-storage::filesystem_{buffered,descriptors}`.
 #[unsafe(export_name = "reovim_upcall_l2_fs_stdin_fd")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_stdin_fd() -> i32 {
     // SAFETY: `stdin_fd` is a static global `i32`.
     unsafe { *(&raw const crate::startup::globals_retired::stdin_fd).cast::<i32>() }
+}
+
+/// # Safety
+/// Forwards `uv::fs::open` for `reovim-storage::filesystem_descriptors`.
+#[unsafe(export_name = "reovim_upcall_l2_fs_uv_open")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_uv_open(
+    path: *const u8,
+    flags: i32,
+    mode: i32,
+) -> i32 {
+    // SAFETY: caller guarantees non-null NUL-terminated `path`.
+    unsafe {
+        crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::open(
+            core::ffi::CStr::from_ptr(path.cast()),
+            flags,
+            mode,
+        ))
+    }
+}
+
+/// # Safety
+/// Forwards `uv::fs::close` for `reovim-storage::filesystem_descriptors`.
+#[unsafe(export_name = "reovim_upcall_l2_fs_uv_close")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_uv_close(fd: i32) -> i32 {
+    crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::close(fd))
+}
+
+/// # Safety
+/// Forwards `UvError::from_sys_error` for `reovim-storage::filesystem_descriptors`.
+#[unsafe(export_name = "reovim_upcall_l2_fs_uv_from_sys_error")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_uv_from_sys_error(error: i32) -> i32 {
+    crate::runtime_rs::uv::error::UvError::from_sys_error(error).0
+}
+
+/// # Safety
+/// Logs a `os_set_cloexec` failure for `reovim-storage::filesystem_descriptors`.
+#[cfg(unix)]
+#[unsafe(export_name = "reovim_upcall_l2_fs_log_cloexec_err")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_log_cloexec_err(
+    level: i32,
+    prefix: *const u8,
+    prefix_len: usize,
+    fd: i32,
+    saved_errno: i32,
+    line: u32,
+) {
+    // SAFETY: caller passes a valid UTF-8 slice `(prefix, prefix_len)` and valid errno.
+    unsafe {
+        let prefix_str =
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(prefix, prefix_len));
+        crate::logging::log_fmt(
+            level,
+            core::ptr::null(),
+            c"os_set_cloexec",
+            line,
+            true,
+            format_args!(
+                "{prefix_str} {fd}: {}",
+                crate::logging::cstr_lossy(crate::ffi::libc_ext::strerror(saved_errno)),
+            ),
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `os_win_console::reovim_os_replace_stdin_to_conin` on Windows.
+#[cfg(windows)]
+#[unsafe(export_name = "reovim_upcall_l2_fs_replace_stdin_to_conin")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l2_fs_replace_stdin_to_conin() {
+    // SAFETY: called during stdin duplication on Windows.
+    unsafe { crate::os_win_console::reovim_os_replace_stdin_to_conin() }
 }

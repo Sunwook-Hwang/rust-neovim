@@ -1,19 +1,31 @@
 //! File descriptors and synchronous stream reads and writes.
-use super::reovim_fs_modes;
-use crate::runtime_rs::uv::{error::UvError, fs};
+#[cfg(unix)]
+use crate::upcalls::reovim_upcall_l2_fs_log_cloexec_err as log_cloexec_err;
+#[cfg(windows)]
+use crate::upcalls::reovim_upcall_l2_fs_replace_stdin_to_conin as replace_stdin_to_conin;
+use crate::upcalls::{
+    reovim_upcall_l2_fs_stdin_fd as stdin_fd_val, reovim_upcall_l2_fs_uv_close as uv_close,
+    reovim_upcall_l2_fs_uv_from_sys_error as uv_from_sys_error,
+    reovim_upcall_l2_fs_uv_open as uv_open,
+};
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
 
+#[cfg(unix)]
+const UV_EINVAL: i32 = -22;
+#[cfg(windows)]
+const UV_EINVAL: i32 = -4071;
+
 #[repr(C)]
-pub(super) struct IoConstants {
-    pub(super) read_only: i32,
-    pub(super) write_only: i32,
-    pub(super) read_write: i32,
-    pub(super) create: i32,
-    pub(super) truncate: i32,
-    pub(super) append: i32,
+pub struct IoConstants {
+    pub read_only: i32,
+    pub write_only: i32,
+    pub read_write: i32,
+    pub create: i32,
+    pub truncate: i32,
+    pub append: i32,
     binary: i32,
     interrupted: i32,
     again: i32,
@@ -29,7 +41,7 @@ pub(super) struct IoConstants {
     target_os = "dragonfly"
 ))]
 #[allow(non_upper_case_globals)]
-pub(super) static reovim_fs_io: IoConstants = IoConstants {
+pub static reovim_fs_io: IoConstants = IoConstants {
     read_only: 0,
     write_only: 1,
     read_write: 2,
@@ -45,7 +57,7 @@ pub(super) static reovim_fs_io: IoConstants = IoConstants {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[allow(non_upper_case_globals)]
-pub(super) static reovim_fs_io: IoConstants = IoConstants {
+pub static reovim_fs_io: IoConstants = IoConstants {
     read_only: 0,
     write_only: 1,
     read_write: 2,
@@ -61,7 +73,7 @@ pub(super) static reovim_fs_io: IoConstants = IoConstants {
 
 #[cfg(windows)]
 #[allow(non_upper_case_globals)]
-pub(super) static reovim_fs_io: IoConstants = IoConstants {
+pub static reovim_fs_io: IoConstants = IoConstants {
     read_only: 0,
     write_only: 1,
     read_write: 2,
@@ -78,21 +90,21 @@ pub(super) static reovim_fs_io: IoConstants = IoConstants {
 const STDIN_FILENO: i32 = 0;
 
 #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-use crate::ffi::libc_ext::__errno;
+use reovim_base::libc_ext::__errno;
 #[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
+use reovim_base::libc_ext::__errno_location;
 #[cfg(any(
     target_os = "macos",
     target_os = "ios",
     target_os = "freebsd",
     target_os = "dragonfly",
 ))]
-use crate::ffi::libc_ext::__error;
+use reovim_base::libc_ext::__error;
 #[cfg(windows)]
-use crate::ffi::libc_ext::{_errno, _get_osfhandle, _read, _write};
-use crate::ffi::libc_ext::{dup, fdopen};
+use reovim_base::libc_ext::{_errno, _get_osfhandle, _read, _write};
+use reovim_base::libc_ext::{dup, fdopen};
 #[cfg(unix)]
-use crate::ffi::libc_ext::{fcntl, read, readv, strerror, write};
+use reovim_base::libc_ext::{fcntl, read, readv, write};
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -125,8 +137,11 @@ unsafe fn errno_ptr() -> *mut i32 {
 }
 
 #[cfg(windows)]
-pub(crate) unsafe fn translate_sys_error(error: i32) -> i32 {
-    UvError::from_sys_error(error).0
+/// # Safety
+/// Translates a platform system error number into a libuv negative status code.
+pub unsafe fn translate_sys_error(error: i32) -> i32 {
+    // SAFETY: pure error-code conversion upcall.
+    unsafe { uv_from_sys_error(error) }
 }
 
 unsafe fn read_once(fd: i32, buf: *mut u8, len: usize) -> isize {
@@ -151,7 +166,9 @@ unsafe fn write_once(fd: i32, buf: *const u8, len: usize) -> isize {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_fileio_read_eintr(
+/// # Safety
+/// Reads up to `len` bytes from `fd`, retrying on `EINTR`.
+pub unsafe extern "C" fn reovim_fileio_read_eintr(
     fd: i32,
     buf: *mut u8,
     len: usize,
@@ -168,7 +185,9 @@ pub(crate) unsafe extern "C" fn reovim_fileio_read_eintr(
     }
 }
 
-pub(crate) unsafe fn write_eintr(fd: i32, buf: *const u8, len: usize) -> isize {
+/// # Safety
+/// Writes `len` bytes to `fd`, retrying on `EINTR`.
+pub unsafe fn write_eintr(fd: i32, buf: *const u8, len: usize) -> isize {
     unsafe {
         let mut count = 0;
         while count < len {
@@ -185,7 +204,9 @@ pub(crate) unsafe fn write_eintr(fd: i32, buf: *const u8, len: usize) -> isize {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_fileio_write_eintr(
+/// # Safety
+/// Writes `len` bytes to `fd`, retrying on `EINTR` with explicit `eintr` code.
+pub unsafe extern "C" fn reovim_fileio_write_eintr(
     fd: i32,
     buf: *const u8,
     len: usize,
@@ -208,19 +229,26 @@ pub(crate) unsafe extern "C" fn reovim_fileio_write_eintr(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
+/// # Safety
+/// Opens `path` with platform `flags` and `mode`.
+pub unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
+    // SAFETY: when non-null, `path` is a NUL-terminated C string supplied by the caller.
     unsafe {
         if path.is_null() {
-            return reovim_fs_modes.invalid;
+            return UV_EINVAL;
         }
-        // SAFETY: the non-null path is a C string supplied by the caller.
-        UvError::status(fs::open(CStr::from_ptr(path.cast()), flags, mode))
+        uv_open(path, flags, mode)
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
-    UvError::status(fs::close(fd))
+/// # Safety
+/// Closes file descriptor `fd`.
+pub unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
+    // SAFETY: caller supplies a valid file descriptor.
+    unsafe { uv_close(fd) }
 }
-pub(crate) unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
+/// # Safety
+/// Opens `path` as a `FILE*` stream matching `os_fopen`.
+pub unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
     unsafe {
         let f = &reovim_fs_io;
         let bytes = CStr::from_ptr(flags.cast()).to_bytes();
@@ -257,7 +285,7 @@ unsafe fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
             if new >= 0 {
                 return new;
             }
-            let error = UvError::from_sys_error(*errno).0;
+            let error = uv_from_sys_error(*errno);
             *errno = 0;
             if error != reovim_fs_io.interrupted {
                 return error;
@@ -266,34 +294,39 @@ unsafe fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
     }
 }
 
+/// # Safety
+/// Duplicates file descriptor `fd`.
 #[allow(dead_code)]
 pub unsafe extern "C" fn os_dup(fd: i32) -> i32 {
+    // SAFETY: caller supplies a valid file descriptor.
     unsafe { reovim_os_dup(fd, errno_ptr()) }
 }
 
-pub(crate) unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32 {
+/// # Safety
+/// Returns a readable stdin file descriptor, duplicating `stdin_` if `saved <= 0`.
+pub unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32 {
     if saved > 0 {
         return saved;
     }
+    // SAFETY: `errno` is writable; duplicates stdin and replaces console input on Windows.
     unsafe {
         let fd = reovim_os_dup(stdin_, errno);
         #[cfg(windows)]
-        crate::os_win_console::reovim_os_replace_stdin_to_conin();
+        replace_stdin_to_conin();
         fd
     }
 }
 
+/// # Safety
+/// Opens or returns the saved stdin descriptor.
 pub unsafe extern "C" fn os_open_stdin_fd() -> i32 {
-    unsafe {
-        reovim_os_open_stdin_fd(
-            *(&raw const crate::startup::globals_retired::stdin_fd).cast::<i32>(),
-            STDIN_FILENO,
-            errno_ptr(),
-        )
-    }
+    // SAFETY: reads saved `stdin_fd` via L2 upcall and uses thread-local errno pointer.
+    unsafe { reovim_os_open_stdin_fd(stdin_fd_val(), STDIN_FILENO, errno_ptr()) }
 }
 
-pub(crate) unsafe fn reovim_os_set_cloexec(
+/// # Safety
+/// Sets `FD_CLOEXEC` (or clears `HANDLE_FLAG_INHERIT` on Windows) on `fd`.
+pub unsafe fn reovim_os_set_cloexec(
     fd: i32,
     _get: i32,
     _set: i32,
@@ -301,6 +334,7 @@ pub(crate) unsafe fn reovim_os_set_cloexec(
     _errno: *mut i32,
 ) -> i32 {
     #[cfg(unix)]
+    // SAFETY: caller supplies valid `fd` and writable `_errno`.
     unsafe {
         if _get < 0 {
             return -1;
@@ -314,21 +348,19 @@ pub(crate) unsafe fn reovim_os_set_cloexec(
             return 0;
         };
         let saved = *_errno;
-        crate::logging::log_fmt(
+        log_cloexec_err(
             reovim_fs_io.error_level,
-            ptr::null(),
-            c"os_set_cloexec",
+            prefix.as_ptr(),
+            prefix.len(),
+            fd,
+            saved,
             line!(),
-            true,
-            format_args!(
-                "{prefix} {fd}: {}",
-                crate::logging::cstr_lossy(strerror(saved)),
-            ),
         );
         *_errno = saved;
         -1
     }
     #[cfg(windows)]
+    // SAFETY: caller supplies a valid CRT file descriptor `fd`.
     unsafe {
         let handle = _get_osfhandle(fd);
         if handle == -1 || SetHandleInformation(handle, 1, 0) == 0 {
@@ -339,14 +371,18 @@ pub(crate) unsafe fn reovim_os_set_cloexec(
     }
 }
 
+/// # Safety
+/// Sets `FD_CLOEXEC` on `fd`.
 pub unsafe extern "C" fn os_set_cloexec(fd: i32) -> i32 {
+    // SAFETY: uses platform `F_GETFD`/`F_SETFD`/`FD_CLOEXEC` values and thread-local errno.
     unsafe { reovim_os_set_cloexec(fd, 1, 2, 1, errno_ptr()) }
 }
 
 // Returns whether to retry. A nonblocking EAGAIN ends the operation with its current byte count.
 unsafe fn retry_io(errno: *mut i32, nonblocking: bool) -> Result<bool, i32> {
+    // SAFETY: caller guarantees `errno` points to valid thread-local errno storage.
     unsafe {
-        let status = UvError::from_sys_error(*errno).0;
+        let status = uv_from_sys_error(*errno);
         *errno = 0;
         if status == reovim_fs_io.again {
             Ok(!nonblocking)
@@ -358,7 +394,9 @@ unsafe fn retry_io(errno: *mut i32, nonblocking: bool) -> Result<bool, i32> {
     }
 }
 
-pub(crate) unsafe fn reovim_os_read(
+/// # Safety
+/// Reads from `fd` into `buf[..len]`, handling nonblocking/EINTR retries.
+pub unsafe fn reovim_os_read(
     fd: i32,
     eof: *mut bool,
     buf: *mut u8,
@@ -403,7 +441,9 @@ pub unsafe extern "C" fn os_read(
     unsafe { reovim_os_read(fd, eof, buf, len, nonblocking, errno_ptr()) }
 }
 
-pub(crate) unsafe fn reovim_os_write(
+/// # Safety
+/// Writes `buf[..len]` to `fd`, handling nonblocking/EINTR retries.
+pub unsafe fn reovim_os_write(
     fd: i32,
     buf: *const u8,
     len: usize,
@@ -439,10 +479,12 @@ pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocki
 }
 
 #[cfg(unix)]
-pub use crate::ffi::libc_ext::Iovec;
+pub use reovim_base::libc_ext::Iovec;
 
+/// # Safety
+/// Vectored read from `fd` into `iov[..count]`, handling nonblocking/EINTR retries.
 #[cfg(unix)]
-pub(crate) unsafe fn reovim_os_readv(
+pub unsafe fn reovim_os_readv(
     fd: i32,
     eof: *mut bool,
     mut iov: *mut Iovec,
@@ -500,7 +542,7 @@ pub unsafe extern "C" fn os_readv(
 }
 
 #[allow(dead_code, reason = "used by the optional Steel filesystem bindings")]
-pub(crate) fn script_open_flags(flags: &str) -> Option<i32> {
+pub fn script_open_flags(flags: &str) -> Option<i32> {
     #[cfg(windows)]
     const EXCLUSIVE: i32 = 0x0400;
     #[cfg(any(target_os = "linux", target_os = "android"))]

@@ -805,6 +805,7 @@ pub unsafe extern "C-unwind" fn reovim_mf_do_open(
 // The retired memfile.c: its host table and C entry points now live here.
 // `REOVIM_RUST_CORE` has no libintl (`_()` is the identity), so messages are the C literals.
 use crate::ffi::libc_ext::{close, lseek};
+use crate::filesystem_descriptors::reovim_os_open as os_open;
 use crate::foundations::garray_retired::reovim_array_host;
 use crate::upcalls::{
     reovim_upcall_l2_mf_block_size as block_size, reovim_upcall_l2_mf_cloexec as cloexec,
@@ -813,8 +814,8 @@ use crate::upcalls::{
     reovim_upcall_l2_mf_ml_open_file as ml_open_file,
     reovim_upcall_l2_mf_os_breakcheck as os_breakcheck,
     reovim_upcall_l2_mf_os_char_avail as os_char_avail, reovim_upcall_l2_mf_os_fsync as os_fsync,
-    reovim_upcall_l2_mf_os_open as os_open, reovim_upcall_l2_mf_os_remove as os_remove,
-    reovim_upcall_l2_mf_read_eintr as read_eintr, reovim_upcall_l2_mf_write_eintr as write_eintr,
+    reovim_upcall_l2_mf_os_remove as os_remove, reovim_upcall_l2_mf_read_eintr as read_eintr,
+    reovim_upcall_l2_mf_write_eintr as write_eintr,
 };
 /// `{O_TRUNC, O_EXCL, O_RDWR, O_CREAT, O_NOFOLLOW}` of the target C library.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
