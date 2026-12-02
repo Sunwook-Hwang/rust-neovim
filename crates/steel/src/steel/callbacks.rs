@@ -527,6 +527,9 @@ mod tests {
     #[test]
     fn dropping_a_foreign_callback_releases_its_nested_steel_root() {
         super::super::register_script_hooks();
+        // The first foreign callback registers the factory ref (`FOREIGN_FACTORY`), which
+        // lives until shutdown. Create it before taking the baseline.
+        drop(object_to_steel(&Object::Fn(ScriptFn::from_closure(|_| Ok(Object::Nil)))).unwrap());
         let inner = super::super::eval_str("(lambda () 42)").unwrap();
         let baseline = super::super::live_ref_count();
         let inner = ScriptFn::from_steel_ref(super::super::register_ref(inner).unwrap());

@@ -927,9 +927,55 @@ pub(crate) fn build_picker_module() -> BuiltInModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::c_void;
     use steel::steel_vm::engine::Engine;
 
+    /// Lib tests run with no editor, so `curbuf` is NULL. The native fuzzy kernel reads
+    /// `curbuf->b_chartab` ('iskeyword') for non-alphanumeric haystack bytes, as
+    /// `vim.fn.matchfuzzy` does in the editor. Installs a zeroed stand-in buffer whose
+    /// chartab is the default `iskeyword=@,48-57,_,192-255` until the guard drops.
+    struct TestCurbuf {
+        previous: *mut c_void,
+        _buffer: Box<[u64]>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl TestCurbuf {
+        fn install() -> Self {
+            static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let chartab = crate::value::abi_types::BUFFER_CHARTAB / 8;
+            let mut buffer = vec![0u64; chartab + 4].into_boxed_slice();
+            for c in (48..=57)
+                .chain(65..=90)
+                .chain([95])
+                .chain(97..=122)
+                .chain(192..=255)
+            {
+                buffer[chartab + (c >> 6)] |= 1u64 << (c & 63);
+            }
+            let slot = (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
+            // SAFETY: `slot` is the 8-byte `curbuf` global; `buffer` outlives the guard and
+            // covers `b_chartab`. `LOCK` serializes the tests that install it.
+            let previous = unsafe { slot.replace(buffer.as_mut_ptr().cast()) };
+            Self {
+                previous,
+                _buffer: buffer,
+                _lock: lock,
+            }
+        }
+    }
+
+    impl Drop for TestCurbuf {
+        fn drop(&mut self) {
+            let slot = (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
+            // SAFETY: restores the value `install` replaced, before `_buffer` is freed.
+            unsafe { slot.write(self.previous) };
+        }
+    }
+
     fn eval_with_picker(code: &str) -> SteelVal {
+        let _curbuf = TestCurbuf::install();
         let mut engine = Engine::new();
         engine.register_module(build_picker_module());
         engine
@@ -942,6 +988,7 @@ mod tests {
 
     #[test]
     fn fuzzy_score_ranks_boundary_and_consecutive_above_scattered() {
+        let _curbuf = TestCurbuf::install();
         let s_exact =
             fuzzy_score(b"src/picker.rs", b"src/picker.rs", b"picker", b"picker").unwrap();
         let s_camel = fuzzy_score(b"myPickerItem", b"mypickeritem", b"picker", b"picker").unwrap();
