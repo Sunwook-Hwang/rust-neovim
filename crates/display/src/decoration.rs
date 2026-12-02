@@ -268,6 +268,12 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
 ) -> bool {
     unsafe {
         let h = &*host;
+        let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+        let native = crate::decoration_provider::invoke_native_on_conceal_line(
+            load::<i32>(window, WIN_HANDLE),
+            load::<i32>(buffer, BUF_HANDLE),
+            row,
+        );
         let keys = key_count(h, window);
         let mut i = 0;
         while i < (*h.providers()).size {
@@ -289,7 +295,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
             }
             i += 1;
         }
-        key_count(h, window) > keys
+        native || key_count(h, window) > keys
     }
 }
 /// # Safety

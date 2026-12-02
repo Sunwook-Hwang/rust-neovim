@@ -39,27 +39,50 @@
                 h)))
     h))
 
+(define (starts-with? s prefix)
+  (and (string? s)
+       (string? prefix)
+       (>= (string-length s) (string-length prefix))
+       (equal? (substring s 0 (string-length prefix)) prefix)))
+
 (define (extract-version-string s strict?)
-  (let* ((source (if strict? s (string/match s "%d[^ ]*")))
-         (m (and (string? source)
-                 (string/match source
-                   (if strict?
-                       "^v?(%d+)%.(%d+)%.(%d+)%-?([0-9A-Za-z.-]*)%+?([0-9A-Za-z.-]*)$"
-                       "^(%d+)%.?(%d*)%.?(%d*)")))))
-    (if (or (not m) (void? m) (not (vector? m)))
+  (let ((source (if strict? s (string/match s "%d[^ ]*"))))
+    (if (not (string? source))
         void
-        (let* ((maj-s (vector-ref m 0))
-               (min-s (vector-ref m 1))
-               (pat-s (vector-ref m 2))
-               (pre-s (if strict? (vector-ref m 3) (string/match source "%-([^+]*)")))
-               (bld-s (if strict? (vector-ref m 4) (string/match source "%+(.*)$")))
-               (maj (parse-int-strict maj-s))
-               (min-v (if (= (string-length min-s) 0) 0 (parse-int-strict min-s)))
-               (pat-v (if (= (string-length pat-s) 0) 0 (parse-int-strict pat-s))))
-          (if (or (not maj) (not min-v) (not pat-v)
-                  (and strict? (or (= (string-length min-s) 0) (= (string-length pat-s) 0))))
+        (let* ((prerel (string/match source "%-([^+]*)"))
+               (has-prerel? (string? prerel))
+               (prerel-strict (string/match source "%-([0-9A-Za-z-]*)")))
+          (if (and strict?
+                   has-prerel?
+                   (or (not (string? prerel-strict))
+                       (= (string-length prerel-strict) 0)
+                       (not (starts-with? prerel prerel-strict))))
               void
-              (make-version maj min-v pat-v pre-s bld-s))))))
+              (let* ((bld-s (if has-prerel?
+                                (string/match source "%-[^+]*%+(.*)$")
+                                (string/match source "%+(.*)$")))
+                     (pat (string-append "^v?(%d+)%.?(%d*)%.?(%d*)"
+                                         (if strict?
+                                             (if has-prerel? "%-" "$")
+                                             "")))
+                     (m (string/match source pat)))
+                (if (or (not m) (void? m) (not (vector? m)))
+                    void
+                    (let* ((maj-s (vector-ref m 0))
+                           (min-s (vector-ref m 1))
+                           (pat-s (vector-ref m 2))
+                           (maj (parse-int-strict maj-s))
+                           (min-v (if (= (string-length min-s) 0) 0 (parse-int-strict min-s)))
+                           (pat-v (if (= (string-length pat-s) 0) 0 (parse-int-strict pat-s))))
+                      (if (or (not maj) (not min-v) (not pat-v)
+                              (and strict?
+                                   (or (= (string-length maj-s) 0)
+                                       (= (string-length min-s) 0)
+                                       (= (string-length pat-s) 0))))
+                          void
+                          (make-version maj min-v pat-v
+                                        (if has-prerel? prerel void)
+                                        (if (string? bld-s) bld-s void)))))))))))
 
 (define (version/parse s . rest)
   (unless (string? s)
@@ -231,7 +254,8 @@
            void
            (let ((maj (hash-get sv "major"))
                  (min-v (hash-get sv "minor"))
-                 (pat (hash-get sv "patch")))
+                 (pat (hash-get sv "patch"))
+                 (pre (if (hash-contains? sv "prerelease") (hash-get sv "prerelease") void)))
              (cond
                ((equal? eff-mods "<")
                 (make-range (make-version 0 0 0 void void) sv))
@@ -243,13 +267,13 @@
                 (make-range sv void))
                ((equal? eff-mods "~")
                 (if (>= (length parts) 2)
-                    (make-range sv (make-version maj (+ min-v 1) 0 void void))
-                    (make-range sv (make-version (+ maj 1) 0 0 void void))))
+                    (make-range sv (make-version maj (+ min-v 1) 0 pre void))
+                    (make-range sv (make-version (+ maj 1) 0 0 pre void))))
                ((equal? eff-mods "^")
                 (cond
-                  ((not (= maj 0)) (make-range sv (make-version (+ maj 1) 0 0 void void)))
-                  ((not (= min-v 0)) (make-range sv (make-version 0 (+ min-v 1) 0 void void)))
-                  ((not (= pat 0)) (make-range sv (make-version 0 0 (+ pat 1) void void)))
+                  ((not (= maj 0)) (make-range sv (make-version (+ maj 1) 0 0 pre void)))
+                  ((not (= min-v 0)) (make-range sv (make-version 0 (+ min-v 1) 0 pre void)))
+                  ((not (= pat 0)) (make-range sv (make-version 0 0 (+ pat 1) pre void)))
                   (else (make-range sv sv))))
                (else
                 (make-range sv sv)))))))))

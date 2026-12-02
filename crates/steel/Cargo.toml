@@ -13,6 +13,7 @@ steel = ["reovim-command/steel"]
 reovim-features = { path = "../features" }
 reovim-command = { path = "../command" }
 reovim-base = { path = "../base" }
+reovim-lua = { path = "../lua", features = ["steel"] }
 reovim-lsp-ts = { path = "../lsp-ts", features = ["steel"] }
 reovim-runtime = { path = "../runtime", features = ["steel"] }
 reovim-edit = { path = "../edit", features = ["steel"] }
@@ -25,7 +26,6 @@ xdiff = { path = "../xdiff" }
 [dev-dependencies]
 reovim-events = { path = "../events" }
 reovim-features = { path = "../features" }
-reovim-lua = { path = "../lua" }
 # Lib tests need the real reovim_upcall_opt_get_option_value_borrowed (defined only with options/steel).
 reovim-options = { path = "../options", features = ["steel"] }
 # `reovim-base::allocation` calls mi_option_set; reovim-core links mimalloc in production.

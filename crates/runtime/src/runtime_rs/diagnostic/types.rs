@@ -296,8 +296,9 @@ pub struct JumpOpts {
     pub bufnr: Option<BufHandle>,
     pub namespace: Option<NamespaceId>,
     pub severity: Option<SeverityFilter>,
-    /// Current 0-based `(lnum, col)` cursor position.
-    pub pos: (u32, u32),
+    /// 0-based `(lnum, col)` to search from: upstream `pos` / the cursor with the row
+    /// made 0-based, so `-1` when the caller passed row 0.
+    pub pos: (i64, i64),
     pub wrap: bool,
 }
 

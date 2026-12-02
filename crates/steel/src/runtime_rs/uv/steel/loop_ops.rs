@@ -276,8 +276,7 @@ unsafe extern "C-unwind" fn fs_poll_cb(
     });
 }
 
-/// `uv-walk` runs its callback synchronously for each live Steel-owned `rvim/uv`
-/// handle (matching luv's `vim.uv.walk`, excluding internal editor handles),
+/// `uv-walk` runs its callback synchronously for handles exposed to Steel,
 /// pushing its `VmCore` so the callback can re-enter Steel.
 fn uv_walk(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal>> {
     let _vm = crate::steel::push_vm_core(ctx);

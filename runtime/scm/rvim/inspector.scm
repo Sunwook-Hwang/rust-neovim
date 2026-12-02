@@ -88,6 +88,10 @@
          (row (car pos))
          (col (cadr pos))
          (buf (if (= buf 0) (nvim_get_current_buf) buf))
+         (opts (and (>= (length args) 4) (list-ref args 3)))
+         (exclude-extmarks? (and (hash? opts)
+                                 (hash-contains? opts "extmarks")
+                                 (eq? (hash-get opts "extmarks") #f)))
          (marks (inspector/extmarks buf row col)))
     (hash "treesitter" (inspector/treesitter buf row col)
           "syntax" (inspector/syntax row col)
@@ -95,11 +99,13 @@
           (filter (lambda (m) (inspector/prefix? (hash-get m "ns") inspector/semantic-tokens-ns))
                   marks)
           "extmarks"
-          (filter (lambda (m)
-                    (and (not (inspector/prefix? (hash-get m "ns") inspector/semantic-tokens-ns))
-                         (not (equal? (hash-get m "ns") inspector/ts-highlighter-ns))
-                         (hash-try-get (hash-get m "opts") "hl_group")))
-                  marks)
+          (if exclude-extmarks?
+              '()
+              (filter (lambda (m)
+                        (and (not (inspector/prefix? (hash-get m "ns") inspector/semantic-tokens-ns))
+                             (not (equal? (hash-get m "ns") inspector/ts-highlighter-ns))
+                             (hash-try-get (hash-get m "opts") "hl_group")))
+                      marks))
           "buffer" buf
           "row" row
           "col" col)))

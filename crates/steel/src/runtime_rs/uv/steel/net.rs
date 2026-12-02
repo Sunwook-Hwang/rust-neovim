@@ -426,8 +426,16 @@ pub(super) fn register(module: &mut BuiltInModule) {
                     Ok(Ok((host, serv))) => {
                         callback.fast(&[SteelVal::Void, host.into(), serv.into()]);
                     }
-                    Ok(Err(e)) => callback.fast(&[super::error_text(e).into()]),
-                    Err(e) => callback.fast(&[super::error_text(e).into()]),
+                    Ok(Err(e)) => callback.fast(&[
+                        super::error_text(e).into(),
+                        SteelVal::BoolV(false),
+                        SteelVal::BoolV(false),
+                    ]),
+                    Err(e) => callback.fast(&[
+                        super::error_text(e).into(),
+                        SteelVal::BoolV(false),
+                        SteelVal::BoolV(false),
+                    ]),
                 },
             ))?;
             Ok(SteelVal::BoolV(true))

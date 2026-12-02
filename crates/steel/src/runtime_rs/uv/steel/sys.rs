@@ -130,7 +130,8 @@ struct UvStatfs {
     f_bavail: u64,
     f_files: u64,
     f_ffree: u64,
-    f_spare: [u64; 4],
+    f_frsize: u64,
+    f_spare: [u64; 3],
 }
 
 fn rusage_to_steel(ru: &UvRusage) -> Result<SteelVal> {
@@ -333,10 +334,11 @@ pub(super) fn register(module: &mut BuiltInModule) {
     });
     bind!(module, "uv-translate-sys-error", 1, 1, |args| {
         let sys_err: i32 = integer(&args[0])?;
+        if sys_err == 0 {
+            return Ok(SteelVal::Void);
+        }
         let err = UvError::from_sys_error(sys_err);
-        // SAFETY: `name_ptr` returns a static NUL-terminated error name string.
-        let name = unsafe { CStr::from_ptr(err.name_ptr().cast()) };
-        Ok(string(name))
+        Ok(super::error_text(err).into())
     });
 
     // Memory, resources, and time
@@ -449,7 +451,7 @@ pub(super) fn register(module: &mut BuiltInModule) {
         let dir = path(&args[0])?;
         // SAFETY: `dir` is NUL-terminated.
         let code = unsafe { libuv::uv_chdir(dir.as_ptr().cast()) };
-        luv_result(status_ok(code), &[&dir], |()| Ok(SteelVal::BoolV(true)))
+        luv_result(status_ok(code), &[&dir], |()| Ok(SteelVal::IntV(0)))
     });
     bind!(module, "uv-get-process-title", 0, 0, |_args| {
         let mut size = 4096usize;
@@ -860,6 +862,7 @@ pub(super) fn register(module: &mut BuiltInModule) {
                 ("bavail", (st.f_bavail as i64).into_steelval()?),
                 ("files", (st.f_files as i64).into_steelval()?),
                 ("ffree", (st.f_ffree as i64).into_steelval()?),
+                ("frsize", (st.f_frsize as i64).into_steelval()?),
             ])
         })
     });

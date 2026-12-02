@@ -38,7 +38,7 @@ use crate::script::{
     NativeEvent, NativeResult, Object as ScriptObject, ScriptFn, api_object::ApiArena, native,
 };
 
-const LUA_INTERNAL_CALL: u64 = u64::MAX - 1;
+const LUA_INTERNAL_CALL: u64 = (1 << 63) + 1;
 
 fn api_str(bytes: &[u8]) -> ApiString {
     ApiString {
@@ -916,7 +916,13 @@ pub(crate) const STEEL_DEFAULT_STATUSLINE: &str = concat!(
 /// Must be called on the main editor thread during startup `configure()`.
 pub(crate) unsafe fn init_defaults() {
     let mut host = SteelDefaultsHost { tty: stdout_tty() };
+    use crate::api::{helpers, vim::vim_hf};
+    // SAFETY: Both accesses use the editor script context on the startup thread.
+    let previous =
+        unsafe { helpers::reovim_api_api_set_sctx(vim_hf::helpers(), LUA_INTERNAL_CALL) };
     apply_defaults(&mut host);
+    // SAFETY: Restore the saved editor context before setting the built-in statusline.
+    unsafe { *helpers::helpers_hf::script() = previous };
     host.set_string_option("statusline", STEEL_DEFAULT_STATUSLINE);
     let group_id = create_augroup("nvim.ui.progress_status", true).unwrap_or(-1);
     let opts = AutocmdOptions {

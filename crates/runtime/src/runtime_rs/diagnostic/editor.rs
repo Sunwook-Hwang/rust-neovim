@@ -388,7 +388,9 @@ pub fn set_in_editor(
 /// Upstream `vim.diagnostic.enable`: sets the flag, then shows (`enabled`) or hides the
 /// diagnostics `filter` covers, so the screen follows at once.
 pub fn enable_in_editor(enabled: bool, filter: EnableFilter) {
-    super::enable(enabled, filter);
+    if !super::enable(enabled, filter) {
+        return;
+    }
     if enabled {
         for (ns, buf) in super::occupied_pairs(filter.ns_id, filter.bufnr) {
             show_in_editor(ns, buf, None);

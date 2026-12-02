@@ -512,6 +512,36 @@ pub(crate) fn module() -> BuiltInModule {
         }
         Ok(SteelVal::Void)
     });
+    bind!(m, "lsp-rpc-framer", 0, 0, |_args| {
+        let framer = std::sync::Mutex::new(super::rpc::Framer::default());
+        Ok(SteelVal::anonymous_boxed_function(std::sync::Arc::new(
+            move |args| {
+                let [chunk] = args else {
+                    return Err(invalid("LSP RPC framer expects one chunk"));
+                };
+                let frames = framer
+                    .lock()
+                    .map_err(|_| invalid("LSP RPC framer lock poisoned"))?
+                    .feed(&bytes(chunk)?);
+                let frames = frames
+                    .into_iter()
+                    .map(|frame| {
+                        let (valid, message) = match frame {
+                            Ok(body) => (true, crate::steel::convert::bytes_to_steel_string(&body)),
+                            Err(super::rpc::FrameError::NoContentLength(header)) => {
+                                (false, format!("Content-Length not found: {header}").into())
+                            }
+                            Err(super::rpc::FrameError::BadContentLength(value)) => {
+                                (false, format!("Invalid Content-Length: {value}").into())
+                            }
+                        };
+                        vec![SteelVal::BoolV(valid), SteelVal::StringV(message)].into_steelval()
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                frames.into_steelval()
+            },
+        )))
+    });
     bind!(m, "lsp-rpc-response-error", 1, 3, |args| {
         let code: i64 = integer(&args[0])?;
         let message = value(args, 1).map(text).transpose()?;
@@ -1168,14 +1198,23 @@ pub(crate) fn module() -> BuiltInModule {
         Ok(SteelVal::Void)
     });
     bind!(m, "lsp-semantic-tokens-enabled?", 0, 1, |args| {
-        let opt = value(args, 0).unwrap_or(&SteelVal::Void);
-        let buf = crate::runtime_rs::uv::steel::field(opt, "bufnr")?
-            .map(integer)
-            .transpose()?
-            .map(|buf| Bufnr(api::resolve_buf(Some(buf)) as i32));
+        with_editor();
+        let filter = value(args, 0);
         Ok(SteelVal::BoolV(super::semantic_tokens_editor::is_enabled(
-            buf,
+            filter_buf(filter)?,
+            filter_client(filter)?,
         )))
+    });
+    bind!(m, "lsp-semantic-tokens-enable!", 0, 2, |args| {
+        with_editor();
+        let enable = match args.first() {
+            None | Some(SteelVal::Void) => true,
+            Some(value) => bool::from_steelval(value)?,
+        };
+        let filter = value(args, 1);
+        super::semantic_tokens_editor::enable(enable, filter_buf(filter)?, filter_client(filter)?)
+            .map_err(invalid)?;
+        Ok(SteelVal::Void)
     });
     bind!(m, "lsp-semantic-tokens-start!", 2, 3, |args| {
         with_editor();
@@ -1281,6 +1320,66 @@ pub(crate) fn module() -> BuiltInModule {
     bind!(m, "lsp-document-color-presentation", 0, 0, |_args| {
         with_editor();
         super::document_color::color_presentation().map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-inline-completion-enabled?", 0, 1, |args| {
+        with_editor();
+        let filter = value(args, 0);
+        Ok(SteelVal::BoolV(super::inline_completion::is_enabled(
+            filter_buf(filter)?,
+            filter_client(filter)?,
+        )))
+    });
+    bind!(m, "lsp-inline-completion-enable!", 0, 2, |args| {
+        with_editor();
+        let enabled = match value(args, 0) {
+            None => !matches!(args.first(), Some(SteelVal::BoolV(false))),
+            Some(value) => bool::from_steelval(value)?,
+        };
+        let filter = value(args, 1);
+        super::inline_completion::enable(enabled, filter_buf(filter)?, filter_client(filter)?)
+            .map_err(invalid)?;
+        Ok(SteelVal::Void)
+    });
+    bind!(m, "lsp-inline-completion-get!", 0, 1, |args| {
+        with_editor();
+        let opts = value(args, 0);
+        let callback =
+            crate::runtime_rs::uv::steel::field(opts.unwrap_or(&SteelVal::Void), "on_accept")?
+                .filter(|value| !absent(value))
+                .map(procedure)
+                .transpose()?
+                .map(|callback| -> super::inline_completion::OnAccept {
+                    Box::new(move |item| {
+                        let run = || {
+                            let value = call_fn(callback.id(), vec![to_val(item)?])?;
+                            if absent(&value) {
+                                Ok(None)
+                            } else {
+                                data(&value).map(Some)
+                            }
+                        };
+                        run().map_err(|err: ::steel::rerrs::SteelErr| err.to_string())
+                    })
+                });
+        Ok(SteelVal::BoolV(super::inline_completion::get(
+            filter_buf(opts)?,
+            callback,
+        )))
+    });
+    bind!(m, "lsp-inline-completion-select!", 0, 1, |args| {
+        with_editor();
+        let opts = value(args, 0);
+        let field = |key| crate::runtime_rs::uv::steel::field(opts.unwrap_or(&SteelVal::Void), key);
+        let count = field("count")?
+            .filter(|value| !absent(value))
+            .map(integer)
+            .transpose()?
+            .unwrap_or_else(|| {
+                api::int_of("nvim_get_vvar", &[Object::Str("count1".into())]).unwrap_or(1)
+            });
+        let wrap = !matches!(field("wrap")?, Some(SteelVal::BoolV(false)));
+        super::inline_completion::select(filter_buf(opts)?, count, wrap);
         Ok(SteelVal::Void)
     });
     bind!(m, "lsp-linked-editing-range-enabled?", 0, 1, |args| {

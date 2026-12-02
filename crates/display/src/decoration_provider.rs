@@ -24,6 +24,11 @@ struct NativeOnWinEntry {
 /// `(win, buf, start_row, start_col, end_row, end_col)`.
 pub(crate) type NativeOnRangeFn = fn(i32, i32, i32, i32, i32, i32);
 
+/// Native `on_conceal_line` decoration callback `(win, buf, row) -> concealed`, asked by
+/// `decor_conceal_line` for rows without a `conceal_lines` extmark (upstream's highlighter
+/// adds such marks from its `_on_conceal_line` provider).
+pub(crate) type NativeOnConcealLineFn = fn(i32, i32, i32) -> bool;
+
 thread_local! {
     static NATIVE_ON_WIN: RefCell<BTreeMap<u32, NativeOnWinEntry>> =
         const { RefCell::new(BTreeMap::new()) };
@@ -33,6 +38,8 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
     static ACTIVE_NATIVE_ON_RANGE: Cell<usize> = const { Cell::new(0) };
     static ON_RANGE_SNAPSHOT: RefCell<Vec<NativeOnRangeFn>> = const { RefCell::new(Vec::new()) };
+    static NATIVE_ON_CONCEAL_LINE: RefCell<BTreeMap<u32, NativeOnConcealLineFn>> =
+        const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Registers or clears a native/Steel/Lua `on_win` decoration provider callback for `ns` (E-18).
@@ -106,6 +113,39 @@ pub fn set_on_range(ns: u32, callback: Option<NativeOnRangeFn>) -> Result<(), St
 #[inline]
 pub(crate) fn has_native_on_range() -> bool {
     ACTIVE_NATIVE_ON_RANGE.get() > 0
+}
+
+/// Registers or clears a native `on_conceal_line` decoration provider callback for `ns`.
+pub fn set_on_conceal_line(ns: u32, callback: Option<NativeOnConcealLineFn>) -> Result<(), String> {
+    if ns == 0 {
+        return Err("Invalid namespace id: 0".to_string());
+    }
+    NATIVE_ON_CONCEAL_LINE.with(|cell| {
+        let mut map = cell.borrow_mut();
+        match callback {
+            Some(cb) => map.insert(ns, cb),
+            None => map.remove(&ns),
+        };
+    });
+    Ok(())
+}
+
+/// Returns `true` if any native `on_conceal_line` provider is registered.
+pub fn has_native_on_conceal_line() -> bool {
+    NATIVE_ON_CONCEAL_LINE.with(|cell| !cell.borrow().is_empty())
+}
+
+/// Returns `true` if any registered native `on_conceal_line` provider conceals `row` of `buf`
+/// in `win`. The registry is not borrowed while a callback runs.
+pub(crate) fn invoke_native_on_conceal_line(win: i32, buf: i32, row: i32) -> bool {
+    let mut concealed = false;
+    let mut i = 0;
+    while let Some(cb) = NATIVE_ON_CONCEAL_LINE.with(|cell| cell.borrow().values().nth(i).copied())
+    {
+        concealed |= cb(win, buf, row);
+        i += 1;
+    }
+    concealed
 }
 
 /// Invokes all registered native `on_range` providers for `(win, buf, start_row, start_col, end_row, end_col)`.

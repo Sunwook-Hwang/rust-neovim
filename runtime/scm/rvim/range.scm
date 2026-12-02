@@ -92,6 +92,12 @@
        (or (equal? (hash-try-get v "__type") "vim.Pos")
            (and (hash-contains? v "row") (hash-contains? v "col") (not (hash-contains? v "start_row"))))))
 
+(define (validate-encoding encoding)
+  (unless (or (equal? encoding "utf-8")
+              (equal? encoding "utf-16")
+              (equal? encoding "utf-32"))
+    (error (string-append "encoding: invalid encoding " (to-string encoding)))))
+
 (define (range/new . args)
   (cond
     ((= (length args) 2)
@@ -107,13 +113,23 @@
                "end_row" (hash-get e "row")
                "end_col" (hash-get e "col")))))
     ((= (length args) 5)
-     (let ((b (resolve-buf (list-ref args 0))))
-       (hash "__type" "vim.Range"
-             "buf" b
-             "start_row" (list-ref args 1)
-             "start_col" (list-ref args 2)
-             "end_row" (list-ref args 3)
-             "end_col" (list-ref args 4))))
+     (let ((buf (list-ref args 0))
+           (sr (list-ref args 1))
+           (sc (list-ref args 2))
+           (er (list-ref args 3))
+           (ec (list-ref args 4)))
+       (unless (integer? buf) (error "buf: expected number"))
+       (unless (integer? sr) (error "start_row: expected number"))
+       (unless (integer? sc) (error "start_col: expected number"))
+       (unless (integer? er) (error "end_row: expected number"))
+       (unless (integer? ec) (error "end_col: expected number"))
+       (let ((b (resolve-buf buf)))
+         (hash "__type" "vim.Range"
+               "buf" b
+               "start_row" sr
+               "start_col" sc
+               "end_row" er
+               "end_col" ec))))
     (else
      (error "range/new: invalid parameters"))))
 
@@ -207,12 +223,14 @@
     (hash "line" row "character" c)))
 
 (define (range/to-lsp r encoding)
+  (validate-encoding encoding)
   (let ((buf (hash-get r "buf")))
     (hash
       "start" (pos-to-lsp buf (hash-get r "start_row") (hash-get r "start_col") encoding)
       "end" (pos-to-lsp buf (hash-get r "end_row") (hash-get r "end_col") encoding))))
 
 (define (range/lsp buf lsp-range encoding)
+  (validate-encoding encoding)
   (let* ((b (resolve-buf buf))
          (s (hash-get lsp-range "start"))
          (e (hash-get lsp-range "end"))

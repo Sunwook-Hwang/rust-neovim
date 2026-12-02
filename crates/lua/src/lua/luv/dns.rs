@@ -6,6 +6,7 @@ use core::ptr;
 
 use crate::ffi::{libuv, luajit};
 use crate::lua::converter::State;
+use crate::runtime_rs::uv::luv_req::{UvGetAddrInfo, UvReqHeader, UvWorkInner};
 
 use super::posix as libc;
 use super::{Method, NOREF, ReqKind, context, error, push_status, req};
@@ -13,32 +14,6 @@ use super::{Method, NOREF, ReqKind, context, error, push_status, req};
 const LUA_TNUMBER: i32 = 3;
 const LUA_TSTRING: i32 = 4;
 const LUA_TTABLE: i32 = 5;
-
-#[repr(C)]
-struct UvReqHeader {
-    data: *mut c_void,
-    kind: i32,
-    _pad: u32,
-    reserved: [*mut c_void; 6],
-}
-
-#[repr(C)]
-struct UvWorkInner {
-    fields: [*mut c_void; 5],
-}
-
-#[repr(C)]
-pub(super) struct UvGetAddrInfo {
-    req: UvReqHeader,
-    loop_: *mut c_void,
-    work_req: UvWorkInner,
-    cb: *mut c_void,
-    hints: *mut libc::addrinfo,
-    hostname: *mut c_char,
-    service: *mut c_char,
-    pub(super) addrinfo: *mut libc::addrinfo,
-    retcode: i32,
-}
 
 #[repr(C)]
 pub(super) struct UvGetNameInfo {
@@ -359,7 +334,7 @@ unsafe extern "C-unwind" fn luv_getaddrinfo(l: *mut State) -> i32 {
             let ai = (*raw_req.cast::<UvGetAddrInfo>()).addrinfo;
             let data = req::detach(raw_req);
             luajit::lua_settop(l, -2);
-            push_addrinfo_list(l, ai);
+            push_addrinfo_list(l, ai.cast());
             if !ai.is_null() {
                 libuv::uv_freeaddrinfo(ai.cast());
             }

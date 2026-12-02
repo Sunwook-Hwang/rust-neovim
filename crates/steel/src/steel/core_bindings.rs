@@ -658,6 +658,37 @@ fn steel_rpcrequest(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<St
 // Module builder
 // ---------------------------------------------------------------------------
 
+fn steel_loader_enable(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    let [SteelVal::BoolV(enable), SteelVal::StringV(path)] = args else {
+        return Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            "loader-enable! expects a boolean and cache directory".into(),
+        ));
+    };
+    #[cfg(not(test))]
+    {
+        // SAFETY: Steel calls this on the editor thread that owns the main Lua state.
+        let ok = unsafe { reovim_lua::lua::set_loader_enabled(*enable, path.as_str()) };
+        if !ok {
+            return Err(SteelErr::new(
+                ErrorKind::Generic,
+                "could not configure the native Lua loader".into(),
+            ));
+        }
+    }
+    #[cfg(test)]
+    let _ = (enable, path);
+    Ok(SteelVal::Void)
+}
+
+fn steel_loader_enabled(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    #[cfg(not(test))]
+    let enabled = reovim_lua::lua::loader_enabled();
+    #[cfg(test)]
+    let enabled = false;
+    Ok(SteelVal::BoolV(enabled))
+}
+
 pub(crate) fn build_core_native_module() -> BuiltInModule {
     let mut module = BuiltInModule::new("rvim/core-native");
     crate::steel::api::register_reference_fns(
@@ -674,6 +705,8 @@ pub(crate) fn build_core_native_module() -> BuiltInModule {
             ("str-utf-end", steel_str_utf_end, Arity::Exact(2)),
             ("str-byteindex", steel_str_byteindex, Arity::Range(3, 4)),
             ("str-utfindex", steel_str_utfindex, Arity::Range(2, 4)),
+            ("loader-enable!", steel_loader_enable, Arity::Exact(2)),
+            ("loader-enabled?", steel_loader_enabled, Arity::Exact(0)),
             ("rpcnotify", steel_rpcnotify, Arity::AtLeast(2)),
             ("ui-attach", steel_ui_attach, Arity::Exact(3)),
             ("ui-detach", steel_ui_detach, Arity::Exact(1)),

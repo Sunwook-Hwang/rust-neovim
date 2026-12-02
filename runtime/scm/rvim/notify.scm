@@ -45,6 +45,6 @@
   (if (hash-contains? *notified-once* msg)
       #f
       (begin
-        (set! *notified-once* (hash-insert *notified-once* msg #t))
         (apply notify (cons msg rest))
+        (set! *notified-once* (hash-insert *notified-once* msg #t))
         #t)))

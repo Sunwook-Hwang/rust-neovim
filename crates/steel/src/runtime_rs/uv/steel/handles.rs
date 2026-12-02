@@ -149,7 +149,7 @@ pub(super) fn pipe_id(value: &SteelVal) -> Result<PipeId> {
 
 fn spawn_stdio(value: &SteelVal) -> Result<StdioSpec> {
     match value {
-        SteelVal::Void => Ok(StdioSpec::Ignore),
+        SteelVal::Void | SteelVal::BoolV(false) => Ok(StdioSpec::Ignore),
         SteelVal::IntV(_) => Ok(StdioSpec::InheritFd(i64::from_steelval(value)? as i32)),
         _ => match Handle::from_steelval(value)?.0.0 {
             Id::Pipe(id) => Ok(StdioSpec::Pipe(id)),
@@ -175,8 +175,8 @@ fn spawn_strings(value: &SteelVal) -> Result<Vec<CString>> {
 fn emit_read(callback: &RootedCallback, result: UvResult<Option<&[u8]>>) {
     match result {
         Ok(Some(data)) => callback.fast(&[SteelVal::Void, lua_bytes(data.to_vec())]),
-        Ok(None) => callback.fast(&[]),
-        Err(error) => callback.fast(&[error_name(error)]),
+        Ok(None) => callback.fast(&[SteelVal::Void, SteelVal::BoolV(false)]),
+        Err(error) => callback.fast(&[error_name(error), SteelVal::BoolV(false)]),
     }
 }
 

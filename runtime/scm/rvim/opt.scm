@@ -70,8 +70,17 @@
 
 ;; Global variables (vim.g)
 
+(define (get-scoped-var name lookup)
+  (let ((value (with-handler (lambda (err) err) (lookup))))
+    (cond
+      ((not (error-object? value)) value)
+      ((and (string? name)
+            (equal? (error-object-message value) (string-append "Key not found: " name)))
+       #f)
+      (else (raise-error value)))))
+
 (define (g/get name)
-  (nvim_get_var name))
+  (get-scoped-var name (lambda () (nvim_get_var name))))
 
 (define (g/set name val)
   (nvim_set_var name val))
@@ -91,7 +100,7 @@
 
 (define (b/get name . rest)
   (let ((buf (if (null? rest) 0 (car rest))))
-    (nvim_buf_get_var buf name)))
+    (get-scoped-var name (lambda () (nvim_buf_get_var buf name)))))
 
 (define (b/set name val . rest)
   (let ((buf (if (null? rest) 0 (car rest))))
@@ -105,7 +114,7 @@
 
 (define (w/get name . rest)
   (let ((win (if (null? rest) 0 (car rest))))
-    (nvim_win_get_var win name)))
+    (get-scoped-var name (lambda () (nvim_win_get_var win name)))))
 
 (define (w/set name val . rest)
   (let ((win (if (null? rest) 0 (car rest))))
@@ -119,7 +128,7 @@
 
 (define (t/get name . rest)
   (let ((tab (if (null? rest) 0 (car rest))))
-    (nvim_tabpage_get_var tab name)))
+    (get-scoped-var name (lambda () (nvim_tabpage_get_var tab name)))))
 
 (define (t/set name val . rest)
   (let ((tab (if (null? rest) 0 (car rest))))

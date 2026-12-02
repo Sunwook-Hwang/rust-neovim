@@ -453,29 +453,22 @@ mod live_ts {
                 unsafe { ts_query_delete(entry.query_ptr as *mut c_void) };
             }
         }
-        let qfiles = find_rtp_files(&format!("queries/{lang}/highlights.scm"), true);
-        let mut qsrc = String::new();
-        for p in qfiles {
-            if let Ok(s) = std::fs::read_to_string(&p) {
-                qsrc.push_str(&s);
-                qsrc.push('\n');
-            }
-        }
-        let query = if qsrc.is_empty() {
-            core::ptr::null_mut()
-        } else {
+        let query = if let Ok(Some(source)) = super::super::editor::query_source(lang, "highlights")
+        {
             let mut err_off = 0u32;
             let mut err_type = 0i32;
-            // SAFETY: `ts_lang` is a resident `TSLanguage *`; `qsrc` is valid UTF-8.
+            // SAFETY: `ts_lang` is a resident `TSLanguage *`; `source` is valid UTF-8.
             unsafe {
                 ts_query_new(
                     ts_lang,
-                    qsrc.as_ptr(),
-                    qsrc.len() as u32,
+                    source.as_ptr(),
+                    source.len() as u32,
                     &mut err_off,
                     &mut err_type,
                 )
             }
+        } else {
+            core::ptr::null_mut()
         };
         CACHED_HIGHLIGHT_QUERIES.with(|cell| {
             cell.borrow_mut().insert(

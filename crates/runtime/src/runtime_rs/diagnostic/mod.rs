@@ -45,18 +45,40 @@ struct DiagnosticStore {
     ns_configs: HashMap<NamespaceId, DiagnosticConfig>,
     /// `(namespace, bufnr) -> diagnostics` (sorted according to active config).
     entries: BTreeMap<(NamespaceId, BufHandle), Vec<Diagnostic>>,
-    global_enabled: bool,
-    buf_enabled: HashMap<BufHandle, bool>,
-    ns_enabled: HashMap<NamespaceId, bool>,
-    ns_buf_enabled: HashMap<(NamespaceId, BufHandle), bool>,
+    /// Upstream `diagnostic_disabled`.
+    disabled: Disabled,
+    /// Upstream `get_namespace(ns).disabled`.
+    ns_disabled: std::collections::BTreeSet<NamespaceId>,
+}
+
+/// Upstream `diagnostic_disabled`: `all` is the "disable everything" metatable whose
+/// `__index` answers `true` for every buffer without an entry of its own.
+#[derive(Default)]
+struct Disabled {
+    all: bool,
+    bufs: HashMap<BufHandle, BufDisabled>,
+}
+
+/// `diagnostic_disabled[bufnr]`: `true`, or a table of disabled namespaces.
+enum BufDisabled {
+    All,
+    Ns(std::collections::BTreeSet<NamespaceId>),
+}
+
+impl Disabled {
+    /// `diagnostic_disabled[bufnr]`, through the metatable.
+    fn get(&self, buf: BufHandle) -> Option<&BufDisabled> {
+        self.bufs.get(&buf).or(if self.all {
+            Some(&BufDisabled::All)
+        } else {
+            None
+        })
+    }
 }
 
 impl DiagnosticStore {
     fn new() -> Self {
-        Self {
-            global_enabled: true,
-            ..Self::default()
-        }
+        Self::default()
     }
 
     fn effective_config(&self, namespace: Option<NamespaceId>) -> DiagnosticConfig {
@@ -66,43 +88,69 @@ impl DiagnosticStore {
             .unwrap_or_else(|| self.global_config.clone())
     }
 
+    /// Upstream `vim.diagnostic.is_enabled(filter)`.
     fn is_enabled(&self, filter: EnableFilter) -> bool {
-        if let (Some(ns), Some(buf)) = (filter.ns_id, filter.bufnr)
-            && let Some(&v) = self.ns_buf_enabled.get(&(ns, buf))
+        if filter
+            .ns_id
+            .is_some_and(|ns| self.ns_disabled.contains(&ns))
         {
-            return v;
+            return false;
         }
-        if let Some(ns) = filter.ns_id
-            && let Some(&v) = self.ns_enabled.get(&ns)
-        {
-            return v;
+        let Some(buf) = filter.bufnr else {
+            // `vim.tbl_isempty(diagnostic_disabled) and not diagnostic_disabled[1]`: false
+            // once any buffer was disabled, or everything was.
+            return self.disabled.bufs.is_empty() && !self.disabled.all;
+        };
+        match self.disabled.get(buf) {
+            Some(BufDisabled::Ns(set)) => filter.ns_id.is_none_or(|ns| !set.contains(&ns)),
+            Some(BufDisabled::All) => false,
+            None => true,
         }
-        if let Some(buf) = filter.bufnr
-            && let Some(&v) = self.buf_enabled.get(&buf)
-        {
-            return v;
-        }
-        self.global_enabled
     }
 
-    fn set_enabled(&mut self, enabled: bool, filter: EnableFilter) {
+    /// Upstream `vim.diagnostic.enable(enable, filter)` minus show/hide. False when upstream
+    /// returns before show/hide (enabling one namespace of a buffer with no table).
+    fn set_enabled(&mut self, enabled: bool, filter: EnableFilter) -> bool {
         match (filter.ns_id, filter.bufnr) {
-            (Some(ns), Some(buf)) => {
-                self.ns_buf_enabled.insert((ns, buf), enabled);
+            (None, None) => {
+                self.disabled = Disabled {
+                    all: !enabled,
+                    bufs: HashMap::new(),
+                };
             }
             (Some(ns), None) => {
-                self.ns_enabled.insert(ns, enabled);
+                if enabled {
+                    self.ns_disabled.remove(&ns);
+                } else {
+                    self.ns_disabled.insert(ns);
+                }
             }
             (None, Some(buf)) => {
-                self.buf_enabled.insert(buf, enabled);
+                if enabled {
+                    self.disabled.bufs.remove(&buf);
+                } else {
+                    self.disabled.bufs.insert(buf, BufDisabled::All);
+                }
             }
-            (None, None) => {
-                self.global_enabled = enabled;
-                self.buf_enabled.clear();
-                self.ns_enabled.clear();
-                self.ns_buf_enabled.clear();
+            (Some(ns), Some(buf)) => {
+                if !matches!(self.disabled.get(buf), Some(BufDisabled::Ns(_))) {
+                    if enabled {
+                        return false;
+                    }
+                    self.disabled
+                        .bufs
+                        .insert(buf, BufDisabled::Ns(Default::default()));
+                }
+                if let Some(BufDisabled::Ns(set)) = self.disabled.bufs.get_mut(&buf) {
+                    if enabled {
+                        set.remove(&ns);
+                    } else {
+                        set.insert(ns);
+                    }
+                }
             }
         }
+        true
     }
 }
 
@@ -180,11 +228,11 @@ pub fn namespace_ids() -> Vec<NamespaceId> {
         for &ns in store.ns_configs.keys() {
             ids.insert(ns);
         }
-        for &ns in store.ns_enabled.keys() {
-            ids.insert(ns);
-        }
-        for &(ns, _) in store.ns_buf_enabled.keys() {
-            ids.insert(ns);
+        ids.extend(store.ns_disabled.iter().copied());
+        for d in store.disabled.bufs.values() {
+            if let BufDisabled::Ns(set) = d {
+                ids.extend(set.iter().copied());
+            }
         }
         ids.into_iter().collect()
     })
@@ -378,8 +426,9 @@ pub fn config(opts: Option<DiagnosticConfig>, namespace: Option<NamespaceId>) ->
 }
 
 /// Enables or disables diagnostics globally, per buffer, or per namespace.
-pub fn enable(enabled: bool, filter: EnableFilter) {
-    STORE.with(|cell| cell.borrow_mut().set_enabled(enabled, filter));
+/// Returns false when upstream stops before show/hide.
+pub fn enable(enabled: bool, filter: EnableFilter) -> bool {
+    STORE.with(|cell| cell.borrow_mut().set_enabled(enabled, filter))
 }
 
 /// Queries whether diagnostics are enabled for `filter`.
@@ -418,7 +467,7 @@ pub fn next_diagnostic(
         by_line.entry(d.lnum).or_default().push(d);
     }
     let lines = i64::from(line_count);
-    let (row, col) = (i64::from(opts.pos.0), i64::from(opts.pos.1));
+    let (row, col) = opts.pos;
     for i in 0..=lines {
         let mut lnum = if forward { row + i } else { row - i };
         if !(0..lines).contains(&lnum) {
@@ -512,17 +561,27 @@ pub fn fromqflist(items: &[QfItem]) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// Formats compact statusline diagnostic summary (matching `vim.diagnostic.status`).
+/// Formats the statusline diagnostic summary like `vim.diagnostic.status`: one
+/// `%#DiagnosticSign<Sev>#<sign>:<count>` item per non-empty severity, closed by `%##`.
+/// The sign text comes from the `signs.text` config, else `E`/`W`/`I`/`H`.
 pub fn status(bufnr: BufHandle) -> String {
     let counts = count(Some(bufnr), &GetOpts::default());
+    let text = config(None, None).signs.unwrap_or_default().text;
     let mut parts = Vec::new();
     for sev in Severity::ALL {
         let n = counts[sev as usize];
         if n > 0 {
-            parts.push(format!("{}:{n}", sev.sign_text()));
+            parts.push(format!(
+                "%#{}#{}:{n}",
+                sev.sign_hl_group(),
+                text[sev as usize - 1]
+            ));
         }
     }
-    parts.join(" ")
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!("{}%##", parts.join(" "))
 }
 
 /// Queries diagnostics for `bufnr` and formats floating-window content (`vim.diagnostic.open_float`).
@@ -664,7 +723,10 @@ mod tests {
         assert_eq!(counts[Severity::Warn as usize], 1);
         assert_eq!(counts[Severity::Info as usize], 0);
         assert_eq!(counts[Severity::Hint as usize], 1);
-        assert_eq!(status(1), "E:1 W:1 H:1");
+        assert_eq!(
+            status(1),
+            "%#DiagnosticSignError#E:1 %#DiagnosticSignWarn#W:1 %#DiagnosticSignHint#H:1%##"
+        );
 
         reset(Some(ns1), Some(1));
         assert_eq!(get(Some(1), &GetOpts::default()).len(), 1);

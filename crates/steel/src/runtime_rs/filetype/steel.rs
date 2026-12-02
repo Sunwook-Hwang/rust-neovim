@@ -1,20 +1,22 @@
 //! Steel bindings for `rvim/filetype-native`.
 //!
-//! Exports `module() -> BuiltInModule` with `filetype-add!`, `filetype-match`,
-//! and `filetype-known`. Every entry point catches panics so no unwind crosses
-//! an `extern "C"` boundary.
+//! Registers Steel bindings for filetype matching, registration, and inspection.
+//! Every entry point catches panics so no unwind crosses an `extern "C"` boundary.
 
 use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe};
 
+use steel::gc::Gc;
 use steel::rerrs::ErrorKind;
-use steel::rvals::SteelVector;
+use steel::rvals::{SteelHashMap, SteelVector};
 use steel::steel_vm::builtin::BuiltInModule;
 use steel::steel_vm::register_fn::RegisterFn;
 use steel::{SteelErr, SteelVal};
 
 use super::{
     AddRulesSpec, BufferLines, DefaultFiletypeHost, FiletypeRegistry, UserPatternRule, UserRule,
+    detect::RuleAction,
+    tables::{EXTENSION_RULES, FILENAME_RULES, PATTERN_NEG, PATTERN_PARENTS, PATTERN_POS},
 };
 
 thread_local! {
@@ -238,6 +240,59 @@ fn filetype_known() -> Result<SteelVal, SteelErr> {
     })
 }
 
+fn inspect_hash(entries: impl IntoIterator<Item = (&'static str, SteelVal)>) -> SteelVal {
+    let pairs = entries
+        .into_iter()
+        .map(|(key, value)| (SteelVal::StringV(key.into()), value))
+        .collect();
+    SteelVal::HashMapV(SteelHashMap::from(Gc::new(pairs)))
+}
+
+fn inspect_action(action: RuleAction) -> SteelVal {
+    match action {
+        RuleAction::Static(filetype) => SteelVal::StringV(filetype.into()),
+        // A native detector is present. filetype-match runs it with the proper context.
+        _ => SteelVal::BoolV(true),
+    }
+}
+
+fn filetype_inspect_builtins() -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let extensions = EXTENSION_RULES
+            .iter()
+            .map(|&(key, action)| (key, inspect_action(action)));
+        let filenames = FILENAME_RULES
+            .iter()
+            .map(|&(key, action)| (key, inspect_action(action)));
+        let mut groups = vec![Vec::new(); PATTERN_PARENTS.len()];
+        for rule in PATTERN_POS.iter().chain(PATTERN_NEG) {
+            let action = inspect_action(rule.action);
+            let value = match rule.priority {
+                0 => action,
+                priority => {
+                    let priority = if priority == i32::MIN {
+                        SteelVal::NumV(f64::NEG_INFINITY)
+                    } else {
+                        SteelVal::IntV(priority as isize)
+                    };
+                    let opts = inspect_hash([("priority", priority)]);
+                    SteelVal::VectorV(SteelVector::from_iter([action, opts]))
+                }
+            };
+            groups[usize::from(rule.parent_idx)].push((rule.pattern, value));
+        }
+        let patterns = PATTERN_PARENTS
+            .iter()
+            .zip(groups)
+            .map(|(parent, entries)| (parent.pattern, inspect_hash(entries)));
+        Ok(inspect_hash([
+            ("extension", inspect_hash(extensions)),
+            ("filename", inspect_hash(filenames)),
+            ("pattern", inspect_hash(patterns)),
+        ]))
+    })
+}
+
 /// Match a filetype using the shared Steel/Rust `REGISTRY` (including user rules
 /// registered via `(filetype-add! ...)`).
 pub(crate) fn match_filetype_shared(
@@ -256,6 +311,7 @@ pub(crate) fn module() -> BuiltInModule {
     m.register_fn("filetype-match-native", filetype_match);
     m.register_fn("filetype-match-user", filetype_match_user);
     m.register_fn("filetype-known", filetype_known);
+    m.register_fn("filetype-inspect-builtins", filetype_inspect_builtins);
     m
 }
 

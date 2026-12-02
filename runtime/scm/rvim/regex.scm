@@ -29,6 +29,7 @@
       (else (vim-regex-match-str pattern (string/sub line (+ start 1) end))))))
 
 (define (regex pattern)
+  (vim-regex-match-str pattern "")
   (hash
     "pattern" pattern
     "match-str" (lambda (text) (regex/match-str pattern text))

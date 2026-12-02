@@ -1,10 +1,11 @@
-;; rvim/loader — Pure Steel implementation of Neovim's `vim.loader` API (zero Lua bridge).
+;; rvim/loader — Native module lookup and loader cache control.
 ;; Mirrors `upstream/neovim/runtime/lua/vim/loader.lua`:
 ;;   loader/path, loader/enable, loader/disable, loader/find, loader/reset
 
 (require-builtin rvim/api)
 (require-builtin rvim/uv)
 (require-builtin rvim/string)
+(require-builtin rvim/core-native as loader-native/)
 (require "rvim/fs")
 
 (provide
@@ -18,11 +19,10 @@
 (define loader/path
   (string-append (nvim_call_function "stdpath" (vector "cache")) "/luac"))
 
-(define *loader-enabled* #f)
 (define *indexed* (hash))
 
 (define (loader/enabled?)
-  *loader-enabled*)
+  (loader-native/loader-enabled?))
 
 (define (string-ends-with? s suffix)
   (let ((slen (string-length s))
@@ -151,10 +151,7 @@
                     #t
                     (let ((v (car rest)))
                       (if (void? v) #t v)))))
-    (unless (equal? enable *loader-enabled*)
-      (set! *loader-enabled* (if enable #t #f))
-      (when *loader-enabled*
-        (nvim_call_function "mkdir" (vector loader/path "p")))))
+    (loader-native/loader-enable! (if enable #t #f) loader/path))
   void)
 
 (define (loader/disable)

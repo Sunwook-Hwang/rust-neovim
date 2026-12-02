@@ -4,13 +4,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::CStr;
 
-use steel::steel_vm::builtin::{Arity, BuiltInModule};
+use steel::steel_vm::builtin::{Arity, BuiltInModule, get_function_name};
 
 use super::{SteelErr, SteelVal, error_text};
 use crate::runtime_rs::uv::{self, steel::RootedCallback};
 
 thread_local! {
-    static ON_KEY_CALLBACKS: RefCell<BTreeMap<i64, RootedCallback>> =
+    static ON_KEY_CALLBACKS: RefCell<BTreeMap<i64, (RootedCallback, usize)>> =
         const { RefCell::new(BTreeMap::new()) };
     static ON_KEY_RECURSIVE: Cell<bool> = const { Cell::new(false) };
 }
@@ -53,6 +53,15 @@ fn on_key(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         return Ok(SteelVal::Void);
     }
 
+    let argument_count = match callback_arg {
+        SteelVal::Closure(f) if !f.is_multi_arity() => f.arity().min(2),
+        SteelVal::BoxedFunction(f) => f.get_arity().unwrap_or(2).min(2) as usize,
+        SteelVal::FuncV(f) => match get_function_name(*f).map(|meta| meta.arity) {
+            Some(Arity::Exact(n) | Arity::Range(_, n) | Arity::AtMost(n)) => n.min(2),
+            _ => 2,
+        },
+        _ => 2,
+    };
     let callback = RootedCallback::new(callback_arg)?;
     let ns_id = if requested_ns > 0 {
         requested_ns
@@ -66,15 +75,15 @@ fn on_key(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     };
 
     ON_KEY_CALLBACKS.with(|map| {
-        map.borrow_mut().insert(ns_id, callback);
+        map.borrow_mut().insert(ns_id, (callback, argument_count));
     });
     Ok(SteelVal::IntV(ns_id as isize))
 }
 
 /// Runs registered Steel `on-key` callbacks for a single key event.
 ///
-/// Mirrors `vim.on_key`: each callback receives `(key, typed)` strings; returning
-/// `""` discards the key (returns `true`).
+/// Passes the key and typed strings up to the callback’s accepted arity.
+/// Returning `""` discards the key (returns `true`).
 ///
 /// # Safety
 /// `typed` must be null or point to a live NUL-terminated C string (already
@@ -109,17 +118,19 @@ pub(crate) unsafe fn execute_on_key(key: i32, typed: *mut u8) -> bool {
     let mut discard = false;
 
     for ns_id in ns_ids {
-        // Snapshot the callback id via clone-free borrow? RootedCallback owns the ref id,
-        // so invoke by looking up the raw ref id under a short borrow.
-        let cb_ref = ON_KEY_CALLBACKS.with(|map| map.borrow().get(&ns_id).map(|cb| cb.ref_id()));
-        let Some(ref_id) = cb_ref else {
+        let callback = ON_KEY_CALLBACKS.with(|map| {
+            map.borrow()
+                .get(&ns_id)
+                .map(|(callback, argument_count)| (callback.ref_id(), *argument_count))
+        });
+        let Some((ref_id, argument_count)) = callback else {
             continue;
         };
         let call_args = [
             SteelVal::StringV(key_str.clone().into()),
             SteelVal::StringV(typed_str.clone().into()),
         ];
-        match super::call_ref(ref_id, &call_args) {
+        match super::call_ref(ref_id, &call_args[..argument_count]) {
             Ok(SteelVal::StringV(s)) if s.is_empty() => {
                 discard = true;
             }

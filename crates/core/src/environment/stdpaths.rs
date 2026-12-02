@@ -313,7 +313,7 @@ pub(crate) unsafe fn get_appname(namelike: bool) -> *const u8 {
     unsafe { reovim_get_appname(namelike) }
 }
 
-pub(crate) unsafe fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
+pub unsafe fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_conf_subpath(name) }
 }
 

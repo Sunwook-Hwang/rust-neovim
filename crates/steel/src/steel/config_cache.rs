@@ -15,9 +15,9 @@ use steel::parser::parser::StartupRequire;
 use steel::steel_vm::VmCore;
 use steel::steel_vm::engine::{
     CachedSourcedFile, DeferredHashMap, DependencyFile, PendingColdLoader, RelocatableModuleCold,
-    RelocatableModuleHot, RelocatableModuleImage, StartupColdImage, StartupHotImage,
+    RelocatableModuleHot, RelocatableModuleImage, SpanTable, StartupColdImage, StartupHotImage,
     StartupProgram, StartupProgramImage, StartupSourcedFile, TopLevelUnit, dependency_files_match,
-    split_top_level_forms,
+    load_span_chunk, split_top_level_forms,
 };
 use steel::steel_vm::portable::{
     adopt_image_root, portable_path, portable_root, portable_startup_image_split, rebase,
@@ -27,14 +27,17 @@ use xxhash_rust::xxh3::xxh3_128;
 use super::cache_gc;
 use super::{SteelErr, runtime};
 
-const MAGIC: &[u8] = b"RVISCMB";
+const MAGIC: &[u8] = b"RVISCMC";
 // MAGIC (7) + key (16) + hot_len (8) + hot_xxh3 (16) + cold_xxh3 (16) + table_len (8)
-// + table_xxh3 (16) = 87 bytes. The table (see `encode_table`), then hot, then cold follow.
-const HEADER_LEN: u64 = 7 + 16 + 8 + 16 + 16 + 8 + 16;
+// + table_xxh3 (16) + spans_len (8) + spans_xxh3 (16) = 111 bytes. The table (see
+// `encode_table`), then hot, then cold follow. The hot section ends with its span table
+// (spans_len bytes); hot_xxh3 covers the hot bytes before it, so a warm launch never reads
+// the spans.
+const HEADER_LEN: u64 = 7 + 16 + 8 + 16 + 16 + 8 + 16 + 8 + 16;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MOD_MAGIC: &[u8] = b"RVIMOD4";
-// The same layout as `HEADER_LEN`; the table holds only the root.
-const MOD_HEADER_LEN: usize = HEADER_LEN as usize;
+// The first 87 bytes of the `HEADER_LEN` layout (no span fields); the table holds only the root.
+const MOD_HEADER_LEN: usize = 7 + 16 + 8 + 16 + 16 + 8 + 16;
 const MAX_MOD_BYTES: u64 = 16 * 1024 * 1024;
 const SOURCED_MAGIC: &[u8] = b"RVISRC1";
 // SOURCED_MAGIC (7) + init_key (16) + content_hash (16) + base_sym (8) + base_const (8) + payload_xxh3 (16) = 71 bytes.
@@ -51,8 +54,18 @@ thread_local! {
     static ACTIVE_INIT_KEY: Cell<Option<[u8; 16]>> = const { Cell::new(None) };
     static STARTUP_SOURCED_RECORD: RefCell<Option<RecordedSourced>> = const { RefCell::new(None) };
     static STARTUP_SOURCED_REPLAY: RefCell<Vec<StartupSourcedFile>> = const { RefCell::new(Vec::new()) };
-    static PENDING_IMAGE_WRITE: RefCell<Option<std::thread::JoinHandle<()>>> = const { RefCell::new(None) };
+    static PENDING_IMAGE_WRITE: RefCell<Option<PendingImageWrite>> = const { RefCell::new(None) };
 }
+
+/// The background `init.image` write: running on its thread, or (on one or two CPUs) waiting
+/// for the main loop's first idle turn, after the first screen, so it never competes with it.
+enum PendingImageWrite {
+    Running(std::thread::JoinHandle<()>),
+    Queued(Box<dyn FnOnce() + Send>),
+}
+
+/// Threads this module started; reported in the cold stats.
+static THREADS_STARTED: AtomicUsize = AtomicUsize::new(0);
 
 fn sourced_cache_path(path: &Path) -> Option<PathBuf> {
     let dir = steel_cache_dir()?.join("sourced");
@@ -98,7 +111,7 @@ pub(super) fn write_sourced_disk_cache(
     base_const_count: usize,
     entry: &CachedSourcedFile,
 ) {
-    let Some(init_key) = ACTIVE_INIT_KEY.get() else {
+    let Some(init_key) = ACTIVE_INIT_KEY.get().filter(|_| cache_writable()) else {
         return;
     };
     let Some(cache_file) = sourced_cache_path(path) else {
@@ -118,11 +131,38 @@ pub(super) fn write_sourced_disk_cache(
     });
 }
 
-/// Wait for any in-flight background `init.image` write to finish before process exit.
+/// Finish the background `init.image` write before process exit: join its thread, or run a
+/// write that is still queued on this thread.
 pub(crate) fn flush_pending_write() {
-    let handle = PENDING_IMAGE_WRITE.with(|cell| cell.borrow_mut().take());
-    if let Some(handle) = handle {
-        let _ = handle.join();
+    match PENDING_IMAGE_WRITE.with(|cell| cell.borrow_mut().take()) {
+        Some(PendingImageWrite::Running(handle)) => {
+            let _ = handle.join();
+        }
+        Some(PendingImageWrite::Queued(write)) => write(),
+        None => {}
+    }
+}
+
+/// Main loop idle callback: move a queued `init.image` write to its thread.
+fn start_queued_write() {
+    if let Some(PendingImageWrite::Queued(write)) =
+        PENDING_IMAGE_WRITE.with(|cell| cell.borrow_mut().take())
+    {
+        spawn_image_write(write);
+    }
+}
+
+fn spawn_image_write(write: Box<dyn FnOnce() + Send>) {
+    match std::thread::Builder::new()
+        .name("rvi-image-write".to_owned())
+        .spawn(write)
+    {
+        Ok(handle) => {
+            THREADS_STARTED.fetch_add(1, Ordering::Relaxed);
+            PENDING_IMAGE_WRITE
+                .with(|cell| *cell.borrow_mut() = Some(PendingImageWrite::Running(handle)));
+        }
+        Err(err) => trace_cache_skip(&err),
     }
 }
 
@@ -259,15 +299,25 @@ fn cache_subpath(subpath: &CStr) -> Option<PathBuf> {
 /// `$XDG_CACHE_HOME/rvim/steel`, or a private per-user directory when that one cannot be
 /// written (a read-only home), so only the first launch compiles the config.
 fn steel_cache_dir() -> Option<PathBuf> {
-    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    steel_cache().map(|(dir, _)| dir.clone())
+}
+
+/// Whether startup can store images at all: false when neither the cache dir nor the
+/// fallback accepts files, so encoding and writing them is wasted on every launch.
+fn cache_writable() -> bool {
+    steel_cache().is_some_and(|&(_, writable)| writable)
+}
+
+fn steel_cache() -> Option<&'static (PathBuf, bool)> {
+    static DIR: std::sync::OnceLock<Option<(PathBuf, bool)>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let dir = cache_subpath(c"steel")?;
         if writable_dir(&dir) {
-            return Some(dir);
+            return Some((dir, true));
         }
-        fallback_cache_dir().or(Some(dir))
+        Some(fallback_cache_dir().map_or((dir, false), |fallback| (fallback, true)))
     })
-    .clone()
+    .as_ref()
 }
 
 /// Whether `dir`, or the nearest existing directory above it, accepts new files.
@@ -361,15 +411,16 @@ unsafe impl Send for MmapImage {}
 unsafe impl Sync for MmapImage {}
 
 impl MmapImage {
-    fn map(file: &File, len: usize) -> Option<Self> {
+    /// Map `len` bytes of `file` from `offset`, which must be page-aligned.
+    fn map(file: &File, offset: u64, len: usize) -> Option<Self> {
         if len == 0 {
             return None;
         }
         use std::os::unix::io::AsRawFd;
         const PROT_READ: std::ffi::c_int = 0x01;
         const MAP_PRIVATE: std::ffi::c_int = 0x02;
-        // SAFETY: `file` is a valid open descriptor of length `len > 0`;
-        // read-only private mapping starting at offset 0.
+        // SAFETY: `file` is a valid open descriptor holding `offset + len` bytes, `len > 0`
+        // and `offset` is page-aligned; read-only private mapping.
         let ptr = unsafe {
             crate::ffi::libc_ext::mmap(
                 std::ptr::null_mut(),
@@ -377,7 +428,7 @@ impl MmapImage {
                 PROT_READ,
                 MAP_PRIVATE,
                 file.as_raw_fd(),
-                0,
+                i64::try_from(offset).ok()?,
             )
         };
         if ptr.is_null() || ptr as usize == usize::MAX {
@@ -408,6 +459,7 @@ impl Drop for MmapImage {
 #[inline(never)]
 fn make_cold_loader(
     file: File,
+    base: u64,
     cold_offset: u64,
     cold_len: u64,
     cold_xxh3: [u8; 16],
@@ -434,7 +486,7 @@ fn make_cold_loader(
                 )
             })?
             .len();
-        if cur_len < end as u64 {
+        if cur_len < base + end as u64 {
             return Err(SteelErr::new(
                 steel::rerrs::ErrorKind::Generic,
                 "startup cold image: truncated".to_owned(),
@@ -444,18 +496,19 @@ fn make_cold_loader(
         // while cold decode avoids allocating a multi-MiB heap read buffer and
         // unmaps immediately on return (re-callable / idempotent for A4 re-arm).
         // Fall back to `pread` if `mmap` is unavailable.
-        let mapped = MmapImage::map(&file, end);
+        let mapped = MmapImage::map(&file, base, end);
         let fallback_buf;
         let cold_bytes: &[u8] = if let Some(ref m) = mapped {
             &m.as_ref()[off..end]
         } else {
             let mut buf = vec![0u8; len];
-            file.read_exact_at(&mut buf, cold_offset).map_err(|err| {
-                SteelErr::new(
-                    steel::rerrs::ErrorKind::Generic,
-                    format!("startup cold image: {err}"),
-                )
-            })?;
+            file.read_exact_at(&mut buf, base + cold_offset)
+                .map_err(|err| {
+                    SteelErr::new(
+                        steel::rerrs::ErrorKind::Generic,
+                        format!("startup cold image: {err}"),
+                    )
+                })?;
             fallback_buf = buf;
             &fallback_buf
         };
@@ -471,8 +524,48 @@ fn make_cold_loader(
     })
 }
 
+/// Where an image's bytes are: a whole file, or a window of this binary (`embedded_images`).
+struct ImageWindow {
+    file: File,
+    base: u64,
+    len: u64,
+    /// Set for a file of its own: its mtime guards dependency stats and `cache_gc` marks it.
+    meta: Option<fs::Metadata>,
+}
+
+impl ImageWindow {
+    fn open(path: &Path) -> Option<Self> {
+        let file = File::open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        Some(Self {
+            len: meta.len(),
+            file,
+            base: 0,
+            meta: Some(meta),
+        })
+    }
+
+    /// The shipped image `name`: from this binary when it embeds one, else the file beside
+    /// `rvim.image` in the runtime. `REOVIM_STEEL_RUNTIME_IMAGE` overrides both.
+    fn shipped(name: &str) -> Option<Self> {
+        super::snapshot::set_portable_root();
+        if std::env::var_os("REOVIM_STEEL_RUNTIME_IMAGE").is_none()
+            && let Some((file, base, len)) = super::embedded_images::image(name)
+        {
+            return Some(Self {
+                file,
+                base,
+                len,
+                meta: None,
+            });
+        }
+        Self::open(&runtime_image_path()?.with_file_name(name))
+    }
+}
+
 struct SplitHotRead {
     file: File,
+    base: u64,
     image_mtime: Option<(u64, u32)>,
     hot: StartupHotImage,
     cold_offset: u64,
@@ -531,51 +624,59 @@ fn decode_table(mut bytes: &[u8]) -> Option<Vec<DependencyFile>> {
     Some(files)
 }
 
-/// Reads and checks the table at `HEADER_LEN`; `None` when it is damaged.
-fn read_table(file: &File, header: &[u8], table_len: u64) -> Option<Vec<DependencyFile>> {
+/// Reads and checks the table at `offset`, right after the header; `None` when it is damaged.
+fn read_table(
+    file: &File,
+    offset: u64,
+    header: &[u8],
+    table_len: u64,
+) -> Option<Vec<DependencyFile>> {
     let mut table = vec![0u8; usize::try_from(table_len).ok()?];
-    file.read_exact_at(&mut table, HEADER_LEN).ok()?;
+    file.read_exact_at(&mut table, offset).ok()?;
     if xxh3_128(&table).to_le_bytes() != header[71..87] {
         return None;
     }
     decode_table(&table)
 }
 
-fn read_split_hot(path: &Path, key: [u8; 16]) -> Option<SplitHotRead> {
-    read_split_hot_inner(path, key, true)
-}
-
-fn read_split_hot_inner(path: &Path, key: [u8; 16], lazy_spans: bool) -> Option<SplitHotRead> {
-    let mut file = File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    let file_len = meta.len();
+fn read_split_hot(window: ImageWindow, key: [u8; 16], lazy_spans: bool) -> Option<SplitHotRead> {
+    let ImageWindow {
+        file,
+        base,
+        len: file_len,
+        meta,
+    } = window;
     let image_mtime = meta
-        .modified()
-        .ok()
+        .as_ref()
+        .and_then(|meta| meta.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| (d.as_secs(), d.subsec_nanos()));
     if !(HEADER_LEN..=MAX_IMAGE_BYTES).contains(&file_len) {
         return None;
     }
     let mut header = [0u8; HEADER_LEN as usize];
-    file.read_exact(&mut header).ok()?;
+    file.read_exact_at(&mut header, base).ok()?;
     if &header[..7] != MAGIC || header[7..23] != key {
         return None;
     }
-    cache_gc::mark_used(&file, &meta);
+    if let Some(meta) = &meta {
+        cache_gc::mark_used(&file, meta);
+    }
     let hot_len = u64::from_le_bytes(header[23..31].try_into().ok()?);
     let hot_xxh3: [u8; 16] = header[31..47].try_into().ok()?;
     let cold_xxh3: [u8; 16] = header[47..63].try_into().ok()?;
     let files_len = u64::from_le_bytes(header[63..71].try_into().ok()?);
+    let spans_len = u64::from_le_bytes(header[87..95].try_into().ok()?);
+    let spans_xxh3: [u8; 16] = header[95..111].try_into().ok()?;
     let hot_offset = HEADER_LEN.checked_add(files_len)?;
     let payload_len = file_len.checked_sub(hot_offset)?;
-    if hot_len == 0 || hot_len >= payload_len {
+    if hot_len == 0 || hot_len >= payload_len || spans_len >= hot_len {
         return None;
     }
     let checked_files = if files_len == 0 {
         None
     } else {
-        let files = read_table(&file, &header, files_len)?;
+        let files = read_table(&file, base + HEADER_LEN, &header, files_len)?;
         if files.is_empty() {
             None
         } else {
@@ -593,79 +694,93 @@ fn read_split_hot_inner(path: &Path, key: [u8; 16], lazy_spans: bool) -> Option<
     };
     let cold_offset = hot_offset + hot_len;
     let cold_len = payload_len - hot_len;
+    let spans_offset = cold_offset - spans_len;
 
-    fn make_lazy_spans_loader<'a>(
+    fn make_lazy_spans_loader(
         spans_file: File,
         hot_offset: u64,
-        hot_bytes: &'a [u8],
-    ) -> impl FnMut(Vec<u32>, usize, usize) -> steel::steel_vm::engine::LazySpansLoader + 'a {
+        spans_xxh3: [u8; 16],
+    ) -> impl FnMut(SpanTable, usize, usize) -> steel::steel_vm::engine::LazySpansLoader {
         let spans_file = Arc::new(spans_file);
-        move |chunk_lens: Vec<u32>,
+        move |table: SpanTable,
               spans_rel: usize,
               spans_len: usize|
               -> steel::steel_vm::engine::LazySpansLoader {
             let spans_abs = hot_offset + spans_rel as u64;
-            let expected_xxh3 = hot_bytes
-                .get(spans_rel..spans_rel + spans_len)
-                .map(|s| xxh3_128(s).to_le_bytes());
             let spans_file = Arc::clone(&spans_file);
             Arc::new(move |only| {
-                let expected = expected_xxh3.ok_or_else(|| {
+                let mut read_at = |offset: usize, buf: &mut [u8]| {
+                    spans_file.read_exact_at(buf, spans_abs + offset as u64)
+                };
+                // One chunk (an error location) reads only the blocks that hold it.
+                if let Some(only) = only
+                    && !table.blocks.is_empty()
+                {
+                    return load_span_chunk(&table, spans_len, only, &mut read_at);
+                }
+                let mut rle = vec![0u8; spans_len];
+                read_at(0, &mut rle).map_err(|err| {
                     SteelErr::new(
                         steel::rerrs::ErrorKind::Generic,
-                        "startup lazy spans: range out of bounds".to_owned(),
+                        format!("startup lazy spans: {err}"),
                     )
                 })?;
-                let mut rle = vec![0u8; spans_len];
-                spans_file
-                    .read_exact_at(&mut rle, spans_abs)
-                    .map_err(|err| {
-                        SteelErr::new(
-                            steel::rerrs::ErrorKind::Generic,
-                            format!("startup lazy spans: {err}"),
-                        )
-                    })?;
-                if xxh3_128(&rle).to_le_bytes() != expected {
+                if xxh3_128(&rle).to_le_bytes() != spans_xxh3 {
                     return Err(SteelErr::new(
                         steel::rerrs::ErrorKind::Generic,
                         "startup lazy spans: checksum mismatch".to_owned(),
                     ));
                 }
-                steel::steel_vm::engine::unpack_spans_rle_select(&chunk_lens, &rle, only)
+                steel::steel_vm::engine::unpack_spans_rle_select(&table.chunk_lens, &rle, only)
             })
         }
     }
 
-    // Map ONLY [0, cold_offset) so cold pages are never mapped or faulted, and the
-    // hot mapping is unmapped automatically as soon as `StartupHotImage` is dropped
-    // after `run_prepared_startup_hot_image`. Fall back to `pread` if `mmap` fails.
-    let hot = if let Some(mapped) = MmapImage::map(&file, cold_offset as usize).map(Arc::new) {
-        let hot_slice = &mapped.as_ref().as_ref()[hot_offset as usize..cold_offset as usize];
-        if xxh3_128(hot_slice).to_le_bytes() != hot_xxh3 {
+    // Map ONLY [0, spans_offset) with lazy spans, else [0, cold_offset): span and cold
+    // pages are never mapped or faulted, and the hot mapping is unmapped as soon as
+    // `StartupHotImage` is dropped after `run_prepared_startup_hot_image`. Fall back to
+    // `pread` if `mmap` fails.
+    let spans_file = if lazy_spans {
+        file.try_clone().ok()
+    } else {
+        None
+    };
+    let map_end = if spans_file.is_some() {
+        spans_offset
+    } else {
+        cold_offset
+    };
+    let hot = if let Some(mapped) = MmapImage::map(&file, base, map_end as usize).map(Arc::new) {
+        let mapped_hot = &mapped.as_ref().as_ref()[hot_offset as usize..];
+        let (head, spans) = mapped_hot.split_at((spans_offset - hot_offset) as usize);
+        if xxh3_128(head).to_le_bytes() != hot_xxh3
+            || (spans_file.is_none() && xxh3_128(spans).to_le_bytes() != spans_xxh3)
+        {
             return None;
         }
         let backing: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::clone(&mapped) as _;
-        if lazy_spans && let Ok(spans_file) = file.try_clone() {
-            let mut mk = make_lazy_spans_loader(spans_file, hot_offset, hot_slice);
+        let mapped_len = mapped_hot.len();
+        if let Some(spans_file) = spans_file {
+            let mut mk = make_lazy_spans_loader(spans_file, base + hot_offset, spans_xxh3);
             StartupHotImage::from_mapped_bytes_lazy_spans(
                 backing,
                 hot_offset as usize,
-                hot_len as usize,
+                mapped_len,
                 Some(&mut mk),
             )
             .ok()?
         } else {
-            StartupHotImage::from_mapped_bytes(backing, hot_offset as usize, hot_len as usize)
-                .ok()?
+            StartupHotImage::from_mapped_bytes(backing, hot_offset as usize, mapped_len).ok()?
         }
     } else {
         let mut hot_buf = vec![0u8; hot_len as usize];
-        file.read_exact_at(&mut hot_buf, hot_offset).ok()?;
-        if xxh3_128(&hot_buf).to_le_bytes() != hot_xxh3 {
+        file.read_exact_at(&mut hot_buf, base + hot_offset).ok()?;
+        let (head, spans) = hot_buf.split_at((spans_offset - hot_offset) as usize);
+        if xxh3_128(head).to_le_bytes() != hot_xxh3 || xxh3_128(spans).to_le_bytes() != spans_xxh3 {
             return None;
         }
-        if lazy_spans && let Ok(spans_file) = file.try_clone() {
-            let mk = make_lazy_spans_loader(spans_file, hot_offset, &hot_buf);
+        if let Some(spans_file) = spans_file {
+            let mk = make_lazy_spans_loader(spans_file, base + hot_offset, spans_xxh3);
             StartupHotImage::from_bytes_lazy_spans(&hot_buf, mk).ok()?
         } else {
             StartupHotImage::from_bytes(&hot_buf).ok()?
@@ -673,6 +788,7 @@ fn read_split_hot_inner(path: &Path, key: [u8; 16], lazy_spans: bool) -> Option<
     };
     Some(SplitHotRead {
         file,
+        base,
         image_mtime,
         hot,
         cold_offset,
@@ -683,23 +799,24 @@ fn read_split_hot_inner(path: &Path, key: [u8; 16], lazy_spans: bool) -> Option<
 }
 
 fn read_image(path: &Path, key: [u8; 16]) -> Option<(StartupHotImage, PendingColdLoader)> {
-    read_image_inner(path, key, true)
+    read_image_inner(ImageWindow::open(path)?, key, true)
 }
 
 fn read_image_inner(
-    path: &Path,
+    window: ImageWindow,
     key: [u8; 16],
     lazy_spans: bool,
 ) -> Option<(StartupHotImage, PendingColdLoader)> {
     let SplitHotRead {
         file,
+        base,
         image_mtime,
         hot,
         cold_offset,
         cold_len,
         cold_xxh3,
         checked_files,
-    } = read_split_hot_inner(path, key, lazy_spans)?;
+    } = read_split_hot(window, key, lazy_spans)?;
     // SAFETY: Startup has initialized runtimepath and this runs on the editor thread.
     let roots = unsafe { crate::runtime::steel_loader::runtimepath_roots() };
     let mut runtime_paths = HashMap::new();
@@ -725,7 +842,7 @@ fn read_image_inner(
         Some(files) => hot.requires_match(&mut resolve).then_some(files)?,
         None => hot.dependencies_match(image_mtime, &mut resolve)?,
     };
-    let cold_loader = make_cold_loader(file, cold_offset, cold_len, cold_xxh3, file_metadata);
+    let cold_loader = make_cold_loader(file, base, cold_offset, cold_len, cold_xxh3, file_metadata);
     Some((hot, cold_loader))
 }
 
@@ -792,7 +909,23 @@ fn write_image(
     root: &str,
     files: &[DependencyFile],
 ) -> std::io::Result<()> {
-    write_split_file(path, MAGIC, key, hot, cold, &encode_table(root, files))
+    let table = encode_table(root, files);
+    let spans_len = StartupHotImage::trailing_spans_len(hot).unwrap_or(0);
+    let (head, spans) = hot.split_at(hot.len() - spans_len);
+    write_atomic(path, &mut |file| {
+        file.write_all(MAGIC)?;
+        file.write_all(&key)?;
+        file.write_all(&(hot.len() as u64).to_le_bytes())?;
+        file.write_all(&xxh3_128(head).to_le_bytes())?;
+        file.write_all(&xxh3_128(cold).to_le_bytes())?;
+        file.write_all(&(table.len() as u64).to_le_bytes())?;
+        file.write_all(&xxh3_128(&table).to_le_bytes())?;
+        file.write_all(&(spans_len as u64).to_le_bytes())?;
+        file.write_all(&xxh3_128(spans).to_le_bytes())?;
+        file.write_all(&table)?;
+        file.write_all(hot)?;
+        file.write_all(cold)
+    })
 }
 
 /// Appends the built-in plugin module to the startup compile unit, after the user's forms so
@@ -848,26 +981,27 @@ fn prelude_source() -> &'static str {
     })
 }
 
-/// Restore the prelude from the image at `path`, or `None` when it is missing or stale.
+/// Restore the prelude from `window`, or `None` when it is stale.
 fn run_prelude_image(
     engine: &mut steel::steel_vm::engine::Engine,
-    path: &Path,
+    window: ImageWindow,
     key: [u8; 16],
     trace: &CStr,
 ) -> Option<Result<(), SteelErr>> {
     let SplitHotRead {
         file,
+        base,
         hot,
         cold_offset,
         cold_len,
         cold_xxh3,
         ..
-    } = read_split_hot(path, key)?;
+    } = read_split_hot(window, key, true)?;
     if !engine.prepare_startup_hot_image(&hot) {
         return None;
     }
     crate::startup::trace_steel_startup(trace);
-    let cold_loader = make_cold_loader(file, cold_offset, cold_len, cold_xxh3, Vec::new());
+    let cold_loader = make_cold_loader(file, base, cold_offset, cold_len, cold_xxh3, Vec::new());
     Some(
         engine
             .run_prepared_prelude_hot_image(hot, cold_loader)
@@ -883,18 +1017,23 @@ pub(super) fn eval_prelude(engine: &mut steel::steel_vm::engine::Engine) -> Resu
     };
     let key = prelude_cache_key();
     let cache = cache_gc::slot_path(&dir, "prelude", key);
-    if let Some(ran) = run_prelude_image(engine, &cache, key, c"Steel prelude image hit") {
+    if let Some(window) = ImageWindow::open(&cache)
+        && let Some(ran) = run_prelude_image(engine, window, key, c"Steel prelude image hit")
+    {
         return ran;
     }
-    // `make build` writes `prelude.image` next to `rvim.image`; its key must match this binary.
-    if let Some(bundled) = runtime_image_path().map(|p| p.with_file_name("prelude.image"))
+    // Shipped beside `rvim.image` or inside the binary; its key must match this binary.
+    if let Some(window) = ImageWindow::shipped("prelude.image")
         && let Some(ran) =
-            run_prelude_image(engine, &bundled, key, c"Steel prelude runtime image hit")
+            run_prelude_image(engine, window, key, c"Steel prelude runtime image hit")
     {
         return ran;
     }
     crate::startup::trace_steel_startup(c"Steel prelude compile");
     let program = engine.compile_startup_source(prelude_source())?;
+    if !cache_writable() {
+        return engine.run_compiled_startup(program).map(drop);
+    }
     let encoded = engine.encode_prelude_program_split(&program);
     engine.run_compiled_startup(program)?;
     if let Ok((hot, cold)) = encoded
@@ -996,6 +1135,9 @@ fn helper_list_path(mods_dir: &Path, init: &Path, run_start: usize) -> PathBuf {
 #[cold]
 #[inline(never)]
 fn write_helper_list(list_path: &Path, helpers: &[PathBuf]) {
+    if !cache_writable() {
+        return;
+    }
     if helpers.is_empty() {
         let _ = fs::remove_file(list_path);
         return;
@@ -1064,7 +1206,7 @@ fn read_mod_hot(path: &Path, key: [u8; 16]) -> Option<ModHotRead> {
     cache_gc::mark_used(&file, &meta);
     let hot_len = u64::from_le_bytes(header[23..31].try_into().ok()?);
     let table_len = u64::from_le_bytes(header[63..71].try_into().ok()?);
-    read_table(&file, &header, table_len)?;
+    read_table(&file, MOD_HEADER_LEN as u64, &header, table_len)?;
     let hot_offset = (MOD_HEADER_LEN as u64).checked_add(table_len)?;
     let cold_offset = hot_offset.checked_add(hot_len)?;
     if cold_offset > file_len {
@@ -1109,42 +1251,17 @@ fn write_mod_image(path: &Path, key: [u8; 16], hot: &[u8], cold: &[u8]) -> std::
     write_split_file(path, MOD_MAGIC, key, hot, cold, &table)
 }
 
+/// Reads the cached `mods/` hot sections serially: reader threads lost to the serial loop on
+/// both 1 CPU and 10 cores (thread starts for a few small reads).
 #[cold]
 #[inline(never)]
-fn decode_mod_hots_parallel(
+fn decode_mod_hots(
     items: &[(usize, PathBuf, [u8; 16])],
     run_len: usize,
 ) -> Vec<Option<ModHotRead>> {
     let mut out: Vec<Option<ModHotRead>> = (0..run_len).map(|_| None).collect();
-    if items.len() <= 1 {
-        for (idx, mpath, mkey) in items {
-            out[*idx] = read_mod_hot(mpath, *mkey);
-        }
-        return out;
-    }
-    let workers = items.len().min(4);
-    let next = AtomicUsize::new(0);
-    let mut chunks: Vec<Vec<(usize, Option<ModHotRead>)>> =
-        (0..workers).map(|_| Vec::new()).collect();
-    std::thread::scope(|s| {
-        for chunk in &mut chunks {
-            let next_ref = &next;
-            s.spawn(move || {
-                loop {
-                    let i = next_ref.fetch_add(1, Ordering::Relaxed);
-                    if i >= items.len() {
-                        break;
-                    }
-                    let (idx, ref mpath, mkey) = items[i];
-                    chunk.push((idx, read_mod_hot(mpath, mkey)));
-                }
-            });
-        }
-    });
-    for chunk in chunks {
-        for (idx, read) in chunk {
-            out[idx] = read;
-        }
+    for (idx, mpath, mkey) in items {
+        out[*idx] = read_mod_hot(mpath, *mkey);
     }
     out
 }
@@ -1487,6 +1604,7 @@ impl ParallelCompilePool {
             let roots_w = Arc::clone(&roots_arc);
             let init_snap_w = Arc::clone(&initial_snap);
             let init_path_w = init_path.clone();
+            THREADS_STARTED.fetch_add(1, Ordering::Relaxed);
             handles.push(std::thread::spawn(move || {
                 let _exit_guard = WorkerExitGuard {
                     shared: Arc::clone(&shared_w),
@@ -1591,10 +1709,10 @@ impl Drop for ParallelCompilePool {
 #[cold]
 #[inline(never)]
 pub(super) fn try_apply_runtime_hot_image(engine: &mut steel::steel_vm::engine::Engine) -> bool {
-    let Some(rt_path) = runtime_image_path() else {
+    let Some(window) = ImageWindow::shipped("rvim.image") else {
         return false;
     };
-    let Some((rt_hot, rt_cold_loader)) = read_image_inner(&rt_path, runtime_image_key(), false)
+    let Some((rt_hot, rt_cold_loader)) = read_image_inner(window, runtime_image_key(), false)
     else {
         return false;
     };
@@ -1645,8 +1763,8 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
     super::snapshot::set_portable_root();
     let image = read_image(&cache, key);
     let rt_image = if image.is_none() && uses_rvim_modules {
-        runtime_image_path()
-            .and_then(|rt_path| read_image_inner(&rt_path, runtime_image_key(), false))
+        ImageWindow::shipped("rvim.image")
+            .and_then(|window| read_image_inner(window, runtime_image_key(), false))
     } else {
         None
     };
@@ -1682,6 +1800,10 @@ pub(super) fn eval(path: &Path, source: String) -> Result<(), SteelErr> {
         })
     })
 }
+
+/// At or below this many CPUs Steel startup starts no threads before the first screen: a
+/// thread only takes the core from the main thread.
+const SERIAL_MAX_CPUS: usize = 2;
 
 /// `:source` of a file holding only top-level requires after startup (a config's deferred
 /// modules): load each module from its `mods/` image, as startup does, and compile and write
@@ -1788,14 +1910,21 @@ pub(super) fn eval_post_startup_requires(
     Some(result)
 }
 
-fn available_cpus() -> usize {
+pub(super) fn available_cpus() -> usize {
+    // Internal test-only hook (not a user knob): single-core tests on many-core hosts.
+    if let Some(n) = std::env::var("RVI_STEEL_TEST_CPUS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        return n.max(1);
+    }
     std::thread::available_parallelism().map_or(4, |n| n.get())
 }
 
 /// Worker engines for a cold start's parallel module compile on `cpus` CPUs; 0 compiles on
 /// the main thread, since on one or two CPUs workers only take cores from it.
 fn cold_compile_workers(cpus: usize) -> usize {
-    if cpus <= 2 {
+    if cpus <= SERIAL_MAX_CPUS {
         0
     } else {
         cpus.saturating_sub(2).clamp(2, 8)
@@ -1813,10 +1942,11 @@ fn dump_cold_stats() {
         let rejected = PAR_IMAGES_REJECTED.load(std::sync::atomic::Ordering::Relaxed);
         let tree_copies = steel::parser::expander::expansion_tree_copies();
         let hashes = steel::steel_vm::engine::symbol_map_hashes();
+        let threads = THREADS_STARTED.load(Ordering::Relaxed);
         let _ = std::fs::write(
             path,
             format!(
-                "{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected},\"expansion_tree_copies\":{tree_copies},\"symbol_map_hashes\":{hashes}}}\n"
+                "{{\"shadow_names_copied\":{copied},\"module_image_file_checks\":{checks},\"par_images_rejected\":{rejected},\"expansion_tree_copies\":{tree_copies},\"symbol_map_hashes\":{hashes},\"threads_started\":{threads}}}\n"
             ),
         );
     }
@@ -1948,11 +2078,7 @@ fn eval_cold_miss(
                 );
                 resolved.push(res);
             }
-            let mut predecoded_hots = if !cached_to_decode.is_empty() {
-                decode_mod_hots_parallel(&cached_to_decode, run_len)
-            } else {
-                (0..run_len).map(|_| None).collect()
-            };
+            let mut predecoded_hots = decode_mod_hots(&cached_to_decode, run_len);
             let mut max_dep: Vec<Option<usize>> = vec![None; run_len];
             let mut dep_fanout: Vec<usize> = vec![0; run_len];
             // `(provider unit, module)`: a module required from an earlier unit that is not
@@ -2384,14 +2510,16 @@ fn eval_cold_miss(
     let (sourced_files, extra_requires) = STARTUP_SOURCED_RECORD
         .with(|cell| cell.borrow_mut().take())
         .unwrap_or_default();
-    let encoded = engine.encode_startup_program_hot_and_cold(
-        &program,
-        sourced_files,
-        &extra_requires,
-        rt_base.as_ref(),
-        &deferred.dep_hashes,
-        &deferred.dep_stats,
-    );
+    let encoded = cache_writable().then(|| {
+        engine.encode_startup_program_hot_and_cold(
+            &program,
+            sourced_files,
+            &extra_requires,
+            rt_base.as_ref(),
+            &deferred.dep_hashes,
+            &deferred.dep_stats,
+        )
+    });
     let remaining_cold_refs = deferred.remaining_refs();
     let bg_cold_refs = remaining_cold_refs.clone();
     if !remaining_cold_refs.is_empty() {
@@ -2404,7 +2532,7 @@ fn eval_cold_miss(
         })));
     }
     match encoded {
-        Ok((hot, mut cold)) => {
+        Some(Ok((hot, mut cold))) => {
             // Offload StartupColdImage bincode serialization (~40 ms), xxh3 hashing,
             // disk write, atomic rename, and per-module `.mod` writes to a background
             // thread so startup reaches `--- NVIM STARTED ---` immediately;
@@ -2412,41 +2540,42 @@ fn eval_cold_miss(
             flush_pending_write();
             crate::startup::trace_steel_startup(c"Steel init image bg-encode");
             let cache_bg = cache.clone();
-            match std::thread::Builder::new()
-                .name("rvi-image-write".to_owned())
-                .spawn(move || {
-                    for r in &bg_cold_refs {
-                        if let Some(mc) = read_mod_cold(r) {
-                            cold.merge_module_cold(mc);
-                        }
+            let write: Box<dyn FnOnce() + Send> = Box::new(move || {
+                for r in &bg_cold_refs {
+                    if let Some(mc) = read_mod_cold(r) {
+                        cold.merge_module_cold(mc);
                     }
-                    let files = cold.take_dependency_files();
-                    if let Ok(cold_bytes) = cold.encode_bytes()
-                        && HEADER_LEN + (hot.len() as u64) + (cold_bytes.len() as u64)
-                            <= MAX_IMAGE_BYTES
-                    {
-                        let root = portable_root().unwrap_or("");
-                        let _ = write_image(&cache_bg, key, &hot, &cold_bytes, root, &files);
-                    }
-                    for (mpath, mkey, mod_img) in pending_mods {
-                        if let Ok((mhot, mcold)) = mod_img.to_split_bytes()
-                            && (MOD_HEADER_LEN + mhot.len() + mcold.len()) as u64 <= MAX_MOD_BYTES
-                        {
-                            let _ = write_mod_image(&mpath, mkey, &mhot, &mcold);
-                        }
-                    }
-                    if let Some(dir) = cache_bg.parent() {
-                        cache_gc::evict_slots(dir, "init");
-                        cache_gc::prune_mods(&dir.join("mods"));
-                    }
-                }) {
-                Ok(handle) => {
-                    PENDING_IMAGE_WRITE.with(|cell| *cell.borrow_mut() = Some(handle));
                 }
-                Err(err) => trace_cache_skip(&err),
+                let files = cold.take_dependency_files();
+                if let Ok(cold_bytes) = cold.encode_bytes()
+                    && HEADER_LEN + (hot.len() as u64) + (cold_bytes.len() as u64)
+                        <= MAX_IMAGE_BYTES
+                {
+                    let root = portable_root().unwrap_or("");
+                    let _ = write_image(&cache_bg, key, &hot, &cold_bytes, root, &files);
+                }
+                for (mpath, mkey, mod_img) in pending_mods {
+                    if let Ok((mhot, mcold)) = mod_img.to_split_bytes()
+                        && (MOD_HEADER_LEN + mhot.len() + mcold.len()) as u64 <= MAX_MOD_BYTES
+                    {
+                        let _ = write_mod_image(&mpath, mkey, &mhot, &mcold);
+                    }
+                }
+                if let Some(dir) = cache_bg.parent() {
+                    cache_gc::evict_slots(dir, "init");
+                    cache_gc::prune_mods(&dir.join("mods"));
+                }
+            });
+            if available_cpus() <= SERIAL_MAX_CPUS {
+                PENDING_IMAGE_WRITE
+                    .with(|cell| *cell.borrow_mut() = Some(PendingImageWrite::Queued(write)));
+                let _ = crate::runtime_rs::uv::schedule(start_queued_write);
+            } else {
+                spawn_image_write(write);
             }
         }
-        Err(err) => trace_cache_skip(&err),
+        Some(Err(err)) => trace_cache_skip(&err),
+        None => trace_cache_skip(&"cache dir not writable"),
     }
     Ok(())
 }
@@ -3015,6 +3144,70 @@ mod bytecode_dump_tests {
     }
 
     #[test]
+    fn span_chunk_lookup_reads_only_its_blocks() {
+        use steel::steel_vm::engine::{SPAN_BLOCK, unpack_spans_rle_select};
+        let src: String = (0..1500)
+            .map(|i| format!("(define (f{i} x)\n  (+ x {i}))\n"))
+            .collect();
+        let dir = std::env::temp_dir().join(format!("rvi-span-chunks-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("mkdir");
+        let init_path = dir.join("init.scm");
+        fs::write(&init_path, &src).expect("write init.scm");
+        let mut build = super::super::snapshot::create_engine().expect("build engine");
+        let program = build
+            .compile_startup_program(src, init_path)
+            .expect("compile");
+        let _ = fs::remove_dir_all(&dir);
+        let (hot, _cold) = build
+            .encode_startup_program_split(&program)
+            .expect("encode split");
+        let mut layout = None;
+        StartupHotImage::from_bytes_lazy_spans(&hot, |table, rel, len| {
+            layout = Some((table, rel, len));
+            Arc::new(|_| Ok(Vec::new()))
+        })
+        .expect("decode hot");
+        let (table, rel, len) = layout.expect("lazy spans");
+        let mut rle = hot[rel..rel + len].to_vec();
+        assert!(len > 4 * SPAN_BLOCK, "{len} B of spans fit in a few blocks");
+        let full = unpack_spans_rle_select(&table.chunk_lens, &rle, None).expect("full decode");
+
+        let lookup = |rle: &[u8], chunk: u32| {
+            let mut read = 0;
+            let spans = load_span_chunk(&table, len, chunk, &mut |offset, buf| {
+                read += buf.len();
+                buf.copy_from_slice(&rle[offset..offset + buf.len()]);
+                Ok(())
+            });
+            (spans, read)
+        };
+        for chunk in 0..table.chunk_lens.len() as u32 {
+            let (spans, read) = lookup(&rle, chunk);
+            let spans = spans.expect("chunk lookup");
+            assert_eq!(
+                *spans[chunk as usize], *full[chunk as usize],
+                "chunk {chunk}"
+            );
+            assert!(
+                read <= 2 * SPAN_BLOCK,
+                "chunk {chunk} read {read} B of {len}"
+            );
+        }
+
+        // A changed byte fails its own block's lookups only.
+        let last = table.chunk_lens.len() as u32 - 1;
+        rle[0] ^= 0x40;
+        assert!(
+            lookup(&rle, 0).0.is_err(),
+            "a changed first block must be rejected"
+        );
+        assert_eq!(
+            *lookup(&rle, last).0.expect("last chunk")[last as usize],
+            *full[last as usize]
+        );
+    }
+
+    #[test]
     fn lazy_spans_inplace_overwrite_and_truncate_do_not_panic_or_leak_corrupt_spans() {
         let dir =
             std::env::temp_dir().join(format!("rvi-b5-inplace-corrupt-{}", std::process::id()));
@@ -3036,22 +3229,11 @@ mod bytecode_dump_tests {
             .expect("encode split");
         write_image(&cache_file, key, &hot_bytes, &cold_bytes, "", &[]).expect("write image");
 
-        // Locate the spans_rle bytes inside the hot section so we can overwrite them in-place
-        // on the same inode with syntactically valid RLE encoding out-of-range offsets.
-        let meta_len = u32::from_le_bytes(hot_bytes[0..4].try_into().expect("meta_len")) as usize;
-        let inst_off = 4 + meta_len;
-        let inst_len = u32::from_le_bytes(
-            hot_bytes[inst_off..inst_off + 4]
-                .try_into()
-                .expect("inst_len"),
-        ) as usize;
-        let spans_len_off = inst_off + 4 + inst_len;
-        let spans_len = u32::from_le_bytes(
-            hot_bytes[spans_len_off..spans_len_off + 4]
-                .try_into()
-                .expect("spans_len"),
-        ) as usize;
-        let spans_file_off = HEADER_LEN + (spans_len_off + 4) as u64;
+        // Locate the spans_rle bytes (the end of the hot section) so we can overwrite them
+        // in-place on the same inode with syntactically valid RLE encoding out-of-range offsets.
+        let spans_len = StartupHotImage::trailing_spans_len(&hot_bytes).expect("spans_len");
+        let table_len = encode_table("", &[]).len() as u64;
+        let spans_file_off = HEADER_LEN + table_len + (hot_bytes.len() - spans_len) as u64;
 
         // Case 1: in-place overwrite of spans_rle with valid RLE encoding huge out-of-range offsets.
         let (hot1, cold1) = read_image(&cache_file, key).expect("read_image 1");

@@ -1,8 +1,7 @@
-//! Steel bindings for Tree-sitter language inspection/versions and query parsing.
+//! Steel bindings for Tree-sitter language inspection and runtime queries.
 //!
 //! Registers `ts-language-version`, `ts-minimum-language-version`,
-//! `ts-language-inspect`, `ts-language-require`, and `ts-query-parse-check`
-//! into the `rvim/treesitter` builtin module.
+//! and the query operations in the `rvim/treesitter` builtin module.
 
 use std::ffi::CStr;
 use std::panic::{self, AssertUnwindSafe};
@@ -220,6 +219,23 @@ fn ts_language_inspect(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 #[cfg(not(test))]
+fn query_error_name(source: &str, offset: usize, kind: i32) -> Option<&str> {
+    let suffix = source.get(offset..)?;
+    if kind == 2 && offset > 0 && source.as_bytes()[offset - 1] == b'"' {
+        let mut escaped = false;
+        let end = suffix.bytes().position(|byte| {
+            let closing_quote = byte == b'"' && !escaped;
+            escaped = byte == b'\\' && !escaped;
+            closing_quote
+        });
+        return Some(&suffix[..end.unwrap_or(suffix.len())]);
+    }
+    suffix
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '-' | '.'))
+        .next()
+}
+
+#[cfg(not(test))]
 fn ts_query_parse_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let lang = match args.first() {
@@ -262,19 +278,28 @@ fn ts_query_parse_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         let kind_name = match kind {
             1 => "Invalid syntax",
             2 => "Invalid node type",
-            3 => "Invalid field",
-            4 => "Invalid capture",
+            3 => "Invalid field name",
+            4 => "Invalid capture name",
             5 => "Impossible pattern",
             6 => "Language error",
             _ => "Query error",
+        };
+        let name = match kind {
+            2..=4 => query_error_name(&query_text, offset as usize, kind),
+            _ => None,
+        };
+        let message = match name {
+            Some(name) => format!("{kind_name} \"{name}\""),
+            None => kind_name.to_string(),
         };
         Ok(make_map(vec![
             (Val::StringV("offset".into()), Val::IntV(offset as isize)),
             (Val::StringV("kind".into()), Val::IntV(kind as isize)),
             (
-                Val::StringV("message".into()),
-                Val::StringV(kind_name.into()),
+                Val::StringV("byte-length".into()),
+                Val::IntV(name.map_or(0, str::len) as isize),
             ),
+            (Val::StringV("message".into()), Val::StringV(message.into())),
         ]))
     })
 }
@@ -282,6 +307,57 @@ fn ts_query_parse_check(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 #[cfg(test)]
 fn ts_query_parse_check(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     Ok(Val::BoolV(true))
+}
+
+fn query_key<'a>(args: &'a [SteelVal], operation: &str) -> Result<(&'a str, &'a str), SteelErr> {
+    match args {
+        [Val::StringV(lang), Val::StringV(name), ..] => Ok((lang.as_str(), name.as_str())),
+        _ => Err(SteelErr::new(
+            ErrorKind::TypeMismatch,
+            format!("{operation} expects a language and query name as strings"),
+        )),
+    }
+}
+
+fn ts_query_set(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let (lang, name) = query_key(args, "ts-query-set")?;
+        let text = match args.get(2) {
+            Some(Val::StringV(text)) => Some(text.as_str()),
+            Some(Val::Void | Val::BoolV(false)) => None,
+            _ => {
+                return Err(SteelErr::new(
+                    ErrorKind::TypeMismatch,
+                    "ts-query-set expects query text or nil".to_string(),
+                ));
+            }
+        };
+        #[cfg(not(test))]
+        super::super::editor::set_query_override(lang, name, text);
+        #[cfg(test)]
+        let _ = (lang, name, text);
+        Ok(Val::Void)
+    })
+}
+
+fn ts_query_captures(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    guard(|| {
+        let (lang, name) = query_key(args, "ts-query-captures")?;
+        #[cfg(not(test))]
+        {
+            match super::super::editor::query_captures(lang, name)
+                .map_err(|message| SteelErr::new(ErrorKind::Generic, message))?
+            {
+                Some(captures) => captures.into_steelval(),
+                None => Ok(Val::BoolV(false)),
+            }
+        }
+        #[cfg(test)]
+        {
+            let _ = (lang, name);
+            Ok(Val::BoolV(false))
+        }
+    })
 }
 
 pub(super) fn register(m: &mut BuiltInModule) {
@@ -300,11 +376,13 @@ pub(super) fn register(m: &mut BuiltInModule) {
                 ts_language_require,
                 Arity::Range(1, 4),
             ),
+            ("ts-query-captures", ts_query_captures, Arity::Exact(2)),
             (
                 "ts-query-parse-check",
                 ts_query_parse_check,
                 Arity::Exact(2),
             ),
+            ("ts-query-set", ts_query_set, Arity::Exact(3)),
         ],
     );
 }

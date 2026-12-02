@@ -422,32 +422,30 @@
                              [(list? caps) caps]
                              [(vector? caps) (vector->list caps)]
                              [else (list caps)])))
-             (let loop ((gs groups) (cs cap-list) (acc defaults))
+             ;; Upstream: captured fields, then `defaults` for the rest ('keep'), then
+             ;; severity ERROR, col 0, end_lnum = lnum and end_col = col when still unset.
+             (let loop ((gs groups) (cs cap-list) (acc (hash)))
                (if (or (null? gs) (null? cs))
-                   (let* ((acc (if (and (hash-contains? acc "lnum") (not (hash-contains? acc "end_lnum")))
-                                   (hash-insert acc "end_lnum" (hash-get acc "lnum"))
-                                   acc))
-                          (acc (if (and (hash-contains? acc "col") (not (hash-contains? acc "end_col")))
-                                   (hash-insert acc "end_col" (hash-get acc "col"))
+                   (let* ((acc (%keep acc defaults))
+                          (acc (%keep acc (hash "severity" (hash-ref (diagnostic-severity) "ERROR")
+                                                "col" 0)))
+                          (acc (if (and (hash-contains? acc "lnum") (not (hash-contains? acc "end_lnum")))
+                                   (hash-insert acc "end_lnum" (hash-ref acc "lnum"))
                                    acc)))
-                     acc)
+                     (%keep acc (hash "end_col" (hash-ref acc "col"))))
                    (let ((g (car gs))
                          (c (car cs)))
                      (cond
-                       [(or (equal? g "lnum") (equal? g "col")
-                            (equal? g "end_lnum") (equal? g "end_col"))
+                       [(member g '("lnum" "col" "end_lnum" "end_col"))
                         (let ((n (string->number c)))
-                          (loop (cdr gs)
-                                (cdr cs)
-                                (if n (hash-insert acc g (max 0 (- n 1))) acc)))]
+                          (when (not (integer? n))
+                            (error (string-append "Cannot convert " c " to integer")))
+                          (loop (cdr gs) (cdr cs) (hash-insert acc g (- n 1))))]
                        [(equal? g "severity")
-                        (let ((mapped (or (hash-try-get sev-map c)
-                                          (hash-try-get (diagnostic-severity) c))))
-                          (loop (cdr gs)
-                                (cdr cs)
-                                (if mapped (hash-insert acc "severity" mapped) acc)))]
-                       [else
-                        (loop (cdr gs) (cdr cs) (hash-insert acc g c))])))))))]))
+                        (let ((mapped (hash-try-get sev-map c)))
+                          (loop (cdr gs) (cdr cs) (if mapped (hash-insert acc "severity" mapped) acc)))]
+                       [(string? g) (loop (cdr gs) (cdr cs) (hash-insert acc g c))]
+                       [else (loop (cdr gs) (cdr cs) acc)])))))))]))
 
 (define diagnostic-match diagnostic/match)
 (define diagnostic-open-float diagnostic/open-float)

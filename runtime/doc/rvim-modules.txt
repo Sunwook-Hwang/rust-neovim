@@ -896,7 +896,7 @@ rvim/keymap — Keymap facade backed directly by Rust `rvim/fast` (zero Lua brid
 ==============================================================================
 rvim/loader                                              *rvim-loader-exports*
 
-rvim/loader — Pure Steel implementation of Neovim's `vim.loader` API (zero Lua bridge).
+rvim/loader — Native module lookup and loader cache control.
 
                                                              *scm-loader/path*
 (loader/path ...)  native
@@ -1213,6 +1213,9 @@ rvim/lsp — native LSP exports and slash-named wrappers (zero Lua bridge).
 
                                                   *scm-lsp-rpc-response-error*
 (lsp-rpc-response-error ...)  native
+
+                                             *scm-lsp-semantic-tokens-enable!*
+(lsp-semantic-tokens-enable! ...)  native
 
                                             *scm-lsp-semantic-tokens-enabled?*
 (lsp-semantic-tokens-enabled? ...)  native

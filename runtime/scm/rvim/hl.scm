@@ -180,7 +180,11 @@
          (on-macro? (and (hash-contains? opts "on_macro")
                          (hash-get opts "on_macro")))
          (executing (nvim_call_function "reg_executing" (vector))))
-    (if (and (not on-macro?) (string? executing) (> (string-length executing) 0))
+    (if (or (and (not on-macro?) (string? executing) (> (string-length executing) 0))
+            (and (hash-contains? opts "on_visual")
+                 (eq? (hash-get opts "on_visual") #f)
+                 (let ((event (nvim_get_vvar "event")))
+                   (and (hash? event) (hash-try-get event "visual")))))
         void
         (let* ((buf (nvim_get_current_buf))
                (ns (get-yank-ns))

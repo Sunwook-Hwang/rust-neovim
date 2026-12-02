@@ -549,7 +549,7 @@ fn complete(win: i64, original_row: i64, buf: Bufnr, responses: Responses) -> Re
     .map(drop)
 }
 
-fn apply_snippet_at(
+pub(super) fn apply_snippet_at(
     buf: Bufnr,
     start_row: usize,
     start_col: usize,

@@ -8,10 +8,11 @@ use crate::api::autocmd::{self, AutocmdOptions};
 use crate::script::native::{self, NativeEvent, NativeResult};
 use crate::script::{Object, ScriptError, ScriptFn};
 
+use super::buf_feature;
 use super::client::{HandlerContext, HandlerOutcome};
 use super::json::Json;
 use super::semantic_tokens::{Legend, TokenRange, tokens_to_ranges};
-use super::state::{self, Bufnr, CancelTimer};
+use super::state::{self, Bufnr, CancelTimer, ClientFilter};
 use super::{ClientId, api, convert, log, rpc};
 
 const METHOD: &str = "textDocument/semanticTokens";
@@ -74,6 +75,7 @@ struct BufferTokens {
 #[derive(Default)]
 struct Highlighter {
     installed: bool,
+    client_enabled: BTreeMap<ClientId, bool>,
     buffers: BTreeMap<Bufnr, BufferTokens>,
 }
 
@@ -85,14 +87,96 @@ fn with_client<T>(id: ClientId, buf: Bufnr, f: impl FnOnce(&mut ClientTokens) ->
     HIGHLIGHTER.with_borrow_mut(|state| state.buffers.get_mut(&buf)?.clients.get_mut(&id).map(f))
 }
 
-pub fn is_enabled(buf: Option<Bufnr>) -> bool {
-    let global = api::global_var(ENABLED);
-    let global = matches!(global, Object::Nil) || global.is_truthy();
-    global
-        && buf.is_none_or(|buf| match api::buf_var(buf.0.into(), ENABLED) {
-            Object::Nil => true,
-            value => value.is_truthy(),
-        })
+fn marker(value: Object) -> Option<bool> {
+    (!matches!(value, Object::Nil)).then(|| value.is_truthy())
+}
+
+fn global_enabled() -> bool {
+    marker(api::global_var(ENABLED)).unwrap_or(true)
+}
+
+fn resolve_buf(buf: Bufnr) -> Bufnr {
+    Bufnr(api::resolve_buf(Some(i64::from(buf.0))) as i32)
+}
+
+/// `vim.lsp.semantic_tokens.is_enabled({ bufnr, client_id })`.
+pub fn is_enabled(buf: Option<Bufnr>, client: Option<ClientId>) -> bool {
+    let global = global_enabled();
+    let buffer = buf.and_then(|buf| marker(api::buf_var(resolve_buf(buf).0.into(), ENABLED)));
+    let client =
+        client.and_then(|id| HIGHLIGHTER.with_borrow(|h| h.client_enabled.get(&id).copied()));
+    client.unwrap_or(global) && buffer.unwrap_or(global)
+}
+
+/// `vim.lsp.semantic_tokens.enable(enable, { bufnr, client_id })`.
+pub fn enable(enable: bool, buf: Option<Bufnr>, client: Option<ClientId>) -> Result<(), String> {
+    let buf = buf.map(resolve_buf);
+    if let Some(buf) = buf
+        && !state::editor().buf_is_valid(buf)
+    {
+        return Err(format!("Invalid buffer id: {}", buf.0));
+    }
+
+    // Reconcile the scoped providers against the old markers before writing the new marker.
+    for id in state::get_clients(&ClientFilter {
+        id: client,
+        bufnr: buf,
+        ..Default::default()
+    }) {
+        let buffers: Vec<_> = match buf {
+            Some(buf) => vec![buf],
+            None => state::with_client_ref(id, |c| c.attached_buffers.keys().copied().collect())
+                .unwrap_or_default(),
+        };
+        for buf in buffers {
+            if enable != is_enabled(Some(buf), Some(id)) {
+                if enable {
+                    attach_tokens(id, buf)?;
+                } else {
+                    detach(id, buf);
+                }
+            }
+        }
+    }
+
+    let global = global_enabled();
+    if let Some(id) = client {
+        HIGHLIGHTER.with_borrow_mut(|h| {
+            if global == enable {
+                h.client_enabled.remove(&id);
+            } else if state::get_client_by_id(id).is_some() {
+                h.client_enabled.insert(id, enable);
+            }
+        });
+    } else if let Some(buf) = buf {
+        let key = [Object::Int(buf.0.into()), Object::Str(ENABLED.into())];
+        if global == enable {
+            let _ = api::call("nvim_buf_del_var", &key);
+        } else {
+            let [buf, name] = key;
+            api::call("nvim_buf_set_var", &[buf, name, Object::Bool(enable)])?;
+        }
+    } else {
+        api::call(
+            "nvim_set_var",
+            &[Object::Str(ENABLED.into()), Object::Bool(enable)],
+        )?;
+        if let Object::Array(bufs) = api::call("nvim_list_bufs", &[])? {
+            for b in bufs {
+                let buf = Bufnr(api::int(&b) as i32);
+                if buf_feature::is_loaded(buf)
+                    && marker(api::buf_var(buf.0.into(), ENABLED)) == Some(enable)
+                {
+                    let _ = api::call("nvim_buf_del_var", &[b, Object::Str(ENABLED.into())]);
+                }
+            }
+        }
+        HIGHLIGHTER.with_borrow_mut(|h| {
+            h.client_enabled
+                .retain(|id, flag| *flag != enable && state::get_client_by_id(*id).is_some());
+        });
+    }
+    Ok(())
 }
 
 fn install_provider() -> Result<(), String> {
@@ -124,10 +208,14 @@ fn install_provider() -> Result<(), String> {
 }
 
 pub fn attach(id: ClientId, buf: Bufnr) -> Result<(), String> {
-    if !state::buf_is_attached(buf, id)
-        || !state::supports_method(id, METHOD, Some(buf))
-        || !is_enabled(Some(buf))
-    {
+    if !is_enabled(Some(buf), Some(id)) {
+        return Ok(());
+    }
+    attach_tokens(id, buf)
+}
+
+fn attach_tokens(id: ClientId, buf: Bufnr) -> Result<(), String> {
+    if !state::buf_is_attached(buf, id) || !state::supports_method(id, METHOD, Some(buf)) {
         return Ok(());
     }
     if with_client(id, buf, |_| ()).is_some() {

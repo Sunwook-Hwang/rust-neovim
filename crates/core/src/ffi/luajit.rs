@@ -38,6 +38,11 @@ unsafe extern "C-unwind" {
     pub fn luaL_where(state: *mut State, level: i32);
     pub fn lua_call(state: *mut State, args: i32, results: i32);
     pub fn lua_close(state: *mut State);
+    pub fn lua_cpcall(
+        state: *mut State,
+        callback: unsafe extern "C-unwind" fn(*mut State) -> i32,
+        data: *mut c_void,
+    ) -> i32;
     pub fn lua_concat(state: *mut State, count: i32);
     pub fn lua_error(state: *mut State) -> i32;
     pub fn lua_getfenv(state: *mut State, index: i32);

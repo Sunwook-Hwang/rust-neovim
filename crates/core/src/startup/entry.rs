@@ -474,6 +474,12 @@ unsafe fn enter(params: *mut Params, remote: bool) {
             }
             super::getout(i32::from(!ok));
         }
+        if super::build_cache_mode() {
+            // Quit from the main loop, after work that VimEnter deferred with timer_start(0).
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
+                c"call timer_start(0, {-> execute('qa!')})".as_ptr().cast(),
+            );
+        }
     }
 }
 

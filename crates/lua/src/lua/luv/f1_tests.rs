@@ -268,7 +268,8 @@ assert(work_got == '42:ok', 'work_got=' .. tostring(work_got))
 
 #[test]
 fn f1_dns_sync_async_hints_and_errors_match_c_luv() {
-    use super::dns::{UvGetAddrInfo, UvGetNameInfo};
+    use super::dns::UvGetNameInfo;
+    use crate::runtime_rs::uv::luv_req::UvGetAddrInfo;
     use core::mem::{offset_of, size_of};
 
     assert_eq!(size_of::<UvGetAddrInfo>(), 160);

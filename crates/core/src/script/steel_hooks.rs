@@ -58,6 +58,8 @@ pub struct SteelHooks {
     pub invoke_ui_event: unsafe fn(bool, i32, *const u8, ApiArray, *mut ApiError) -> ApiObject,
     pub load_builtin_plugins: fn(),
     pub flush_pending_write: fn(),
+    pub spawn_deferred_at_exit: fn(),
+    pub config_written: fn(&std::path::Path),
     pub enter_startup_cache_scope: fn() -> bool,
     pub exit_startup_cache_scope: fn(bool),
     pub init_defaults: unsafe fn(),
@@ -239,6 +241,20 @@ pub fn load_builtin_plugins() {
 pub fn flush_pending_write() {
     if let Some(h) = STEEL_HOOKS.get() {
         (h.flush_pending_write)();
+    }
+}
+
+#[cfg(feature = "steel")]
+pub fn spawn_deferred_at_exit() {
+    if let Some(h) = STEEL_HOOKS.get() {
+        (h.spawn_deferred_at_exit)();
+    }
+}
+
+#[cfg(feature = "steel")]
+pub fn config_written(path: &std::path::Path) {
+    if let Some(h) = STEEL_HOOKS.get() {
+        (h.config_written)(path);
     }
 }
 

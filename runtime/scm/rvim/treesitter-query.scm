@@ -43,9 +43,6 @@
     "gsub!" #t
     "trim!" #t))
 
-;; Explicit query overrides set via `treesitter/query-set`: lang -> (query-name -> text)
-(define *explicit-queries* (hash))
-
 (define (opts-force? opts)
   (cond
     ((boolean? opts) opts)
@@ -77,10 +74,7 @@
 ;; ── Query override store (`vim.treesitter.query.set`) ────────────────────────
 
 (define (treesitter/query-set lang query-name text)
-  (let* ((existing (or (hash-try-get *explicit-queries* lang) (hash)))
-         (updated (hash-insert existing query-name text)))
-    (set! *explicit-queries* (hash-insert *explicit-queries* lang updated))
-    void))
+  (ts-query-set lang query-name text))
 
 ;; ── Query file resolution (`vim.treesitter.query.get_files`) ─────────────────
 
@@ -237,13 +231,14 @@
                            (msg (or (hash-try-get res "message") "Query error"))
                            (pos (offset->line-col text off))
                            (lnum (car pos))
-                           (col (cadr pos)))
+                           (col (cadr pos))
+                           (end-col (+ col (or (hash-try-get res "byte-length") 0))))
                       (set! diagnostics
                             (append diagnostics
                                     (list (hash "lnum" lnum
                                                 "end_lnum" lnum
                                                 "col" col
-                                                "end_col" col
+                                                "end_col" end-col
                                                 "severity" 1
                                                 "message" msg
                                                 "source" lang)))))))))

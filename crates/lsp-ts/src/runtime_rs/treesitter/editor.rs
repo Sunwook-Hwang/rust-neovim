@@ -78,6 +78,7 @@ fn shift_spans(
             capture: span.capture.clone(),
             priority: span.priority,
             conceal: span.conceal.clone(),
+            conceal_lines: span.conceal_lines,
             url: span.url.clone(),
             pattern_index: span.pattern_index,
         });
@@ -173,6 +174,7 @@ fn clip_spans_to_included_ranges(
                     capture: span.capture.clone(),
                     priority: span.priority,
                     conceal: span.conceal.clone(),
+                    conceal_lines: span.conceal_lines,
                     url: span.url.clone(),
                     pattern_index: span.pattern_index,
                 });
@@ -607,6 +609,8 @@ struct CachedBufTree {
     bg_parse_gen: Option<u64>,
     /// Last `changedtick` that exceeded `MAX_ASYNC_PARSE_NS` and was abandoned.
     timed_out_tick: Option<i64>,
+    /// `on_conceal_line` answers per row for the `changedtick` in `.0` (Lua `_conceal_checked`).
+    conceal_rows: (i64, HashMap<u32, bool>),
 }
 
 #[cfg(not(test))]
@@ -839,6 +843,10 @@ thread_local! {
     static LOADED_LANGS: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
     /// Cached `nvim_create_namespace("reovim.treesitter.highlighter")` id.
     static TS_HL_NS: RefCell<Option<u32>> = const { RefCell::new(None) };
+    /// Explicit runtime query sources. An empty value suppresses runtime files.
+    #[cfg(not(test))]
+    static EXPLICIT_QUERIES: RefCell<HashMap<String, HashMap<String, String>>> =
+        RefCell::new(HashMap::new());
     /// Cached compiled `highlights.scm` queries, capture tables, and pre-parsed pattern directives.
     #[cfg(not(test))]
     static COMPILED_QUERIES: RefCell<HashMap<String, Option<CachedHighlightQuery>>> =
@@ -846,6 +854,10 @@ thread_local! {
     /// Cached compiled `folds.scm` queries per language.
     #[cfg(not(test))]
     static COMPILED_FOLD_QUERIES: RefCell<HashMap<String, Option<CachedHighlightQuery>>> =
+        RefCell::new(HashMap::new());
+    /// Compiled explicit injection overrides, including cached absent/invalid results.
+    #[cfg(not(test))]
+    static COMPILED_INJECTION_QUERIES: RefCell<HashMap<String, Option<CachedHighlightQuery>>> =
         RefCell::new(HashMap::new());
     /// Cached per-buffer fold levels keyed by `buf_handle`, invalidated on tick/option change.
     #[cfg(not(test))]
@@ -889,18 +901,21 @@ fn next_async_job_gen() -> u64 {
 
 use crate::ffi::treesitter::PredicateStep;
 #[cfg(not(test))]
-use crate::ffi::treesitter::{Node as TsNode, Point as TsPoint, QueryMatch as TsQueryMatch};
+use crate::ffi::treesitter::{
+    Node as TsNode, Point as TsPoint, QueryMatch as TsQueryMatch, Range as TsRange,
+};
 #[cfg(not(test))]
 use crate::ffi::treesitter::{
     ts_node_end_byte, ts_node_end_point, ts_node_is_null, ts_node_named_child,
     ts_node_named_child_count, ts_node_parent, ts_node_start_byte, ts_node_start_point,
     ts_node_string, ts_node_type, ts_parser_delete, ts_parser_language, ts_parser_new,
     ts_parser_parse, ts_parser_parse_string, ts_parser_parse_with_options, ts_parser_reset,
-    ts_parser_set_language, ts_query_capture_count, ts_query_capture_name_for_id,
-    ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_match,
-    ts_query_cursor_set_point_range, ts_query_delete, ts_query_new, ts_query_pattern_count,
-    ts_query_predicates_for_pattern, ts_query_string_value_for_id, ts_tree_delete, ts_tree_edit,
-    ts_tree_get_changed_ranges, ts_tree_root_node,
+    ts_parser_set_included_ranges, ts_parser_set_language, ts_query_capture_count,
+    ts_query_capture_name_for_id, ts_query_cursor_delete, ts_query_cursor_exec,
+    ts_query_cursor_new, ts_query_cursor_next_match, ts_query_cursor_set_point_range,
+    ts_query_delete, ts_query_new, ts_query_pattern_count, ts_query_predicates_for_pattern,
+    ts_query_string_value_for_id, ts_tree_delete, ts_tree_edit, ts_tree_get_changed_ranges,
+    ts_tree_root_node,
 };
 
 /// Pure-Rust representation of a rendered highlight + conceal + URL span applied to a buffer.
@@ -913,6 +928,8 @@ pub struct AppliedSpan {
     pub capture: String,
     pub priority: u16,
     pub conceal: Option<String>,
+    /// `#set! conceal_lines`: the span's rows are hidden at conceallevel >= 2.
+    pub conceal_lines: bool,
     pub url: Option<String>,
     pub pattern_index: u16,
 }
@@ -921,6 +938,7 @@ pub struct AppliedSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PatternRules {
     pub(crate) conceal: Option<String>,
+    pub(crate) conceal_lines: bool,
     pub(crate) priority: u16,
     pub(crate) predicates: Vec<Predicate>,
     pub(crate) directives: Vec<Directive>,
@@ -933,6 +951,7 @@ impl Default for PatternRules {
     fn default() -> Self {
         Self {
             conceal: None,
+            conceal_lines: false,
             priority: DEFAULT_PRIORITY,
             predicates: Vec::new(),
             directives: Vec::new(),
@@ -1005,6 +1024,8 @@ pub(crate) fn parse_pattern_rules(
                 } => {
                     if key == "conceal" {
                         rules.conceal = Some(value.clone());
+                    } else if key == "conceal_lines" {
+                        rules.conceal_lines = true;
                     } else if key == "priority"
                         && let Ok(p) = value.parse::<u16>()
                     {
@@ -1068,6 +1089,7 @@ pub(crate) fn finalize_query_spans(mut spans: Vec<AppliedSpan>) -> Vec<AppliedSp
             if span.conceal.is_some() {
                 slot.conceal = span.conceal;
             }
+            slot.conceal_lines |= span.conceal_lines;
             if span.url.is_some() {
                 slot.url = span.url;
             }
@@ -1243,41 +1265,144 @@ pub fn load_ts_language(lang: &str) -> Result<*const c_void, String> {
     Err(format!("no Tree-sitter parser found for language '{lang}'"))
 }
 
+/// Set, suppress, or clear a runtime query and invalidate its editor consumers.
 #[cfg(not(test))]
-fn load_query_source(lang: &str, query_name: &str) -> Option<String> {
-    let files = find_runtime_files(&format!("queries/{lang}/{query_name}.scm"), true);
-    if files.is_empty() {
-        return None;
-    }
-    let mut combined = String::new();
-    for path in files {
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Some(first_line) = content.lines().next()
-                && let Some(rest) = first_line.trim().strip_prefix("; inherits:")
-            {
-                for parent in rest.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    if parent != lang
-                        && let Some(parent_q) = load_query_source(parent, query_name)
-                    {
-                        combined.push_str(&parent_q);
-                        combined.push('\n');
-                    }
-                }
+pub fn set_query_override(lang: &str, name: &str, text: Option<&str>) {
+    EXPLICIT_QUERIES.with_borrow_mut(|queries| {
+        if let Some(text) = text {
+            queries
+                .entry(lang.to_owned())
+                .or_default()
+                .insert(name.to_owned(), text.to_owned());
+        } else if let Some(entry) = queries.get_mut(lang) {
+            entry.remove(name);
+            if entry.is_empty() {
+                queries.remove(lang);
             }
-            combined.push_str(&content);
-            combined.push('\n');
         }
+    });
+    query::bump_query_source_gen();
+    match name {
+        "highlights" => COMPILED_QUERIES.with_borrow_mut(|cache| {
+            cache.remove(lang);
+        }),
+        "injections" => COMPILED_INJECTION_QUERIES.with_borrow_mut(|cache| {
+            cache.remove(lang);
+        }),
+        "folds" => {
+            COMPILED_FOLD_QUERIES.with_borrow_mut(|cache| {
+                cache.remove(lang);
+            });
+            let windows = FOLD_LEVEL_CACHE.with_borrow_mut(|cache| {
+                let affected: Vec<_> = cache
+                    .iter()
+                    .filter_map(|(&buf, entry)| (entry.lang == lang).then_some(buf))
+                    .collect();
+                for buf in &affected {
+                    cache.remove(buf);
+                }
+                affected
+            });
+            invalidate_fold_windows(&windows);
+            return;
+        }
+        _ => return,
     }
-    if combined.is_empty() {
-        None
-    } else {
-        Some(combined)
+
+    PARSED_TREE_CACHE.with_borrow_mut(|cache| {
+        for ((_, root_lang), cached) in cache.iter_mut() {
+            if root_lang == lang && name == "highlights" {
+                cached.root_span_cache = None;
+                cached.pending_dirty_rows.clear();
+            }
+            // The changed language can be injected by a different root language.
+            cached.inline_span_cache.clear();
+            cached.fenced_span_cache.clear();
+            cached.nested_md_span_cache.clear();
+            cached.fenced_tick_cache_tick = -1;
+            cached.fenced_tick_blocks.clear();
+        }
+    });
+    let buffers =
+        ACTIVE_HIGHLIGHT_BUFS.with_borrow(|active| active.keys().copied().collect::<Vec<_>>());
+    for buf in buffers {
+        // SAFETY: Query overrides are set on the editor thread; check buffer lifetime first.
+        unsafe {
+            let ptr = find_buffer_ptr(buf);
+            if !ptr.is_null() {
+                trigger_async_redraw(ptr);
+            }
+        }
     }
 }
 
 #[cfg(not(test))]
-fn load_highlights_query(lang: &str) -> Option<String> {
-    load_query_source(lang, "highlights")
+fn invalidate_fold_windows(buffers: &[i32]) {
+    use crate::runtime_rs::lsp::api;
+    use crate::script::Object;
+    if buffers.is_empty() {
+        return;
+    }
+    if let Ok(Object::Array(wins)) = api::call("nvim_list_wins", &[]) {
+        for win in wins {
+            let win = api::int(&win);
+            if api::int_of("nvim_win_get_buf", &[Object::Int(win)])
+                .is_ok_and(|buf| buffers.contains(&(buf as i32)))
+            {
+                // SAFETY: Query overrides run on the editor thread. Resolve the window
+                // immediately before invalidating its saved folds.
+                unsafe {
+                    let mut err = crate::decoration::ApiError {
+                        kind: -1,
+                        message: ptr::null_mut(),
+                    };
+                    let window = crate::api::helpers::entry_find_window_by_handle(
+                        win as i32,
+                        (&raw mut err).cast(),
+                    );
+                    crate::api::helpers::reovim_api_api_clear_error_native((&raw mut err).cast());
+                    if !window.is_null() {
+                        crate::fold::retired::entry_foldUpdateAll(window);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn explicit_query(lang: &str, name: &str) -> Option<String> {
+    EXPLICIT_QUERIES.with_borrow(|queries| queries.get(lang)?.get(name).cloned())
+}
+
+#[cfg(not(test))]
+fn has_explicit_injections(lang: &str) -> bool {
+    EXPLICIT_QUERIES.with_borrow(|queries| {
+        queries
+            .get(lang)
+            .is_some_and(|entries| entries.contains_key("injections"))
+    })
+}
+
+#[cfg(not(test))]
+pub fn query_source(lang: &str, name: &str) -> Result<Option<String>, String> {
+    let explicit = explicit_query(lang, name);
+    query::resolve_source(lang, name, explicit.as_deref(), |lang, name| {
+        find_runtime_files(&format!("queries/{lang}/{name}.scm"), true)
+    })
+    .map_err(|err| err.to_string())
+}
+
+#[cfg(not(test))]
+pub fn query_captures(lang: &str, name: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(source) = query_source(lang, name)? else {
+        return Ok(None);
+    };
+    let ts_lang = load_ts_language(lang)?;
+    // SAFETY: `load_ts_language` keeps the parser language pointer resident.
+    let mut query = unsafe { compile_query_from_source(ts_lang, &source) }
+        .ok_or_else(|| format!("invalid {lang} {name} query"))?;
+    Ok(Some(std::mem::take(&mut query.capture_names)))
 }
 
 #[cfg(not(test))]
@@ -1351,7 +1476,7 @@ unsafe fn get_or_compile_query(ts_lang: *const c_void, lang: &str) -> bool {
         return COMPILED_QUERIES
             .with(|cache| cache.borrow().get(lang).is_some_and(Option::is_some));
     }
-    let Some(query_src) = load_highlights_query(lang) else {
+    let Some(query_src) = query_source(lang, "highlights").ok().flatten() else {
         COMPILED_QUERIES.with(|cache| {
             cache.borrow_mut().insert(lang.to_string(), None);
         });
@@ -1373,7 +1498,7 @@ unsafe fn get_or_compile_fold_query(ts_lang: *const c_void, lang: &str) -> bool 
         return COMPILED_FOLD_QUERIES
             .with(|cache| cache.borrow().get(lang).is_some_and(Option::is_some));
     }
-    let Some(query_src) = load_query_source(lang, "folds") else {
+    let Some(query_src) = query_source(lang, "folds").ok().flatten() else {
         COMPILED_FOLD_QUERIES.with(|cache| {
             cache.borrow_mut().insert(lang.to_string(), None);
         });
@@ -1386,6 +1511,305 @@ unsafe fn get_or_compile_fold_query(ts_lang: *const c_void, lang: &str) -> bool 
         cache.borrow_mut().insert(lang.to_string(), compiled);
     });
     ok
+}
+
+#[cfg(not(test))]
+fn resolve_injection_lang(alias: &str) -> Option<String> {
+    let alias: String = alias
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .map(|c| {
+            if c == '-' {
+                '_'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    if alias.is_empty()
+        || !alias
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    if load_ts_language(&alias).is_ok() {
+        return Some(alias);
+    }
+    language::get_lang(&alias).filter(|lang| load_ts_language(lang).is_ok())
+}
+
+#[cfg(not(test))]
+unsafe fn injection_ranges(
+    buf: i32,
+    node: TsNode,
+    range: CaptureRange,
+    include_children: bool,
+) -> Vec<TsRange> {
+    // SAFETY: the buffer and nodes belong to the same live document on the editor thread.
+    unsafe {
+        let start = (range.start_row, range.start_col);
+        let end = (range.end_row, range.end_col);
+        if start >= end {
+            return Vec::new();
+        }
+        let children = if include_children {
+            0
+        } else {
+            ts_node_named_child_count(node)
+        };
+        let subranges = if children == 0 {
+            vec![(start.0, start.1, end.0, end.1)]
+        } else {
+            let children = (0..children)
+                .filter_map(|i| {
+                    let child = ts_node_named_child(node, i);
+                    let sp = ts_node_start_point(child);
+                    let ep = ts_node_end_point(child);
+                    let s = start.max((sp.row, sp.column));
+                    let e = end.min((ep.row, ep.column));
+                    (s < e).then_some((s.0, s.1, e.0, e.1))
+                })
+                .collect::<Vec<_>>();
+            if children.is_empty() {
+                vec![(start.0, start.1, end.0, end.1)]
+            } else {
+                compute_included_subranges((start.0, start.1, end.0, end.1), &children)
+            }
+        };
+        let byte_offset = |row: u32, col: u32| {
+            let mut err = crate::decoration::ApiError {
+                kind: -1,
+                message: ptr::null_mut(),
+            };
+            let offset = crate::api::buffer::entry_nvim_buf_get_offset(
+                buf,
+                row.into(),
+                (&raw mut err).cast(),
+            );
+            crate::api::helpers::reovim_api_api_clear_error_native((&raw mut err).cast());
+            u32::try_from(offset).ok()?.checked_add(col)
+        };
+        subranges
+            .into_iter()
+            .filter_map(|(sr, sc, er, ec)| {
+                Some(TsRange {
+                    start: TsPoint {
+                        row: sr,
+                        column: sc,
+                    },
+                    end: TsPoint {
+                        row: er,
+                        column: ec,
+                    },
+                    start_byte: byte_offset(sr, sc)?,
+                    end_byte: byte_offset(er, ec)?,
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(not(test))]
+unsafe fn collect_explicit_injections(
+    buf: i32,
+    buf_ptr: *mut c_void,
+    tree: *const c_void,
+    parent_lang: &str,
+    cached: &CachedHighlightQuery,
+    rows: (u32, u32),
+) -> Vec<(String, Vec<TsRange>)> {
+    // SAFETY: tree, cursor and query stay live during the whole match traversal.
+    unsafe {
+        let cursor = ts_query_cursor_new();
+        if cursor.is_null() {
+            return Vec::new();
+        }
+        let combined = cached.pattern_rules.iter().any(|rules| {
+            rules
+                .directives
+                .iter()
+                .any(|d| matches!(d, Directive::Set { key, .. } if key == "injection.combined"))
+        });
+        if !combined {
+            ts_query_cursor_set_point_range(
+                cursor,
+                TsPoint {
+                    row: rows.0,
+                    column: 0,
+                },
+                TsPoint {
+                    row: rows.1.saturating_add(1),
+                    column: 0,
+                },
+            );
+        }
+        ts_query_cursor_exec(cursor, cached.query, ts_tree_root_node(tree));
+        let mut matches = Vec::new();
+        let mut combined: std::collections::BTreeMap<(String, u16), Vec<TsRange>> =
+            std::collections::BTreeMap::new();
+        let mut m: TsQueryMatch = core::mem::zeroed();
+        while ts_query_cursor_next_match(cursor, &raw mut m) {
+            let Some(rules) = cached.pattern_rules.get(usize::from(m.pattern)) else {
+                continue;
+            };
+            if m.captures.is_null() {
+                continue;
+            }
+            let caps = core::slice::from_raw_parts(m.captures, usize::from(m.count));
+            let source = NodeTextSource::Buffer(buf_ptr);
+            let nodes = caps
+                .iter()
+                .map(|cap| {
+                    let sp = ts_node_start_point(cap.node);
+                    let ep = ts_node_end_point(cap.node);
+                    let cap_name = cached
+                        .capture_names
+                        .get(cap.index as usize)
+                        .cloned()
+                        .unwrap_or_default();
+                    let needs_text = cap_name != "injection.content" || rules.needs_match_eval();
+                    let mut parents = Vec::new();
+                    if rules.needs_parent || rules.needs_ancestors {
+                        let mut node = ts_node_parent(cap.node);
+                        while !ts_node_is_null(node) {
+                            parents.push(node_type_string(node));
+                            if !rules.needs_ancestors {
+                                break;
+                            }
+                            node = ts_node_parent(node);
+                        }
+                    }
+                    CapturedNode {
+                        capture_id: cap.index,
+                        capture_name: cap_name,
+                        range: CaptureRange::new(sp.row, sp.column, ep.row, ep.column),
+                        text: if needs_text {
+                            read_node_text(source, cap.node, sp, ep)
+                        } else {
+                            String::new()
+                        },
+                        node_type: String::new(),
+                        parent_type: parents.first().cloned(),
+                        ancestor_types: parents,
+                    }
+                })
+                .collect();
+            let mut qmatch = QueryMatch::new(usize::from(m.pattern), nodes);
+            if !query::evaluate_predicates(&rules.predicates, &qmatch) {
+                continue;
+            }
+            query::apply_directives(&rules.directives, &mut qmatch);
+            let meta = &qmatch.metadata;
+            let mut lang = if meta.injection_self() {
+                Some(parent_lang.to_owned())
+            } else {
+                meta.injection_language().and_then(resolve_injection_lang)
+            };
+            let mut ranges = Vec::new();
+            for (cap, node) in caps.iter().zip(&qmatch.captures) {
+                match node.capture_name.as_str() {
+                    "injection.language" => {
+                        lang = resolve_injection_lang(qmatch.node_text(node));
+                    }
+                    "injection.content" => {
+                        ranges.extend(injection_ranges(
+                            buf,
+                            cap.node,
+                            qmatch.effective_range(node),
+                            meta.injection_include_children(),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(lang) = lang
+                && !ranges.is_empty()
+            {
+                if meta.injection_combined() {
+                    combined
+                        .entry((lang, m.pattern))
+                        .or_default()
+                        .extend(ranges);
+                } else {
+                    matches.push((lang, ranges));
+                }
+            }
+        }
+        ts_query_cursor_delete(cursor);
+        matches.extend(
+            combined
+                .into_iter()
+                .map(|((lang, _), ranges)| (lang, ranges)),
+        );
+        matches
+    }
+}
+
+/// Slow path used only when a user installs an explicit injections query. Included
+/// ranges keep child parses in buffer coordinates and exclude unrequested children.
+#[cfg(not(test))]
+unsafe fn explicit_injection_spans(
+    buf: i32,
+    buf_ptr: *mut c_void,
+    tree: *const c_void,
+    ts_lang: *const c_void,
+    lang: &str,
+    rows: (u32, u32),
+) -> Vec<(String, Vec<AppliedSpan>)> {
+    // SAFETY: parse/query handles are live only on the editor thread and are released below.
+    unsafe {
+        if !COMPILED_INJECTION_QUERIES.with_borrow(|cache| cache.contains_key(lang)) {
+            let compiled = query_source(lang, "injections")
+                .ok()
+                .flatten()
+                .and_then(|source| compile_query_from_source(ts_lang, &source));
+            COMPILED_INJECTION_QUERIES
+                .with_borrow_mut(|cache| cache.insert(lang.to_owned(), compiled));
+        }
+        let injections = COMPILED_INJECTION_QUERIES.with_borrow(|cache| {
+            cache
+                .get(lang)
+                .and_then(Option::as_ref)
+                .map_or_else(Vec::new, |cached| {
+                    collect_explicit_injections(buf, buf_ptr, tree, lang, cached, rows)
+                })
+        });
+        let mut out = Vec::new();
+        for (lang, mut ranges) in injections {
+            let Ok(language) = load_ts_language(&lang) else {
+                continue;
+            };
+            ranges.sort_unstable_by_key(|r| (r.start_byte, r.end_byte));
+            ranges.dedup_by_key(|r| (r.start_byte, r.end_byte));
+            let parser = ts_parser_new();
+            if parser.is_null() {
+                break;
+            }
+            let injection = if ts_parser_set_language(parser, language)
+                && ts_parser_set_included_ranges(parser, ranges.as_ptr(), ranges.len() as u32)
+            {
+                parse_buffer_with_budget(parser, language, buf_ptr, ptr::null_mut(), None)
+            } else {
+                ptr::null_mut()
+            };
+            ts_parser_delete(parser);
+            if !injection.is_null() {
+                let spans = query_spans_on_tree(
+                    injection,
+                    language,
+                    &lang,
+                    NodeTextSource::Buffer(buf_ptr),
+                    Some(rows),
+                    0,
+                    0,
+                );
+                ts_tree_delete(injection);
+                out.push((lang, spans));
+            }
+        }
+        out
+    }
 }
 
 #[cfg(not(test))]
@@ -1563,7 +1987,11 @@ unsafe fn query_spans_on_tree(
                         .and_then(|em| em.metadata.url(cap.index))
                         .filter(|u| !u.is_empty())
                         .map(str::to_string);
-                    if ignored && url.is_none() {
+                    let conceal_lines = rules.conceal_lines
+                        || evaluated_match
+                            .as_ref()
+                            .is_some_and(|em| em.metadata.conceal_lines(cap.index).is_some());
+                    if ignored && url.is_none() && !conceal_lines {
                         continue;
                     }
                     let cap_name = if ignored {
@@ -1623,6 +2051,7 @@ unsafe fn query_spans_on_tree(
                             capture: cap_name,
                             priority,
                             conceal,
+                            conceal_lines,
                             url,
                             pattern_index: m.pattern,
                         });
@@ -2129,6 +2558,7 @@ fn shift_spans_with_row_offsets(
             capture: span.capture.clone(),
             priority: span.priority,
             conceal: span.conceal.clone(),
+            conceal_lines: span.conceal_lines,
             url: span.url.clone(),
             pattern_index: span.pattern_index,
         });
@@ -3565,6 +3995,7 @@ pub fn foldexpr_in_editor(
                     async_job: None,
                     bg_parse_gen: None,
                     timed_out_tick: None,
+                    conceal_rows: (-1, HashMap::new()),
                 });
             if cached.cached_tick != tick || cached.tree.is_null() {
                 let buf_len = read_buffer_byte_len(buf_handle);
@@ -3693,7 +4124,18 @@ pub fn get_captures_at_cursor_in_editor(win: i32) -> Vec<String> {
             );
             captures.extend(captures_covering_pos(&spans, row, col));
 
-            if lang == "markdown" {
+            if has_explicit_injections(&lang) {
+                for (_, spans) in explicit_injection_spans(
+                    buf_handle,
+                    buf_ptr,
+                    cached.tree,
+                    ts_lang,
+                    &lang,
+                    (row, row),
+                ) {
+                    captures.extend(captures_covering_pos(&spans, row, col));
+                }
+            } else if lang == "markdown" {
                 if let Ok(inline_lang) = load_ts_language("markdown_inline") {
                     let mut visible_inlines = Vec::new();
                     collect_inline_nodes_in_range(
@@ -3771,6 +4213,7 @@ unsafe fn ensure_tree_parsed_in_cache<'a>(
             async_job: None,
             bg_parse_gen: None,
             timed_out_tick: None,
+            conceal_rows: (-1, HashMap::new()),
         });
         if budget_ns.is_some()
             && (cached.async_job.is_some()
@@ -4169,7 +4612,19 @@ fn on_range_callback(
             };
             apply_spans_ephemeral(state, ns_id, &lang, spans, range_window, 1);
 
-            if lang == "markdown"
+            let has_override = has_explicit_injections(&lang);
+            if has_override {
+                for (injected, spans) in explicit_injection_spans(
+                    buf_handle,
+                    buf_ptr,
+                    cached.tree,
+                    ts_lang,
+                    &lang,
+                    (top, bot),
+                ) {
+                    apply_spans_ephemeral(state, ns_id, &injected, &spans, range_window, 2);
+                }
+            } else if lang == "markdown"
                 && let Ok(inline_lang) = load_ts_language("markdown_inline")
             {
                 let mut visible_inlines = Vec::new();
@@ -4330,7 +4785,7 @@ fn on_range_callback(
                     );
                 }
             }
-            if lang == "markdown" {
+            if !has_override && lang == "markdown" {
                 apply_fenced_code_block_spans(
                     cached,
                     buf_ptr,
@@ -4351,6 +4806,77 @@ fn on_range_callback(
         }
         cursor.last_end = Some((er, ec));
         REDRAW_RANGE_CURSOR.set(cursor);
+    }
+}
+
+/// Native `on_conceal_line` provider, the port of Lua `TSHighlighter._on_conceal_line`:
+/// `row` is concealed when a highlight capture with `conceal_lines` metadata covers it.
+/// Answers are memoized per row until `changedtick` moves; a tree still parsing answers
+/// `false` without memoizing, like Lua which skips rows while `parsing`.
+#[cfg(not(test))]
+fn on_conceal_line_callback(_win_id: i32, buf_handle: i32, row: i32) -> bool {
+    let Ok(row) = u32::try_from(row) else {
+        return false;
+    };
+    let active_meta = ACTIVE_HIGHLIGHT_BUFS.with(|cell| {
+        let map = cell.borrow();
+        let entry = map.get(&buf_handle)?;
+        Some((entry.lang.clone(), entry.ts_lang))
+    });
+    let Some((lang, ts_lang)) = active_meta else {
+        return false;
+    };
+    // SAFETY: Invoked on the editor main thread from `decor_conceal_line`.
+    unsafe {
+        let buf_ptr = find_buffer_ptr(buf_handle);
+        if buf_ptr.is_null() {
+            return false;
+        }
+        let tick = get_changedtick(buf_handle);
+        let budget_ns = (!force_sync_parsing()).then_some(PARSE_TIMEOUT_NS);
+        let mut spawned_async_gen = None;
+        let concealed = PARSED_TREE_CACHE.with(|cache_cell| {
+            let Ok(mut cache) = cache_cell.try_borrow_mut() else {
+                return false;
+            };
+            let (cached, generation) = ensure_tree_parsed_in_cache(
+                &mut cache, buf_handle, buf_ptr, &lang, ts_lang, tick, budget_ns, false,
+            );
+            if generation.is_some() {
+                spawned_async_gen = generation;
+                return false;
+            }
+            if cached.tree.is_null()
+                || cached.cached_tick != tick
+                || matches!(
+                    cached.async_job.as_ref().map(|j| &j.stage),
+                    Some(AsyncParseStage::Root { .. })
+                )
+            {
+                return false;
+            }
+            if cached.conceal_rows.0 != tick {
+                cached.conceal_rows = (tick, HashMap::new());
+            }
+            let tree = cached.tree;
+            *cached.conceal_rows.1.entry(row).or_insert_with(|| {
+                query_spans_on_tree(
+                    tree,
+                    ts_lang,
+                    &lang,
+                    NodeTextSource::Buffer(buf_ptr),
+                    Some((row, row)),
+                    0,
+                    0,
+                )
+                .iter()
+                .any(|s| s.conceal_lines && s.start_row <= row && row <= s.end_row)
+            })
+        });
+        if let Some(generation) = spawned_async_gen {
+            schedule_async_parse(buf_handle, lang, generation);
+        }
+        concealed
     }
 }
 
@@ -4375,6 +4901,8 @@ unsafe fn ensure_providers_registered(ns_id: u32) {
     });
     if crate::decoration_provider::set_on_win(ns_id, Some(cb)).is_ok()
         && crate::decoration_provider::set_on_range(ns_id, Some(on_range_callback)).is_ok()
+        && crate::decoration_provider::set_on_conceal_line(ns_id, Some(on_conceal_line_callback))
+            .is_ok()
     {
         PROVIDERS_REGISTERED.set(true);
     }
@@ -4387,6 +4915,7 @@ unsafe fn unregister_providers_if_needed() {
         let ns_id = unsafe { get_hl_namespace() };
         let _ = crate::decoration_provider::set_on_win(ns_id, None);
         let _ = crate::decoration_provider::set_on_range(ns_id, None);
+        let _ = crate::decoration_provider::set_on_conceal_line(ns_id, None);
         PROVIDERS_REGISTERED.set(false);
     }
 }
@@ -4448,7 +4977,19 @@ pub fn highlights_in_range(bufnr: i32, top: u32, bot: u32) -> Vec<AppliedSpan> {
                 0,
                 0,
             ));
-            if lang == "markdown"
+            let has_override = has_explicit_injections(&lang);
+            if has_override {
+                for (_, spans) in explicit_injection_spans(
+                    buf_handle,
+                    buf_ptr,
+                    cached.tree,
+                    ts_lang,
+                    &lang,
+                    (top, bot),
+                ) {
+                    out.extend(spans);
+                }
+            } else if lang == "markdown"
                 && let Ok(inline_lang) = load_ts_language("markdown_inline")
             {
                 let mut visible_inlines = Vec::new();
@@ -4477,7 +5018,7 @@ pub fn highlights_in_range(bufnr: i32, top: u32, bot: u32) -> Vec<AppliedSpan> {
                     ));
                 }
             }
-            if lang == "markdown" {
+            if !has_override && lang == "markdown" {
                 for (_, spans) in query_fenced_code_block_spans(cached, buf_ptr, top, bot) {
                     out.extend(spans);
                 }
@@ -4723,6 +5264,46 @@ mod tests {
         assert_eq!(rules.conceal.as_deref(), Some(""));
         assert_eq!(rules.priority, 105);
         assert!(!rules.needs_match_eval());
+    }
+
+    #[test]
+    fn parses_markdown_conceal_lines_directive() {
+        let strings = ["set!", "conceal", "", "conceal_lines"];
+        let steps = [
+            PredicateStep { kind: 2, value: 0 }, // "set!"
+            PredicateStep { kind: 2, value: 1 }, // "conceal"
+            PredicateStep { kind: 2, value: 2 }, // ""
+            PredicateStep { kind: 0, value: 0 }, // Done
+            PredicateStep { kind: 2, value: 0 }, // "set!"
+            PredicateStep { kind: 2, value: 3 }, // "conceal_lines"
+            PredicateStep { kind: 2, value: 2 }, // ""
+            PredicateStep { kind: 0, value: 0 }, // Done
+        ];
+        let rules = parse_pattern_rules(&steps, |id| strings[id as usize].to_string());
+        assert!(rules.conceal_lines);
+        assert_eq!(rules.conceal.as_deref(), Some(""));
+        assert!(
+            !parse_pattern_rules(&steps[..4], |id| strings[id as usize].to_string()).conceal_lines
+        );
+    }
+
+    #[test]
+    fn merged_spans_keep_conceal_lines() {
+        let span = |pattern_index, conceal_lines| AppliedSpan {
+            start_row: 3,
+            start_col: 0,
+            end_row: 3,
+            end_col: 3,
+            capture: "markup.raw.block".to_string(),
+            priority: DEFAULT_PRIORITY,
+            conceal: None,
+            conceal_lines,
+            url: None,
+            pattern_index,
+        };
+        let out = finalize_query_spans(vec![span(1, true), span(2, false)]);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].conceal_lines);
     }
 
     fn make_node(
@@ -5106,6 +5687,7 @@ mod tests {
             capture: cap.to_string(),
             priority: DEFAULT_PRIORITY,
             conceal: None,
+            conceal_lines: false,
             url: url.map(str::to_string),
             pattern_index: pid,
         };
@@ -5318,6 +5900,7 @@ mod tests {
                 capture: "markup.strong".to_string(),
                 priority: 100,
                 conceal: None,
+                conceal_lines: false,
                 url: Some("https://example.com".to_string()),
                 pattern_index: 7,
             },
@@ -5329,6 +5912,7 @@ mod tests {
                 capture: "markup.italic".to_string(),
                 priority: 100,
                 conceal: None,
+                conceal_lines: false,
                 url: None,
                 pattern_index: 12,
             },
@@ -5386,6 +5970,7 @@ mod tests {
             capture: "markup.strong".to_string(),
             priority: 100,
             conceal: None,
+            conceal_lines: false,
             url: None,
             pattern_index: 0,
         }];
@@ -5452,6 +6037,7 @@ mod tests {
                 capture: "keyword".to_string(),
                 priority: 100,
                 conceal: None,
+                conceal_lines: false,
                 url: None,
                 pattern_index: 0,
             },
@@ -5463,6 +6049,7 @@ mod tests {
                 capture: "string".to_string(),
                 priority: 100,
                 conceal: None,
+                conceal_lines: false,
                 url: None,
                 pattern_index: 0,
             },
@@ -5474,6 +6061,7 @@ mod tests {
                 capture: "string.special".to_string(),
                 priority: 100,
                 conceal: None,
+                conceal_lines: false,
                 url: None,
                 pattern_index: 0,
             },
@@ -5485,6 +6073,7 @@ mod tests {
                 capture: String::new(),
                 priority: 100,
                 conceal: None,
+                conceal_lines: false,
                 url: None,
                 pattern_index: 0,
             },
@@ -5620,6 +6209,7 @@ mod tests {
             priority: 100,
             pattern_index: 0,
             conceal: None,
+            conceal_lines: false,
             url: None,
         }];
         let shifted = shift_spans_with_row_offsets(&rel, 3, &offsets);
@@ -5652,6 +6242,7 @@ mod tests {
             priority: 100,
             pattern_index: 0,
             conceal: None,
+            conceal_lines: false,
             url: None,
         }
     }

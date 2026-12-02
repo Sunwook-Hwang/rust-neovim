@@ -232,8 +232,13 @@ impl QueryFileResolver {
 
     /// Resolves the ordered list of query `.scm` files for `(lang, query_name)`.
     pub fn resolve_files(&self, lang: &str, query_name: &str) -> Result<Vec<PathBuf>, QueryError> {
-        let mut visiting = HashSet::new();
-        self.resolve_files_inner(lang, query_name, false, &mut visiting)
+        resolve_files(
+            lang,
+            query_name,
+            false,
+            &mut HashSet::new(),
+            &|lang, name| self.find_runtime_files(lang, name),
+        )
     }
 
     /// Resolves and concatenates the full query source text for `(lang, query_name)`.
@@ -242,83 +247,9 @@ impl QueryFileResolver {
         lang: &str,
         query_name: &str,
     ) -> Result<Option<String>, QueryError> {
-        let files = self.resolve_files(lang, query_name)?;
-        if files.is_empty() {
-            return Ok(None);
-        }
-        let mut combined = String::new();
-        for path in files {
-            let content = fs::read_to_string(&path).map_err(|err| QueryError::Io {
-                path: path.clone(),
-                message: err.to_string(),
-            })?;
-            combined.push_str(&content);
-            if !combined.ends_with('\n') {
-                combined.push('\n');
-            }
-        }
-        Ok(Some(combined))
-    }
-
-    fn resolve_files_inner(
-        &self,
-        lang: &str,
-        query_name: &str,
-        is_included: bool,
-        visiting: &mut HashSet<String>,
-    ) -> Result<Vec<PathBuf>, QueryError> {
-        if !visiting.insert(lang.to_string()) {
-            return Err(QueryError::InheritanceCycle(lang.to_string()));
-        }
-
-        let candidates = self.find_runtime_files(lang, query_name);
-        if candidates.is_empty() {
-            visiting.remove(lang);
-            return Ok(Vec::new());
-        }
-
-        let mut base_query: Option<PathBuf> = None;
-        let mut extensions: Vec<PathBuf> = Vec::new();
-        let mut base_langs: Vec<String> = Vec::new();
-
-        for path in candidates {
-            let content = fs::read_to_string(&path).map_err(|err| QueryError::Io {
-                path: path.clone(),
-                message: err.to_string(),
-            })?;
-            let header = parse_query_header(&content);
-            let mut is_extension = header.extends;
-
-            for inherited in header.inherits {
-                if inherited.optional && is_included {
-                    continue;
-                }
-                if inherited.lang == lang {
-                    is_extension = true;
-                } else if !base_langs.contains(&inherited.lang) {
-                    base_langs.push(inherited.lang);
-                }
-            }
-
-            if is_extension {
-                extensions.push(path);
-            } else if base_query.is_none() {
-                base_query = Some(path);
-            }
-        }
-
-        let mut resolved = Vec::new();
-        for base_lang in base_langs {
-            let base_files = self.resolve_files_inner(&base_lang, query_name, true, visiting)?;
-            resolved.extend(base_files);
-        }
-        if let Some(base) = base_query {
-            resolved.push(base);
-        }
-        resolved.extend(extensions);
-
-        visiting.remove(lang);
-        Ok(resolved)
+        resolve_source(lang, query_name, None, |lang, name| {
+            self.find_runtime_files(lang, name)
+        })
     }
 
     fn find_runtime_files(&self, lang: &str, query_name: &str) -> Vec<PathBuf> {
@@ -336,6 +267,105 @@ impl QueryFileResolver {
         }
         found
     }
+}
+
+fn read_query(path: &Path) -> Result<String, QueryError> {
+    fs::read_to_string(path).map_err(|err| QueryError::Io {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    })
+}
+
+fn resolve_files(
+    lang: &str,
+    query_name: &str,
+    is_included: bool,
+    visiting: &mut HashSet<String>,
+    lookup: &impl Fn(&str, &str) -> Vec<PathBuf>,
+) -> Result<Vec<PathBuf>, QueryError> {
+    if !visiting.insert(lang.to_string()) {
+        return Err(QueryError::InheritanceCycle(lang.to_string()));
+    }
+    let mut seen = HashSet::new();
+    let mut base_query = None;
+    let mut extensions = Vec::new();
+    let mut base_langs = Vec::new();
+
+    for path in lookup(lang, query_name) {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let content = read_query(&path)?;
+        let header = parse_query_header(&content);
+        let mut is_extension = header.extends;
+
+        for inherited in header.inherits {
+            if inherited.optional && is_included {
+                continue;
+            }
+            if inherited.lang == lang {
+                is_extension = true;
+            } else if !base_langs.contains(&inherited.lang) {
+                base_langs.push(inherited.lang);
+            }
+        }
+
+        if is_extension {
+            extensions.push(path);
+        } else if base_query.is_none() {
+            base_query = Some(path);
+        }
+    }
+
+    let mut resolved = Vec::new();
+    for base_lang in base_langs {
+        resolved.extend(resolve_files(
+            &base_lang, query_name, true, visiting, lookup,
+        )?);
+    }
+    resolved.extend(base_query);
+    resolved.extend(extensions);
+    visiting.remove(lang);
+    Ok(resolved)
+}
+
+/// Resolves a query with the caller's runtime file search and Neovim's modeline rules.
+pub(crate) fn resolve_source(
+    lang: &str,
+    name: &str,
+    explicit: Option<&str>,
+    lookup: impl Fn(&str, &str) -> Vec<PathBuf>,
+) -> Result<Option<String>, QueryError> {
+    let mut visiting = HashSet::new();
+    let files = if let Some(text) = explicit {
+        let header = parse_query_header(text);
+        let mut files = Vec::new();
+        for inherited in header.inherits {
+            if inherited.lang != lang {
+                files.extend(resolve_files(
+                    &inherited.lang,
+                    name,
+                    true,
+                    &mut visiting,
+                    &lookup,
+                )?);
+            }
+        }
+        if header.extends {
+            files.extend(resolve_files(lang, name, true, &mut visiting, &lookup)?);
+        }
+        files
+    } else {
+        resolve_files(lang, name, false, &mut visiting, &lookup)?
+    };
+    let mut combined = String::new();
+    for path in files {
+        combined.push_str(&read_query(&path)?);
+    }
+    if let Some(text) = explicit {
+        combined.push_str(text);
+    }
+    Ok((!combined.is_empty()).then_some(combined))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

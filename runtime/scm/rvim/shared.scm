@@ -226,14 +226,14 @@
     ((list? t) (null? t))
     ((vector? t) (= (vector-length t) 0))
     ((hash? t) (= (hash-length t) 0))
-    (else #t)))
+    (else (error "t: expected table"))))
 
 (define (shared/tbl-count t)
   (cond
     ((list? t) (length t))
     ((vector? t) (vector-length t))
     ((hash? t) (hash-length t))
-    (else 0)))
+    (else (error "t: expected table"))))
 
 (define (shared/tbl-keys t)
   (cond
@@ -270,8 +270,11 @@
      (let loop ((ks (hash-keys->list t)) (acc (hash)))
        (if (null? ks)
            acc
-           (let ((k (car ks)))
-             (loop (cdr ks) (hash-insert acc k (func (hash-get t k))))))))
+           (let* ((k (car ks))
+                  (mapped (func (hash-get t k))))
+             (if (void? mapped)
+                 (loop (cdr ks) acc)
+                 (loop (cdr ks) (hash-insert acc k mapped)))))))
     ((list? t) (map func t))
     ((vector? t) (map func (vector->list t)))
     (else '())))
@@ -293,51 +296,66 @@
               (loop (cdr xs) (cons x acc)))))))
 
 (define (shared/tbl-get t . keys)
-  (let loop ((cur t) (ks keys))
-    (cond
-      ((null? ks) cur)
-      ((void? cur) void)
-      ((hash? cur)
-       (if (hash-contains? cur (car ks))
-           (loop (hash-get cur (car ks)) (cdr ks))
-           void))
-      ((and (list? cur) (integer? (car ks)) (>= (car ks) 1) (<= (car ks) (length cur)))
-       (loop (list-ref cur (- (car ks) 1)) (cdr ks)))
-      ((and (vector? cur) (integer? (car ks)) (>= (car ks) 1) (<= (car ks) (vector-length cur)))
-       (loop (vector-ref cur (- (car ks) 1)) (cdr ks)))
-      (else void))))
+  (if (null? keys)
+      void
+      (let loop ((cur t) (ks keys))
+        (cond
+          ((null? ks) cur)
+          ((void? cur) void)
+          ((hash? cur)
+           (if (hash-contains? cur (car ks))
+               (loop (hash-get cur (car ks)) (cdr ks))
+               void))
+          ((and (list? cur) (integer? (car ks)) (>= (car ks) 1) (<= (car ks) (length cur)))
+           (loop (list-ref cur (- (car ks) 1)) (cdr ks)))
+          ((and (vector? cur) (integer? (car ks)) (>= (car ks) 1) (<= (car ks) (vector-length cur)))
+           (loop (vector-ref cur (- (car ks) 1)) (cdr ks)))
+          (else void)))))
+
+(define (validate-extend-behavior behavior)
+  (unless (or (equal? behavior "error")
+              (equal? behavior "keep")
+              (equal? behavior "force"))
+    (error (string-append "invalid behavior: " (to-string behavior)))))
 
 (define (extend-two behavior dst src deep?)
-  (if (not (hash? src))
-      dst
-      (let loop ((ks (hash-keys->list src)) (acc dst))
-        (if (null? ks)
-            acc
-            (let* ((k (car ks))
-                   (sv (hash-get src k))
-                   (exists? (hash-contains? acc k)))
-              (cond
-                ((not exists?)
-                 (loop (cdr ks) (hash-insert acc k (shared/deepcopy sv))))
-                ((and deep? (hash? (hash-get acc k)) (hash? sv))
-                 (loop (cdr ks)
-                       (hash-insert acc k (extend-two behavior (hash-get acc k) sv #t))))
-                ((equal? behavior "keep")
-                 (loop (cdr ks) acc))
-                ((equal? behavior "force")
-                 (loop (cdr ks) (hash-insert acc k (shared/deepcopy sv))))
-                ((equal? behavior "error")
-                 (error (string-append "key found in more than one map: " (to-string k))))
-                (else
-                 (error (string-append "invalid behavior: " (to-string behavior))))))))))
+  (cond
+    ((or (and (list? src) (null? src))
+         (and (vector? src) (= (vector-length src) 0)))
+     dst)
+    ((not (hash? src))
+     (error "expected table"))
+    (else
+     (let loop ((ks (hash-keys->list src)) (acc dst))
+       (if (null? ks)
+           acc
+           (let* ((k (car ks))
+                  (sv (hash-get src k))
+                  (exists? (hash-contains? acc k)))
+             (cond
+               ((not exists?)
+                (loop (cdr ks) (hash-insert acc k (shared/deepcopy sv))))
+               ((and deep? (hash? (hash-get acc k)) (hash? sv))
+                (loop (cdr ks)
+                      (hash-insert acc k (extend-two behavior (hash-get acc k) sv #t))))
+               ((equal? behavior "keep")
+                (loop (cdr ks) acc))
+               ((equal? behavior "force")
+                (loop (cdr ks) (hash-insert acc k (shared/deepcopy sv))))
+               ((equal? behavior "error")
+                (error (string-append "key found in more than one map: " (to-string k))))
+               (else
+                (error (string-append "invalid behavior: " (to-string behavior)))))))))))
 
 (define (shared/tbl-extend behavior . tables)
+  (validate-extend-behavior behavior)
   (let loop ((ts tables) (acc (hash)))
     (if (null? ts)
         acc
         (loop (cdr ts) (extend-two behavior acc (car ts) #f)))))
 
 (define (shared/tbl-deep-extend behavior . tables)
+  (validate-extend-behavior behavior)
   (let loop ((ts tables) (acc (hash)))
     (if (null? ts)
         acc

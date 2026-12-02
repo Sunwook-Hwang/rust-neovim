@@ -539,7 +539,7 @@ fn diagnostic_jump(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                     let Some(d) = step(&jump.opts, count > 0)? else {
                         break;
                     };
-                    jump.opts.pos = (d.lnum, d.col);
+                    jump.opts.pos = (i64::from(d.lnum), i64::from(d.col));
                     found = Some(d);
                 }
                 found
@@ -1073,9 +1073,11 @@ fn parse_jump(arg: Option<&SteelVal>, default_count: Option<i32>) -> Result<Jump
                     ("namespace", Object::Int(n)) => opts.namespace = Some(n as u32),
                     ("wrap", Object::Bool(b)) => opts.wrap = b,
                     ("severity", sv) => opts.severity = parse_severity_filter(&sv),
-                    ("pos", Object::Array(ref arr)) if arr.len() >= 2 => {
+                    // Upstream `pos` (and the deprecated `cursor_position`) is
+                    // `nvim_win_get_cursor` style: 1-based row, 0-based column.
+                    ("pos" | "cursor_position", Object::Array(ref arr)) if arr.len() >= 2 => {
                         if let (Object::Int(l), Object::Int(c)) = (&arr[0], &arr[1]) {
-                            pos = Some(((*l).max(0) as u32, (*c).max(0) as u32));
+                            pos = Some((*l - 1, *c));
                         }
                     }
                     _ => {}
@@ -1094,7 +1096,7 @@ fn parse_jump(arg: Option<&SteelVal>, default_count: Option<i32>) -> Result<Jump
         Some(p) => p,
         None => match api("nvim_win_get_cursor", &[Object::Int(win)])? {
             Object::Array(rc) => match rc.as_slice() {
-                [Object::Int(r), Object::Int(c)] => ((*r - 1).max(0) as u32, (*c).max(0) as u32),
+                [Object::Int(r), Object::Int(c)] => (*r - 1, *c),
                 _ => (0, 0),
             },
             _ => (0, 0),
@@ -1316,22 +1318,44 @@ fn diagnostic_get_namespace(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
                 ));
             }
         };
-        let out = Object::Dict(vec![
-            ("name".to_string(), Object::Str(format!("ns_{ns}"))),
-            ("user_data".to_string(), Object::Dict(Vec::new())),
-        ]);
-        object_to_steel(&out)
+        let name = namespace_name(ns);
+        if name.is_empty() {
+            return Err(SteelErr::new(
+                ErrorKind::Generic,
+                "namespace does not exist or is anonymous".to_string(),
+            ));
+        }
+        object_to_steel(&namespace_meta(name))
     })
+}
+
+/// The name `nvim_create_namespace` gave `ns`; empty for an anonymous or unknown namespace.
+fn namespace_name(ns: u32) -> String {
+    // SAFETY: the fallback is a static NUL-terminated string; the returned name is borrowed
+    // from the namespace table and copied before any other API call.
+    unsafe {
+        let ptr =
+            reovim_ui::api::extmark::reovim_api_describe_ns_native(ns as i32, c"".as_ptr().cast());
+        std::ffi::CStr::from_ptr(ptr.cast())
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// `vim.diagnostic.NS` as upstream `get_namespace` builds it.
+fn namespace_meta(name: String) -> Object {
+    Object::Dict(vec![
+        ("name".to_string(), Object::Str(name)),
+        ("opts".to_string(), Object::Dict(Vec::new())),
+        ("user_data".to_string(), Object::Dict(Vec::new())),
+    ])
 }
 
 fn diagnostic_get_namespaces(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     guard(|| {
         let mut map = steel::HashMap::new();
         for ns in namespace_ids() {
-            let meta = Object::Dict(vec![
-                ("name".to_string(), Object::Str(format!("ns_{ns}"))),
-                ("user_data".to_string(), Object::Dict(Vec::new())),
-            ]);
+            let meta = namespace_meta(namespace_name(ns));
             map.insert(SteelVal::IntV(ns as isize), object_to_steel(&meta)?);
         }
         Ok(SteelVal::HashMapV(steel::rvals::SteelHashMap::from(

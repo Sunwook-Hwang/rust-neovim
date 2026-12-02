@@ -1210,6 +1210,7 @@ dependencies = [
  "thin-vec",
  "weak-table",
  "xdg",
+ "xxhash-rust",
 ]
 
 [[package]]

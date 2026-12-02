@@ -647,6 +647,58 @@ fn fast_opt_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     call_get_option_value(&args[0], opts)
 }
 
+fn coerce_opt_set_value(val: &SteelVal) -> Option<SteelVal> {
+    match val {
+        SteelVal::ListV(list) => {
+            let mut parts = Vec::with_capacity(list.len());
+            for item in list.iter() {
+                match item {
+                    SteelVal::StringV(s) => parts.push(s.as_str()),
+                    SteelVal::SymbolV(s) => parts.push(s.as_str()),
+                    _ => return None,
+                }
+            }
+            Some(SteelVal::StringV(parts.join(",").into()))
+        }
+        SteelVal::VectorV(vec) => {
+            let mut parts = Vec::with_capacity(vec.len());
+            for item in vec.iter() {
+                match item {
+                    SteelVal::StringV(s) => parts.push(s.as_str()),
+                    SteelVal::SymbolV(s) => parts.push(s.as_str()),
+                    _ => return None,
+                }
+            }
+            Some(SteelVal::StringV(parts.join(",").into()))
+        }
+        SteelVal::HashMapV(map) => {
+            let mut entries: Vec<(&str, String)> = Vec::with_capacity(map.len());
+            for (k, v) in map.iter() {
+                let key = match k {
+                    SteelVal::StringV(s) => s.as_str(),
+                    SteelVal::SymbolV(s) => s.as_str(),
+                    _ => return None,
+                };
+                match v {
+                    SteelVal::BoolV(false) | SteelVal::Void => {}
+                    SteelVal::BoolV(true) => entries.push((key, key.to_owned())),
+                    SteelVal::StringV(s) => entries.push((key, format!("{key}:{}", s.as_str()))),
+                    SteelVal::IntV(n) => entries.push((key, format!("{key}:{n}"))),
+                    _ => return None,
+                }
+            }
+            entries.sort_unstable_by_key(|(k, _)| *k);
+            let joined = entries
+                .into_iter()
+                .map(|(_, entry)| entry)
+                .collect::<Vec<_>>()
+                .join(",");
+            Some(SteelVal::StringV(joined.into()))
+        }
+        _ => None,
+    }
+}
+
 fn fast_opt_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelVal, SteelErr>> {
     let _vm_guard = crate::steel::push_vm_core(ctx);
     Some((|| {
@@ -664,7 +716,8 @@ fn fast_opt_set(ctx: &mut VmCore<'_>, args: &[SteelVal]) -> Option<Result<SteelV
         {
             fill_option_dict(opt_val, &mut opts, &mut scope_buf, &mut ft_buf)?;
         }
-        call_set_option_value(&args[0], &args[1], opts)
+        let coerced = coerce_opt_set_value(&args[1]);
+        call_set_option_value(&args[0], coerced.as_ref().unwrap_or(&args[1]), opts)
     })())
 }
 

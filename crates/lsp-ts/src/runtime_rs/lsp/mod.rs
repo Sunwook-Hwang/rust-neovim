@@ -27,6 +27,8 @@ pub mod float;
 pub mod folding_range;
 pub mod handlers;
 pub mod inlay_hint;
+#[cfg(feature = "steel")]
+pub mod inline_completion;
 pub mod inspect;
 pub mod json;
 #[cfg(feature = "steel")]

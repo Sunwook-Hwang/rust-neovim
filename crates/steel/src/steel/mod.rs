@@ -11,6 +11,7 @@ pub mod api;
 mod bridge;
 pub(crate) mod buffer_lines;
 mod cache_gc;
+mod cache_rebuild;
 mod callbacks;
 pub(crate) mod commands;
 mod config_cache;
@@ -18,6 +19,7 @@ pub(crate) mod convert;
 pub(crate) mod core_bindings;
 pub(crate) mod defaults;
 mod defaults_autocmds;
+mod embedded_images;
 mod error_format;
 pub(crate) mod ffi_bindings;
 pub(crate) mod filetype;
@@ -34,6 +36,7 @@ use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+pub(crate) use cache_rebuild::{config_written, spawn_deferred_at_exit};
 #[allow(unused_imports)]
 pub use callbacks::{
     call_autocmd_ref, call_lua_ref_compat, call_ref_detaches, call_ref_discard, call_ref_object,
@@ -80,6 +83,8 @@ pub(crate) fn register_script_hooks() {
         invoke_ui_event: core_bindings::invoke_ui_event,
         load_builtin_plugins,
         flush_pending_write,
+        spawn_deferred_at_exit,
+        config_written,
         enter_startup_cache_scope: config_cache::enter_startup_cache_scope,
         exit_startup_cache_scope: config_cache::exit_startup_cache_scope,
         init_defaults: defaults::init_defaults,

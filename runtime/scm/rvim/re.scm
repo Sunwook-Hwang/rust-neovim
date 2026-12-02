@@ -67,8 +67,14 @@
   (or (is-ident-start? c) (is-digit? c)))
 
 (define (re/compile src . rest)
-  (unless (string? src)
-    (error "re/compile: expected string pattern"))
+  (if (equal? (lpeg/type src) "pattern")
+      src
+      (begin
+        (unless (string? src)
+          (error "re/compile: expected string pattern"))
+        (re-compile-string src rest))))
+
+(define (re-compile-string src rest)
   (let* ((defs (if (and (not (null? rest)) (hash? (car rest))) (car rest) (hash)))
          (len (string/byte-len src))
          (pos 0))
@@ -393,7 +399,7 @@
            (lpeg/P
              (hash
                1 (lpeg/choice
-                   (lpeg/seq (lpeg/Cp) pat (lpeg/Cp))
+                   (lpeg/seq (lpeg/Cp) (lpeg/div pat 0) (lpeg/Cp))
                    (lpeg/seq 1 (lpeg/V 1))))))
          (res (lpeg/match searcher subject init)))
     (cond

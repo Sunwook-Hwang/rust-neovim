@@ -142,7 +142,9 @@ fn warn(msg: &str, truncate: bool) {
 
 /// `vim.defer_fn(f, ms)`: a one-shot timer that runs `f` on the main loop.
 fn defer(ms: u64, f: impl FnOnce() + 'static) {
+    let walk = uv::steel::register_walk_handle("timer");
     let _ = uv::timer_once(ms, move || {
+        drop(walk);
         let _ = uv::schedule(f);
     });
 }

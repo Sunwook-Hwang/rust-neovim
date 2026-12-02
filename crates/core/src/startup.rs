@@ -19,8 +19,16 @@ pub(crate) use crate::event::lifecycle::leave::getout;
 
 use core::ffi::{c_char, c_int};
 use core::slice;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ffi::libc_ext::atoi;
+
+static BUILD_CACHE: AtomicBool = AtomicBool::new(false);
+
+/// `--build-cache`: this process only runs the startup headless to fill the startup cache.
+pub fn build_cache_mode() -> bool {
+    BUILD_CACHE.load(Ordering::Relaxed)
+}
 
 // Preserve the C runtime's behavior for numbers outside the range of an int.
 unsafe fn get_number_arg(text: *const c_char, index: *mut c_int, default: c_int) -> c_int {

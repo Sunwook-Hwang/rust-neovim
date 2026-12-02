@@ -73,6 +73,7 @@
   lsp-protocol-table
   lsp-rpc-format-error
   lsp-rpc-response-error
+  lsp-semantic-tokens-enable!
   lsp-semantic-tokens-enabled?
   lsp-semantic-tokens-refresh
   lsp-semantic-tokens-start!
@@ -265,6 +266,8 @@
   (cond
     [(equal? fn-name "get_filename") (lsp-get-log-path)]
     [(equal? fn-name "get_level") (lsp-log-get-level)]
+    [(equal? fn-name "should_log")
+     (apply (lambda (level) (>= level (lsp-log-get-level))) args)]
     [(equal? fn-name "set_level") (apply lsp-set-log-level! args)]
     [(or (equal? fn-name "trace")
          (equal? fn-name "debug")
@@ -276,8 +279,30 @@
      (hash "TRACE" 0 "DEBUG" 1 "INFO" 2 "WARN" 3 "ERROR" 4 "OFF" 5)]
     [else (error (string-append "lsp/log: unsupported function " fn-name))]))
 
+(define (%lsp-rpc-create-read-loop handle-body . callbacks)
+  (let* ((feed (lsp-rpc-framer))
+         (on-exit (if (pair? callbacks) (car callbacks) #f))
+         (on-error (if (and (pair? callbacks) (pair? (cdr callbacks))) (cadr callbacks) #f))
+         (report (lambda (message kind)
+                   (when (and on-error (not (void? on-error)))
+                     (on-error message (hash-get lsp-client-errors kind))))))
+    (lambda args
+      (let ((err (if (pair? args) (car args) #f))
+            (chunk (if (and (pair? args) (pair? (cdr args))) (cadr args) #f)))
+        (cond
+          ((and err (not (void? err))) (report err "READ_ERROR"))
+          ((or (not chunk) (void? chunk))
+           (when (and on-exit (not (void? on-exit))) (on-exit)))
+          (else
+           (for-each (lambda (frame)
+                       (if (car frame)
+                           (handle-body (cadr frame))
+                           (report (cadr frame) "INVALID_SERVER_MESSAGE")))
+                     (feed chunk))))))))
+
 (define (lsp/rpc fn-name . args)
   (cond
+    [(equal? fn-name "create_read_loop") (apply %lsp-rpc-create-read-loop args)]
     [(equal? fn-name "rpc_response_error") (apply lsp-rpc-response-error args)]
     [(equal? fn-name "format_rpc_error") (apply lsp-rpc-format-error args)]
     [(or (equal? fn-name "client_errors") (equal? fn-name "public_client_errors"))
@@ -334,7 +359,6 @@
 
 (define %lsp-document-color-state (make-lsp-feature-state #t))
 (define %lsp-codelens-state (make-lsp-feature-state #f))
-(define %lsp-inline-completion-state (make-lsp-feature-state #f))
 (define %lsp-on-type-formatting-key #f)
 
 (define (%lsp-on-type-formatting-enable . args)
@@ -383,10 +407,10 @@
 
 (define (lsp/inline-completion fn-name . args)
   (cond
-    [(equal? fn-name "is_enabled") (apply (hash-get %lsp-inline-completion-state "is_enabled") args)]
-    [(equal? fn-name "enable") (apply (hash-get %lsp-inline-completion-state "enable") args)]
-    [(equal? fn-name "get") #f]
-    [(equal? fn-name "select") void]
+    [(equal? fn-name "is_enabled") (apply lsp-inline-completion-enabled? args)]
+    [(equal? fn-name "enable") (apply lsp-inline-completion-enable! args)]
+    [(equal? fn-name "get") (apply lsp-inline-completion-get! args)]
+    [(equal? fn-name "select") (apply lsp-inline-completion-select! args)]
     [else (error (string-append "lsp/inline-completion: unsupported function " fn-name))]))
 
 (define (lsp/linked-editing-range fn-name . args)
@@ -441,6 +465,7 @@
 
 (define (lsp/semantic-tokens fn-name . args)
   (cond
+    [(equal? fn-name "enable") (apply lsp-semantic-tokens-enable! args)]
     [(equal? fn-name "is_enabled") (apply lsp-semantic-tokens-enabled? args)]
     [(equal? fn-name "start") (apply lsp-semantic-tokens-start! args)]
     [(equal? fn-name "stop") (apply lsp-semantic-tokens-stop! args)]
@@ -470,5 +495,15 @@
     [(equal? fn-name "uri_from_bufnr") (apply lsp-uri-from-bufnr args)]
     [(equal? fn-name "uri_to_bufnr") (apply lsp-uri-to-bufnr args)]
     [(equal? fn-name "uri_to_fname") (apply lsp-uri-to-fname args)]
+    [(equal? fn-name "lookup_section")
+     (apply (lambda (settings section)
+              (let loop ((value settings) (keys (split-many section ".")))
+                (cond
+                  ((void? value) lsp-json-null)
+                  ((null? keys) value)
+                  ((and (hash? value) (hash-contains? value (car keys)))
+                   (loop (hash-get value (car keys)) (cdr keys)))
+                  (else lsp-json-null))))
+            args)]
     [(equal? fn-name "trim_empty_lines") (trim-empty-lines (car args))]
     [else (error (string-append "lsp/util: unsupported function " fn-name))]))

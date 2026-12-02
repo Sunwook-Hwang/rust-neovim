@@ -399,7 +399,11 @@ fn steel_mpack_decode(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
         data: &bytes,
         pos: 0,
     };
-    reader.read_val(0)
+    let val = reader.read_val(0)?;
+    if reader.pos != reader.data.len() {
+        return Err(err_generic("trailing data in msgpack string"));
+    }
+    Ok(val)
 }
 
 // ---------------------------------------------------------------------------

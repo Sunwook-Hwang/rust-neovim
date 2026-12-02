@@ -3,12 +3,13 @@
 use super::{
     ffi,
     handles::{Request, can_dispatch, fast_callback_boundary, stream::decode_sockaddr, with_loop},
+    luv_req::UvGetAddrInfo,
 };
 use crate::runtime_rs::uv::error::{UvError, UvResult};
 use core::{
     cell::Cell,
     ffi::{CStr, c_char, c_void},
-    mem::MaybeUninit,
+    mem::{MaybeUninit, size_of},
     ptr,
 };
 use std::{
@@ -510,11 +511,54 @@ struct NativeAddrinfo {
 
 struct ResolvedAddresses(*mut c_void);
 
+impl ResolvedAddresses {
+    fn decode(&self) -> Vec<AddrInfo> {
+        let mut next = self.0.cast::<NativeAddrinfo>().cast_const();
+        let mut found = Vec::new();
+        while !next.is_null() {
+            // SAFETY: all nodes are valid until ResolvedAddresses is dropped.
+            let info = unsafe { &*next };
+            // SAFETY: libuv provides a sockaddr pointer valid for ai_addrlen bytes.
+            if let Some(addr) = unsafe { decode_sockaddr(info.address, info.length as usize) } {
+                let canonname = if info.canonname.is_null() {
+                    None
+                } else {
+                    // SAFETY: canonname is an optional owned string in the live addrinfo.
+                    Some(unsafe { CStr::from_ptr(info.canonname) }.to_owned())
+                };
+                found.push(AddrInfo {
+                    address: addr,
+                    socket_type: info.socket_type,
+                    protocol: info.protocol,
+                    canonname,
+                });
+            }
+            next = info.next;
+        }
+        found
+    }
+}
+
 impl Drop for ResolvedAddresses {
     fn drop(&mut self) {
         if !self.0.is_null() {
             // SAFETY: libuv gives DNS completion sole ownership of the returned list.
             unsafe { ffi::uv_freeaddrinfo(self.0) };
+        }
+    }
+}
+
+impl AddrHints {
+    fn native(self) -> NativeAddrinfo {
+        NativeAddrinfo {
+            flags: 0,
+            family: 0,
+            socket_type: if self.stream { SOCK_STREAM } else { 0 },
+            protocol: 0,
+            length: 0,
+            canonname: ptr::null(),
+            address: ptr::null(),
+            next: ptr::null(),
         }
     }
 }
@@ -561,22 +605,46 @@ pub fn getaddrinfo_async(
     .map(drop)
 }
 
+pub fn getaddrinfo_sync(
+    node: Option<&CStr>,
+    service: Option<&CStr>,
+    hints: Option<AddrHints>,
+) -> UvResult<Vec<AddrInfo>> {
+    let node = node.map_or(ptr::null(), |name| name.as_ptr().cast());
+    let service = service.map_or(ptr::null(), |name| name.as_ptr().cast());
+    let hints = hints.map(AddrHints::native);
+    let hints_ptr = hints
+        .as_ref()
+        .map_or(ptr::null(), |hints| ptr::from_ref(hints).cast());
+    // SAFETY: libuv's size query accepts the UV_GETADDRINFO constant.
+    assert_eq!(
+        unsafe { ffi::uv_req_size(GETADDRINFO_REQUEST) },
+        size_of::<UvGetAddrInfo>()
+    );
+    let mut request = MaybeUninit::<UvGetAddrInfo>::zeroed();
+    // SAFETY: a null callback selects synchronous lookup. All input and request storage lives
+    // through the call, and the request owns addrinfo after successful resolution.
+    unsafe {
+        UvError::from_status(ffi::uv_getaddrinfo(
+            ptr::null_mut(),
+            request.as_mut_ptr().cast(),
+            ptr::null(),
+            node,
+            service,
+            hints_ptr,
+        ))?;
+        let addresses = ResolvedAddresses((*request.as_ptr()).addrinfo);
+        Ok(addresses.decode())
+    }
+}
+
 pub fn getaddrinfo_details(
     node: Option<&CStr>,
     service: Option<&CStr>,
     hints: AddrHints,
     callback: impl FnOnce(UvResult<Vec<AddrInfo>>) + 'static,
 ) -> UvResult<DnsRequest> {
-    let hints = NativeAddrinfo {
-        flags: 0,
-        family: 0,
-        socket_type: if hints.stream { SOCK_STREAM } else { 0 },
-        protocol: 0,
-        length: 0,
-        canonname: ptr::null(),
-        address: ptr::null(),
-        next: ptr::null(),
-    };
+    let hints = hints.native();
     let node = node.map_or(ptr::null(), |name| name.as_ptr().cast());
     let service = service.map_or(ptr::null(), |name| name.as_ptr().cast());
     let request = DnsRequest(Rc::new(Cell::new(true)));
@@ -612,31 +680,7 @@ unsafe extern "C" fn dns_complete(request: *mut c_void, status: i32, addresses: 
         if !can_dispatch() {
             return;
         }
-        let result = UvError::from_status(status).map(|_| {
-            let mut next = addresses.0.cast::<NativeAddrinfo>().cast_const();
-            let mut found = Vec::new();
-            while !next.is_null() {
-                // SAFETY: all nodes are valid until ResolvedAddresses is dropped.
-                let info = unsafe { &*next };
-                // SAFETY: libuv provides a sockaddr pointer valid for ai_addrlen bytes.
-                if let Some(addr) = unsafe { decode_sockaddr(info.address, info.length as usize) } {
-                    let canonname = if info.canonname.is_null() {
-                        None
-                    } else {
-                        // SAFETY: canonname is an optional owned string in the live addrinfo.
-                        Some(unsafe { CStr::from_ptr(info.canonname) }.to_owned())
-                    };
-                    found.push(AddrInfo {
-                        address: addr,
-                        socket_type: info.socket_type,
-                        protocol: info.protocol,
-                        canonname,
-                    });
-                }
-                next = info.next;
-            }
-            found
-        });
+        let result = UvError::from_status(status).map(|_| addresses.decode());
         drop(addresses);
         if let Some(callback) = request.data.callback.take() {
             callback(result);

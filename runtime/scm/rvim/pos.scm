@@ -36,7 +36,19 @@
 (define (pos? v)
   (and (hash? v) (equal? (hash-try-get v "__type") "vim.Pos")))
 
+(define (validate-encoding encoding)
+  (unless (or (equal? encoding "utf-8")
+              (equal? encoding "utf-16")
+              (equal? encoding "utf-32"))
+    (error (string-append "encoding: invalid encoding " (to-string encoding)))))
+
 (define (pos/new buf row col)
+  (unless (integer? buf)
+    (error "buf: expected number"))
+  (unless (integer? row)
+    (error "row: expected number"))
+  (unless (integer? col)
+    (error "col: expected number"))
   (let ((b (resolve-buf buf)))
     (hash "__type" "vim.Pos" "buf" b "row" row "col" col)))
 
@@ -98,6 +110,7 @@
                (loop (cdr chars) (+ bytes bl) (+ units ul)))))))))
 
 (define (pos/to-lsp pos encoding)
+  (validate-encoding encoding)
   (let* ((buf (hash-get pos "buf"))
          (row (hash-get pos "row"))
          (col (hash-get pos "col"))
@@ -107,6 +120,7 @@
     (hash "line" row "character" char-col)))
 
 (define (pos/lsp buf lsp-pos encoding)
+  (validate-encoding encoding)
   (let* ((b (resolve-buf buf))
          (row (hash-get lsp-pos "line"))
          (col (hash-get lsp-pos "character"))

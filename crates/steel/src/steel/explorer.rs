@@ -479,6 +479,7 @@ fn visit_tree(
 }
 
 fn explorer_render(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-render", args.len(), 2, 2)?;
     let SteelVal::IntV(buf_raw) = &args[0] else {
         return Err(SteelErr::new(
             ErrorKind::TypeMismatch,
@@ -552,6 +553,7 @@ fn explorer_render(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn explorer_parse_rows(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-parse-rows", args.len(), 2, 2)?;
     let SteelVal::StringV(root) = &args[0] else {
         return Err(SteelErr::new(
             ErrorKind::TypeMismatch,
@@ -656,6 +658,7 @@ fn explorer_parse_rows(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn explorer_draw_marks(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-draw-marks", args.len(), 1, 4)?;
     let lines = collect_lines_arg(&args[0], "explorer-draw-marks")?;
     let ignored = collect_ignored_map(args.get(1));
     let rows_map = match args.get(2) {
@@ -706,6 +709,7 @@ fn explorer_draw_marks(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn explorer_entry(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-entry", args.len(), 1, 1)?;
     let SteelVal::IntV(id) = &args[0] else {
         return Ok(SteelVal::BoolV(false));
     };
@@ -721,6 +725,7 @@ fn explorer_entry(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn explorer_originals(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-originals", args.len(), 1, 1)?;
     let SteelVal::IntV(buf) = &args[0] else {
         return Err(SteelErr::new(
             ErrorKind::TypeMismatch,
@@ -741,6 +746,7 @@ fn explorer_originals(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn explorer_invalidate(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-invalidate", args.len(), 1, 2)?;
     let SteelVal::IntV(buf) = &args[0] else {
         return Err(SteelErr::new(
             ErrorKind::TypeMismatch,
@@ -776,6 +782,7 @@ fn explorer_invalidate(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn explorer_mark_copied(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-mark-copied", args.len(), 1, 1)?;
     let SteelVal::IntV(id) = &args[0] else {
         return Ok(SteelVal::BoolV(false));
     };
@@ -798,6 +805,7 @@ fn within_path(path: &str, dir: &str) -> bool {
 }
 
 fn explorer_rename_ids(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-rename-ids", args.len(), 2, 3)?;
     let SteelVal::StringV(src) = &args[0] else {
         return Err(SteelErr::new(
             ErrorKind::TypeMismatch,
@@ -838,6 +846,7 @@ fn explorer_rename_ids(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn explorer_wipeout(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("explorer-wipeout", args.len(), 1, 1)?;
     let SteelVal::IntV(buf) = &args[0] else {
         return Ok(SteelVal::Void);
     };

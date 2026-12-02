@@ -103,11 +103,11 @@
     (map (lambda (c) (hash-get c "capture")) (vector->list caps))))
 
 (define (treesitter/foldexpr . args)
-  (let* ((lnum (if (pair? args) (car args) 1))
-         (bufnr 0)
-         (lang (resolve-buf-lang bufnr #f))
-         (src (buf->source bufnr)))
-    (ts-fold-level-for-source src lang lnum)))
+  (let ((lnum (if (pair? args) (car args) (nvim_get_vvar "lnum")))
+        (minlines (nvim_get_option_value "foldminlines" (hash "win" 0)))
+        (nestmax (nvim_get_option_value "foldnestmax" (hash "win" 0)))
+        (ft (nvim_get_option_value "filetype" (hash "buf" 0))))
+    (ts-foldexpr lnum minlines nestmax ft)))
 
 (define (treesitter/inspect-tree . args)
   (let* ((opts (if (and (pair? args) (hash? (car args))) (car args) (hash)))

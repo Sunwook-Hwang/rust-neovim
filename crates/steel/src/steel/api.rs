@@ -340,6 +340,19 @@ pub(crate) type ReferenceFnRow = (
     Arity,
 );
 
+/// Validates runtime argument count for native functions registered via `register_reference_fns`.
+pub(crate) fn check_arity(name: &str, got: usize, min: usize, max: usize) -> Result<(), SteelErr> {
+    if got < min || got > max {
+        let msg = if min == max {
+            format!("{name}: expected {min} argument(s), found {got}")
+        } else {
+            format!("{name}: expected {min} to {max} arguments, found {got}")
+        };
+        return Err(SteelErr::new(ErrorKind::ArityMismatch, msg));
+    }
+    Ok(())
+}
+
 /// Registers `(name, function, arity)` rows with one shared loop (see `register_native_rows`).
 #[inline(never)]
 pub(crate) fn register_reference_fns(module: &mut BuiltInModule, fns: &[ReferenceFnRow]) {

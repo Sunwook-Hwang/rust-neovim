@@ -2336,7 +2336,8 @@ impl RenderPlan {
                     win,
                     virt_lines: meta(1),
                     signs: meta(2) || meta(3),
-                    conceal_lines: meta(4),
+                    conceal_lines: meta(4)
+                        || crate::decoration_provider::has_native_on_conceal_line(),
                 }
             };
             (&raw mut RENDER_PLAN).write(plan);

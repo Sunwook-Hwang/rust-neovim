@@ -2,6 +2,10 @@
 //! Lua calls may jump to their Native error handler; no Rust-owned drop state
 //! is kept live across a potentially throwing Lua API call.
 pub mod converter;
+#[cfg(all(feature = "steel", not(test)))]
+mod loader;
+#[cfg(all(feature = "steel", not(test)))]
+pub use loader::{loader_enabled, set_loader_enabled};
 mod luv;
 mod stack;
 

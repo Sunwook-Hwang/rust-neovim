@@ -314,12 +314,14 @@ fn picker_new(_args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_close(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-close", args.len(), 1, 1)?;
     let id = expect_session_id(&args[0], "picker-close")?;
     let removed = SESSIONS.with(|cell| cell.borrow_mut().remove(&id).is_some());
     Ok(SteelVal::BoolV(removed))
 }
 
 fn picker_set_items(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-set-items", args.len(), 2, 3)?;
     let id = expect_session_id(&args[0], "picker-set-items")?;
     let raw = collect_sequence(&args[1], "picker-set-items")?;
     let (key, _limit, sort_diag) = parse_filter_opts(args.get(2))?;
@@ -342,6 +344,7 @@ fn picker_set_items(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_query(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-query", args.len(), 2, 3)?;
     let id = expect_session_id(&args[0], "picker-query")?;
     let SteelVal::StringV(query) = &args[1] else {
         return Err(SteelErr::new(
@@ -402,6 +405,7 @@ fn picker_query(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-get", args.len(), 2, 2)?;
     let id = expect_session_id(&args[0], "picker-get")?;
     let SteelVal::IntV(one_based) = &args[1] else {
         return Err(SteelErr::new(
@@ -431,6 +435,7 @@ fn picker_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_matches(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-matches", args.len(), 1, 1)?;
     let id = expect_session_id(&args[0], "picker-matches")?;
     SESSIONS.with(|cell| {
         let sessions = cell.borrow();
@@ -450,6 +455,7 @@ fn picker_matches(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_filter(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-filter", args.len(), 2, 3)?;
     let raw = collect_sequence(&args[0], "picker-filter")?;
     let SteelVal::StringV(query) = &args[1] else {
         return Err(SteelErr::new(
@@ -476,6 +482,7 @@ fn picker_filter(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_sort_diagnostics(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-sort-diagnostics", args.len(), 1, 1)?;
     let mut raw = collect_sequence(&args[0], "picker-sort-diagnostics")?;
     let is_diag = raw
         .first()
@@ -505,6 +512,7 @@ fn picker_sort_diagnostics(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_records(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-records", args.len(), 2, 4)?;
     let SteelVal::StringV(output) = &args[0] else {
         return Err(SteelErr::new(
             ErrorKind::TypeMismatch,
@@ -558,6 +566,7 @@ fn picker_records(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_sanitize_labels(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-sanitize-labels", args.len(), 1, 2)?;
     let raw = collect_sequence(&args[0], "picker-sanitize-labels")?;
     let key = match args.get(1) {
         Some(SteelVal::StringV(s)) => s.as_str(),
@@ -577,6 +586,7 @@ fn picker_sanitize_labels(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_strip_prefix(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-strip-prefix", args.len(), 2, 2)?;
     let raw = collect_sequence(&args[0], "picker-strip-prefix")?;
     let SteelVal::StringV(root) = &args[1] else {
         return Err(SteelErr::new(
@@ -601,6 +611,7 @@ fn picker_strip_prefix(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
 }
 
 fn picker_parse_osc51(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-parse-osc51", args.len(), 1, 1)?;
     let SteelVal::StringV(seq) = &args[0] else {
         return Ok(SteelVal::BoolV(false));
     };
@@ -629,6 +640,7 @@ fn truncate_utf8_prefix(s: &str, max_bytes: usize) -> &str {
 /// clamping each line to `max_col` UTF-8-safe bytes (default 500), and stopping
 /// early once `max_bytes` is reached.
 fn picker_read_preview(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-read-preview", args.len(), 3, 5)?;
     use std::io::Read;
 
     let SteelVal::StringV(path) = &args[0] else {
@@ -792,6 +804,7 @@ fn parse_vimgrep_line(line: &str, has_col: bool) -> Option<(&str, &str, isize, i
 }
 
 fn picker_parse_vimgrep(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
+    crate::steel::api::check_arity("picker-parse-vimgrep", args.len(), 2, 5)?;
     let SteelVal::StringV(output) = &args[0] else {
         return Err(SteelErr::new(
             ErrorKind::TypeMismatch,

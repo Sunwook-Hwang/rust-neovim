@@ -42,9 +42,8 @@ static NEXT_WALK_ID: AtomicU64 = AtomicU64::new(1);
 static STEEL_WALK_HANDLES: LazyLock<Mutex<BTreeMap<u64, &'static str>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
-/// RAII registration for a live Steel-owned `rvim/uv` handle so `uv-walk` visits
-/// only Steel handles (matching luv's `vim.uv.walk`) and excludes internal editor handles.
-pub(super) struct WalkToken(u64);
+/// Keeps a Steel handle or the native equivalent of a luv handle visible to `uv-walk`.
+pub(crate) struct WalkToken(u64);
 
 impl Drop for WalkToken {
     fn drop(&mut self) {
@@ -55,7 +54,7 @@ impl Drop for WalkToken {
     }
 }
 
-pub(super) fn register_walk_handle(kind: &'static str) -> WalkToken {
+pub(crate) fn register_walk_handle(kind: &'static str) -> WalkToken {
     let id = NEXT_WALK_ID.fetch_add(1, Ordering::Relaxed);
     STEEL_WALK_HANDLES
         .lock()
@@ -295,7 +294,6 @@ fn dns_address(info: os::AddrInfo) -> Result<SteelVal> {
     let address = info.address;
     let mut fields = vec![
         ("addr", address.ip().to_string().into()),
-        ("port", i64::from(address.port()).into_steelval()?),
         (
             "family",
             if address.is_ipv4() { "inet" } else { "inet6" }
@@ -307,22 +305,38 @@ fn dns_address(info: os::AddrInfo) -> Result<SteelVal> {
             match info.socket_type {
                 1 => "stream".to_owned().into(),
                 2 => "dgram".to_owned().into(),
+                3 => "raw".to_owned().into(),
+                4 => "rdm".to_owned().into(),
+                5 => "seqpacket".to_owned().into(),
                 number => i64::from(number).into_steelval()?,
             },
         ),
         (
             "protocol",
             match info.protocol {
+                0 => "ip".to_owned().into(),
+                1 => "icmp".to_owned().into(),
                 6 => "tcp".to_owned().into(),
                 17 => "udp".to_owned().into(),
                 number => i64::from(number).into_steelval()?,
             },
         ),
     ];
+    if address.port() != 0 {
+        fields.push(("port", i64::from(address.port()).into_steelval()?));
+    }
     if let Some(name) = info.canonname {
         fields.push(("canonname", string(&name)));
     }
     record(fields)
+}
+
+fn dns_addresses(addrs: Vec<os::AddrInfo>) -> Result<SteelVal> {
+    addrs
+        .into_iter()
+        .map(dns_address)
+        .collect::<Result<Vec<_>>>()
+        .and_then(IntoSteelVal::into_steelval)
 }
 
 #[allow(dead_code)]
@@ -495,34 +509,53 @@ pub(crate) fn build_uv_module() -> BuiltInModule {
     bind!(module, "uv-random", 1, 1, |args| {
         Ok(lua_bytes(uv(os::random(integer(&args[0])?))?))
     });
-    bind!(module, "uv-getaddrinfo", 4, 4, |args| {
-        let node = (!absent(&args[0])).then(|| path(&args[0])).transpose()?;
-        let service = (!absent(&args[1])).then(|| path(&args[1])).transpose()?;
-        let socktype = field(&args[2], "socktype")?
-            .map(String::from_steelval)
+    bind!(module, "uv-getaddrinfo", 0, 4, |args| {
+        let node = args
+            .first()
+            .filter(|arg| !absent(arg))
+            .map(path)
             .transpose()?;
-        let callback = RootedCallback::new(&args[3])?;
+        let service = args
+            .get(1)
+            .filter(|arg| !absent(arg))
+            .map(path)
+            .transpose()?;
+        let hints = args
+            .get(2)
+            .filter(|arg| !absent(arg))
+            .map(|arg| -> Result<os::AddrHints> {
+                let socktype = field(arg, "socktype")?
+                    .map(String::from_steelval)
+                    .transpose()?;
+                Ok(os::AddrHints {
+                    stream: socktype.as_deref() == Some("stream"),
+                })
+            })
+            .transpose()?;
+        let Some(callback) = args.get(3).filter(|arg| !absent(arg)) else {
+            return luv_result(
+                os::getaddrinfo_sync(node.as_deref(), service.as_deref(), hints),
+                &[],
+                dns_addresses,
+            );
+        };
+        let callback = RootedCallback::new(callback)?;
         luv_result(
             os::getaddrinfo_details(
                 node.as_deref(),
                 service.as_deref(),
-                os::AddrHints {
-                    stream: socktype.as_deref() == Some("stream"),
-                },
+                hints.unwrap_or_default(),
                 move |result| match result {
-                    Ok(addrs) => match addrs
-                        .into_iter()
-                        .map(dns_address)
-                        .collect::<Result<Vec<_>>>()
-                        .and_then(IntoSteelVal::into_steelval)
-                    {
+                    Ok(addrs) => match dns_addresses(addrs) {
                         Ok(addrs) => callback.fast(&[SteelVal::BoolV(false), addrs]),
-                        Err(error) => callback.fast(&[error.to_string().into()]),
+                        Err(error) => {
+                            callback.fast(&[error.to_string().into(), SteelVal::BoolV(false)])
+                        }
                     },
                     Err(error) => {
                         // SAFETY: libuv returns a live NUL-terminated name for its error.
                         let name = unsafe { CStr::from_ptr(error.name_ptr().cast()) };
-                        callback.fast(&[string(name)]);
+                        callback.fast(&[string(name), SteelVal::BoolV(false)]);
                     }
                 },
             ),
