@@ -333,11 +333,49 @@
 (define (diagnostic/set . rest)
   (apply diagnostic-set rest))
 
+;; `vim.diagnostic.setloclist`: items from the buffer of window `winnr` (default 0) into its
+;; location list titled `title`, then `lwindow` unless `open` is #f.
 (define (diagnostic/setloclist . rest)
-  (apply diagnostic-setloclist rest))
+  (let* ((opts (%first-hash rest))
+         (winnr (%opt opts "winnr" 0))
+         (title (%opt opts "title" "Diagnostics"))
+         (items (diagnostic-setloclist-native
+                  (hash-insert (%native-opts opts) "bufnr" (nvim_win_get_buf winnr)))))
+    (nvim_call_function "setloclist" (vector winnr (vector) "u" (hash "title" title "items" items)))
+    (when (%opt opts "open" #t)
+      (nvim_command "lwindow"))
+    void))
 
+(define diagnostic-setloclist diagnostic/setloclist)
+
+;; Upstream `get_qf_id_for_title`: the id of the first quickfix list titled `title`.
+(define (%qf-id-for-title title)
+  (let ((last (hash-ref (nvim_call_function "getqflist" (vector (hash "nr" "$"))) "nr")))
+    (let loop ((i 1))
+      (if (> i last)
+          #f
+          (let ((q (nvim_call_function "getqflist" (vector (hash "nr" i "id" 0 "title" 0)))))
+            (if (equal? (hash-ref q "title") title) (hash-ref q "id") (loop (+ i 1))))))))
+
+;; `vim.diagnostic.setqflist`: `diagnostic-setqflist-native` builds the items; this updates the
+;; list titled `title` (or adds one), then selects it and opens it with `botright cwindow`
+;; unless `open` is #f.
 (define (diagnostic/setqflist . rest)
-  (apply diagnostic-setqflist rest))
+  (let* ((opts (%first-hash rest))
+         (title (%opt opts "title" "Diagnostics"))
+         (items (diagnostic-setqflist-native (%native-opts opts)))
+         (id (%qf-id-for-title title)))
+    (nvim_call_function "setqflist"
+      (vector (vector)
+              (if id "u" " ")
+              (if id (hash "title" title "items" items "id" id) (hash "title" title "items" items))))
+    (when (%opt opts "open" #t)
+      (let ((nr (hash-ref (nvim_call_function "getqflist" (vector (hash "id" (or id 0) "nr" 0))) "nr")))
+        (nvim_command (string-append "silent " (number->string nr) "chistory"))
+        (nvim_command "botright cwindow")))
+    void))
+
+(define diagnostic-setqflist diagnostic/setqflist)
 
 (define (diagnostic/severity)
   (diagnostic-severity))

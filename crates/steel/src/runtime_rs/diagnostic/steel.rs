@@ -2,10 +2,10 @@
 //!
 //! Exports `module() -> BuiltInModule` with dashed names: `diagnostic-count`,
 //! `diagnostic-enable`, `diagnostic-get`, `diagnostic-is-enabled`, `diagnostic-is-enabled?`,
-//! `diagnostic-severity`, `diagnostic-setloclist`, `diagnostic-setqflist`,
-//! `diagnostic-toqflist`, `diagnostic-status`, `diagnostic-reset`, and more. `config`, `jump`,
-//! `goto-next|prev` and `open-float` are `*-native` here: `runtime/scm/rvim/diagnostic.scm`
-//! wraps them with the parts that call Steel (`jump` config, `on_jump`, the float window).
+//! `diagnostic-severity`, `diagnostic-toqflist`, `diagnostic-status`, `diagnostic-reset`, and
+//! more. `config`, `jump`, `goto-next|prev`, `open-float`, `setqflist` and `setloclist` are
+//! `*-native` here: `runtime/scm/rvim/diagnostic.scm` wraps them with the parts that call
+//! Steel or Vimscript (`jump` config, `on_jump`, the float window, the quickfix lists).
 //! Every entry point catches panics so no unwind crosses `extern "C"`.
 
 use std::cell::RefCell;
@@ -23,7 +23,7 @@ use steel::{SteelErr, SteelVal};
 use super::{
     Diagnostic, DiagnosticCode, DiagnosticConfig, EnableFilter, FloatOpts, GetOpts, JumpOpts,
     QfItem, Severity, SeverityFilter, SeveritySort, SignsConfig, UnderlineConfig,
-    VirtualLinesConfig, VirtualTextConfig, active_entries, config, count, enable,
+    VirtualLinesConfig, VirtualTextConfig, active_entries, config, count, enable_in_editor,
     for_each_matching, fromqflist, get, hide_in_editor, is_enabled, match_pattern, namespace_ids,
     next_diagnostic, open_float_content, reset_in_editor, set_in_editor, show_in_editor, status,
     store_generation, toqflist,
@@ -834,7 +834,7 @@ fn diagnostic_enable(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
             Some(other) => (true, Some(other)),
         };
         let filter = parse_enable_filter(filter_arg)?;
-        enable(enabled, filter);
+        enable_in_editor(enabled, filter);
         Ok(SteelVal::Void)
     })
 }
@@ -1379,12 +1379,12 @@ pub(crate) fn module() -> BuiltInModule {
                 Arity::Range(0, 1),
             ),
             (
-                "diagnostic-setqflist",
+                "diagnostic-setqflist-native",
                 diagnostic_setqflist,
                 Arity::Range(0, 1),
             ),
             (
-                "diagnostic-setloclist",
+                "diagnostic-setloclist-native",
                 diagnostic_setloclist,
                 Arity::Range(0, 1),
             ),
@@ -1490,8 +1490,8 @@ mod tests {
                 (diagnostic-enable #t (hash 'bufnr 9102))
                 (define en2 (diagnostic-is-enabled (hash 'bufnr 9102)))
                 (define cfg (diagnostic-config-native (hash 'severity_sort #t) 9101))
-                (define qf (diagnostic-setqflist (hash 'bufnr 9102 'namespace 9101)))
-                (define ll (diagnostic-setloclist (hash 'bufnr 9102 'namespace 9101)))
+                (define qf (diagnostic-setqflist-native (hash 'bufnr 9102 'namespace 9101)))
+                (define ll (diagnostic-setloclist-native (hash 'bufnr 9102 'namespace 9101)))
                 (define flt (diagnostic-open-float-native (hash 'bufnr 9102 'namespace 9101 'pos (list 1 0))))
                 (define st (diagnostic-status 9102))
                 (diagnostic-reset 9101 9102)

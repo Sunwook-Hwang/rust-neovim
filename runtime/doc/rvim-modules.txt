@@ -221,9 +221,14 @@ rvim/diagnostic — Native Rust diagnostic facade (zero Lua bridge).
 
                                                    *scm-diagnostic/setloclist*
 (diagnostic/setloclist . rest)
+	`vim.diagnostic.setloclist`: items from the buffer of window `winnr` (default 0) into its
+	location list titled `title`, then `lwindow` unless `open` is #f.
 
                                                     *scm-diagnostic/setqflist*
 (diagnostic/setqflist . rest)
+	`vim.diagnostic.setqflist`: `diagnostic-setqflist-native` builds the items; this updates the
+	list titled `title` (or adds one), then selects it and opens it with `botright cwindow`
+	unless `open` is #f.
 
                                                      *scm-diagnostic/severity*
 (diagnostic/severity)
@@ -301,10 +306,10 @@ rvim/diagnostic — Native Rust diagnostic facade (zero Lua bridge).
 (diagnostic-set ...)  native
 
                                                    *scm-diagnostic-setloclist*
-(diagnostic-setloclist ...)  native
+(diagnostic-setloclist ...)  alias of `diagnostic/setloclist`
 
                                                     *scm-diagnostic-setqflist*
-(diagnostic-setqflist ...)  native
+(diagnostic-setqflist ...)  alias of `diagnostic/setqflist`
 
                                                      *scm-diagnostic-severity*
 (diagnostic-severity ...)  native

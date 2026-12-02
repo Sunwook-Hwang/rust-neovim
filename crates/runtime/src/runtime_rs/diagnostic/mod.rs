@@ -17,8 +17,8 @@ pub mod types;
 
 #[allow(unused_imports)]
 pub use editor::{
-    DiagnosticChangedEvent, flush_deferred_insert_shows, hide_in_editor, reset_in_editor,
-    set_in_editor, show_in_editor,
+    DiagnosticChangedEvent, enable_in_editor, flush_deferred_insert_shows, hide_in_editor,
+    reset_in_editor, set_in_editor, show_in_editor,
 };
 #[allow(unused_imports)]
 pub use float::{FloatContent, FloatHighlightSpan, FloatOpts, FloatScope, build_float_content};
