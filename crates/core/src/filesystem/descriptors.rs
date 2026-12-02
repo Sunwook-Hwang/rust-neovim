@@ -271,7 +271,7 @@ pub unsafe extern "C" fn os_dup(fd: i32) -> i32 {
     unsafe { reovim_os_dup(fd, errno_ptr()) }
 }
 
-pub(super) unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32 {
+pub(crate) unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32 {
     if saved > 0 {
         return saved;
     }
@@ -358,7 +358,7 @@ unsafe fn retry_io(errno: *mut i32, nonblocking: bool) -> Result<bool, i32> {
     }
 }
 
-pub(super) unsafe fn reovim_os_read(
+pub(crate) unsafe fn reovim_os_read(
     fd: i32,
     eof: *mut bool,
     buf: *mut u8,
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn os_read(
     unsafe { reovim_os_read(fd, eof, buf, len, nonblocking, errno_ptr()) }
 }
 
-pub(super) unsafe fn reovim_os_write(
+pub(crate) unsafe fn reovim_os_write(
     fd: i32,
     buf: *const u8,
     len: usize,
@@ -442,7 +442,7 @@ pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocki
 pub use crate::ffi::libc_ext::Iovec;
 
 #[cfg(unix)]
-pub(super) unsafe fn reovim_os_readv(
+pub(crate) unsafe fn reovim_os_readv(
     fd: i32,
     eof: *mut bool,
     mut iov: *mut Iovec,

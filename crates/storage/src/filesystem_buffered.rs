@@ -1,14 +1,67 @@
 //! Buffered reads and writes over Neovim-owned descriptors and borrowed byte buffers.
+use crate::memfile::reovim_memfile_host;
 #[cfg(unix)]
-use super::descriptors::{Iovec, reovim_os_readv};
-use super::descriptors::{
-    reovim_fs_io, reovim_os_close, reovim_os_open, reovim_os_open_stdin_fd, reovim_os_read,
-    reovim_os_write,
+use crate::upcalls::reovim_upcall_l2_fs_os_readv as reovim_os_readv;
+use crate::upcalls::{
+    reovim_upcall_l2_fs_os_close as reovim_os_close,
+    reovim_upcall_l2_fs_os_file_mkdir as os_file_mkdir,
+    reovim_upcall_l2_fs_os_open_stdin_fd as reovim_os_open_stdin_fd,
+    reovim_upcall_l2_fs_os_read as reovim_os_read, reovim_upcall_l2_fs_os_write as reovim_os_write,
+    reovim_upcall_l2_fs_stdin_fd as stdin_fd_val,
+    reovim_upcall_l2_mf_os_fsync as reovim_os_fsync_fd,
+    reovim_upcall_l2_mf_os_open as reovim_os_open,
 };
-use super::operations::reovim_os_fsync;
-use super::reovim_fs_modes;
-use crate::allocation::{reovim_alloc_block, reovim_free_block};
 use core::ptr;
+use reovim_base::allocation::{reovim_alloc_block, reovim_free_block};
+#[cfg(unix)]
+use reovim_base::libc_ext::Iovec;
+
+struct IoFlags {
+    read_only: i32,
+    write_only: i32,
+    create: i32,
+    truncate: i32,
+    append: i32,
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "openbsd",
+    target_os = "netbsd",
+))]
+const FS_IO_FLAGS: IoFlags = IoFlags {
+    read_only: 0,
+    write_only: 1,
+    create: 0x0200,
+    truncate: 0x0400,
+    append: 0x0008,
+};
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const FS_IO_FLAGS: IoFlags = IoFlags {
+    read_only: 0,
+    write_only: 1,
+    create: 0o100,
+    truncate: 0o1000,
+    append: 0o2000,
+};
+
+#[cfg(windows)]
+const FS_IO_FLAGS: IoFlags = IoFlags {
+    read_only: 0,
+    write_only: 1,
+    create: 0x0100,
+    truncate: 0x0200,
+    append: 0x0008,
+};
+
+#[cfg(unix)]
+const UV_EINVAL: i32 = -22;
+#[cfg(windows)]
+const UV_EINVAL: i32 = -4071;
 
 const READ: i32 = 1;
 const CREATE: i32 = 2;
@@ -57,18 +110,18 @@ pub struct Descriptor {
 }
 
 #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-use crate::ffi::libc_ext::__errno;
+use reovim_base::libc_ext::__errno;
 #[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
+use reovim_base::libc_ext::__errno_location;
 #[cfg(any(
     target_os = "macos",
     target_os = "ios",
     target_os = "freebsd",
     target_os = "dragonfly",
 ))]
-use crate::ffi::libc_ext::__error;
+use reovim_base::libc_ext::__error;
 #[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
+use reovim_base::libc_ext::_errno;
 
 unsafe fn errno_ptr() -> *mut i32 {
     #[cfg(any(
@@ -119,8 +172,8 @@ unsafe extern "C" fn reovim_file_open(
     mode: i32,
 ) -> i32 {
     unsafe {
-        let io = &reovim_fs_io;
-        let mf = &crate::storage::memfile::reovim_memfile_host;
+        let io = &FS_IO_FLAGS;
+        let mf = &reovim_memfile_host;
         let o_excl = mf.flags()[1];
         let o_nofollow = mf.flags()[4];
         let has_nofollow = o_nofollow != 0;
@@ -143,7 +196,7 @@ unsafe extern "C" fn reovim_file_open(
         debug_assert!(flags & READ == 0 || flags & WRITING == 0);
         if flags & MKDIR != 0 {
             debug_assert!(flags & CREATE_ONLY == 0 || !has_nofollow);
-            let status = crate::filesystem::operations::os_file_mkdir(path.cast_mut(), 0o755);
+            let status = os_file_mkdir(path.cast_mut(), 0o755);
             if status < 0 {
                 return status;
             }
@@ -168,7 +221,9 @@ unsafe extern "C" fn reovim_file_open_fd(file: *mut Descriptor, fd: i32, flags: 
         let writing = flags & WRITING != 0;
         let nonblocking = flags & NONBLOCK != 0;
         debug_assert!(!writing || !nonblocking);
-        let buffer = reovim_alloc_block(crate::allocation::host()).cast();
+        let buffer =
+            reovim_alloc_block(&raw const reovim_base::memory_retired::reovim_allocation_host)
+                .cast();
         file.write(Descriptor {
             fd,
             buffer,
@@ -248,11 +303,8 @@ unsafe extern "C" fn reovim_file_fsync(file: &mut Descriptor, errno: *mut i32) -
         if flush != 0 {
             return flush;
         }
-        let status = reovim_os_fsync(
-            file.fd,
-            (&raw mut crate::startup::globals_retired::g_stats).cast::<i64>(),
-        );
-        if status == reovim_fs_modes.invalid || status == UV_EROFS || status == UV_ENOTSUP {
+        let status = reovim_os_fsync_fd(file.fd);
+        if status == UV_EINVAL || status == UV_EROFS || status == UV_ENOTSUP {
             0
         } else {
             status
@@ -271,7 +323,10 @@ unsafe extern "C" fn reovim_file_close(file: &mut Descriptor, sync: bool, errno:
             reovim_file_flush(file, errno)
         };
         let closed = reovim_os_close(file.fd);
-        reovim_free_block(file.buffer.cast(), crate::allocation::host());
+        reovim_free_block(
+            file.buffer.cast(),
+            &raw const reovim_base::memory_retired::reovim_allocation_host,
+        );
         if closed != 0 { closed } else { flushed }
     }
 }
@@ -478,20 +533,29 @@ unsafe extern "C" fn reovim_file_skip(
     }
 }
 
-pub(crate) unsafe fn file_open(
+/// # Safety
+/// Opens a buffered file descriptor matching `file_open`.
+pub unsafe fn file_open(
     file: *mut core::ffi::c_void,
     path: *const u8,
     flags: i32,
     mode: i32,
 ) -> i32 {
+    // SAFETY: caller upholds `reovim_file_open`'s pointer and path contract.
     unsafe { reovim_file_open(file.cast(), path, flags, mode) }
 }
 
-pub(crate) unsafe fn file_open_buffer(file: *mut core::ffi::c_void, data: *mut u8, size: usize) {
+/// # Safety
+/// Opens a read-only buffered view over `data[..size]`.
+pub unsafe fn file_open_buffer(file: *mut core::ffi::c_void, data: *mut u8, size: usize) {
+    // SAFETY: caller upholds `reovim_file_open_buffer`'s pointer and slice contract.
     unsafe { reovim_file_open_buffer(file.cast(), data, size) }
 }
 
-pub(crate) unsafe fn file_try_read_buffered(file: *mut core::ffi::c_void, size: usize) -> *mut u8 {
+/// # Safety
+/// Attempts a zero-copy read of `size` buffered bytes from `file`.
+pub unsafe fn file_try_read_buffered(file: *mut core::ffi::c_void, size: usize) -> *mut u8 {
+    // SAFETY: caller guarantees `file` points to a valid `Descriptor`.
     unsafe { reovim_file_try_read_buffered(&mut *file.cast::<Descriptor>(), size) }
 }
 
@@ -516,14 +580,8 @@ pub unsafe extern "C" fn entry_file_open_fd(ret_fp: *mut Descriptor, fd: i32, fl
 /// # Safety
 /// Retains Neovim's `file_open_stdin` C entry point contract.
 pub unsafe extern "C" fn entry_file_open_stdin(fp: *mut Descriptor) -> i32 {
-    unsafe {
-        reovim_file_open_stdin(
-            fp,
-            *(&raw const crate::startup::globals_retired::stdin_fd).cast::<i32>(),
-            STDIN_FILENO,
-            errno_ptr(),
-        )
-    }
+    // SAFETY: caller provides a writable `Descriptor`; `stdin_fd_val` reads the saved stdin fd.
+    unsafe { reovim_file_open_stdin(fp, stdin_fd_val(), STDIN_FILENO, errno_ptr()) }
 }
 
 /// # Safety

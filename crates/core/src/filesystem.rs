@@ -1,6 +1,6 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
 pub(crate) use reovim_base::filesystem_attributes as attributes;
-pub mod buffered;
+pub use reovim_storage::filesystem_buffered as buffered;
 pub(crate) mod descriptors;
 #[cfg(unix)]
 pub(crate) use descriptors::reovim_os_set_cloexec;

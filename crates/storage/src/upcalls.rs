@@ -100,4 +100,32 @@ unsafe extern "C-unwind" {
         line_count: *mut i32,
         is_binary: *mut bool,
     );
+    pub fn reovim_upcall_l2_fs_os_close(fd: i32) -> i32;
+    pub fn reovim_upcall_l2_fs_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32;
+    pub fn reovim_upcall_l2_fs_os_read(
+        fd: i32,
+        eof: *mut bool,
+        buf: *mut u8,
+        len: usize,
+        nonblocking: bool,
+        errno: *mut i32,
+    ) -> isize;
+    pub fn reovim_upcall_l2_fs_os_write(
+        fd: i32,
+        buf: *const u8,
+        len: usize,
+        nonblocking: bool,
+        errno: *mut i32,
+    ) -> isize;
+    #[cfg(unix)]
+    pub fn reovim_upcall_l2_fs_os_readv(
+        fd: i32,
+        eof: *mut bool,
+        iov: *mut reovim_base::libc_ext::Iovec,
+        count: usize,
+        nonblocking: bool,
+        errno: *mut i32,
+    ) -> isize;
+    pub fn reovim_upcall_l2_fs_os_file_mkdir(path: *mut u8, mode: i32) -> i32;
+    pub fn reovim_upcall_l2_fs_stdin_fd() -> i32;
 }

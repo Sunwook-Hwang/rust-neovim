@@ -450,6 +450,49 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_fileio_decode_context;
     let _: unsafe extern "C-unwind" fn(*const c_void, *mut i32, *mut bool) =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_decode_context;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_os_close;
+    let _: unsafe extern "C-unwind" fn(i32) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_os_close;
+    let _: unsafe extern "C-unwind" fn(i32, i32, *mut i32) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_os_open_stdin_fd;
+    let _: unsafe extern "C-unwind" fn(i32, i32, *mut i32) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_os_open_stdin_fd;
+    let _: unsafe extern "C-unwind" fn(i32, *mut bool, *mut u8, usize, bool, *mut i32) -> isize =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_os_read;
+    let _: unsafe extern "C-unwind" fn(i32, *mut bool, *mut u8, usize, bool, *mut i32) -> isize =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_os_read;
+    let _: unsafe extern "C-unwind" fn(i32, *const u8, usize, bool, *mut i32) -> isize =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_os_write;
+    let _: unsafe extern "C-unwind" fn(i32, *const u8, usize, bool, *mut i32) -> isize =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_os_write;
+    #[cfg(unix)]
+    {
+        let _: unsafe extern "C-unwind" fn(
+            i32,
+            *mut bool,
+            *mut reovim_base::libc_ext::Iovec,
+            usize,
+            bool,
+            *mut i32,
+        ) -> isize = reovim_storage::upcalls::reovim_upcall_l2_fs_os_readv;
+        let _: unsafe extern "C-unwind" fn(
+            i32,
+            *mut bool,
+            *mut reovim_base::libc_ext::Iovec,
+            usize,
+            bool,
+            *mut i32,
+        ) -> isize = crate::upcall_exports_l2::reovim_upcall_l2_fs_os_readv;
+    }
+    let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_os_file_mkdir;
+    let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_os_file_mkdir;
+    let _: unsafe extern "C-unwind" fn() -> i32 =
+        reovim_storage::upcalls::reovim_upcall_l2_fs_stdin_fd;
+    let _: unsafe extern "C-unwind" fn() -> i32 =
+        crate::upcall_exports_l2::reovim_upcall_l2_fs_stdin_fd;
 };
 
 // L10 `reovim-steel` startup & Ex/eval/API upcalls.
