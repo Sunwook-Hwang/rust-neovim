@@ -1,22 +1,33 @@
 //! Word/prefix/compound trees share one Rust lookup state and dictionary owner.
-use super::{
-    characters::{self, OFF_B_LANGP},
-    dictionary,
-    models::Language,
-    retired::{
-        HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR, OPT_SPO_FLAG_CAMEL, p_arshape_ptr, p_tbidi_ptr,
-        reovim_mbyte_host, reovim_regex_boundary_host, utf8proc_grapheme_break_stateful,
+use crate::{
+    regex_types::Prog,
+    spell_characters::{self as characters, OFF_B_LANGP},
+    spell_models::Language,
+    upcalls::{
+        reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
+        reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
+        reovim_upcall_l3_regex_exec_cap as regex_exec_cap,
+        reovim_upcall_l3_spell_dictionary_compound as reovim_spell_dictionary_compound,
+        reovim_upcall_l3_spell_dictionary_compound_pattern as reovim_spell_dictionary_compound_pattern,
+        reovim_upcall_l3_spell_dictionary_compound_rule as reovim_spell_dictionary_compound_rule,
+        reovim_upcall_l3_spell_dictionary_count_word as reovim_spell_dictionary_count_word,
+        reovim_upcall_l3_spell_dictionary_prefix as reovim_spell_dictionary_prefix,
+        reovim_upcall_l3_utf_head_off as utf_head_off,
     },
 };
-use crate::{
-    regex::{Match, boundaries},
-    text, text_unicode, utf8,
-    value::mbyte,
-};
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::{
+    garray::GArray, grapheme::utf8proc_grapheme_break_stateful, text, text_unicode, utf8,
+};
 
-pub(super) const OFF_B_P_SPO_FLAGS: usize = 1120;
-pub(super) const OFF_B_CAP_PROG: usize = 1088;
+const OPT_SPO_FLAG_CAMEL: u32 = 1;
+const HLF_SPB: i32 = 37;
+const HLF_SPC: i32 = 38;
+const HLF_SPR: i32 = 39;
+const HLF_SPL: i32 = 40;
+
+pub const OFF_B_P_SPO_FLAGS: usize = 1120;
+pub const OFF_B_CAP_PROG: usize = 1088;
 
 #[repr(C)]
 pub struct MatchInfo {
@@ -58,21 +69,25 @@ unsafe fn advance(p: *mut u8) -> *mut u8 {
     unsafe { characters::advance(p).cast_mut() }
 }
 unsafe fn back(base: *mut u8, p: *mut u8) -> *mut u8 {
+    // SAFETY: caller guarantees `base < p` within a live UTF-8 byte buffer.
     unsafe {
         let p = p.sub(1);
-        p.sub(mbyte::reovim_utf_head_off(base, p, &raw const reovim_mbyte_host) as usize)
+        p.sub(utf_head_off(base, p) as usize)
     }
 }
-unsafe fn languages(w: *mut c_void) -> *mut crate::garray::GArray {
+unsafe fn languages(w: *mut c_void) -> *mut GArray {
+    // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe { field(characters::syntax(w), OFF_B_LANGP) }
 }
 unsafe fn word(p: *const u8, w: *mut c_void) -> bool {
+    // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe { characters::reovim_spell_isword(p, w) }
 }
 unsafe fn word_nmw(p: *const u8, w: *mut c_void) -> bool {
+    // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
     unsafe { characters::reovim_spell_isword_nmw(p, w) }
 }
-use crate::ffi::libc_ext::strncmp;
+use reovim_base::libc_ext::strncmp;
 unsafe fn equal(a: *const u8, b: *const u8, n: i32) -> bool {
     unsafe { strncmp(a.cast(), b.cast(), n as usize) == 0 }
 }
@@ -245,7 +260,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
             index += 1;
             if *bytes.add(index as usize) == 0 {
                 if ends == 254 {
-                    crate::message::emsg(c"E759: Format error in spell file".as_ptr().cast());
+                    emsg(c"E759: Format error in spell file".as_ptr().cast());
                     return;
                 }
                 endings[ends] = length;
@@ -291,12 +306,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
             ends -= 1;
             index = ending_indices[ends];
             length = endings[ends];
-            if mbyte::reovim_utf_head_off(
-                input,
-                input.add(length as usize),
-                &raw const reovim_mbyte_host,
-            ) > 0
-            {
+            if utf_head_off(input, input.add(length as usize)) > 0 {
                 continue;
             }
             let ends_word = if word(input.add(length as usize), (*m).mi_win) {
@@ -330,7 +340,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                         continue;
                     }
                 } else if mode == PREFIX && !prefix_found {
-                    let result = dictionary::reovim_spell_dictionary_prefix(
+                    let result = reovim_spell_dictionary_prefix(
                         (*m).mi_prefcnt,
                         (*m).mi_prefarridx,
                         flags as i32,
@@ -389,11 +399,8 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                     ) {
                         continue;
                     }
-                    if dictionary::reovim_spell_dictionary_compound_pattern(
-                        input,
-                        length,
-                        &mut (*p).sl_comppat,
-                    ) {
+                    if reovim_spell_dictionary_compound_pattern(input, length, &mut (*p).sl_comppat)
+                    {
                         continue;
                     }
                     if mode == COMPOUND {
@@ -436,7 +443,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                                 folded[len] = 0;
                             }
                         }
-                        if !dictionary::reovim_spell_dictionary_compound(
+                        if !reovim_spell_dictionary_compound(
                             p,
                             folded.as_ptr(),
                             (*m).mi_compflags.as_ptr(),
@@ -444,10 +451,7 @@ unsafe fn find(m: *mut MatchInfo, mode: i32) {
                             continue;
                         }
                     } else if !(*p).sl_comprules.is_null()
-                        && !dictionary::reovim_spell_dictionary_compound_rule(
-                            p,
-                            (*m).mi_compflags.as_ptr(),
-                        )
+                        && !reovim_spell_dictionary_compound_rule(p, (*m).mi_compflags.as_ptr())
                     {
                         continue;
                     }
@@ -596,7 +600,7 @@ unsafe fn check(
             }
             if !cap.is_null()
                 && *cap == 0
-                && !(*field::<*mut crate::regex::Prog>(syn, OFF_B_CAP_PROG)).is_null()
+                && !(*field::<*mut Prog>(syn, OFF_B_CAP_PROG)).is_null()
                 && !characters::upper(utf8::reovim_utf_ptr2char(input))
             {
                 wrong_caps = (*m).mi_fend.offset_from(input) as usize;
@@ -641,7 +645,7 @@ unsafe fn check(
                 (*m).mi_end = (*m).mi_end2;
             }
             if count && (*m).mi_result == OK {
-                dictionary::reovim_spell_dictionary_count_word(
+                reovim_spell_dictionary_count_word(
                     p,
                     input,
                     (*m).mi_end.offset_from(input) as i32,
@@ -656,22 +660,9 @@ unsafe fn check(
                     return number;
                 }
             } else if !word_nmw(input, w) {
-                let prog = field::<*mut crate::regex::Prog>(characters::syntax(w), OFF_B_CAP_PROG);
+                let prog = field::<*mut Prog>(characters::syntax(w), OFF_B_CAP_PROG);
                 if !cap.is_null() && !(*prog).is_null() {
-                    let mut matched: Match = mem::zeroed();
-                    matched.prog = *prog;
-                    matched.ic = false;
-                    let result = boundaries::reovim_regex_exec(
-                        &mut matched,
-                        input,
-                        0,
-                        &raw const reovim_regex_boundary_host,
-                    );
-                    *field::<*mut crate::regex::Prog>(characters::syntax(w), OFF_B_CAP_PROG) =
-                        matched.prog;
-                    if result {
-                        *cap = matched.end[0].offset_from(input) as i32;
-                    }
+                    regex_exec_cap(prog, input, cap);
                 }
                 return advance(input).offset_from(input) as usize;
             } else if (*m).mi_end == input {

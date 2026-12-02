@@ -248,3 +248,113 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_text_fname(c: i32) -> bool {
         )
     }
 }
+
+/// # Safety
+/// Forwards `reovim_os_fopen` for `reovim-text::spell_write`.
+#[unsafe(export_name = "reovim_upcall_l3_os_fopen")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_fopen(
+    path: *const u8,
+    flags: *const u8,
+) -> *mut c_void {
+    // SAFETY: caller guarantees NUL-terminated `path` and `flags`.
+    unsafe { crate::filesystem::reovim_os_fopen(path, flags) }
+}
+
+/// # Safety
+/// Forwards single-string `message::semsg_fmt` for `reovim-text::spell_write`.
+#[unsafe(export_name = "reovim_upcall_l3_semsg_str")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_str(fmt: *const u8, arg: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated format and string argument.
+    unsafe {
+        crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(arg)]);
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_dictionary_count_word` for `reovim-text::spell_lookup`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_count_word")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_count_word(
+    p: *mut reovim_text::spell_models::Slang,
+    w: *mut u8,
+    n: i32,
+    c: u8,
+) {
+    // SAFETY: caller guarantees valid `Slang` pointer and word buffer.
+    unsafe { crate::spell::dictionary::reovim_spell_dictionary_count_word(p, w, n, c) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_dictionary_compound_pattern` for `reovim-text::spell_lookup`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_compound_pattern")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_compound_pattern(
+    p: *mut u8,
+    n: i32,
+    a: *mut reovim_base::garray::GArray,
+) -> bool {
+    // SAFETY: caller guarantees valid word buffer and growarray pointer.
+    unsafe { crate::spell::dictionary::reovim_spell_dictionary_compound_pattern(p, n, a) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_dictionary_compound` for `reovim-text::spell_lookup`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_compound")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_compound(
+    p: *mut reovim_text::spell_models::Slang,
+    w: *const u8,
+    f: *const u8,
+) -> bool {
+    // SAFETY: caller guarantees valid `Slang` pointer and NUL-terminated strings.
+    unsafe { crate::spell::dictionary::reovim_spell_dictionary_compound(p, w, f) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_dictionary_compound_rule` for `reovim-text::spell_lookup`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_compound_rule")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_compound_rule(
+    p: *mut reovim_text::spell_models::Slang,
+    f: *const u8,
+) -> bool {
+    // SAFETY: caller guarantees valid `Slang` pointer and NUL-terminated flags string.
+    unsafe { crate::spell::dictionary::reovim_spell_dictionary_compound_rule(p, f) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_dictionary_prefix` for `reovim-text::spell_lookup`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_dictionary_prefix")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_dictionary_prefix(
+    n: i32,
+    i: i32,
+    f: i32,
+    w: *mut u8,
+    p: *mut reovim_text::spell_models::Slang,
+    r: bool,
+) -> i32 {
+    // SAFETY: caller guarantees valid `Slang` pointer and word buffer.
+    unsafe { crate::spell::dictionary::reovim_spell_dictionary_prefix(n, i, f, w, p, r) }
+}
+
+/// # Safety
+/// Executes `reovim_regex_exec` on `*prog` against `input`, updating `*prog` and `*cap`.
+#[unsafe(export_name = "reovim_upcall_l3_regex_exec_cap")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_regex_exec_cap(
+    prog: *mut *mut reovim_text::regex_types::Prog,
+    input: *mut u8,
+    cap: *mut i32,
+) {
+    // SAFETY: caller guarantees valid `prog`, `input`, and `cap` pointers.
+    unsafe {
+        let mut matched: crate::regex::Match = core::mem::zeroed();
+        matched.prog = *prog;
+        matched.ic = false;
+        let result = crate::regex::boundaries::reovim_regex_exec(
+            &mut matched,
+            input,
+            0,
+            &raw const crate::regex::reovim_regex_boundary_host,
+        );
+        *prog = matched.prog;
+        if result {
+            *cap = matched.end[0].offset_from(input) as i32;
+        }
+    }
+}

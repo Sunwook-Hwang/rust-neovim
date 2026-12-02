@@ -130,36 +130,15 @@ const _: () = {
     assert!(mem::size_of::<FromTo>() == 16);
 };
 
-pub(super) const OFF_SI_PREFROOT: usize = 32;
-pub(super) const OFF_SI_ASCII: usize = 96;
-pub(super) const OFF_SI_CLEAR_CHARTAB: usize = 104;
-pub(super) const OFF_SI_INFO: usize = 152;
-pub(super) const OFF_SI_REP: usize = 184;
-pub(super) const OFF_SI_REPSAL: usize = 208;
-pub(super) const OFF_SI_SAL: usize = 232;
-pub(super) const OFF_SI_SOFOFR: usize = 256;
-pub(super) const OFF_SI_SOFOTO: usize = 264;
-pub(super) const OFF_SI_NOSUGFILE: usize = 272;
-pub(super) const OFF_SI_NOSPLITSUGS: usize = 276;
-pub(super) const OFF_SI_NOCOMPOUNDSUGS: usize = 280;
-pub(super) const OFF_SI_FOLLOWUP: usize = 284;
-pub(super) const OFF_SI_COLLAPSE: usize = 288;
-pub(super) const OFF_SI_COMMONWORDS: usize = 296;
-pub(super) const OFF_SI_REM_ACCENTS: usize = 600;
-pub(super) const OFF_SI_MAP: usize = 608;
-pub(super) const OFF_SI_MIDWORD: usize = 632;
-pub(super) const OFF_SI_COMPMAX: usize = 640;
-pub(super) const OFF_SI_COMPMINLEN: usize = 644;
-pub(super) const OFF_SI_COMPSYLMAX: usize = 648;
-pub(super) const OFF_SI_COMPOPTIONS: usize = 652;
-pub(super) const OFF_SI_COMPPAT: usize = 656;
-pub(super) const OFF_SI_COMPFLAGS: usize = 680;
-pub(super) const OFF_SI_NOBREAK: usize = 688;
-pub(super) const OFF_SI_SYLLABLE: usize = 696;
-pub(super) const OFF_SI_PREFCOND: usize = 704;
-pub(super) const OFF_SI_NEWPREFID: usize = 728;
-pub(super) const OFF_SI_NEWCOMPID: usize = 732;
 use crate::ffi::libc_ext::{atoi, isdigit, strcmp};
+pub(super) use reovim_text::spell_models::{
+    OFF_SI_ASCII, OFF_SI_CLEAR_CHARTAB, OFF_SI_COLLAPSE, OFF_SI_COMMONWORDS, OFF_SI_COMPFLAGS,
+    OFF_SI_COMPMAX, OFF_SI_COMPMINLEN, OFF_SI_COMPOPTIONS, OFF_SI_COMPPAT, OFF_SI_COMPSYLMAX,
+    OFF_SI_FOLLOWUP, OFF_SI_INFO, OFF_SI_MAP, OFF_SI_MIDWORD, OFF_SI_NEWCOMPID, OFF_SI_NEWPREFID,
+    OFF_SI_NOBREAK, OFF_SI_NOCOMPOUNDSUGS, OFF_SI_NOSPLITSUGS, OFF_SI_NOSUGFILE, OFF_SI_PREFCOND,
+    OFF_SI_PREFROOT, OFF_SI_REM_ACCENTS, OFF_SI_REP, OFF_SI_REPSAL, OFF_SI_SAL, OFF_SI_SOFOFR,
+    OFF_SI_SOFOTO, OFF_SI_SYLLABLE,
+};
 pub(super) unsafe fn strlen(s: *const u8) -> usize {
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }

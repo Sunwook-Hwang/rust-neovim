@@ -54,9 +54,9 @@ const M_SLASH_IGNORED: i32 = 14;
 const M_REGION_NUMBER: i32 = 15;
 const M_FLAGS: i32 = 16;
 
-pub(super) const OFF_SI_REGION: usize = 108;
-pub(super) const OFF_SI_REGION_COUNT: usize = 160;
-pub(super) const OFF_SI_REGION_NAME: usize = 164;
+pub(super) use reovim_text::spell_models::{
+    OFF_SI_REGION, OFF_SI_REGION_COUNT, OFF_SI_REGION_NAME,
+};
 
 unsafe fn mb_charlen(mut s: *const u8) -> i32 {
     unsafe {

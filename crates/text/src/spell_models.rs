@@ -81,3 +81,36 @@ pub struct Syllable {
     pub sy_chars: [u8; 30],
     pub sy_len: i32,
 }
+
+pub const OFF_SI_PREFROOT: usize = 32;
+pub const OFF_SI_ASCII: usize = 96;
+pub const OFF_SI_CLEAR_CHARTAB: usize = 104;
+pub const OFF_SI_REGION: usize = 108;
+pub const OFF_SI_INFO: usize = 152;
+pub const OFF_SI_REGION_COUNT: usize = 160;
+pub const OFF_SI_REGION_NAME: usize = 164;
+pub const OFF_SI_REP: usize = 184;
+pub const OFF_SI_REPSAL: usize = 208;
+pub const OFF_SI_SAL: usize = 232;
+pub const OFF_SI_SOFOFR: usize = 256;
+pub const OFF_SI_SOFOTO: usize = 264;
+pub const OFF_SI_NOSUGFILE: usize = 272;
+pub const OFF_SI_NOSPLITSUGS: usize = 276;
+pub const OFF_SI_NOCOMPOUNDSUGS: usize = 280;
+pub const OFF_SI_FOLLOWUP: usize = 284;
+pub const OFF_SI_COLLAPSE: usize = 288;
+pub const OFF_SI_COMMONWORDS: usize = 296;
+pub const OFF_SI_REM_ACCENTS: usize = 600;
+pub const OFF_SI_MAP: usize = 608;
+pub const OFF_SI_MIDWORD: usize = 632;
+pub const OFF_SI_COMPMAX: usize = 640;
+pub const OFF_SI_COMPMINLEN: usize = 644;
+pub const OFF_SI_COMPSYLMAX: usize = 648;
+pub const OFF_SI_COMPOPTIONS: usize = 652;
+pub const OFF_SI_COMPPAT: usize = 656;
+pub const OFF_SI_COMPFLAGS: usize = 680;
+pub const OFF_SI_NOBREAK: usize = 688;
+pub const OFF_SI_SYLLABLE: usize = 696;
+pub const OFF_SI_PREFCOND: usize = 704;
+pub const OFF_SI_NEWPREFID: usize = 728;
+pub const OFF_SI_NEWCOMPID: usize = 732;

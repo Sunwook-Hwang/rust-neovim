@@ -1,18 +1,36 @@
 //! Writer of the compiled spell (.spl) file: sections, then the three word trees.
-use super::affix::{
-    self, FromTo, OFF_SI_ASCII, OFF_SI_COLLAPSE, OFF_SI_COMMONWORDS, OFF_SI_COMPFLAGS,
-    OFF_SI_COMPMAX, OFF_SI_COMPMINLEN, OFF_SI_COMPOPTIONS, OFF_SI_COMPPAT, OFF_SI_COMPSYLMAX,
-    OFF_SI_FOLLOWUP, OFF_SI_INFO, OFF_SI_MAP, OFF_SI_MIDWORD, OFF_SI_NOBREAK,
-    OFF_SI_NOCOMPOUNDSUGS, OFF_SI_NOSPLITSUGS, OFF_SI_NOSUGFILE, OFF_SI_PREFCOND, OFF_SI_PREFROOT,
-    OFF_SI_REM_ACCENTS, OFF_SI_REP, OFF_SI_REPSAL, OFF_SI_SAL, OFF_SI_SOFOFR, OFF_SI_SOFOTO,
-    OFF_SI_SYLLABLE, strlen,
+use crate::spell_characters::spelltab;
+use crate::spell_models::{
+    FromTo, OFF_SI_ASCII, OFF_SI_COLLAPSE, OFF_SI_COMMONWORDS, OFF_SI_COMPFLAGS, OFF_SI_COMPMAX,
+    OFF_SI_COMPMINLEN, OFF_SI_COMPOPTIONS, OFF_SI_COMPPAT, OFF_SI_COMPSYLMAX, OFF_SI_FOLLOWUP,
+    OFF_SI_INFO, OFF_SI_MAP, OFF_SI_MIDWORD, OFF_SI_NOBREAK, OFF_SI_NOCOMPOUNDSUGS,
+    OFF_SI_NOSPLITSUGS, OFF_SI_NOSUGFILE, OFF_SI_PREFCOND, OFF_SI_PREFROOT, OFF_SI_REGION_COUNT,
+    OFF_SI_REGION_NAME, OFF_SI_REM_ACCENTS, OFF_SI_REP, OFF_SI_REPSAL, OFF_SI_SAL, OFF_SI_SOFOFR,
+    OFF_SI_SOFOTO, OFF_SI_SYLLABLE,
 };
-use super::retired::spelltab;
-use super::sugtable;
-use super::wordfile::{OFF_SI_REGION_COUNT, OFF_SI_REGION_NAME};
-use super::wordtree::{self, Node, OFF_SI_FOLDROOT, OFF_SI_KEEPROOT, at};
-use crate::{garray::GArray, hashtab::HashTable};
+use crate::spell_sugtable as sugtable;
+use crate::spell_wordtree::{self as wordtree, Node, OFF_SI_FOLDROOT, OFF_SI_KEEPROOT, at};
+use crate::upcalls::{
+    reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_semsg_str as semsg_str,
+};
 use core::{ffi::c_void, ptr};
+use reovim_base::{
+    garray::GArray,
+    hashtab::{HashItem, HashTable},
+    hashtab_retired::HASH_REMOVED,
+    unicode,
+};
+
+unsafe fn strlen(s: *const u8) -> usize {
+    // SAFETY: caller guarantees `s` is a valid NUL-terminated C string.
+    unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
+}
+
+unsafe fn hash_item_empty(hi: *const HashItem) -> bool {
+    // SAFETY: caller guarantees `hi` points to a live hash table slot.
+    unsafe { (*hi).key.is_null() || (*hi).key == (&raw const HASH_REMOVED).cast_mut() }
+}
 
 const OK: i32 = 1;
 const FAIL: i32 = 0;
@@ -51,13 +69,13 @@ const WF_REGION: i32 = 0x01;
 const WF_AFX: i32 = 0x20;
 const PFX_FLAGS: u16 = 0xff00;
 
-pub(super) const OFF_SI_ADD: usize = 100;
-pub(super) const OFF_SI_MEMTOT: usize = 136;
-pub(super) const OFF_SI_SUGTIME: usize = 592;
+pub const OFF_SI_ADD: usize = 100;
+pub const OFF_SI_MEMTOT: usize = 136;
+pub const OFF_SI_SUGTIME: usize = 592;
 
-use crate::ffi::libc_ext::{fclose, fputc, fwrite, qsort, time};
+use reovim_base::libc_ext::{fclose, fputc, fwrite, qsort, time};
 /// Write the low `len` bytes of `nr`, most significant byte first.
-pub(super) unsafe fn put_bytes(fd: *mut c_void, nr: u64, len: usize) {
+pub unsafe fn put_bytes(fd: *mut c_void, nr: u64, len: usize) {
     unsafe {
         for i in (0..len).rev() {
             fputc((nr >> (i * 8)) as u8 as i32, fd);
@@ -93,7 +111,7 @@ unsafe fn index(np: *mut Node) -> *mut i32 {
     np.cast()
 }
 /// Number the nodes of a tree and, with a file, write them. Returns the next free index.
-pub(super) unsafe fn put_node(
+pub unsafe fn put_node(
     fd: *mut c_void,
     node: *mut Node,
     idx: i32,
@@ -174,7 +192,7 @@ pub(super) unsafe fn put_node(
                     (*child).next = node;
                 }
                 if !fd.is_null() && fputc(i32::from((*np).byte), fd) == EOF {
-                    crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
+                    emsg(c"E80: Error while writing".as_ptr().cast());
                     return 0;
                 }
             }
@@ -196,7 +214,8 @@ pub(super) unsafe fn put_node(
     }
 }
 #[allow(clippy::too_many_lines)]
-pub(super) unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
+pub unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
+    // SAFETY: caller guarantees `spin` is a live `spellinfo_T` and `fname` is NUL-terminated.
     unsafe {
         let mut retval = OK;
         let ptr_at = |offset: usize| *at::<*mut u8>(spin, offset);
@@ -206,12 +225,9 @@ pub(super) unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
             fputc(flags, fd);
         };
 
-        let fd = crate::filesystem::reovim_os_fopen(fname, c"w".as_ptr().cast());
+        let fd = os_fopen(fname, c"w".as_ptr().cast());
         if fd.is_null() {
-            crate::message::semsg_fmt(
-                c"E484: Can't open file %s".as_ptr().cast(),
-                &[crate::message::FormatArg::Str(fname)],
-            );
+            semsg_str(c"E484: Can't open file %s".as_ptr().cast(), fname);
             return FAIL;
         }
 
@@ -250,7 +266,7 @@ pub(super) unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                 section(fd, SN_CHARFLAGS, SNF_REQUIRED);
                 let mut len = 0usize;
                 for &fold_byte in &spelltab.fold[128..256] {
-                    len += crate::unicode::reovim_utf_char2bytes(
+                    len += unicode::reovim_utf_char2bytes(
                         i32::from(fold_byte),
                         folchars.as_mut_ptr().add(len),
                     ) as usize;
@@ -322,8 +338,8 @@ pub(super) unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                 section(fd, id, 0);
                 let mut len = 2usize;
                 for i in 0..count {
-                    len += 1 + strlen((*items.add(i)).from);
-                    len += 1 + strlen((*items.add(i)).to);
+                    len += 1 + strlen((*items.add(i)).ft_from);
+                    len += 1 + strlen((*items.add(i)).ft_to);
                 }
                 if round == 2 {
                     len += 1;
@@ -344,7 +360,7 @@ pub(super) unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                 }
                 put_bytes(fd, count as u64, 2);
                 for i in 0..count {
-                    for p in [(*items.add(i)).from, (*items.add(i)).to] {
+                    for p in [(*items.add(i)).ft_from, (*items.add(i)).ft_to] {
                         let l = strlen(p);
                         fputc(l as i32, fd);
                         if l > 0 {
@@ -374,7 +390,7 @@ pub(super) unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
                     let mut len = 0usize;
                     let mut hi = (*common).array;
                     while todo > 0 {
-                        if !affix::empty(hi) {
+                        if !hash_item_empty(hi) {
                             let l = strlen((*hi).key) + 1;
                             len += l;
                             if round == 2 {
@@ -482,7 +498,7 @@ pub(super) unsafe fn write(spin: *mut c_void, fname: *const u8) -> i32 {
             retval = FAIL;
         }
         if retval == FAIL {
-            crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
+            emsg(c"E80: Error while writing".as_ptr().cast());
         }
         retval
     }

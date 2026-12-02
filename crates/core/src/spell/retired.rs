@@ -195,7 +195,6 @@ unsafe fn strerror(errnum: c_int) -> *const c_char {
 pub(super) const IOSIZE: usize = 1025;
 const MAXPATHL: usize = 4096;
 pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
-pub(super) const OPT_SPO_FLAG_CAMEL: u32 = 1;
 pub(super) const OPT_SPO_FLAG_NOPLAINBUFFER: u32 = 2;
 pub const HLF_SPB: i32 = 37;
 pub const HLF_SPC: i32 = 38;
