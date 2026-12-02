@@ -13,6 +13,7 @@ pub mod spell_lookup;
 pub mod spell_models;
 pub mod spell_phonetic;
 pub mod spell_sugtable;
+pub mod spell_wordfile;
 pub mod spell_wordtree;
 pub mod spell_write;
 pub mod upcalls;

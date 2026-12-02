@@ -1,21 +1,45 @@
 //! Dictionary (.dic) and word-list readers for building spell files, including the generation
 //! of affixed words. Words go into the Native-visible word tree; nothing is cached across calls.
-use super::affix::{
-    self, AFT_NUM, AH_KEY_LEN, AffEntry, AffFile, AffHeader, CompItem, MAXLINELEN, MAXWLEN,
-    OFF_SI_ASCII, OFF_SI_COMPFLAGS, OFF_SI_PREFROOT, strlen,
+use crate::spell_affix::{
+    self as affix, AFT_NUM, AH_KEY_LEN, AffEntry, AffFile, AffHeader, CompItem, MAXLINELEN,
+    MAXWLEN, OFF_SI_ASCII, OFF_SI_COMPFLAGS, OFF_SI_PREFROOT, strlen,
 };
-use super::retired::{
-    got_int_ptr, hash_host, hash_removed, p_enc_ptr, p_verbose_ptr, reovim_allocation_host,
-    reovim_mbyte_host, reovim_regex_boundary_host, reovim_spell_affix_conv_active,
-    reovim_spell_affix_conv_fail, reovim_spell_affix_conv_setup_failed, reovim_spell_affix_convert,
-    reovim_spell_wordfile_ignored, reovim_spell_wordfile_progress,
-    reovim_spell_wordfile_reading_dic, reovim_spell_wordfile_reading_words,
+use crate::spell_wordtree::{
+    self as wordtree, Node, OFF_SI_FOLDWCOUNT, OFF_SI_KEEPWCOUNT, OFF_SI_MSG_COUNT, OFF_SI_VERBOSE,
+    at,
 };
-use super::wordtree::{
-    self, Node, OFF_SI_FOLDWCOUNT, OFF_SI_KEEPWCOUNT, OFF_SI_MSG_COUNT, OFF_SI_VERBOSE, at,
+use crate::upcalls::{
+    reovim_upcall_l3_enc_canonize as enc_canonize, reovim_upcall_l3_got_int_ptr as got_int_ptr,
+    reovim_upcall_l3_line_breakcheck as line_breakcheck, reovim_upcall_l3_os_fopen as os_fopen,
+    reovim_upcall_l3_os_time as os_time, reovim_upcall_l3_p_enc_ptr as p_enc_ptr,
+    reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
+    reovim_upcall_l3_regex_exec_program as regex_exec_program,
+    reovim_upcall_l3_spell_affix_conv_active as reovim_spell_affix_conv_active,
+    reovim_upcall_l3_spell_affix_conv_fail as reovim_spell_affix_conv_fail,
+    reovim_upcall_l3_spell_affix_conv_setup_failed as reovim_spell_affix_conv_setup_failed,
+    reovim_upcall_l3_spell_affix_convert as reovim_spell_affix_convert,
+    reovim_upcall_l3_spell_wordfile_ignored as reovim_spell_wordfile_ignored,
+    reovim_upcall_l3_spell_wordfile_progress as reovim_spell_wordfile_progress,
+    reovim_upcall_l3_spell_wordfile_reading_dic as reovim_spell_wordfile_reading_dic,
+    reovim_upcall_l3_spell_wordfile_reading_words as reovim_spell_wordfile_reading_words,
+    reovim_upcall_l3_utf_head_off as utf_head_off, reovim_upcall_l3_utfc_ptr2len as utfc_ptr2len,
+    reovim_upcall_l3_vim_fgets as vim_fgets,
 };
-use crate::hashtab::{self, HashTable};
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::{
+    allocation,
+    hash::reovim_hash_hash,
+    hashtab::{self, HashHost, HashTable},
+    hashtab_retired::{HASH_REMOVED as hash_removed, REOVIM_HASH_HOST},
+    libc_ext::fclose,
+    memory_retired::reovim_allocation_host,
+    text_unicode, utf8,
+};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
 
 const OK: i32 = 1;
 const FAIL: i32 = 0;
@@ -54,9 +78,7 @@ const M_SLASH_IGNORED: i32 = 14;
 const M_REGION_NUMBER: i32 = 15;
 const M_FLAGS: i32 = 16;
 
-pub(super) use reovim_text::spell_models::{
-    OFF_SI_REGION, OFF_SI_REGION_COUNT, OFF_SI_REGION_NAME,
-};
+pub use crate::spell_models::{OFF_SI_REGION, OFF_SI_REGION_COUNT, OFF_SI_REGION_NAME};
 
 unsafe fn mb_charlen(mut s: *const u8) -> i32 {
     unsafe {
@@ -65,7 +87,7 @@ unsafe fn mb_charlen(mut s: *const u8) -> i32 {
         }
         let mut count = 0;
         while *s != 0 {
-            let l = crate::utf8::reovim_utf_ptr2len(s);
+            let l = utf8::reovim_utf_ptr2len(s);
             s = s.add(l.max(1) as usize);
             count += 1;
         }
@@ -73,7 +95,35 @@ unsafe fn mb_charlen(mut s: *const u8) -> i32 {
     }
 }
 unsafe fn message(kind: i32, fname: *const u8, lnum: i32, text: *const u8, count: i32) {
-    use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
+    enum FormatArg {
+        Str(*const u8),
+        Unsigned(u64),
+    }
+    unsafe fn semsg_fmt(fmt: *const u8, args: &[FormatArg]) {
+        // SAFETY: caller guarantees NUL-terminated format and string argument.
+        if let [FormatArg::Str(s1)] = *args {
+            unsafe { crate::upcalls::reovim_upcall_l3_semsg_str(fmt, s1) }
+        }
+    }
+    unsafe fn smsg_fmt(_: i32, fmt: *const u8, args: &[FormatArg]) {
+        // SAFETY: caller guarantees NUL-terminated format and string arguments.
+        unsafe {
+            match *args {
+                [FormatArg::Str(s1), FormatArg::Str(s2), FormatArg::Str(s3)] => {
+                    crate::upcalls::reovim_upcall_l3_smsg_sss(fmt, s1, s2, s3)
+                }
+                [FormatArg::Unsigned(n), FormatArg::Str(s1)] => {
+                    crate::upcalls::reovim_upcall_l3_smsg_us(fmt, n, s1)
+                }
+                [
+                    FormatArg::Str(s1),
+                    FormatArg::Unsigned(n),
+                    FormatArg::Str(s2),
+                ] => crate::upcalls::reovim_upcall_l3_smsg_sus(fmt, s1, n, s2),
+                _ => {}
+            }
+        }
+    }
     let s = FormatArg::Str;
     let u = |v: i32| FormatArg::Unsigned(v as u64);
     unsafe {
@@ -345,13 +395,7 @@ unsafe fn aff_word(
                     || !(*e).flags.is_null())
                     && ((*e).chop.is_null() || strlen((*e).chop) < wordlen)
                     && ((*e).prog.is_null()
-                        || crate::regex::boundaries::reovim_regex_exec_program(
-                            (&raw mut (*e).prog).cast(),
-                            false,
-                            word,
-                            0,
-                            &raw const reovim_regex_boundary_host,
-                        ))
+                        || regex_exec_program((&raw mut (*e).prog).cast(), false, word, 0))
                     && ((condit & CONDIT_CFIX == 0)
                         == (condit & CONDIT_AFF == 0
                             || (*e).flags.is_null()
@@ -372,7 +416,7 @@ unsafe fn aff_word(
                     if !(*e).chop.is_null() {
                         let mut i = mb_charlen((*e).chop);
                         while i > 0 {
-                            p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
+                            p = p.add(utfc_ptr2len(p) as usize);
                             i -= 1;
                         }
                     }
@@ -385,14 +429,7 @@ unsafe fn aff_word(
                         let mut p = base.add(strlen(base));
                         let mut i = mb_charlen((*e).chop);
                         while i > 0 {
-                            p = p.sub(
-                                crate::value::mbyte::reovim_utf_head_off(
-                                    base,
-                                    p.sub(1),
-                                    &raw const reovim_mbyte_host,
-                                ) as usize
-                                    + 1,
-                            );
+                            p = p.sub(utf_head_off(base, p.sub(1)) as usize + 1);
                             i -= 1;
                         }
                         *p = 0;
@@ -563,7 +600,7 @@ fn trimmed(line: &[u8; MAXLINELEN], len: usize) -> usize {
     l
 }
 #[allow(clippy::too_many_lines)]
-pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile) -> i32 {
+pub unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut AffFile) -> i32 {
     unsafe {
         let mut line = [0u8; MAXLINELEN];
         let mut store_afflist = [0u8; MAXWLEN];
@@ -574,7 +611,7 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
         let mut last_msg_time = 0u64;
         let ascii = *at::<i32>(spin, OFF_SI_ASCII) != 0;
 
-        let fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
+        let fd = os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
             message(M_NOTOPEN, fname, 0, ptr::null(), 0);
             return FAIL;
@@ -591,7 +628,7 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
 
         // The first line is the word count, which is not used.
         let mut first = line.as_ptr();
-        let missing = crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd);
+        let missing = vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd);
         if !missing {
             while *first == b' ' || *first == b'\t' {
                 first = first.add(1);
@@ -602,9 +639,8 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
         }
 
         // The words themselves: "word/flags". Every word is stored, also when it has affixes.
-        while !crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr()
-        {
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+        while !vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr() {
+            line_breakcheck();
             lnum += 1;
             if line[0] == b'#' || line[0] == b'/' {
                 continue;
@@ -642,7 +678,7 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
                     afflist = p.add(1);
                     break;
                 }
-                p = p.add(crate::os_shell::utfc_ptr2len(p) as usize);
+                p = p.add(utfc_ptr2len(p) as usize);
             }
 
             // Skip non-ASCII words when "ascii" is set.
@@ -656,8 +692,8 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
             // once per second.
             if *at::<i32>(spin, OFF_SI_VERBOSE) != 0 && *msg_count > 10000 {
                 *msg_count = 0;
-                if crate::os_time::reovim_os_time() > last_msg_time {
-                    last_msg_time = crate::os_time::reovim_os_time();
+                if os_time() > last_msg_time {
+                    last_msg_time = os_time();
                     let count =
                         *at::<i32>(spin, OFF_SI_FOLDWCOUNT) + *at::<i32>(spin, OFF_SI_KEEPWCOUNT);
                     reovim_spell_wordfile_progress(lnum, count, w);
@@ -666,7 +702,7 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
 
             // Store the word in the hashtable to be able to find duplicates.
             let dw = affix::save(spin, w);
-            let hash = crate::reovim_hash_hash(dw);
+            let hash = reovim_hash_hash(dw);
             let hi = hashtab::reovim_hash_lookup(
                 (*ht).array,
                 (*ht).mask,
@@ -752,18 +788,18 @@ pub(super) unsafe fn read_dic(spin: *mut c_void, fname: *const u8, affile: *mut 
             message(M_NON_ASCII_TOTAL, fname, 0, ptr::null(), non_ascii);
         }
         hashtab::reovim_hash_clear(ht, hash_host() as *const _);
-        super::file_read::close_file(fd);
+        fclose(fd);
         retval
     }
 }
 unsafe fn allocation_free(p: *mut u8) {
-    unsafe { crate::allocation::reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
+    unsafe { allocation::reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
 }
 unsafe fn starts(s: *const u8, prefix: &[u8]) -> bool {
     unsafe { prefix.iter().enumerate().all(|(i, c)| *s.add(i) == *c) }
 }
 #[allow(clippy::too_many_lines)]
-pub(super) unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
+pub unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
     unsafe {
         let mut lnum = 0i32;
         let mut rline = [0u8; MAXLINELEN];
@@ -775,17 +811,15 @@ pub(super) unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
         let region: *mut i32 = at(spin, OFF_SI_REGION);
         let region_count: *mut i32 = at(spin, OFF_SI_REGION_COUNT);
 
-        let fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
+        let fd = os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
             message(M_NOTOPEN, fname, 0, ptr::null(), 0);
             return FAIL;
         }
         reovim_spell_wordfile_reading_words(spin, fname);
 
-        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd)
-            && !*got_int_ptr()
-        {
-            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+        while !vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !*got_int_ptr() {
+            line_breakcheck();
             lnum += 1;
             if rline[0] == b'#' {
                 continue;
@@ -821,10 +855,7 @@ pub(super) unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
                     } else {
                         // Set up conversion from the file's encoding to 'encoding'.
                         line = line.add(9);
-                        let enc = crate::value::mbyte::reovim_enc_canonize(
-                            line,
-                            &raw const reovim_mbyte_host,
-                        );
+                        let enc = enc_canonize(line);
                         if !ascii && reovim_spell_affix_conv_setup_failed(spin, enc) {
                             message(M_ENCODING_UNSUPPORTED, fname, 0, line, 0);
                         }
@@ -858,7 +889,7 @@ pub(super) unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
             let mut regionmask = *region;
 
             // Check for flags and region after a slash.
-            let mut p = crate::text_unicode::reovim_text_strchr(line, i32::from(b'/'));
+            let mut p = text_unicode::reovim_text_strchr(line, i32::from(b'/'));
             if !p.is_null() {
                 *p = 0;
                 p = p.add(1);
@@ -904,7 +935,7 @@ pub(super) unsafe fn read_words(spin: *mut c_void, fname: *const u8) -> i32 {
         }
 
         allocation_free(pc);
-        super::file_read::close_file(fd);
+        fclose(fd);
         if ascii && non_ascii > 0 {
             reovim_spell_wordfile_ignored(spin, non_ascii);
         }

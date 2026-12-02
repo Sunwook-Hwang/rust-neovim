@@ -118,11 +118,6 @@ unsafe fn read_string(r: &mut Reader, len: usize) -> *mut u8 {
         buf
     }
 }
-pub(super) unsafe fn close_file(fd: *mut c_void) {
-    unsafe {
-        fclose(fd);
-    }
-}
 unsafe fn alloc(n: usize) -> *mut u8 {
     unsafe { allocation::reovim_xmalloc(n, &raw const reovim_allocation_host).cast() }
 }

@@ -81,4 +81,10 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_smsg_sss(fmt: *const u8, s1: *const u8, s2: *const u8, s3: *const u8);
     pub fn reovim_upcall_l3_smsg_su(fmt: *const u8, s1: *const u8, n: u64);
     pub fn reovim_upcall_l3_smsg_sus(fmt: *const u8, s1: *const u8, n: u64, s2: *const u8);
+    pub fn reovim_upcall_l3_smsg_us(fmt: *const u8, n: u64, s1: *const u8);
+    pub fn reovim_upcall_l3_os_time() -> u64;
+    pub fn reovim_upcall_l3_spell_wordfile_reading_dic(spin: *mut c_void, fname: *const u8);
+    pub fn reovim_upcall_l3_spell_wordfile_reading_words(spin: *mut c_void, fname: *const u8);
+    pub fn reovim_upcall_l3_spell_wordfile_progress(lnum: i32, count: i32, w: *const u8);
+    pub fn reovim_upcall_l3_spell_wordfile_ignored(spin: *mut c_void, count: i32);
 }

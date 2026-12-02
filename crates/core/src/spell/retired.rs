@@ -186,7 +186,6 @@ unsafe fn home_replace(
 pub(super) use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
-pub(super) use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 unsafe fn strerror(errnum: c_int) -> *const c_char {
     unsafe { crate::ffi::libc_ext::strerror(errnum).cast() }
 }
@@ -367,7 +366,7 @@ pub(crate) unsafe extern "C" fn reovim_spell_affix_conv_fail(spin: *mut c_void) 
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_dic(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_dic(
     spin: *mut c_void,
     fname: *const u8,
 ) {
@@ -383,7 +382,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_dic(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_words(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_words(
     spin: *mut c_void,
     fname: *const u8,
 ) {
@@ -399,7 +398,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_reading_words(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
     lnum: i32,
     count: i32,
     w: *const u8,
@@ -425,7 +424,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_progress(
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_spell_wordfile_ignored(
+pub(crate) unsafe extern "C-unwind" fn reovim_spell_wordfile_ignored(
     spin: *mut c_void,
     count: i32,
 ) {

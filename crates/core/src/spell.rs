@@ -22,7 +22,7 @@ pub mod suggest_sound;
 pub mod suggest_walk;
 pub mod sugload;
 pub use reovim_text::spell_sugtable as sugtable;
-pub mod wordfile;
+pub use reovim_text::spell_wordfile as wordfile;
 pub mod wordlist;
 pub use reovim_text::spell_wordtree as wordtree;
 pub use reovim_text::spell_write as write;

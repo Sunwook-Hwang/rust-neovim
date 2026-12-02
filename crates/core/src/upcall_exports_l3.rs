@@ -585,3 +585,73 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_sus(
         );
     }
 }
+
+/// # Safety
+/// Forwards `(u64, str)` `message::smsg_fmt` for `reovim-text`.
+#[unsafe(export_name = "reovim_upcall_l3_smsg_us")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_smsg_us(fmt: *const u8, n: u64, s1: *const u8) {
+    // SAFETY: caller guarantees NUL-terminated format and string argument.
+    unsafe {
+        crate::message::smsg_fmt(
+            0,
+            fmt,
+            &[
+                crate::message::FormatArg::Unsigned(n),
+                crate::message::FormatArg::Str(s1),
+            ],
+        );
+    }
+}
+
+/// # Safety
+/// Forwards `reovim_os_time` for `reovim-text::spell_wordfile`.
+#[unsafe(export_name = "reovim_upcall_l3_os_time")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_time() -> u64 {
+    // SAFETY: OS wall-clock query has no pointer preconditions.
+    unsafe { crate::os_time::reovim_os_time() }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordfile_reading_dic` for `reovim-text::spell_wordfile`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordfile_reading_dic")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordfile_reading_dic(
+    spin: *mut c_void,
+    fname: *const u8,
+) {
+    // SAFETY: caller guarantees valid `spin` and NUL-terminated `fname`.
+    unsafe { crate::spell::retired::reovim_spell_wordfile_reading_dic(spin, fname) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordfile_reading_words` for `reovim-text::spell_wordfile`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordfile_reading_words")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordfile_reading_words(
+    spin: *mut c_void,
+    fname: *const u8,
+) {
+    // SAFETY: caller guarantees valid `spin` and NUL-terminated `fname`.
+    unsafe { crate::spell::retired::reovim_spell_wordfile_reading_words(spin, fname) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordfile_progress` for `reovim-text::spell_wordfile`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordfile_progress")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordfile_progress(
+    lnum: i32,
+    count: i32,
+    w: *const u8,
+) {
+    // SAFETY: caller guarantees NUL-terminated word `w`.
+    unsafe { crate::spell::retired::reovim_spell_wordfile_progress(lnum, count, w) }
+}
+
+/// # Safety
+/// Forwards `reovim_spell_wordfile_ignored` for `reovim-text::spell_wordfile`.
+#[unsafe(export_name = "reovim_upcall_l3_spell_wordfile_ignored")]
+pub unsafe extern "C-unwind" fn reovim_upcall_l3_spell_wordfile_ignored(
+    spin: *mut c_void,
+    count: i32,
+) {
+    // SAFETY: caller guarantees valid `spin`.
+    unsafe { crate::spell::retired::reovim_spell_wordfile_ignored(spin, count) }
+}
