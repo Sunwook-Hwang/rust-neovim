@@ -959,39 +959,23 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn option_as_tv(&self, value: OptionValue, numbool: bool) -> Value {
         unsafe {
-            let eval_val: crate::value::expression::evaluator::OptionValue =
+            let eval_val: crate::value::abi_types::OptionValue =
                 core::ptr::read((&raw const value).cast());
-            crate::value::expression::evaluator::reovim_optval_as_tv(
-                self.command_evaluator(),
-                eval_val,
-                numbool,
-            )
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_optval_as_tv(eval_val, numbool)
         }
     }
     #[inline]
     pub(crate) unsafe fn set_vim_string(&self, index: i32, value: *const u8, size: isize) {
-        unsafe {
-            crate::value::expression::evaluator::reovim_set_vim_var_string(
-                self.command_evaluator(),
-                index,
-                value,
-                size,
-            )
-        }
+        // SAFETY: caller upholds C string / length preconditions of `set_vim_var_string`.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(index, value, size) }
     }
     #[inline]
     pub(crate) unsafe fn callback_free(&self, cb: *mut Callback) {
-        unsafe { crate::value::expression::reovim_callback_free(self.completion_expression(), cb) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb) }
     }
     #[inline]
     pub(crate) unsafe fn callback_from_value(&self, cb: *mut Callback, arg: *const Value) -> bool {
-        unsafe {
-            crate::value::expression::evaluator::reovim_callback_from_typval(
-                self.command_evaluator(),
-                cb,
-                arg,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(cb, arg) }
     }
     #[inline]
     pub(crate) unsafe fn variable_value(&self, name: *const u8) -> *mut u8 {
@@ -1029,12 +1013,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn scriptlocal_name(&self, name: *mut u8) -> *mut u8 {
-        unsafe {
-            crate::value::expression::evaluator::userfunc::reovim_user_get_scriptlocal_funcname(
-                (&raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host),
-                name,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_get_scriptlocal_funcname(name) }
     }
     #[inline]
     pub(crate) unsafe fn completion_hash_insert(

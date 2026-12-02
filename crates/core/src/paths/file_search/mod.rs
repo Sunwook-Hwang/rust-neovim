@@ -124,9 +124,8 @@ unsafe extern "C" fn get_cursor_line_ptr_c() -> *mut u8 {
     // SAFETY: Delegates to L5 get_cursor_line_ptr link-time downcall.
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_line_ptr() }
 }
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_to_string_safe as eval_to_string_safe;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
-use crate::value::expression::evaluator::reovim_evaluator_host;
-use crate::value::expression::evaluator::retired::eval_to_string_safe;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::typval_retired::reovim_value_host;
 
@@ -338,7 +337,6 @@ static CURSOR_HOST: cursor::CursorCfg = cursor::CursorCfg {
 static CD_HOST: cd::CdCfg = cd::CdCfg {
     state: &raw const STATE_HOST,
     values: &raw const reovim_value_host,
-    evaluator: &raw const reovim_evaluator_host,
     namebuf: ((&raw mut crate::startup::globals_retired::NameBuff).cast::<[u8; MAXPATHL]>()).cast(),
     namecap: MAXPATHL,
     alpha: isalpha,

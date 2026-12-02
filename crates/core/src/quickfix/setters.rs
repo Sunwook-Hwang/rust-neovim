@@ -1,6 +1,6 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
 use super::{Entry, List, Stack, control, flow, retired};
-use crate::value::{self, Callback, Dict, DictItem, List as Values, Value, ValueHost, expression};
+use crate::value::{self, Callback, Dict, DictItem, List as Values, Value, ValueHost};
 use core::{
     mem::{MaybeUninit, size_of},
     ptr,
@@ -44,10 +44,9 @@ unsafe fn callback(l: *mut List, di: *mut DictItem) -> i32 {
         if retired::check_secure() {
             return 0;
         }
-        expression::reovim_callback_free(owner().expression(), &raw mut (*l).callback);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*l).callback);
         let mut cb = MaybeUninit::<Callback>::uninit();
-        if expression::evaluator::reovim_callback_from_typval(
-            &raw const retired::reovim_evaluator_host,
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(
             cb.as_mut_ptr(),
             &raw const (*di).value,
         ) {

@@ -21,7 +21,7 @@ pub mod retired;
 pub mod setters;
 pub mod vimgrep;
 pub mod window_state;
-use crate::value::{self, Callback, Value, ValueHost, expression::ExpressionHost};
+use crate::value::{self, Callback, Value, ValueHost};
 use core::{ffi::c_void, mem::size_of, ptr};
 #[repr(C)]
 pub struct Directory {
@@ -95,10 +95,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn values(&self) -> *const ValueHost {
         &raw const retired::reovim_value_host
-    }
-    #[inline(always)]
-    pub(crate) fn expression(&self) -> *const ExpressionHost {
-        (&raw const retired::reovim_expression_host).cast()
     }
     #[inline(always)]
     pub(crate) fn actual(&self) -> *mut Stack {
@@ -193,7 +189,7 @@ unsafe fn free_list(h: &Host, list: *mut List) {
         (*list).title = ptr::null_mut();
         value::reovim_tv_free(h.values(), (*list).context);
         (*list).context = ptr::null_mut();
-        value::expression::reovim_callback_free(h.expression(), &raw mut (*list).callback);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*list).callback);
         (*list).id = 0;
         (*list).changed = 0;
     }

@@ -102,7 +102,10 @@ unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i3
                     if partial.is_null() {
                         ptr::null_mut()
                     } else {
-                        evaluator::reovim_partial_name(h.evaluator(), partial)
+                        evaluator::reovim_partial_name(
+                            &raw const crate::value::expression::evaluator::reovim_evaluator_host,
+                            partial,
+                        )
                     }
                 } else {
                     (*value).data.string
@@ -185,7 +188,9 @@ pub unsafe extern "C" fn reovim_value_clear_full(
             return 1;
         }
         let h = &*host;
-        let copy_id = evaluator::reovim_get_copyID(h.evaluator());
+        let copy_id = evaluator::reovim_get_copyID(
+            &raw const crate::value::expression::evaluator::reovim_evaluator_host,
+        );
         if detach_shared(value, copy_id) {
             return 1;
         }

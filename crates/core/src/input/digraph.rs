@@ -129,7 +129,7 @@ pub(crate) unsafe fn redraw() {
 pub(crate) unsafe fn evaluate_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
     unsafe {
         crate::value::expression::evaluator::reovim_eval_to_string_eap(
-            (*crate::input::input_hf::messages()).evaluator(),
+            &raw const crate::value::expression::evaluator::reovim_evaluator_host,
             source,
             join,
             ptr::null_mut(),

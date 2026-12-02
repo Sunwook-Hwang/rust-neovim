@@ -1,5 +1,9 @@
 //! Prepare marks, search patterns, registers and the list of persisted buffers.
 use super::{history::*, *};
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_e_get_globvar_ht as get_globvar_ht,
+    reovim_upcall_l4e_e_var_flavour as var_flavour,
+};
 use crate::upcalls_l5_edit::{
     reovim_upcall_l5e_m_cleanup_jumplist as cleanup_jumplist,
     reovim_upcall_l5e_m_jumplist_iter as mark_jumplist_iter,
@@ -12,13 +16,7 @@ use crate::{
     os_time::reovim_os_time as os_time,
     storage::buffer::{bt_quickfix, bt_terminal},
     upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter,
-    value::{
-        DictItem, Value,
-        expression::evaluator::{parser::direct::var_flavour, vars::get_globvar_ht},
-        mbyte::Position,
-        tv_copy,
-        window::frame::direct::buflist_findnr,
-    },
+    value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
 

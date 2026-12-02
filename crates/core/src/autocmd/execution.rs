@@ -312,9 +312,7 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
                 data: Payload { number: 0 },
             };
             let mut ret = args;
-            crate::value::expression::evaluator::retired::hosts::expression_callback_call(
-                &mut cb, 0, &mut args, &mut ret,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&mut cb, 0, &mut args, &mut ret);
             false
         }
     }

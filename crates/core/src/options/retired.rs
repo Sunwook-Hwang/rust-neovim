@@ -208,13 +208,11 @@ use crate::startup::globals_retired::wim_flags;
 use crate::startup::globals_retired::wop_flags;
 use crate::value::abi_types::exestack;
 use crate::value::abi_types::script_items;
-use crate::value::expression::evaluator::reovim_evaluator_host;
-use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
 use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
 pub(crate) unsafe extern "C" fn last_set_msg(a0: OptionContext) {
     unsafe {
-        crate::value::expression::evaluator::retired::last_set_msg(core::mem::transmute::<
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(core::mem::transmute::<
             OptionContext,
             crate::value::abi_types::ScriptContext,
         >(a0))
@@ -285,7 +283,7 @@ pub(crate) unsafe extern "C" fn call_func_retlist(
     a2: *mut crate::value::Value,
 ) -> *mut c_void {
     unsafe {
-        crate::value::expression::evaluator::retired::call_func_retlist(a0.cast(), a1, a2.cast())
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retlist(a0.cast(), a1, a2.cast())
     }
 }
 pub(crate) unsafe extern "C" fn call_func_retstr(
@@ -294,7 +292,7 @@ pub(crate) unsafe extern "C" fn call_func_retstr(
     a2: *mut crate::value::Value,
 ) -> *mut c_void {
     unsafe {
-        crate::value::expression::evaluator::retired::call_func_retstr(a0.cast(), a1, a2.cast())
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func_retstr(a0.cast(), a1, a2.cast())
     }
 }
 pub(crate) unsafe extern "C" fn check_ei(a0: *mut u8) -> i32 {
@@ -304,10 +302,10 @@ pub(crate) unsafe extern "C" fn do_filetype_autocmd(a0: *mut c_void, a1: bool) -
     unsafe { crate::autocmd::retired::do_filetype_autocmd(a0, a1) }
 }
 unsafe extern "C" fn eval_expr(a0: *mut u8, a1: *mut c_void) -> *mut crate::value::Value {
-    unsafe { crate::value::expression::evaluator::retired::eval_expr(a0.cast(), a1).cast() }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(a0.cast(), a1).cast() }
 }
 unsafe extern "C" fn eval_has_provider(a0: *const u8, a1: bool) -> bool {
-    unsafe { crate::value::expression::evaluator::retired::eval_has_provider(a0.cast(), a1) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_has_provider(a0.cast(), a1) }
 }
 pub(crate) unsafe extern "C" fn expand_wildcards_eval(
     a0: *mut *mut u8,
@@ -318,7 +316,7 @@ pub(crate) unsafe extern "C" fn expand_wildcards_eval(
     unsafe { crate::paths::retired::entry_expand_wildcards_eval(a0, a1, a2, a3) }
 }
 pub(crate) unsafe extern "C" fn get_echo_hl_id() -> i32 {
-    unsafe { crate::value::expression::evaluator::retired::get_echo_hl_id() }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_echo_hl_id() }
 }
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_on_scrollback_option_changed as on_scrollback_option_changed;
 pub(crate) unsafe extern "C" fn ptr2cells(a0: *const u8) -> i32 {
@@ -333,7 +331,7 @@ pub(crate) unsafe extern "C" fn set_context_for_expression(
     a2: i32,
 ) {
     unsafe {
-        crate::value::expression::evaluator::retired::set_context_for_expression(
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_context_for_expr(
             a0,
             a1.cast_mut().cast(),
             a2,
@@ -2737,10 +2735,6 @@ impl OptionHost {
         ((&raw mut no_hlsearch).cast_const()).cast()
     }
     #[inline(always)]
-    pub(crate) fn completion_expression(&self) -> *const crate::value::expression::ExpressionHost {
-        (&raw const reovim_expression_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn cmdline_trigger_key(&self) -> *const u8 {
         CMDLINE_TRIGGER_KEY.as_ptr()
     }
@@ -2771,12 +2765,6 @@ impl OptionHost {
     #[inline(always)]
     pub(crate) fn command_preview_option(&self) -> *const *mut u8 {
         (&raw const p_icm).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn command_evaluator(
-        &self,
-    ) -> *const crate::value::expression::evaluator::EvaluatorHost {
-        (&raw const reovim_evaluator_host).cast()
     }
     #[inline(always)]
     pub(crate) fn cmdline_history_layout(&self) -> *const usize {

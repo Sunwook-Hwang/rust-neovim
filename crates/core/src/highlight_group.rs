@@ -1715,10 +1715,7 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32, host: *const GroupHo
             );
         }
         if *h.verbose() > 0 {
-            crate::value::expression::evaluator::message::reovim_message_last_set(
-                h.source_messages(),
-                (*g).script_context,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg((*g).script_context);
         }
     }
 }

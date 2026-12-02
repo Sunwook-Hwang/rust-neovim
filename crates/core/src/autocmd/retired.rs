@@ -20,7 +20,7 @@ use crate::{
     maps::Map,
     script::api_object::{ApiObject, ApiString},
     value::abi_types::{Commands, Config},
-    value::{Callback, expression::evaluator::AutoCommandSave},
+    value::{Callback, abi_types::AutoCommandSave},
 };
 use core::{ffi::c_void, ptr};
 
@@ -97,6 +97,9 @@ pub(super) use crate::paths::retired::entry_path_tail as path_tail;
 pub(super) use crate::upcalls_l2_storage::reovim_upcall_l2s_bt_prompt as bt_prompt;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_restore_search_patterns as restore_search_patterns;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_save_search_patterns as save_search_patterns;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg as last_set_msg;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_restore_funccal as restore_funccal;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_save_funccal as save_funccal;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_prof_child_enter as prof_child_enter;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_prof_child_exit as prof_child_exit;
 pub(super) use crate::upcalls_l4_eval::{
@@ -113,12 +116,9 @@ pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_api_free_object as
 pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_entry_copy_object as copy_object;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free as grid_free;
 pub(super) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as ui_comp_remove_grid;
-pub(super) use crate::value::expression::evaluator::retired::last_set_msg;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_restore_funccal as restore_funccal;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_save_funccal as save_funccal;
 
-pub(super) use crate::value::expression::evaluator::retired::get_v_event;
-pub(super) use crate::value::expression::evaluator::retired::restore_v_event;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event as get_v_event;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event as restore_v_event;
 use crate::value::window::frame::entry_win_config_float as win_config_float;
 
 /// `NUM_EVENTS` of `auevents_enum.generated.h`.

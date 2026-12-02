@@ -1272,7 +1272,7 @@ pub struct ConditionalStack {
 }
 function!(do_return,reovim_user_do_return,(h,command:*mut core::ffi::c_void,reanimate:bool,is_cmd:bool,value:*mut core::ffi::c_void)->bool,{
     unsafe {
-        let stack=(*command.cast::<ExCommand>()).stack;let mut value=value.cast::<Value>();
+        let stack=(*command.cast::<ExCommand>()).stack.cast::<ConditionalStack>();let mut value=value.cast::<Value>();
         if reanimate{(**h.current()).returned=0;}
         let index=crate::ex_eval::cleanup::reovim_cleanup_conditionals(stack.cast(), 0, 1, lifecycle::ex_cleanup_host());
         if index>=0{
@@ -1415,44 +1415,7 @@ function!(user_func_error,reovim_user_user_func_error,(h,error:i32,key:*const u8
     }
 });
 
-#[repr(C)]
-pub struct ExCommand {
-    pub arg: *mut u8,
-    pub args: *mut *mut u8,
-    pub arg_lengths: *mut usize,
-    pub argc: usize,
-    pub(super) next: *mut u8,
-    pub(super) command: *mut u8,
-    pub(super) command_line: *mut *mut u8,
-    pub(super) command_line_free: *mut u8,
-    pub index: i32,
-    pub(super) argument_flags: u32,
-    pub skip: i32,
-    pub force: i32,
-    pub address_count: i32,
-    pub firstline: i32,
-    pub lastline: i32,
-    address_type: i32,
-    flags: i32,
-    edit_command: *mut u8,
-    edit_line: i32,
-    append: i32,
-    filter: i32,
-    amount: i32,
-    pub register: i32,
-    pub(super) force_binary: i32,
-    pub(super) read_edit: i32,
-    pub(super) mkdir: i32,
-    pub(super) file_format: i32,
-    pub(super) encoding: i32,
-    pub(super) bad_char: i32,
-    user_index: i32,
-    error: *mut u8,
-    pub(super) getline:
-        Option<unsafe extern "C" fn(i32, *mut core::ffi::c_void, i32, bool) -> *mut u8>,
-    pub(super) cookie: *mut core::ffi::c_void,
-    stack: *mut ConditionalStack,
-}
+pub use crate::value::abi_types::ExCommand;
 function!(ex_return,reovim_user_ex_return,(h,command:*mut ExCommand)->(),{
     unsafe {
         let e=&*h.evaluator();let arg=(*command).arg;let mut returning=false;
@@ -1535,7 +1498,7 @@ function!(ex_call,reovim_user_ex_call,(h,command:*mut ExCommand)->(),{
                 execution.firstline=(*command).firstline;execution.lastline=(*command).lastline;execution.found_var=found;
                 ex_call_inner(h,command,key,&mut cursor,start,&execution,&mut context)!=0
             };
-            if (!crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() || *h.thrown()) && (!failed || (*(*command).stack).try_level>0){
+            if (!crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() || *h.thrown()) && (!failed || (*(*command).stack.cast::<ConditionalStack>()).try_level>0){
                 if !e.ends_command(i32::from(*cursor)){
                     if !failed && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){*h.severe()=true;(crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg(),cursor);}
                 }else{(*command).next=e.next_command(cursor);}

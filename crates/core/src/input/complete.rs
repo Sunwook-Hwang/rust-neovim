@@ -944,7 +944,7 @@ impl CompleteHost {
     pub(crate) unsafe fn completed_item(&self, dict: *mut Dict) {
         unsafe {
             crate::value::expression::evaluator::reovim_set_vim_var_dict(
-                (*crate::input::input_hf::messages()).evaluator(),
+                &raw const crate::value::expression::evaluator::reovim_evaluator_host,
                 self.completed_item_index(),
                 dict,
             )

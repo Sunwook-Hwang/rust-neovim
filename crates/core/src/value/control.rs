@@ -276,7 +276,7 @@ unsafe fn item_compare(
                 };
             } else {
                 owned_a = expression::evaluator::parser::reovim_encode_tv2string(
-                    h.evaluator(),
+                    &raw const crate::value::expression::evaluator::reovim_evaluator_host,
                     av,
                     ptr::null_mut(),
                 );
@@ -291,7 +291,7 @@ unsafe fn item_compare(
                 };
             } else {
                 owned_b = expression::evaluator::parser::reovim_encode_tv2string(
-                    h.evaluator(),
+                    &raw const crate::value::expression::evaluator::reovim_evaluator_host,
                     bv,
                     ptr::null_mut(),
                 );
@@ -348,7 +348,11 @@ unsafe fn item_compare_function(
         let name = if partial.is_null() {
             (*info).function
         } else {
-            expression::evaluator::reovim_partial_name(h.evaluator(), partial).cast_const()
+            expression::evaluator::reovim_partial_name(
+                &raw const crate::value::expression::evaluator::reovim_evaluator_host,
+                partial,
+            )
+            .cast_const()
         };
         let mut argv = [Value {
             kind: UNKNOWN,
@@ -366,7 +370,7 @@ unsafe fn item_compare_function(
         execution.partial = partial;
         execution.selfdict = (*info).selfdict;
         let status = expression::evaluator::userfunc::reovim_user_call_func(
-            h.user(),
+            &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host,
             name,
             -1,
             &mut value,
@@ -757,13 +761,13 @@ macro_rules! support{($symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$
  pub unsafe extern "C" fn $symbol(host:*const ControlHost,$($arg:$ty),*)->$ret{unsafe{let $h=&*host;$body}}
 };}
 support!(reovim_value_keys,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator()).expression(), args, result, 0)
+    expression::reovim_tv_dict2list(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, result, 0)
 });
 support!(reovim_value_values,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator()).expression(), args, result, 1)
+    expression::reovim_tv_dict2list(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, result, 1)
 });
 support!(reovim_value_dict_items,(h,args:*mut Value,result:*mut Value)->(),{
-    expression::reovim_tv_dict2list((*h.evaluator()).expression(), args, result, 2)
+    expression::reovim_tv_dict2list(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, result, 2)
 });
 support!(reovim_value_sort,(h,args:*mut Value,result:*mut Value)->(),{
     sort_uniq(h, args, result, true)
@@ -784,34 +788,34 @@ support!(reovim_value_compare_function_stable,(h,a:*const c_void,b:*const c_void
     item_compare_function(h, a, b, false)
 });
 support!(reovim_value_check_buffer,(h,args:*const Value,index:i32)->i32,{
-    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator()).expression(), args, index)
+    expression::reovim_tv_check_for_string_or_number_arg(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, index)
 });
 support!(reovim_value_check_lnum,(h,args:*const Value,index:i32)->i32,{
-    expression::reovim_tv_check_for_string_or_number_arg((*h.evaluator()).expression(), args, index)
+    expression::reovim_tv_check_for_string_or_number_arg(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, index)
 });
 support!(reovim_value_check_optional_dict,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_dict_arg((*h.evaluator()).expression(), args, index)
+    expression::reovim_tv_check_for_dict_arg(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, index)
 });
 support!(reovim_value_check_optional_number,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_number_arg((*h.evaluator()).expression(), args, index)
+    expression::reovim_tv_check_for_number_arg(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, index)
 });
 support!(reovim_value_check_optional_string,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_string_arg((*h.evaluator()).expression(), args, index)
+    expression::reovim_tv_check_for_string_arg(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, index)
 });
 support!(reovim_value_check_optional_string_list,(h,args:*const Value,index:i32)->i32,{
     if (*args.add(index as usize)).kind == UNKNOWN {
         return 1;
     }
-    expression::reovim_tv_check_for_string_or_list_arg((*h.evaluator()).expression(), args, index)
+    expression::reovim_tv_check_for_string_or_list_arg(crate::value::expression::evaluator::reovim_evaluator_host.expression(), args, index)
 });
 support!(reovim_value_dict_add_str,(h,dict:*mut Dict,key:*const u8,length:usize,text:*const u8)->i32,{
     reovim_tv_dict_add_str_len(h.values(), dict, key, length, text, -1)
@@ -827,11 +831,11 @@ support!(reovim_value_dict_item_alloc,(h,key:*const u8)->*mut DictItem,{
 });
 support!(reovim_value_dict_wrong_name,(h,dict:*mut Dict,value:*mut Value,name:*const u8)->i32,{
     i32::from(
-        (dict == (*h.evaluator()).global_dict()
+        (dict == crate::value::expression::evaluator::reovim_evaluator_host.global_dict()
             || ptr::addr_of_mut!((*dict).table)
-                == expression::evaluator::userfunc::reovim_user_get_funccal_local_ht(h.user()))
+                == expression::evaluator::userfunc::reovim_user_get_funccal_local_ht(&raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host))
             && matches!((*value).kind, FUNC | PARTIAL)
-            && expression::evaluator::reovim_var_wrong_func_name(h.evaluator(), name, true),
+            && expression::evaluator::reovim_var_wrong_func_name(&raw const crate::value::expression::evaluator::reovim_evaluator_host, name, true),
     )
 });
 support!(reovim_value_bool,(h,value:*const Value)->i64,{

@@ -9,10 +9,7 @@ use super::{
 };
 use crate::{
     options::{field, load},
-    value::{
-        Value, control::reovim_value_number, expression::reovim_tv_get_lnum,
-        typval_retired::reovim_value_control_host,
-    },
+    value::{Value, control::reovim_value_number, typval_retired::reovim_value_control_host},
 };
 use core::{ffi::c_void, ptr};
 
@@ -56,7 +53,7 @@ unsafe fn tick(buf: *mut c_void) -> i64 {
 
 pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
     unsafe {
-        let line = reovim_tv_get_lnum((*crate::host_tables::evaluator()).expression(), args);
+        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args);
         (*ret).data.number =
             i64::from(reovim_diff_check_fill(*diff_tabs().windows().current_win(), line).max(0));
     }
@@ -72,7 +69,7 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
         let tabs = diff_tabs();
         let w = tabs.windows();
         let cached = *tabs.flags & (0x8000 | 0x10000) == 0;
-        let line = reovim_tv_get_lnum((*crate::host_tables::evaluator()).expression(), args).max(0);
+        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
         let mut result: DiffLine = core::mem::zeroed();
         let c = &raw mut CACHE;
         if !cached

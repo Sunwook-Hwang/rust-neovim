@@ -43,8 +43,6 @@ trait BufferOps {
     fn ref_buffer(&self) -> usize;
     fn cob_size(&self) -> usize;
     fn sync_once(&self) -> *mut i32;
-    fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost;
-    fn expression(&self) -> *const expression::ExpressionHost;
     fn prompt_new_line(&self) -> usize;
     fn prompt_line(&self) -> usize;
     fn prompt_callback(&self) -> usize;
@@ -210,15 +208,6 @@ impl BufferOps for BufferHost {
     #[inline(always)]
     fn sync_once(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::u_sync_once).cast()
-    }
-    #[inline(always)]
-    fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost {
-        (&raw const crate::value::expression::evaluator::reovim_evaluator_host).cast()
-    }
-    #[inline(always)]
-    fn expression(&self) -> *const expression::ExpressionHost {
-        (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
-            .cast()
     }
     #[inline(always)]
     fn prompt_new_line(&self) -> usize {
@@ -992,7 +981,7 @@ unsafe fn switch_buffer(h: &BufferHost, save: *mut c_void, buffer: *mut c_void) 
     }
 }
 export!(reovim_switch_buffer,switch_buffer,(save:*mut c_void,buffer:*mut c_void)->());
-unsafe fn prompt_callback(h: &BufferHost, args: *mut Value, offset: usize) {
+unsafe fn prompt_callback(_h: &BufferHost, args: *mut Value, offset: usize) {
     unsafe {
         if retired::check_secure() {
             return;
@@ -1007,15 +996,11 @@ unsafe fn prompt_callback(h: &BufferHost, args: *mut Value, offset: usize) {
                 pointer: ptr::null_mut(),
             },
         };
-        if !expression::evaluator::reovim_callback_from_typval(
-            h.evaluator(),
-            &mut callback,
-            args.add(1),
-        ) {
+        if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&mut callback, args.add(1)) {
             return;
         }
         let output = field::<Callback>(buffer, offset);
-        expression::reovim_callback_free(h.expression(), output);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(output);
         ptr::write(output, callback);
     }
 }

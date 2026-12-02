@@ -444,8 +444,7 @@ unsafe fn callback(l: *mut List, out: *mut Dict) -> i32 {
     unsafe {
         if (*l).callback.kind != 0 {
             let mut v = core::mem::MaybeUninit::<Value>::uninit();
-            value::expression::reovim_callback_put(
-                retired::expression_host() as *const _,
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(
                 &raw mut (*l).callback,
                 v.as_mut_ptr(),
             );

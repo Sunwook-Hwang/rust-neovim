@@ -114,13 +114,13 @@ filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
     }
 });
 filesystem!(reovim_fs_executable,(h,args:*mut Value,result:*mut Value)->(),{
-    if expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host).cast(), args, 0) == 0 {
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0 {
         return;
     }
     (*result).data.number = i64::from(h.can_exe(string(h, args), ptr::null_mut(), true));
 });
 filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
-    if expression::reovim_tv_check_for_nonempty_string_arg((&raw const retired::reovim_expression_host).cast(), args, 0) == 0 {
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonempty_str(args, 0) == 0 {
         return;
     }
     let mut path = ptr::null_mut();
@@ -134,8 +134,8 @@ filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
 filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.number = 0;
     if h.secure()
-        || expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host).cast(), args, 0) == 0
-        || expression::reovim_tv_check_for_string_arg((&raw const retired::reovim_expression_host).cast(), args, 1) == 0
+        || crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0
+        || crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 1) == 0
     {
         return;
     }
@@ -522,7 +522,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
             (*list).first
         };
         while !item.is_null() {
-            if !expression::reovim_tv_check_str_or_nr((&raw const retired::reovim_expression_host).cast(), ptr::addr_of!((*item).value)) {
+            if !crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str_or_nr(ptr::addr_of!((*item).value)) {
                 return;
             }
             item = (*item).next;
@@ -564,7 +564,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     if name.is_null() {
         return;
     }
-    if defer && !expression::evaluator::userfunc::reovim_user_can_add_defer(&raw const retired::reovim_user_function_host) {
+    if defer && !crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_can_add_defer() {
         return;
     }
     if *name == 0 {
@@ -595,9 +595,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
                 string: h.full_name(name, false),
             },
         };
-        expression::evaluator::userfunc::reovim_user_add_defer(
-            (&raw const retired::reovim_user_function_host),
-            c"delete".as_ptr().cast_mut().cast(),
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete".as_ptr().cast_mut().cast(),
             1,
             &mut value,
         );
@@ -650,7 +648,7 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
         defer = bytes.contains(&b'D');
         recursive = bytes.contains(&b'R');
         if (defer || recursive)
-            && !expression::evaluator::userfunc::reovim_user_can_add_defer(&raw const retired::reovim_user_function_host)
+            && !crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_can_add_defer()
         {
             return;
         }
@@ -702,9 +700,7 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
                 },
             },
         ];
-        expression::evaluator::userfunc::reovim_user_add_defer(
-            (&raw const retired::reovim_user_function_host),
-            c"delete".as_ptr().cast_mut().cast(),
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_user_add_defer(c"delete".as_ptr().cast_mut().cast(),
             2,
             values.as_mut_ptr(),
         );
@@ -957,10 +953,9 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
     if (*expr).kind == UNKNOWN {
         return 1;
     }
-    let e = (&raw const retired::reovim_evaluator_host);
     let mut saved = core::mem::MaybeUninit::<Value>::uninit();
-    expression::evaluator::reovim_prepare_vimvar(e, VALUE_INDEX, saved.as_mut_ptr());
-    expression::evaluator::reovim_set_vim_var_string(e, VALUE_INDEX, name, -1);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_prepare_vimvar(VALUE_INDEX, saved.as_mut_ptr());
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VALUE_INDEX, name, -1);
     let mut args = [
         Value {
             kind: STRING,
@@ -977,9 +972,7 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
     ];
     let mut output = core::mem::MaybeUninit::<Value>::uninit();
     let mut number = 0;
-    if expression::evaluator::reovim_eval_expr_typval(
-        e,
-        expr,
+    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr_tv(expr,
         false,
         args.as_mut_ptr(),
         1,
@@ -993,8 +986,8 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
         }
         crate::value::typval_retired::entry_tv_clear(output.as_mut_ptr());
     }
-    expression::evaluator::reovim_set_vim_var_string(e, VALUE_INDEX, ptr::null(), 0);
-    expression::evaluator::reovim_restore_vimvar(e, VALUE_INDEX, saved.as_ptr());
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VALUE_INDEX, ptr::null(), 0);
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_restore_vimvar(VALUE_INDEX, saved.as_ptr());
     number
 });
 struct DirectoryCall {

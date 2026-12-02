@@ -1286,7 +1286,7 @@ unsafe extern "C" fn buf_store_file_info(a0: *mut c_void, a1: *mut c_void) {
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffopt_closeoff as diffopt_closeoff;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diffopt_hiddenoff as diffopt_hiddenoff;
 pub(crate) use crate::upcalls_l2::reovim_upcall_l2_get_fio_flags as get_fio_flags;
-pub(crate) use crate::value::expression::evaluator::capture::capture_funcs_retired::execute_common;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_execute_common as execute_common;
 pub(crate) unsafe extern "C" fn get_local_additions() {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_get_local_additions() }
 }

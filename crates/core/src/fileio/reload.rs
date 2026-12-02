@@ -19,7 +19,7 @@ use crate::{
     },
     value::abi_types::Exarg,
     value::{
-        expression::evaluator::AutoCommandSave,
+        abi_types::AutoCommandSave,
         mbyte::Position,
         window::{self, BufferRef},
     },

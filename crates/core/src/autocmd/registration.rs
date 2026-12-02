@@ -4,13 +4,7 @@ use crate::{
     garray::{GArray, string_len},
     script::api_object::ApiObject,
     value::abi_types::{Command, Pattern},
-    value::{
-        Callback, CallbackPayload,
-        expression::{
-            self,
-            evaluator::{Position, parser::ScriptContext},
-        },
-    },
+    value::{Callback, CallbackPayload, abi_types::ScriptContext, mbyte::Position},
 };
 use core::{
     ffi::c_void,
@@ -297,8 +291,7 @@ unsafe fn register(
             };
         } else {
             (*ac).command = ptr::null_mut();
-            expression::reovim_callback_copy(
-                crate::autocmd::registry::EXPRESSION,
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
                 ptr::addr_of_mut!((*ac).callback),
                 callback,
             );

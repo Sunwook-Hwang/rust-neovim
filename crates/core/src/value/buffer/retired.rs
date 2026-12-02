@@ -4,7 +4,7 @@
 //! target (checked by `tests/evalrpc_retired_deprecated_buffer_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{BufferHost, ChangeContext};
-use crate::value::expression::evaluator::funcs_retired::Data;
+use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::{List, Value};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
@@ -36,12 +36,13 @@ use crate::upcalls_l2_storage::{
     reovim_upcall_l2s_undo_clear_and_free as u_clearallandblockfree,
 };
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
-use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::{
-    get_buf_arg, tv_get_buf, tv_get_buf_from_arg,
-};
-use crate::value::typval_retired::{
-    entry_tv_check_str_or_nr as tv_check_str_or_nr, entry_tv_get_lnum as tv_get_lnum,
-    entry_tv_get_lnum_buf as tv_get_lnum_buf,
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_e_get_buf_arg as get_buf_arg,
+    reovim_upcall_l4e_e_tv_check_str_or_nr as tv_check_str_or_nr,
+    reovim_upcall_l4e_e_tv_get_buf as tv_get_buf,
+    reovim_upcall_l4e_e_tv_get_buf_from_arg as tv_get_buf_from_arg,
+    reovim_upcall_l4e_e_tv_get_lnum as tv_get_lnum,
+    reovim_upcall_l4e_e_tv_get_lnum_buf as tv_get_lnum_buf,
 };
 use crate::value::window::eval_retired::win_has_winnr;
 

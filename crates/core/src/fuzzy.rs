@@ -1123,8 +1123,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                             data: Payload { number: 0 },
                         },
                     ];
-                    if crate::value::expression::evaluator::reovim_callback_call(
-                        crate::host_tables::evaluator(),
+                    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                         callback,
                         1,
                         args.as_mut_ptr(),
@@ -1273,7 +1272,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
         let mut sequence = false;
         let mut maximum_matches = 0;
         if (*arguments.add(2)).kind != 0 {
-            if crate::value::typval_retired::entry_tv_check_for_nonnull_dict_arg(arguments, 2) == 0
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(arguments, 2) == 0
             {
                 return;
             }
@@ -1311,7 +1310,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
             if !entry.is_null() {
                 if (*entry).value.kind != 1 {
                     retired::reovim_fuzzy_native_error(3, c"limit".as_ptr().cast(), ptr::null());
-                    crate::value::typval_retired::entry_callback_free(&mut callback);
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut callback);
                     return;
                 }
                 maximum_matches =
@@ -1338,7 +1337,7 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
             maximum_matches,
             h,
         );
-        crate::value::typval_retired::entry_callback_free(&mut callback);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut callback);
     }
 }
 /// # Safety

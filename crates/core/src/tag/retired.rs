@@ -21,7 +21,6 @@ use crate::{
     value::{
         Callback, CallbackPayload, Dict, List,
         abi_types::{Mark, MarkView as View},
-        expression::ExpressionHost,
         mbyte::Position,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
         window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
@@ -39,13 +38,11 @@ pub(super) use crate::paths::retired::{
 };
 pub(super) use crate::regex::{reovim_regex_boundary_host, reovim_regex_host};
 pub(super) use crate::search::patterns::retired::reovim_search_host;
-pub(super) use crate::value::expression::evaluator::reovim_evaluator_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 pub(super) use crate::value::window::retired::reovim_window_control_host;
 
 use crate::options::retired::REOVIM_OPTION_HOST;
-use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
 
 use crate::foundations::hashtab_retired::REOVIM_HASH_HOST;
 
@@ -99,10 +96,6 @@ pub(super) fn hash_host() -> &'static HashHost {
 #[inline]
 pub(super) fn window_host() -> &'static WindowHost {
     &REOVIM_WINDOW_HOST
-}
-#[inline]
-pub(super) fn expression_host() -> &'static ExpressionHost {
-    unsafe { &*(&raw const reovim_expression_host).cast::<ExpressionHost>() }
 }
 
 macro_rules! global_ptr {
@@ -211,13 +204,7 @@ pub unsafe extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const 
 /// Runs on exit under `exitfree`.
 #[cfg(feature = "exitfree")]
 pub(crate) unsafe extern "C" fn free_tagfunc_option() {
-    unsafe {
-        crate::value::expression::reovim_callback_free(
-            (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
-                .cast(),
-            (&raw mut tfu_cb).cast(),
-        )
-    }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free((&raw mut tfu_cb).cast()) }
 }
 
 /// `bool set_ref_in_tagfunc(int copyID)`

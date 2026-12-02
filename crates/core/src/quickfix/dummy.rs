@@ -7,7 +7,7 @@ use crate::{
     storage::memfile::MemFile,
     value::abi_types::Exarg,
     value::{
-        expression::evaluator::{AutoCommandSave, BufferReference},
+        abi_types::{AutoCommandSave, BufferReference},
         window,
     },
 };

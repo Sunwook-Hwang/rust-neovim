@@ -32,13 +32,7 @@ use crate::decoration_provider::reovim_message_core_host;
 use crate::foundations::memory_retired::reovim_allocation_host;
 use crate::startup::globals_retired;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST;
-use crate::value::{
-    expression::{
-        evaluator::vars::retired::reovim_evaluator_host, text::retired::reovim_text_host,
-    },
-    mbyte::retired::reovim_mbyte_host,
-    typval_retired::reovim_value_host,
-};
+use crate::value::{mbyte::retired::reovim_mbyte_host, typval_retired::reovim_value_host};
 
 use crate::ffi::libc_ext::{atoi, snprintf, strchr, strncmp, strnlen, strstr, strtol};
 use crate::foundations::garray_retired::reovim_array_host;
@@ -191,7 +185,14 @@ impl RegexHost {
     }
     #[inline]
     pub(crate) unsafe fn is_ident(&self, c: i32) -> bool {
-        unsafe { crate::text::reovim_text_chartab(c, reovim_text_host.chartab(), 0x20, false) }
+        unsafe {
+            crate::text::reovim_text_chartab(
+                c,
+                (&raw mut crate::value::abi_types::G_CHARTAB).cast(),
+                0x20,
+                false,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn is_word(&self, c: i32) -> bool {
@@ -5952,7 +5953,11 @@ pub(crate) unsafe extern "C" fn reovim_regex_is_file(c: i32) -> bool {
         if c <= 0 {
             return false;
         }
-        (*reovim_text_host.chartab().add(c as usize) & 0x40) != 0
+        (*(&raw mut crate::value::abi_types::G_CHARTAB)
+            .cast::<u8>()
+            .add(c as usize)
+            & 0x40)
+            != 0
     }
 }
 unsafe extern "C" fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
@@ -6275,9 +6280,9 @@ pub(crate) unsafe extern "C" fn reovim_regex_sub_call(
             vval.cast::<u8>()
         } else {
             *base.add(32).cast::<*mut c_void>() = vval;
-            crate::value::expression::evaluator::retired::hosts::expression_partial_name(vval)
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_name(vval)
         };
-        reovim_evaluator_host.call_func(name, -1, ret, 1, argv, base.cast());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_call_func(name, -1, ret, 1, argv, base.cast());
     }
 }
 

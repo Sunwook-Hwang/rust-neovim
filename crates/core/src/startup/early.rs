@@ -23,16 +23,14 @@ use crate::{
     text::xstrlcpy,
     upcalls_l4_eval::{
         reovim_upcall_l4e_cmdline_init as cmdline_init,
+        reovim_upcall_l4e_e_set_vim_var_list as set_vim_var_list,
         reovim_upcall_l4e_estack_init as estack_init,
         reovim_upcall_l4e_runtime_init as runtime_init,
+        reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
+        reovim_upcall_l4e_v_set_str as set_vim_var_string,
     },
     value::{
-        expression::evaluator::{
-            direct::{set_vim_var_list, set_vim_var_string},
-            vars::set_vim_var_nr,
-        },
-        headers::reovim_header_list_lock,
-        tv_list_alloc, tv_list_append_string,
+        headers::reovim_header_list_lock, tv_list_alloc, tv_list_append_string,
         window::frame::direct::win_alloc_first,
     },
 };
@@ -40,11 +38,11 @@ use core::ffi::{c_char, c_int};
 
 use crate::logging::retired::log_init;
 use crate::options::option_retired::c_set_init_1 as set_init_1;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_init as eval_init;
 use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_alist_init as alist_init, reovim_upcall_l4e_alist_name as alist_name,
 };
 use crate::upcalls_l5_input::reovim_upcall_l5i_nm_init_normal_cmds as init_normal_cmds;
-use crate::value::expression::evaluator::retired::eval_init;
 
 pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
     unsafe {

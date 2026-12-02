@@ -1,10 +1,8 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::{xfree, xmalloc};
-use crate::decoration_provider::reovim_message_core_host;
 use crate::os_shell::argv::escape_text;
 use crate::paths::{after_pathsep, is_pathsep};
 use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
-use crate::value::expression::evaluator::reovim_skip_expr;
 use core::{ffi::CStr, ptr};
 
 const CT_ID_CHAR: u32 = 0x20;
@@ -179,11 +177,7 @@ pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
             let room = limit - written;
             if src.starts_with(b"`=") {
                 let mut end = src.as_ptr().add(2).cast_mut();
-                reovim_skip_expr(
-                    reovim_message_core_host.evaluator(),
-                    &mut end,
-                    ptr::null_mut(),
-                );
+                crate::upcalls_l4_eval::reovim_upcall_l4e_e_skip_expr(&mut end, ptr::null_mut());
                 let consumed = end.offset_from_unsigned(src.as_ptr()) + usize::from(*end == b'`');
                 let copied = consumed.min(room);
                 ptr::copy_nonoverlapping(src.as_ptr(), out, copied);

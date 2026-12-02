@@ -1081,8 +1081,7 @@ unsafe fn console(text: *const u8, maximum: isize, h: &Host) {
                 lock: 0,
                 data: crate::value::Payload { number: 0 },
             };
-            crate::value::expression::evaluator::reovim_callback_call(
-                h.evaluator(),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                 h.print_callback(),
                 1,
                 &mut argument,
@@ -2259,12 +2258,7 @@ unsafe fn message(
             return true;
         }
         if highlight == 0 {
-            crate::value::expression::evaluator::reovim_set_vim_var_string(
-                h.evaluator(),
-                retired::VV_STATUSMSG,
-                text,
-                -1,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_STATUSMSG, text, -1);
         }
         if *h.message_entered() >= 3 {
             return true;
@@ -2690,12 +2684,7 @@ unsafe fn error(
                     h.allocation(),
                 );
             }
-            crate::value::expression::evaluator::reovim_set_vim_var_string(
-                h.evaluator(),
-                retired::VV_ERRMSG,
-                text,
-                -1,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_ERRMSG, text, -1);
             if *h.error_silent() != 0 {
                 if !*h.error_no_redirect() {
                     start(h);
@@ -2766,12 +2755,7 @@ unsafe fn internal_message(text: *const u8, h: &Host) {
         }
         error(text, c"emsg".as_ptr().cast(), h.error_highlight(), false, h);
         if retired::ABORT_INTERNAL {
-            crate::value::expression::evaluator::reovim_set_vim_var_string(
-                h.evaluator(),
-                retired::VV_ERRMSG,
-                text,
-                -1,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(retired::VV_ERRMSG, text, -1);
             put_character(10, 0, h);
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             std::process::abort();
@@ -2846,8 +2830,7 @@ unsafe fn increment_scrolled(h: &Host) {
                 };
                 text = owned;
             }
-            crate::value::expression::evaluator::reovim_set_vim_var_string(
-                h.evaluator(),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                 retired::VV_SCROLLSTART,
                 text,
                 length as isize,
@@ -3139,10 +3122,7 @@ unsafe fn array_object(
         data: crate::script::api_object::ApiData { array },
     }
 }
-unsafe fn history_command(
-    command: *mut crate::value::expression::evaluator::userfunc::ExCommand,
-    h: &Host,
-) {
+unsafe fn history_command(command: *mut crate::value::abi_types::ExCommand, h: &Host) {
     unsafe {
         if equals((*command).arg, c"clear") {
             clear_history(
@@ -3250,7 +3230,7 @@ unsafe fn history_command(
 export!(reovim_format_progress_message,(message:Highlighted,data:*mut MessageData)->Highlighted,h,{progress_format(message,data,h)});
 export!(reovim_msg_multihl,(id:crate::script::api_object::ApiObject,chunks:Highlighted,kind:*const u8,history:bool,err:bool,data:*mut MessageData,clear:*mut bool)->crate::script::api_object::ApiObject,h,{multihl(id,chunks,kind,history,err,data,clear,h)});
 export!(reovim_messagesopt_changed,()->i32,h,{policy(h)});
-export!(reovim_ex_messages,(command:*mut crate::value::expression::evaluator::userfunc::ExCommand)->(),h,{history_command(command,h)});
+export!(reovim_ex_messages,(command:*mut crate::value::abi_types::ExCommand)->(),h,{history_command(command,h)});
 export!(reovim_msg_make,(text:*const u8)->(),h,{let mut text=crate::text::reovim_text_skipwhite(text);let mut i=5;while *text!=0 && i>=0 {let code= *text;text=text.add(1);if code!=b"eeffoc"[i as usize] {break;}i-=1;}if i<0 {put_character(10,0,h);for byte in b"Plon#dqg#vxjduB" {put_character(i32::from(*byte)-3,0,h);}}});
 
 unsafe fn warning(text: *const u8, highlight: bool, history: bool, h: &Host) {
@@ -3261,12 +3241,7 @@ unsafe fn warning(text: *const u8, highlight: bool, history: bool, h: &Host) {
         let saved = *h.history_off();
         *h.history_off() = !history;
         *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
-        crate::value::expression::evaluator::reovim_set_vim_var_string(
-            h.evaluator(),
-            h.warning_index(),
-            text,
-            -1,
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(h.warning_index(), text, -1);
         (*h.allocation()).free((*h.kept()).cast());
         *h.kept() = ptr::null_mut();
         *h.kept_highlight() = if highlight { h.warning_highlight() } else { 0 };
@@ -3326,8 +3301,7 @@ unsafe fn repeat(h: &Host) {
 unsafe fn show_scroll(h: &Host) {
     unsafe {
         if *h.ui_ext().add(4) {
-            let mut command: crate::value::expression::evaluator::userfunc::ExCommand =
-                core::mem::zeroed();
+            let mut command: crate::value::abi_types::ExCommand = core::mem::zeroed();
             command.arg = c"".as_ptr().cast_mut().cast();
             command.skip = 1;
             history_command(&mut command, h);

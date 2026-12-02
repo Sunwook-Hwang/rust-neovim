@@ -1,6 +1,6 @@
 //! Quickfix public mutation, window references and GC roots share Native lifetimes.
 use super::{Stack, properties, retired, setters};
-use crate::value::{Callback, Dict, List as Values, Value, expression::evaluator};
+use crate::value::{Callback, Dict, List as Values, Value};
 use core::{ffi::c_void, ptr};
 const WINDOW_HISTORY: usize = 1000;
 unsafe fn owner() -> &'static super::Host {
@@ -105,19 +105,12 @@ unsafe fn set_errors(
 }
 unsafe fn mark_value(v: *mut Value, id: i32) -> bool {
     unsafe {
-        evaluator::gc::reovim_gc_item(
-            retired::reovim_evaluator_host.gc(),
-            v,
-            id,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_gc_item(v, id, ptr::null_mut(), ptr::null_mut())
     }
 }
 unsafe fn mark_callback(cb: *mut Callback, id: i32) -> bool {
     unsafe {
-        evaluator::reovim_set_ref_in_callback(
-            &raw const retired::reovim_evaluator_host,
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
             cb,
             id,
             ptr::null_mut(),

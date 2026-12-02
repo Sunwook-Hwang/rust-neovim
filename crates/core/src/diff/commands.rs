@@ -12,7 +12,7 @@ use crate::{
     options::load,
     storage::{buffer, change::notify, undo},
     value::abi_types::Exarg,
-    value::{expression::evaluator::AutoCommandSave, window},
+    value::{abi_types::AutoCommandSave, window},
 };
 use core::{
     ffi::{CStr, c_long},

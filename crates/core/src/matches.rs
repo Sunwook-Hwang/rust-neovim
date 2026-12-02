@@ -145,10 +145,6 @@ pub(crate) fn windows_host() -> *const value::window::WindowHost {
     (&raw const retired::reovim_window_host).cast()
 }
 #[inline(always)]
-pub(crate) fn evaluator_cursor() -> *const value::expression::evaluator::cursor::CursorHost {
-    (&raw const retired::reovim_cursor_builtin_host).cast()
-}
-#[inline(always)]
 pub(crate) fn conceal_scratch() -> *mut u8 {
     (&raw mut retired::conceal_scratch).cast()
 }

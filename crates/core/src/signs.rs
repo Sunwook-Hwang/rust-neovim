@@ -118,16 +118,6 @@ impl Host {
         describe
     }
     #[inline(always)]
-    pub(crate) fn expression(&self) -> *const value::expression::ExpressionHost {
-        (&raw const retired::reovim_expression_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn builtin_buffers(
-        &self,
-    ) -> *const value::expression::evaluator::buffer_builtins::BufferBuiltinHost {
-        (&raw const retired::reovim_buffer_builtin_host).cast()
-    }
-    #[inline(always)]
     pub(crate) fn windows(&self) -> *const value::window::WindowHost {
         (&raw const retired::reovim_window_host).cast()
     }

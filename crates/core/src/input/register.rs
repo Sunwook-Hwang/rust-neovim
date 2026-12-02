@@ -202,7 +202,7 @@ impl RegisterHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             crate::value::expression::evaluator::reovim_eval_to_string_eap(
-                (*m).evaluator(),
+                &raw const crate::value::expression::evaluator::reovim_evaluator_host,
                 source,
                 join,
                 ptr::null_mut(),

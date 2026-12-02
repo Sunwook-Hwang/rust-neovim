@@ -324,8 +324,7 @@ unsafe fn parse_number(
             };
             let expected = p.offset_from(start) as usize;
             if !frac.is_null() || !exp.is_null() {
-                let consumed = expression::reovim_string2float(
-                    (*crate::host_tables::evaluator()).expression(),
+                let consumed = crate::upcalls_l4_eval::reovim_upcall_l4e_e_string2float(
                     start,
                     ptr::addr_of_mut!(value.data.float),
                 );

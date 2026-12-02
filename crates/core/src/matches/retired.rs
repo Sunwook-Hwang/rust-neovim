@@ -19,7 +19,6 @@ pub(super) use crate::startup::globals_retired::{
     search_last_line,
 };
 pub(super) use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
-pub(super) use crate::value::expression::evaluator::cursor::cursor_funcs_retired::reovim_cursor_builtin_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 use crate::{value::Value, value::abi_types::Exarg};

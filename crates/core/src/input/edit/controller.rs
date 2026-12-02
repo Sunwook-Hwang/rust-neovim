@@ -130,7 +130,7 @@ pub(crate) unsafe fn set_variable(index: i32, value: *const u8, length: isize) {
     unsafe {
         let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
         crate::value::expression::evaluator::reovim_set_vim_var_string(
-            (*m).evaluator(),
+            &raw const crate::value::expression::evaluator::reovim_evaluator_host,
             index,
             value,
             length,

@@ -3,8 +3,8 @@
 //! live here. Every scalar host field is the value of the original C initializer on
 //! the build target (checked by `tests/storage_retired_undo_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-pub(super) use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::get_buf_arg;
 use super::{codec::Extmark, save::SaveHost, *};
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as get_buf_arg;
 use crate::value::Value;
 
 // Declarations mirror the C prototypes; other modules spell the same symbols with

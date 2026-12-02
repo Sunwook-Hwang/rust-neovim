@@ -7,13 +7,7 @@ use super::*;
 use core::ffi::{CStr, c_void};
 
 /// `EvalFuncData`: a union of pointers, passed by value to every builtin.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union Data {
-    pub float_func: unsafe extern "C" fn(f64) -> f64,
-    pub api_handler: *const c_void,
-    pub null: *const c_void,
-}
+pub use crate::value::abi_types::EvalFuncData as Data;
 
 /// `VimLFunc`.
 pub type Function = unsafe extern "C" fn(*mut Value, *mut Value, Data);

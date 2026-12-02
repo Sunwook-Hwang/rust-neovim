@@ -14,7 +14,7 @@ use crate::event::lifecycle::{
     leave::{reovim_getout, reovim_preserve_exit},
     reovim_event_init, reovim_event_teardown, reovim_os_exit,
 };
-use crate::value::expression::evaluator::CallbackReader;
+use crate::value::abi_types::CallbackReader;
 use core::ffi::{c_char, c_int, c_void};
 #[cfg(all(feature = "nvim-main", not(test)))]
 use core::mem::MaybeUninit;
@@ -581,14 +581,14 @@ unsafe fn set_vim_var_nr(idx: c_int, val: i64) {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(idx, val) }
 }
 unsafe fn set_vim_var_string(idx: c_int, val: *const c_char, len: isize) {
-    unsafe { crate::value::expression::evaluator::direct::set_vim_var_string(idx, val.cast(), len) }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(idx, val.cast(), len) }
 }
 unsafe fn get_vim_var_list(idx: c_int) -> *mut c_void {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_list(idx).cast() }
 }
 unsafe fn init_oldfiles_list() {
     unsafe {
-        crate::value::expression::evaluator::direct::set_vim_var_list(
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(
             VV_OLDFILES,
             crate::value::tv_list_alloc(0),
         )

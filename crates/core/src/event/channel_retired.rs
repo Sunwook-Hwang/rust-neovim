@@ -21,17 +21,13 @@ use super::{
     reovim_channel_channel_teardown, reovim_channel_channel_terminal_alloc,
     reovim_channel_on_channel_data, reovim_channel_on_job_stderr,
 };
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_encode_tv2json as retired_encode_tv2json;
 use crate::{
     allocation::Arena,
     ffi::libc_ext::{dup2, fcntl, freopen, stderr},
     script::api_object::{ApiArray as Array, ApiDict},
     startup::globals_retired,
-    value::{
-        Callback, Dict, Value,
-        expression::evaluator::{
-            CallbackReader as Reader, parser::encoding::retired::retired_encode_tv2json,
-        },
-    },
+    value::{Callback, Dict, Value, abi_types::CallbackReader as Reader},
 };
 use core::{ffi::c_void, ptr};
 

@@ -5,7 +5,7 @@ use super::{
     parser::{self, Fields},
     retired,
 };
-use crate::value::{self, Value, expression};
+use crate::value::{self, Value};
 use core::{ffi::c_void, ptr};
 const BUFFER_FORMAT: usize = 10824;
 const WINDOW_HISTORY: usize = 1000;
@@ -209,8 +209,7 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
         } else {
             (*to).context = ptr::null_mut();
         }
-        expression::reovim_callback_copy(
-            owner.expression(),
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(
             &raw mut (*to).callback,
             &raw mut (*from).callback,
         );

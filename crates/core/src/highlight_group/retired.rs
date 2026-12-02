@@ -50,7 +50,6 @@ pub(super) use crate::os_time::entry_os_delay as os_delay;
 
 use crate::ffi::libc_ext::{atoi, strtol};
 use crate::foundations::garray_retired::reovim_array_host;
-use crate::value::expression::evaluator::retired::hosts::reovim_message_host;
 
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
 use crate::ffi::libc_ext::strncasecmp;
@@ -3533,12 +3532,6 @@ impl GroupHost {
     #[inline(always)]
     pub(crate) fn name_arena(&self) -> *mut crate::allocation::Arena {
         &raw mut highlight_arena
-    }
-    #[inline(always)]
-    pub(crate) fn source_messages(
-        &self,
-    ) -> *const crate::value::expression::evaluator::message::MessageHost {
-        (&raw const reovim_message_host).cast()
     }
     #[inline(always)]
     pub(crate) fn error_texts(&self) -> *const *const u8 {

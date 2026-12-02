@@ -143,8 +143,7 @@ pub(crate) unsafe fn reovim_tag_function(
             .cast::<Position>();
         let mut returned = MaybeUninit::<Value>::uninit();
         let ret = returned.as_mut_ptr();
-        let called = value::expression::evaluator::reovim_callback_call(
-            &raw const super::retired::reovim_evaluator_host,
+        let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
             (*super::retired::curbuf_ptr())
                 .cast::<u8>()
                 .add(BUFFER_CALLBACK)

@@ -3588,13 +3588,7 @@ impl SearchHost {
     }
     #[inline]
     unsafe fn check_count_args(&self, args: *mut crate::value::Value) -> bool {
-        unsafe {
-            crate::value::expression::reovim_tv_check_for_nonnull_dict_arg(
-                (*crate::host_tables::evaluator()).expression(),
-                args,
-                0,
-            ) != 0
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, 0) != 0 }
     }
     #[inline]
     unsafe fn invalid_count_pos(&self, arg: *const u8) {

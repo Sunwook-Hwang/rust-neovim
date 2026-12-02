@@ -3,10 +3,7 @@ use super::{Context, StateHost, state::reovim_file_search_cleanup};
 use crate::allocation::reovim_xfree;
 use crate::paths::{Alpha, reovim_path_tail_sep, wildcard::reovim_path_adjust_slashes};
 use crate::text::{length, reovim_text_strlcpy};
-use crate::value::expression::evaluator::{
-    EvaluatorHost,
-    parser::{SavedEvent, reovim_get_v_event, reovim_restore_v_event},
-};
+use crate::value::abi_types::SavedEvent;
 use crate::value::{
     ValueHost, reovim_tv_dict_add_bool, reovim_tv_dict_add_str_len,
     reovim_tv_dict_set_keys_readonly,
@@ -22,7 +19,6 @@ use core::{
 pub(super) struct CdCfg {
     pub(super) state: *const StateHost,
     pub(super) values: *const ValueHost,
-    pub(super) evaluator: *const EvaluatorHost,
     pub(super) namebuf: *mut u8,
     pub(super) namecap: usize,
     pub(super) alpha: Alpha,
@@ -62,7 +58,7 @@ pub(super) unsafe fn reovim_file_search_cd_event(
         }
         CHANGING.store(true, Relaxed);
         let mut saved = MaybeUninit::<SavedEvent>::uninit();
-        let dict = reovim_get_v_event(h.evaluator, saved.as_mut_ptr());
+        let dict = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(saved.as_mut_ptr());
         let scope = match scope {
             0 => c"window",
             1 => c"tabpage",
@@ -108,7 +104,7 @@ pub(super) unsafe fn reovim_file_search_cd_event(
         let mut pattern = [0u8; 8];
         pattern[..matcher.count_bytes()].copy_from_slice(matcher.to_bytes());
         (h.apply)(event, pattern.as_mut_ptr(), dir);
-        reovim_restore_v_event(h.evaluator, dict, saved.as_mut_ptr());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(dict, saved.as_mut_ptr());
         CHANGING.store(false, Relaxed);
     }
 }

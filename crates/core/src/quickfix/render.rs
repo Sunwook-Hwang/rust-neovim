@@ -261,8 +261,7 @@ unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value:
             };
             let mut ret = core::mem::MaybeUninit::<Value>::uninit();
             *retired::textlock_ptr() += 1;
-            if value::expression::evaluator::reovim_callback_call(
-                &raw const retired::reovim_evaluator_host,
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
                 cb,
                 1,
                 &mut argument,

@@ -11,14 +11,13 @@ use crate::{
         reovim_upcall_l2s_ml_close_all, reovim_upcall_l2s_ml_close_notmod,
         reovim_upcall_l2s_ml_sync_all,
     },
-    upcalls_l4_eval::reovim_upcall_l4e_time_finish as time_finish,
-    value::{
-        expression::evaluator::{
-            gc::collect as garbage_collect, userfunc::invoke_all_defer_native as invoke_all_defer,
-        },
-        window::{
-            buf_set_changedtick_native as buf_set_changedtick, buf_valid_native as buf_valid,
-        },
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_e_gc_collect as garbage_collect,
+        reovim_upcall_l4e_e_invoke_all_defer as invoke_all_defer,
+        reovim_upcall_l4e_time_finish as time_finish,
+    },
+    value::window::{
+        buf_set_changedtick_native as buf_set_changedtick, buf_valid_native as buf_valid,
     },
 };
 use core::{

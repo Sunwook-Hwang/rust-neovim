@@ -23,6 +23,7 @@ pub(super) use crate::search::patterns::retired::{
 };
 pub(super) use crate::storage::memline::native::{ml_get, ml_get_pos};
 pub(super) use crate::text::vim_strsize;
+pub(super) use crate::value::expression::entry_tv_get_lnum as tv_get_lnum;
 pub(super) use crate::value::expression::text::retired::{
     entry_getdigits_int as getdigits_int, entry_getwhitecols_curline as getwhitecols_curline,
     entry_vim_is_idc as vim_isIDc, entry_vim_iswordc as vim_iswordc,
@@ -34,7 +35,6 @@ pub(super) use crate::value::indent::retired::{
     entry_get_sw_value as get_sw_value,
 };
 pub(super) use crate::value::mbyte::retired::{mb_prevptr, mb_strnicmp};
-pub(super) use crate::value::typval_retired::entry_tv_get_lnum as tv_get_lnum;
 pub(super) use native_get_c_indent as get_c_indent;
 
 #[inline]

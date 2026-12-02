@@ -189,7 +189,6 @@ pub(crate) unsafe fn reovim_tag_stack_get(w: *mut c_void, out: *mut Dict) {
 unsafe fn add_list(w: *mut c_void, list: *mut List) {
     unsafe {
         let v = &raw const super::retired::reovim_value_host;
-        let eval = &raw const super::retired::reovim_evaluator_host;
         let num_buf = super::retired::dict_number_buffer_ptr();
         let mut item = if list.is_null() {
             ptr::null_mut()
@@ -204,8 +203,7 @@ unsafe fn add_list(w: *mut c_void, list: *mut List) {
                 if !from.is_null() {
                     let mut pos = MaybeUninit::<Position>::uninit();
                     let mut file = MaybeUninit::<i32>::uninit();
-                    if value::expression::evaluator::reovim_list2fpos(
-                        eval,
+                    if crate::upcalls_l4_eval::reovim_upcall_l4e_e_list2fpos(
                         ptr::addr_of_mut!((*from).value),
                         pos.as_mut_ptr().cast(),
                         file.as_mut_ptr(),

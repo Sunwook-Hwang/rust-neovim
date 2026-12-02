@@ -4,7 +4,6 @@ use crate::ffi::libc_ext::fprintf;
 use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_put_eol as reovim_put_eol, reovim_upcall_l4e_put_line as reovim_put_line,
 };
-use crate::value::expression::reovim_tv_get_lnum;
 unsafe fn visual() {
     unsafe {
         let q = &retired::reovim_fold_query_host;
@@ -57,10 +56,7 @@ unsafe fn visual() {
 }
 unsafe fn closed(args: *mut c_void, result: *mut c_void, end: bool) {
     unsafe {
-        let line = reovim_tv_get_lnum(
-            (&raw const retired::reovim_expression_host).cast(),
-            args.cast(),
-        );
+        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
         let value = closed_fold(line).map_or(-1, |(first, last)| if end { last } else { first });
         field::<i64>(result, retired::TV_NUMBER).write(value.into());
     }
@@ -81,10 +77,7 @@ pub unsafe fn closed_fold(line: i32) -> Option<(i32, i32)> {
 }
 unsafe fn script_level(args: *mut c_void, result: *mut c_void) {
     unsafe {
-        let line = reovim_tv_get_lnum(
-            (&raw const retired::reovim_expression_host).cast(),
-            args.cast(),
-        );
+        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
         let q = &retired::reovim_fold_query_host;
         let c = &*q.control();
         let _tree = &*c.tree();

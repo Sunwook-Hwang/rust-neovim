@@ -44,12 +44,8 @@ pub(super) unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 
 #[inline]
 pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {
     unsafe {
-        crate::value::expression::evaluator::retired::eval_to_string(
-            arg.cast(),
-            convert,
-            use_sandbox,
-        )
-        .cast()
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_to_string(arg.cast(), convert, use_sandbox)
+            .cast()
     }
 }
 

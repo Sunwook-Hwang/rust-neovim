@@ -14,7 +14,11 @@ use crate::{
     shada::shada_read_everything,
     syntax::direct::syn_maybe_enable,
     upcalls::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
-    upcalls_l4_eval::reovim_upcall_l4e_load_plugins as load_plugins,
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_e_eval_has_provider as eval_has_provider,
+        reovim_upcall_l4e_e_set_reg_var as set_reg_var,
+        reovim_upcall_l4e_load_plugins as load_plugins,
+    },
     upcalls_l4_eval::{
         reovim_upcall_l4e_filetype_maybe_enable as filetype_maybe_enable,
         reovim_upcall_l4e_filetype_plugin_enable as filetype_plugin_enable,
@@ -39,10 +43,7 @@ use crate::{
         reovim_upcall_l6u_cl_run as ui_client_run,
         reovim_upcall_l6u_cl_start_server as ui_client_start_server,
     },
-    value::{
-        expression::evaluator::{parser::direct::set_reg_var, provider::direct::eval_has_provider},
-        window::frame::direct::{do_autochdir, win_init_size, win_new_screensize},
-    },
+    value::window::frame::direct::{do_autochdir, win_init_size, win_new_screensize},
 };
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
@@ -52,7 +53,7 @@ type Window = *mut c_void;
 
 use crate::options::option_retired::{c_set_init_2 as set_init_2, c_set_init_3 as set_init_3};
 use crate::upcalls_l2::reovim_upcall_l2_shorten_fnames as shorten_fnames;
-use crate::value::expression::evaluator::retired::set_argv_var;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_argv_var as set_argv_var;
 
 const EDIT_STDIN: i32 = 2;
 const EDIT_QF: i32 = 4;

@@ -2,13 +2,7 @@
 use super::{retired, *};
 use crate::{
     decoration::{self, ApiData, ApiError, ApiObject, DecorationHost, NativeVec, VirtChunk},
-    value::{
-        Value,
-        expression::{
-            evaluator::{self, EvaluatorHost, parser},
-            reovim_tv_get_lnum,
-        },
-    },
+    value::Value,
 };
 #[repr(C)]
 pub struct TextState {
@@ -32,9 +26,6 @@ unsafe fn tree() -> &'static Host {
 }
 unsafe fn window() -> *mut c_void {
     unsafe { *(*query().control()).current() }
-}
-unsafe fn evaluator_host() -> *const EvaluatorHost {
-    (&raw const retired::reovim_evaluator_host).cast()
 }
 unsafe fn decorations_host() -> *const DecorationHost {
     (&raw const retired::reovim_decoration_host).cast()
@@ -169,8 +160,7 @@ pub(super) unsafe fn get_text(
             dashes[level as usize] = 0;
             retired::reovim_fold_native_set_number(retired::VV_FOLDSTART, first as i64);
             retired::reovim_fold_native_set_number(retired::VV_FOLDEND, last as i64);
-            evaluator::reovim_set_vim_var_string(
-                evaluator_host(),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                 retired::VV_FOLDDASHES,
                 dashes.as_ptr(),
                 level as isize,
@@ -192,7 +182,10 @@ pub(super) unsafe fn get_text(
                     kind: 0,
                     data: ApiData { integer: 0 },
                 };
-                parser::reovim_eval_foldtext(evaluator_host(), w, ptr::addr_of_mut!(object).cast());
+                crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_foldtext(
+                    w,
+                    ptr::addr_of_mut!(object).cast(),
+                );
                 if object.kind == 5 {
                     let mut error = ApiError {
                         kind: -1,
@@ -232,8 +225,7 @@ pub(super) unsafe fn get_text(
             }
             (*state).line = first;
             (*state).window = w;
-            evaluator::reovim_set_vim_var_string(
-                evaluator_host(),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                 retired::VV_FOLDDASHES,
                 ptr::null(),
                 -1,
@@ -339,7 +331,7 @@ pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
             return;
         }
         (*state).entered = true;
-        let n = reovim_tv_get_lnum((*evaluator_host()).expression(), args).max(0);
+        let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
         let info = reovim_fold_info(window(), n, query());
         if info.lines > 0 {
             let mut buf = [0u8; 51];

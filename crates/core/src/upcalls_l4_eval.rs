@@ -1,5 +1,9 @@
 //! Link-time downcalls from L0-L3 into L4 `eval` (C6b).
-use crate::value::abi_types::{CommandExprAst, Exarg, Replacement, SavedEvent};
+use crate::value::abi_types::{
+    CommandExprAst, Exarg, OptionValue, Replacement, SavedEvent, ScriptContext,
+};
+type Cb = crate::value::Callback;
+type Tv = crate::value::Value;
 use core::ffi::c_void;
 type B = bool;
 type N = i32;
@@ -367,4 +371,115 @@ unsafe extern "C-unwind" {
         b: *mut crate::value::Value,
         c: U,
     ) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_cb_copy(a: *mut Cb, b: *mut Cb);
+    pub(crate) fn reovim_upcall_l4e_e_cb_free(a: *mut Cb);
+    pub(crate) fn reovim_upcall_l4e_e_cb_put(a: *mut Cb, b: *mut Tv);
+    pub(crate) fn reovim_upcall_l4e_e_cb_to_string(a: *mut Cb, b: V) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_e_cb_call(a: *mut Cb, b: N, c: *mut Tv, d: *mut Tv) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_cb_from_tv(a: *mut Cb, b: *const Tv) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_cb_set_ref(a: *mut Cb, b: N, c: *mut V, d: *mut V) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_string2float(a: U, b: *mut f64) -> usize;
+    pub(crate) fn reovim_upcall_l4e_e_tv_check_dict(a: *const Tv, b: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_tv_check_nonempty_str(a: *const Tv, b: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_tv_check_nonnull_dict(a: *const Tv, b: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_tv_check_str(a: *const Tv, b: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_tv_check_str_or_nr(a: *const Tv) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_tv_dict_watcher_free(a: V);
+    pub(crate) fn reovim_upcall_l4e_e_tv_dict_watcher_notify(
+        a: *mut crate::value::Dict,
+        b: U,
+        c: *mut Tv,
+        d: *mut Tv,
+    );
+    pub(crate) fn reovim_upcall_l4e_e_tv_get_lnum(a: *const Tv) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_tv_get_lnum_buf(a: *const Tv, b: CV) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_eval_expr_tv(
+        a: *const Tv,
+        b: B,
+        c: *mut Tv,
+        d: N,
+        e: *mut Tv,
+    ) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_func_equal(a: *mut Tv, b: *mut Tv, c: B) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_init_var_dict(
+        a: *mut crate::value::Dict,
+        b: *mut crate::value::DictItem,
+        c: N,
+    );
+    pub(crate) fn reovim_upcall_l4e_e_list2fpos(
+        a: *mut Tv,
+        b: *mut crate::value::mbyte::Position,
+        c: *mut N,
+        d: *mut N,
+        e: B,
+    ) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_optval_as_tv(a: OptionValue, b: B) -> Tv;
+    pub(crate) fn reovim_upcall_l4e_e_partial_unref(a: V);
+    pub(crate) fn reovim_upcall_l4e_e_partial_name(a: CV) -> U;
+    pub(crate) fn reovim_upcall_l4e_e_prepare_vimvar(a: N, b: *mut Tv);
+    pub(crate) fn reovim_upcall_l4e_e_restore_vimvar(a: N, b: *const Tv);
+    pub(crate) fn reovim_upcall_l4e_e_set_vim_var_list(a: N, b: *mut crate::value::List);
+    pub(crate) fn reovim_upcall_l4e_e_skip_expr(a: *mut *mut u8, b: V) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_valid_varname(a: U) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_call_func_retlist(a: CV, b: N, c: V) -> V;
+    pub(crate) fn reovim_upcall_l4e_e_call_func_retstr(a: CV, b: N, c: V) -> V;
+    pub(crate) fn reovim_upcall_l4e_e_call_func(
+        a: U,
+        b: N,
+        c: *mut Tv,
+        d: N,
+        e: *mut Tv,
+        f: V,
+    ) -> N;
+    #[cfg(feature = "exitfree")]
+    #[cfg(feature = "exitfree")]
+    pub(crate) fn reovim_upcall_l4e_e_eval_clear();
+    pub(crate) fn reovim_upcall_l4e_e_eval_expr(a: V, b: V) -> V;
+    pub(crate) fn reovim_upcall_l4e_e_eval_foldexpr(a: CV, b: V) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_eval_foldtext(a: CV, b: V);
+    pub(crate) fn reovim_upcall_l4e_e_eval_has_provider(a: U, b: B) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_eval_init();
+    pub(crate) fn reovim_upcall_l4e_e_eval_to_string(a: V, b: B, c: B) -> V;
+    pub(crate) fn reovim_upcall_l4e_e_eval_to_string_safe(a: V, b: B, c: B) -> V;
+    pub(crate) fn reovim_upcall_l4e_e_get_echo_hl_id() -> N;
+    pub(crate) fn reovim_upcall_l4e_e_last_set_msg(a: ScriptContext);
+    pub(crate) fn reovim_upcall_l4e_e_set_argv_var(a: V, b: N);
+    pub(crate) fn reovim_upcall_l4e_e_set_context_for_expr(a: V, b: V, c: N);
+    pub(crate) fn reovim_upcall_l4e_e_timer_teardown();
+    pub(crate) fn reovim_upcall_l4e_e_get_copy_id() -> N;
+    pub(crate) fn reovim_upcall_l4e_e_gc_collect(a: B) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_gc_item(a: *mut Tv, b: N, c: V, d: V) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_set_ref_in_ht(
+        a: *mut crate::hashtab::HashTable,
+        b: N,
+        c: V,
+    ) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_set_ref_in_list_items(
+        a: *mut crate::value::List,
+        b: N,
+        c: V,
+    ) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_var_flavour(a: U) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_var_set_global(a: U, b: Tv);
+    pub(crate) fn reovim_upcall_l4e_e_set_reg_var(a: N);
+    pub(crate) fn reovim_upcall_l4e_e_get_globvar_ht() -> *mut crate::hashtab::HashTable;
+    pub(crate) fn reovim_upcall_l4e_e_encode_tv2json(a: *mut Tv, b: *mut usize) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_e_dump_userfunc_stats();
+    pub(crate) fn reovim_upcall_l4e_e_invoke_all_defer();
+    pub(crate) fn reovim_upcall_l4e_e_user_add_defer(a: *mut u8, b: N, c: *mut Tv);
+    pub(crate) fn reovim_upcall_l4e_e_user_can_add_defer() -> B;
+    pub(crate) fn reovim_upcall_l4e_e_user_get_scriptlocal_funcname(a: *mut u8) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_e_func_ref(a: *mut u8);
+    pub(crate) fn reovim_upcall_l4e_e_func_unref(a: *mut u8);
+    pub(crate) fn reovim_upcall_l4e_e_save_funccal(a: V);
+    pub(crate) fn reovim_upcall_l4e_e_restore_funccal();
+    pub(crate) fn reovim_upcall_l4e_e_get_buf_arg(a: *mut Tv) -> V;
+    pub(crate) fn reovim_upcall_l4e_e_tv_get_buf(a: *mut Tv, b: N) -> V;
+    pub(crate) fn reovim_upcall_l4e_e_tv_get_buf_from_arg(a: *mut Tv) -> V;
+    pub(crate) fn reovim_upcall_l4e_e_get_optional_window(a: *mut Tv, b: N) -> *mut u8;
+    pub(crate) fn reovim_upcall_l4e_e_execute_common(a: *mut Tv, b: *mut Tv, c: N);
+    pub(crate) fn reovim_upcall_l4e_e_eexe_mod_op(a: *mut Tv, b: *mut Tv, c: U) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_value_check_lock(a: N, b: U, c: usize) -> B;
+    pub(crate) fn reovim_upcall_l4e_e_tv_check_blob(a: *const Tv, b: N) -> N;
+    pub(crate) fn reovim_upcall_l4e_e_tv_check_list(a: *const Tv, b: N) -> N;
 }

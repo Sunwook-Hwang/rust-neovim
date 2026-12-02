@@ -48,12 +48,12 @@ use crate::value::cindent::retired::native_in_cinkeys as in_cinkeys;
 pub(super) use crate::value::cindent::retired::{
     native_cindent_on as cindent_on, native_do_c_expr_indent as do_c_expr_indent,
 };
+use crate::value::expression::entry_tv_get_lnum as tv_get_lnum;
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
 pub(super) use crate::value::expression::text::retired::entry_byte2cells as byte2cells;
 use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
 use crate::value::operators::retired::shift_line;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
-use crate::value::typval_retired::entry_tv_get_lnum as tv_get_lnum;
 
 #[inline]
 pub(super) unsafe fn eval_to_number(expr: *mut u8, simple: bool) -> i64 {

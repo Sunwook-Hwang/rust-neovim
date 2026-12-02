@@ -149,7 +149,7 @@ impl BufferHost {
         unsafe {
             let m = crate::input::input_hf::messages();
             crate::value::expression::evaluator::gc::reovim_gc_collect(
-                (*(*m).evaluator()).gc(),
+                crate::value::expression::evaluator::reovim_evaluator_host.gc(),
                 testing,
             )
         }

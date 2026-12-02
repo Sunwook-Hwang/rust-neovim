@@ -7,7 +7,7 @@ use crate::paths::{path_tail, path_tail_with_sep};
 use crate::text::{
     reovim_text_skiptowhite, reovim_text_skipwhite, reovim_text_strlcat, reovim_text_strlcpy,
 };
-use crate::value::{expression::evaluator::reovim_set_vim_var_string, window::reovim_maketitle};
+use crate::value::window::reovim_maketitle;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -161,11 +161,18 @@ unsafe fn get_mess_env() -> *mut u8 {
 /// Updates `v:ctype`, `v:lang`, `v:lc_time`, and `v:collate` per Neovim's `set_lang_var`.
 pub unsafe extern "C" fn set_lang_var() {
     unsafe {
-        let eval = &raw const crate::value::expression::evaluator::reovim_evaluator_host;
-        reovim_set_vim_var_string(eval, VV_CTYPE, get_locale_val(LC_CTYPE), -1);
-        reovim_set_vim_var_string(eval, VV_LANG, get_mess_env(), -1);
-        reovim_set_vim_var_string(eval, VV_LC_TIME, get_locale_val(LC_TIME), -1);
-        reovim_set_vim_var_string(eval, VV_COLLATE, get_locale_val(LC_COLLATE), -1);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_CTYPE, get_locale_val(LC_CTYPE), -1);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_LANG, get_mess_env(), -1);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+            VV_LC_TIME,
+            get_locale_val(LC_TIME),
+            -1,
+        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+            VV_COLLATE,
+            get_locale_val(LC_COLLATE),
+            -1,
+        );
     }
 }
 

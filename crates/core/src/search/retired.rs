@@ -8,7 +8,7 @@ use super::*;
 use crate::startup::globals_retired as globals;
 use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as dn_check_cursor;
 use crate::value::Value;
-use crate::value::expression::evaluator::funcs_retired::Data;
+use crate::value::abi_types::EvalFuncData as Data;
 use crate::value::mbyte::Position;
 // passb-adapter:check_cursor
 #[inline]

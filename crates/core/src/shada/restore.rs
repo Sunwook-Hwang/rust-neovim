@@ -17,7 +17,11 @@ use crate::{
     options::magic_isset,
     os_time::reovim_os_time as os_time,
     regex::direct::regtilde,
-    upcalls_l4_eval::reovim_upcall_l4e_set_no_hlsearch as set_no_hlsearch,
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_e_var_set_global as var_set_global,
+        reovim_upcall_l4e_set_no_hlsearch as set_no_hlsearch,
+        reovim_upcall_l4e_v_get_list as get_vim_var_list,
+    },
     upcalls_l5_input::{
         reovim_upcall_l5i_h_clr as clr_history,
         reovim_upcall_l5i_h_get_array as hist_get_array_raw,
@@ -28,9 +32,6 @@ use crate::{
     value::{
         List,
         abi_types::{ExtendedMark, Mark as EditorMark, MarkView as View},
-        expression::evaluator::{
-            parser::direct::var_set_global, reovim_set_vim_var_list, vars::get_vim_var_list,
-        },
         mbyte::Position,
         reovim_tv_list_alloc, tv_list_append_allocated_string,
         window::{frame::direct::buflist_setfpos, reovim_buflist_new},
@@ -64,7 +65,6 @@ use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_sub_get_replacement as retired_sub_get_replacement,
     reovim_upcall_l4e_sub_set_replacement as retired_sub_set_replacement,
 };
-use crate::value::expression::evaluator::reovim_evaluator_host;
 use crate::value::typval_retired::reovim_value_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST;
 unsafe fn get_search_pattern(p: *mut Pattern) {
@@ -536,7 +536,10 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
         }
         if state.get_old && (state.oldfiles.is_null() || state.force) {
             state.oldfiles = reovim_tv_list_alloc(&raw const reovim_value_host, -1);
-            reovim_set_vim_var_list(&raw const reovim_evaluator_host, h.oldfiles, state.oldfiles);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_set_vim_var_list(
+                h.oldfiles,
+                state.oldfiles,
+            );
         }
         loop {
             let mut e = MaybeUninit::uninit();

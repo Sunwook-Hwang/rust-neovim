@@ -66,7 +66,7 @@ pub(super) const ERANGE_VAL: i32 = 34;
 #[cfg(not(target_os = "macos"))]
 pub(super) const ERANGE_VAL: i32 = 34;
 
-pub(super) static mut G_CHARTAB: [u8; 256] = [0; 256];
+pub(super) use crate::value::abi_types::G_CHARTAB;
 pub(super) static mut CHARTAB_INITIALIZED: bool = false;
 pub(super) static mut TRANSCHAR_CHARBUF: [u8; 11] = [0; 11];
 

@@ -6,8 +6,7 @@ use super::{
     registry,
 };
 use crate::{
-    script::api_object::ApiObject, value::abi_types::SavedRedo,
-    value::expression::evaluator::userfunc::SavedCall,
+    script::api_object::ApiObject, value::abi_types::SavedCall, value::abi_types::SavedRedo,
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
@@ -235,7 +234,7 @@ pub(super) unsafe fn apply(
                 super::retired::prof_child_enter(wait.as_mut_ptr());
             }
             let mut call = MaybeUninit::<SavedCall>::uninit();
-            super::retired::save_funccal(call.as_mut_ptr());
+            super::retired::save_funccal(call.as_mut_ptr().cast());
             let mut redo = MaybeUninit::<SavedRedo>::uninit();
             let mut saved_redo = false;
             if !*BUSY {

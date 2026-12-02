@@ -1748,7 +1748,7 @@ impl WindowHost {
     // --- Pass-2 collapsed callbacks ---
     #[inline]
     pub(crate) unsafe fn check_dict(&self, args: *const Value, idx: i32) -> i32 {
-        unsafe { crate::value::typval_retired::entry_tv_check_for_nonnull_dict_arg(args, idx) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, idx) }
     }
     #[inline]
     pub(crate) unsafe fn conceal_line(&self, w: *mut c_void, line: i32) -> bool {
@@ -1820,12 +1820,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn init_vars(&self, d: *mut Dict, v: *mut c_void) {
         unsafe {
-            crate::value::expression::evaluator::reovim_init_var_dict(
-                crate::host_tables::evaluator(),
-                d,
-                v.cast(),
-                1,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(d, v.cast(), 1);
         }
     }
     #[inline]
@@ -1935,10 +1930,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn free_callback(&self, cb: *mut c_void) {
         unsafe {
-            crate::value::expression::reovim_callback_free(
-                (*opt_host()).completion_expression(),
-                cb.cast(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb.cast());
         }
     }
     #[inline]

@@ -23,13 +23,7 @@ use crate::{
     terminal::{reovim_terminal_receive, reovim_terminal_set_state},
     value::{
         self, Callback, Dict, List, Payload, Value,
-        expression::{
-            self,
-            evaluator::{
-                self, CallbackReader as Reader,
-                parser::{self, SavedEvent},
-            },
-        },
+        abi_types::{CallbackReader as Reader, SavedEvent},
     },
 };
 use core::{
@@ -102,13 +96,7 @@ pub(crate) mod channel_hf {
         garray::ArrayHost,
         maps::Map,
         startup::globals_retired,
-        value::{
-            Callback, ValueHost,
-            expression::{
-                ExpressionHost,
-                evaluator::{EvaluatorHost, retired::hosts::reovim_expression_host},
-            },
-        },
+        value::{Callback, ValueHost},
     };
     use core::ffi::c_void;
     #[inline(always)]
@@ -122,14 +110,6 @@ pub(crate) mod channel_hf {
     #[inline(always)]
     pub(crate) fn values() -> *const ValueHost {
         &raw const crate::value::typval_retired::reovim_value_host
-    }
-    #[inline(always)]
-    pub(crate) fn expression() -> *const ExpressionHost {
-        (&raw const reovim_expression_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn evaluator() -> *const EvaluatorHost {
-        &raw const crate::value::expression::evaluator::reovim_evaluator_host
     }
     #[inline(always)]
     pub(crate) fn rpc() -> *const rpc::Host {
@@ -401,10 +381,7 @@ pub(crate) unsafe fn decref(ch: Channel, h: &Host) {
 }
 unsafe fn reader_free(r: *mut Reader, _h: &Host) {
     unsafe {
-        expression::reovim_callback_free(
-            channel_hf::expression(),
-            ptr::addr_of_mut!((*r).callback),
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ptr::addr_of_mut!((*r).callback));
         garray::reovim_ga_clear(channel_hf::array(), ptr::addr_of_mut!((*r).buffer));
     }
 }
@@ -429,10 +406,7 @@ unsafe fn destroy(ch: Channel, h: &Host) {
         }
         reader_free(reader(ch, DATA_READER), h);
         reader_free(reader(ch, ERR_READER), h);
-        expression::reovim_callback_free(
-            channel_hf::expression(),
-            ch.byte_add(EXIT_CALLBACK).cast(),
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ch.byte_add(EXIT_CALLBACK).cast());
         q::reovim_multiqueue_free(read(ch, EVENTS_OFFSET), channel_hf::allocation());
         reovim_xfree(ch, channel_hf::allocation());
     }
@@ -596,7 +570,7 @@ unsafe fn free_all(h: &Host) {
             i += 1;
         }
         maps::reovim_map_destroy(channel_hf::channels(), channel_hf::array());
-        expression::reovim_callback_free(channel_hf::expression(), channel_hf::print_callback());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(channel_hf::print_callback());
     }
 }
 unsafe fn init(h: &Host) {
@@ -726,7 +700,7 @@ unsafe fn buffer_list(bytes: *const u8, len: usize, _h: &Host) -> *mut List {
         let list = value::reovim_tv_list_alloc(channel_hf::values(), LIST_LEN);
         value::reovim_tv_list_append_string(channel_hf::values(), list, c"".as_ptr().cast(), 0);
         if len > 0 {
-            parser::reovim_encode_list_write(channel_hf::evaluator(), list.cast(), bytes, len);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_encode_list_write(list.cast(), bytes, len);
         }
         list
     }
@@ -930,8 +904,7 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader, h: &Host) {
         }
         argv[2].kind = 2;
         let mut ret = value();
-        evaluator::reovim_callback_call(
-            channel_hf::evaluator(),
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
             callback,
             3,
             argv.as_mut_ptr(),
@@ -1064,7 +1037,7 @@ unsafe fn info_event(argv: *mut *mut c_void, h: &Host) {
         let ch = *argv;
         let event = *argv.add(1) as isize as i32;
         let mut saved = mem::MaybeUninit::<SavedEvent>::uninit();
-        let v = parser::reovim_get_v_event(channel_hf::evaluator(), saved.as_mut_ptr());
+        let v = crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(saved.as_mut_ptr());
         let mut arena = arena();
         let info = info(read(ch, ID), &mut arena, h);
         let mut tv = value();
@@ -1085,7 +1058,7 @@ unsafe fn info_event(argv: *mut *mut c_void, h: &Host) {
             true,
             *channel_hf::curbuf(),
         );
-        parser::reovim_restore_v_event(channel_hf::evaluator(), v, saved.as_mut_ptr());
+        crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(v, saved.as_mut_ptr());
         reovim_arena_mem_free(
             reovim_arena_finish(&mut arena, channel_hf::allocation()),
             channel_hf::allocation(),

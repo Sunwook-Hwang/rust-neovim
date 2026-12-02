@@ -1,6 +1,6 @@
 //! Sign Vimscript controllers connect Native argument ownership to Rust sign state.
 use super::*;
-use crate::value::{Value, expression};
+use crate::value::Value;
 const UNKNOWN: i32 = 0;
 const LIST: i32 = 4;
 const DICT: i32 = 5;
@@ -27,13 +27,13 @@ unsafe fn find(dict: *const Dict, key: &CStr, h: &Host) -> *mut Value {
         }
     }
 }
-unsafe fn buffer(tv: *mut Value, h: &Host) -> *mut c_void {
-    unsafe { expression::evaluator::buffer_builtins::reovim_get_buf_arg(h.builtin_buffers(), tv) }
+unsafe fn buffer(tv: *mut Value, _h: &Host) -> *mut c_void {
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg(tv) }
 }
-unsafe fn optional_dict(args: *const Value, index: usize, h: &Host) -> bool {
+unsafe fn optional_dict(args: *const Value, index: usize, _h: &Host) -> bool {
     unsafe {
         (*args.add(index)).kind == UNKNOWN
-            || expression::reovim_tv_check_for_dict_arg(h.expression(), args, index as i32) != 0
+            || crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args, index as i32) != 0
     }
 }
 unsafe fn return_list(ret: *mut Value, len: i32, h: &Host) -> *mut List {
@@ -97,13 +97,13 @@ pub(super) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value, h: &Hos
                 return;
             }
             if (*args.add(1)).kind != UNKNOWN {
-                if expression::reovim_tv_check_for_nonnull_dict_arg(h.expression(), args, 1) == 0 {
+                if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, 1) == 0 {
                     return;
                 }
                 let dict = (*args.add(1)).data.dict;
                 let v = find(dict, c"lnum", h);
                 if !v.is_null() {
-                    line = expression::reovim_tv_get_lnum(h.expression(), v);
+                    line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(v);
                     if line <= 0 {
                         return;
                     }
@@ -216,7 +216,7 @@ pub(super) unsafe fn sign_place_from_dict(
         let mut line = 0;
         let tv = find(dict, c"lnum", h);
         if !tv.is_null() {
-            line = expression::reovim_tv_get_lnum(h.expression(), tv);
+            line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(tv);
             if line <= 0 {
                 report_sign_error(4, ptr::null(), h);
                 return -1;
@@ -243,7 +243,7 @@ pub(super) unsafe fn f_sign_place(args: *mut Value, ret: *mut Value, h: &Host) {
         (*ret).data.number = -1;
         let mut dict = ptr::null_mut();
         if (*args.add(4)).kind != UNKNOWN {
-            if expression::reovim_tv_check_for_nonnull_dict_arg(h.expression(), args, 4) == 0 {
+            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, 4) == 0 {
                 return;
             }
             dict = (*args.add(4)).data.dict;
@@ -354,7 +354,7 @@ pub(super) unsafe fn sign_unplace_from_dict(
 pub(super) unsafe fn f_sign_unplace(args: *mut Value, ret: *mut Value, h: &Host) {
     unsafe {
         (*ret).data.number = -1;
-        if expression::reovim_tv_check_for_string_arg(h.expression(), args, 0) == 0
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0
             || !optional_dict(args, 1, h)
         {
             return;

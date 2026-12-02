@@ -21,9 +21,6 @@ pub(super) use crate::paths::file_search::{find_file_in_path_option, vim_findfil
 pub(super) use crate::paths::retired::entry_simplify_filename as simplify_filename;
 use crate::runtime::retired::c_script_is_lua as script_is_lua;
 use crate::runtime_rs::uv::error::UvError;
-pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
-pub(super) use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
-pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 pub(super) use crate::value::typval_retired::{reovim_value_control_host, reovim_value_host};
 pub(super) use crate::value::window::reovim_window_host;
 

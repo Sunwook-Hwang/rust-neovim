@@ -4,7 +4,7 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::*;
-use crate::value::expression::evaluator::funcs_retired::Data;
+use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     grapheme,
     render::{

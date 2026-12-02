@@ -784,7 +784,7 @@ unsafe fn buf_set_changedtick(_h: &WindowHost, buffer: *mut c_void, tick: i64) {
         let queue = ptr::addr_of_mut!((*dictionary).watchers);
         if (*queue).next != queue {
             *field::<i32>(buffer, crate::value::window::BUFFER_LOCKED) += 1;
-            crate::value::typval_retired::entry_tv_dict_watcher_notify(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(
                 dictionary,
                 field::<u8>(buffer, super::BUFFER_TICK_KEY),
                 value,

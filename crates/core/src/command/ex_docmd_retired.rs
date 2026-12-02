@@ -523,10 +523,10 @@ pub(super) unsafe extern "C-unwind" fn msg_make(arg: *const u8) {
 }
 use crate::options::option_retired::c_option_set_callback_func as option_set_callback_func;
 use crate::runtime::retired::c_estack_sfile as estack_sfile;
+use crate::value::expression::entry_callback_free as callback_free;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 pub(super) use crate::value::expression::evaluator::userfunc::retired::entry_get_scriptlocal_funcname as get_scriptlocal_funcname;
 use crate::value::fs::retired::entry_modify_fname as modify_fname;
-use crate::value::typval_retired::entry_callback_free as callback_free;
 #[inline]
 pub(super) unsafe extern "C-unwind" fn verbose_enter_scroll() {
     unsafe {

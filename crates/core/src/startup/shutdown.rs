@@ -78,7 +78,8 @@ use crate::{
     },
     tag::resources::reovim_tag_free_all as free_tag_stuff,
     upcalls_l4_eval::{
-        reovim_upcall_l4e_alist_clear as alist_clear, reovim_upcall_l4e_ex_comclear as ex_comclear,
+        reovim_upcall_l4e_alist_clear as alist_clear, reovim_upcall_l4e_e_eval_clear as eval_clear,
+        reovim_upcall_l4e_ex_comclear as ex_comclear,
     },
     upcalls_l4_eval::{
         reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
@@ -99,10 +100,7 @@ use crate::{
     },
     upcalls_l6_ui::{reovim_upcall_l6u_cl_free_all_mem, reovim_upcall_l6u_free_all_mem},
     value::abi_types::Replacement,
-    value::{
-        context::ctx_free_all, expression::evaluator::retired::eval_clear,
-        window::eval_retired::REOVIM_WINDOW_HOST,
-    },
+    value::{context::ctx_free_all, window::eval_retired::REOVIM_WINDOW_HOST},
 };
 
 #[cfg(feature = "exitfree")]

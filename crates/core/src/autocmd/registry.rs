@@ -4,7 +4,6 @@ use crate::{
     maps::{self, Map},
     script::api_object::ApiString,
     value::abi_types::{Command, Commands},
-    value::expression::{self, ExpressionHost},
 };
 use core::ptr;
 /// Drops one reference to `pat` and frees it with its text and cached name
@@ -35,7 +34,7 @@ pub(super) unsafe fn release(ac: *mut Command) {
             (*ARRAYS).free((*ac).command.cast());
             (*ac).command = ptr::null_mut();
         } else {
-            expression::reovim_callback_free(EXPRESSION, ptr::addr_of_mut!((*ac).callback));
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(ptr::addr_of_mut!((*ac).callback));
         }
         (*ARRAYS).free((*ac).desc.cast());
         (*ac).desc = ptr::null_mut();
@@ -118,7 +117,7 @@ export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {
 });
 export!(reovim_autocmd_handler_string, (ac:*mut Command) -> *mut u8,|| {
     if (*ac).command.is_null() {
-        expression::reovim_callback_to_string(EXPRESSION,ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_to_string(ptr::addr_of_mut!((*ac).callback),ptr::null_mut())
     } else {
         let length=string_len((*ac).command)+1;
         let result=(*ARRAYS).alloc(length).cast::<u8>();
@@ -189,9 +188,6 @@ pub(crate) const NEED_CLEAN: *mut bool = &raw mut crate::autocmd::retired::au_ne
 /// `&reovim_array_host`
 pub(crate) const ARRAYS: *const ArrayHost =
     &raw const crate::foundations::garray_retired::reovim_array_host;
-/// `&reovim_expression_host`
-pub(crate) const EXPRESSION: *const ExpressionHost =
-    (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host).cast();
 /// `&map_augroup_name_to_id`
 pub(crate) const NAMES: *mut Map = &raw mut crate::autocmd::retired::map_augroup_name_to_id;
 /// `&map_augroup_id_to_name`

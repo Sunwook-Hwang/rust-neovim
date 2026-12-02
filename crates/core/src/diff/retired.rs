@@ -12,7 +12,7 @@ use super::{
     update::{self, Update},
     windows::{self, SavedOptions},
 };
-use crate::value::expression::evaluator::funcs_retired::Data;
+use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     options::{OptionHost, field, option_variable},
     storage::memfile,

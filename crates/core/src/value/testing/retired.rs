@@ -20,12 +20,14 @@ pub(super) use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_str as get_vim_var_str, entry_get_vim_var_tv as get_vim_var_tv,
     entry_set_vim_var_string as set_vim_var_string, reovim_evaluator_host,
 };
-pub(super) use crate::value::typval_retired::{
+pub(super) use crate::value::expression::{
     entry_tv_check_for_float_or_nr_arg as tv_check_for_float_or_nr_arg,
+    entry_tv_check_for_string_or_number_arg as tv_check_for_string_or_number_arg,
+};
+pub(super) use crate::value::typval_retired::{
     entry_tv_check_for_opt_number_arg as tv_check_for_opt_number_arg,
     entry_tv_check_for_opt_string_arg as tv_check_for_opt_string_arg,
     entry_tv_check_for_opt_string_or_list_arg as tv_check_for_opt_string_or_list_arg,
-    entry_tv_check_for_string_or_number_arg as tv_check_for_string_or_number_arg,
     entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
 };
 

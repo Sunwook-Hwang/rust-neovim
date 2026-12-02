@@ -2448,16 +2448,7 @@ evaluation!(get_copyID, reovim_get_copyID, (_e: *const EvaluatorHost) -> i32, {
         .fetch_add(2, std::sync::atomic::Ordering::Relaxed)
         .wrapping_add(2)
 });
-#[repr(C)]
-pub struct CallbackReader {
-    pub(crate) callback: Callback,
-    pub(crate) dict: *mut Dict,
-    pub(crate) buffer: GArray,
-    pub(crate) eof: bool,
-    pub(crate) buffered: bool,
-    pub(crate) forward_error: bool,
-    pub(crate) kind: *const u8,
-}
+pub use crate::value::abi_types::CallbackReader;
 evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e: *const EvaluatorHost, callback: *mut Callback, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
     // SAFETY: only partial callbacks carry a GC value; Lua remains the original impossible branch.
     unsafe {
@@ -3377,25 +3368,7 @@ evaluation!(do_lock_var, reovim_do_lock_var, (e: *const EvaluatorHost, value: *m
         1
     }
 });
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct NativeString {
-    data: *mut u8,
-    len: usize,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union OptionData {
-    boolean: i32,
-    number: i64,
-    string: NativeString,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OptionValue {
-    kind: i32,
-    data: OptionData,
-}
+pub use crate::value::abi_types::{NativeString, OptionData, OptionValue};
 evaluation!(tv_to_optval, reovim_tv_to_optval, (e: *const EvaluatorHost, tv: *mut Value, index: i32, option: *const u8, error: *mut bool) -> OptionValue, {
     // SAFETY: active option union member follows queried native type; borrowed strings are copied for ownership.
     unsafe {
@@ -3558,24 +3531,7 @@ evaluation!(set_option_from_tv, reovim_set_option_from_tv, (e: *const EvaluatorH
         e.option_free(value);
     }
 });
-#[repr(C)]
-pub struct BufferReference {
-    pub(crate) buffer: *mut c_void,
-    pub(crate) number: i32,
-    pub(crate) free_count: i32,
-}
-#[repr(C)]
-pub struct AutoCommandSave {
-    pub(crate) window_index: i32,
-    pub(crate) window_handle: i32,
-    pub(crate) new_window: i32,
-    pub(crate) previous_window: i32,
-    pub(crate) buffer: BufferReference,
-    pub(crate) tab_dir: *mut u8,
-    pub(crate) global_dir: *mut u8,
-    pub(crate) visual: bool,
-    pub(crate) prompt: i32,
-}
+pub use crate::value::abi_types::{AutoCommandSave, BufferReference};
 #[repr(C)]
 pub struct WindowSwitch {
     window: *mut c_void,

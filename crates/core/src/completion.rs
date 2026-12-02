@@ -2632,7 +2632,7 @@ internal!(reovim_may_add_char_to_search, (first:i32,character:*mut i32,state:*mu
 
 export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), h, {
 
-    if crate::value::expression::reovim_tv_check_for_string_arg(h.completion_expression(),arguments,1) == 0 { return; }
+    if crate::value::expression::reovim_tv_check_for_string_arg(&raw const crate::value::expression::reovim_expression_host,arguments,1) == 0 { return; }
     let v = (*h.windows()).values();
     let kind = if (*arguments.add(1)).data.string.is_null() { (*v).empty() } else { (*arguments.add(1)).data.string };
     let filtered = (*arguments.add(2)).kind != 0 && crate::value::reovim_tv_get_number_chk(v,arguments.add(2),ptr::null_mut()) != 0;
@@ -2694,7 +2694,7 @@ export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:*mut 
 export!(reovim_f_getcompletiontype, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), h, {
 
     (*result).kind = 2; (*result).data.string = ptr::null_mut();
-    if crate::value::expression::reovim_tv_check_for_string_arg(h.completion_expression(),arguments,0) == 0 { return; }
+    if crate::value::expression::reovim_tv_check_for_string_arg(&raw const crate::value::expression::reovim_expression_host,arguments,0) == 0 { return; }
     let value = if (*arguments).data.string.is_null() { (*(*h.windows()).values()).empty() } else { (*arguments).data.string };
     let mut storage = core::mem::MaybeUninit::<[usize;64]>::uninit();
     let xp = storage.as_mut_ptr().cast::<c_void>();
@@ -2726,8 +2726,8 @@ export!(reovim_f_cmdcomplete_info, (_arguments:*mut crate::value::Value,result:*
 
 internal!(reovim_f_setcmdline, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), h, {
 
-    if crate::value::expression::reovim_tv_check_for_string_arg(h.completion_expression(),arguments,0) == 0 { return; }
-    if (*arguments.add(1)).kind != 0 && crate::value::expression::reovim_tv_check_for_number_arg(h.completion_expression(),arguments,1) == 0 { return; }
+    if crate::value::expression::reovim_tv_check_for_string_arg(&raw const crate::value::expression::reovim_expression_host,arguments,0) == 0 { return; }
+    if (*arguments.add(1)).kind != 0 && crate::value::expression::reovim_tv_check_for_number_arg(&raw const crate::value::expression::reovim_expression_host,arguments,1) == 0 { return; }
     let mut position = -1;
     if (*arguments.add(1)).kind != 0 {
         let mut error = false;
@@ -2849,7 +2849,7 @@ internal!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), h, {
     let v = (*h.windows()).values();
     let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut saved = core::mem::MaybeUninit::<crate::value::expression::evaluator::parser::SavedEvent>::uninit();
-    let dict = crate::value::expression::evaluator::parser::reovim_get_v_event(h.command_evaluator(),saved.as_mut_ptr());
+    let dict = crate::value::expression::evaluator::parser::reovim_get_v_event(&raw const crate::value::expression::evaluator::reovim_evaluator_host,saved.as_mut_ptr());
     let name = [first as u8,0];
     crate::value::reovim_tv_dict_add_str_len(v,dict,c"cmdtype".as_ptr().cast(),7,name.as_ptr(),-1);
     crate::value::reovim_tv_dict_add_nr(v,dict,c"cmdlevel".as_ptr().cast(),8,command_load::<i32>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),18) as i64);
@@ -2857,7 +2857,7 @@ internal!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), h, {
     let mut try_state = core::mem::MaybeUninit::<[usize;16]>::uninit();
     h.command_try_enter(try_state.as_mut_ptr().cast());
     h.autocommands(crate::options::COMMAND_CHANGED_EVENT,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,*(*h.windows()).current_buf());
-    crate::value::expression::evaluator::parser::reovim_restore_v_event(h.command_evaluator(),dict,saved.as_mut_ptr());
+    crate::value::expression::evaluator::parser::reovim_restore_v_event(&raw const crate::value::expression::evaluator::reovim_evaluator_host,dict,saved.as_mut_ptr());
     h.command_try_leave(try_state.as_mut_ptr().cast(),&mut error);
     if error.kind != -1 {
         if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { h.message_character(b'\n' as i32); }
@@ -3932,7 +3932,7 @@ internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, h, {
         error_kind=7;
         let column = *(*h.windows()).message_column();
         *h.completion_message_silent()+=1;
-        let ok=crate::value::expression::evaluator::reovim_callback_call(h.command_evaluator(),&mut callback,1,&mut arg,&mut value);
+        let ok=crate::value::expression::evaluator::reovim_callback_call(&raw const crate::value::expression::evaluator::reovim_evaluator_host,&mut callback,1,&mut arg,&mut value);
         *h.completion_message_silent()-=1;
         *(*h.windows()).message_column().cast_mut()=column;
         if *h.completion_interrupt() { *crate::completion::ex_getln_retired::c_reovim_cmdline_color_interrupted()=true; }
@@ -4656,7 +4656,7 @@ unsafe fn command_prompt_event(
             crate::value::expression::evaluator::parser::SavedEvent,
         >::uninit();
         let dictionary = crate::value::expression::evaluator::parser::reovim_get_v_event(
-            h.command_evaluator(),
+            &raw const crate::value::expression::evaluator::reovim_evaluator_host,
             saved.as_mut_ptr(),
         );
         crate::value::reovim_tv_dict_add_str_len(
@@ -4694,7 +4694,7 @@ unsafe fn command_prompt_event(
         h.autocommands(event, name, name, false, *(*h.windows()).current_buf());
         if !leaving {
             crate::value::expression::evaluator::parser::reovim_restore_v_event(
-                h.command_evaluator(),
+                &raw const crate::value::expression::evaluator::reovim_evaluator_host,
                 dictionary,
                 saved.as_mut_ptr(),
             );
@@ -4711,7 +4711,7 @@ unsafe fn command_prompt_event(
                 *state_field::<bool>(h, state, 18) = true;
             }
             crate::value::expression::evaluator::parser::reovim_restore_v_event(
-                h.command_evaluator(),
+                &raw const crate::value::expression::evaluator::reovim_evaluator_host,
                 dictionary,
                 saved.as_mut_ptr(),
             );

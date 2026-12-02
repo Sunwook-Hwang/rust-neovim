@@ -22,7 +22,7 @@ use crate::{
     value::abi_types::Exarg,
     value::{
         Callback, Dict, List as Values, Value,
-        expression::{EvalFuncData, ExpressionHost},
+        abi_types::EvalFuncData,
         typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
         window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
     },
@@ -50,7 +50,6 @@ pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
     reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
 };
-pub(super) use crate::value::expression::evaluator::reovim_evaluator_host;
 pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::typval_retired::{
     entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
@@ -87,13 +86,6 @@ pub(super) fn memline_host() -> &'static memline::Host {
 #[inline]
 pub(super) fn window_host() -> &'static WindowHost {
     &REOVIM_WINDOW_HOST
-}
-#[inline]
-pub(super) fn expression_host() -> &'static ExpressionHost {
-    unsafe {
-        &*(&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
-            .cast::<ExpressionHost>()
-    }
 }
 
 macro_rules! global_ptr {
@@ -138,12 +130,9 @@ use crate::ffi::libc_ext::__error;
 #[cfg(windows)]
 use crate::ffi::libc_ext::_errno;
 pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
-pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
 
 pub(super) unsafe fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value {
-    unsafe {
-        crate::value::expression::evaluator::retired::eval_expr(arg.cast(), eap.cast()).cast()
-    }
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(arg.cast(), eap.cast()).cast() }
 }
 
 pub(super) const IOSIZE: usize = 1025;

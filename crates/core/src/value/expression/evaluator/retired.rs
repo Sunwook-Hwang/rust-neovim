@@ -189,3 +189,49 @@ entry!(internal "prompt_invoke_callback",prompt_invoke_callback,()->(),crate::va
 entry!(internal "invoke_prompt_interrupt",invoke_prompt_interrupt,()->bool,crate::value::expression::evaluator::prompt::reovim_prompt_interrupt(host!(reovim_prompt_host)));
 entry!(internal "typval_compare",typval_compare,(a:*mut c_void, b:*mut c_void, kind:i32, ic:bool)->i32,crate::value::expression::evaluator::reovim_typval_compare(ev(), a.cast(), b.cast(), kind, ic));
 entry!(internal "typval_tostring",typval_tostring,(tv:*mut c_void, quotes:bool)->*mut c_void,crate::value::expression::evaluator::parser::reovim_typval_tostring(ev(), tv.cast(), quotes).cast());
+
+use crate::value::abi_types::EvalFuncData as Data;
+/// # Safety
+/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
+pub unsafe extern "C" fn f_join(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    unsafe {
+        crate::value::expression::reovim_f_join(
+            &raw const crate::value::expression::reovim_expression_host,
+            argvars,
+            rettv,
+        )
+    }
+}
+/// # Safety
+/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
+pub unsafe extern "C" fn f_list2str(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    unsafe {
+        crate::value::expression::reovim_f_list2str(
+            &raw const crate::value::expression::reovim_expression_host,
+            argvars,
+            rettv,
+        )
+    }
+}
+/// # Safety
+/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
+pub unsafe extern "C" fn f_items(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    unsafe {
+        crate::value::expression::reovim_f_items(
+            &raw const crate::value::expression::reovim_expression_host,
+            argvars,
+            rettv,
+        )
+    }
+}
+/// # Safety
+/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
+pub unsafe extern "C" fn f_has_key(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
+    unsafe {
+        crate::value::expression::reovim_f_has_key(
+            &raw const crate::value::expression::reovim_expression_host,
+            argvars,
+            rettv,
+        )
+    }
+}

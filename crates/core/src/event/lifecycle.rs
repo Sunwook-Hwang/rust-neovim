@@ -12,7 +12,7 @@ use core::{ffi::c_void, ptr};
 use crate::upcalls_l6_ui::reovim_upcall_l6u_c_stop as ui_call_stop;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_stop as ui_client_stop;
 
-use crate::value::expression::evaluator::retired::timer_teardown;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_timer_teardown as timer_teardown;
 
 #[inline]
 unsafe fn set_exiting(val: bool) {
@@ -71,7 +71,8 @@ pub unsafe extern "C" fn reovim_event_teardown(
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_dump_breakindent_stats() };
     #[cfg(feature = "steel")]
     crate::runtime::steel_loader::dump_require_stats();
-    crate::value::expression::evaluator::userfunc::dump_userfunc_stats();
+    // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_dump_userfunc_stats() };
     crate::value::window::frame::dump_write_copy_stats();
     #[cfg(feature = "steel")]
     crate::script::steel_hooks::dump_defaults_stats();

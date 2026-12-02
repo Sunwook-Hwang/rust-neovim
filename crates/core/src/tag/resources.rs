@@ -3,15 +3,14 @@ use crate::{options::OptionSet, value::Callback};
 use core::ptr;
 pub(crate) unsafe fn reovim_tag_option_local(buffer: *mut core::ffi::c_void) {
     unsafe {
-        let expr = super::retired::expression_host() as *const _;
         let global = &raw mut super::retired::tfu_cb;
         let cb = buffer
             .cast::<u8>()
             .add(super::function::BUFFER_CALLBACK)
             .cast::<Callback>();
-        crate::value::expression::reovim_callback_free(expr, cb);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb);
         if (*global).kind != 0 {
-            crate::value::expression::reovim_callback_copy(expr, cb, global);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(cb, global);
         }
     }
 }
@@ -49,16 +48,12 @@ pub(crate) unsafe fn reovim_tag_option_set(args: *mut OptionSet) -> *const u8 {
 #[allow(dead_code)]
 pub(crate) unsafe fn reovim_tag_option_free() {
     unsafe {
-        crate::value::expression::reovim_callback_free(
-            super::retired::expression_host() as *const _,
-            &raw mut super::retired::tfu_cb,
-        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut super::retired::tfu_cb);
     }
 }
 pub(crate) unsafe fn reovim_tag_option_reference(id: i32) -> bool {
     unsafe {
-        crate::value::expression::evaluator::reovim_set_ref_in_callback(
-            &raw const super::retired::reovim_evaluator_host,
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_set_ref(
             &raw mut super::retired::tfu_cb,
             id,
             ptr::null_mut(),

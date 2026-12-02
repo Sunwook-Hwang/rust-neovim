@@ -17,10 +17,7 @@ use crate::{
         },
     },
     text::length,
-    value::{
-        expression::evaluator::reovim_set_vim_var_string,
-        window::{self, BufferRef},
-    },
+    value::window::{self, BufferRef},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -122,7 +119,7 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
         let cap = length(name) + length(msg) + length(details) + 3;
         let out = reovim_xmalloc(cap, m.allocation()).cast::<u8>();
         let n = snprintf(out, cap, msg, name);
-        reovim_set_vim_var_string(m.evaluator(), m.warning_index(), out, n as isize);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(m.warning_index(), out, n as isize);
         let append = |format: &CStr| {
             if *details != 0 {
                 snprintf(
@@ -268,14 +265,12 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                     };
                     let text = reason.text();
                     BUSY = true;
-                    reovim_set_vim_var_string(
-                        m.evaluator(),
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         retired::VV_FCS_REASON,
                         text.as_ptr().cast(),
                         text.to_bytes().len() as isize,
                     );
-                    reovim_set_vim_var_string(
-                        m.evaluator(),
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         retired::VV_FCS_CHOICE,
                         c"".as_ptr().cast(),
                         0,

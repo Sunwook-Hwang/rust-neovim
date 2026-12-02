@@ -594,8 +594,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         }
                     }
                     let n = swap_message(name);
-                    crate::value::expression::evaluator::reovim_set_vim_var_string(
-                        &raw const super::retired::reovim_evaluator_host,
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         SWAP_VARIABLE,
                         io,
                         n as isize,
@@ -606,8 +605,7 @@ pub(crate) unsafe fn reovim_tag_control(
                         true,
                         frame,
                     );
-                    crate::value::expression::evaluator::reovim_set_vim_var_string(
-                        &raw const super::retired::reovim_evaluator_host,
+                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
                         SWAP_VARIABLE,
                         ptr::null(),
                         -1,

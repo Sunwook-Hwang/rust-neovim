@@ -174,7 +174,6 @@ pub(super) use crate::upcalls_l6_ui::{
     reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
 };
 use crate::value::abi_types::exestack;
-use crate::value::expression::evaluator::reovim_evaluator_host;
 use crate::value::mbyte::retired::{reovim_mb_unescape_buffer, reovim_mbyte_host};
 use crate::value::typval_retired::reovim_value_control_host;
 
@@ -599,10 +598,6 @@ impl Host {
         &raw mut VERBOSE_DID_OPEN
     }
     #[inline(always)]
-    pub(crate) fn evaluator(&self) -> *const crate::value::expression::evaluator::EvaluatorHost {
-        &raw const reovim_evaluator_host
-    }
-    #[inline(always)]
     pub(crate) fn value_control(&self) -> *const crate::value::control::ControlHost {
         &raw const reovim_value_control_host
     }
@@ -1005,7 +1000,7 @@ msg_wrap!(do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *cons
 msg_wrap!(emsg, reovim_emsg, (text: *const u8) -> bool);
 msg_wrap!(emsg_invreg, reovim_emsg_invreg, (name: i32) -> ());
 msg_wrap!(emsg_multiline, reovim_emsg_multiline, (text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool);
-msg_wrap!(ex_messages, reovim_ex_messages, (command: *mut crate::value::expression::evaluator::userfunc::ExCommand) -> ());
+msg_wrap!(ex_messages, reovim_ex_messages, (command: *mut crate::value::abi_types::ExCommand) -> ());
 msg_wrap!(give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ());
 msg_wrap!(hl_msg_free, reovim_hl_msg_free, (message: Highlighted) -> ());
 msg_wrap!(iemsg, reovim_iemsg, (text: *const u8) -> ());

@@ -1294,7 +1294,7 @@ unsafe fn dict_set(
                 set_error(h, err, 1, &out);
             } else {
                 if watched {
-                    crate::value::typval_retired::entry_tv_dict_watcher_notify(
+                    crate::value::expression::entry_tv_dict_watcher_notify(
                         d,
                         key.data,
                         ptr::null_mut(),
@@ -1369,7 +1369,7 @@ unsafe fn dict_set(
             }
             value::reovim_tv_copy(helpers_hf::values(), &tv, ptr::addr_of_mut!((*item).value));
             if watched {
-                crate::value::typval_retired::entry_tv_dict_watcher_notify(
+                crate::value::expression::entry_tv_dict_watcher_notify(
                     d, key.data, &mut tv, &mut old,
                 );
                 crate::value::typval_retired::entry_tv_clear(&mut old);

@@ -557,3 +557,110 @@ pub static encode_special_var_names: VarNames<1> = VarNames([c"v:null".as_ptr().
 
 #[allow(non_upper_case_globals)]
 pub static mut eval_msgpack_type_lists: [*const crate::value::List; 8] = [core::ptr::null(); 8];
+
+#[repr(C)]
+pub struct BufferReference {
+    pub(crate) buffer: *mut c_void,
+    pub(crate) number: i32,
+    pub(crate) free_count: i32,
+}
+
+#[repr(C)]
+pub struct AutoCommandSave {
+    pub(crate) window_index: i32,
+    pub(crate) window_handle: i32,
+    pub(crate) new_window: i32,
+    pub(crate) previous_window: i32,
+    pub(crate) buffer: BufferReference,
+    pub(crate) tab_dir: *mut u8,
+    pub(crate) global_dir: *mut u8,
+    pub(crate) visual: bool,
+    pub(crate) prompt: i32,
+}
+
+#[repr(C)]
+pub struct CallbackReader {
+    pub(crate) callback: crate::value::Callback,
+    pub(crate) dict: *mut crate::value::Dict,
+    pub(crate) buffer: crate::garray::GArray,
+    pub(crate) eof: bool,
+    pub(crate) buffered: bool,
+    pub(crate) forward_error: bool,
+    pub(crate) kind: *const u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeString {
+    pub(crate) data: *mut u8,
+    pub(crate) len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union OptionData {
+    pub(crate) boolean: i32,
+    pub(crate) number: i64,
+    pub(crate) string: NativeString,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptionValue {
+    pub(crate) kind: i32,
+    pub(crate) data: OptionData,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union EvalFuncData {
+    pub float_func: unsafe extern "C" fn(f64) -> f64,
+    pub api_handler: *const c_void,
+    pub null: *const c_void,
+}
+
+#[repr(C)]
+pub struct SavedCall {
+    pub(crate) top: *mut c_void,
+    pub(crate) next: *mut SavedCall,
+}
+
+#[repr(C)]
+pub struct ExCommand {
+    pub arg: *mut u8,
+    pub args: *mut *mut u8,
+    pub arg_lengths: *mut usize,
+    pub argc: usize,
+    pub next: *mut u8,
+    pub command: *mut u8,
+    pub command_line: *mut *mut u8,
+    pub command_line_free: *mut u8,
+    pub index: i32,
+    pub argument_flags: u32,
+    pub skip: i32,
+    pub force: i32,
+    pub address_count: i32,
+    pub firstline: i32,
+    pub lastline: i32,
+    pub address_type: i32,
+    pub flags: i32,
+    pub edit_command: *mut u8,
+    pub edit_line: i32,
+    pub append: i32,
+    pub filter: i32,
+    pub amount: i32,
+    pub register: i32,
+    pub force_binary: i32,
+    pub read_edit: i32,
+    pub mkdir: i32,
+    pub file_format: i32,
+    pub encoding: i32,
+    pub bad_char: i32,
+    pub user_index: i32,
+    pub error: *mut u8,
+    pub getline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
+    pub cookie: *mut c_void,
+    pub stack: *mut c_void,
+}
+
+pub(crate) static mut G_CHARTAB: [u8; 256] = [0; 256];

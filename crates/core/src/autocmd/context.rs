@@ -11,7 +11,7 @@ use crate::{
     script::api_object::{ApiError, ApiObject},
     value::{
         self, Dict, Value,
-        expression::evaluator::{AutoCommandSave, BufferReference, parser::SavedEvent},
+        abi_types::{AutoCommandSave, BufferReference, SavedEvent},
         mbyte::Position,
     },
 };

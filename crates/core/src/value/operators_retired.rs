@@ -169,6 +169,7 @@ use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_cu
 use crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen as update_screen;
 use crate::upcalls_l6_ui::reovim_upcall_l6u_vim_beep as vim_beep;
 use crate::value::cindent::retired::get_c_indent_c as get_c_indent;
+use crate::value::expression::entry_callback_free as callback_free;
 use crate::value::expression::evaluator::retired::callback_call;
 use crate::value::expression::evaluator::retired::set_ref_in_callback;
 use crate::value::expression::text::retired::entry_getwhitecols as getwhitecols;
@@ -214,7 +215,6 @@ use crate::value::textformat::retired::entry_auto_format as auto_format;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 use crate::value::textformat::retired::entry_op_format as op_format;
 use crate::value::textformat::retired::entry_op_formatexpr as op_formatexpr;
-use crate::value::typval_retired::entry_callback_free as callback_free;
 use crate::value::typval_retired::entry_tv_clear as tv_clear;
 use crate::value::typval_retired::entry_tv_dict_add_nr as tv_dict_add_nr;
 

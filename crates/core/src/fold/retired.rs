@@ -23,6 +23,7 @@ pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 pub(super) use crate::storage::updates::buf_updates_send_changes;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 pub(super) use crate::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel as syn_get_foldlevel;
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_foldexpr as eval_foldexpr;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
 use crate::upcalls_l4_eval::{
     reovim_upcall_l4e_v_get_nr as get_vim_var_nr, reovim_upcall_l4e_v_get_str as get_vim_var_str,
@@ -44,14 +45,11 @@ pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
     reovim_upcall_l6s_redraw_later as redraw_later,
 };
-pub(super) use crate::value::expression::evaluator::retired::eval_foldexpr;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
 
 pub(super) use crate::decoration_retired::reovim_decoration_host;
-pub(super) use crate::value::expression::evaluator::reovim_evaluator_host;
 
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
-pub(super) use crate::value::expression::reovim_expression_host;
 
 // File-scope state of the retired C file.
 /// Set when redrawing is needed.

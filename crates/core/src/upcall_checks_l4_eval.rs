@@ -1,5 +1,9 @@
 //! Compile-time signature checks for L4 `eval` downcalls (C6b).
-use crate::value::abi_types::{CommandExprAst, Exarg, Replacement, SavedEvent};
+use crate::value::abi_types::{
+    CommandExprAst, Exarg, OptionValue, Replacement, SavedEvent, ScriptContext,
+};
+type Cb = crate::value::Callback;
+type Tv = crate::value::Value;
 use core::ffi::c_void;
 type B = bool;
 type N = i32;
@@ -268,3 +272,88 @@ c!(
     (*mut crate::value::Value, *mut crate::value::Dict)
 );
 c!(reovim_upcall_l4e_p_encode_vim_to_msgpack, (V, *mut crate::value::Value, U) -> N);
+
+c!(reovim_upcall_l4e_e_cb_copy, (*mut Cb, *mut Cb));
+c!(reovim_upcall_l4e_e_cb_free, (*mut Cb));
+c!(reovim_upcall_l4e_e_cb_put, (*mut Cb, *mut Tv));
+c!(reovim_upcall_l4e_e_cb_to_string, (*mut Cb, V) -> *mut u8);
+c!(reovim_upcall_l4e_e_cb_call, (*mut Cb, N, *mut Tv, *mut Tv) -> B);
+c!(reovim_upcall_l4e_e_cb_from_tv, (*mut Cb, *const Tv) -> B);
+c!(reovim_upcall_l4e_e_cb_set_ref, (*mut Cb, N, *mut V, *mut V) -> B);
+c!(reovim_upcall_l4e_e_string2float, (U, *mut f64) -> usize);
+c!(reovim_upcall_l4e_e_tv_check_dict, (*const Tv, N) -> N);
+c!(reovim_upcall_l4e_e_tv_check_nonempty_str, (*const Tv, N) -> N);
+c!(reovim_upcall_l4e_e_tv_check_nonnull_dict, (*const Tv, N) -> N);
+c!(reovim_upcall_l4e_e_tv_check_str, (*const Tv, N) -> N);
+c!(reovim_upcall_l4e_e_tv_check_str_or_nr, (*const Tv) -> B);
+c!(reovim_upcall_l4e_e_tv_dict_watcher_free, (V));
+c!(
+    reovim_upcall_l4e_e_tv_dict_watcher_notify,
+    (*mut crate::value::Dict, U, *mut Tv, *mut Tv)
+);
+c!(reovim_upcall_l4e_e_tv_get_lnum, (*const Tv) -> N);
+c!(reovim_upcall_l4e_e_tv_get_lnum_buf, (*const Tv, CV) -> N);
+c!(reovim_upcall_l4e_e_eval_expr_tv, (*const Tv, B, *mut Tv, N, *mut Tv) -> N);
+c!(reovim_upcall_l4e_e_func_equal, (*mut Tv, *mut Tv, B) -> B);
+c!(
+    reovim_upcall_l4e_e_init_var_dict,
+    (*mut crate::value::Dict, *mut crate::value::DictItem, N)
+);
+c!(reovim_upcall_l4e_e_list2fpos, (*mut Tv, *mut crate::value::mbyte::Position, *mut N, *mut N, B) -> N);
+c!(reovim_upcall_l4e_e_optval_as_tv, (OptionValue, B) -> Tv);
+c!(reovim_upcall_l4e_e_partial_unref, (V));
+c!(reovim_upcall_l4e_e_partial_name, (CV) -> U);
+c!(reovim_upcall_l4e_e_prepare_vimvar, (N, *mut Tv));
+c!(reovim_upcall_l4e_e_restore_vimvar, (N, *const Tv));
+c!(
+    reovim_upcall_l4e_e_set_vim_var_list,
+    (N, *mut crate::value::List)
+);
+c!(reovim_upcall_l4e_e_skip_expr, (*mut *mut u8, V) -> N);
+c!(reovim_upcall_l4e_e_valid_varname, (U) -> B);
+c!(reovim_upcall_l4e_e_call_func_retlist, (CV, N, V) -> V);
+c!(reovim_upcall_l4e_e_call_func_retstr, (CV, N, V) -> V);
+c!(reovim_upcall_l4e_e_call_func, (U, N, *mut Tv, N, *mut Tv, V) -> N);
+#[cfg(feature = "exitfree")]
+#[cfg(feature = "exitfree")]
+c!(reovim_upcall_l4e_e_eval_clear, ());
+c!(reovim_upcall_l4e_e_eval_expr, (V, V) -> V);
+c!(reovim_upcall_l4e_e_eval_foldexpr, (CV, V) -> N);
+c!(reovim_upcall_l4e_e_eval_foldtext, (CV, V));
+c!(reovim_upcall_l4e_e_eval_has_provider, (U, B) -> B);
+c!(reovim_upcall_l4e_e_eval_init, ());
+c!(reovim_upcall_l4e_e_eval_to_string, (V, B, B) -> V);
+c!(reovim_upcall_l4e_e_eval_to_string_safe, (V, B, B) -> V);
+c!(reovim_upcall_l4e_e_get_echo_hl_id, () -> N);
+c!(reovim_upcall_l4e_e_last_set_msg, (ScriptContext));
+c!(reovim_upcall_l4e_e_set_argv_var, (V, N));
+c!(reovim_upcall_l4e_e_set_context_for_expr, (V, V, N));
+c!(reovim_upcall_l4e_e_timer_teardown, ());
+c!(reovim_upcall_l4e_e_get_copy_id, () -> N);
+c!(reovim_upcall_l4e_e_gc_collect, (B) -> B);
+c!(reovim_upcall_l4e_e_gc_item, (*mut Tv, N, V, V) -> B);
+c!(reovim_upcall_l4e_e_set_ref_in_ht, (*mut crate::hashtab::HashTable, N, V) -> B);
+c!(reovim_upcall_l4e_e_set_ref_in_list_items, (*mut crate::value::List, N, V) -> B);
+c!(reovim_upcall_l4e_e_var_flavour, (U) -> N);
+c!(reovim_upcall_l4e_e_var_set_global, (U, Tv));
+c!(reovim_upcall_l4e_e_set_reg_var, (N));
+c!(reovim_upcall_l4e_e_get_globvar_ht, () -> *mut crate::hashtab::HashTable);
+c!(reovim_upcall_l4e_e_encode_tv2json, (*mut Tv, *mut usize) -> *mut u8);
+c!(reovim_upcall_l4e_e_dump_userfunc_stats, ());
+c!(reovim_upcall_l4e_e_invoke_all_defer, ());
+c!(reovim_upcall_l4e_e_user_add_defer, (*mut u8, N, *mut Tv));
+c!(reovim_upcall_l4e_e_user_can_add_defer, () -> B);
+c!(reovim_upcall_l4e_e_user_get_scriptlocal_funcname, (*mut u8) -> *mut u8);
+c!(reovim_upcall_l4e_e_func_ref, (*mut u8));
+c!(reovim_upcall_l4e_e_func_unref, (*mut u8));
+c!(reovim_upcall_l4e_e_save_funccal, (V));
+c!(reovim_upcall_l4e_e_restore_funccal, ());
+c!(reovim_upcall_l4e_e_get_buf_arg, (*mut Tv) -> V);
+c!(reovim_upcall_l4e_e_tv_get_buf, (*mut Tv, N) -> V);
+c!(reovim_upcall_l4e_e_tv_get_buf_from_arg, (*mut Tv) -> V);
+c!(reovim_upcall_l4e_e_get_optional_window, (*mut Tv, N) -> *mut u8);
+c!(reovim_upcall_l4e_e_execute_common, (*mut Tv, *mut Tv, N));
+c!(reovim_upcall_l4e_e_eexe_mod_op, (*mut Tv, *mut Tv, U) -> N);
+c!(reovim_upcall_l4e_e_value_check_lock, (N, U, usize) -> B);
+c!(reovim_upcall_l4e_e_tv_check_blob, (*const Tv, N) -> N);
+c!(reovim_upcall_l4e_e_tv_check_list, (*const Tv, N) -> N);
