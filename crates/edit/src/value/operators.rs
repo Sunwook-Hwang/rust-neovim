@@ -873,48 +873,6 @@ unsafe fn op_tilde(h: &OpsHost, oap: *mut c_void) {
 }
 export!(reovim_op_tilde,op_tilde,(oap:*mut c_void) -> ());
 
-/// Transform an ASCII byte slice in-place for `OP_UPPER`, `OP_LOWER`, `OP_ROT13`,
-/// or `OP_TILDE` (case-swap). Returns `Some((first_changed, last_changed))` if at
-/// least one byte changed, or `None` if the slice was unchanged.
-#[inline]
-fn transform_ascii_slice(op_type: i32, seg: &mut [u8]) -> Option<(usize, usize)> {
-    let mut first: Option<usize> = None;
-    let mut last: usize = 0;
-    for (idx, b) in seg.iter_mut().enumerate() {
-        let orig = *b;
-        let next = match op_type {
-            OP_UPPER => orig.to_ascii_uppercase(),
-            OP_LOWER => orig.to_ascii_lowercase(),
-            OP_ROT13 => {
-                if orig.is_ascii_lowercase() {
-                    ((orig - b'a' + 13) % 26) + b'a'
-                } else if orig.is_ascii_uppercase() {
-                    ((orig - b'A' + 13) % 26) + b'A'
-                } else {
-                    orig
-                }
-            }
-            _ => {
-                if orig.is_ascii_lowercase() {
-                    orig - 32
-                } else if orig.is_ascii_uppercase() {
-                    orig + 32
-                } else {
-                    orig
-                }
-            }
-        };
-        if next != orig {
-            *b = next;
-            if first.is_none() {
-                first = Some(idx);
-            }
-            last = idx;
-        }
-    }
-    first.map(|f| (f, last))
-}
-
 /// Invoke swapchar() on "length" bytes at position "pos".
 ///
 /// @param pos     is advanced to just after the changed characters.
@@ -929,33 +887,6 @@ unsafe fn swapchars(h: &OpsHost, op_type: i32, pos: *mut Position, length: i32) 
 
         let mut todo = length;
         while todo > 0 {
-            let lnum = (*pos).line;
-            let line_len = h.line_len(lnum);
-            let start_col = (*pos).col;
-            if start_col >= 0 && start_col < line_len {
-                let n = todo.min(line_len - start_col);
-                let p = h.line_mut(lnum);
-                let seg = core::slice::from_raw_parts_mut(p.add(start_col as usize), n as usize);
-                let next_ascii =
-                    start_col + n == line_len || *p.add((start_col + n) as usize) < 0x80;
-                if seg.is_ascii() && next_ascii {
-                    if let Some((first, last)) = transform_ascii_slice(op_type, seg) {
-                        did_change = 1;
-                        if !h.splice_pending() {
-                            let span = (last - first + 1) as i32;
-                            h.splice_cols(lnum - 1, start_col + first as i32, span, span);
-                        }
-                    }
-                    (*pos).col = start_col + n;
-                    (*pos).extra = 0;
-                    todo -= n;
-                    if todo > 0 && h.inc(pos) == -1 {
-                        break;
-                    }
-                    continue;
-                }
-            }
-
             let len = h.ptr2len(h.pos_ptr(pos));
 
             // we're counting bytes, not characters
@@ -2963,44 +2894,7 @@ unsafe fn op_replace(h: &OpsHost, oap: *mut c_void, mut c: i32) -> i32 {
                 h.dec(oend);
             }
 
-            let ascii_fast = c > 0 && c < 128 && *h.virtual_op() == 0;
             while pos_le(*cur, *oend) {
-                if ascii_fast {
-                    let lnum = (*cur).line;
-                    let line_len = h.line_len(lnum);
-                    let start_col = (*cur).col;
-                    let end_col_excl = if lnum == (*oend).line {
-                        ((*oend).col + 1).min(line_len)
-                    } else {
-                        line_len
-                    };
-                    if start_col >= 0 && start_col < end_col_excl {
-                        let n = (end_col_excl - start_col) as usize;
-                        let p = h.line_mut(lnum);
-                        let seg = core::slice::from_raw_parts_mut(p.add(start_col as usize), n);
-                        let next_ascii =
-                            end_col_excl == line_len || *p.add(end_col_excl as usize) < 0x80;
-                        if next_ascii && seg.iter().all(|&b| b < 0x80 && b != TAB) {
-                            seg.fill(c as u8);
-                            if !h.splice_pending() {
-                                h.splice_cols(lnum - 1, start_col, n as i32, n as i32);
-                            }
-                            if lnum == (*oend).line {
-                                break;
-                            }
-                            (*cur).line = lnum + 1;
-                            (*cur).col = 0;
-                            (*cur).extra = 0;
-                            continue;
-                        }
-                    } else if start_col >= line_len && lnum < (*oend).line {
-                        (*cur).line = lnum + 1;
-                        (*cur).col = 0;
-                        (*cur).extra = 0;
-                        continue;
-                    }
-                }
-
                 let mut done = false;
 
                 n = h.gchar_cursor();
