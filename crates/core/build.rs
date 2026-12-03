@@ -86,11 +86,9 @@ fn main() {
         "build_codegen/mod.rs",
         "build_codegen/api_dispatch.rs",
         "build_codegen/api_metadata.rs",
-        "build_codegen/api_steel.rs",
         "build_codegen/c_grammar.rs",
         "build_codegen/eval_funcs.rs",
         "build_codegen/ex_cmds.rs",
-        "build_codegen/steel_overlay.rs",
         "build_codegen/hashy.rs",
         "build_codegen/lua_modules.rs",
         "build_codegen/lua_value.rs",
@@ -121,17 +119,9 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let src_dir = core_dir.join("src");
     let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&src_dir);
-    let steel_enabled = env::var_os("CARGO_FEATURE_STEEL").is_some();
-    if steel_enabled {
-        println!("cargo:rerun-if-changed=../../vendor/steel");
-        println!("cargo:rerun-if-changed=../../Cargo.lock");
-    }
     let api_dir = upstream_neovim_dir().join("src/nvim/api");
     let api_model = if api_dir.is_dir() {
-        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream_with_steel(
-            &api_dir,
-            steel_enabled,
-        );
+        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir);
         for path in &model.watched_files {
             println!("cargo:rerun-if-changed={}", path.display());
         }
@@ -147,94 +137,7 @@ fn main() {
     api_keysets(&out_dir, api_model.as_ref());
     api_dispatch_wrappers(&out_dir, api_model.as_ref(), &resolver);
     lua_api_bindings(&out_dir, api_model.as_ref(), &resolver);
-    steel_api_bindings(&out_dir, api_model.as_ref(), &resolver, steel_enabled);
     eval_funcs(&out_dir, api_model.as_ref(), &resolver);
-    if steel_enabled {
-        println!(
-            "cargo:rustc-env=REOVIM_STEEL_CACHE_ABI={}",
-            steel_cache_abi(&src_dir, &out_dir)
-        );
-    }
-}
-
-/// Identity of everything a cached Steel image depends on besides the Scheme sources it
-/// records itself: the vendored Steel crates, every core file that touches the engine API,
-/// the Scheme those files embed, the generated API bindings, `Cargo.lock`, and the enabled
-/// features. Paths are hashed relative to the repo root, so two checkouts or two builds of
-/// the same inputs share one id and keep each other's `~/.cache/rvim/steel` images.
-fn steel_cache_abi(src_dir: &Path, out_dir: &Path) -> String {
-    use std::hash::Hasher;
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if entry.file_name().as_encoded_bytes().starts_with(b".") {
-                continue;
-            } else if path.is_dir() {
-                walk(&path, out);
-            } else {
-                out.push(path);
-            }
-        }
-    }
-    let root = src_dir.join("../../..").canonicalize().expect("repo root");
-    let mut files = Vec::new();
-    walk(&root.join("vendor/steel"), &mut files);
-    let mut core = Vec::new();
-    walk(src_dir, &mut core);
-    for path in core
-        .into_iter()
-        .filter(|p| p.extension() == Some("rs".as_ref()))
-    {
-        let text = fs::read_to_string(&path).unwrap_or_default();
-        if !path.starts_with(src_dir.join("steel"))
-            && !["steel::", "SteelVal", "BuiltInModule"]
-                .iter()
-                .any(|needle| text.contains(needle))
-        {
-            continue;
-        }
-        for embedded in text.split("include_str!(\"").skip(1) {
-            let rel = embedded.split('"').next().unwrap_or_default();
-            if rel.ends_with(".scm") {
-                let scm = path.parent().expect("source dir").join(rel);
-                println!("cargo:rerun-if-changed={}", scm.display());
-                files.push(scm);
-            }
-        }
-        files.push(path);
-    }
-    files.push(root.join("Cargo.lock"));
-    let mut keyed: Vec<(String, PathBuf)> = files
-        .into_iter()
-        .map(|p| {
-            let p = p.canonicalize().unwrap_or(p);
-            let rel = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
-            (rel, p)
-        })
-        .collect();
-    keyed.push((
-        "OUT_DIR/steel_api_bindings.rs".to_owned(),
-        out_dir.join("steel_api_bindings.rs"),
-    ));
-    keyed.sort();
-    keyed.dedup_by(|a, b| a.0 == b.0);
-    let mut hasher = std::hash::DefaultHasher::new();
-    for (rel, path) in &keyed {
-        hasher.write(rel.as_bytes());
-        hasher.write(&fs::read(path).unwrap_or_default());
-    }
-    let mut features: Vec<String> = env::vars()
-        .map(|(k, _)| k)
-        .filter(|k| k.starts_with("CARGO_FEATURE_"))
-        .collect();
-    features.sort();
-    for name in features
-        .iter()
-        .chain(&[env::var("TARGET").unwrap_or_default()])
-    {
-        hasher.write(name.as_bytes());
-    }
-    format!("{:016x}", hasher.finish())
 }
 
 fn native_test_link_search() {
@@ -359,8 +262,7 @@ fn ex_cmds_defs(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Direc
         println!("cargo:rerun-if-changed={}", ex_cmds_lua.display());
         let src = fs::read_to_string(&ex_cmds_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", ex_cmds_lua.display()));
-        let mut table = build_codegen::ex_cmds::parse_ex_cmds_lua(&src);
-        build_codegen::ex_cmds::append_steel_commands(&mut table.entries);
+        let table = build_codegen::ex_cmds::parse_ex_cmds_lua(&src);
         let code = build_codegen::ex_cmds::render_ex_cmds_rs_with_resolver(&table, resolver);
         fs::write(out_dir.join("ex_cmds_defs.rs"), code).expect("write ex_cmds_defs.rs");
         return;
@@ -445,7 +347,6 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
         });
     }
     assert_eq!(entries.len(), command_count, "cmdnames count mismatch");
-    build_codegen::ex_cmds::append_steel_commands(&mut entries);
 
     let idx1_start = text
         .find("static const uint16_t cmdidxs1[26] = {")
@@ -1220,34 +1121,6 @@ fn emit_handle_fn(
 // 4. Lua API bindings (`lua_api_c_bindings.generated.h` -> `lua_api_bindings.rs`)
 // ---------------------------------------------------------------------------
 
-fn steel_api_bindings(
-    out_dir: &Path,
-    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
-    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
-    steel_enabled: bool,
-) {
-    if !steel_enabled {
-        fs::write(
-            out_dir.join("steel_api_bindings.rs"),
-            "// steel feature disabled\n",
-        )
-        .expect("write steel_api_bindings.rs");
-        return;
-    }
-    if let Some(model) = api_model {
-        let code =
-            build_codegen::api_steel::render_steel_api_bindings_rs_with_resolver(model, resolver);
-        fs::write(out_dir.join("steel_api_bindings.rs"), code)
-            .expect("write steel_api_bindings.rs");
-        return;
-    }
-    fs::write(
-        out_dir.join("steel_api_bindings.rs"),
-        "pub(crate) fn build_api_module() -> BuiltInModule { BuiltInModule::new(\"rvim/api\") }\n",
-    )
-    .expect("write steel_api_bindings.rs");
-}
-
 fn lua_api_bindings(
     out_dir: &Path,
     api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
@@ -1975,11 +1848,7 @@ fn eval_funcs(
         println!("cargo:rerun-if-changed={}", eval_lua.display());
         let src = fs::read_to_string(&eval_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", eval_lua.display()));
-        let table = build_codegen::eval_funcs::build_eval_funcs_table(
-            &src,
-            &model.functions,
-            cfg!(feature = "steel"),
-        );
+        let table = build_codegen::eval_funcs::build_eval_funcs_table(&src, &model.functions);
         let code = build_codegen::eval_funcs::render_eval_funcs_rs_with_resolver(&table, resolver);
         fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
         return;
@@ -2086,35 +1955,6 @@ fn eval_funcs(
             }
         }
     }
-    if cfg!(feature = "steel") && !entries.is_empty() {
-        use build_codegen::eval_funcs::{EvalFuncData, EvalFuncEntry, table_from_defs};
-
-        let defs = entries
-            .into_iter()
-            .map(|(name, min_args, max_args, base, fast, function, data)| {
-                let data = match data {
-                    Data::Null => EvalFuncData::Null,
-                    Data::Float(f) => EvalFuncData::Float(f),
-                    Data::Api(i) => EvalFuncData::Api(i),
-                };
-                let entry = EvalFuncEntry {
-                    name: name.clone(),
-                    min_args,
-                    max_args,
-                    base,
-                    fast: fast == "true",
-                    function,
-                    data,
-                };
-                (name, entry)
-            })
-            .collect();
-        let table = table_from_defs(defs, true);
-        let code = build_codegen::eval_funcs::render_eval_funcs_rs_with_resolver(&table, resolver);
-        fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
-        return;
-    }
-
     let mut code = String::new();
     code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
     let mut declared = BTreeSet::new();

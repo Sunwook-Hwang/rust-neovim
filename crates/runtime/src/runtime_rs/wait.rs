@@ -1,9 +1,8 @@
-//! Rust `vim.wait` runtime (E-10) and Steel `BuiltInModule "rvim/wait"`.
+//! Rust `vim.wait` runtime (E-10).
 //!
 //! Mirrors Neovim's `vim.wait(time, callback, interval, fast_only)` main-loop
 //! polling and return-code contract (`Ok(true)` on truthy predicate, `Err(-1)`
 //! on timeout, `Err(-2)` on interrupt, `Err(-3)` on error/fast-callback).
-//! Compiles with and without the `steel` feature.
 
 #![allow(dead_code)]
 

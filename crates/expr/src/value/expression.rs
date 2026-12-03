@@ -953,7 +953,7 @@ expression!(callback_free, reovim_callback_free, (e: *const ExpressionHost, cb: 
             1=>{ (crate::value::typval_retired::reovim_value_func_unref)((*cb).data.pointer.cast()); crate::allocation::xfree((*cb).data.pointer); },
             2=>(crate::value::typval_retired::reovim_value_partial_unref)((*cb).data.pointer),
             3=>(crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*cb).data.lua_ref)),
-            4|5=>crate::script::free_ref(crate::script::ScriptEngine::from_callback_kind((*cb).kind).expect("script kind"),(*cb).data.lua_ref),
+            5=>crate::script::free_ref(crate::script::ScriptEngine::from_callback_kind((*cb).kind).expect("script kind"),(*cb).data.lua_ref),
             _=>{},
         }
         (*cb).kind=0; (*cb).data.pointer=ptr::null_mut();

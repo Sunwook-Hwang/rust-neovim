@@ -409,7 +409,6 @@ pub unsafe extern "C" fn reovim_status_redraw_all(host: *const ScreenHost) {
 ///
 /// # Safety
 /// `buffer` and `host` must point to live native editor structures on the main thread.
-#[cfg_attr(any(not(feature = "steel"), test), allow(dead_code))]
 pub unsafe fn redraw_buf_statuslines_now(buffer: *mut c_void, host: *const ScreenHost) -> bool {
     // SAFETY: Caller guarantees `host` and its window list are valid on the main thread.
     unsafe {

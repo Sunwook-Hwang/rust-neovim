@@ -3,7 +3,7 @@
 #![allow(
     dead_code,
     unused_imports,
-    reason = "Rust runtime APIs are shared with the Steel and LSP workstreams"
+    reason = "Rust runtime APIs are shared with the LSP workstream"
 )]
 
 pub mod backend;

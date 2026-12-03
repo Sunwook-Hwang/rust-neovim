@@ -2,9 +2,6 @@
 
 #![allow(improper_ctypes_definitions)]
 
-#[cfg(feature = "steel")]
-use crate::value::Value;
-
 /// # Safety
 /// Link-time upcall target invoked from `crate::upcalls_l8_l9`.
 #[unsafe(export_name = "reovim_upcall_l8_flush_deferred_insert_shows")]
@@ -40,32 +37,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l8_health_complete_names(
     unsafe {
         *out = crate::runtime_rs::health::complete_names();
     }
-}
-
-/// # Safety
-/// `name_ptr` must point to `name_len` readable bytes; `args`/`result` follow `try_call_native_man_fn`.
-#[cfg(feature = "steel")]
-#[unsafe(export_name = "reovim_upcall_l8_try_call_native_man_fn")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l8_try_call_native_man_fn(
-    name_ptr: *const u8,
-    name_len: usize,
-    args: *mut Value,
-    count: i32,
-    result: *mut Value,
-) -> bool {
-    // SAFETY: Caller passes a valid byte slice and valid `Value` pointers.
-    unsafe {
-        let name = core::slice::from_raw_parts(name_ptr, name_len);
-        crate::runtime_rs::man::try_call_native_man_fn(name, args, count, result)
-    }
-}
-
-/// # Safety
-/// Link-time upcall target invoked from `crate::upcalls_l8_l9`.
-#[cfg(feature = "steel")]
-#[unsafe(export_name = "reovim_upcall_l8_dump_filetype_stats")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l8_dump_filetype_stats() {
-    crate::runtime_rs::filetype::dump_filetype_stats();
 }
 
 /// # Safety

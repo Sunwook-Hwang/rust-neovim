@@ -491,7 +491,7 @@ unsafe fn create(
                         o.callback.data.lua_ref = LUA_NOREF;
                     }
                     crate::script::api_object::SCRIPT_REF => {
-                        // Steel or native callable: the autocmd takes over the reference,
+                        // Native callable: the autocmd takes over the reference,
                         // as with a Lua ref.
                         let Some((engine, id)) =
                             crate::script::api_object::script_ref_parts(&o.callback)
@@ -977,7 +977,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                                 );
                             }
                             0 => std::process::abort(),
-                            4 | 5 => {
+                            5 => {
                                 let engine = crate::script::ScriptEngine::from_callback_kind(
                                     ac.callback.kind,
                                 )

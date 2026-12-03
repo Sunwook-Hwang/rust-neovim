@@ -63,7 +63,7 @@ const NO_BUFFERS: i32 = 1;
 
 /// Conservative argv pre-scan for RS-021: returns `true` only when the
 /// invocation is guaranteed to run as a builtin TUI client (so the server can
-/// be spawned before `early_init` and client-side Lua/Steel init skipped).
+/// be spawned before `early_init` and client-side Lua init skipped).
 /// Any non-TUI, remote, early-exit, or unrecognized flag returns `false` and
 /// falls back to the standard serial `command_line_scan` path.
 fn can_prespawn_tui_server(args: &[&[u8]]) -> bool {
@@ -193,30 +193,12 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
         super::check_and_set_isatty();
         let prespawned = prespawn_tui_server(params);
         host::early_init(params);
-        if !prespawned {
-            #[cfg(feature = "steel")]
-            crate::upcalls_l8_l9::register_steel_editor_hooks();
-        }
         set_argv_var(argv.cast(), argc);
         scan::command_line_scan(params);
         early::set_argf_var();
         if !prespawned {
-            #[cfg(feature = "steel")]
-            {
-                let steel_mode = config::is_steel_startup(params);
-                crate::runtime::steel_loader::set_steel_startup_mode(steel_mode);
-                if steel_mode {
-                    crate::script::lua_abi::defer_lua_init(argv.cast(), argc, (*params).lua_arg0);
-                } else {
-                    nlua_init(argv.cast(), argc, (*params).lua_arg0);
-                    host::startup_time_msg(c"init lua interpreter".as_ptr());
-                }
-            }
-            #[cfg(not(feature = "steel"))]
-            {
-                nlua_init(argv.cast(), argc, (*params).lua_arg0);
-                host::startup_time_msg(c"init lua interpreter".as_ptr());
-            }
+            nlua_init(argv.cast(), argc, (*params).lua_arg0);
+            host::startup_time_msg(c"init lua interpreter".as_ptr());
         }
     }
 }
@@ -339,15 +321,6 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char) {
             host::entry_script_output_error((*params).scriptout);
             host::os_exit(2);
         }
-        #[cfg(feature = "steel")]
-        {
-            if crate::runtime::steel_loader::is_steel_startup_mode() {
-                crate::script::steel_hooks::init_defaults();
-            } else {
-                nlua_init_defaults();
-            }
-        }
-        #[cfg(not(feature = "steel"))]
         nlua_init_defaults();
         host::startup_time_msg(c"init default mappings & autocommands".as_ptr());
         let none = !(*params).use_vimrc.is_null() && CStr::from_ptr((*params).use_vimrc) == c"NONE";
@@ -446,7 +419,6 @@ unsafe fn enter(params: *mut Params, remote: bool) {
         do_autochdir();
         host::entry_vim_enter();
         host::startup_time_msg(c"VimEnter autocommands".as_ptr());
-        #[cfg(feature = "steel")]
         crate::allocation::release_startup_heap();
         if remote {
             do_autocmd_uienter_all();
@@ -474,18 +446,11 @@ unsafe fn enter(params: *mut Params, remote: bool) {
             }
             super::getout(i32::from(!ok));
         }
-        if super::build_cache_mode() {
-            // Quit from the main loop, after work that VimEnter deferred with timer_start(0).
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(
-                c"call timer_start(0, {-> execute('qa!')})".as_ptr().cast(),
-            );
-        }
     }
 }
 
 pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: *mut Params) {
     unsafe {
-        #[cfg(feature = "steel")]
         crate::allocation::purge_freed_heap_immediately();
         initialize(argc, argv, params);
         let fname = connect(argc, argv, params);

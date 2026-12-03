@@ -817,15 +817,7 @@ impl Client {
 }
 
 fn document_matches(pattern: &str, uri: &str) -> bool {
-    #[cfg(feature = "steel")]
-    {
-        crate::runtime_rs::glob::glob_match(pattern, &uri_to_fname(uri))
-    }
-    #[cfg(not(feature = "steel"))]
-    {
-        let _ = (pattern, uri);
-        false
-    }
+    crate::runtime_rs::glob::glob_match(pattern, &uri_to_fname(uri))
 }
 
 /// `next(tbl) ~= nil` for a Lua table that arrived as JSON.

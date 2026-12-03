@@ -1922,32 +1922,28 @@ unsafe fn paste(
             return result;
         }
         let lines = helpers::reovim_api_string_to_array(vim_hf::helpers(), data, crlf, arena);
-        let accepted = if super::paste::use_native() {
-            super::paste::native_paste(lines, phase, arena, err)
-        } else {
-            let mut items = [
-                Object {
-                    kind: 5,
-                    data: ApiData { array: lines },
-                },
-                integer(phase),
-            ];
-            let args = Array {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            };
-            let rv = executor::reovim_lua_exec(
-                cstring(c"return vim.paste(...)".as_ptr().cast()),
-                ptr::null(),
-                args,
-                1,
-                arena,
-                err,
-                vim_hf::lua(),
-            );
-            !(rv.kind == 1 && !rv.data.boolean)
+        let mut items = [
+            Object {
+                kind: 5,
+                data: ApiData { array: lines },
+            },
+            integer(phase),
+        ];
+        let args = Array {
+            size: 2,
+            capacity: 2,
+            items: items.as_mut_ptr(),
         };
+        let rv = executor::reovim_lua_exec(
+            cstring(c"return vim.paste(...)".as_ptr().cast()),
+            ptr::null(),
+            args,
+            1,
+            arena,
+            err,
+            vim_hf::lua(),
+        );
+        let accepted = !(rv.kind == 1 && !rv.data.boolean);
         if (*err).kind != -1 || !accepted {
             *vim_hf::paste_cancelled() = true;
         }

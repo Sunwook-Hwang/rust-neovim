@@ -1,9 +1,9 @@
-//! Opt-in runtime Lua-entry tracer for Steel-mode LuaJIT removal audits.
+//! Opt-in runtime Lua-entry tracer for Lua-entry audits.
 //!
 //! Disabled by default (single `OnceLock` load). When `RVI_LUA_ENTRY_TRACE=<path>`
 //! is set in the environment, appends one JSONL record per Lua entry point
 //! (`nlua_init`, `nlua_init_defaults`, `nlua_exec`, `nlua_exec_file`, `nlua_pcall`,
-//! `nlua_call_ref`, `ex_lua`, `steel_bridge`, etc.) with caller detail.
+//! `nlua_call_ref`, `ex_lua`, etc.) with caller detail.
 
 use core::ffi::CStr;
 use std::fs::{File, OpenOptions};

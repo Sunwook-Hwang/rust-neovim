@@ -1,6 +1,5 @@
-//! Lua bindings for `vim.rvim.whichkey` — exposes the exact same two-layer
-//! leader-key guide primitives from `reovim_ui::primitives::whichkey` as Steel's
-//! `rvim/whichkey`.
+//! Lua bindings for `vim.rvim.whichkey` — exposes the two-layer leader-key
+//! guide primitives from `reovim_ui::primitives::whichkey`.
 
 use std::collections::HashMap;
 use std::ffi::c_int;

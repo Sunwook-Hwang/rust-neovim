@@ -34,7 +34,6 @@ use core::{
     mem, ptr,
 };
 const LUA_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 1;
-pub const STEEL_BUF_ATTACH_CHANNEL: u64 = (1 << 63) + 2;
 
 #[repr(C)]
 pub struct AttachOptions {
@@ -128,12 +127,8 @@ unsafe fn count(id: i32, e: *mut Error) -> i64 {
 }
 unsafe fn attach(c: u64, id: i32, send: bool, opts: *mut AttachOptions, e: *mut Error) -> bool {
     unsafe {
-        let engine = if c == STEEL_BUF_ATTACH_CHANNEL {
-            crate::script::ScriptEngine::Steel
-        } else {
-            crate::script::ScriptEngine::Lua
-        };
-        let local = matches!(c, LUA_BUF_ATTACH_CHANNEL | STEEL_BUF_ATTACH_CHANNEL);
+        let engine = crate::script::ScriptEngine::Lua;
+        let local = c == LUA_BUF_ATTACH_CHANNEL;
         let mut cb = updates::Callbacks {
             lines: -2i32,
             bytes: -2i32,
@@ -414,32 +409,6 @@ unsafe fn get_lines(
         collect(b, size, start, 0, c != (1u64 << 63), &mut out, state, arena);
         out
     }
-}
-
-#[cfg(feature = "steel")]
-/// Checks whether any line in `[start, end)` of buffer `id` exceeds `max_bytes`
-/// without allocating intermediate `SteelString` or `SteelVector` objects.
-pub unsafe fn has_overlong_line_steel(id: i32, start: i64, end: i64, max_bytes: usize) -> bool {
-    let mut error = Error {
-        kind: -1,
-        message: core::ptr::null_mut(),
-    };
-    // SAFETY: runs on the editor main thread with a stack-local error slot.
-    let Some((buffer, first, size)) = (unsafe { lines_range(id, start, end, false, &mut error) })
-    else {
-        unsafe { crate::api::helpers::api_clear_error(&mut error) };
-        return false;
-    };
-    let host = (&raw const reovim_memline_host).cast::<memline::Host>();
-    for offset in 0..size {
-        // SAFETY: `first + offset` is in the normalized loaded buffer range.
-        let (_data, len) =
-            unsafe { memline::ml_get_with_length(buffer, first + offset as i32, host) };
-        if (len as usize) > max_bytes {
-            return true;
-        }
-    }
-    false
 }
 
 unsafe fn get_text(

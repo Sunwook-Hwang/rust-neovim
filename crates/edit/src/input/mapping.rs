@@ -1,7 +1,7 @@
 //! Mapping lookup, mode clearing and language maps operate on native tables.
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString};
 use crate::garray::GArray;
-use crate::script::{self, Object, ScriptEngine, steel_keymap_ref, steel_keymap_slot};
+use crate::script::{self, Object, ScriptEngine};
 use crate::value::{Payload, Value};
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -400,15 +400,6 @@ impl MappingHost {
     unsafe fn lua_description(&self, reference: i32, arena: *mut c_void) -> *mut u8 {
         // SAFETY: the caller supplies a live arena or null for an owned string.
         unsafe {
-            if let Some(id) = steel_keymap_ref(reference) {
-                let label = ScriptEngine::Steel.label(id);
-                return crate::allocation::reovim_arena_memdupz(
-                    arena.cast(),
-                    label.as_ptr().cast(),
-                    label.len(),
-                    crate::allocation::host(),
-                );
-            }
             crate::upcalls::reovim_lua_funcref_str(
                 reference,
                 arena.cast(),
@@ -422,10 +413,6 @@ impl MappingHost {
     }
     #[inline]
     unsafe fn free_lua(&self, reference: i32) {
-        if let Some(id) = steel_keymap_ref(reference) {
-            script::free_ref(ScriptEngine::Steel, id);
-            return;
-        }
         // SAFETY: caller passes a valid Lua registry reference owned by this mapping.
         unsafe { crate::upcalls::reovim_lua_free_ref(reference, crate::host_tables::lua_runtime()) }
     }
@@ -1443,10 +1430,7 @@ export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buf
     let mode=(*h.options()).cmdline_arena_alloc(arena,7,false);reovim_map_mode_to_chars((*entry).mode,mode,h);
     let noremap=if !compatible && (*entry).noremap== -2 {2} else {i64::from((*entry).noremap!=0)};
     let reference=(*entry).lua_reference;
-    if let Some(id)=steel_keymap_ref(reference) {
-        let owned=script::copy_ref(ScriptEngine::Steel,id);
-        put_pair(&mut dict,c"callback",script::api_object::script_ref_object(ScriptEngine::Steel,owned));
-    } else if reference!= -2 {
+    if reference!= -2 {
         put_pair(&mut dict,c"callback",ApiObject{kind:7,data:ApiData{integer:h.retain_lua(reference) as i64}});
     } else {put_pair(&mut dict,c"rhs",api_text(if compatible {(*entry).original} else {h.special_arena((*entry).text,false,true,arena)}));}
     if !(*entry).description.is_null() {put_pair(&mut dict,c"desc",api_text((*entry).description));}
@@ -1647,17 +1631,8 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     let callback=crate::value::reovim_tv_dict_find(values,dictionary,c"callback".as_ptr().cast(),8);
     if !callback.is_null() && (*callback).value.kind==3 {
         let function=h.find_function((*callback).value.data.string);
-        if !function.is_null() {
-            if *function.cast::<u8>().add(FUNCTION_FLAGS).cast::<i32>() & 0x800!=0 {
-                lua=h.retain_lua(*function.cast::<u8>().add(FUNCTION_LUA).cast::<i32>());right=c"".as_ptr().cast_mut().cast();
-            } else if let Some((ScriptEngine::Steel,id))=(*function.cast::<crate::value::expression::evaluator::userfunc::Function>()).script_ref() {
-                let owned=script::copy_ref(ScriptEngine::Steel,id);
-                if let Some(slot)=steel_keymap_slot(owned) {
-                    lua=slot;right=c"".as_ptr().cast_mut().cast();
-                } else {
-                    script::free_ref(ScriptEngine::Steel,owned);
-                }
-            }
+        if !function.is_null() && *function.cast::<u8>().add(FUNCTION_FLAGS).cast::<i32>() & 0x800!=0 {
+            lua=h.retain_lua(*function.cast::<u8>().add(FUNCTION_LUA).cast::<i32>());right=c"".as_ptr().cast_mut().cast();
         }
     }
     if lhs.is_null() || raw.is_null() || right.is_null() {(crate::value::typval_retired::reovim_value_message)(h.missing_entries());h.free_lua(lua);return;}
@@ -1765,13 +1740,7 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     let saved_cursor=cursor.read();let saved_column= *h.message_column();let saved_row= *h.message_row();
     let mut text=ptr::null_mut();
     let reference=(*entry).lua_reference;
-    if let Some(id)=steel_keymap_ref(reference) {
-        if let Some(Object::Str(result))=script::call_reported(ScriptEngine::Steel,id,&[]) {
-            let bytes=result.as_bytes();
-            let length=bytes.iter().position(|&byte|byte==0).unwrap_or(bytes.len());
-            text=crate::allocation::xmemdupz(bytes.as_ptr().cast(),length);
-        }
-    } else if reference!= -2 {
+    if reference!= -2 {
         let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};let result=h.call_lua(reference,&mut error);
         if result.kind==4 {
             let string=result.data.string;let mut length=0;

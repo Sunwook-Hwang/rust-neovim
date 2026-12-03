@@ -97,56 +97,12 @@ unsafe fn source_matching(
                 }
                 continue;
             }
-            if ext == Some(c"vim")
-                && super::steel_loader::is_steel_startup_mode()
-                && super::steel_loader::is_steel_replaced_matchparen_bytes(name_bytes)
-            {
-                crate::upcalls_l8_l9::matchparen_load_native();
-                sourced = true;
-                if !all {
-                    break;
-                }
-                continue;
-            }
-            if ext == Some(c"lua")
-                && super::steel_loader::is_steel_startup_mode()
-                && super::search::native_paths().path_with_extension(name, c"lua".as_ptr().cast())
-            {
-                if super::steel_loader::is_steel_replaced_runtime_plugin_bytes(name_bytes) {
-                    continue;
-                }
-                if super::steel_loader::is_steel_replaced_runtime_syntax_qf_bytes(name_bytes) {
-                    super::steel_loader::run_steel_replaced_syntax_qf();
-                    sourced = true;
-                    if !all {
-                        break;
-                    }
-                    continue;
-                }
-                if let Some(ft) =
-                    super::steel_loader::steel_replaced_runtime_ftplugin_name(name_bytes)
-                {
-                    super::steel_loader::run_steel_replaced_ftplugin(ft);
-                    sourced = true;
-                    if !all {
-                        break;
-                    }
-                    continue;
-                }
-                if super::steel_loader::is_upstream_runtime_ft_syntax_indent_lua_bytes(name_bytes) {
-                    continue;
-                }
-            }
             let matches = if let Some(ext) = ext {
-                let skip = ext == c"scm" && super::steel_loader::is_queries_path_bytes(name_bytes);
-                !skip
-                    && super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
+                super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
             } else {
                 !super::search::native_paths().path_with_extension(name, c"vim".as_ptr().cast())
                     && !super::search::native_paths()
                         .path_with_extension(name, c"lua".as_ptr().cast())
-                    && !super::search::native_paths()
-                        .path_with_extension(name, c"scm".as_ptr().cast())
             };
             if matches {
                 super::commands::reovim_do_source(name, false, 0, cookie.cast());
@@ -172,11 +128,7 @@ pub(super) unsafe extern "C" fn reovim_source_callback_vim_lua(
             return true;
         }
         let lua = source_matching(count, files, all, cookie, Some(c"lua"));
-        if lua && !all {
-            return true;
-        }
-        let scm = source_matching(count, files, all, cookie, Some(c"scm"));
-        vim || lua || scm
+        vim || lua
     }
 }
 

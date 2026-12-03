@@ -2034,17 +2034,4 @@ mod tests {
             "RS-035: predicate evaluation must perform 0 pattern compiles after query load"
         );
     }
-
-    #[test]
-    fn rs_192_captures_at_source_pos_caches_compiled_query() {
-        let src = include_str!("../../../../steel/src/runtime_rs/treesitter/steel_nodes.rs");
-        assert!(
-            src.contains("CACHED_HIGHLIGHT_QUERIES"),
-            "RS-192: live_ts::query_captures_at must cache compiled TSQuery per language"
-        );
-        assert!(
-            src.contains("rtp_generation()") && src.contains("query_source_gen()"),
-            "RS-192: CACHED_HIGHLIGHT_QUERIES must invalidate on rtp and query.set generation changes"
-        );
-    }
 }

@@ -282,11 +282,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             }
             autocmd(h.source_pre, name);
         }
-        // Lua and Steel files are read again by their engine from `name`, so only Vim
-        // script needs the stream. A readability probe keeps the open-failure path.
-        let engine_reads_path = !cookie.from_memory
-            && (native_paths().path_with_extension(name, c"lua".as_ptr().cast())
-                || native_paths().path_with_extension(name, c"scm".as_ptr().cast()));
+        // Lua files are read again by LuaJIT from `name`, so only Vim script needs the
+        // stream. A readability probe keeps the open-failure path.
+        let engine_reads_path =
+            !cookie.from_memory && native_paths().path_with_extension(name, c"lua".as_ptr().cast());
         let mut opened = cookie.from_memory;
         if engine_reads_path {
             opened = crate::filesystem::reovim_os_file_is_readable(name);
@@ -381,34 +380,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         if fname.is_null() && (ex_lua || injected || buffer_is_lua()) {
             nlua_exec_ga(&mut cookie.lines, name);
         } else if !item.is_null() && load::<bool>(item, h.lua) {
-            #[cfg(feature = "steel")]
-            let handled = {
-                // SAFETY: `name` is a non-null NUL-terminated path duplicated from `script_name(item)`.
-                crate::script::steel_hooks::intercept_runtime_filetype_lua(
-                    CStr::from_ptr(name.cast()).to_bytes(),
-                )
-            };
-            #[cfg(not(feature = "steel"))]
-            let handled = false;
-            if !handled {
-                nlua_exec_file(name);
-            }
-        } else if !item.is_null()
-            && native_paths().path_with_extension(name, c"scm".as_ptr().cast())
-        {
-            super::steel_loader::exec_file(name);
+            nlua_exec_file(name);
         } else {
-            #[cfg(feature = "steel")]
-            // SAFETY: `name` is checked non-null and NUL-terminated (duplicated script path).
-            let handled = !name.is_null()
-                && crate::script::steel_hooks::intercept_runtime_vim_script(
-                    CStr::from_ptr(name.cast()).to_bytes(),
-                );
-            #[cfg(not(feature = "steel"))]
-            let handled = false;
-            if !handled {
-                firstline = source_vim(&raw mut cookie);
-            }
+            firstline = source_vim(&raw mut cookie);
         }
 
         if profiling && !item.is_null() {

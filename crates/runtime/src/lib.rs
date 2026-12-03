@@ -35,8 +35,6 @@ pub mod runtime_rs {
     pub mod filetype;
     pub mod glob;
     pub mod health;
-    #[cfg(feature = "steel")]
-    pub mod man;
     pub mod plugins;
     pub mod process;
     pub mod ui;
@@ -48,8 +46,6 @@ pub mod runtime_rs {
 #[allow(improper_ctypes_definitions)]
 pub mod upcall_targets_l8 {
     use crate::runtime_rs::upcall_exports_l8 as l8;
-    #[cfg(feature = "steel")]
-    use reovim_state::value::Value;
 
     pub const REOVIM_UPCALL_L8_FLUSH_DEFERRED_INSERT_SHOWS: unsafe extern "C-unwind" fn() =
         l8::reovim_upcall_l8_flush_deferred_insert_shows;
@@ -62,17 +58,6 @@ pub mod upcall_targets_l8 {
     pub const REOVIM_UPCALL_L8_HEALTH_COMPLETE_NAMES: unsafe extern "C-unwind" fn(
         *mut Vec<String>,
     ) = l8::reovim_upcall_l8_health_complete_names;
-    #[cfg(feature = "steel")]
-    pub const REOVIM_UPCALL_L8_TRY_CALL_NATIVE_MAN_FN: unsafe extern "C-unwind" fn(
-        *const u8,
-        usize,
-        *mut Value,
-        i32,
-        *mut Value,
-    ) -> bool = l8::reovim_upcall_l8_try_call_native_man_fn;
-    #[cfg(feature = "steel")]
-    pub const REOVIM_UPCALL_L8_DUMP_FILETYPE_STATS: unsafe extern "C-unwind" fn() =
-        l8::reovim_upcall_l8_dump_filetype_stats;
     pub const REOVIM_UPCALL_L8_MATCHPAREN_LOAD_NATIVE: unsafe extern "C-unwind" fn() =
         l8::reovim_upcall_l8_matchparen_load_native;
     pub const REOVIM_UPCALL_L8_DISCARD_PROCESSES: unsafe extern "C-unwind" fn() =

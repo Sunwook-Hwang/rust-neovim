@@ -1,5 +1,4 @@
-//! General-purpose leader-key guide primitives shared by Lua (`vim.rvim.whichkey`)
-//! and Steel (`rvim/whichkey`).
+//! General-purpose leader-key guide primitives for Lua (`vim.rvim.whichkey`).
 //!
 //! Lower layer:
 //! - [`collect_mappings`]: collects global + buffer-local Normal-mode mappings under a leader prefix

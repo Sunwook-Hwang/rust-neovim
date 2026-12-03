@@ -52,7 +52,7 @@ fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
     Some(out)
 }
 
-fn scan_rt_dir_into(dir: &Path, is_queries: bool, stems: &mut Vec<CString>) {
+fn scan_rt_dir_into(dir: &Path, stems: &mut Vec<CString>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
@@ -66,11 +66,7 @@ fn scan_rt_dir_into(dir: &Path, is_queries: bool, stems: &mut Vec<CString>) {
             continue;
         }
         let ext = &bytes[bytes.len() - 4..];
-        let is_scm = ext.eq_ignore_ascii_case(b".scm");
-        if is_scm && is_queries {
-            continue;
-        }
-        if !(ext.eq_ignore_ascii_case(b".vim") || ext.eq_ignore_ascii_case(b".lua") || is_scm) {
+        if !(ext.eq_ignore_ascii_case(b".vim") || ext.eq_ignore_ascii_case(b".lua")) {
             continue;
         }
         if let Ok(c) = CString::new(&bytes[..bytes.len() - 4]) {
@@ -79,18 +75,12 @@ fn scan_rt_dir_into(dir: &Path, is_queries: bool, stems: &mut Vec<CString>) {
     }
 }
 
-fn scan_pack_subdir(
-    base: &Path,
-    subdir: &str,
-    rt_dir: &str,
-    is_queries: bool,
-    stems: &mut Vec<CString>,
-) {
+fn scan_pack_subdir(base: &Path, subdir: &str, rt_dir: &str, stems: &mut Vec<CString>) {
     let Ok(rd) = std::fs::read_dir(base.join(subdir)) else {
         return;
     };
     for pkg in rd.flatten() {
-        scan_rt_dir_into(&pkg.path().join(rt_dir), is_queries, stems);
+        scan_rt_dir_into(&pkg.path().join(rt_dir), stems);
     }
 }
 
@@ -130,27 +120,26 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
 
     let mut stems = Vec::with_capacity(96);
     for &rt_dir in &dir_names {
-        let is_queries = rt_dir == "queries";
         for base in &rtp_entries {
-            scan_rt_dir_into(&base.join(rt_dir), is_queries, &mut stems);
+            scan_rt_dir_into(&base.join(rt_dir), &mut stems);
         }
         for base in &pp_entries {
             if let Ok(packs) = std::fs::read_dir(base.join("pack")) {
                 for pack in packs.flatten() {
                     let p = pack.path();
                     if flags & START != 0 {
-                        scan_pack_subdir(&p, "start", rt_dir, is_queries, &mut stems);
+                        scan_pack_subdir(&p, "start", rt_dir, &mut stems);
                     }
                     if flags & OPT != 0 {
-                        scan_pack_subdir(&p, "opt", rt_dir, is_queries, &mut stems);
+                        scan_pack_subdir(&p, "opt", rt_dir, &mut stems);
                     }
                 }
             }
             if flags & START != 0 {
-                scan_pack_subdir(base, "start", rt_dir, is_queries, &mut stems);
+                scan_pack_subdir(base, "start", rt_dir, &mut stems);
             }
             if flags & OPT != 0 {
-                scan_pack_subdir(base, "opt", rt_dir, is_queries, &mut stems);
+                scan_pack_subdir(base, "opt", rt_dir, &mut stems);
             }
         }
     }
@@ -232,11 +221,7 @@ unsafe fn runtime_matches(
             } else {
                 &[false][..]
             } {
-                let suffix = if dirs {
-                    &b"*"[..]
-                } else {
-                    &b"*.{vim,lua,scm}"[..]
-                };
+                let suffix = if dirs { &b"*"[..] } else { &b"*.{vim,lua}"[..] };
                 let glob_flags = if dirs { 0x10 } else { 0 };
                 if flags & NO_RTP == 0 {
                     collect(
@@ -278,15 +263,8 @@ unsafe fn runtime_matches(
             let raw = CStr::from_ptr(p.cast()).to_bytes();
             let mut len = raw.len();
             if len > 4
-                && raw[len - 4..].eq_ignore_ascii_case(b".scm")
-                && super::steel_loader::is_queries_path_bytes(raw)
-            {
-                xfree(p.cast());
-                continue;
-            }
-            if len > 4
                 && !keep_ext
-                && [b".vim", b".lua", b".scm"]
+                && [b".vim", b".lua"]
                     .iter()
                     .any(|ext| raw[len - 4..].eq_ignore_ascii_case(*ext))
             {

@@ -156,9 +156,7 @@ static mut reovim_vars_completion: VarCompletion = VarCompletion {
     item: ptr::null_mut(),
 };
 
-pub(super) const VIMVAR_COUNT: usize = 107 + cfg!(feature = "steel") as usize;
-#[cfg(feature = "steel")]
-pub(crate) const VV_STEEL: i32 = 107;
+pub(super) const VIMVAR_COUNT: usize = 107;
 static mut vimvars: [VimVar; VIMVAR_COUNT] = [
     vim_var(c"count".as_ptr().cast(), 1, 2),
     vim_var(c"count1".as_ptr().cast(), 1, 2),
@@ -267,8 +265,6 @@ static mut vimvars: [VimVar; VIMVAR_COUNT] = [
     vim_var(c"starttime".as_ptr().cast(), 1, 2),
     vim_var(c"exitreason".as_ptr().cast(), 2, 2),
     vim_var(c"startreason".as_ptr().cast(), 2, 2),
-    #[cfg(feature = "steel")]
-    vim_var(c"steel".as_ptr().cast(), 9, 2),
 ];
 
 static msgpack_type_names: [SyncConstU8; 8] = [

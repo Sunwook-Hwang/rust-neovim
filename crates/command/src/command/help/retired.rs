@@ -178,7 +178,7 @@ unsafe fn borrowed(text: *const u8) -> ApiString {
 // only called `STRICMP` (`strcasecmp`), so the table names `strcasecmp`.
 
 /// `reovim_help_lua`: run `vim._core.help.resolve_tag()` (kind 0) or `.local_additions()`.
-/// Lua startup mode only; `escape_subject` and the Steel-mode paths are native (`native.rs`).
+/// `escape_subject` is native (`native.rs`).
 pub(super) unsafe fn help_lua(kind: i32, error: *mut ApiError) -> ApiObject {
     unsafe {
         let empty = ApiArray {

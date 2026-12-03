@@ -10,7 +10,6 @@ path = "src/lib.rs"
 
 [features]
 exitfree = []
-steel = ["reovim-base/steel", "reovim-state/steel"]
 
 [dependencies]
 reovim-base = { path = "../base" }

@@ -213,49 +213,8 @@ fn proto_to_api_function(proto: Proto) -> Option<ApiFunction> {
     })
 }
 
-/// Synthetic API metadata overlay for rvi's `nvim_exec_steel` extension.
-/// Injected only when the `steel` feature is enabled so default builds keep
-/// byte-identical upstream RPC/Lua/metadata output.
-pub fn nvim_exec_steel_overlay() -> ApiFunction {
-    ApiFunction {
-        name: "nvim_exec_steel".to_owned(),
-        return_type: "Object".to_owned(),
-        parameters: vec![
-            ("String".to_owned(), "code".to_owned()),
-            ("Array".to_owned(), "args".to_owned()),
-        ],
-        method: false,
-        since: Some(12),
-        deprecated_since: None,
-        fast: false,
-        ret_alloc: false,
-        textlock: false,
-        textlock_allow_cmdwin: false,
-        receives_array_args: false,
-        receives_channel_id: false,
-        can_fail: true,
-        has_lua_imp: false,
-        receives_arena: true,
-        impl_name: None,
-        remote: true,
-        lua: true,
-        eval: false,
-        handler_id: None,
-    }
-}
-
 /// Loads all API definitions directly from `upstream/neovim/src/nvim/api`.
-#[allow(dead_code)]
 pub fn load_api_dispatch_from_upstream(api_dir: &Path) -> ApiDispatchModel {
-    load_api_dispatch_from_upstream_with_steel(api_dir, false)
-}
-
-/// Loads all API definitions from `upstream/neovim/src/nvim/api`, optionally
-/// appending the `nvim_exec_steel` overlay when the `steel` feature is enabled.
-pub fn load_api_dispatch_from_upstream_with_steel(
-    api_dir: &Path,
-    include_steel_overlay: bool,
-) -> ApiDispatchModel {
     let mut watched_files = Vec::new();
     let mut headers = Vec::new();
     let mut sources = Vec::new();
@@ -364,9 +323,6 @@ pub fn load_api_dispatch_from_upstream_with_steel(
         }
     }
     functions.extend(aliases_to_add);
-    if include_steel_overlay {
-        functions.push(nvim_exec_steel_overlay());
-    }
 
     build_model_from_parts(keysets, functions, watched_files)
 }
@@ -1377,20 +1333,8 @@ pub(super) fn render_extern_header_with_resolver(
     let mut unresolved: Vec<(&String, &(Vec<String>, String))> = Vec::new();
 
     for (fname, sig @ (params, ret)) in extern_fns {
-        if fname == "nvim_exec_steel" {
-            writeln!(
-                direct,
-                "#[inline(always)]\n\
-                 unsafe fn nvim_exec_steel(a0: ApiString, a1: ApiArray, a2: *mut Arena, a3: *mut ApiError) -> ApiObject {{\n\
-                 \x20   // SAFETY: Caller upholds the Neovim API dispatch contract.\n\
-                 \x20   unsafe {{ crate::upcalls_l8_l9::nvim_exec_steel(a0, a1, a2, a3) }}\n\
-                 }}"
-            )
-            .unwrap();
-            continue;
-        }
         if let Some(sym) = resolver.resolve_any_fn(fname)
-            && (sym.mod_path.starts_with("crate::api") || sym.mod_path.starts_with("crate::steel"))
+            && sym.mod_path.starts_with("crate::api")
         {
             let pstr = params
                 .iter()

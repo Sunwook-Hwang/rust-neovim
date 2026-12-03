@@ -10,7 +10,6 @@ use crate::{
     filesystem::os_isdir,
 };
 use core::ffi::{CStr, c_char, c_int};
-use core::sync::atomic::Ordering;
 use core::{ptr, slice};
 
 type Arg = *mut c_char;
@@ -159,10 +158,6 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                                 host::os_exit(0);
                             } else if exact(c"headless") {
                                 *(&raw mut globals_retired::headless_mode).cast::<bool>() = true;
-                            } else if exact(c"build-cache") {
-                                super::BUILD_CACHE.store(true, Ordering::Relaxed);
-                                *(&raw mut globals_retired::headless_mode).cast::<bool>() = true;
-                                host::scan_set_string(host::K_OPT_SHADAFILE, NONE);
                             } else if exact(c"embed") {
                                 *(&raw mut globals_retired::embedded_mode).cast::<bool>() = true;
                             } else if let Some(name) =

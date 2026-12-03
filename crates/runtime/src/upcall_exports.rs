@@ -104,12 +104,5 @@ e!(reovim_upcall_rt_runtime_get_named_thread, (lua: bool, patterns: Array, all: 
 e!(reovim_upcall_rt_did_set_runtimepackpath, (args: *mut c_void) -> *const u8, rtr::c_did_set_runtimepackpath(args));
 e!(reovim_upcall_rt_f_getscriptinfo, (a: *mut Value, r: *mut Value, d: EvalFuncData), rtr::c_f_getscriptinfo(a, r, d.null.cast_mut()));
 e!(reovim_upcall_rt_f_getstacktrace, (a: *mut Value, r: *mut Value, d: EvalFuncData), rtr::c_f_getstacktrace(a, r, d.null.cast_mut()));
-e!(reovim_upcall_rt_is_steel_startup_mode, () -> bool, rt::steel_loader::is_steel_startup_mode());
-e!(reovim_upcall_rt_set_steel_startup_mode, (on: bool), rt::steel_loader::set_steel_startup_mode(on));
-#[unsafe(export_name = "reovim_upcall_rt_dump_require_stats")]
-pub unsafe extern "C-unwind" fn reovim_upcall_rt_dump_require_stats() {
-    #[cfg(feature = "steel")]
-    rt::steel_loader::dump_require_stats();
-}
 e!(reovim_upcall_rt_cmd_source_buffer, (eap: *const Exarg, ex_lua: bool), rtr::c_cmd_source_buffer(eap, ex_lua));
 e!(reovim_upcall_rt_find_script_by_name, (name: *const u8) -> i32, rtr::c_find_script_by_name(name));

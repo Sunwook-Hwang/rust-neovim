@@ -1,6 +1,5 @@
-//! Lua bindings for `vim.rvim.explorer` — exposes the exact same two-layer
-//! explorer primitives and default renderer from `reovim_ui::primitives::explorer`
-//! as Steel's `rvim/explorer`.
+//! Lua bindings for `vim.rvim.explorer` — exposes the two-layer explorer
+//! primitives and default renderer from `reovim_ui::primitives::explorer`.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, c_int};

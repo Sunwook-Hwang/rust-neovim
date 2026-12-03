@@ -334,7 +334,7 @@ pub mod registry {
         pub completion_reference: i32,
         pub preview_reference: i32,
         pub lua_reference: i32,
-        pub steel_reference: i32,
+        pub native_reference: i32,
     }
 
     pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command) {

@@ -6,8 +6,6 @@ pub(crate) use reovim_command::command;
 pub(crate) use reovim_edit::{cursor, foundations, input, value};
 pub(crate) use reovim_features::fold;
 pub(crate) use reovim_features::profile_retired;
-#[cfg(feature = "steel")]
-pub(crate) use reovim_state::upcalls_l8_l9;
 pub(crate) use reovim_state::{
     allocation, autocmd, codec, completion, decoration, decoration_provider, environment, event,
     ffi, filesystem, format, garray, hashtab, keycodes, linematch, logging, maps, message,

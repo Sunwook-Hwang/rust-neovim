@@ -175,15 +175,13 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                 padding(buffer, &mut length, 25 - over);
                 *buffer.add(length) = 0;
                 retired::msg_outtrans(buffer, 0, false);
-                let steel_reference = (*cmd).steel_reference;
+                let native_reference = (*cmd).native_reference;
                 let lua_reference = (*cmd).lua_reference;
-                if steel_reference != 0 {
-                    let (engine, raw_id) = if steel_reference > 0 {
-                        (crate::script::ScriptEngine::Steel, steel_reference)
-                    } else {
-                        (crate::script::ScriptEngine::Native, -steel_reference)
-                    };
-                    let label = format!("{}\0", engine.label(raw_id));
+                if native_reference != 0 {
+                    let label = format!(
+                        "{}\0",
+                        crate::script::ScriptEngine::Native.label(native_reference)
+                    );
                     retired::msg_puts_hl(label.as_ptr(), retired::HLF_8, false);
                 } else if lua_reference != retired::LUA_NOREF {
                     let reference = retired::nlua_funcref_str(lua_reference, ptr::null_mut());
@@ -191,7 +189,7 @@ pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
                     crate::foundations::memory_retired::reovim_allocation_host
                         .free(reference.cast());
                 }
-                if (steel_reference != 0 || lua_reference != retired::LUA_NOREF)
+                if (native_reference != 0 || lua_reference != retired::LUA_NOREF)
                     && *(*cmd).replacement != 0
                 {
                     retired::msg_puts(

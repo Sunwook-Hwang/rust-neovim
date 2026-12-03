@@ -7,7 +7,6 @@ publish = false
 [features]
 exitfree = ["reovim-command/exitfree", "reovim-state/exitfree"]
 alloc-hooks = ["reovim-state/alloc-hooks"]
-steel = ["reovim-command/steel", "reovim-edit/steel", "reovim-state/steel"]
 selftest = ["reovim-state/selftest"]
 
 [dependencies]

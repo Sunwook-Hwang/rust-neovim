@@ -1,7 +1,7 @@
 //! Editor-integrated snippet session state and tabstop extmark tracking.
 //!
-//! Pure Rust (no Steel VM dependency) so both `runtime_rs::lsp::completion_editor`
-//! and `runtime_rs::plugins::steel` share one thread-local snippet session.
+//! Pure Rust; `runtime_rs::lsp::completion_editor` keeps one thread-local
+//! snippet session here.
 
 use std::cell::RefCell;
 

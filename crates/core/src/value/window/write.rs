@@ -469,12 +469,6 @@ unsafe fn buf_write_do_post_autocmds(
             *h.current_buf(),
             args,
         );
-        #[cfg(feature = "steel")]
-        if event == super::EVENT_BUFWRITEPOST && !filename.is_null() {
-            use std::os::unix::ffi::OsStrExt;
-            let name = core::ffi::CStr::from_ptr(filename.cast()).to_bytes();
-            crate::script::steel_hooks::config_written(std::path::Path::new(std::ffi::OsStr::from_bytes(name)));
-        }
         crate::value::window::eval_retired::reovim_buffer_restore_buffer(context.as_mut_ptr().cast());
     }
 }

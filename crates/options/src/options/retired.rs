@@ -1748,21 +1748,6 @@ pub unsafe extern "C" fn completion_lua_names(
     line: *const u8,
     error: *mut ApiError,
 ) -> ApiObject {
-    if crate::runtime::steel_loader::is_steel_startup_mode() {
-        let names = if kind == 0 {
-            crate::upcalls_l8_l9::health_complete_names()
-        } else {
-            let line_str = if line.is_null() {
-                ""
-            } else {
-                // SAFETY: `line` is a non-null NUL-terminated command-line buffer from ex completion.
-                let raw = unsafe { bytes(line) };
-                core::str::from_utf8(raw).unwrap_or("")
-            };
-            crate::upcalls_l8_l9::lsp_complete(line_str)
-        };
-        return strings_to_api_object(names);
-    }
     let mut argument = ApiObject {
         kind: 4, // kObjectTypeString
         data: ApiData {

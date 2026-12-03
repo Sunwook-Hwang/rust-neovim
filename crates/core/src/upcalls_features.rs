@@ -460,7 +460,7 @@ unsafe extern "C-unwind" {
         preview_reference: i32,
         address: i32,
         lua_reference: i32,
-        steel_reference: i32,
+        native_reference: i32,
         force: bool,
     ) -> i32;
     #[cfg(not(test))]

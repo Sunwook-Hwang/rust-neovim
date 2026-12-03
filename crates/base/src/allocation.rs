@@ -1131,26 +1131,25 @@ mod tests {
 
 /// `mi_option_purge_delay` in mimalloc v2's `mi_option_t` (`include/mimalloc.h`).
 /// libmimalloc-sys 0.1.44 binds no constant for it; the test below pins it.
-#[cfg(feature = "steel")]
 const MI_OPTION_PURGE_DELAY: i32 = 15;
 
 /// Makes mimalloc hand freed Rust heap pages back to the OS at once instead
 /// of after its default 10 ms delay.
-#[cfg(feature = "steel")]
 pub fn purge_freed_heap_immediately() {
     // SAFETY: setting a mimalloc option only stores an integer.
     unsafe { crate::ffi::libc_ext::mi_option_set(MI_OPTION_PURGE_DELAY, 0) };
 }
 
 /// Returns the Rust heap pages freed during startup to the OS.
-#[cfg(feature = "steel")]
 pub fn release_startup_heap() {
     // SAFETY: `mi_collect` only walks mimalloc's own heap metadata.
     unsafe { crate::ffi::libc_ext::mi_collect(true) };
 }
 
-#[cfg(all(test, feature = "steel"))]
+#[cfg(test)]
 mod mimalloc_option_tests {
+    use mimalloc as _;
+
     #[test]
     fn purge_delay_index_names_purge_delay() {
         // purge_delay defaults to 10 ms; options 14 and 16 around it default to 1 and 0.

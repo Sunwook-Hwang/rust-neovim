@@ -41,8 +41,6 @@ pub(crate) use reovim_state::{
 pub(crate) use reovim_ui::{api, grid, host_tables, popupmenu, screen, statusline, ui};
 
 pub mod runtime_rs {
-    #[cfg(feature = "steel")]
-    pub(crate) use reovim_runtime::runtime_rs::man;
     pub(crate) use reovim_runtime::runtime_rs::{
         defaults, diagnostic, filetype, glob, health, plugins, process, ui, upcall_exports_l8, uv,
         wait,
@@ -52,7 +50,7 @@ pub mod runtime_rs {
     pub mod treesitter;
 }
 
-/// Link-time upcall target invoked by `runtime::steel_loader::run_steel_replaced_ftplugin`.
+/// Link-time upcall target for `upcalls_l8_l9::ts_start_in_editor`.
 #[unsafe(export_name = "reovim_upcall_l9_ts_start_in_editor")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l9_ts_start_in_editor(
     bufnr: i32,

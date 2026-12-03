@@ -8,7 +8,6 @@ pub mod extmark;
 pub mod helpers;
 pub mod native_call;
 pub mod options;
-pub mod paste;
 pub mod vim;
 pub mod win_config;
 pub mod window;

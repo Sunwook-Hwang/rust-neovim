@@ -128,7 +128,7 @@ lvalue!(get_lval,reovim_lvalue_get,(name:*mut u8,result:*mut Value,lp:*mut LValu
         if !matches!(*cursor,b'['|b'.') || (*lp).name.is_null(){return cursor;}
         let mut table=ptr::null_mut();let item=reovim_find_var(ev,(*lp).name,(*lp).len,if flags&16!=0{ptr::null_mut()}else{&mut table},flags&4);
         if item.is_null(){if flags&2==0{hosts::reovim_lvalue_diagnostic(11,(*lp).name,(*lp).len as i32);}return ptr::null_mut();}
-        (*lp).tv=ptr::addr_of_mut!((*item).value);if (*(*lp).tv).kind==PARTIAL && (*crate::host_tables::evaluator()).is_script_namespace((*(*lp).tv).data.pointer.cast()){return cursor;}
+        (*lp).tv=ptr::addr_of_mut!((*item).value);if (*(*lp).tv).kind==PARTIAL && (*crate::host_tables::evaluator()).is_lua_partial((*(*lp).tv).data.pointer.cast()){return cursor;}
         cursor=get_lval_subscript(lp,cursor,name,result,table,item,unlet,flags);if cursor.is_null(){return ptr::null_mut();}// Expanded names use another allocation; native metadata stores the wrapping address difference.
         (*lp).len=(cursor as usize).wrapping_sub((*lp).name as usize);cursor
     }

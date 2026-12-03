@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Pure-Rust diagnostic store, filtering, navigation, quickfix conversion, and rendering.
 //!
-//! Frozen public interface for Chunk E (LSP, requirements F1-F5) and Steel facades:
+//! Frozen public interface for Chunk E (LSP, requirements F1-F5):
 //! - F1: [`set`], [`set_with_opts`], [`reset`]
 //! - F2: [`Diagnostic`] (0-based byte col, `tags`, `user_data: Option<OwnedObject>`)
 //! - F3: [`get`], [`get_in_range`] (preserves `user_data` intact)

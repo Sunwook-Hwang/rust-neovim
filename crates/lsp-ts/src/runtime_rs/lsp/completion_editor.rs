@@ -561,40 +561,13 @@ pub(super) fn apply_snippet_at(
         Some(start_col),
         snippet_body,
     )?;
-    #[cfg(feature = "steel")]
-    {
-        crate::runtime_rs::plugins::snippet_session::insert_snippet_session(
-            buf.0.into(),
-            start_row,
-            start_col,
-            &indented,
-        )
-        .map(drop)
-    }
-    #[cfg(not(feature = "steel"))]
-    {
-        use crate::runtime_rs::plugins::snippet::{SnippetEnv, SnippetSession};
-
-        let (rendered, _) = SnippetSession::new()
-            .expand(&indented, start_row, start_col, &SnippetEnv::new())
-            .map_err(|e| e.to_string())?;
-        let lines = rendered
-            .split('\n')
-            .map(|line| Object::Str(line.into()))
-            .collect();
-        api::call(
-            "nvim_buf_set_text",
-            &[
-                Object::Int(buf.0.into()),
-                Object::Int(start_row as i64),
-                Object::Int(start_col as i64),
-                Object::Int(start_row as i64),
-                Object::Int(start_col as i64),
-                Object::Array(lines),
-            ],
-        )
-        .map(drop)
-    }
+    crate::runtime_rs::plugins::snippet_session::insert_snippet_session(
+        buf.0.into(),
+        start_row,
+        start_col,
+        &indented,
+    )
+    .map(drop)
 }
 
 fn complete_done(buf: Bufnr) -> Result<(), String> {

@@ -18,22 +18,6 @@ pub use crate::upcalls_runtime::{
     reovim_upcall_rt_search_path_validate as reovim_runtime_search_path_validate,
 };
 
-pub mod steel_loader {
-    pub fn is_steel_startup_mode() -> bool {
-        // SAFETY: Reads atomic Steel startup flag.
-        unsafe { crate::upcalls_runtime::reovim_upcall_rt_is_steel_startup_mode() }
-    }
-    pub fn set_steel_startup_mode(on: bool) {
-        // SAFETY: Sets atomic Steel startup flag during startup.
-        unsafe { crate::upcalls_runtime::reovim_upcall_rt_set_steel_startup_mode(on) }
-    }
-    #[cfg(feature = "steel")]
-    pub fn dump_require_stats() {
-        // SAFETY: Dumps Steel require timing statistics on exit.
-        unsafe { crate::upcalls_runtime::reovim_upcall_rt_dump_require_stats() }
-    }
-}
-
 pub mod cache {
     pub fn rtp_generation() -> u64 {
         // SAFETY: Reads atomic runtimepath generation counter.

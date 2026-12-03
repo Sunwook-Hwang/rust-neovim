@@ -42,7 +42,7 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
 }
 
-/// Registers or clears a native/Steel/Lua `on_win` decoration provider callback for `ns` (E-18).
+/// Registers or clears a native/Lua `on_win` decoration provider callback for `ns` (E-18).
 ///
 /// The callback receives 5 arguments matching `nvim_set_decoration_provider`'s `on_win`:
 /// `[ns, win, buf, top, bot]` (0-based inclusive line numbers for `top` and `bot`).

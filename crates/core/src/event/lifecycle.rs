@@ -72,17 +72,11 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::script::lua_abi::dump_lua_hotpath_stats();
     // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_dump_breakindent_stats() };
-    #[cfg(feature = "steel")]
-    crate::runtime::steel_loader::dump_require_stats();
     // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_dump_userfunc_stats() };
     crate::value::window::frame::dump_write_copy_stats();
-    #[cfg(feature = "steel")]
-    crate::script::steel_hooks::dump_defaults_stats();
     // SAFETY: Exit-time L4 runtime source stats dump has no preconditions.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_dump_source_stats() };
-    #[cfg(feature = "steel")]
-    crate::upcalls_l8_l9::dump_filetype_stats();
     // SAFETY: Exit-time L2 highlight stats dump has no preconditions.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_dump_hl_inspect_stats() };
     crate::options::dump_set_option_copy_stats();

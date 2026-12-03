@@ -95,9 +95,6 @@ unsafe extern "C-unwind" {
         r: *mut crate::value::Value,
         d: crate::value::abi_types::EvalFuncData,
     );
-    pub fn reovim_upcall_rt_is_steel_startup_mode() -> bool;
-    pub fn reovim_upcall_rt_set_steel_startup_mode(on: bool);
-    pub fn reovim_upcall_rt_dump_require_stats();
     pub fn reovim_upcall_rt_cmd_source_buffer(eap: *const Exarg, ex_lua: bool);
     pub fn reovim_upcall_rt_find_script_by_name(name: *const u8) -> i32;
 }
@@ -218,9 +215,6 @@ mod test_stubs {
         reovim_upcall_rt_did_set_runtimepackpath(*mut c_void) -> *const u8;
         reovim_upcall_rt_f_getscriptinfo(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
         reovim_upcall_rt_f_getstacktrace(*mut crate::value::Value, *mut crate::value::Value, crate::value::abi_types::EvalFuncData);
-        reovim_upcall_rt_is_steel_startup_mode() -> bool;
-        reovim_upcall_rt_set_steel_startup_mode(bool);
-        reovim_upcall_rt_dump_require_stats();
         reovim_upcall_rt_cmd_source_buffer(*const Exarg, bool);
         reovim_upcall_rt_find_script_by_name(*const u8) -> i32;
     }

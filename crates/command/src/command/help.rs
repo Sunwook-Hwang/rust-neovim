@@ -441,15 +441,6 @@ fn native_error(message: &str) {
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
 pub unsafe extern "C-unwind" fn reovim_help_local_additions(_host: *const HelpHost) {
-    if crate::runtime::steel_loader::is_steel_startup_mode() {
-        let mut err: Option<String> = None;
-        // SAFETY: `err` is a valid stack-owned slot populated on error.
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_help_local_additions(&raw mut err) };
-        if let Some(message) = err {
-            native_error(&message);
-        }
-        return;
-    }
     unsafe {
         let mut error = ApiError {
             kind: -1,
@@ -516,22 +507,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
             arg = c"help.txt".as_ptr().cast_mut().cast();
         }
         let mut owned = ptr::null_mut();
-        if bang && crate::runtime::steel_loader::is_steel_startup_mode() {
-            // Like the Lua call, a failed lookup reports only "no subject".
-            let mut resolved: Option<Vec<u8>> = None;
-            crate::upcalls_l6_api::reovim_upcall_l6a_help_resolve_tag(&raw mut resolved);
-            if let Some(tag) = resolved
-                && !tag.is_empty()
-            {
-                let tag = std::ffi::CString::new(tag).unwrap_or_default();
-                owned = reovim_xstrdup(tag.as_ptr().cast(), allocation(h));
-                arg = owned;
-            }
-            if owned.is_null() {
-                help_error(1, ptr::null(), ptr::null());
-                return;
-            }
-        } else if bang {
+        if bang {
             let mut error = ApiError {
                 kind: -1,
                 message: ptr::null_mut(),

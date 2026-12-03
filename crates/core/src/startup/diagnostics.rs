@@ -111,7 +111,6 @@ pub(super) unsafe fn usage() {
         for line in [
             c"  --                    Only file names after this\n",
             c"  --api-info            Write msgpack-encoded API metadata to stdout\n",
-            c"  --build-cache         Compile the config into the startup cache and exit\n",
             c"  --clean               \"Factory defaults\" (skip user config and plugins, shada)\n",
             c"  --embed               Use stdin/stdout as a msgpack-rpc channel\n",
             c"  --headless            Don't start a user interface\n",

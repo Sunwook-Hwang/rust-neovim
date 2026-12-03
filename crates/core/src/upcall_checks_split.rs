@@ -1155,11 +1155,6 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_do_source_str
 );
 check_upcall_same!(
-    reovim_upcall_rt_dump_require_stats,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_dump_require_stats,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_dump_require_stats
-);
-check_upcall_same!(
     reovim_upcall_rt_estack_pop,
     reovim_state::upcalls_runtime::reovim_upcall_rt_estack_pop,
     reovim_runtime::upcall_exports::reovim_upcall_rt_estack_pop
@@ -1265,11 +1260,6 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_rt_getsourceline
 );
 check_upcall_same!(
-    reovim_upcall_rt_is_steel_startup_mode,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_is_steel_startup_mode,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_is_steel_startup_mode
-);
-check_upcall_same!(
     reovim_upcall_rt_new_script_item,
     reovim_state::upcalls_runtime::reovim_upcall_rt_new_script_item,
     reovim_runtime::upcall_exports::reovim_upcall_rt_new_script_item
@@ -1308,11 +1298,6 @@ check_upcall_same!(
     reovim_upcall_rt_search_path_validate,
     reovim_state::upcalls_runtime::reovim_upcall_rt_search_path_validate,
     reovim_runtime::upcall_exports::reovim_upcall_rt_search_path_validate
-);
-check_upcall_same!(
-    reovim_upcall_rt_set_steel_startup_mode,
-    reovim_state::upcalls_runtime::reovim_upcall_rt_set_steel_startup_mode,
-    reovim_runtime::upcall_exports::reovim_upcall_rt_set_steel_startup_mode
 );
 check_upcall_same!(
     reovim_upcall_rt_source_breakpoint,

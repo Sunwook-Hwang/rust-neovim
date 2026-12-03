@@ -39,17 +39,8 @@ fn string(value: ApiString) -> ApiObject {
 unsafe fn borrowed_object(value: *const u8) -> ApiObject {
     unsafe { string(borrowed(value)) }
 }
-/// A new reference to a stored `complete`/`preview` function: a Lua ref, or a Steel
-/// ref kept in a `LuaRef` slot (`< -2`).
+/// A new reference to a stored `complete`/`preview` Lua function.
 unsafe fn function_reference(slot: i32) -> ApiObject {
-    use crate::script::{self, ScriptEngine, api_object::script_ref_object};
-
-    if let Some(id) = script::steel_keymap_ref(slot) {
-        return script_ref_object(
-            ScriptEngine::Steel,
-            script::copy_ref(ScriptEngine::Steel, id),
-        );
-    }
     ApiObject {
         kind: retired::OBJECT_KINDS[5],
         data: ApiData {
@@ -140,15 +131,11 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
                     function_reference((*cmd).preview_reference),
                 );
             }
-            if (*cmd).steel_reference != 0 {
+            if (*cmd).native_reference != 0 {
                 use crate::script::{self, ScriptEngine, api_object::script_ref_object};
 
-                let (engine, raw_id) = if (*cmd).steel_reference > 0 {
-                    (ScriptEngine::Steel, (*cmd).steel_reference)
-                } else {
-                    (ScriptEngine::Native, -(*cmd).steel_reference)
-                };
-                let reference = script::copy_ref(engine, raw_id);
+                let engine = ScriptEngine::Native;
+                let reference = script::copy_ref(engine, (*cmd).native_reference);
                 put(
                     &mut item,
                     c"callback".as_ptr().cast(),

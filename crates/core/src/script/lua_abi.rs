@@ -3,8 +3,6 @@
 
 use crate::ffi::luajit::State;
 use core::ptr;
-#[cfg(feature = "steel")]
-use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 use core::sync::atomic::{AtomicU64, Ordering as CounterOrdering};
 
 /// All of the former `RuntimeHost` fields are constants or direct references now;
@@ -25,22 +23,6 @@ pub static mut global_lstate: *mut State = ptr::null_mut();
 /// Non-zero while executing inside a Lua fast-event callback.
 #[allow(non_upper_case_globals)]
 pub static mut in_fast_callback: i32 = 0;
-
-#[cfg(feature = "steel")]
-pub static DEFERRED_LUA_ARGV: AtomicPtr<*mut u8> = AtomicPtr::new(ptr::null_mut());
-#[cfg(feature = "steel")]
-pub static DEFERRED_LUA_ARGC: AtomicI32 = AtomicI32::new(0);
-#[cfg(feature = "steel")]
-pub static DEFERRED_LUA_ARG0: AtomicI32 = AtomicI32::new(0);
-
-/// Records process `argv` so Steel-mode startup can skip `nlua_init` and boot
-/// LuaJIT lazily on the first explicit Lua entry point.
-#[cfg(feature = "steel")]
-pub unsafe fn defer_lua_init(args: *mut *mut u8, count: i32, arg0: i32) {
-    DEFERRED_LUA_ARGV.store(args, Ordering::Release);
-    DEFERRED_LUA_ARGC.store(count, Ordering::Release);
-    DEFERRED_LUA_ARG0.store(arg0, Ordering::Release);
-}
 
 pub static ON_KEY_LUA_ROUNDTRIPS: AtomicU64 = AtomicU64::new(0);
 pub static PCALL_DEBUG_LOOKUPS: AtomicU64 = AtomicU64::new(0);

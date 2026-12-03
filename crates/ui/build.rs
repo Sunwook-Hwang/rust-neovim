@@ -33,12 +33,7 @@ fn main() {
 
     let api_dir = upstream_root.join("src/nvim/api");
     let api_model = if api_dir.is_dir() {
-        Some(
-            build_codegen::api_dispatch::load_api_dispatch_from_upstream_with_steel(
-                &api_dir,
-                env::var_os("CARGO_FEATURE_STEEL").is_some(),
-            ),
-        )
+        Some(build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir))
     } else {
         None
     };

@@ -10,22 +10,6 @@ use reovim_base::options_consts::*;
 use reovim_state::script::api_object::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use reovim_state::value::abi_types::{CommandContextRule, CommandExprAst, PopupItem};
 
-#[cfg(feature = "steel")]
-#[unsafe(export_name = "reovim_upcall_opt_get_option_value_borrowed")]
-pub unsafe extern "C-unwind" fn reovim_upcall_opt_get_option_value_borrowed(
-    index: i32,
-    flags: i32,
-    _host: *const c_void,
-) -> OptionValue {
-    unsafe {
-        crate::options::get_option_value_borrowed(
-            index,
-            flags,
-            &raw const crate::options::retired::REOVIM_OPTION_HOST.0,
-        )
-    }
-}
-
 #[unsafe(export_name = "reovim_upcall_opt_copy_option_part")]
 pub unsafe extern "C-unwind" fn reovim_upcall_opt_copy_option_part(
     option: *mut *mut u8,

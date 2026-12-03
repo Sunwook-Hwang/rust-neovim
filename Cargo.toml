@@ -1,7 +1,6 @@
 [workspace]
-members = ["crates/base", "crates/command", "crates/core", "crates/display", "crates/edit", "crates/eval", "crates/events", "crates/expr", "crates/features", "crates/lpeg", "crates/lsp-ts", "crates/lua", "crates/options", "crates/runtime", "crates/rvi", "crates/state", "crates/steel", "crates/storage", "crates/text", "crates/ui", "crates/value", "crates/xdiff"]
+members = ["crates/base", "crates/command", "crates/core", "crates/display", "crates/edit", "crates/eval", "crates/events", "crates/expr", "crates/features", "crates/lpeg", "crates/lsp-ts", "crates/lua", "crates/options", "crates/runtime", "crates/rvi", "crates/state", "crates/storage", "crates/text", "crates/ui", "crates/value", "crates/xdiff"]
 default-members = ["crates/core"]
-exclude = ["vendor"]
 resolver = "3"
 
 [profile.release]
@@ -37,26 +36,3 @@ opt-level = "s"
 
 [profile.release.package.xdiff]
 opt-level = "s"
-
-# Cold crates (Steel bignum/rational/decimal arithmetic, compiler error reports, glob expansion):
-# size over speed keeps the fat Steel __TEXT under its cap.
-[profile.release.package.num-bigint]
-opt-level = "z"
-
-[profile.release.package.num-rational]
-opt-level = "z"
-
-[profile.release.package.num-integer]
-opt-level = "z"
-
-[profile.release.package.bigdecimal]
-opt-level = "z"
-
-[profile.release.package.codespan-reporting]
-opt-level = "z"
-
-[profile.release.package.termcolor]
-opt-level = "z"
-
-[profile.release.package.glob]
-opt-level = "z"

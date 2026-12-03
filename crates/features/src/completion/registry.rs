@@ -15,8 +15,8 @@ pub struct Command {
     pub completion_reference: i32,
     pub preview_reference: i32,
     pub lua_reference: i32,
-    // Uses the tail padding of ucmd_T. Zero means no Steel callback.
-    pub steel_reference: i32,
+    // Uses the tail padding of ucmd_T. Zero means no native callback.
+    pub native_reference: i32,
 }
 use crate::ffi::libc_ext::strcmp;
 use crate::ffi::libc_ext::strncmp;
@@ -75,21 +75,16 @@ unsafe fn current() -> *mut GArray {
 }
 unsafe fn release_reference(reference: *mut i32) {
     unsafe {
-        if let Some(id) = crate::script::steel_keymap_ref(*reference) {
-            crate::script::free_ref(crate::script::ScriptEngine::Steel, id);
-            *reference = retired::LUA_NOREF;
-        } else if *reference != retired::LUA_NOREF {
+        if *reference != retired::LUA_NOREF {
             retired::api_free_luaref(*reference);
             *reference = retired::LUA_NOREF;
         }
     }
 }
-fn release_steel_reference(reference: &mut i32) {
+fn release_native_reference(reference: &mut i32) {
     let id = core::mem::take(reference);
-    if id > 0 {
-        crate::script::free_ref(crate::script::ScriptEngine::Steel, id);
-    } else if id < 0 {
-        crate::script::free_ref(crate::script::ScriptEngine::Native, -id);
+    if id != 0 {
+        crate::script::free_ref(crate::script::ScriptEngine::Native, id);
     }
 }
 
@@ -103,7 +98,7 @@ pub unsafe extern "C-unwind" fn reovim_free_ucmd(command: *mut Command) {
         alloc.free((*command).completion_argument.cast());
         release_reference(ptr::addr_of_mut!((*command).completion_reference));
         release_reference(ptr::addr_of_mut!((*command).lua_reference));
-        release_steel_reference(&mut (*command).steel_reference);
+        release_native_reference(&mut (*command).native_reference);
         release_reference(ptr::addr_of_mut!((*command).preview_reference));
     }
 }
@@ -255,7 +250,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
     preview_reference: i32,
     address: i32,
     lua_reference: i32,
-    mut steel_reference: i32,
+    mut native_reference: i32,
     force: bool,
 ) -> i32 {
     unsafe {
@@ -318,7 +313,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
                 let mut complete = completion_reference;
                 let mut preview = preview_reference;
                 release_reference(&mut lua);
-                release_steel_reference(&mut steel_reference);
+                release_native_reference(&mut native_reference);
                 release_reference(&mut complete);
                 release_reference(&mut preview);
                 return 0;
@@ -328,7 +323,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
             alloc.free((*command).completion_argument.cast());
             (*command).completion_argument = ptr::null_mut();
             release_reference(ptr::addr_of_mut!((*command).lua_reference));
-            release_steel_reference(&mut (*command).steel_reference);
+            release_native_reference(&mut (*command).native_reference);
             release_reference(ptr::addr_of_mut!((*command).completion_reference));
             release_reference(ptr::addr_of_mut!((*command).preview_reference));
         }
@@ -352,7 +347,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_add_command(
         (*command).preview_reference = preview_reference;
         (*command).address = address;
         (*command).lua_reference = lua_reference;
-        (*command).steel_reference = steel_reference;
+        (*command).native_reference = native_reference;
         1
     }
 }

@@ -99,17 +99,15 @@ unsafe fn do_system_initialization() {
 #[derive(Copy, Clone, Eq, PartialEq)]
 enum InitKind {
     Lua,
-    Scm,
     Vim,
 }
 
 impl InitKind {
-    const ORDER: [Self; 3] = [Self::Lua, Self::Scm, Self::Vim];
+    const ORDER: [Self; 2] = [Self::Lua, Self::Vim];
 
     const fn filename(self) -> &'static CStr {
         match self {
             Self::Lua => c"init.lua",
-            Self::Scm => c"init.scm",
             Self::Vim => c"init.vim",
         }
     }
@@ -120,27 +118,18 @@ struct InitCandidate {
     path: OwnedPath,
 }
 
-unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
+unsafe fn load_user_config(candidates: [InitCandidate; 2]) -> Option<bool> {
     unsafe {
         for (idx, candidate) in candidates.iter().enumerate() {
             let exists = os_path_exists(candidate.path.0.cast());
             let should_source = match candidate.kind {
                 InitKind::Vim => true,
-                InitKind::Lua | InitKind::Scm => exists,
+                InitKind::Lua => exists,
             };
             if !should_source {
                 continue;
             }
-            let loaded = {
-                #[cfg(feature = "steel")]
-                let _cache = (candidate.kind == InitKind::Scm)
-                    .then(crate::script::steel_hooks::startup_cache_scope);
-                if candidate.kind == InitKind::Scm {
-                    crate::runtime::steel_loader::set_steel_startup_mode(true);
-                }
-                source(candidate.path.0, true)
-            };
-            if loaded {
+            if source(candidate.path.0, true) {
                 for other in &candidates[idx + 1..] {
                     if os_path_exists(other.path.0.cast()) {
                         host::startup_conflict(candidate.path.0, other.path.0);
@@ -149,7 +138,7 @@ unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
                 let exrc = *(&raw const globals_retired::p_exrc).cast::<i32>() != 0;
                 return Some(match candidate.kind {
                     InitKind::Vim => exrc && !host::startup_same_vimrc(candidate.path.0),
-                    InitKind::Lua | InitKind::Scm => exrc,
+                    InitKind::Lua => exrc,
                 });
             }
         }
@@ -158,7 +147,7 @@ unsafe fn load_user_config(candidates: [InitCandidate; 3]) -> Option<bool> {
 }
 
 /// Emit a one-line migration hint when `NVIM_APPNAME` is unset, `~/.config/rvim` is absent,
-/// and `~/.config/nvim/init.{lua,scm,vim}` exists.
+/// and `~/.config/nvim/init.{lua,vim}` exists.
 ///
 /// # Safety
 /// Must be called on the main editor thread after stdpaths and message globals are initialized.
@@ -230,78 +219,13 @@ unsafe fn do_user_initialization() -> bool {
     }
 }
 
-/// Returns `true` when startup will run in Steel mode (`.scm` init script or
-/// default `rvim` appname without an `init.lua`/`init.vim`/`VIMINIT` override).
-///
-/// Must have no editor side effects so it can be consulted before
-/// `nlua_init_defaults()` runs.
-#[cfg(feature = "steel")]
-pub(crate) unsafe fn is_steel_startup(params: *const StartupParams) -> bool {
-    // SAFETY: Caller invokes during main-thread startup after stdpaths are ready.
-    // Every `OwnedPath` frees its heap allocation on drop; pointers are null-checked.
-    unsafe {
-        let app_is_nvim = || {
-            let app = get_appname(false);
-            !app.is_null() && CStr::from_ptr(app.cast()).to_bytes() == b"nvim"
-        };
-        if !(*params).luaf.is_null() {
-            return false;
-        }
-        let vimrc = (*params).use_vimrc;
-        if !vimrc.is_null() {
-            let bytes = CStr::from_ptr(vimrc).to_bytes();
-            if bytes.ends_with(b".scm") {
-                return true;
-            }
-            if matches!(bytes, b"NONE" | b"NORC") {
-                return !app_is_nvim();
-            }
-            return false;
-        }
-        let env_nonempty = |name: &CStr| {
-            let val = crate::environment::access::reovim_os_getenv_noalloc(name.as_ptr().cast());
-            !val.is_null() && *val != 0
-        };
-        if env_nonempty(c"VIMINIT") {
-            return false;
-        }
-        for kind in InitKind::ORDER {
-            let path =
-                OwnedPath(stdpaths_user_conf_subpath(kind.filename().as_ptr().cast()).cast());
-            if !path.0.is_null() && os_path_exists(path.0.cast()) {
-                return kind == InitKind::Scm;
-            }
-        }
-        let dirs = OwnedPath(host::startup_config_dirs());
-        if let Some(kind) = visit_config_dirs(dirs, |dir, app, len| {
-            let app = slice::from_raw_parts(app, len);
-            InitKind::ORDER.into_iter().find(|&kind| {
-                let path = config_name(dir, app, host::PATHSEP, kind.filename(), false);
-                !path.0.is_null() && os_path_exists(path.0.cast())
-            })
-        }) {
-            return kind == InitKind::Scm;
-        }
-        if env_nonempty(c"EXINIT") {
-            return false;
-        }
-        !app_is_nvim()
-    }
-}
-
 pub(super) unsafe fn source_startup_scripts(params: *const StartupParams) {
     unsafe {
         let vimrc = (*params).use_vimrc;
         if !vimrc.is_null() {
             let vimrc_bytes = CStr::from_ptr(vimrc).to_bytes();
-            if !matches!(vimrc_bytes, b"NONE" | b"NORC") {
-                let is_scm = vimrc_bytes.ends_with(b".scm");
-                if is_scm {
-                    crate::runtime::steel_loader::set_steel_startup_mode(true);
-                }
-                if !source(vimrc, false) {
-                    host::startup_unreadable(vimrc);
-                }
+            if !matches!(vimrc_bytes, b"NONE" | b"NORC") && !source(vimrc, false) {
+                host::startup_unreadable(vimrc);
             }
         } else if !*(&raw const globals_retired::silent_mode).cast::<bool>() {
             do_system_initialization();

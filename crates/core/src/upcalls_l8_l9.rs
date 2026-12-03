@@ -6,9 +6,6 @@
 
 #![allow(dead_code, improper_ctypes)]
 
-#[cfg(feature = "steel")]
-use crate::value::Value;
-
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // L8 reovim-runtime
@@ -24,17 +21,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_l8_health_complete_names(out: *mut Vec<String>);
 
-    #[cfg(all(feature = "steel", not(test)))]
-    pub fn reovim_upcall_l8_try_call_native_man_fn(
-        name_ptr: *const u8,
-        name_len: usize,
-        args: *mut Value,
-        count: i32,
-        result: *mut Value,
-    ) -> bool;
-
-    #[cfg(all(feature = "steel", not(test)))]
-    pub fn reovim_upcall_l8_dump_filetype_stats();
     #[cfg(not(test))]
     pub fn reovim_upcall_l8_matchparen_load_native();
     #[cfg(not(test))]
@@ -84,28 +70,6 @@ unsafe extern "C-unwind" {
     #[cfg(not(test))]
     pub fn reovim_upcall_l9_read_memline_line(bufnr: i32, row: usize, out: *mut String);
 
-    // L10 reovim-steel (startup hook registration + Ex/eval/API entry points)
-    #[cfg(all(feature = "steel", not(test)))]
-    pub fn reovim_upcall_l10_register_editor_hooks();
-    #[cfg(all(feature = "steel", not(test)))]
-    pub fn reovim_upcall_l10_ex_steel(command: *mut crate::value::abi_types::ExCommand);
-    #[cfg(all(feature = "steel", not(test)))]
-    pub fn reovim_upcall_l10_ex_steeldo(command: *mut crate::value::abi_types::ExCommand);
-    #[cfg(all(feature = "steel", not(test)))]
-    pub fn reovim_upcall_l10_ex_steelfile(command: *mut crate::value::abi_types::ExCommand);
-    #[cfg(all(feature = "steel", not(test)))]
-    pub fn reovim_upcall_l10_f_steeleval(
-        args: *mut Value,
-        result: *mut Value,
-        data: crate::value::abi_types::EvalFuncData,
-    );
-    #[cfg(all(feature = "steel", not(test)))]
-    pub fn reovim_upcall_l10_nvim_exec_steel(
-        code: crate::script::api_object::ApiString,
-        args: crate::script::api_object::ApiArray,
-        arena: *mut crate::allocation::Arena,
-        err: *mut crate::script::api_object::ApiError,
-    ) -> crate::script::api_object::ApiObject;
 }
 
 #[cfg(test)]
@@ -114,8 +78,6 @@ pub use l8_test_stubs::*;
 #[cfg(test)]
 #[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
 mod l8_test_stubs {
-    #[cfg(feature = "steel")]
-    use super::Value;
 
     pub unsafe extern "C-unwind" fn reovim_upcall_l8_flush_deferred_insert_shows() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l8_run_checkhealth(
@@ -126,18 +88,6 @@ mod l8_test_stubs {
     ) {
     }
     pub unsafe extern "C-unwind" fn reovim_upcall_l8_health_complete_names(_: *mut Vec<String>) {}
-    #[cfg(feature = "steel")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l8_try_call_native_man_fn(
-        _: *const u8,
-        _: usize,
-        _: *mut Value,
-        _: i32,
-        _: *mut Value,
-    ) -> bool {
-        false
-    }
-    #[cfg(feature = "steel")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l8_dump_filetype_stats() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l8_matchparen_load_native() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l8_discard_processes() {}
     pub unsafe extern "C-unwind" fn reovim_upcall_l8_shada_check_marks_read() {}
@@ -224,107 +174,6 @@ mod l9_test_stubs {
     }
 }
 
-#[cfg(all(feature = "steel", test))]
-pub use l10_test_stubs::*;
-
-#[cfg(all(feature = "steel", test))]
-#[allow(dead_code, unused_variables, clippy::missing_safety_doc)]
-mod l10_test_stubs {
-    use super::*;
-    pub unsafe extern "C-unwind" fn reovim_upcall_l10_register_editor_hooks() {}
-    pub unsafe extern "C-unwind" fn reovim_upcall_l10_ex_steel(
-        _: *mut crate::value::abi_types::ExCommand,
-    ) {
-        unreachable!("reovim-steel not linked in reovim-state --lib unit tests")
-    }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l10_ex_steeldo(
-        _: *mut crate::value::abi_types::ExCommand,
-    ) {
-        unreachable!("reovim-steel not linked in reovim-state --lib unit tests")
-    }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l10_ex_steelfile(
-        _: *mut crate::value::abi_types::ExCommand,
-    ) {
-        unreachable!("reovim-steel not linked in reovim-state --lib unit tests")
-    }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l10_f_steeleval(
-        _: *mut Value,
-        _: *mut Value,
-        _: crate::value::abi_types::EvalFuncData,
-    ) {
-        unreachable!("reovim-steel not linked in reovim-state --lib unit tests")
-    }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l10_nvim_exec_steel(
-        _: crate::script::api_object::ApiString,
-        _: crate::script::api_object::ApiArray,
-        _: *mut crate::allocation::Arena,
-        _: *mut crate::script::api_object::ApiError,
-    ) -> crate::script::api_object::ApiObject {
-        unreachable!("reovim-steel not linked in reovim-state --lib unit tests")
-    }
-}
-
-#[cfg(feature = "steel")]
-#[inline]
-pub(crate) fn register_steel_editor_hooks() {
-    // SAFETY: Link-time upcall target verified in `upcall_checks`.
-    unsafe { reovim_upcall_l10_register_editor_hooks() }
-}
-
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[cfg(feature = "steel")]
-#[inline]
-pub unsafe extern "C-unwind" fn ex_steel(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: Link-time upcall target verified in `upcall_checks`.
-    unsafe { reovim_upcall_l10_ex_steel(command) }
-}
-
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[cfg(feature = "steel")]
-#[inline]
-pub unsafe extern "C-unwind" fn ex_steeldo(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: Link-time upcall target verified in `upcall_checks`.
-    unsafe { reovim_upcall_l10_ex_steeldo(command) }
-}
-
-/// # Safety
-/// `command` must be a valid `exarg_T` pointer.
-#[cfg(feature = "steel")]
-#[inline]
-pub unsafe extern "C-unwind" fn ex_steelfile(command: *mut crate::value::abi_types::ExCommand) {
-    // SAFETY: Link-time upcall target verified in `upcall_checks`.
-    unsafe { reovim_upcall_l10_ex_steelfile(command) }
-}
-
-/// # Safety
-/// `args` and `result` must satisfy the Vimscript eval builtin contract.
-#[cfg(feature = "steel")]
-#[inline]
-pub unsafe extern "C" fn f_steeleval(
-    args: *mut Value,
-    result: *mut Value,
-    data: crate::value::abi_types::EvalFuncData,
-) {
-    // SAFETY: Link-time upcall target verified in `upcall_checks`.
-    unsafe { reovim_upcall_l10_f_steeleval(args, result, data) }
-}
-
-/// # Safety
-/// Pointers must satisfy the Neovim API dispatch contract.
-#[cfg(feature = "steel")]
-#[inline]
-pub unsafe fn nvim_exec_steel(
-    code: crate::script::api_object::ApiString,
-    args: crate::script::api_object::ApiArray,
-    arena: *mut crate::allocation::Arena,
-    err: *mut crate::script::api_object::ApiError,
-) -> crate::script::api_object::ApiObject {
-    // SAFETY: Link-time upcall target verified in `upcall_checks`.
-    unsafe { reovim_upcall_l10_nvim_exec_steel(code, args, arena, err) }
-}
-
 #[inline]
 pub fn flush_deferred_insert_shows() {
     // SAFETY: Link-time upcall target verified in `upcall_checks_l8_l9`.
@@ -345,29 +194,6 @@ pub fn health_complete_names() -> Vec<String> {
     // SAFETY: `out` is a valid stack-owned `Vec<String>` populated by the upcall.
     unsafe { reovim_upcall_l8_health_complete_names(&raw mut out) };
     out
-}
-
-/// # Safety
-/// `args` and `result` must satisfy `try_call_native_man_fn`.
-#[cfg(feature = "steel")]
-#[inline]
-pub unsafe fn try_call_native_man_fn(
-    name: &[u8],
-    args: *mut Value,
-    count: i32,
-    result: *mut Value,
-) -> bool {
-    // SAFETY: Caller guarantees valid `Value` pointers; `name` is a valid byte slice.
-    unsafe {
-        reovim_upcall_l8_try_call_native_man_fn(name.as_ptr(), name.len(), args, count, result)
-    }
-}
-
-#[cfg(feature = "steel")]
-#[inline]
-pub fn dump_filetype_stats() {
-    // SAFETY: Link-time upcall target verified in `upcall_checks_l8_l9`.
-    unsafe { reovim_upcall_l8_dump_filetype_stats() }
 }
 
 #[inline]

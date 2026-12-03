@@ -1,16 +1,14 @@
-//! Engine-neutral script callbacks: one handle type for Lua, Steel and Rust-native
+//! Engine-neutral script callbacks: one handle type for Lua and Rust-native
 //! functions, plus the owned value type passed through them.
 //!
 //! Rust subsystems (LSP, treesitter, diagnostic) store [`ScriptFn`] and never name an
-//! engine's own value type. Native closures live in [`native`]; Steel refs live in
-//! `crate::steel` (feature `steel`). This module compiles without the `steel` feature.
+//! engine's own value type. Native closures live in [`native`].
 
 #![allow(dead_code)]
 
 pub mod api_object;
 pub mod lua_abi;
 pub mod native;
-pub mod steel_hooks;
 
 use core::fmt;
 
@@ -26,21 +24,18 @@ pub use native::{
 #[repr(u8)]
 pub enum ScriptEngine {
     Lua = 0,
-    Steel = 1,
     Native = 2,
 }
 
 /// `Callback.kind` values for script callbacks (0-2 are Vimscript kinds).
 pub const CALLBACK_LUA: i32 = 3;
-pub const CALLBACK_STEEL: i32 = 4;
 pub const CALLBACK_NATIVE: i32 = 5;
 
 impl ScriptEngine {
-    /// The engine of a script `Callback` kind (3, 4, 5).
+    /// The engine of a script `Callback` kind (3, 5).
     pub fn from_callback_kind(kind: i32) -> Option<Self> {
         match kind {
             CALLBACK_LUA => Some(Self::Lua),
-            CALLBACK_STEEL => Some(Self::Steel),
             CALLBACK_NATIVE => Some(Self::Native),
             _ => None,
         }
@@ -49,7 +44,6 @@ impl ScriptEngine {
     pub fn callback_kind(self) -> i32 {
         match self {
             Self::Lua => CALLBACK_LUA,
-            Self::Steel => CALLBACK_STEEL,
             Self::Native => CALLBACK_NATIVE,
         }
     }
@@ -58,16 +52,14 @@ impl ScriptEngine {
     pub fn callback_prefix(self) -> &'static str {
         match self {
             Self::Lua => "Lua callback",
-            Self::Steel => "Steel callback",
             Self::Native => "Native callback",
         }
     }
 
-    /// `"<Steel 3>"`-style label, as `<Lua 3>` for Lua refs.
+    /// `"<Lua 3>"`-style label.
     pub fn label(self, id: i32) -> String {
         match self {
             Self::Lua => format!("<Lua {id}>"),
-            Self::Steel => format!("<Steel {id}>"),
             Self::Native => format!("<native {id}>"),
         }
     }
@@ -98,14 +90,8 @@ pub fn call_reported(engine: ScriptEngine, id: i32, args: &[Object]) -> Option<O
 }
 
 /// Call a script ref whose result the host reads only as a flag or a scalar, or ignores.
-/// A Steel result that is not a scalar is not converted (it reads as `Bool(true)`), so a
-/// Scheme function whose last expression is a pair or a box cannot raise into the caller.
 pub fn call_scalar(engine: ScriptEngine, id: i32, args: &[Object]) -> Result<Object, ScriptError> {
-    match engine {
-        #[cfg(feature = "steel")]
-        ScriptEngine::Steel => crate::script::steel_hooks::call_ref_scalar(id, args),
-        _ => call_ref(engine, id, args),
-    }
+    call_ref(engine, id, args)
 }
 
 /// [`call_scalar`] with errors reported like [`call_reported`].
@@ -163,8 +149,8 @@ impl fmt::Display for ScriptError {
 
 /// An owned reference to a callable in some engine.
 ///
-/// `Clone` takes a new engine reference (`api_new_luaref`, a new native slot, a new
-/// rooted Steel slot); `Drop` releases it. Errors and panics come back as `Err`.
+/// `Clone` takes a new engine reference (`api_new_luaref` or a new native
+/// slot); `Drop` releases it. Errors and panics come back as `Err`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ScriptFn {
     engine: ScriptEngine,
@@ -185,14 +171,6 @@ impl ScriptFn {
         Self {
             engine: ScriptEngine::Native,
             id: r.0,
-        }
-    }
-
-    /// Take ownership of a Steel ref (from `crate::steel::register_ref`).
-    pub fn from_steel_ref(id: i32) -> Self {
-        Self {
-            engine: ScriptEngine::Steel,
-            id,
         }
     }
 
@@ -250,22 +228,11 @@ impl Drop for ScriptFn {
     }
 }
 
-// The keymap input protocol carries signed LuaRefs; Lua uses positive ids and
-// reserves -1/-2 for its sentinels. Steel refs use the remaining negative values.
-pub fn steel_keymap_slot(id: i32) -> Option<i32> {
-    (id > 0).then(|| (-2i32).checked_sub(id)).flatten()
-}
-
-pub fn steel_keymap_ref(slot: i32) -> Option<i32> {
-    (slot < -2).then(|| -2 - slot)
-}
-
 /// Take a new reference to the same function.
 pub fn copy_ref(engine: ScriptEngine, id: i32) -> i32 {
     match engine {
         ScriptEngine::Lua => lua_refs::copy(id),
         ScriptEngine::Native => native::copy(NativeRef(id)).0,
-        ScriptEngine::Steel => steel_copy_ref(id),
     }
 }
 
@@ -274,7 +241,6 @@ pub fn free_ref(engine: ScriptEngine, id: i32) {
     match engine {
         ScriptEngine::Lua => lua_refs::free(id),
         ScriptEngine::Native => native::free(NativeRef(id)),
-        ScriptEngine::Steel => steel_free_ref(id),
     }
 }
 
@@ -289,7 +255,6 @@ pub fn call_ref(engine: ScriptEngine, id: i32, args: &[Object]) -> Result<Object
             NativeResult::Detach => Ok(Object::Bool(true)),
             NativeResult::Panicked(message) => Err(ScriptError::new(message)),
         },
-        ScriptEngine::Steel => steel_call_ref(id, args),
     }
 }
 
@@ -329,31 +294,8 @@ mod lua_refs {
     }
 }
 
-#[cfg(feature = "steel")]
-fn steel_copy_ref(id: i32) -> i32 {
-    crate::script::steel_hooks::copy_ref(id)
-}
-#[cfg(not(feature = "steel"))]
-fn steel_copy_ref(_id: i32) -> i32 {
-    -2
-}
-#[cfg(feature = "steel")]
-fn steel_free_ref(id: i32) {
-    crate::script::steel_hooks::free_ref(id)
-}
-#[cfg(not(feature = "steel"))]
-fn steel_free_ref(_id: i32) {}
-#[cfg(feature = "steel")]
-fn steel_call_ref(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
-    crate::script::steel_hooks::call_ref_object(id, args)
-}
-#[cfg(not(feature = "steel"))]
-fn steel_call_ref(_id: i32, _args: &[Object]) -> Result<Object, ScriptError> {
-    Err(ScriptError::new("Steel support is not built in"))
-}
-
 /// Whether deferred-unsafe work may run now: false inside any fast callback (Lua luv,
-/// Steel uv, native uv). Same rule as `vim.in_fast_event()`.
+/// native uv). Same rule as `vim.in_fast_event()`.
 pub fn is_deferred_safe() -> bool {
     // SAFETY: the counter is a main-thread global only touched through `FastCallbackGuard`
     // and Lua's own `fast_call`.
@@ -413,7 +355,7 @@ thread_local! {
 }
 
 /// Report a callback error now, through the same message path as Lua errors
-/// (`lua_error` namespace, multi-line). `prefix` is e.g. `"Steel callback"`.
+/// (`lua_error` namespace, multi-line). `prefix` is e.g. `"Lua callback"`.
 pub fn report_error(prefix: &str, message: &str) {
     emit_error(format!("{prefix}: {message}"));
 }

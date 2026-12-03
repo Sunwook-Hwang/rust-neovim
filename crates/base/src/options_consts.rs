@@ -516,8 +516,7 @@ pub const COMPLETION_SELECTED_HIGHLIGHT: i32 = 27;
 /// `offsetof(scriptitem_T,sn_name)`
 pub const COMPLETION_SCRIPT_NAME_OFFSET: usize = 8;
 /// `CMD_SIZE`
-pub const COMPLETION_CONTEXT_RULE_COUNT: usize =
-    (557 + if cfg!(feature = "steel") { 3 } else { 0 }) as usize;
+pub const COMPLETION_CONTEXT_RULE_COUNT: usize = 557;
 /// `kOptWopFlagTagfile`
 pub const COMPLETION_TAGFILE_FLAG: u32 = 2;
 /// `ABBR_OFF`

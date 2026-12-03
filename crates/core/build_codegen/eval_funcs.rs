@@ -48,11 +48,7 @@ fn has_internal_dunder_suffix(name: &str) -> bool {
 
 /// Parses `eval.lua` and merges `eval`-exposed API functions to build the exact
 /// `EvalFuncsTable` matching `gen_eval.lua`.
-pub fn build_eval_funcs_table(
-    eval_lua_src: &str,
-    api_functions: &[ApiFunction],
-    steel_overlay: bool,
-) -> EvalFuncsTable {
+pub fn build_eval_funcs_table(eval_lua_src: &str, api_functions: &[ApiFunction]) -> EvalFuncsTable {
     let marker = "M.funcs = {";
     let start = eval_lua_src.find(marker).expect("M.funcs = { in eval.lua") + "M.funcs = ".len();
     let mut parser = LuaParser::new_at(eval_lua_src, start);
@@ -130,20 +126,10 @@ pub fn build_eval_funcs_table(
         }
     }
 
-    table_from_defs(defs, steel_overlay)
+    table_from_defs(defs)
 }
 
-pub fn table_from_defs(
-    mut defs: BTreeMap<String, EvalFuncEntry>,
-    steel_overlay: bool,
-) -> EvalFuncsTable {
-    if steel_overlay {
-        let mut entry = defs["luaeval"].clone();
-        entry.name = "steeleval".to_owned();
-        entry.function = super::steel_overlay::EVAL_HANDLER.to_owned();
-        defs.insert(entry.name.clone(), entry);
-    }
-
+pub fn table_from_defs(mut defs: BTreeMap<String, EvalFuncEntry>) -> EvalFuncsTable {
     let mut func_names: Vec<String> = defs
         .keys()
         .filter(|name| !has_internal_dunder_suffix(name))
@@ -205,9 +191,7 @@ pub fn render_eval_funcs_rs_with_resolver(
     let mut declared = BTreeSet::new();
     for entry in &table.entries {
         if declared.insert(entry.function.clone()) {
-            if entry.function == super::steel_overlay::EVAL_HANDLER {
-                direct_uses.insert(format!("use crate::upcalls_l8_l9::{};", entry.function));
-            } else if let Some(sym) = resolver.resolve_fn_with_sig(
+            if let Some(sym) = resolver.resolve_fn_with_sig(
                 &entry.function,
                 "C",
                 &["*mut Value", "*mut Value", "Data"],

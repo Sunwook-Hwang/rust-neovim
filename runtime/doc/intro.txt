@@ -21,9 +21,6 @@ It can be accessed from within Vim with the <Help> or <F1> key and with the
 is not located in the default place.  You can jump to subjects like with tags:
 Use CTRL-] to jump to a subject under the cursor, use CTRL-T to jump back.
 
-rvim (rust-neovim) adds Steel (Scheme) configuration next to Lua; its own help
-starts at |rvim|.  (rust-neovim: changed from upstream (Steel notes added).)
-
                                                         *pronounce*
 Vim is pronounced as one word, like Jim.  So Nvim is "En-Vim", two syllables.
 

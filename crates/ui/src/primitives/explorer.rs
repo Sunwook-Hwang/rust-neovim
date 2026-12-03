@@ -1,5 +1,4 @@
-//! General-purpose explorer primitives shared by Steel (`rvim/explorer`) and
-//! Lua (`vim.rvim.explorer`).
+//! General-purpose explorer primitives for Lua (`vim.rvim.explorer`).
 //!
 //! Lower layer:
 //! - [`scan_dir`]: directory scan, `lstat`/symlink-dir resolution, and sorting

@@ -147,24 +147,6 @@ unsafe fn listener_call(
             ScriptEngine::Native => {
                 native::call(NativeRef(reference), &NativeEvent::Buf(&native_event())).detaches()
             }
-            ScriptEngine::Steel => {
-                // Zero-allocation direct dispatch: converts `name` + `ApiArray` directly into
-                // a stack `[SteelVal; 12]` with cached static event names; only an explicit `#t`
-                // detaches when `mode != 0`.
-                #[cfg(feature = "steel")]
-                let detach = crate::script::steel_hooks::call_buf_update_ref(
-                    reference,
-                    name.as_ptr().cast(),
-                    array,
-                    mode,
-                );
-                #[cfg(not(feature = "steel"))]
-                let detach = {
-                    let _ = (name, array, mode);
-                    false
-                };
-                detach
-            }
         };
         *h.textlock() -= 1;
         field::<Position>(*w.current_win(), w.win_cursor()).write(saved);
@@ -707,7 +689,7 @@ unsafe extern "C" fn dead_channel(channel: u64) {
         );
     }
 }
-/// Attach a Steel or native listener to buffer handle `buf`, like
+/// Attach a native listener to buffer handle `buf`, like
 /// `nvim_buf_attach(buf, false, {on_lines = ..})` from Lua. The buffer takes over the
 /// refs in `cb` on success; they are released when attaching fails (invalid or
 /// unloaded buffer), which returns `false`.

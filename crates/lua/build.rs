@@ -89,12 +89,8 @@ fn main() {
 
     // 2. lua_api_bindings.rs
     let api_dir = upstream_neovim_dir().join("src/nvim/api");
-    let steel_enabled = env::var_os("CARGO_FEATURE_STEEL").is_some();
     if api_dir.is_dir() {
-        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream_with_steel(
-            &api_dir,
-            steel_enabled,
-        );
+        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir);
         for path in &model.watched_files {
             println!("cargo:rerun-if-changed={}", path.display());
         }

@@ -254,7 +254,6 @@ pub fn script_ref_parts(o: &ApiObject) -> Option<(ScriptEngine, i32)> {
                 let packed = o.data.integer;
                 let engine = match packed >> 32 {
                     0 => ScriptEngine::Lua,
-                    1 => ScriptEngine::Steel,
                     2 => ScriptEngine::Native,
                     _ => return None,
                 };
@@ -360,9 +359,7 @@ pub(crate) fn call_lua(id: i32, args: &[Object]) -> Result<Object, super::Script
     use crate::upcalls as lua;
 
     if has_foreign_fn(args) {
-        return Err(ScriptError::new(
-            "cannot pass a Steel or native function to Lua",
-        ));
+        return Err(ScriptError::new("cannot pass a native function to Lua"));
     }
     let mut arena = ApiArena::new();
     let array = arena.array(args);

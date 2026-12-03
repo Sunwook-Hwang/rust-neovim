@@ -1,8 +1,7 @@
 //! Rust `vim.ui.select` and `vim.ui.open` runtime (E-12).
 //!
 //! Shared by Rust subsystems (such as `runtime_rs/lsp` for code actions, server
-//! message actions, and external `showDocument`) and Steel (`BuiltInModule "rvim/ui"`).
-//! Compiles with and without the `steel` feature.
+//! message actions, and external `showDocument`).
 
 #![allow(dead_code)]
 
@@ -513,10 +512,6 @@ pub(crate) fn open_and_wait(uri: &str, opt: UiOpenOpts, timeout_ms: u64) -> Resu
         },
     }
 }
-
-// ---------------------------------------------------------------------------
-// Steel BuiltInModule `"rvim/ui"`
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

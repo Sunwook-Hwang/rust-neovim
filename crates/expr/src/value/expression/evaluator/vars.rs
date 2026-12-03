@@ -499,7 +499,7 @@ variable!(reovim_vars_init,(h)->(),{
         i64::from((*h.screen_column()).wrapping_sub(1)),
     );
     #[allow(clippy::single_element_loop)]
-    for index in [101_i32, #[cfg(feature = "steel")] retired::VV_STEEL] {
+    for index in [101_i32] {
         let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
         (*partial).name = crate::allocation::xcalloc(1, 1).cast();
         (*partial).refs = 1;
@@ -532,7 +532,7 @@ variable!(reovim_vars_clear_all,(h)->(),{
         }
     }
     #[allow(clippy::single_element_loop)]
-    for index in [101_i32, #[cfg(feature = "steel")] retired::VV_STEEL] {
+    for index in [101_i32] {
         (crate::value::typval_retired::reovim_value_partial_unref)((*slot(h, index)).data.pointer);
         (*slot(h, index)).data.pointer = ptr::null_mut();
     }

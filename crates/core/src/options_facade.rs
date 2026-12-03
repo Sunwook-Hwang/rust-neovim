@@ -225,15 +225,6 @@ pub unsafe fn bytes<'a>(value: *const u8) -> &'a [u8] {
 
 use crate::upcalls_options as up;
 
-#[cfg(feature = "steel")]
-pub unsafe fn get_option_value_borrowed(
-    index: i32,
-    flags: i32,
-    host: *const OptionHost,
-) -> OptionValue {
-    unsafe { up::reovim_upcall_opt_get_option_value_borrowed(index, flags, host.cast()) }
-}
-
 pub unsafe extern "C-unwind" fn copy_option_part(
     option: *mut *mut u8,
     buffer: *mut u8,

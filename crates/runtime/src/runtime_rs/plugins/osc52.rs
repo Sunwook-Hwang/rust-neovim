@@ -373,7 +373,7 @@ fn term_response_sequence(data: &crate::script::Object) -> Option<&str> {
 }
 
 /// Registers the live native `nvim.osc52` `UIEnter`/`UILeave` autocmds directly in Rust
-/// so interactive `--clean` startups never boot the Steel VM on `UIEnter`.
+/// so interactive `--clean` startups run no Lua on `UIEnter`.
 #[cold]
 #[inline(never)]
 pub fn register_live_autocmds() {

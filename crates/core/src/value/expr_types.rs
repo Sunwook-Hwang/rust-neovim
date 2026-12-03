@@ -188,19 +188,12 @@ pub struct Call {
     pub functions: GArray,
 }
 
-pub const FC_STEEL_REF: i32 = 0x1000;
-
 pub const FC_NATIVE_REF: i32 = 0x2000;
 
 impl Function {
     pub fn script_ref(&self) -> Option<(crate::script::ScriptEngine, i32)> {
         use crate::script::ScriptEngine;
-        let engine = match self.flags & (FC_STEEL_REF | FC_NATIVE_REF) {
-            FC_STEEL_REF => ScriptEngine::Steel,
-            FC_NATIVE_REF => ScriptEngine::Native,
-            _ => return None,
-        };
-        Some((engine, self.lua_ref))
+        (self.flags & FC_NATIVE_REF != 0).then_some((ScriptEngine::Native, self.lua_ref))
     }
 }
 

@@ -237,16 +237,6 @@ unsafe fn create_buffer(
         *curbuf = old;
     }
 }
-/// Copy a Steel `complete`/`preview` function into a `LuaRef` slot (`< -2`), as keymaps do.
-fn steel_option_slot(option: &Object) -> Option<i32> {
-    match script_ref_parts(option) {
-        Some((ScriptEngine::Steel, id)) if option.kind == SCRIPT_REF => {
-            script::steel_keymap_slot(script::copy_ref(ScriptEngine::Steel, id))
-        }
-        _ => None,
-    }
-}
-
 #[allow(clippy::too_many_arguments)] // Preserve Native create_user_command ownership boundary.
 unsafe fn create(
     id: u64,
@@ -276,7 +266,7 @@ unsafe fn create(
             usercmd_retired::LUA_NOREF,
         );
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
-        let mut steel_reference = 0;
+        let mut native_reference = 0;
         'validate: {
             if user::reovim_uc_validate_name(name.data).is_null() {
                 invalid(e, c"command name", name.data, 0);
@@ -432,10 +422,7 @@ unsafe fn create(
                     }
                 }
                 _ => {
-                    if let Some(slot) = steel_option_slot(&o.complete) {
-                        context = usercmd_retired::EXPAND_USER_LUA;
-                        completion_reference = slot;
-                    } else if has(o, COMPLETE) {
+                    if has(o, COMPLETE) {
                         expect(e, c"complete", c"Function or String", ptr::null());
                         break 'validate;
                     }
@@ -445,8 +432,6 @@ unsafe fn create(
                 if o.preview.kind == 7 {
                     preview_reference = o.preview.data.lua_ref;
                     o.preview.data.lua_ref = usercmd_retired::LUA_NOREF;
-                } else if let Some(slot) = steel_option_slot(&o.preview) {
-                    preview_reference = slot;
                 } else {
                     expect(
                         e,
@@ -465,19 +450,12 @@ unsafe fn create(
                             cmd.data.lua_ref,
                             crate::api::vim::vim_hf::lua(),
                         );
-                    } else if let Some((ScriptEngine::Steel, reference)) = script_ref_parts(&cmd) {
-                        steel_reference = script::copy_ref(ScriptEngine::Steel, reference);
-                        if steel_reference <= 0 {
-                            fail(e, 1, b"Invalid Steel command callback");
-                            break 'validate;
-                        }
                     } else if let Some((ScriptEngine::Native, reference)) = script_ref_parts(&cmd) {
-                        let copied = script::copy_ref(ScriptEngine::Native, reference);
-                        if copied <= 0 {
+                        native_reference = script::copy_ref(ScriptEngine::Native, reference);
+                        if native_reference <= 0 {
                             fail(e, 1, b"Invalid Native command callback");
                             break 'validate;
                         }
-                        steel_reference = -copied;
                     } else {
                         expect(e, c"command", c"Function or String", ptr::null());
                         break 'validate;
@@ -508,7 +486,7 @@ unsafe fn create(
                 preview_reference,
                 address,
                 reference,
-                steel_reference,
+                native_reference,
                 force,
             );
             *crate::api::helpers::helpers_hf::script() = saved;
@@ -517,15 +495,11 @@ unsafe fn create(
             }
             return;
         }
-        if steel_reference > 0 {
-            script::free_ref(ScriptEngine::Steel, steel_reference);
-        } else if steel_reference < 0 {
-            script::free_ref(ScriptEngine::Native, -steel_reference);
+        if native_reference != 0 {
+            script::free_ref(ScriptEngine::Native, native_reference);
         }
         for ref_ in [reference, completion_reference, preview_reference] {
-            if let Some(id) = script::steel_keymap_ref(ref_) {
-                script::free_ref(ScriptEngine::Steel, id);
-            } else if ref_ != usercmd_retired::LUA_NOREF {
+            if ref_ != usercmd_retired::LUA_NOREF {
                 executor::reovim_lua_free_ref(ref_, crate::api::vim::vim_hf::lua());
             }
         }

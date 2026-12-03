@@ -17,8 +17,8 @@ use crate::script::Object;
 #[cfg(not(test))]
 use crate::script::api_object::{ApiArena, from_api};
 
-/// `LUA_INTERNAL_CALL`: the channel id Lua's `vim.api` calls use. Not B's
-/// Steel channel: these calls are upstream `vim.lsp`'s own, which is Lua.
+/// `LUA_INTERNAL_CALL`: the channel id Lua's `vim.api` calls use: these calls are
+/// upstream `vim.lsp`'s own, which is Lua.
 #[cfg(not(test))]
 const LUA_INTERNAL_CALL: u64 = (1 << 63) + 1;
 
@@ -85,8 +85,7 @@ pub fn call(name: &str, args: &[Object]) -> Result<Object, String> {
     out
 }
 
-// The Rust unit-test binary has no editor runtime. The Steel wire test runs
-// the native dispatch path in an editor process.
+// The Rust unit-test binary has no editor runtime.
 #[cfg(test)]
 pub fn call(name: &str, _args: &[Object]) -> Result<Object, String> {
     Err(format!("{name}: editor API unavailable in Rust unit tests"))

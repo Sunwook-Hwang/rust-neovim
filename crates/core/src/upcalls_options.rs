@@ -453,12 +453,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_opt_st_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_st_reovim_free_string_option(value: *mut u8);
     pub fn reovim_upcall_opt_vimrc_found(filename: *mut u8, environment: *mut u8);
-    #[cfg(feature = "steel")]
-    pub fn reovim_upcall_opt_get_option_value_borrowed(
-        index: i32,
-        flags: i32,
-        host: *const c_void,
-    ) -> OptionValue;
     /// `&p_vfile` ('verbosefile'), which reovim-options defines.
     pub fn reovim_upcall_opt_p_vfile_ptr() -> *mut *mut u8;
 }

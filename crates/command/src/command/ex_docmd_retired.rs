@@ -1120,25 +1120,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_ui_command_lua(
     err: *mut ApiError,
 ) {
     unsafe {
-        if crate::runtime::steel_loader::is_steel_startup_mode() {
-            let arg_str = if arg.is_null() {
-                ""
-            } else {
-                let s = borrowed(arg);
-                core::str::from_utf8(core::slice::from_raw_parts(s.data, s.size)).unwrap_or("")
-            };
-            if kind == 0 {
-                let mods_str = if mods.is_null() || modslen == 0 {
-                    ""
-                } else {
-                    core::str::from_utf8(core::slice::from_raw_parts(mods, modslen)).unwrap_or("")
-                };
-                crate::upcalls_l8_l9::run_checkhealth(mods_str, arg_str);
-            } else {
-                crate::upcalls_l8_l9::ex_lsp(arg_str);
-            }
-            return;
-        }
         if kind == 0 {
             let mut items = [
                 ApiObject {
@@ -1470,10 +1451,6 @@ pub(super) static reovim_command_execution_ids: [i32; 16] = [
 
 const fn build_skip_flags() -> [u8; CMD_SIZE as usize] {
     let mut flags = [0u8; CMD_SIZE as usize];
-    #[cfg(feature = "steel")]
-    {
-        flags[557] = 1; // :steel can consume a here-document in a skipped branch.
-    }
     let indices: [usize; 78] = [
         3, 26, 31, 38, 53, 54, 97, 99, 115, 126, 127, 131, 132, 135, 136, 138, 139, 140, 141, 143,
         145, 146, 147, 149, 151, 157, 159, 167, 168, 176, 181, 183, 187, 188, 189, 198, 199, 206,

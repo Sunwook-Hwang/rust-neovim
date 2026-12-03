@@ -522,7 +522,6 @@ const LUA_UPVALUEINDEX_1: i32 = -10003;
 fn script_engine_from_u8(raw: u8) -> Option<crate::script::ScriptEngine> {
     match raw {
         0 => Some(crate::script::ScriptEngine::Lua),
-        1 => Some(crate::script::ScriptEngine::Steel),
         2 => Some(crate::script::ScriptEngine::Native),
         _ => None,
     }

@@ -4,7 +4,6 @@
 
 pub mod api_dispatch;
 pub mod api_metadata;
-pub mod api_steel;
 pub mod c_grammar;
 pub mod eval_funcs;
 pub mod ex_cmds;
@@ -13,5 +12,3 @@ pub mod lua_modules;
 pub mod lua_value;
 pub mod options;
 pub mod symbol_resolver;
-
-pub mod steel_overlay;

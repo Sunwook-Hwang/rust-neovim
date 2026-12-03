@@ -86,7 +86,6 @@ pub(super) unsafe extern "C" fn reovim_update_runtime_search_path_thread(force: 
 static RTP_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 
 /// Monotonic generation bumped whenever `&runtimepath` is revalidated/rebuilt.
-#[cfg_attr(any(test, not(feature = "steel")), allow(dead_code))]
 pub fn rtp_generation() -> u64 {
     RTP_GENERATION.load(core::sync::atomic::Ordering::Acquire)
 }

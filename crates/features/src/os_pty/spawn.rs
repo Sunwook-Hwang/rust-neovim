@@ -481,7 +481,7 @@ mod macos_fast_spawn {
     }
 
     /// Fast macOS PTY spawn via `openpty` + `posix_spawn` (avoiding `fork()` page-table copy on
-    /// large-RSS Steel processes). Shells proven to self-acquire `/dev/tty` (`/bin/bash`,
+    /// large-RSS processes). Shells proven to self-acquire `/dev/tty` (`/bin/bash`,
     /// `/bin/sh -> /bin/bash`) spawn directly; all other programs (`/bin/zsh`, `python3`, TUI
     /// binaries) spawn via `/bin/bash -p -c` so the new session acquires `/dev/tty` before `exec`.
     /// Returns `None` to fall back cleanly to `forkpty(3)` on error or when `/bin/bash` is absent.

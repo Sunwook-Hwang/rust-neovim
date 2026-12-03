@@ -466,9 +466,6 @@ accordingly, proceeding as follows:
    - A file containing initialization commands is generically called a "vimrc"
      or config file.  It can be Vimscript ("init.vim") or Lua ("init.lua"),
      but not both. *E5422* See |vimrc-intro| |base-directories|.
-     rvim also accepts a Steel config, "init.scm" (|init.scm|); it is read
-     when "init.lua" is absent.  rvim's config directory is "rvim"
-     (~/.config/rvim), see |rvim-config|.  (rust-neovim: changed from upstream (Steel notes added).)
      The config file is located at:
      - Unix                  ~/.config/nvim/init.vim         (or init.lua)
      - Windows               ~/AppData/Local/nvim/init.vim   (or init.lua)

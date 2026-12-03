@@ -6,7 +6,6 @@ publish = false
 
 [features]
 exitfree = ["reovim-expr/exitfree", "reovim-state/exitfree"]
-steel = ["reovim-expr/steel", "reovim-state/steel"]
 
 [dependencies]
 reovim-features = { path = "../features" }

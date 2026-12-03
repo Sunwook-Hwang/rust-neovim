@@ -251,6 +251,4 @@ check_upcall_opt!(reovim_upcall_opt_set_option_value, (i32, OptionValue, i32) ->
 check_upcall_opt!(reovim_upcall_opt_st_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_st_reovim_free_string_option, (*mut u8));
 check_upcall_opt!(reovim_upcall_opt_vimrc_found, (*mut u8, *mut u8));
-#[cfg(feature = "steel")]
-check_upcall_opt!(reovim_upcall_opt_get_option_value_borrowed, (i32, i32, *const c_void) -> OptionValue);
 check_upcall_opt!(reovim_upcall_opt_p_vfile_ptr, () -> *mut *mut u8);

@@ -19,16 +19,8 @@ pub(crate) use crate::event::lifecycle::leave::getout;
 
 use core::ffi::{c_char, c_int};
 use core::slice;
-use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ffi::libc_ext::atoi;
-
-static BUILD_CACHE: AtomicBool = AtomicBool::new(false);
-
-/// `--build-cache`: this process only runs the startup headless to fill the startup cache.
-pub fn build_cache_mode() -> bool {
-    BUILD_CACHE.load(Ordering::Relaxed)
-}
 
 // Preserve the C runtime's behavior for numbers outside the range of an int.
 unsafe fn get_number_arg(text: *const c_char, index: *mut c_int, default: c_int) -> c_int {
@@ -128,13 +120,6 @@ unsafe fn check_and_set_isatty() {
         *(&raw mut globals_retired::stderr_isatty).cast::<bool>() = main_retired::os_isatty(2);
         main_retired::startup_time_msg(c"window checked".as_ptr());
     }
-}
-
-#[cfg(feature = "steel")]
-pub fn trace_steel_startup(message: &core::ffi::CStr) {
-    // SAFETY: The Steel startup cache calls this on the editor thread, and
-    // the C string remains live for the duration of the call.
-    unsafe { main_retired::startup_time_msg(message.as_ptr()) };
 }
 
 #[cfg(test)]

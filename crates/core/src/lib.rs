@@ -1,13 +1,11 @@
 //! Top-level R2 facade crate (`staticlib` + `rlib`) for the Neovim C ABI.
 //!
-//! Owns the feature flags, the optional Steel `#[global_allocator]`, and
+//! Owns the feature flags, the mimalloc `#[global_allocator]`, and
 //! re-exports `reovim-state` (and extracted top-down layer crates) so the
 //! produced `libreovim_core.a` keeps its exact symbol surface.
 
-/// Steel builds put the Rust allocator (Steel VM, compiler, startup image) on
-/// mimalloc so pages freed after init go back to the OS. See
-/// `docs/steel/m3-allocator.md`.
-#[cfg(feature = "steel")]
+/// The Rust allocator is mimalloc so heap pages freed after startup go back
+/// to the OS (see `purge_freed_heap_immediately` / `release_startup_heap`).
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -24,8 +22,6 @@ pub use reovim_lua::lua;
 extern crate reovim_options;
 pub use reovim_runtime::shada;
 pub use reovim_state::*;
-#[cfg(feature = "steel")]
-pub use reovim_steel::steel;
 pub use reovim_ui::{
     api, compositor, drawline, grid, matches, menu, popupmenu, screen, signs, statusline, syntax,
     terminal, terminfo, tui, ui, ui_client,

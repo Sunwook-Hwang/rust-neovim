@@ -21,28 +21,12 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 
-#[cfg(all(feature = "steel", not(test)))]
-use crate::script::lua_abi::{DEFERRED_LUA_ARG0, DEFERRED_LUA_ARGC, DEFERRED_LUA_ARGV};
-
-/// Returns the global Lua state, lazily booting LuaJIT on first use if
-/// Steel-mode startup deferred `nlua_init`.
+/// Returns the global Lua state.
 unsafe fn ensure_global_lstate() -> *mut State {
-    // SAFETY: Lua entry points run on the main thread, where `global_lstate` is
-    // owned. When Steel startup deferred `nlua_init`, `DEFERRED_LUA_ARGV` holds
-    // the process `argv` valid for the entire lifetime of `main`.
+    // SAFETY: Lua entry points run on the main thread, where `global_lstate` is owned.
     unsafe {
-        let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate)
-            .cast::<*mut crate::lua::converter::State>();
-        #[cfg(all(feature = "steel", not(test)))]
-        if state.is_null() {
-            let argv = DEFERRED_LUA_ARGV.load(Ordering::Acquire);
-            let argc = DEFERRED_LUA_ARGC.load(Ordering::Acquire);
-            let arg0 = DEFERRED_LUA_ARG0.load(Ordering::Acquire);
-            reovim_lua_init(argv, argc, arg0, crate::host_tables::lua_runtime());
-            return *(&raw mut crate::lua::converter::executor::retired::global_lstate)
-                .cast::<*mut crate::lua::converter::State>();
-        }
-        state
+        *(&raw mut crate::lua::converter::executor::retired::global_lstate)
+            .cast::<*mut crate::lua::converter::State>()
     }
 }
 #[repr(C)]
@@ -555,11 +539,6 @@ runtime!(reovim_lua_unref_global,(_h,state:*mut State,ref_:i32)->(),{
     unreference(state, *(&raw mut crate::startup::globals_retired::nlua_global_refs).cast::<*mut crate::lua::converter::executor::RefState>(), ref_)
 });
 runtime!(reovim_lua_free_ref,(_h,ref_:i32)->(),{
-    #[cfg(feature = "steel")]
-    if let Some(id) = crate::script::steel_keymap_ref(ref_) {
-        crate::script::steel_hooks::free_ref(id);
-        return;
-    }
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     if state.is_null() {
         return;
@@ -573,17 +552,6 @@ runtime!(reovim_lua_push_ref,(h,state:*mut State,ref_:i32)->(),{
 runtime!(reovim_lua_copy_ref,(_h,original:i32)->i32,{
     if original == -2 {
         return -2;
-    }
-    #[cfg(feature = "steel")]
-    if let Some(id) = crate::script::steel_keymap_ref(original) {
-        let copy = crate::script::steel_hooks::copy_ref(id);
-        if copy <= 0 {
-            return -2;
-        }
-        return crate::script::steel_keymap_slot(copy).unwrap_or_else(|| {
-            crate::script::steel_hooks::free_ref(copy);
-            -2
-        });
     }
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     if state.is_null() {
@@ -697,10 +665,6 @@ runtime!(reovim_lua_table_callable,(_h,value:*const Value)->*mut u8,{
     name
 });
 runtime!(reovim_lua_ref_is_function,(_h,ref_:i32)->bool,{
-    #[cfg(feature = "steel")]
-    if let Some(id) = crate::script::steel_keymap_ref(ref_) {
-        return crate::script::steel_hooks::ref_is_function(id);
-    }
     let state = *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>();
     if state.is_null() {
         return false;
@@ -816,10 +780,6 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
     pop_result(state, mode, arena, top, error)
 });
 runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiArray,mode:i32,arena:*mut Arena,error:*mut ApiError)->ApiObject,{
-    #[cfg(feature = "steel")]
-    if let Some(id) = crate::script::steel_keymap_ref(ref_) {
-        return crate::script::steel_hooks::call_lua_ref_compat(fast, id, name, args, mode, arena, error);
-    }
     entry_trace::record_cstr(if fast { "nlua_call_ref_ctx" } else { "nlua_call_ref" }, name);
     let state = ensure_global_lstate();
     let top = lua_gettop(state);
@@ -1557,149 +1517,6 @@ vim.on_key = function(...) local id = on_key(...) set(on_key()) return id end";
     }
 }
 
-/// Lua C callback returning the active native Tree-sitter highlight language for `bufnr`, or `nil`.
-///
-/// # Safety
-/// Invoked by LuaJIT with a live `State`.
-#[cfg(feature = "steel")]
-unsafe extern "C-unwind" fn native_ts_active_lang(state: *mut State) -> i32 {
-    // SAFETY: `state` is live; `lua_tointeger` reads arg 1 and `lua_pushlstring`/`lua_pushnil` push 1 value.
-    unsafe {
-        let bufnr = lua_tointeger(state, 1) as i32;
-        match crate::upcalls_l8_l9::ts_active_highlight_lang(bufnr) {
-            Some(lang) => {
-                lua_pushlstring(state, lang.as_ptr(), lang.len());
-            }
-            None => {
-                lua_pushnil(state);
-            }
-        }
-        1
-    }
-}
-
-/// Lua C callback stopping the native Tree-sitter highlighter for `bufnr`.
-///
-/// # Safety
-/// Invoked by LuaJIT with a live `State`.
-#[cfg(feature = "steel")]
-unsafe extern "C-unwind" fn native_ts_stop(state: *mut State) -> i32 {
-    // SAFETY: `state` is live; `lua_tointeger` reads arg 1 on the main editor thread.
-    unsafe {
-        let bufnr = lua_tointeger(state, 1) as i32;
-        crate::upcalls_l8_l9::ts_stop_in_editor(bufnr);
-        0
-    }
-}
-
-/// Lazily wraps `package.preload['vim.treesitter.highlighter']` so that when Lua code reads
-/// `vim.treesitter.highlighter.active[buf]`, buffers highlighted by the native Steel-mode
-/// Tree-sitter highlighter appear as `TSHighlighter`-compatible tables (matching Neovim 0.12.6)
-/// without eagerly booting LuaJIT or loading `vim.treesitter.highlighter`.
-///
-/// # Safety
-/// `state` is a live main Lua state with `package.preload` initialized.
-#[cfg(feature = "steel")]
-unsafe fn bridge_native_ts_highlighter_active(state: *mut State) {
-    const CHUNK: &[u8] = br#"local native_lang, native_stop = ...
-local loaders = package.loaders or package.searchers
-if type(loaders) ~= 'table' then return end
-package.preload['vim.treesitter.highlighter'] = function(modname)
-  package.preload[modname] = nil
-  local loader
-  for i = 2, #loaders do
-    local f = loaders[i](modname)
-    if type(f) == 'function' then
-      loader = f
-      break
-    end
-  end
-  local M = loader and loader(modname)
-  if type(M) == 'table' and type(M.active) == 'table' then
-    local proxies = {}
-    -- The stock provider must not draw through a proxy: native buffers read as unhighlighted
-    -- while its window/range callbacks run. `on_start` still sees the proxy, so its parse keeps
-    -- `proxy.tree` current for `get_captures_at_pos` and friends.
-    local in_stock_provider = false
-    local function leave(ok, ...)
-      in_stock_provider = false
-      if not ok then error((...), 0) end
-      return ...
-    end
-    local function stock(f)
-      return function(...)
-        in_stock_provider = true
-        return leave(pcall(f, ...))
-      end
-    end
-    vim.api.nvim_set_decoration_provider(vim.api.nvim_create_namespace('nvim.treesitter.highlighter'), {
-      on_win = stock(M._on_win),
-      on_start = M._on_start,
-      on_range = stock(M._on_range),
-      _on_spell_nav = stock(M._on_spell_nav),
-      _on_conceal_line = stock(M._on_conceal_line),
-    })
-    setmetatable(M.active, {
-      __index = function(_, bufnr)
-        if in_stock_provider or type(bufnr) ~= 'number' then return nil end
-        local lang = native_lang(bufnr)
-        if not lang then
-          proxies[bufnr] = nil
-          return nil
-        end
-        local entry = proxies[bufnr]
-        if entry and entry.lang == lang then
-          return entry.proxy
-        end
-        local proxy = setmetatable({
-          bufnr = bufnr,
-          parsing = false,
-          _queries = {},
-        }, {
-          __index = function(self, k)
-            if k == 'tree' then
-              local ok, parser = pcall(vim.treesitter.get_parser, bufnr, lang)
-              local tree = ok and parser or nil
-              rawset(self, 'tree', tree)
-              return tree
-            end
-            if k == 'destroy' then
-              return function()
-                native_stop(bufnr)
-                proxies[bufnr] = nil
-                rawset(self, 'tree', nil)
-              end
-            end
-            return M[k]
-          end,
-        })
-        proxies[bufnr] = { lang = lang, proxy = proxy }
-        return proxy
-      end,
-    })
-  end
-  return M
-end"#;
-    // SAFETY: `state` is live; the chunk only wraps `package.preload['vim.treesitter.highlighter']`.
-    unsafe {
-        if luaL_loadbuffer(
-            state,
-            CHUNK.as_ptr(),
-            CHUNK.len(),
-            c"=rvi.ts_hl_active".as_ptr().cast(),
-        ) != 0
-        {
-            pop(state, 1);
-            return;
-        }
-        lua_pushcclosure(state, native_ts_active_lang, 0);
-        lua_pushcclosure(state, native_ts_stop, 0);
-        if pcall(state, 2, 0) != 0 {
-            pop(state, 1);
-        }
-    }
-}
-
 /// Pushes `vim._on_key`; raises a Lua error if it is missing or not a function.
 ///
 /// # Safety
@@ -1719,8 +1536,8 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     if *(&raw mut crate::lua::converter::executor::retired::reovim_lua_key_recursive).cast::<bool>() {
         return false;
     }
-    // Skip the Lua round trip in both LuaJIT and Steel modes while no Lua `vim.on_key`
-    // callback is registered; `track_lua_on_key_callbacks` updates this flag in both modes.
+    // Skip the Lua round trip while no Lua `vim.on_key` callback is registered;
+    // `track_lua_on_key_callbacks` updates this flag.
     if !LUA_ON_KEY_CALLBACKS.load(Ordering::Acquire) {
         retired::vim_unescape_ks(typed);
         return false;
@@ -2126,9 +1943,6 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
         return false;
     }
     track_lua_on_key_callbacks(state);
-    // The native highlighter runs only in the Steel binary; Lua-only builds keep stock `highlighter.active`.
-    #[cfg(feature = "steel")]
-    bridge_native_ts_highlighter_active(state);
     true
 });
 runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
@@ -2226,7 +2040,6 @@ runtime!(reovim_lua_init,(h,args:*mut *mut u8,count:i32,arg0:i32)->(),{
     *(&raw mut crate::lua::converter::executor::retired::global_lstate).cast::<*mut crate::lua::converter::State>() = state;
     *(&raw mut crate::lua::converter::executor::retired::active_lstate).cast::<*mut crate::lua::converter::State>() = state;
     retired::reovim_lua_record_main_thread();
-    crate::api::paste::remember_stock_lua_paste(state);
     reovim_lua_init_argv(state, args, count, arg0, h);
 });
 

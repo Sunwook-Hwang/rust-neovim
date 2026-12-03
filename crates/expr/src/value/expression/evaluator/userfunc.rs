@@ -2,7 +2,7 @@
 //! Mutation remains on the main thread; no reference survives a host callback.
 use super::*;
 pub use crate::value::expr_types::SavedCall;
-pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FC_STEEL_REF, FixedItem, Function};
+pub use crate::value::expr_types::{Call, FC_NATIVE_REF, FixedItem, Function};
 use core::mem::{offset_of, size_of};
 #[path = "userfunc_vm.rs"]
 mod vm;
@@ -200,7 +200,7 @@ function!(func_clear_items,reovim_user_func_clear_items,(h, fp:*mut Function)->(
         if (*fp).flags&0x800!=0 {retired::api_free_luaref((*fp).lua_ref);(*fp).lua_ref=crate::value::expression::evaluator::userfunc::retired::LUA_NOREF;}
         if let Some((engine, id)) = (*fp).script_ref() {
             crate::script::free_ref(engine, id);
-            (*fp).flags &= !(FC_STEEL_REF | FC_NATIVE_REF);
+            (*fp).flags &= !FC_NATIVE_REF;
         }
         crate::allocation::xfree((*fp).line_count.cast());(*fp).line_count=ptr::null_mut();
         crate::allocation::xfree((*fp).line_total.cast());(*fp).line_total=ptr::null_mut();
@@ -828,55 +828,10 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
                 let global=fp.is_null() && *fname==b'g' && *fname.add(1)==b':';
                 let resolved=if global{fname.add(2)}else{fname};
                 (*result).kind=NUMBER;(*result).data.number=0;error=0;
-                #[cfg(feature = "steel")]
-                {
-                    let key_bytes = core::slice::from_raw_parts(key, length);
-                    if e.is_lua_partial(partial)
-                        && crate::script::steel_hooks::has_lua_override(key_bytes)
-                    {
-                        argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
-                        error = 5;
-                        crate::script::steel_hooks::call_lua_override(key_bytes, args, count, result);
-                        retired::update_force_abort();
-                        ret = 1;
-                        break 'dispatch;
-                    }
-                    let steel_name = if e.is_steel_partial(partial) {
-                        Some(key_bytes)
-                    } else {
-                        key_bytes.strip_prefix(b"v:steel.")
-                    };
-                    if let Some(steel_name) = steel_name {
-                        argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
-                        error = 5;
-                        if let Some(stl_str) =
-                            crate::script::steel_hooks::eval_native_statusline_fn(steel_name)
-                        {
-                            (*result).kind = STRING;
-                            (*result).data.string = crate::allocation::reovim_xmemdupz(
-                                stl_str.as_ptr().cast(),
-                                stl_str.len(),
-                                &raw const crate::foundations::memory_retired::reovim_allocation_host,
-                            )
-                            .cast();
-                        } else if crate::upcalls_l8_l9::try_call_native_man_fn(
-                            steel_name, args, count, result,
-                        ) {
-                            // Handled directly in Rust without locking the Steel VM.
-                        } else {
-                            crate::script::steel_hooks::call_named(steel_name, args, count, result);
-                        }
-                        retired::update_force_abort();
-                        ret = 1;
-                        break 'dispatch;
-                    }
-                }
                 if e.is_lua_partial(partial){
                     if length>0 {
                         error=5;argv_add_base(h,(*execution).basetv,&mut args,&mut count,argv,&mut base_count);
-                        if !try_call_steel_ts_lua_func(key, length, args, count, result) {
-                            retired::nlua_typval_call(key,length,args,count,result);
-                        }
+                        retired::nlua_typval_call(key,length,args,count,result);
                     }else{crate::allocation::xfree(owned.cast());owned=ptr::null_mut();diagnostic=c"v:lua".as_ptr().cast();}
                 }else if !fp.is_null() || !parser::reovim_builtin_function(h.evaluator(),resolved,-1) {
                     if fp.is_null(){fp=find_func(h,resolved);}
@@ -900,79 +855,12 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
         crate::allocation::xfree(translated.cast());crate::allocation::xfree(owned.cast());ret
     }
 });
-#[cfg(feature = "steel")]
-/// # Safety
-/// The caller supplies a writable result slot on the editor thread.
-pub(super) unsafe fn call_simple_steel(name: &[u8], ret: *mut Value) {
-    // SAFETY: no argument slots are read and the result is live through the call.
-    unsafe {
-        (*ret).kind = NUMBER;
-        (*ret).data.number = 0;
-        if let Some(stl_str) = crate::script::steel_hooks::eval_native_statusline_fn(name) {
-            (*ret).kind = STRING;
-            (*ret).data.string = crate::allocation::reovim_xmemdupz(
-                stl_str.as_ptr().cast(),
-                stl_str.len(),
-                &raw const crate::foundations::memory_retired::reovim_allocation_host,
-            )
-            .cast();
-        } else if crate::upcalls_l8_l9::try_call_native_man_fn(name, ptr::null_mut(), 0, ret) {
-            // Handled directly in Rust without locking the Steel VM.
-        } else {
-            crate::script::steel_hooks::call_named(name, ptr::null_mut(), 0, ret);
-        }
-        retired::update_force_abort();
-    }
-}
-
-/// Intercepts `v:lua.vim.treesitter.get_captures_at_cursor([win])` in Steel startup mode
-/// so upstream Vimscript (`plugin/matchparen.vim`, `matchit.vim`, `indent/*.vim`) queries
-/// the native Rust Tree-sitter highlighter without booting Lua `vim.treesitter`.
-unsafe fn try_call_steel_ts_lua_func(
-    key: *const u8,
-    length: usize,
-    args: *mut Value,
-    count: i32,
-    result: *mut Value,
-) -> bool {
-    if !crate::runtime::steel_loader::is_steel_startup_mode() || key.is_null() || length == 0 {
-        return false;
-    }
-    // SAFETY: Caller passes valid `key` bytes of `length` and writable `result` on the main thread.
-    unsafe {
-        let raw = core::slice::from_raw_parts(key, length);
-        let name = raw.strip_prefix(b"v:lua.").unwrap_or(raw);
-        if name != b"vim.treesitter.get_captures_at_cursor" {
-            return false;
-        }
-        let win = if count >= 1 && !args.is_null() && (*args).kind == NUMBER {
-            (*args).data.number as i32
-        } else {
-            0
-        };
-        let captures = crate::upcalls_l8_l9::ts_get_captures_at_cursor(win);
-        let list =
-            crate::value::typval_retired::entry_tv_list_alloc_ret(result, captures.len() as isize);
-        if !list.is_null() {
-            for cap in &captures {
-                crate::value::typval_retired::entry_tv_list_append_string(
-                    list,
-                    cap.as_ptr(),
-                    cap.len() as isize,
-                );
-            }
-        }
-        true
-    }
-}
 
 function!(call_simple_luafunc,reovim_user_call_simple_luafunc,(h,key:*const u8,length:usize,result:*mut Value)->i32,{
     unsafe {
         (*result).kind=NUMBER;(*result).data.number=0;
         let mut arg=core::mem::MaybeUninit::<Value>::uninit();ptr::write(ptr::addr_of_mut!((*arg.as_mut_ptr()).kind),UNKNOWN);
-        if !try_call_steel_ts_lua_func(key, length, arg.as_mut_ptr(), 0, result) {
-            retired::nlua_typval_call(key,length,arg.as_mut_ptr(),0,result);
-        }
+        retired::nlua_typval_call(key,length,arg.as_mut_ptr(),0,result);
         1
     }
 });
@@ -1039,7 +927,6 @@ pub unsafe fn register_script_ref(
         (*fp).refs = 1;
         (*fp).varargs = 1;
         (*fp).flags = match engine {
-            crate::script::ScriptEngine::Steel => FC_STEEL_REF,
             crate::script::ScriptEngine::Native => FC_NATIVE_REF,
             crate::script::ScriptEngine::Lua => 0x800,
         };
@@ -1131,11 +1018,10 @@ function!(trans_function_name,reovim_user_trans_function_name,(h,cursor:*mut *mu
                 if (*tv).kind==FUNC && !(*tv).data.string.is_null(){let key=(*tv).data.string;output=duplicate(h,key,garray::string_len(key));*cursor=end;}
                 else if (*tv).kind==PARTIAL && !(*tv).data.pointer.is_null(){
                     let bound=(*tv).data.pointer.cast::<Partial>();
-                    if e.is_script_namespace(bound) && *end==b'.' {
+                    if e.is_lua_partial(bound) && *end==b'.' {
                         let len=e.lua_name_check(end.add(1),true);
                         if len==0 {
-                            let namespace=if e.is_steel_partial(bound){c"v:steel"}else{c"v:lua"};
-                            argument_error(h,11,namespace.as_ptr().cast());break 'translate;
+                            argument_error(h,11,c"v:lua".as_ptr().cast());break 'translate;
                         }
                         output=duplicate(h,end.add(1),len as usize);*cursor=end.add(1+len as usize);
                     }else{let key=reovim_partial_name(h.evaluator(),bound);output=duplicate(h,key,garray::string_len(key));*cursor=end;}

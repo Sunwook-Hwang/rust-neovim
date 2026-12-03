@@ -1,7 +1,6 @@
 //! Pure-Rust LSP 3.17 glob matcher (`*`, `**`, `?`, `[...]`, `{a,b,c}`, `\x`).
 //!
-//! Moved down from `steel/util.rs` (R1a) so `runtime_rs::lsp::client` does not
-//! depend on L10 `steel`.
+//! Used by `runtime_rs::lsp::client` to match document filters.
 
 #![allow(dead_code)]
 

@@ -706,58 +706,6 @@ const _: () = {
         crate::upcall_exports_l2::reovim_upcall_l2_fs_state_host_ptr;
 };
 
-// L10 `reovim-steel` startup & Ex/eval/API upcalls.
-#[cfg(feature = "steel")]
-macro_rules! check_upcall {
-    ($name:ident, $def:path, $ty:ty) => {
-        const _: () = {
-            let _: $ty = reovim_state::upcalls_l8_l9::$name;
-            let _: $ty = $def;
-        };
-    };
-}
-
-#[cfg(feature = "steel")]
-check_upcall!(
-    reovim_upcall_l10_register_editor_hooks,
-    reovim_steel::steel::reovim_upcall_l10_register_editor_hooks,
-    unsafe extern "C-unwind" fn()
-);
-#[cfg(feature = "steel")]
-check_upcall!(
-    reovim_upcall_l10_ex_steel,
-    reovim_steel::upcall_exports::reovim_upcall_l10_ex_steel,
-    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
-);
-#[cfg(feature = "steel")]
-check_upcall!(
-    reovim_upcall_l10_ex_steeldo,
-    reovim_steel::upcall_exports::reovim_upcall_l10_ex_steeldo,
-    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
-);
-#[cfg(feature = "steel")]
-check_upcall!(
-    reovim_upcall_l10_ex_steelfile,
-    reovim_steel::upcall_exports::reovim_upcall_l10_ex_steelfile,
-    unsafe extern "C-unwind" fn(*mut crate::value::expression::evaluator::userfunc::ExCommand)
-);
-#[cfg(feature = "steel")]
-check_upcall!(
-    reovim_upcall_l10_f_steeleval,
-    reovim_steel::upcall_exports::reovim_upcall_l10_f_steeleval,
-    unsafe extern "C-unwind" fn(
-        *mut crate::value::Value,
-        *mut crate::value::Value,
-        crate::value::expression::evaluator::funcs_retired::Data,
-    )
-);
-#[cfg(feature = "steel")]
-check_upcall!(
-    reovim_upcall_l10_nvim_exec_steel,
-    reovim_steel::upcall_exports::reovim_upcall_l10_nvim_exec_steel,
-    unsafe extern "C-unwind" fn(ApiString, ApiArray, *mut Arena, *mut ApiError) -> ApiObject
-);
-
 const _: () = {
     let _: unsafe extern "C-unwind" fn() -> *mut *mut c_void =
         reovim_text::upcalls::reovim_upcall_l3_curwin_ptr;
@@ -1531,24 +1479,6 @@ check_upcall!(
     reovim_upcall_l8_health_complete_names,
     reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_HEALTH_COMPLETE_NAMES,
     unsafe extern "C-unwind" fn(*mut Vec<String>)
-);
-#[cfg(feature = "steel")]
-check_upcall!(
-    reovim_upcall_l8_try_call_native_man_fn,
-    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_TRY_CALL_NATIVE_MAN_FN,
-    unsafe extern "C-unwind" fn(
-        *const u8,
-        usize,
-        *mut crate::value::Value,
-        i32,
-        *mut crate::value::Value,
-    ) -> bool
-);
-#[cfg(feature = "steel")]
-check_upcall!(
-    reovim_upcall_l8_dump_filetype_stats,
-    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_DUMP_FILETYPE_STATS,
-    unsafe extern "C-unwind" fn()
 );
 check_upcall!(
     reovim_upcall_l8_matchparen_load_native,

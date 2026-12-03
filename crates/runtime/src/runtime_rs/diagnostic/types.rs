@@ -1,6 +1,6 @@
 //! Core typed data model for the pure-Rust diagnostic subsystem.
 //!
-//! Frozen interface shared with Chunk E (LSP, requirements F1-F5) and Steel facades.
+//! Frozen interface shared with Chunk E (LSP, requirements F1-F5).
 
 /// Plain `nvim_create_namespace` ID (F4: arbitrary namespace IDs accepted).
 pub type NamespaceId = u32;
@@ -289,7 +289,7 @@ pub struct EnableFilter {
     pub ns_id: Option<NamespaceId>,
 }
 
-/// Options for `next_diagnostic` and the Steel `jump` / `goto` / `get_next` / `get_prev`.
+/// Options for `next_diagnostic` (`jump` / `goto` / `get_next` / `get_prev`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JumpOpts {
     pub count: i32,

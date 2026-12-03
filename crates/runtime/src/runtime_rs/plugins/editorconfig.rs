@@ -843,7 +843,7 @@ fn config(buf: i64) {
 }
 
 /// `plugin/editorconfig.lua` with a native callback, so opening a file under `.editorconfig`
-/// applies it without booting Steel (`--clean`, `-u NONE`, no `init.scm`).
+/// applies it without booting Lua for the plugin.
 #[cold]
 #[inline(never)]
 pub fn register_native() {

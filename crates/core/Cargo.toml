@@ -17,9 +17,7 @@ nvim-main = ["reovim-state/nvim-main"]
 # Route `AllocationHost::{malloc,calloc,realloc,free}` through the mutable
 # `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
 alloc-hooks = ["reovim-state/alloc-hooks", "reovim-lua/alloc-hooks"]
-# Embedded Steel scripting core (vendored, see vendor/steel/README.md). Off by default.
-steel = ["reovim-command/steel", "reovim-edit/steel", "reovim-events/steel", "reovim-features/steel", "reovim-options/steel", "reovim-state/steel", "reovim-ui/steel", "reovim-lua/steel", "reovim-runtime/steel", "reovim-lsp-ts/steel", "dep:reovim-steel", "dep:mimalloc"]
-# Test-only `vim._rvi_selftest` hooks for the script-callback tests (tests/steel/). Off by default.
+# Test-only `vim._rvi_selftest` hooks for the native-callback tests (tests/native_callbacks.lua). Off by default.
 selftest = ["reovim-state/selftest", "reovim-ui/selftest", "reovim-lua/selftest"]
 
 [dependencies]
@@ -40,5 +38,4 @@ reovim-ui = { path = "../ui" }
 reovim-value = { path = "../value" }
 reovim-storage = { path = "../storage" }
 reovim-text = { path = "../text" }
-mimalloc = { version = "0.1.48", default-features = false, optional = true }
-reovim-steel = { path = "../steel", optional = true }
+mimalloc = { version = "0.1.48", default-features = false }

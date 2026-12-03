@@ -47,7 +47,7 @@ unsafe impl Sync for IntroLines {}
 /// version stay Neovim's for plugin compatibility.
 static RVI_INTRO_VERSION: &[u8] = crate::RVI_VERSION_CSTR;
 
-// rvim intro (`:intro`, empty start): rvim name/version and Steel help entry points; the first
+// rvim intro (`:intro`, empty start): rvim name/version and help entry points; the first
 // three entries are the logo rows (left empty: no Neovim logo).
 static INTRO_LINES: IntroLines = IntroLines([
     c"".as_ptr().cast(),
@@ -59,16 +59,14 @@ static INTRO_LINES: IntroLines = IntroLines([
         .as_ptr()
         .cast(),
     c"Neovim 0.12 compatible, with a Rust core".as_ptr().cast(),
-    c"Config: init.lua (Lua) or init.scm (Steel)"
-        .as_ptr()
-        .cast(),
+    c"Config: init.lua, as in Neovim".as_ptr().cast(),
     c"────────────────────────────────────────────"
         .as_ptr()
         .cast(),
-    c"type  :help rvim<Enter>     for rvim, Steel "
+    c"type  :help rvim<Enter>     for rvim notes  "
         .as_ptr()
         .cast(),
-    c"type  :help init.scm<Enter> to set up Steel "
+    c"type  :help nvim<Enter>     if you are new! "
         .as_ptr()
         .cast(),
     c"type  :q<Enter>             to exit         "
@@ -98,7 +96,7 @@ const LUA_TTABLE: i32 = 5;
 const LUA_TSTRING: i32 = 4;
 
 /// `(jit and jit.version) and jit.version or _VERSION`, read as fields of the editor's Lua
-/// state without running Lua code, so Steel mode's `:version` never enters Lua.
+/// state without running Lua code.
 unsafe fn lua_version() -> CString {
     use crate::ffi::luajit::{
         lua_gettop, lua_pushstring, lua_rawget, lua_settop, lua_tolstring, lua_type,

@@ -541,7 +541,7 @@ pub unsafe extern "C" fn os_readv(
     unsafe { reovim_os_readv(fd, eof, iov, count, nonblocking, errno_ptr()) }
 }
 
-#[allow(dead_code, reason = "used by the optional Steel filesystem bindings")]
+#[allow(dead_code, reason = "used by the native uv fs bindings")]
 pub fn script_open_flags(flags: &str) -> Option<i32> {
     #[cfg(windows)]
     const EXCLUSIVE: i32 = 0x0400;
