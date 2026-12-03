@@ -38,8 +38,19 @@ pub(super) unsafe fn release(ac: *mut Command) {
         }
         (*ARRAYS).free((*ac).desc.cast());
         (*ac).desc = ptr::null_mut();
+        if (*ac).id > 0 {
+            DEAD_IDS.with_borrow_mut(|ids| ids.insert((*ac).id));
+        }
         *NEED_CLEAN = true;
     }
+}
+thread_local! {
+    /// Ids of released commands that upstream would still keep as dead slots until the next
+    /// `au_cleanup()`. `nvim_del_autocmd` compacts its dead slots at once, and upstream's
+    /// `autocmd_delete_id` still reports success for a dead slot, so the id is remembered
+    /// here until `cleanup` runs.
+    static DEAD_IDS: core::cell::RefCell<std::collections::HashSet<i64>> =
+        core::cell::RefCell::new(std::collections::HashSet::new());
 }
 unsafe fn destroy(commands: *mut Commands) {
     unsafe {
@@ -74,6 +85,7 @@ pub(super) unsafe fn cleanup() {
                 (*commands).size = size;
             }
         }
+        DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
         *NEED_CLEAN = false;
     }
 }
@@ -128,14 +140,35 @@ export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (),|| {
 });
 export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {
     debug_assert!(id>0);
-    let mut success=false;
+    // Same result as upstream's scan, which also counts a dead slot with this id. Unless an
+    // autocommand is running, dead slots are compacted here instead of left for the next
+    // `au_cleanup()`, so later scans (`nvim_get_autocmds`, the next delete) do not walk them.
+    // An event whose slots are all dead keeps one: upstream's list stays non-empty until
+    // `au_cleanup()`, and `size == 0` decides whether dispatch (which runs that cleanup) and
+    // `has_event` see the event.
+    let mut success=DEAD_IDS.with_borrow(|ids| ids.contains(&id));
+    let compact=!*BUSY;
     for event in 0..COUNT {
         let commands=COMMANDS.add(event as usize);
-        let mut i=0;
-        while i<(*commands).size {
+        let mut kept=0;
+        let mut first_dead=None;
+        for i in 0..(*commands).size {
             let ac=(*commands).items.add(i);
             if (*ac).id==id { release(ac);success=true; }
-            i+=1;
+            if !compact { continue; }
+            if (*ac).pattern.is_null() {
+                first_dead.get_or_insert(i);
+            } else {
+                if kept!=i { ptr::copy(ac,(*commands).items.add(kept),1); }
+                kept+=1;
+            }
+        }
+        if compact {
+            if let (0,Some(dead))=(kept,first_dead) {
+                if dead!=0 { ptr::copy((*commands).items.add(dead),(*commands).items,1); }
+                kept=1;
+            }
+            (*commands).size=kept;
         }
     }
     success
@@ -158,6 +191,7 @@ export!(reovim_autocmd_free_all, () -> (),|| {
         destroy(commands);
         *NEED_CLEAN=false;
     }
+    DEAD_IDS.with_borrow_mut(std::collections::HashSet::clear);
     for i in 0..(*NAMES).set.hash.keys {
         let name=(*NAMES).set.keys.cast::<ApiString>().add(i as usize);
         (*ARRAYS).free((*name).data.cast());
