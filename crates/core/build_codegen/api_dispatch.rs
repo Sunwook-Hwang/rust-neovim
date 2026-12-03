@@ -955,13 +955,39 @@ pub fn render_lua_api_bindings_rs_with_resolver(
     let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
     let mut registered: Vec<(String, String)> = Vec::new();
 
+    let mut keyset_luaref_mask: BTreeMap<String, Option<u64>> = BTreeMap::new();
+    for ks in &model.keysets {
+        let mut mask: u64 = 0;
+        let mut always = false;
+        let (ordered, _) = hashy_order(&ks.keys);
+        for (i, key) in ordered.iter().enumerate() {
+            let raw_ty = ks.types.get(key).map(String::as_str).unwrap_or("Object");
+            let rt = real_type(raw_ty, false);
+            if matches!(rt.as_str(), "Object" | "Dict" | "LuaRef") {
+                if ks.has_optional {
+                    mask |= 1u64 << (i + 1);
+                } else {
+                    always = true;
+                }
+            }
+        }
+        let entry = if always {
+            Some(u64::MAX)
+        } else if mask != 0 {
+            Some(mask)
+        } else {
+            None
+        };
+        keyset_luaref_mask.insert(ks.name.clone(), entry);
+    }
+
     for f in &model.functions {
         if !(f.lua || f.name.starts_with("_vim")) {
             continue;
         }
         let fn_name = format!("nlua_api_{}", f.name);
         registered.push((fn_name.clone(), f.name.clone()));
-        emit_lua_api_fn(&mut code, &fn_name, f, &mut extern_fns);
+        emit_lua_api_fn(&mut code, &fn_name, f, &keyset_luaref_mask, &mut extern_fns);
     }
 
     writeln!(
@@ -999,6 +1025,7 @@ fn emit_lua_api_fn(
     code: &mut String,
     fn_name: &str,
     f: &ApiFunction,
+    keyset_luaref_mask: &BTreeMap<String, Option<u64>>,
     extern_fns: &mut BTreeMap<String, (Vec<String>, String)>,
 ) {
     let api_name = &f.name;
@@ -1010,11 +1037,13 @@ fn emit_lua_api_fn(
             idx: usize,
             kty: String,
             table: String,
+            luaref_mask: Option<u64>,
         },
         Scalar {
             idx: usize,
             rust_ty: String,
             pop_fn: String,
+            direct_read_fn: Option<&'static str>,
             extra_bool: Option<bool>,
             err_param: String,
             free_fn: Option<&'static str>,
@@ -1030,11 +1059,22 @@ fn emit_lua_api_fn(
                 idx: j,
                 kty: pt.clone(),
                 table: format!("{kname}_table"),
+                luaref_mask: keyset_luaref_mask.get(kname).copied().flatten(),
             });
         } else {
             let pop_fn = match pt.as_str() {
                 "Buffer" | "Window" | "Tabpage" => "nlua_pop_handle".to_owned(),
                 other => format!("nlua_pop_{other}"),
+            };
+            let direct_read_fn = match pt.as_str() {
+                "Buffer" | "Window" | "Tabpage" => Some("nlua_read_handle"),
+                "Integer" => Some("nlua_read_Integer"),
+                "Boolean" => Some("nlua_read_Boolean"),
+                "Float" => Some("nlua_read_Float"),
+                // Borrowed Lua stack strings stay GC-rooted for the entire C call unless
+                // `has_lua_imp` clears the stack before invoking the C implementation.
+                "String" if !f.has_lua_imp => Some("nlua_read_String"),
+                _ => None,
             };
             let (extra_bool, free_fn) = if pt == "Object" {
                 (Some(true), Some("api_luarefs_free_object"))
@@ -1051,10 +1091,28 @@ fn emit_lua_api_fn(
                 idx: j,
                 rust_ty: c_api_type_to_rust(raw_ty),
                 pop_fn,
+                direct_read_fn,
                 extra_bool,
                 err_param: param_name.clone(),
                 free_fn,
             });
+        }
+    }
+
+    // Parameters at indices 1..=direct_prefix can be read directly by stack index (no `lua_pop`
+    // and no `arena_memdupz` copy) once any trailing complex params (e.g. KeyDict) are popped.
+    let mut direct_prefix = 0usize;
+    for p in pops.iter().rev() {
+        if matches!(
+            p,
+            PopKind::Scalar {
+                direct_read_fn: Some(_),
+                ..
+            }
+        ) {
+            direct_prefix += 1;
+        } else {
+            break;
         }
     }
 
@@ -1114,19 +1172,39 @@ fn emit_lua_api_fn(
     let mut cleanups: Vec<(usize, String)> = Vec::new();
     for p in &pops {
         match p {
-            PopKind::KeyDict { idx, kty, table } => {
-                writeln!(
-                    code,
-                    "            let mut arg{idx}: {kty} = core::mem::zeroed();\n\
-                     \x20           let mut popped_{idx} = false;"
-                )
-                .unwrap();
-                cleanups.push((
-                    *idx,
-                    format!(
-                        "if popped_{idx} {{ api_luarefs_free_keydict((&raw mut arg{idx}).cast(), (&raw const {table}.0).cast::<Key>().cast_mut()); }}"
-                    ),
-                ));
+            PopKind::KeyDict {
+                idx,
+                kty,
+                table,
+                luaref_mask,
+            } => {
+                if let Some(mask) = *luaref_mask {
+                    writeln!(
+                        code,
+                        "            let mut arg{idx}: {kty} = core::mem::zeroed();\n\
+                         \x20           let mut popped_{idx} = false;"
+                    )
+                    .unwrap();
+                    let cond = if mask == u64::MAX {
+                        format!("popped_{idx}")
+                    } else {
+                        format!(
+                            "popped_{idx} && (*(&raw const arg{idx}).cast::<u64>() & 0x{mask:x}u64) != 0"
+                        )
+                    };
+                    cleanups.push((
+                        *idx,
+                        format!(
+                            "if {cond} {{ api_luarefs_free_keydict((&raw mut arg{idx}).cast(), (&raw const {table}.0).cast::<Key>().cast_mut()); }}"
+                        ),
+                    ));
+                } else {
+                    writeln!(
+                        code,
+                        "            let mut arg{idx}: {kty} = core::mem::zeroed();"
+                    )
+                    .unwrap();
+                }
             }
             PopKind::Scalar {
                 idx,
@@ -1155,11 +1233,18 @@ fn emit_lua_api_fn(
     code.push_str("            'call: {\n");
     for p in &pops {
         match p {
-            PopKind::KeyDict { idx, kty, .. } => {
+            PopKind::KeyDict {
+                idx,
+                kty,
+                luaref_mask,
+                ..
+            } => {
+                if luaref_mask.is_some() {
+                    writeln!(code, "                popped_{idx} = true;").unwrap();
+                }
                 writeln!(
                     code,
-                    "                popped_{idx} = true;\n\
-                     \x20               nlua_pop_keydict(lstate, (&raw mut arg{idx}).cast(), {kty}_get_field, (&raw mut err_param).cast(), &mut arena, &mut err);\n\
+                    "                nlua_pop_keydict(lstate, (&raw mut arg{idx}).cast(), {kty}_get_field, (&raw mut err_param).cast(), &mut arena, &mut err);\n\
                      \x20               if err.kind != -1 {{ break 'call; }}"
                 )
                 .unwrap();
@@ -1167,31 +1252,55 @@ fn emit_lua_api_fn(
             PopKind::Scalar {
                 idx,
                 pop_fn,
+                direct_read_fn,
                 extra_bool,
                 err_param,
                 free_fn,
                 ..
             } => {
-                let extra_s = match extra_bool {
-                    Some(true) => "true, ",
-                    Some(false) => "false, ",
-                    None => "",
-                };
-                writeln!(
-                    code,
-                    "                arg{idx} = {pop_fn}(lstate, {extra_s}&mut arena, &mut err);\n\
-                     \x20               if err.kind != -1 {{\n\
-                     \x20                   err_param = c\"{}\".as_ptr().cast();\n\
-                     \x20                   break 'call;\n\
-                     \x20               }}",
-                    escape_rust_cstr(err_param)
-                )
-                .unwrap();
-                if free_fn.is_some() {
-                    writeln!(code, "                popped_{idx} = true;").unwrap();
+                if *idx <= direct_prefix
+                    && let Some(read_fn) = direct_read_fn
+                {
+                    if *read_fn == "nlua_read_Boolean" {
+                        writeln!(code, "                arg{idx} = {read_fn}(lstate, {idx});")
+                            .unwrap();
+                    } else {
+                        writeln!(
+                            code,
+                            "                arg{idx} = {read_fn}(lstate, {idx}, &mut err);\n\
+                             \x20               if err.kind != -1 {{\n\
+                             \x20                   err_param = c\"{}\".as_ptr().cast();\n\
+                             \x20                   break 'call;\n\
+                             \x20               }}",
+                            escape_rust_cstr(err_param)
+                        )
+                        .unwrap();
+                    }
+                } else {
+                    let extra_s = match extra_bool {
+                        Some(true) => "true, ",
+                        Some(false) => "false, ",
+                        None => "",
+                    };
+                    writeln!(
+                        code,
+                        "                arg{idx} = {pop_fn}(lstate, {extra_s}&mut arena, &mut err);\n\
+                         \x20               if err.kind != -1 {{\n\
+                         \x20                   err_param = c\"{}\".as_ptr().cast();\n\
+                         \x20                   break 'call;\n\
+                         \x20               }}",
+                        escape_rust_cstr(err_param)
+                    )
+                    .unwrap();
+                    if free_fn.is_some() {
+                        writeln!(code, "                popped_{idx} = true;").unwrap();
+                    }
                 }
             }
         }
+    }
+    if f.has_lua_imp && direct_prefix > 0 {
+        code.push_str("                lua_settop(lstate, 0);\n");
     }
 
     code.push_str("                let save_active_lstate = active_lstate;\n");

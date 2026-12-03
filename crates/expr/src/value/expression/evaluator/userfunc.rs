@@ -786,7 +786,28 @@ function!(call_func,reovim_user_call_func,(h,key:*const u8,length:i32,result:*mu
         let mut fp=if partial.is_null(){ptr::null_mut()}else{(*partial).func.cast::<Function>()};
         let mut owned=ptr::null_mut();let mut translated=ptr::null_mut();let mut buffer=[0u8;41];
         let mut error=5;let mut fname=ptr::null_mut();let mut diagnostic=key;
-        if fp.is_null(){owned=duplicate(h,key,length);fname=parser::reovim_fname_trans_sid(h.evaluator(),owned,buffer.as_mut_ptr(),&mut translated,&mut error);}
+        if fp.is_null() {
+            let key_slice = core::slice::from_raw_parts(key, length);
+            let plain_ascii = length > 0
+                && length < buffer.len()
+                && key_slice
+                    .iter()
+                    .all(|&b| b.is_ascii_alphanumeric() || b == b'_');
+            if plain_ascii {
+                ptr::copy_nonoverlapping(key, buffer.as_mut_ptr(), length);
+                buffer[length] = 0;
+                fname = buffer.as_mut_ptr();
+            } else {
+                owned = duplicate(h, key, length);
+                fname = parser::reovim_fname_trans_sid(
+                    h.evaluator(),
+                    owned,
+                    buffer.as_mut_ptr(),
+                    &mut translated,
+                    &mut error,
+                );
+            }
+        }
         if !(*execution).doesrange.is_null(){*(*execution).doesrange=false;}
         let mut count=input_count;let mut args=input;let mut selfdict=(*execution).selfdict;
         let mut storage=core::mem::MaybeUninit::<[Value;21]>::uninit();let argv=storage.as_mut_ptr().cast::<Value>();

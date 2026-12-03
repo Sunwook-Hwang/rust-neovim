@@ -1807,11 +1807,95 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     let mut args = core::mem::MaybeUninit::<[Value; 21]>::uninit();
     let args = args.as_mut_ptr().cast::<Value>();
     let mut converted = 0;
+    let mut borrowed_mask: u32 = 0;
     while converted < count {
-        lua_pushvalue(state, converted + 2);
-        if !reovim_lua_pop_value(state, args.add(converted as usize), c) {
-            reovim_api_indirect_reovim_lua_argument_conversion_error(&mut error, converted + 1);
-            break;
+        let slot = converted + 2;
+        let dst = args.add(converted as usize);
+        match lua_type(state, slot) {
+            0 => {
+                // LUA_TNIL -> VAR_SPECIAL (v:null)
+                ptr::write(
+                    dst,
+                    Value {
+                        kind: 8,
+                        lock: 0,
+                        data: crate::value::Payload { small: 0 },
+                    },
+                );
+            }
+            1 => {
+                // LUA_TBOOLEAN -> VAR_BOOL
+                ptr::write(
+                    dst,
+                    Value {
+                        kind: 7,
+                        lock: 0,
+                        data: crate::value::Payload {
+                            small: i32::from(lua_toboolean(state, slot) != 0),
+                        },
+                    },
+                );
+            }
+            3 => {
+                // LUA_TNUMBER -> VAR_NUMBER or VAR_FLOAT
+                let number = lua_tonumber(state, slot);
+                if number > i64::MAX as f64
+                    || number < (i64::MIN as f64)
+                    || (number as i64) as f64 != number
+                {
+                    ptr::write(
+                        dst,
+                        Value {
+                            kind: 6,
+                            lock: 0,
+                            data: crate::value::Payload { float: number },
+                        },
+                    );
+                } else {
+                    ptr::write(
+                        dst,
+                        Value {
+                            kind: 1,
+                            lock: 0,
+                            data: crate::value::Payload {
+                                number: number as i64,
+                            },
+                        },
+                    );
+                }
+            }
+            4 => {
+                // LUA_TSTRING -> borrowed VAR_STRING (pinned on Lua stack for this call)
+                // when free of embedded NUL bytes; fall back to pop_value for NUL strings.
+                let mut slen = 0;
+                let text = lua_tolstring(state, slot, &mut slen);
+                if !core::slice::from_raw_parts(text, slen).contains(&0) {
+                    ptr::write(
+                        dst,
+                        Value {
+                            kind: 2,
+                            lock: 0,
+                            data: crate::value::Payload {
+                                string: text.cast_mut(),
+                            },
+                        },
+                    );
+                    borrowed_mask |= 1u32 << converted;
+                } else {
+                    lua_pushvalue(state, slot);
+                    if !reovim_lua_pop_value(state, dst, c) {
+                        reovim_api_indirect_reovim_lua_argument_conversion_error(&mut error, converted + 1);
+                        break;
+                    }
+                }
+            }
+            _ => {
+                lua_pushvalue(state, slot);
+                if !reovim_lua_pop_value(state, dst, c) {
+                    reovim_api_indirect_reovim_lua_argument_conversion_error(&mut error, converted + 1);
+                    break;
+                }
+            }
         }
         converted += 1;
     }
@@ -1845,7 +1929,9 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     }
     while converted > 0 {
         converted -= 1;
-        crate::value::typval_retired::entry_tv_clear(args.add(converted as usize));
+        if (borrowed_mask & (1u32 << converted)) == 0 {
+            crate::value::typval_retired::entry_tv_clear(args.add(converted as usize));
+        }
     }
     if error.kind != super::ERROR_NONE {
         lua_pushstring(state, error.message);

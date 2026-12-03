@@ -2903,13 +2903,8 @@ unsafe fn eval_statusline(
             read(win, crate::value::window::WIN_WIDTH)
         };
         let mut out = helpers::reovim_api_arena_dict(vim_hf::helpers(), arena, 3);
-        let buffer = allocation::reovim_arena_alloc(
-            arena,
-            MAX_PATH_SCRATCH,
-            false,
-            crate::api::helpers::helpers_hf::allocation(),
-        )
-        .cast::<u8>();
+        let mut scratch = mem::MaybeUninit::<[u8; MAX_PATH_SCRATCH]>::uninit();
+        let buffer = scratch.as_mut_ptr().cast::<u8>();
         let mut records = ptr::null_mut();
         let mut n = 0;
         let cursorbind = win
@@ -3008,7 +3003,21 @@ unsafe fn eval_statusline(
                 },
             );
         }
-        put(&mut out, c"str", string(cstring(buffer)));
+        let rendered = cstring(buffer);
+        let dup = allocation::reovim_arena_memdupz(
+            arena,
+            rendered.data,
+            rendered.size,
+            crate::api::helpers::helpers_hf::allocation(),
+        );
+        put(
+            &mut out,
+            c"str",
+            string(String {
+                data: dup,
+                size: rendered.size,
+            }),
+        );
         out
     }
 }

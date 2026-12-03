@@ -17,15 +17,14 @@ use super::{
         entry_nlua_pop_handle as nlua_pop_handle, entry_nlua_pop_integer as nlua_pop_Integer,
         entry_nlua_pop_luaref as nlua_pop_LuaRef, entry_nlua_pop_object as nlua_pop_Object,
         entry_nlua_pop_string as nlua_pop_String, entry_nlua_push_array as nlua_push_Array,
-        entry_nlua_push_boolean as nlua_push_Boolean, entry_nlua_push_dict as nlua_push_Dict,
-        entry_nlua_push_float as nlua_push_Float, entry_nlua_push_handle as nlua_push_handle,
-        entry_nlua_push_integer as nlua_push_Integer, entry_nlua_push_object as nlua_push_Object,
-        entry_nlua_push_string as nlua_push_String,
+        entry_nlua_push_dict as nlua_push_Dict, entry_nlua_push_float as nlua_push_Float,
+        entry_nlua_push_object as nlua_push_Object,
     },
 };
 use crate::ffi::luajit::{
-    lua_concat, lua_createtable, lua_error, lua_gettop, lua_pushcclosure, lua_pushstring,
-    lua_setfield, luaL_error, luaL_where,
+    lua_concat, lua_createtable, lua_error, lua_gettop, lua_pushboolean, lua_pushcclosure,
+    lua_pushlstring, lua_pushnumber, lua_pushstring, lua_setfield, lua_settop, lua_toboolean,
+    lua_tolstring, lua_tonumber, lua_type, luaL_error, luaL_where,
 };
 use crate::lua::converter::executor::retired::active_lstate;
 use crate::{
@@ -50,24 +49,32 @@ use crate::{
 use core::ffi::c_void;
 
 const LUA_INTERNAL_CALL: u64 = (1u64 << 63) + 1;
+const LUA_TNUMBER: i32 = 3;
+const LUA_TSTRING: i32 = 4;
 
 #[inline(always)]
 unsafe fn nlua_is_deferred_safe() -> bool {
-    unsafe { super::executor::reovim_lua_deferred_safe(crate::host_tables::lua_runtime()) }
+    // SAFETY: `in_fast_callback` is a main-thread static i32 initialized for the editor lifetime.
+    unsafe {
+        *(&raw const crate::lua::converter::executor::retired::in_fast_callback).cast::<i32>() == 0
+    }
 }
 
 #[inline(always)]
 unsafe fn api_free_luaref(reference: i32) {
+    // SAFETY: Main-thread Lua runtime host is initialized for the lifetime of the editor.
     unsafe { super::executor::reovim_lua_free_ref(reference, crate::host_tables::lua_runtime()) }
 }
 
 #[inline(always)]
 unsafe fn api_luarefs_free_keydict(value: *mut c_void, table: *mut Key) {
+    // SAFETY: Caller passes a valid initialized KeyDict pointer and matching static Key table.
     unsafe { crate::api::helpers::entry_api_luarefs_free_keydict(value, table.cast_const()) }
 }
 
 #[inline(always)]
 unsafe fn arena_finish(arena: *mut Arena) -> *mut c_void {
+    // SAFETY: `arena` is a valid stack-owned `Arena` for this API call.
     unsafe {
         crate::allocation::reovim_arena_finish(arena, crate::api::helpers::helpers_hf::allocation())
             .cast()
@@ -76,6 +83,7 @@ unsafe fn arena_finish(arena: *mut Arena) -> *mut c_void {
 
 #[inline(always)]
 unsafe fn arena_mem_free(mem: *mut c_void) {
+    // SAFETY: `mem` is a block chain returned by `arena_finish`.
     unsafe {
         crate::allocation::reovim_arena_mem_free(
             mem.cast(),
@@ -93,6 +101,7 @@ unsafe fn nlua_pop_keydict(
     arena: *mut Arena,
     err: *mut ApiError,
 ) {
+    // SAFETY: Valid Lua state, zeroed KeyDict output buffer, static lookup fn, Arena, and ApiError.
     unsafe {
         super::converter_retired::entry_nlua_pop_keydict(
             state,
@@ -107,29 +116,153 @@ unsafe fn nlua_pop_keydict(
 
 #[inline(always)]
 unsafe fn nlua_push_keydict(state: *mut State, value: *mut c_void, table: *mut Key) {
+    // SAFETY: Valid Lua state, initialized KeyDict, and matching static Key table.
     unsafe { super::converter_retired::entry_nlua_push_keydict(state, value, table.cast()) }
 }
 
+// Direct inline scalar pushers (avoid 2 extra cross-module calls per return value).
+#[inline(always)]
+unsafe fn nlua_push_Integer(state: *mut State, number: i64, _flags: i32) {
+    // SAFETY: `state` is a valid LuaJIT state.
+    unsafe { lua_pushnumber(state, number as f64) };
+}
+
+#[inline(always)]
+unsafe fn nlua_push_Boolean(state: *mut State, value: bool, _flags: i32) {
+    // SAFETY: `state` is a valid LuaJIT state.
+    unsafe { lua_pushboolean(state, i32::from(value)) };
+}
+
+#[inline(always)]
+unsafe fn nlua_push_handle(state: *mut State, item: i32, _flags: i32) {
+    // SAFETY: `state` is a valid LuaJIT state.
+    unsafe { lua_pushnumber(state, f64::from(item)) };
+}
+
+#[inline(always)]
+unsafe fn nlua_push_String(state: *mut State, text: ApiString, _flags: i32) {
+    // SAFETY: `state` is a valid LuaJIT state and `text.data` is valid for `text.size` bytes when non-empty.
+    unsafe {
+        lua_pushlstring(
+            state,
+            if text.size == 0 {
+                c"".as_ptr().cast()
+            } else {
+                text.data
+            },
+            text.size,
+        );
+    }
+}
+
+#[cold]
 #[inline(never)]
-unsafe fn nlua_api_prologue(
+unsafe fn nlua_conv_err_cold(err: *mut ApiError, kind: i32, msg: *const u8) {
+    // SAFETY: `err` is a valid ApiError pointer and `msg` is a static NUL-terminated C string.
+    unsafe {
+        crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(err, kind, msg);
+    }
+}
+
+// Direct stack-index readers: zero `lua_pop` calls and zero `arena_memdupz` copies.
+// Stack slots `1..=nargs` remain GC-rooted on the active C call frame until return.
+#[inline(always)]
+unsafe fn nlua_read_handle(state: *mut State, idx: i32, err: *mut ApiError) -> i32 {
+    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
+    unsafe {
+        if lua_type(state, idx) != LUA_TNUMBER {
+            nlua_conv_err_cold(err, 1, c"Expected Lua number".as_ptr().cast());
+            return -1;
+        }
+        lua_tonumber(state, idx) as i32
+    }
+}
+
+#[inline(always)]
+unsafe fn nlua_read_Integer(state: *mut State, idx: i32, err: *mut ApiError) -> i64 {
+    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
+    unsafe {
+        if lua_type(state, idx) != LUA_TNUMBER {
+            nlua_conv_err_cold(err, 1, c"Expected Lua number".as_ptr().cast());
+            return 0;
+        }
+        let number = lua_tonumber(state, idx);
+        if number > i64::MAX as f64
+            || number < (i64::MIN as f64)
+            || (number as i64) as f64 != number
+        {
+            nlua_conv_err_cold(err, 0, c"Number is not integral".as_ptr().cast());
+            0
+        } else {
+            number as i64
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn nlua_read_Boolean(state: *mut State, idx: i32) -> bool {
+    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
+    unsafe { lua_toboolean(state, idx) != 0 }
+}
+
+#[inline(always)]
+unsafe fn nlua_read_Float(state: *mut State, idx: i32, err: *mut ApiError) -> f64 {
+    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
+    unsafe {
+        if lua_type(state, idx) != LUA_TNUMBER {
+            nlua_conv_err_cold(err, 1, c"Expected Lua number".as_ptr().cast());
+            return 0.0;
+        }
+        lua_tonumber(state, idx)
+    }
+}
+
+#[inline(always)]
+unsafe fn nlua_read_String(state: *mut State, idx: i32, err: *mut ApiError) -> ApiString {
+    // SAFETY: `state` is a valid LuaJIT state and `idx` is a valid argument slot `1..=nargs`.
+    // Lua strings are NUL-terminated and GC-rooted in slot `idx` for the entire C call.
+    unsafe {
+        if lua_type(state, idx) != LUA_TSTRING {
+            nlua_conv_err_cold(err, 1, c"Expected Lua string".as_ptr().cast());
+            return ApiString {
+                data: core::ptr::null_mut(),
+                size: 0,
+            };
+        }
+        let mut size = 0;
+        let text = lua_tolstring(state, idx, &mut size);
+        ApiString {
+            data: text.cast_mut(),
+            size,
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn nlua_api_prologue_wrong_argc(nargs: i32, err: *mut ApiError) -> bool {
+    // SAFETY: `err` is a valid ApiError pointer.
+    unsafe {
+        let fmt = if nargs == 1 {
+            c"Expected %d argument"
+        } else {
+            c"Expected %d arguments"
+        };
+        api_set_error(err, 1, fmt.as_ptr().cast(), nargs);
+    }
+    false
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn nlua_api_prologue_flags_slow(
     lstate: *mut State,
-    nargs: i32,
     api_name: *const u8,
     flags: u8,
     err: *mut ApiError,
 ) -> bool {
-    // SAFETY: Called from generated `nlua_api_*` wrappers on the main editor thread with valid
-    // Lua state, `ApiError` pointer, and static NUL-terminated `api_name`.
+    // SAFETY: Valid Lua state, static NUL-terminated `api_name`, and valid `ApiError` pointer.
     unsafe {
-        if lua_gettop(lstate) != nargs {
-            let fmt = if nargs == 1 {
-                c"Expected %d argument"
-            } else {
-                c"Expected %d arguments"
-            };
-            api_set_error(err, 1, fmt.as_ptr().cast(), nargs);
-            return false;
-        }
         if (flags & 1) != 0 && !nlua_is_deferred_safe() {
             luaL_error(
                 lstate,
@@ -155,7 +288,51 @@ unsafe fn nlua_api_prologue(
     true
 }
 
+#[inline(always)]
+unsafe fn nlua_api_prologue(
+    lstate: *mut State,
+    nargs: i32,
+    api_name: *const u8,
+    flags: u8,
+    err: *mut ApiError,
+) -> bool {
+    // SAFETY: Called from generated `nlua_api_*` wrappers on the main editor thread with valid
+    // Lua state, `ApiError` pointer, and static NUL-terminated `api_name`.
+    unsafe {
+        if lua_gettop(lstate) != nargs {
+            return nlua_api_prologue_wrong_argc(nargs, err);
+        }
+        if flags != 0 {
+            if (flags & 1) != 0 && !nlua_is_deferred_safe() {
+                return nlua_api_prologue_flags_slow(lstate, api_name, flags, err);
+            }
+            if (flags & 6) != 0 {
+                return nlua_api_prologue_flags_slow(lstate, api_name, flags, err);
+            }
+        }
+    }
+    true
+}
+
+#[cold]
 #[inline(never)]
+unsafe fn nlua_api_error_cold(lstate: *mut State, err: *mut ApiError, err_param: *const u8) -> i32 {
+    // SAFETY: Valid Lua state, `ApiError` with `kind != -1`, and optional static `err_param`.
+    unsafe {
+        luaL_where(lstate, 1);
+        if !err_param.is_null() {
+            lua_pushstring(lstate, c"Invalid '".as_ptr().cast());
+            lua_pushstring(lstate, err_param);
+            lua_pushstring(lstate, c"': ".as_ptr().cast());
+        }
+        lua_pushstring(lstate, (*err).message);
+        api_clear_error(err);
+        lua_concat(lstate, if !err_param.is_null() { 5 } else { 2 });
+        lua_error(lstate)
+    }
+}
+
+#[inline(always)]
 unsafe fn nlua_api_finish(
     lstate: *mut State,
     arena: *mut Arena,
@@ -166,18 +343,11 @@ unsafe fn nlua_api_finish(
     // SAFETY: Called at the end of generated `nlua_api_*` wrappers with valid Lua state,
     // per-call `Arena`, `ApiError`, and optional static NUL-terminated `err_param`.
     unsafe {
-        arena_mem_free(arena_finish(arena));
+        if !(*arena).block.is_null() {
+            arena_mem_free(arena_finish(arena));
+        }
         if (*err).kind != -1 {
-            luaL_where(lstate, 1);
-            if !err_param.is_null() {
-                lua_pushstring(lstate, c"Invalid '".as_ptr().cast());
-                lua_pushstring(lstate, err_param);
-                lua_pushstring(lstate, c"': ".as_ptr().cast());
-            }
-            lua_pushstring(lstate, (*err).message);
-            api_clear_error(err);
-            lua_concat(lstate, if !err_param.is_null() { 5 } else { 2 });
-            return lua_error(lstate);
+            return nlua_api_error_cold(lstate, err, err_param);
         }
         ret_count
     }
