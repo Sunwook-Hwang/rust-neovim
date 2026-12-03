@@ -2,7 +2,7 @@
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
 use crate::value::abi_types::{ExtendedMark, Mark, MarkView};
 use crate::value::mbyte::Position;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 type B = bool;
 type N = i32;
 type I = i64;
@@ -39,8 +39,8 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5e_m_mb_adjustpos(a: V, b: *mut Position);
     pub fn reovim_upcall_l5e_m_forget_file(a: V, b: N);
     pub fn reovim_upcall_l5e_m_jumplist_forget_file(a: V, b: N);
-    pub fn reovim_upcall_l5e_m_buffer_iter(a: CV, b: V, c: *mut i8, d: *mut Mark) -> CV;
-    pub fn reovim_upcall_l5e_m_global_iter(a: CV, b: *mut i8, c: *mut ExtendedMark) -> CV;
+    pub fn reovim_upcall_l5e_m_buffer_iter(a: CV, b: V, c: *mut c_char, d: *mut Mark) -> CV;
+    pub fn reovim_upcall_l5e_m_global_iter(a: CV, b: *mut c_char, c: *mut ExtendedMark) -> CV;
     pub fn reovim_upcall_l5e_m_jumplist_iter(a: CV, b: V, c: *mut ExtendedMark) -> CV;
     pub fn reovim_upcall_l5e_m_set_global(a: i8, b: ExtendedMark, c: B) -> B;
     pub fn reovim_upcall_l5e_m_set_local(a: i8, b: V, c: Mark, d: B) -> B;
@@ -110,7 +110,7 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_adjust(N, N, N, N, N);
         reovim_upcall_l5e_m_adjust_buf(V, N, N, N, N, B, N, N);
         reovim_upcall_l5e_m_adjust_nofold(N, N, N, N, N);
-        reovim_upcall_l5e_m_buffer_iter(CV, V, *mut i8, *mut Mark) -> CV;
+        reovim_upcall_l5e_m_buffer_iter(CV, V, *mut c_char, *mut Mark) -> CV;
         reovim_upcall_l5e_m_check(*mut Mark, *mut U) -> B;
         reovim_upcall_l5e_m_checkpcmark();
         reovim_upcall_l5e_m_cleanup_jumplist(V, B);
@@ -127,7 +127,7 @@ mod link_test_stubs {
         reovim_upcall_l5e_m_get_buf_local_marks(V, V);
         reovim_upcall_l5e_m_get_global_marks(V);
         reovim_upcall_l5e_m_get_visual(V, N) -> *mut Mark;
-        reovim_upcall_l5e_m_global_iter(CV, *mut i8, *mut ExtendedMark) -> CV;
+        reovim_upcall_l5e_m_global_iter(CV, *mut c_char, *mut ExtendedMark) -> CV;
         reovim_upcall_l5e_m_jumplist_forget_file(V, N);
         reovim_upcall_l5e_m_jumplist_iter(CV, V, *mut ExtendedMark) -> CV;
         reovim_upcall_l5e_m_mb_adjustpos(V, *mut Position);

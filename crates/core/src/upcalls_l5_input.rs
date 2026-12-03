@@ -1,6 +1,6 @@
 //! Link-time downcalls from L1–L4 into L5 (`value::normal_mode` and `input`).
 //! Per R1b: direct `extern "C-unwind"` symbols (zero runtime hook tables, compile-time checked).
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 type B = bool;
 type N = i32;
 type V = *mut c_void;
@@ -13,12 +13,16 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l5i_nm_end_visual_mode();
     pub fn reovim_upcall_l5i_nm_reset_visual_and_resel();
     pub fn reovim_upcall_l5i_nm_reset_visual();
-    pub fn reovim_upcall_l5i_nm_find_ident_under_cursor(a: *mut *mut i8, b: N, c: *mut N) -> usize;
+    pub fn reovim_upcall_l5i_nm_find_ident_under_cursor(
+        a: *mut *mut c_char,
+        b: N,
+        c: *mut N,
+    ) -> usize;
     pub fn reovim_upcall_l5i_nm_get_vtopline(a: V) -> N;
     pub fn reovim_upcall_l5i_nm_do_check_scrollbind(a: B);
     pub fn reovim_upcall_l5i_nm_check_scrollbind(a: N, b: N);
-    pub fn reovim_upcall_l5i_nm_find_decl(a: *mut i8, b: usize, c: B, d: B, e: N) -> B;
-    pub fn reovim_upcall_l5i_nm_get_visual_text(a: V, b: *mut *mut i8, c: *mut usize) -> B;
+    pub fn reovim_upcall_l5i_nm_find_decl(a: *mut c_char, b: usize, c: B, d: B, e: N) -> B;
+    pub fn reovim_upcall_l5i_nm_get_visual_text(a: V, b: *mut *mut c_char, c: *mut usize) -> B;
     pub fn reovim_upcall_l5i_nm_may_start_select(a: N);
     pub fn reovim_upcall_l5i_nm_unadjust_for_sel_inner(a: V) -> B;
     pub fn reovim_upcall_l5i_nm_set_cursor_for_append();
@@ -296,9 +300,9 @@ mod link_test_stubs {
         reovim_upcall_l5i_nm_do_check_scrollbind(B);
         reovim_upcall_l5i_nm_do_nv_ident(N, N);
         reovim_upcall_l5i_nm_end_visual_mode();
-        reovim_upcall_l5i_nm_find_decl(*mut i8, usize, B, B, N) -> B;
-        reovim_upcall_l5i_nm_find_ident_under_cursor(*mut *mut i8, N, *mut N) -> usize;
-        reovim_upcall_l5i_nm_get_visual_text(V, *mut *mut i8, *mut usize) -> B;
+        reovim_upcall_l5i_nm_find_decl(*mut c_char, usize, B, B, N) -> B;
+        reovim_upcall_l5i_nm_find_ident_under_cursor(*mut *mut c_char, N, *mut N) -> usize;
+        reovim_upcall_l5i_nm_get_visual_text(V, *mut *mut c_char, *mut usize) -> B;
         reovim_upcall_l5i_nm_get_vtopline(V) -> N;
         reovim_upcall_l5i_nm_normal_cmd(V, B);
         reovim_upcall_l5i_nm_normal_enter(B, B);

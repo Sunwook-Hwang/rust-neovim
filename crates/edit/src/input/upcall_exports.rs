@@ -8,7 +8,7 @@ use crate::input::os::retired as iosr;
 use crate::input::state as ist;
 use crate::value::normal_mode as nm;
 use crate::value::normal_mode::retired as nmr;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 type B = bool;
 type N = i32;
 type V = *mut c_void;
@@ -52,12 +52,12 @@ e!(
     (),
     nmr::entry_reset_VIsual()
 );
-e!(reovim_upcall_l5i_nm_find_ident_under_cursor, (a: *mut *mut i8, b: N, c: *mut N) -> usize, nmr::entry_find_ident_under_cursor(a, b, c));
+e!(reovim_upcall_l5i_nm_find_ident_under_cursor, (a: *mut *mut c_char, b: N, c: *mut N) -> usize, nmr::entry_find_ident_under_cursor(a, b, c));
 e!(reovim_upcall_l5i_nm_get_vtopline, (a: V) -> N, nmr::entry_get_vtopline(a));
 e!(reovim_upcall_l5i_nm_do_check_scrollbind, (a: B), nmr::entry_do_check_scrollbind(a));
 e!(reovim_upcall_l5i_nm_check_scrollbind, (a: N, b: N), nm::scrollbind::direct::check_scrollbind(a, b));
-e!(reovim_upcall_l5i_nm_find_decl, (a: *mut i8, b: usize, c: B, d: B, e: N) -> B, nmr::entry_find_decl(a, b, c, d, e));
-e!(reovim_upcall_l5i_nm_get_visual_text, (a: V, b: *mut *mut i8, c: *mut usize) -> B, nmr::entry_get_visual_text(a, b, c));
+e!(reovim_upcall_l5i_nm_find_decl, (a: *mut c_char, b: usize, c: B, d: B, e: N) -> B, nmr::entry_find_decl(a, b, c, d, e));
+e!(reovim_upcall_l5i_nm_get_visual_text, (a: V, b: *mut *mut c_char, c: *mut usize) -> B, nmr::entry_get_visual_text(a, b, c));
 e!(reovim_upcall_l5i_nm_may_start_select, (a: N), nmr::entry_may_start_select(a));
 e!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (a: V) -> B, nmr::entry_unadjust_for_sel_inner(a.cast()));
 e!(
@@ -246,7 +246,7 @@ e!(reovim_upcall_l5i_reg_get_contents, (a: N, b: N) -> V, irr::entry_get_reg_con
 e!(reovim_upcall_l5i_reg_get_type, (a: N, b: *mut N) -> N, irr::entry_get_reg_type(a, b));
 e!(reovim_upcall_l5i_reg_get_unname, () -> N, irr::entry_get_unname_register());
 e!(reovim_upcall_l5i_reg_get_yank, (a: N, b: N) -> V, irr::entry_get_yank_register(a, b).cast());
-e!(reovim_upcall_l5i_reg_op_set_previous, (a: i8) -> B, irr::entry_op_reg_set_previous(a));
+e!(reovim_upcall_l5i_reg_op_set_previous, (a: i8) -> B, irr::entry_op_reg_set_previous(a as c_char));
 e!(reovim_upcall_l5i_edit_beginline, (a: N), ier::entry_beginline(a));
 e!(reovim_upcall_l5i_edit_get_literal, (a: B) -> N, ier::entry_get_literal(a));
 e!(reovim_upcall_l5i_edit_has_event, (a: N) -> B, ie::text::has_event(a));

@@ -1,7 +1,7 @@
 //! Compile-time signature verification for L5 normal_mode/input downcalls (`R1b`).
 use crate::input::upcall_exports as defs;
 use crate::upcalls_l5_input as decls;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 type B = bool;
 type N = i32;
 type V = *mut c_void;
@@ -19,12 +19,12 @@ c!(reovim_upcall_l5i_nm_normal_enter, (B, B));
 c!(reovim_upcall_l5i_nm_end_visual_mode, ());
 c!(reovim_upcall_l5i_nm_reset_visual_and_resel, ());
 c!(reovim_upcall_l5i_nm_reset_visual, ());
-c!(reovim_upcall_l5i_nm_find_ident_under_cursor, (*mut *mut i8, N, *mut N) -> usize);
+c!(reovim_upcall_l5i_nm_find_ident_under_cursor, (*mut *mut c_char, N, *mut N) -> usize);
 c!(reovim_upcall_l5i_nm_get_vtopline, (V) -> N);
 c!(reovim_upcall_l5i_nm_do_check_scrollbind, (B));
 c!(reovim_upcall_l5i_nm_check_scrollbind, (N, N));
-c!(reovim_upcall_l5i_nm_find_decl, (*mut i8, usize, B, B, N) -> B);
-c!(reovim_upcall_l5i_nm_get_visual_text, (V, *mut *mut i8, *mut usize) -> B);
+c!(reovim_upcall_l5i_nm_find_decl, (*mut c_char, usize, B, B, N) -> B);
+c!(reovim_upcall_l5i_nm_get_visual_text, (V, *mut *mut c_char, *mut usize) -> B);
 c!(reovim_upcall_l5i_nm_may_start_select, (N));
 c!(reovim_upcall_l5i_nm_unadjust_for_sel_inner, (V) -> B);
 c!(reovim_upcall_l5i_nm_set_cursor_for_append, ());

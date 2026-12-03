@@ -9,6 +9,7 @@ use crate::storage::buffer_retired::reovim_storage_buffer_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
 use crate::value::mbyte::Position;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
+use core::ffi::c_char;
 #[inline]
 unsafe fn is_prompt_buf(b: *mut c_void) -> bool {
     unsafe {
@@ -932,7 +933,7 @@ export!(reovim_mark_jumplist_iter,mark_jumplist_iter,(iter:*const c_void,w:*mut 
 unsafe fn mark_global_iter(
     h: &MarkHost,
     iter: *const c_void,
-    name: *mut i8,
+    name: *mut c_char,
     out: *mut ExtendedMark,
 ) -> *const c_void {
     unsafe {
@@ -949,9 +950,9 @@ unsafe fn mark_global_iter(
             return ptr::null();
         }
         *name = if index < 26 {
-            (b'A' + index as u8) as i8
+            (b'A' + index as u8) as c_char
         } else {
-            (b'0' + (index - 26) as u8) as i8
+            (b'0' + (index - 26) as u8) as c_char
         };
         ptr::copy_nonoverlapping(h.global_marks().add(index), out, 1);
         index += 1;
@@ -964,24 +965,24 @@ unsafe fn mark_global_iter(
         ptr::null()
     }
 }
-export!(reovim_mark_global_iter,mark_global_iter,(iter:*const c_void,name:*mut i8,out:*mut ExtendedMark) -> *const c_void);
-unsafe fn next_buffer_mark(_h: &MarkHost, b: *mut c_void, name: *mut i8) -> *const Mark {
+export!(reovim_mark_global_iter,mark_global_iter,(iter:*const c_void,name:*mut c_char,out:*mut ExtendedMark) -> *const c_void);
+unsafe fn next_buffer_mark(_h: &MarkHost, b: *mut c_void, name: *mut c_char) -> *const Mark {
     unsafe {
         let offset = match *name as u8 {
             0 => {
-                *name = b'"' as i8;
+                *name = b'"' as c_char;
                 MARKHOST_BUF_LAST_CURSOR
             }
             b'"' => {
-                *name = b'^' as i8;
+                *name = b'^' as c_char;
                 MARKHOST_BUF_LAST_INSERT
             }
             b'^' => {
-                *name = b'.' as i8;
+                *name = b'.' as c_char;
                 1544_usize
             }
             b'.' => {
-                *name = b'a' as i8;
+                *name = b'a' as c_char;
                 return field::<Mark>(b, MARKHOST_BUF_NAMED);
             }
             b'z' => return ptr::null(),
@@ -993,12 +994,12 @@ unsafe fn next_buffer_mark(_h: &MarkHost, b: *mut c_void, name: *mut i8) -> *con
         field(b, offset)
     }
 }
-export!(reovim_next_buffer_mark,next_buffer_mark,(b:*mut c_void,name:*mut i8) -> *const Mark);
+export!(reovim_next_buffer_mark,next_buffer_mark,(b:*mut c_void,name:*mut c_char) -> *const Mark);
 unsafe fn mark_buffer_iter(
     h: &MarkHost,
     iter: *const c_void,
     b: *mut c_void,
-    name: *mut i8,
+    name: *mut c_char,
     out: *mut Mark,
 ) -> *const c_void {
     unsafe {
@@ -1010,20 +1011,20 @@ unsafe fn mark_buffer_iter(
                 .cast_const()
                 .cast()
         {
-            b'"' as i8
+            b'"' as c_char
         } else if iter
             == field::<Mark>(b, MARKHOST_BUF_LAST_INSERT)
                 .cast_const()
                 .cast()
         {
-            b'^' as i8
+            b'^' as c_char
         } else if iter == field::<Mark>(b, 1544_usize).cast_const().cast() {
-            b'.' as i8
+            b'.' as c_char
         } else {
             (i32::from(b'a')
                 + iter
                     .cast::<Mark>()
-                    .offset_from(field::<Mark>(b, MARKHOST_BUF_NAMED)) as i32) as i8
+                    .offset_from(field::<Mark>(b, MARKHOST_BUF_NAMED)) as i32) as c_char
         };
         let mut m = next_buffer_mark(h, b, &mut current);
         while !m.is_null() && (*m).position.line == 0 {
@@ -1037,8 +1038,8 @@ unsafe fn mark_buffer_iter(
         m.cast()
     }
 }
-export!(reovim_mark_buffer_iter,mark_buffer_iter,(iter:*const c_void,b:*mut c_void,name:*mut i8,out:*mut Mark) -> *const c_void);
-unsafe fn mark_set_global(h: &MarkHost, name: i8, m: ExtendedMark, update: bool) -> bool {
+export!(reovim_mark_buffer_iter,mark_buffer_iter,(iter:*const c_void,b:*mut c_void,name:*mut c_char,out:*mut Mark) -> *const c_void);
+unsafe fn mark_set_global(h: &MarkHost, name: c_char, m: ExtendedMark, update: bool) -> bool {
     unsafe {
         let index = match name as u8 {
             b'A'..=b'Z' => name as u8 - b'A',
@@ -1056,8 +1057,14 @@ unsafe fn mark_set_global(h: &MarkHost, name: i8, m: ExtendedMark, update: bool)
         true
     }
 }
-export!(reovim_mark_set_global,mark_set_global,(name:i8,m:ExtendedMark,update:bool) -> bool);
-unsafe fn mark_set_local(h: &MarkHost, name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
+export!(reovim_mark_set_global,mark_set_global,(name:c_char,m:ExtendedMark,update:bool) -> bool);
+unsafe fn mark_set_local(
+    h: &MarkHost,
+    name: c_char,
+    b: *mut c_void,
+    m: Mark,
+    update: bool,
+) -> bool {
     unsafe {
         let target = match name as u8 {
             b'a'..=b'z' => field::<Mark>(b, MARKHOST_BUF_NAMED).add((name as u8 - b'a') as usize),
@@ -1077,7 +1084,7 @@ unsafe fn mark_set_local(h: &MarkHost, name: i8, b: *mut c_void, m: Mark, update
         true
     }
 }
-export!(reovim_mark_set_local,mark_set_local,(name:i8,b:*mut c_void,m:Mark,update:bool) -> bool);
+export!(reovim_mark_set_local,mark_set_local,(name:c_char,b:*mut c_void,m:Mark,update:bool) -> bool);
 unsafe fn free_all_marks(h: &MarkHost) {
     unsafe {
         for i in 0..36 {
@@ -2219,10 +2226,10 @@ unsafe fn set_last_cursor(h: &MarkHost, w: *mut c_void) {
     }
 }
 export!(reovim_set_last_cursor,set_last_cursor,(w:*mut c_void) -> ());
-unsafe fn get_raw_global_mark(h: &MarkHost, name: i8) -> ExtendedMark {
+unsafe fn get_raw_global_mark(h: &MarkHost, name: c_char) -> ExtendedMark {
     unsafe { ptr::read(mark_get_global(h, false, i32::from(name))) }
 }
-export!(reovim_get_raw_global_mark,get_raw_global_mark,(name:i8) -> ExtendedMark);
+export!(reovim_get_raw_global_mark,get_raw_global_mark,(name:c_char) -> ExtendedMark);
 
 impl MarkHost {
     #[inline]
@@ -2287,7 +2294,7 @@ pub mod direct {
     pub(crate) unsafe fn mark_buffer_iter(
         iter: *const c_void,
         b: *mut c_void,
-        name: *mut i8,
+        name: *mut c_char,
         out: *mut Mark,
     ) -> *const c_void {
         unsafe { reovim_mark_buffer_iter(iter, b, name, out, &raw const retired::reovim_mark_host) }
@@ -2305,7 +2312,7 @@ pub mod direct {
 
     pub(crate) unsafe fn mark_global_iter(
         iter: *const c_void,
-        name: *mut i8,
+        name: *mut c_char,
         out: *mut ExtendedMark,
     ) -> *const c_void {
         unsafe { reovim_mark_global_iter(iter, name, out, &raw const retired::reovim_mark_host) }
@@ -2320,11 +2327,26 @@ pub mod direct {
     }
 
     pub(crate) unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
-        unsafe { reovim_mark_set_global(name, m, update, &raw const retired::reovim_mark_host) }
+        unsafe {
+            reovim_mark_set_global(
+                name as c_char,
+                m,
+                update,
+                &raw const retired::reovim_mark_host,
+            )
+        }
     }
 
     pub(crate) unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
-        unsafe { reovim_mark_set_local(name, b, m, update, &raw const retired::reovim_mark_host) }
+        unsafe {
+            reovim_mark_set_local(
+                name as c_char,
+                b,
+                m,
+                update,
+                &raw const retired::reovim_mark_host,
+            )
+        }
     }
 
     pub(crate) unsafe fn set_last_cursor(w: *mut c_void) {

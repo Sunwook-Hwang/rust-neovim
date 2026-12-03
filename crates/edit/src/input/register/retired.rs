@@ -11,7 +11,10 @@ use super::{
     put::{self, PutHost},
 };
 use crate::{decoration::ApiString, input::buffer::OperatorArguments};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{c_char, c_void},
+    ptr,
+};
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 pub(super) use crate::paths::file_search::file_name_at_cursor;
@@ -129,11 +132,11 @@ entry!("op_global_reg_iter",entry_op_global_reg_iter,
     (iter:*const c_void,name:*mut u8,reg:Register,is_unnamed:*mut bool)->*const c_void,
     super::reovim_op_global_reg_iter(iter,name,reg,is_unnamed,HOST));
 entry!("op_reg_amount",entry_op_reg_amount,()->usize,super::reovim_op_reg_amount(HOST));
-entry!("op_reg_set",entry_op_reg_set,(name:i8,reg:YankRegister,is_unnamed:bool)->bool,
-    super::reovim_op_reg_set(name,reg,is_unnamed,HOST));
-entry!("op_reg_get",entry_op_reg_get,(name:i8)->*const YankRegister,super::reovim_op_reg_get(name,HOST));
-entry!("op_reg_set_previous",entry_op_reg_set_previous,(name:i8)->bool,
-    super::reovim_op_reg_set_previous(name,HOST));
+entry!("op_reg_set",entry_op_reg_set,(name:c_char,reg:YankRegister,is_unnamed:bool)->bool,
+    super::reovim_op_reg_set(name as i8,reg,is_unnamed,HOST));
+entry!("op_reg_get",entry_op_reg_get,(name:c_char)->*const YankRegister,super::reovim_op_reg_get(name as i8,HOST));
+entry!("op_reg_set_previous",entry_op_reg_set_previous,(name:c_char)->bool,
+    super::reovim_op_reg_set_previous(name as i8,HOST));
 entry!("update_yankreg_width",entry_update_yankreg_width,(reg:Register)->(),
     super::reovim_update_yankreg_width(reg,HOST));
 entry!("get_yank_register",entry_get_yank_register,(regname:i32,mode:i32)->Register,

@@ -13,7 +13,7 @@ use crate::{
 };
 use crate::{storage::buffer, value::abi_types::Exarg, value::window};
 use core::{
-    ffi::{CStr, c_void},
+    ffi::{CStr, c_char, c_void},
     mem::MaybeUninit,
 };
 
@@ -46,7 +46,7 @@ unsafe fn release(text: *mut u8) {
 unsafe fn horizontal_scroll(enable: bool) {
     unsafe {
         if CStr::from_ptr(
-            (*(&raw const crate::startup::globals_retired::p_sbo).cast::<*const i8>()).cast(),
+            (*(&raw const crate::startup::globals_retired::p_sbo).cast::<*const c_char>()).cast(),
         )
         .to_bytes()
         .contains(&b'h')
