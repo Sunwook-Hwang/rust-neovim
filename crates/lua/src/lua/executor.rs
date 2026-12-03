@@ -306,8 +306,10 @@ unsafe fn load_chunk(
     length: usize,
     name: *const u8,
     cache: bool,
+    checkout: &mut i32,
 ) -> i32 {
     unsafe {
+        *checkout = 0;
         if !cache || length > CHUNK_CACHE_MAX_BYTES {
             return luaL_loadbuffer(state, text, length, name);
         }
@@ -323,32 +325,56 @@ unsafe fn load_chunk(
         // The cache table has no metatable, so this is a raw lookup.
         lua_gettable(state, -2); // [cache value]
         if lua_type(state, -1) == 6 {
-            // LUA_TFUNCTION
+            // LUA_TFUNCTION: check it out, so a reentrant call of the same text compiles its
+            // own function instead of re-binding the environment of this running one.
+            lua_pushlstring(state, text, length); // [cache function key]
+            lua_pushnil(state);
+            lua_rawset(state, -4); // [cache function]
+            CHUNK_CACHE_LEN.fetch_sub(1, Ordering::Relaxed);
             lua_remove(state, -2); // [function]
             lua_pushvalue(state, GLOBALS);
             lua_setfenv(state, -2);
-            return 0;
+        } else {
+            pop(state, 2); // []
+            let status = luaL_loadbuffer(state, text, length, name); // [function|error]
+            if status != 0 {
+                return status;
+            }
         }
-        pop(state, 1); // [cache]
-        let status = luaL_loadbuffer(state, text, length, name); // [cache function|error]
-        if status != 0 {
-            lua_remove(state, -2);
-            return status;
-        }
-        if CHUNK_CACHE_LEN.load(Ordering::Relaxed) >= CHUNK_CACHE_MAX_ENTRIES {
-            lua_remove(state, -2); // [function]
-            lua_createtable(state, 0, 0); // [function cache]
-            lua_pushvalue(state, -1);
-            lua_rawseti(state, REGISTRY, table);
-            lua_insert(state, -2); // [cache function]
-            CHUNK_CACHE_LEN.store(0, Ordering::Relaxed);
-        }
-        lua_pushlstring(state, text, length); // [cache function key]
-        lua_pushvalue(state, -2); // [cache function key function]
-        lua_rawset(state, -4); // [cache function]
-        CHUNK_CACHE_LEN.fetch_add(1, Ordering::Relaxed);
-        lua_remove(state, -2); // [function]
+        lua_pushvalue(state, -1);
+        *checkout = luaL_ref(state, REGISTRY); // [function]
         0
+    }
+}
+/// Returns a function from `load_chunk`'s `checkout` to the cache once its call has ended,
+/// unless a reentrant call of the same text has put its own function there meanwhile.
+unsafe fn checkin_chunk(state: *mut State, text: *const u8, length: usize, checkout: i32) {
+    unsafe {
+        if checkout == 0 {
+            return;
+        }
+        let mut table = CHUNK_CACHE.load(Ordering::Relaxed);
+        lua_rawgeti(state, REGISTRY, table); // [cache]
+        lua_pushlstring(state, text, length);
+        lua_gettable(state, -2); // [cache value] (no metatable: raw)
+        let free = lua_type(state, -1) == 0;
+        pop(state, 1); // [cache]
+        if free {
+            if CHUNK_CACHE_LEN.load(Ordering::Relaxed) >= CHUNK_CACHE_MAX_ENTRIES {
+                pop(state, 1);
+                lua_createtable(state, 0, 0); // [cache]
+                lua_pushvalue(state, -1);
+                table = luaL_ref(state, REGISTRY);
+                luaL_unref(state, REGISTRY, CHUNK_CACHE.swap(table, Ordering::Relaxed));
+                CHUNK_CACHE_LEN.store(0, Ordering::Relaxed);
+            }
+            lua_pushlstring(state, text, length); // [cache key]
+            lua_rawgeti(state, REGISTRY, checkout); // [cache key function]
+            lua_rawset(state, -3); // [cache]
+            CHUNK_CACHE_LEN.fetch_add(1, Ordering::Relaxed);
+        }
+        pop(state, 1); // []
+        luaL_unref(state, REGISTRY, checkout);
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -371,7 +397,8 @@ unsafe fn exec_values(
             return;
         }
         let state = ensure_global_lstate();
-        if load_chunk(state, text, length, name, cache) != 0 {
+        let mut checkout = 0;
+        if load_chunk(state, text, length, name, cache, &mut checkout) != 0 {
             report(
                 state,
                 retired::reovim_lua_translate(c"E5107: Lua: %.*s".as_ptr().cast()),
@@ -379,7 +406,9 @@ unsafe fn exec_values(
             return;
         }
         push_values(state, args, count, special);
-        if pcall(state, count, i32::from(!result.is_null())) != 0 {
+        let status = pcall(state, count, i32::from(!result.is_null()));
+        checkin_chunk(state, text, length, checkout);
+        if status != 0 {
             report(
                 state,
                 retired::reovim_lua_translate(c"E5108: Lua: %.*s".as_ptr().cast()),
