@@ -410,6 +410,27 @@ unsafe fn set_var<const TAB: bool, const DELETE: bool>(
         }
     }
 }
+/// Non-erroring window variable lookup (zero allocations on miss).
+///
+/// # Safety
+/// Runs on the main editor thread; `n` is a live `ApiString` and `a` is caller-owned.
+pub unsafe fn try_win_get_var(id: i32, n: String, a: *mut Arena) -> Option<Object> {
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let d = vars::<false>(id, &mut err);
+        if d.is_null() {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return None;
+        }
+        helpers::try_dict_get_value(d, n, a)
+    }
+}
+
 unsafe fn win_get_var(id: i32, n: String, a: *mut Arena, e: *mut Error) -> Object {
     unsafe { get_var::<false>(id, n, a, e) }
 }

@@ -1219,6 +1219,27 @@ unsafe fn offset(id: i32, index: i64, e: *mut Error) -> i64 {
         ) as i64
     }
 }
+/// Non-erroring buffer variable lookup (zero allocations on miss).
+///
+/// # Safety
+/// Runs on the main editor thread; `name` is a live `ApiString` and `arena` is caller-owned.
+pub unsafe fn try_get_var(id: i32, name: String, arena: *mut Arena) -> Option<Object> {
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = find(id, &mut err);
+        if b.is_null() {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return None;
+        }
+        helpers::try_dict_get_value(read(b, crate::value::window::BUFFER_VARS), name, arena)
+    }
+}
+
 unsafe fn get_var(id: i32, name: String, arena: *mut Arena, e: *mut Error) -> Object {
     unsafe {
         let b = find(id, e);

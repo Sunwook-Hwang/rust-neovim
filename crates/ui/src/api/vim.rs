@@ -381,6 +381,31 @@ unsafe fn invalid_integer(h: &Host, err: *mut Error, name: &'static CStr, n: i64
         )
     }
 }
+/// Non-erroring global variable lookup (zero allocations on miss).
+///
+/// # Safety
+/// Runs on the main editor thread; `name` is a live `ApiString` and `arena` is caller-owned.
+pub unsafe fn try_get_var(name: String, arena: *mut Arena) -> Option<Object> {
+    unsafe {
+        let global_dict = (*crate::api::helpers::helpers_hf::evaluator()).global_dict();
+        if let Some(obj) = helpers::try_dict_get_value(global_dict, name, arena) {
+            return Some(obj);
+        }
+        // Only try autoload when the name contains `#` (autoload global variable).
+        if name.size > 0
+            && core::slice::from_raw_parts(name.data, name.size).contains(&b'#')
+            && script_autoload(name.data, name.size, false)
+            && !crate::ex_eval::reovim_aborting(
+                (*crate::api::helpers::helpers_hf::exceptions()).primitive(),
+            )
+        {
+            let global_dict = (*crate::api::helpers::helpers_hf::evaluator()).global_dict();
+            return helpers::try_dict_get_value(global_dict, name, arena);
+        }
+        None
+    }
+}
+
 unsafe fn get_var(h: &Host, name: String, arena: *mut Arena, err: *mut Error) -> Object {
     unsafe {
         let mut item = value::reovim_tv_dict_find(

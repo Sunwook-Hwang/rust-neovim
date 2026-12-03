@@ -1392,17 +1392,12 @@ fn fast_g_try_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let name_bytes = extract_str_bytes(&args[0], "fast-g-try-get: name must be a string")?;
     let mut name = StackCString::from_bytes(name_bytes);
     let mut arena = ArenaGuard::new();
-    let mut err = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
+    // SAFETY: runs on the main editor thread with stack-owned arena.
+    let Some(obj) =
+        (unsafe { crate::api::vim::try_get_var(name.as_api_string(), arena.as_mut_ptr()) })
+    else {
+        return Ok(SteelVal::BoolV(false));
     };
-    // SAFETY: runs on the main editor thread with stack-owned error and arena.
-    let obj = unsafe {
-        crate::api::vim::nvim_get_var(name.as_api_string(), arena.as_mut_ptr(), &mut err)
-    };
-    if err.kind != -1 {
-        return Ok(clear_and_false(&mut err));
-    }
     // SAFETY: `obj` is valid until `arena` drops.
     Ok(unsafe { object_to_steel(&obj) })
 }
@@ -1429,22 +1424,12 @@ fn fast_b_try_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let buf = extract_handle_arg(args, 1, "fast-b-try-get")?;
     let mut name = StackCString::from_bytes(name_bytes);
     let mut arena = ArenaGuard::new();
-    let mut err = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
+    // SAFETY: runs on the main editor thread with stack-owned arena.
+    let Some(obj) =
+        (unsafe { crate::api::buffer::try_get_var(buf, name.as_api_string(), arena.as_mut_ptr()) })
+    else {
+        return Ok(SteelVal::BoolV(false));
     };
-    // SAFETY: runs on the main editor thread with stack-owned error and arena.
-    let obj = unsafe {
-        crate::api::buffer::entry_nvim_buf_get_var(
-            buf,
-            name.as_api_string(),
-            arena.as_mut_ptr(),
-            &mut err,
-        )
-    };
-    if err.kind != -1 {
-        return Ok(clear_and_false(&mut err));
-    }
     // SAFETY: `obj` is valid until `arena` drops.
     Ok(unsafe { object_to_steel(&obj) })
 }
@@ -1472,22 +1457,12 @@ fn fast_w_try_get(args: &[SteelVal]) -> Result<SteelVal, SteelErr> {
     let win = extract_handle_arg(args, 1, "fast-w-try-get")?;
     let mut name = StackCString::from_bytes(name_bytes);
     let mut arena = ArenaGuard::new();
-    let mut err = ApiError {
-        kind: -1,
-        message: ptr::null_mut(),
+    // SAFETY: runs on the main editor thread with stack-owned arena.
+    let Some(obj) = (unsafe {
+        crate::api::window::try_win_get_var(win, name.as_api_string(), arena.as_mut_ptr())
+    }) else {
+        return Ok(SteelVal::BoolV(false));
     };
-    // SAFETY: runs on the main editor thread with stack-owned error and arena.
-    let obj = unsafe {
-        crate::api::window::entry_nvim_win_get_var(
-            win,
-            name.as_api_string(),
-            arena.as_mut_ptr(),
-            &mut err,
-        )
-    };
-    if err.kind != -1 {
-        return Ok(clear_and_false(&mut err));
-    }
     // SAFETY: `obj` is valid until `arena` drops.
     Ok(unsafe { object_to_steel(&obj) })
 }

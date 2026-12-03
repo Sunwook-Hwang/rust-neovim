@@ -1217,6 +1217,29 @@ unsafe fn handle(h: &Host, id: i32, kind: i32, err: *mut Error) -> *mut c_void {
         p
     }
 }
+/// Non-erroring dictionary variable lookup (zero allocations on miss).
+///
+/// # Safety
+/// `d` is a live `VimDict`, `key` is a live `ApiString`, and `arena` is caller-owned.
+pub unsafe fn try_dict_get_value(
+    d: *mut VimDict,
+    key: String,
+    arena: *mut Arena,
+) -> Option<Object> {
+    unsafe {
+        let item = value::reovim_tv_dict_find(helpers_hf::values(), d, key.data, key.size as isize);
+        if item.is_null() {
+            return None;
+        }
+        Some(super::converter::vim_to_object(
+            &reovim_api_helpers_host,
+            ptr::addr_of_mut!((*item).value),
+            arena,
+            true,
+        ))
+    }
+}
+
 unsafe fn dict_get(
     h: &Host,
     d: *mut VimDict,
