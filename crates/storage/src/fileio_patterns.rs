@@ -232,20 +232,64 @@ impl PatternHost {
                 let pos = match cache.iter().position(|e| e.key == key) {
                     Some(pos) => pos,
                     None => {
-                        let entry = self.compile_list(list, scratch, cap);
                         if cache.len() >= FILEPAT_CACHE_SLOTS {
                             let old = cache.remove(0);
                             free_progs(old.progs);
                         }
-                        cache.push(entry);
+                        cache.push(FilePatList {
+                            key: key.to_vec(),
+                            progs: Vec::new(),
+                            pending: 0,
+                            failed: false,
+                        });
                         cache.len() - 1
                     }
                 };
-                for (prog, dirs) in cache[pos].progs.iter_mut() {
-                    if prog.is_null() {
-                        continue;
-                    }
+                let entry = &mut cache[pos];
+                for (prog, dirs) in &mut entry.progs {
                     if self.matches(ptr::null_mut(), prog, full, short, tail, *dirs) {
+                        return true;
+                    }
+                }
+                // Parts past the compiled prefix run in order like upstream `match_file_list`:
+                // stop at the first match, and once a part fails, never cache it or anything
+                // after it, so its error is raised again on every call.
+                let mut p = list.add(entry.pending);
+                while *p != 0 {
+                    let start = p.offset_from(list) as usize;
+                    reovim_upcall_l2_pat_copy_option_part(
+                        &mut p,
+                        scratch,
+                        cap,
+                        c",".as_ptr().cast_mut().cast(),
+                    );
+                    let mut dirs = 0;
+                    let pat = self.translate(scratch, ptr::null(), &mut dirs, 0);
+                    if pat.is_null() {
+                        if !entry.failed {
+                            entry.failed = true;
+                            entry.pending = start;
+                        }
+                        return false;
+                    }
+                    let dirs = i32::from(dirs);
+                    let hit = if entry.failed {
+                        self.matches(pat, ptr::null_mut(), full, short, tail, dirs)
+                    } else {
+                        let prog = reovim_upcall_l2_pat_regcomp(pat, 1);
+                        if prog.is_null() {
+                            entry.failed = true;
+                            entry.pending = start;
+                            false
+                        } else {
+                            entry.progs.push((prog, dirs));
+                            entry.pending = p.offset_from(list) as usize;
+                            let last = entry.progs.last_mut().unwrap();
+                            self.matches(ptr::null_mut(), &mut last.0, full, short, tail, dirs)
+                        }
+                    };
+                    reovim_xfree(pat.cast(), &raw const reovim_allocation_host);
+                    if hit {
                         return true;
                     }
                 }
@@ -253,35 +297,16 @@ impl PatternHost {
             })
         }
     }
-    /// Splits `list` on commas and compiles each translated pattern once (`RS-217`).
-    unsafe fn compile_list(&self, mut list: *mut u8, scratch: *mut u8, cap: usize) -> FilePatList {
-        unsafe {
-            let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes().to_vec();
-            let mut progs = Vec::new();
-            while *list != 0 {
-                reovim_upcall_l2_pat_copy_option_part(
-                    &mut list,
-                    scratch,
-                    cap,
-                    c",".as_ptr().cast_mut().cast(),
-                );
-                let mut dirs = 0;
-                let pat = self.translate(scratch, ptr::null(), &mut dirs, 0);
-                if pat.is_null() {
-                    break;
-                }
-                progs.push((reovim_upcall_l2_pat_regcomp(pat, 1), i32::from(dirs)));
-                reovim_xfree(pat.cast(), &raw const reovim_allocation_host);
-            }
-            FilePatList { key, progs }
-        }
-    }
 }
 
 /// Compiled `'wildignore'`/`'backupskip'`-style lists, keyed by the exact option text (`RS-217`).
+/// Parts are compiled lazily in list order; `pending` is the byte offset of the first part not in
+/// `progs`, and `failed` marks that part as malformed, so it and later parts are never cached.
 struct FilePatList {
     key: Vec<u8>,
     progs: Vec<(*mut c_void, i32)>,
+    pending: usize,
+    failed: bool,
 }
 
 const FILEPAT_CACHE_SLOTS: usize = 4;
