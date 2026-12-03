@@ -619,6 +619,9 @@ pub unsafe extern "C-unwind" fn reovim_update_changes(
         );
     }
 }
+/// Counts splices announced to on_bytes callbacks. Those callbacks see the new text before
+/// changedtick is bumped, so caches of buffer text key on this as well as on changedtick.
+pub static SPLICE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// # Safety
 /// Splice row/column/byte coordinates are Native bcount_t values and buffer survives Lua callbacks.
 pub unsafe extern "C-unwind" fn reovim_update_splice(
@@ -640,6 +643,7 @@ pub unsafe extern "C-unwind" fn reovim_update_splice(
         if (old_byte == 0 && new_byte == 0) || !reovim_updates_active(b, h) {
             return;
         }
+        SPLICE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let t0 = crate::key_trace::enter_stage();
         notify::<1>(
             b,

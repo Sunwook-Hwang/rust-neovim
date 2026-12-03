@@ -1286,6 +1286,8 @@ use std::cell::RefCell;
 struct IndexKey {
     buf: *mut c_void,
     changedtick: i64,
+    /// on_bytes sees changed text before changedtick moves (#116).
+    splice_epoch: u64,
     ic: i32,
     magic: bool,
     /// `'regexpengine'` and the `l` bit of `'cpoptions'` used by the regex compiler.
@@ -1321,6 +1323,8 @@ unsafe fn index_key(
         IndexKey {
             buf,
             changedtick,
+            splice_epoch: crate::storage::updates::SPLICE_EPOCH
+                .load(std::sync::atomic::Ordering::Relaxed),
             ic,
             magic,
             compile_options: crate::regex::compile_options_key(),
