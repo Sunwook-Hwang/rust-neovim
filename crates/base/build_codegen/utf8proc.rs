@@ -1,6 +1,6 @@
 //! Pure-Rust build-time generator for compact `utf8proc` Unicode tables.
 //!
-//! Reads `crates/core/data/utf8proc_2_12_0.bin` (pinned to utf8proc 2.12.0 / Unicode 18.0.0)
+//! Reads `crates/base/data/utf8proc_2_11_3.bin` (pinned to utf8proc 2.11.3 / Unicode 17.0.0)
 //! and emits `OUT_DIR/utf8proc_stage1.bin`, `OUT_DIR/utf8proc_stage2.bin`, and
 //! `OUT_DIR/utf8proc_tables.rs` for zero-unsafe, O(1) two-level lookups shared by
 //! U1 (`get_property` / `category`), U2 (`grapheme_break_stateful`), and U3 (case mapping/folding).

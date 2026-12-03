@@ -8,7 +8,8 @@ use super::{
     BOUNDCLASS_EXTENDED_PICTOGRAPHIC, BOUNDCLASS_L, BOUNDCLASS_LF, BOUNDCLASS_LV, BOUNDCLASS_LVT,
     BOUNDCLASS_OTHER, BOUNDCLASS_PREPEND, BOUNDCLASS_REGIONAL_INDICATOR, BOUNDCLASS_SPACINGMARK,
     BOUNDCLASS_START, BOUNDCLASS_T, BOUNDCLASS_V, BOUNDCLASS_ZWJ, INDIC_CONJUNCT_BREAK_CONSONANT,
-    INDIC_CONJUNCT_BREAK_EXTEND, INDIC_CONJUNCT_BREAK_LINKER, get_property,
+    INDIC_CONJUNCT_BREAK_EXTEND, INDIC_CONJUNCT_BREAK_LINKER, INDIC_CONJUNCT_BREAK_NONE,
+    get_property,
 };
 
 const START: i32 = BOUNDCLASS_START as i32;
@@ -28,6 +29,7 @@ const PREPEND: i32 = BOUNDCLASS_PREPEND as i32;
 const ZWJ: i32 = BOUNDCLASS_ZWJ as i32;
 const EXT_PICT: i32 = BOUNDCLASS_EXTENDED_PICTOGRAPHIC as i32;
 const E_ZWG: i32 = BOUNDCLASS_E_ZWG as i32;
+const ICB_NONE: i32 = INDIC_CONJUNCT_BREAK_NONE as i32;
 const ICB_LINKER: i32 = INDIC_CONJUNCT_BREAK_LINKER as i32;
 const ICB_CONSONANT: i32 = INDIC_CONJUNCT_BREAK_CONSONANT as i32;
 const ICB_EXTEND: i32 = INDIC_CONJUNCT_BREAK_EXTEND as i32;
@@ -77,14 +79,21 @@ fn break_simple(lbc: i32, tbc: i32) -> bool {
     }
 }
 
-/// `grapheme_break_extended` from utf8proc 2.12.0.
+/// `grapheme_break_extended` from utf8proc 2.11.3.
 #[inline(always)]
 fn break_extended(lbc: i32, tbc: i32, licb: i32, ticb: i32, state: Option<&mut i32>) -> bool {
     let Some(state) = state else {
         return break_simple(lbc, tbc);
     };
     let (mut state_bc, mut state_icb) = if *state == 0 {
-        (lbc, licb)
+        (
+            lbc,
+            if licb == ICB_CONSONANT {
+                licb
+            } else {
+                ICB_NONE
+            },
+        )
     } else {
         (*state & 0xff, *state >> 8)
     };
@@ -93,11 +102,11 @@ fn break_extended(lbc: i32, tbc: i32, licb: i32, ticb: i32, state: Option<&mut i
     let break_permitted =
         break_simple(state_bc, tbc) && !(state_icb == ICB_LINKER && ticb == ICB_CONSONANT);
 
-    state_icb = if state_icb == ICB_LINKER && ticb == ICB_EXTEND {
-        ICB_LINKER
-    } else {
-        ticb
-    };
+    if ticb == ICB_CONSONANT || state_icb == ICB_CONSONANT || state_icb == ICB_EXTEND {
+        state_icb = ticb;
+    } else if state_icb == ICB_LINKER {
+        state_icb = if ticb == ICB_EXTEND { ICB_LINKER } else { ticb };
+    }
 
     // GB12/13: after an RI pair, demote to OTHER so GB999 breaks after it.
     if state_bc == tbc && tbc == RI {
