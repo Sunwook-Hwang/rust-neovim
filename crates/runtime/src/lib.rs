@@ -28,7 +28,6 @@ pub mod upcall_exports;
 pub mod runtime_rs {
     pub use reovim_state::runtime_rs::uv;
 
-    pub mod plugins;
     pub mod upcall_exports_l8;
 }
 

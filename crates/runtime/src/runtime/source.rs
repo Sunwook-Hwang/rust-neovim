@@ -87,16 +87,6 @@ unsafe fn source_matching(
         let mut sourced = false;
         for i in 0..count {
             let name = *files.add(i as usize);
-            let name_bytes = CStr::from_ptr(name.cast()).to_bytes();
-            if (ext == Some(c"vim") || ext.is_none())
-                && crate::runtime_rs::plugins::startup_vim::try_load_native_startup_vim(name_bytes)
-            {
-                sourced = true;
-                if !all {
-                    break;
-                }
-                continue;
-            }
             let matches = if let Some(ext) = ext {
                 super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
             } else {
