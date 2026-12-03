@@ -5002,6 +5002,28 @@ unsafe fn report_re_switch(h: &RegexHost, pattern: *const u8) {
         }
     }
 }
+unsafe fn cpo_literal() -> bool {
+    // SAFETY: the editor thread owns the live NUL-terminated option string.
+    unsafe {
+        let cpo = *crate::upcalls::reovim_upcall_l3_regex_p_cpo_ptr();
+        !cpo.is_null() && !strchr(cpo, i32::from(b'l')).is_null()
+    }
+}
+
+/// Live option key for callers retaining a compiled program with fixed flags.
+///
+/// # Safety
+/// Must run on the editor thread after option initialization.
+pub unsafe fn compile_options_key() -> (i32, bool) {
+    // SAFETY: the editor thread owns the initialized regex host and options.
+    unsafe { (*option_engine_ptr(&reovim_regex_host) as i32, cpo_literal()) }
+}
+
+/// Revision of the last substitution text embedded by the `~` regex atom.
+pub fn previous_substitution_revision() -> u64 {
+    PREVIOUS_SUBSTITUTION_REVISION.load(Ordering::Relaxed)
+}
+
 unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Prog {
     unsafe {
         let mut expr = expr_arg;
@@ -5013,8 +5035,7 @@ unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Pr
         if can_cache {
             let pat_len = garray::string_len(expr_arg);
             pat_bytes = core::slice::from_raw_parts(expr_arg, pat_len);
-            let cpo: *mut u8 = *crate::upcalls::reovim_upcall_l3_regex_p_cpo_ptr();
-            cpo_lit = !cpo.is_null() && !strchr(cpo, i32::from(b'l')).is_null();
+            cpo_lit = cpo_literal();
             if let Some((cached_prog, had_eol)) =
                 cache::lookup(pat_bytes, flags, opt_engine, cpo_lit)
             {
@@ -5442,6 +5463,7 @@ unsafe fn regtilde(h: &RegexHost, source: *mut u8, magic: i32, preview: bool) ->
                 duplicate(h, newsub, length)
             };
             *h.previous_sub_len() = length;
+            PREVIOUS_SUBSTITUTION_REVISION.fetch_add(1, Ordering::Relaxed);
         }
         newsub
     }
@@ -5774,6 +5796,7 @@ static mut REG_DO_EXTMATCH: i32 = 0;
 static mut CAN_F_SUBMATCH: bool = false;
 static mut REG_PREV_SUB: *mut u8 = ptr::null_mut();
 static mut REG_PREV_SUBLEN: usize = 0;
+static PREVIOUS_SUBSTITUTION_REVISION: AtomicU64 = AtomicU64::new(0);
 static mut NFA_RE_FLAGS: i32 = 0;
 static mut REOVIM_SUB_NESTING: i32 = 0;
 static mut BACKPOS: GArray = GArray {

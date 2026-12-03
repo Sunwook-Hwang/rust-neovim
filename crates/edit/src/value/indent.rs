@@ -382,28 +382,52 @@ pub fn dump_breakindent_stats() {
     }
 }
 
-thread_local! {
-    /// 'formatlistpattern' value and its compiled program, reused until the value changes.
-    static BRI_FLP_PROG: std::cell::RefCell<(Vec<u8>, *mut crate::regex::Prog)> =
-        const { std::cell::RefCell::new((Vec::new(), core::ptr::null_mut())) };
+struct BreakindentPattern {
+    bytes: Vec<u8>,
+    options: (i32, bool),
+    substitution_revision: Option<u64>,
+    prog: *mut crate::regex::Prog,
 }
 
-/// Compiled 'formatlistpattern' for `flp`, compiled only when the value differs from the last one.
+thread_local! {
+    static BRI_FLP_PROG: std::cell::RefCell<BreakindentPattern> = const {
+        std::cell::RefCell::new(BreakindentPattern {
+            bytes: Vec::new(),
+            options: (0, false),
+            substitution_revision: None,
+            prog: core::ptr::null_mut(),
+        })
+    };
+}
+
 unsafe fn breakindent_flp_prog(flp: *mut u8) -> *mut crate::regex::Prog {
-    // SAFETY: `flp` is a live NUL-terminated option value; the cached program is owned here.
+    // SAFETY: redraw runs on the editor thread with initialized options; `flp` is live
+    // and NUL-terminated, and the cached program is owned here.
     unsafe {
         let key = core::ffi::CStr::from_ptr(flp.cast()).to_bytes();
+        let options = crate::regex::compile_options_key();
         BRI_FLP_PROG.with(|c| {
             let mut c = c.borrow_mut();
-            if c.1.is_null() || c.0 != key {
-                if !c.1.is_null() {
-                    retired::vim_regfree(c.1);
+            if c.prog.is_null()
+                || c.bytes != key
+                || c.options != options
+                || c.substitution_revision.is_some_and(|revision| {
+                    revision != crate::regex::previous_substitution_revision()
+                })
+            {
+                if !c.prog.is_null() {
+                    retired::vim_regfree(c.prog);
                 }
-                c.1 = retired::vim_regcomp(flp, 15);
+                c.substitution_revision = key
+                    .contains(&b'~')
+                    .then(crate::regex::previous_substitution_revision);
+                c.prog = retired::vim_regcomp(flp, 15);
                 BRI_FLP_COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                c.0 = key.to_vec();
+                c.bytes.clear();
+                c.bytes.extend_from_slice(key);
+                c.options = options;
             }
-            c.1
+            c.prog
         })
     }
 }
@@ -453,7 +477,7 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
                         }
                     }
                     // `vim_regexec` may swap the program for another engine; keep that one.
-                    BRI_FLP_PROG.with(|c| c.borrow_mut().1 = reg.prog);
+                    BRI_FLP_PROG.with(|c| c.borrow_mut().prog = reg.prog);
                 }
             }
             indent + load::<i32>(w, retired::W_BRIOPT_SHIFT) + list
