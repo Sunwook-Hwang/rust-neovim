@@ -21,6 +21,7 @@ use crate::{
             ml_append_buf, ml_delete_buf, ml_replace_buf,
             native::{ml_get_buf, ml_get_buf_len},
         },
+        updates::buf_updates_active,
     },
     value::marks::direct::mark_adjust_buf,
 };
@@ -630,14 +631,17 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, b
         let (mut changed, mut added) = (0, 0);
         let mut line = reovim_terminal_row_to_linenr(term, row);
         let text = term.byte_add(h.text).cast();
+        let attached = buf_updates_active(buf);
         while row < read::<i32>(term, t.end) {
             let len = reovim_terminal_fetch_row(term, row, width);
             if line <= read::<i32>(buf, h.lines) {
-                // Damage often spans rows whose text did not change.
-                let same = usize::try_from(ml_get_buf_len(buf, line)) == Ok(len)
+                // Replacement counts the old bytes and Unicode lengths for
+                // attached listeners even when damage only changed attributes.
+                let skip = !attached
+                    && usize::try_from(ml_get_buf_len(buf, line)) == Ok(len)
                     && slice::from_raw_parts(ml_get_buf(buf, line), len)
                         == slice::from_raw_parts(text, len);
-                if !same {
+                if !skip {
                     ml_replace_buf(buf, line, text, true, false);
                 }
                 changed += 1;
