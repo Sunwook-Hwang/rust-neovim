@@ -7,7 +7,7 @@
 //! enters Lua for providers.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 const PYTHON_CANDIDATES: [&str; 8] = [
     "python3",
@@ -117,14 +117,12 @@ fn exepath(_name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Runs `program args`, returning `(exit code, stdout)`; `None` if it could not start.
+/// Runs `program args`, returning `(exit code, stdout)`; `None` if it could not start or
+/// `<C-c>` interrupted it. Like `system()` in Neovim the wait runs the event loop.
 fn run(program: &Path, args: &[&str]) -> Option<(Option<i32>, String)> {
-    let out = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let out = crate::runtime_rs::wait::command_output(Command::new(program).args(args))
+        .ok()
+        .flatten()?;
     Some((
         out.status.code(),
         String::from_utf8_lossy(&out.stdout).into_owned(),

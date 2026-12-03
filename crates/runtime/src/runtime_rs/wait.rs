@@ -180,6 +180,58 @@ pub fn wait_ex(
     }
 }
 
+/// `command.output()` that, like Neovim's `system()`, runs the editor event loop while
+/// the child runs. Returns `Ok(None)` when `<C-c>` interrupted the wait (the child is
+/// killed). Outside a context that may run the event loop it waits plainly.
+pub fn command_output(
+    command: &mut std::process::Command,
+) -> std::io::Result<Option<std::process::Output>> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> impl FnOnce() -> Vec<u8> {
+        let reader = pipe.map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = pipe.read_to_end(&mut bytes);
+                bytes
+            })
+        });
+        move || reader.and_then(|r| r.join().ok()).unwrap_or_default()
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let mut status = None;
+    // Short slices: each poll returns by its own timeout, so the exit is seen within 50 ms
+    // even where the interval timer does not wake the loop (startup `-c` commands).
+    let waited = loop {
+        match wait(50, 10, &mut || {
+            status = child.try_wait().ok().flatten();
+            status.is_some()
+        }) {
+            Err(WAIT_TIMEOUT) => {}
+            other => break other,
+        }
+    };
+    let status = match (status, waited) {
+        (Some(status), _) => status,
+        (None, Err(WAIT_ERROR)) => child.wait()?,
+        (None, _) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+    };
+    Ok(Some(std::process::Output {
+        status,
+        stdout: stdout(),
+        stderr: stderr(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
