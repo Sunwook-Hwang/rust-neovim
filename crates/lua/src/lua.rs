@@ -8,6 +8,7 @@ mod loader;
 pub use loader::{loader_enabled, set_loader_enabled};
 mod luv;
 mod rvim_explorer;
+mod rvim_git;
 mod rvim_whichkey;
 mod stack;
 

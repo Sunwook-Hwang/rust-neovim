@@ -220,4 +220,51 @@ Removed Steel library modules: `steel/time`, `steel/http`, `steel/polling`,
 `steel/hashes` are not built in.  Use `rvim/uv`, `rvim/net` or
 `rvim/system` instead.
 
+==============================================================================
+Lua Git primitives                                                 *lua-rvim-git*
+
+The Lua functions below are available in rvim and in |uv.new_work()| workers.
+Use vim.rvim and vim.rvim.git to detect support on Neovim. No Git
+commands or editor events are installed by these functions.
+
+                                            *vim.rvim.git.marks()*
+vim.rvim.git.marks({base}, {current}, {line_count}, {dos}, {bom})
+    Compare index bytes {base} with current buffer bytes {current}. Both are
+    Lua strings and need not be UTF-8. Pass the buffer's line count and use
+    {dos} and {bom} to indicate DOS line endings and a byte-order mark.
+    Only {base} is normalized because {current} is already in buffer form.
+
+    Returns a table with:
+      marks  {zero-based row, sign text, highlight group} triples
+      hunks  four-element |vim.text.diff()| histogram diff index tuples
+
+    Produces two empty lists if there are more than 20,001 index text records
+    or more than 2,000 candidate signs. Returns false on diff failure. This
+    function does not read the filesystem, set extmarks, schedule work or
+    keep per-buffer state. Call it from a Lua worker for interactive buffer
+    refreshes. The caller owns the cache, stale-result checks and rendering.
+
+                                            *vim.rvim.git.parse_status()*
+vim.rvim.git.parse_status({output})
+    Read branch, oid and xy fields from Git status --porcelain=v2 --branch -z.
+    Absent fields are nil. xy is ".." style Git index/worktree status, or "??"
+    for an untracked path. The caller controls branch labels and formatting.
+
+                                            *vim.rvim.git.parse_blame()*
+vim.rvim.git.parse_blame({output})
+    Read one Git blame --porcelain line record. Returns hash, author, timestamp
+    (seconds), summary and uncommitted. Missing author, timestamp or summary
+    are nil. An all-zero hash indicates an uncommitted line. The caller formats
+    and places virtual text.
+
+                                            *vim.rvim.git.index_stamp()*
+vim.rvim.git.index_stamp({root} [, {alternate_index}])
+    Returns an opaque string for a caller's Git status or hunk cache. Pass
+    the repository root and optionally the GIT_INDEX_FILE value. A relative
+    index override is resolved against the root. Linked worktrees and
+    submodules are resolved via their .git file. The stamp changes when Git
+    atomically replaces the index, even if the new file is the same size.
+    A missing index has its own stamp. Returns nil if the index path cannot
+    be resolved. Callers must not parse stamps or persist them across runs.
+
  vim:tw=78:ts=8:noet:ft=help:norl:

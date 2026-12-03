@@ -1867,6 +1867,7 @@ unsafe fn register_function(
     }
 }
 runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:bool)->(),{
+    crate::lua::rvim_git::register(state);
     let refs = reovim_lua_new_ref_state(state, thread, h);
     lua_setfield(state, REGISTRY, c"nlua.ref_state".as_ptr().cast());
     lua_pushboolean(state, i32::from(thread));

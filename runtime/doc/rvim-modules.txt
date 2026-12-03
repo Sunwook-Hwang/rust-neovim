@@ -6,6 +6,8 @@ Regenerate: `python3 scripts/gen_rvim_help.py`.  Overview: |rvim-modules|.
 Each entry is `(name args ...)` as defined in the module source.  `...` marks a
 native function; its arguments follow the Lua function named in |rvim-modules|.
 
+For the Lua-only native Git primitives, see |lua-rvim-git|.
+
 ==============================================================================
 rvim/autocmd                                            *rvim-autocmd-exports*
 
