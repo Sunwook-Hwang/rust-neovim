@@ -69,6 +69,13 @@ fn scan_rt_dir_into(dir: &Path, stems: &mut Vec<CString>) {
         if !(ext.eq_ignore_ascii_case(b".vim") || ext.eq_ignore_ascii_case(b".lua")) {
             continue;
         }
+        // Upstream's glob keeps only names that exist with symlinks followed, so a dangling
+        // or looping link is dropped; other entries exist by construction.
+        if entry.file_type().is_ok_and(|t| t.is_symlink())
+            && std::fs::metadata(entry.path()).is_err()
+        {
+            continue;
+        }
         if let Ok(c) = CString::new(&bytes[..bytes.len() - 4]) {
             stems.push(c);
         }
