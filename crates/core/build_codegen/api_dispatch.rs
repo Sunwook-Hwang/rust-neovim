@@ -951,6 +951,10 @@ pub fn render_lua_api_bindings_rs_with_resolver(
                 | "nvim_get_mode"
                 | "nvim_buf_add_highlight"
                 | "nvim_list_bufs"
+                | "nvim_get_all_options_info"
+                | "nvim_get_commands"
+                | "nvim_buf_get_commands"
+                | "nvim_set_current_buf"
         ) {
             continue;
         }

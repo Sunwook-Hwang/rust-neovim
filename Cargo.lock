@@ -303,6 +303,7 @@ dependencies = [
  "reovim-edit",
  "reovim-features",
  "reovim-lpeg",
+ "reovim-options",
  "reovim-state",
  "reovim-ui",
 ]

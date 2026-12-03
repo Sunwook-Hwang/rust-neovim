@@ -241,3 +241,128 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
         result
     }
 }
+
+/// Borrowed view of one user command for zero-Arena direct-to-Lua table construction.
+pub struct CommandView {
+    pub name: *const u8,
+    pub definition: *const u8,
+    pub script_id: i64,
+    pub bang: bool,
+    pub bar: bool,
+    pub register: bool,
+    pub keepscript: bool,
+    pub preview_ref: i32,
+    pub lua_ref: i32,
+    pub native_ref: i32,
+    /// 0 => "", otherwise single ASCII byte (`b'0'`, `b'*'`, `b'?'`, `b'+'`, `b'1'`)
+    pub nargs: u8,
+    pub completion_ref: i32,
+    pub complete_name: *const u8,
+    pub complete_arg: *const u8,
+    /// `None` if no count; `Some(-1)` for `"0"`, `Some(n >= 0)` for decimal `n`
+    pub count: Option<i64>,
+    /// 0 => None, 1 => "%", 2 => ".", 3 => decimal `range_num`
+    pub range_kind: u8,
+    pub range_num: i64,
+    pub addr: *const u8,
+}
+
+/// # Safety
+/// Returns the number of global (`buffer.is_null()`) or buffer-local user commands.
+pub unsafe fn commands_count(buffer: *mut c_void) -> usize {
+    // SAFETY: Caller passes null or a valid `buf_T*` on the main thread.
+    unsafe {
+        let array: *mut crate::garray::GArray = if buffer.is_null() {
+            &raw mut retired::ucmds
+        } else {
+            field(buffer, retired::BUF_UCMDS)
+        };
+        (*array).len as usize
+    }
+}
+
+/// # Safety
+/// Iterates global (`buffer.is_null()`) or buffer-local user commands without Arena allocation.
+pub unsafe fn for_each_command(buffer: *mut c_void, mut f: impl FnMut(&CommandView)) {
+    // SAFETY: Caller passes null or a valid `buf_T*` on the main thread.
+    unsafe {
+        let array: *mut crate::garray::GArray = if buffer.is_null() {
+            &raw mut retired::ucmds
+        } else {
+            field(buffer, retired::BUF_UCMDS)
+        };
+        let extra = retired::ATTRIBUTE_MASKS[4];
+        let single = retired::ATTRIBUTE_MASKS[5];
+        let required = retired::ATTRIBUTE_MASKS[6];
+        for index in 0..(*array).len {
+            let cmd = (*array).data.cast::<Command>().offset(index as isize);
+            let flags = (*cmd).flags;
+            let arguments = flags & (extra | single | required);
+            let nargs = if arguments == 0 {
+                b'0'
+            } else if arguments == extra {
+                b'*'
+            } else if arguments == extra | single {
+                b'?'
+            } else if arguments == extra | required {
+                b'+'
+            } else if arguments == extra | single | required {
+                b'1'
+            } else {
+                0
+            };
+            let complete_name = if (*cmd).completion_reference != retired::LUA_NOREF {
+                ptr::null()
+            } else {
+                reovim_get_command_complete((*cmd).completion)
+            };
+            let count = if flags & retired::ATTRIBUTE_MASKS[10] == 0 {
+                None
+            } else if (*cmd).default >= 0 {
+                Some((*cmd).default)
+            } else {
+                Some(-1)
+            };
+            let (range_kind, range_num) = if flags & retired::ATTRIBUTE_MASKS[7] == 0 {
+                (0, 0)
+            } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
+                (1, 0)
+            } else if (*cmd).default >= 0 {
+                (3, (*cmd).default)
+            } else {
+                (2, 0)
+            };
+            let mut addr = ptr::null();
+            for j in 0..super::attributes::ADDRESS_COUNT {
+                let candidate = &retired::addr_type_complete.0[j];
+                if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1]
+                    && candidate.kind == (*cmd).address
+                {
+                    addr = candidate.name;
+                    break;
+                }
+            }
+            let view = CommandView {
+                name: (*cmd).name,
+                definition: (*cmd).replacement,
+                script_id: (*cmd).context.id as i64,
+                bang: flags & retired::ATTRIBUTE_MASKS[0] != 0,
+                bar: flags & retired::ATTRIBUTE_MASKS[3] != 0,
+                register: flags & retired::ATTRIBUTE_MASKS[1] != 0,
+                keepscript: flags & retired::ATTRIBUTE_MASKS[2] != 0,
+                preview_ref: (*cmd).preview_reference,
+                lua_ref: (*cmd).lua_reference,
+                native_ref: (*cmd).native_reference,
+                nargs,
+                completion_ref: (*cmd).completion_reference,
+                complete_name,
+                complete_arg: (*cmd).completion_argument,
+                count,
+                range_kind,
+                range_num,
+                addr,
+            };
+            f(&view);
+        }
+    }
+}

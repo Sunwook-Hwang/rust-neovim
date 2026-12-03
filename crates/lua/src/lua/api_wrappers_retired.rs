@@ -862,4 +862,575 @@ unsafe extern "C-unwind" fn nlua_api_nvim_echo(lstate: *mut State) -> i32 {
     }
 }
 
+unsafe extern "C-unwind" fn nlua_api_nvim_get_all_options_info(lstate: *mut State) -> i32 {
+    // SAFETY: Direct Lua C API wrapper for `nvim_get_all_options_info()` (zero Arena/ApiDict,
+    // 13 stack-pinned field keys + 3 scope strings + 4 type strings + `lua_rawset`).
+    unsafe {
+        let mut err = ApiError {
+            kind: -1,
+            message: core::ptr::null_mut(),
+        };
+        if !nlua_api_prologue(
+            lstate,
+            0,
+            c"nvim_get_all_options_info".as_ptr().cast(),
+            1,
+            &mut err,
+        ) {
+            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+        }
+        crate::ffi::luajit::lua_checkstack(lstate, 32);
+        let base = lua_gettop(lstate);
+        // Pin outer table at `base + 1` so we can simply `lua_settop(lstate, base + 1)` at exit.
+        lua_createtable(lstate, 0, reovim_options::options::OPTION_INFO_COUNT as i32);
+        let outer_idx = base + 1;
+
+        const KEYS: [&[u8]; 13] = [
+            b"name",
+            b"shortname",
+            b"scope",
+            b"global_local",
+            b"commalist",
+            b"flaglist",
+            b"was_set",
+            b"last_set_sid",
+            b"last_set_linenr",
+            b"last_set_chan",
+            b"type",
+            b"default",
+            b"allows_duplicates",
+        ];
+        const SCOPES: [&[u8]; 3] = [b"global", b"win", b"buf"];
+        const TYPES: [&[u8]; 4] = [b"nil", b"boolean", b"number", b"string"];
+        let k_base = base + 2;
+        for k in KEYS {
+            lua_pushlstring(lstate, k.as_ptr(), k.len());
+        }
+        let s_base = k_base + 13;
+        for s in SCOPES {
+            lua_pushlstring(lstate, s.as_ptr(), s.len());
+        }
+        let t_base = s_base + 3;
+        for t in TYPES {
+            lua_pushlstring(lstate, t.as_ptr(), t.len());
+        }
+        let empty_idx = t_base + 4;
+        lua_pushlstring(lstate, c"".as_ptr().cast(), 0);
+
+        reovim_options::options::for_each_option_info(|v| {
+            let nlen = if v.name.is_null() {
+                0
+            } else {
+                core::ffi::CStr::from_ptr(v.name.cast()).count_bytes()
+            };
+            if nlen == 0 {
+                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+            } else {
+                lua_pushlstring(lstate, v.name, nlen);
+            }
+            let name_slot = lua_gettop(lstate);
+            lua_createtable(lstate, 0, 13);
+
+            // name (reuses outer key string!)
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base);
+            crate::ffi::luajit::lua_pushvalue(lstate, name_slot);
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // shortname
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 1);
+            if v.shortname.is_null() || *v.shortname == 0 {
+                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+            } else {
+                let slen = core::ffi::CStr::from_ptr(v.shortname.cast()).count_bytes();
+                lua_pushlstring(lstate, v.shortname, slen);
+            }
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // scope
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 2);
+            crate::ffi::luajit::lua_pushvalue(lstate, s_base + i32::from(v.scope_idx));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // global_local, commalist, flaglist, was_set
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 3);
+            lua_pushboolean(lstate, i32::from(v.global_local));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 4);
+            lua_pushboolean(lstate, i32::from(v.commalist));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 5);
+            lua_pushboolean(lstate, i32::from(v.flaglist));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 6);
+            lua_pushboolean(lstate, i32::from(v.was_set));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // last_set_sid, last_set_linenr, last_set_chan
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 7);
+            lua_pushnumber(lstate, v.last_set_sid as f64);
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 8);
+            lua_pushnumber(lstate, v.last_set_linenr as f64);
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 9);
+            lua_pushnumber(lstate, v.last_set_chan as f64);
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // type
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 10);
+            crate::ffi::luajit::lua_pushvalue(lstate, t_base + i32::from(v.type_idx));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // default
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 11);
+            match v.default.kind {
+                0 => crate::ffi::luajit::lua_pushnil(lstate),
+                1 => lua_pushboolean(lstate, i32::from(v.default.data.boolean)),
+                2 => lua_pushnumber(lstate, v.default.data.integer as f64),
+                4 => {
+                    let s = v.default.data.string;
+                    if s.size == 0 || s.data.is_null() {
+                        crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+                    } else {
+                        lua_pushlstring(lstate, s.data, s.size);
+                    }
+                }
+                _ => {
+                    let mut def = v.default;
+                    nlua_push_Object(lstate, &mut def, 3);
+                }
+            }
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // allows_duplicates
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 12);
+            lua_pushboolean(lstate, i32::from(v.allows_duplicates));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // outer[name] = inner
+            crate::ffi::luajit::lua_rawset(lstate, outer_idx);
+        });
+
+        lua_settop(lstate, outer_idx);
+        1
+    }
+}
+
+unsafe fn try_parse_get_commands_opts(
+    lstate: *mut State,
+    opts_idx: i32,
+    builtin: &mut bool,
+) -> bool {
+    // SAFETY: `lstate` is a valid LuaJIT state and `opts_idx` is a valid stack slot.
+    unsafe {
+        if lua_type(lstate, opts_idx) != LUA_TTABLE {
+            return false;
+        }
+        *builtin = false;
+        crate::ffi::luajit::lua_pushnil(lstate);
+        while crate::ffi::luajit::lua_next(lstate, opts_idx) != 0 {
+            if lua_type(lstate, -2) == LUA_TSTRING && lua_type(lstate, -1) == LUA_TBOOLEAN {
+                let mut klen = 0usize;
+                let kptr = lua_tolstring(lstate, -2, &mut klen);
+                if core::slice::from_raw_parts(kptr, klen) == b"builtin" {
+                    *builtin = lua_toboolean(lstate, -1) != 0;
+                    lua_settop(lstate, -2);
+                    continue;
+                }
+            }
+            lua_settop(lstate, opts_idx);
+            return false;
+        }
+        true
+    }
+}
+
+unsafe fn set_empty_dict_metatable(lstate: *mut State) {
+    // SAFETY: Caller pushed a fresh empty Lua table at stack index -1 on a valid `lstate`.
+    unsafe {
+        super::executor::retired::nlua_pushref(
+            lstate,
+            super::converter_retired::reovim_lua_empty_dictionary(),
+        );
+        crate::ffi::luajit::lua_setmetatable(lstate, -2);
+    }
+}
+
+unsafe fn push_commands_dict(lstate: *mut State, buffer: *mut c_void) {
+    // SAFETY: Caller verified `lstate` is valid and `buffer` is null or a valid `buf_T*`.
+    // Pushes one Lua table onto `lstate` using 15 stack-pinned field keys and `lua_rawset`.
+    unsafe {
+        crate::ffi::luajit::lua_checkstack(lstate, 32);
+        let base = lua_gettop(lstate);
+        let count = reovim_features::completion::metadata::commands_count(buffer);
+        lua_createtable(lstate, 0, count as i32);
+        let outer_idx = base + 1;
+        if count == 0 {
+            set_empty_dict_metatable(lstate);
+            return;
+        }
+        const KEYS: [&[u8]; 15] = [
+            b"name",
+            b"definition",
+            b"script_id",
+            b"bang",
+            b"bar",
+            b"register",
+            b"keepscript",
+            b"preview",
+            b"callback",
+            b"nargs",
+            b"complete",
+            b"complete_arg",
+            b"count",
+            b"range",
+            b"addr",
+        ];
+        let k_base = base + 2;
+        for k in KEYS {
+            lua_pushlstring(lstate, k.as_ptr(), k.len());
+        }
+        let empty_idx = k_base + 15;
+        lua_pushlstring(lstate, c"".as_ptr().cast(), 0);
+        let zero_idx = empty_idx + 1;
+        lua_pushlstring(lstate, b"0".as_ptr(), 1);
+        let pct_idx = zero_idx + 1;
+        lua_pushlstring(lstate, b"%".as_ptr(), 1);
+        let dot_idx = pct_idx + 1;
+        lua_pushlstring(lstate, b".".as_ptr(), 1);
+
+        let mut num_buf = [0u8; 24];
+        reovim_features::completion::metadata::for_each_command(buffer, |v| {
+            let nlen = if v.name.is_null() {
+                0
+            } else {
+                core::ffi::CStr::from_ptr(v.name.cast()).count_bytes()
+            };
+            if nlen == 0 {
+                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+            } else {
+                lua_pushlstring(lstate, v.name, nlen);
+            }
+            let name_slot = lua_gettop(lstate);
+            lua_createtable(lstate, 0, 15);
+
+            // name
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base);
+            crate::ffi::luajit::lua_pushvalue(lstate, name_slot);
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // definition
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 1);
+            if v.definition.is_null() || *v.definition == 0 {
+                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+            } else {
+                let dlen = core::ffi::CStr::from_ptr(v.definition.cast()).count_bytes();
+                lua_pushlstring(lstate, v.definition, dlen);
+            }
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // script_id
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 2);
+            lua_pushnumber(lstate, v.script_id as f64);
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // bang, bar, register, keepscript
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 3);
+            lua_pushboolean(lstate, i32::from(v.bang));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 4);
+            lua_pushboolean(lstate, i32::from(v.bar));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 5);
+            lua_pushboolean(lstate, i32::from(v.register));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 6);
+            lua_pushboolean(lstate, i32::from(v.keepscript));
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // preview
+            if v.preview_ref != -2 {
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 7);
+                super::executor::retired::nlua_pushref(lstate, v.preview_ref);
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+            }
+
+            // callback
+            if v.native_ref != 0 {
+                let engine = crate::script::ScriptEngine::Native;
+                let copied = crate::script::copy_ref(engine, v.native_ref);
+                let mut obj = crate::script::api_object::script_ref_object(engine, copied);
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 8);
+                nlua_push_Object(lstate, &mut obj, 3);
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+                api_luarefs_free_object(obj);
+            } else if v.lua_ref != -2 {
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 8);
+                super::executor::retired::nlua_pushref(lstate, v.lua_ref);
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+            }
+
+            // nargs
+            crate::ffi::luajit::lua_pushvalue(lstate, k_base + 9);
+            if v.nargs == 0 {
+                crate::ffi::luajit::lua_pushvalue(lstate, empty_idx);
+            } else if v.nargs == b'0' {
+                crate::ffi::luajit::lua_pushvalue(lstate, zero_idx);
+            } else {
+                let byte = v.nargs;
+                lua_pushlstring(lstate, &byte, 1);
+            }
+            crate::ffi::luajit::lua_rawset(lstate, -3);
+
+            // complete
+            if v.completion_ref != -2 {
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 10);
+                super::executor::retired::nlua_pushref(lstate, v.completion_ref);
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+            } else if !v.complete_name.is_null() {
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 10);
+                let clen = core::ffi::CStr::from_ptr(v.complete_name.cast()).count_bytes();
+                lua_pushlstring(lstate, v.complete_name, clen);
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+            }
+
+            // complete_arg
+            if !v.complete_arg.is_null() {
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 11);
+                let alen = core::ffi::CStr::from_ptr(v.complete_arg.cast()).count_bytes();
+                lua_pushlstring(lstate, v.complete_arg, alen);
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+            }
+
+            // count
+            if let Some(c) = v.count {
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 12);
+                if c < 0 {
+                    crate::ffi::luajit::lua_pushvalue(lstate, zero_idx);
+                } else {
+                    let s = format_u64_stack(c as u64, &mut num_buf);
+                    lua_pushlstring(lstate, s.as_ptr(), s.len());
+                }
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+            }
+
+            // range
+            if v.range_kind != 0 {
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 13);
+                match v.range_kind {
+                    1 => crate::ffi::luajit::lua_pushvalue(lstate, pct_idx),
+                    2 => crate::ffi::luajit::lua_pushvalue(lstate, dot_idx),
+                    _ => {
+                        let s = format_u64_stack(v.range_num as u64, &mut num_buf);
+                        lua_pushlstring(lstate, s.as_ptr(), s.len());
+                    }
+                }
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+            }
+
+            // addr
+            if !v.addr.is_null() {
+                crate::ffi::luajit::lua_pushvalue(lstate, k_base + 14);
+                let alen = core::ffi::CStr::from_ptr(v.addr.cast()).count_bytes();
+                lua_pushlstring(lstate, v.addr, alen);
+                crate::ffi::luajit::lua_rawset(lstate, -3);
+            }
+
+            // outer[name] = inner
+            crate::ffi::luajit::lua_rawset(lstate, outer_idx);
+        });
+
+        lua_settop(lstate, outer_idx);
+    }
+}
+
+#[inline(always)]
+fn format_u64_stack(mut v: u64, buf: &mut [u8; 24]) -> &[u8] {
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    &buf[pos..]
+}
+
+unsafe extern "C-unwind" fn nlua_api_nvim_get_commands(lstate: *mut State) -> i32 {
+    // SAFETY: Direct Lua C API wrapper for `nvim_get_commands(opts)` (zero Arena/ApiDict).
+    unsafe {
+        let mut err = ApiError {
+            kind: -1,
+            message: core::ptr::null_mut(),
+        };
+        if !nlua_api_prologue(lstate, 1, c"nvim_get_commands".as_ptr().cast(), 1, &mut err) {
+            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+        }
+        let mut builtin = false;
+        if try_parse_get_commands_opts(lstate, 1, &mut builtin) && !builtin {
+            push_commands_dict(lstate, core::ptr::null_mut());
+            return 1;
+        }
+        let mut arena = Arena {
+            block: core::ptr::null_mut(),
+            position: 0,
+            size: 0,
+        };
+        let mut err_param: *const u8 = core::ptr::null();
+        let mut arg1: KeyDict_get_commands = core::mem::zeroed();
+        'call: {
+            nlua_pop_keydict(
+                lstate,
+                (&raw mut arg1).cast(),
+                KeyDict_get_commands_get_field,
+                (&raw mut err_param).cast(),
+                &mut arena,
+                &mut err,
+            );
+            if err.kind != -1 {
+                break 'call;
+            }
+            let save_active_lstate = active_lstate;
+            active_lstate = lstate;
+            let ret = reovim_ui::api::command::entry_nvim_get_commands(
+                (&raw const arg1).cast(),
+                &mut arena,
+                &mut err,
+            );
+            nlua_push_Dict(lstate, ret, 3);
+            active_lstate = save_active_lstate;
+        }
+        nlua_api_finish(lstate, &mut arena, &mut err, err_param, 1)
+    }
+}
+
+unsafe extern "C-unwind" fn nlua_api_nvim_buf_get_commands(lstate: *mut State) -> i32 {
+    // SAFETY: Direct Lua C API wrapper for `nvim_buf_get_commands(buffer, opts)` (zero Arena).
+    unsafe {
+        let mut err = ApiError {
+            kind: -1,
+            message: core::ptr::null_mut(),
+        };
+        if !nlua_api_prologue(
+            lstate,
+            2,
+            c"nvim_buf_get_commands".as_ptr().cast(),
+            1,
+            &mut err,
+        ) {
+            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+        }
+        let mut builtin = false;
+        if lua_type(lstate, 1) == LUA_TNUMBER
+            && try_parse_get_commands_opts(lstate, 2, &mut builtin)
+        {
+            let num = lua_tonumber(lstate, 1);
+            if (num as i32) as f64 == num {
+                let handle = num as i32;
+                if handle == -1 {
+                    if !builtin {
+                        push_commands_dict(lstate, core::ptr::null_mut());
+                        return 1;
+                    }
+                    // `handle == -1` with `builtin == true` falls through to `entry_nvim_buf_get_commands`
+                    // so it raises the exact upstream `builtin=true not implemented` error.
+                } else {
+                    let buf = crate::api::helpers::reovim_api_find_buffer_by_handle(
+                        &raw const crate::api::helpers::reovim_api_helpers_host,
+                        handle,
+                        &mut err,
+                    );
+                    if buf.is_null() {
+                        return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+                    }
+                    if builtin {
+                        lua_createtable(lstate, 0, 0);
+                        set_empty_dict_metatable(lstate);
+                    } else {
+                        push_commands_dict(lstate, buf);
+                    }
+                    return 1;
+                }
+            }
+        }
+        let mut arena = Arena {
+            block: core::ptr::null_mut(),
+            position: 0,
+            size: 0,
+        };
+        let mut err_param: *const u8 = core::ptr::null();
+        let mut arg2: KeyDict_get_commands = core::mem::zeroed();
+        'call: {
+            nlua_pop_keydict(
+                lstate,
+                (&raw mut arg2).cast(),
+                KeyDict_get_commands_get_field,
+                (&raw mut err_param).cast(),
+                &mut arena,
+                &mut err,
+            );
+            if err.kind != -1 {
+                break 'call;
+            }
+            let arg1 = nlua_pop_handle(lstate, &mut arena, &mut err);
+            if err.kind != -1 {
+                err_param = c"buf".as_ptr().cast();
+                break 'call;
+            }
+            let save_active_lstate = active_lstate;
+            active_lstate = lstate;
+            let ret = reovim_ui::api::command::entry_nvim_buf_get_commands(
+                arg1,
+                (&raw const arg2).cast(),
+                &mut arena,
+                &mut err,
+            );
+            nlua_push_Dict(lstate, ret, 3);
+            active_lstate = save_active_lstate;
+        }
+        nlua_api_finish(lstate, &mut arena, &mut err, err_param, 1)
+    }
+}
+
+unsafe extern "C-unwind" fn nlua_api_nvim_set_current_buf(lstate: *mut State) -> i32 {
+    // SAFETY: Direct Lua C API wrapper for `nvim_set_current_buf(buf)` (zero Arena, full buffer path).
+    unsafe {
+        let mut err = ApiError {
+            kind: -1,
+            message: core::ptr::null_mut(),
+        };
+        if !nlua_api_prologue(
+            lstate,
+            1,
+            c"nvim_set_current_buf".as_ptr().cast(),
+            3,
+            &mut err,
+        ) {
+            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+        }
+        let buf = nlua_read_handle(lstate, 1, &mut err);
+        if err.kind != -1 {
+            return nlua_api_error_cold(lstate, &mut err, c"buf".as_ptr().cast());
+        }
+        let save_active_lstate = active_lstate;
+        active_lstate = lstate;
+        reovim_ui::api::vim::nvim_set_current_buf(buf, &mut err);
+        active_lstate = save_active_lstate;
+        if err.kind != -1 {
+            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+        }
+        0
+    }
+}
+
 include!(concat!(env!("OUT_DIR"), "/lua_api_bindings.rs"));

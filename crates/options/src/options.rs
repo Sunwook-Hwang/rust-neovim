@@ -2940,6 +2940,69 @@ export!(reovim_get_all_vimoptions, (arena:*mut c_void) -> crate::script::api_obj
     dict.size = OPTION_COUNT;
     dict
 });
+/// Total number of Vim options (for pre-sizing Lua tables).
+pub const OPTION_INFO_COUNT: usize = OPTION_COUNT;
+/// Borrowed metadata view of one Vim option for zero-Arena Lua table construction.
+pub struct OptionInfoView {
+    pub name: *const u8,
+    pub shortname: *const u8,
+    /// 0 = global, 1 = win, 2 = buf
+    pub scope_idx: u8,
+    pub global_local: bool,
+    pub commalist: bool,
+    pub flaglist: bool,
+    pub was_set: bool,
+    pub last_set_sid: i64,
+    pub last_set_linenr: i64,
+    pub last_set_chan: i64,
+    /// 0 = nil, 1 = boolean, 2 = number, 3 = string
+    pub type_idx: u8,
+    pub default: crate::script::api_object::ApiObject,
+    pub allows_duplicates: bool,
+}
+/// # Safety
+/// Iterates all static Vim option descriptors on the main thread without Arena allocation.
+pub unsafe fn for_each_option_info(mut f: impl FnMut(&OptionInfoView)) {
+    // SAFETY: `REOVIM_OPTION_HOST` and its option table are initialized for the editor lifetime.
+    unsafe {
+        let h = &crate::options::retired::REOVIM_OPTION_HOST.0;
+        for index in 0..OPTION_COUNT {
+            let option = option_ptr(h, index as i32);
+            let scopes = load::<u8>(option, OPTION_SCOPES);
+            let scope_idx = if scopes & 4 != 0 {
+                2
+            } else if scopes & 2 != 0 {
+                1
+            } else {
+                0
+            };
+            let option_flags = load::<u32>(option, OPTION_FLAGS);
+            let context: OptionContext = load(option, OPTION_CONTEXT);
+            let type_idx = match load::<i32>(option, OPTION_TYPE) {
+                -1 => 0,
+                0 => 1,
+                1 => 2,
+                _ => 3,
+            };
+            let view = OptionInfoView {
+                name: load(option, OPTION_NAME),
+                shortname: load(option, OPTION_SHORTNAME),
+                scope_idx,
+                global_local: global_local_option(h, index as i32),
+                commalist: option_flags & OPTION_COMMA != 0,
+                flaglist: option_flags & OPTION_FLAG_LIST != 0,
+                was_set: option_flags & (1 << 3) != 0,
+                last_set_sid: context.id as i64,
+                last_set_linenr: context.line as i64,
+                last_set_chan: context.channel as i64,
+                type_idx,
+                default: reovim_optval_as_object(load(option, OPTION_DEFAULT), h),
+                allows_duplicates: option_flags & OPTION_NO_DUP == 0,
+            };
+            f(&view);
+        }
+    }
+}
 export!(reovim_optval_default, (index:i32, variable:*mut c_void) -> i32, h, {
     let option = option_ptr(h,index);
     let default = field::<OptionValue>(option,OPTION_DEFAULT);

@@ -13,6 +13,7 @@ selftest = ["reovim-state/selftest"]
 reovim-features = { path = "../features" }
 reovim-command = { path = "../command" }
 reovim-base = { path = "../base" }
+reovim-options = { path = "../options" }
 reovim-edit = { path = "../edit" }
 reovim-state = { path = "../state" }
 reovim-ui = { path = "../ui" }
