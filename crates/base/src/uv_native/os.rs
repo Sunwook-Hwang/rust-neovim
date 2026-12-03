@@ -641,23 +641,50 @@ pub fn uv_available_parallelism() -> u32 {
     std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
+/// libuv's `UV__PATH_MAX`: the platform `PATH_MAX` (4096 on Linux, 1024 on Darwin and the BSDs).
+const UV_PATH_MAX: usize = if cfg!(any(target_os = "linux", target_os = "android")) {
+    4096
+} else {
+    1024
+};
+
 /// # Safety
 /// `buf` must be writable for `*size` bytes.
 pub unsafe extern "C" fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32 {
+    // libuv `uv_cwd`: `getcwd` straight into the caller's buffer; only when that is too small
+    // (ERANGE) query an uninitialized scratch buffer to report the required size. Nothing is
+    // zero-filled, which matters where a 4 KiB memset is slow (QEMU user-mode emulation).
     if buf.is_null() || size.is_null() {
         return -EINVAL;
     }
-    let mut tmp = [0u8; 4096];
-    // SAFETY: `tmp` is writable for 4096 bytes.
+    // SAFETY: Caller guarantees `size` is valid and `buf` is writable for `*size` bytes.
     unsafe {
-        if getcwd(tmp.as_mut_ptr().cast(), tmp.len()).is_null() {
-            return last_errno();
+        if *size == 0 {
+            return -EINVAL;
         }
-        let mut bytes = CStr::from_ptr(tmp.as_ptr().cast()).to_bytes();
-        if bytes.len() > 1 && bytes.ends_with(b"/") {
-            bytes = &bytes[..bytes.len() - 1];
+        let mut scratch = core::mem::MaybeUninit::<[u8; 1 + UV_PATH_MAX]>::uninit();
+        let mut out = buf;
+        if getcwd(buf.cast(), *size).is_null() {
+            let err = last_errno();
+            if err != -ERANGE {
+                return err;
+            }
+            out = scratch.as_mut_ptr().cast();
+            if getcwd(out.cast(), 1 + UV_PATH_MAX).is_null() {
+                return last_errno();
+            }
         }
-        copy_str_enobufs(bytes, buf, size)
+        let mut len = CStr::from_ptr(out.cast()).to_bytes().len();
+        if len > 1 && *out.add(len - 1) == b'/' {
+            len -= 1;
+            *out.add(len) = 0;
+        }
+        if out != buf {
+            *size = len + 1;
+            return -ENOBUFS;
+        }
+        *size = len;
+        0
     }
 }
 

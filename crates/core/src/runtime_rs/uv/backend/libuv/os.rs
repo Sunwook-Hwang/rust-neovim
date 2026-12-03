@@ -109,12 +109,14 @@ pub unsafe fn homedir_into(buf: *mut u8, size: &mut usize) -> i32 {
 
 fn luv_path(query: unsafe extern "C" fn(*mut u8, *mut usize) -> i32) -> UvResult<Vec<u8>> {
     // Luv uses a fixed 2048-byte buffer and returns ENOBUFS for longer paths.
-    let mut buffer = [0; 2048];
-    let mut size = buffer.len();
-    // SAFETY: The three libuv path queries initialize at most the input capacity bytes
-    // and update size to the byte length without the terminator on success.
-    UvError::from_status(unsafe { query(buffer.as_mut_ptr(), &mut size) })?;
-    Ok(buffer[..size].to_vec())
+    let mut buffer = core::mem::MaybeUninit::<[u8; 2048]>::uninit();
+    let mut size = 2048;
+    let ptr = buffer.as_mut_ptr().cast::<u8>();
+    // SAFETY: The libuv path queries write at most the input capacity bytes and, on success,
+    // set size to the byte length they wrote (without the terminator), so `ptr[..size]` is
+    // initialized. No zero fill: it showed up as most of `uv.cwd()` under QEMU emulation.
+    UvError::from_status(unsafe { query(ptr, &mut size) })?;
+    Ok(unsafe { core::slice::from_raw_parts(ptr, size) }.to_vec())
 }
 
 pub fn cwd() -> UvResult<Vec<u8>> {
