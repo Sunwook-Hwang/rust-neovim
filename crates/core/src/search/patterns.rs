@@ -1288,6 +1288,10 @@ struct IndexKey {
     changedtick: i64,
     ic: i32,
     magic: bool,
+    /// `'regexpengine'` and the `l` bit of `'cpoptions'` used by the regex compiler.
+    compile_options: (i32, bool),
+    /// A warm index must not hide a reduced regex execution limit.
+    maxmem: i64,
     /// `'cpoptions'` contains `c` (forward search resumes at the end of a match).
     cpo_c: bool,
 }
@@ -1302,6 +1306,27 @@ struct MatchIndex {
 impl MatchIndex {
     fn matches_key(&self, key: IndexKey, pattern: &[u8]) -> bool {
         self.key == key && self.pattern.as_ref() == pattern
+    }
+}
+
+unsafe fn index_key(
+    h: &SearchHost,
+    buf: *mut c_void,
+    changedtick: i64,
+    ic: i32,
+    magic: bool,
+) -> IndexKey {
+    // SAFETY: the callers use the live editor host on the main thread.
+    unsafe {
+        IndexKey {
+            buf,
+            changedtick,
+            ic,
+            magic,
+            compile_options: crate::regex::compile_options_key(),
+            maxmem: crate::upcall_exports_l3::reovim_upcall_l3_regex_maxmem(),
+            cpo_c: cpo_has_c(h),
+        }
     }
 }
 
@@ -1413,13 +1438,7 @@ pub unsafe fn lookup_hl_match(
         let magic = (*pat_slot).magic;
         MATCH_INDEX.with_borrow(|slot| {
             let idx = slot.as_ref()?;
-            let key = IndexKey {
-                buf,
-                changedtick: tick,
-                ic,
-                magic,
-                cpo_c: cpo_has_c(h),
-            };
+            let key = index_key(h, buf, tick, ic, magic);
             if !idx.matches_key(key, pat_bytes) {
                 return None;
             }
@@ -1469,17 +1488,17 @@ unsafe fn update_search_stat(
         } else {
             &[]
         };
-        let cur_key = IndexKey {
-            buf: cur_buf,
-            changedtick: cur_tick,
-            ic: if pat_bytes.is_empty() {
+        let cur_key = index_key(
+            h,
+            cur_buf,
+            cur_tick,
+            if pat_bytes.is_empty() {
                 0
             } else {
                 last_pattern_ic(h, pattern)
             },
-            magic: (*pattern).magic,
-            cpo_c: cpo_has_c(h),
-        };
+            (*pattern).magic,
+        );
 
         // Fast path: serve search count directly from the shared MatchIndex in O(log M).
         let index_hit = MATCH_INDEX.with_borrow(|slot| {
@@ -1496,15 +1515,12 @@ unsafe fn update_search_stat(
             } else {
                 (total, 0)
             };
-            let current = if maxcount > 0 && (pos_idx as i32) > maxcount {
-                maxcount + 1
-            } else {
-                pos_idx as i32
-            };
-            let exact = idx.positions[..pos_idx]
+            // The scan includes the match that exceeds maxcount, but no later matches.
+            let current = pos_idx.min(count as usize);
+            let exact = idx.positions[..current]
                 .iter()
                 .any(|&(_, e)| order(p) < order(e));
-            Some((current, count, exact, incomplete))
+            Some((current as i32, count, exact, incomplete))
         });
         if let Some((current, count, exact, incomplete)) = index_hit {
             (*cache).stat.current = current;
@@ -1868,7 +1884,6 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             };
             let cur_tick = retired::reovim_search_changedtick();
             let cur_ic = matched.ic;
-            let cpo_c = cpo_has_c(h);
             let wrap = *h.wrapscan() != 0;
             let include_start = (options & 0x100) != 0;
             let start_pos = *pos;
@@ -1888,13 +1903,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                 let Some(idx) = slot.as_ref() else {
                     return IndexLookup::Miss;
                 };
-                let key = IndexKey {
-                    buf,
-                    changedtick: cur_tick,
-                    ic: cur_ic,
-                    magic,
-                    cpo_c,
-                };
+                let key = index_key(h, buf, cur_tick, cur_ic, magic);
                 if !idx.matches_key(key, pat_bytes) {
                     return IndexLookup::Miss;
                 }
