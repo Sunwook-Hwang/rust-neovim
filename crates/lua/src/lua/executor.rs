@@ -1881,6 +1881,14 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                     && !core::slice::from_raw_parts(text, slen).contains(&0)
                 {
                     let dst_ptr = str_buf.as_mut_ptr().add(str_pos);
+                    // INVARIANT: Never hand Lua-owned memory to code that may write it
+                    // (e.g. Vimscript builtins like `f_mkdir` mutate `argv[i].vval.v_string`
+                    // in-place). `dst_ptr` must always point into our mutable stack scratch.
+                    debug_assert_ne!(
+                        dst_ptr.cast_const(),
+                        text,
+                        "reovim_lua_call must never alias Lua-owned string memory into a mutable Value"
+                    );
                     ptr::copy_nonoverlapping(text, dst_ptr, slen);
                     *dst_ptr.add(slen) = 0;
                     str_pos += slen + 1;

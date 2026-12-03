@@ -469,6 +469,10 @@ pub unsafe extern "C" fn reovim_status_redraw_buf(buffer: *mut c_void, host: *co
 pub unsafe extern "C" fn reovim_redraw_statuslines(host: *const ScreenHost) {
     unsafe {
         let h = &*host;
+        if reovim_redrawing(h.lazyredraw(), h.do_redraw(), h) {
+            reovim_state::DEFERRED_MACRO_REDRAWSTATUS
+                .store(false, core::sync::atomic::Ordering::Relaxed);
+        }
         let mut window = first(h);
         while !window.is_null() {
             if load::<bool>(window, crate::value::window::WIN_REDR_STATUS) {
@@ -1266,6 +1270,8 @@ screen_export!(reovim_update_screen, () -> i32, h, {
     if *RESIZING_AUTOCMD || (*h.default_grid()).chars.is_null() { return 0; }
     if *NEED_DIFF_REDRAW { crate::upcalls_l4_display::reovim_upcall_l4d_diff_redraw(true); }
     if !reovim_redrawing(h.lazyredraw(),h.do_redraw(),h) || *h.updating_screen() || reovim_cmdline_number_prompt((*h.messages()).command_mode(),h) { return 0; }
+    reovim_state::DEFERRED_MACRO_REDRAWSTATUS
+        .store(false, core::sync::atomic::Ordering::Relaxed);
     let mut kind = *h.must_redraw();
     *h.must_redraw() = 0; *h.updating_screen().cast_mut() = true;
     *DISPLAY_TICK = (*DISPLAY_TICK).wrapping_add(1);
