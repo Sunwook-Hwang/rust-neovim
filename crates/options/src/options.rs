@@ -3133,6 +3133,18 @@ export!(reovim_restore_option_context, (state:*mut c_void, scope:i32) -> (), h, 
         _ => {},
     }
 });
+unsafe fn shown_in_current_tab(w: &crate::value::window::WindowHost, buffer: *mut c_void) -> bool {
+    unsafe {
+        let mut window = *w.first_win();
+        while !window.is_null() {
+            if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
+                return true;
+            }
+            window = load(window, crate::value::window::WIN_NEXT);
+        }
+        false
+    }
+}
 /// Reads an option of a window or buffer that is not current without switching to it.
 ///
 /// `reovim_get_option_value_for` used to enter the target first (`switch_win_noblock` for a
@@ -3145,9 +3157,11 @@ export!(reovim_restore_option_context, (state:*mut c_void, scope:i32) -> (), h, 
 ///   window's syntax block ('spell*', owner 3): `aucmd_prepbuf` chooses which window is read;
 /// - 'modified': only the current buffer's value goes through `buffer_is_changed()`;
 /// - a buffer target whose switch would allocate the autocmd window (first use only): that takes
-///   a window handle, and later handles must match.
+///   a window handle, and later handles must match;
+/// - a buffer target no window in the current tab shows, read from a prompt buffer.
 ///
-/// See docs/optimization/t2-option-get-direct.md.
+/// For a buffer target no window in the current tab shows, it keeps the global redraw flags the
+/// autocmd window's `win_enter` sets. See docs/optimization/t2-option-get-direct.md.
 unsafe fn get_option_value_direct(
     h: &OptionHost,
     index: i32,
@@ -3197,6 +3211,18 @@ unsafe fn get_option_value_direct(
         let variable = option_scope_variable(h, option, flags, buffer, window, Some(index));
         if variable == field::<c_void>(buffer, BUFFER_CHANGED) {
             return None;
+        }
+        if window.is_null() && !shown_in_current_tab(w, buffer) {
+            // `aucmd_prepbuf` would `win_enter` the autocmd window. Leaving a prompt window
+            // touches Insert mode state, so that case keeps the real switch.
+            let current = *w.current_buf();
+            if *load::<*const u8>(current, BUFFER_TYPE) == b'p' {
+                return None;
+            }
+            // `win_enter_ext` leaves these behind; a cached 'tabline' relies on the redraw (#87).
+            *field::<bool>(*w.current_win(), crate::value::window::WIN_REDR_STATUS) = true;
+            *w.redraw_tabline() = true;
+            *NEED_TITLE = true;
         }
         Some(reovim_optval_copy(
             reovim_optval_from_varp(index, variable, h),
