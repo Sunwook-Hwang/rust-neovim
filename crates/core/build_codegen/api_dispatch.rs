@@ -945,7 +945,12 @@ pub fn render_lua_api_bindings_rs_with_resolver(
         registered.push((fn_name.clone(), f.name.clone()));
         if matches!(
             f.name.as_str(),
-            "nvim_list_runtime_paths" | "nvim_create_augroup"
+            "nvim_list_runtime_paths"
+                | "nvim_create_augroup"
+                | "nvim_echo"
+                | "nvim_get_mode"
+                | "nvim_buf_add_highlight"
+                | "nvim_list_bufs"
         ) {
             continue;
         }
