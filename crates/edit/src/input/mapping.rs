@@ -1435,7 +1435,10 @@ unsafe fn put_pair(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
     }
 }
 export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buffer:i32,abbreviation:bool,compatible:bool,arena:*mut crate::script::api_object::UiArena)->ApiDict,h,{
-    let mut dict=(*h.options()).arena_dict(arena.cast(),20);
+    let cap = 17
+        + usize::from(!(*entry).description.is_null())
+        + usize::from(!alternate.is_null());
+    let mut dict = (*h.options()).arena_dict(arena.cast(), cap);
     let lhs=h.special_arena((*entry).keys,compatible,!compatible,arena);
     let mode=(*h.options()).cmdline_arena_alloc(arena,7,false);reovim_map_mode_to_chars((*entry).mode,mode,h);
     let noremap=if !compatible && (*entry).noremap== -2 {2} else {i64::from((*entry).noremap!=0)};
@@ -1530,22 +1533,77 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
     if force {assert_eq!(command,mode.data);command=command.add(1);}
     let abbreviation=mode_bits & 24!=0 && *command==b'a';
     let buffer_number=if buffer.is_null() {0} else {*buffer.cast::<u8>().add(BUFFER_HANDLE).cast::<i32>()};
-    let mut entries=GArray{len:0,maxlen:0,itemsize:core::mem::size_of::<ApiObject>() as i32,growsize:16,data:ptr::null_mut()};
-    for hash in 0..if abbreviation {1} else {256} {
-        let mut entry=if abbreviation {if buffer.is_null() {*h.global_abbreviation()} else {*buffer.cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>()}}
-            else if buffer.is_null() {*h.global_maps().add(hash)} else {*buffer.cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>().add(hash)};
-        while !entry.is_null() {
-            if (*entry).simplified==0 && mode_bits & (*entry).mode!=0 {
-                let alternate=if (*entry).alternate.is_null() {ptr::null_mut()} else {(*(*entry).alternate).keys};
-                let dict=reovim_mapblock_fill_dict(entry,alternate,buffer_number,abbreviation,false,arena,h);
-                crate::garray::reovim_ga_grow(h.arrays(),&mut entries,1);entries.data.cast::<ApiObject>().add(entries.len as usize).write(ApiObject{kind:6,data:ApiData{dict}});entries.len+=1;
+    let buckets = if abbreviation { 1 } else { 256 };
+    let mut count: usize = 0;
+    for hash in 0..buckets {
+        let mut entry = if abbreviation {
+            if buffer.is_null() {
+                *h.global_abbreviation()
+            } else {
+                *buffer.cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>()
             }
-            entry=(*entry).next;
+        } else if buffer.is_null() {
+            *h.global_maps().add(hash)
+        } else {
+            *buffer.cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>().add(hash)
+        };
+        while !entry.is_null() {
+            if (*entry).simplified == 0 && mode_bits & (*entry).mode != 0 {
+                count += 1;
+            }
+            entry = (*entry).next;
         }
     }
-    let count=entries.len as usize;let items=(*h.options()).cmdline_arena_alloc(arena,count*core::mem::size_of::<ApiObject>(),true).cast::<ApiObject>();
-    if count>0 {ptr::copy_nonoverlapping(entries.data.cast::<ApiObject>(),items,count);}
-    crate::garray::reovim_ga_clear(h.arrays(),&mut entries);ApiArray{size:count,capacity:count,items}
+    let items = if count > 0 {
+        (*h.options())
+            .cmdline_arena_alloc(arena, count * core::mem::size_of::<ApiObject>(), true)
+            .cast::<ApiObject>()
+    } else {
+        ptr::null_mut()
+    };
+    let mut idx: usize = 0;
+    for hash in 0..buckets {
+        let mut entry = if abbreviation {
+            if buffer.is_null() {
+                *h.global_abbreviation()
+            } else {
+                *buffer.cast::<u8>().add(BUFFER_ABBREVIATION).cast::<*mut MapBlock>()
+            }
+        } else if buffer.is_null() {
+            *h.global_maps().add(hash)
+        } else {
+            *buffer.cast::<u8>().add(BUFFER_MAPS).cast::<*mut MapBlock>().add(hash)
+        };
+        while !entry.is_null() {
+            if (*entry).simplified == 0 && mode_bits & (*entry).mode != 0 {
+                let alternate = if (*entry).alternate.is_null() {
+                    ptr::null_mut()
+                } else {
+                    (*(*entry).alternate).keys
+                };
+                let dict = reovim_mapblock_fill_dict(
+                    entry,
+                    alternate,
+                    buffer_number,
+                    abbreviation,
+                    false,
+                    arena,
+                    h,
+                );
+                items.add(idx).write(ApiObject {
+                    kind: 6,
+                    data: ApiData { dict },
+                });
+                idx += 1;
+            }
+            entry = (*entry).next;
+        }
+    }
+    ApiArray {
+        size: idx,
+        capacity: count,
+        items,
+    }
 });
 export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
     let mut text= *command.cast::<u8>().add(crate::options::COMPLETION_EX_COMMAND).cast::<*mut u8>();

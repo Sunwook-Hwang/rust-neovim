@@ -22,8 +22,8 @@ use crate::script::Object;
 
 #[derive(Clone, Debug)]
 pub struct DirEntry {
-    pub name: String,
-    pub path: String,
+    pub name: Vec<u8>,
+    pub path: Vec<u8>,
     pub stat_key: String,
     pub size: u64,
     pub mtime_sec: i64,
@@ -184,34 +184,77 @@ fn build_stat_key(meta: &fs::Metadata) -> (String, i64) {
     }
 }
 
-/// Scans `dir` and returns entries sorted directories-first by `sort_key` (`"name"`, `"size"`, `"mtime"`).
-pub fn scan_dir(dir: &str, hidden: bool, sort_key: &str, reverse: bool) -> Vec<DirEntry> {
-    let Ok(rd) = fs::read_dir(dir) else {
+fn os_str_to_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        s.as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        s.to_string_lossy().into_owned().into_bytes()
+    }
+}
+
+fn os_str_from_bytes(bytes: &[u8]) -> std::ffi::OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(bytes).to_os_string()
+    }
+    #[cfg(not(unix))]
+    {
+        std::ffi::OsString::from(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
+fn join_path_bytes(dir: &[u8], name: &[u8]) -> Vec<u8> {
+    if dir == b"/" {
+        let mut out = Vec::with_capacity(1 + name.len());
+        out.push(b'/');
+        out.extend_from_slice(name);
+        return out;
+    }
+    let mut trimmed = dir;
+    while trimmed.last() == Some(&b'/') {
+        trimmed = &trimmed[..trimmed.len() - 1];
+    }
+    let mut out = Vec::with_capacity(trimmed.len() + 1 + name.len());
+    out.extend_from_slice(trimmed);
+    out.push(b'/');
+    out.extend_from_slice(name);
+    out
+}
+
+/// Scans `dir` (byte-exact on Unix, including non-UTF-8 file names) and returns entries
+/// sorted directories-first by `sort_key` (`"name"`, `"size"`, `"mtime"`).
+pub fn scan_dir(dir: &[u8], hidden: bool, sort_key: &str, reverse: bool) -> Vec<DirEntry> {
+    let dir_os = os_str_from_bytes(dir);
+    let Ok(rd) = fs::read_dir(&dir_os) else {
         return Vec::new();
     };
     let mut items = Vec::new();
     for entry in rd.flatten() {
         let os_name = entry.file_name();
-        let Some(name) = os_name.to_str() else {
-            continue;
-        };
-        if !hidden && name.starts_with('.') {
+        let name = os_str_to_bytes(&os_name);
+        if !hidden && name.first() == Some(&b'.') {
             continue;
         }
-        let full_path = join_path(dir, name);
-        let Ok(lmeta) = fs::symlink_metadata(&full_path) else {
+        let full_path = join_path_bytes(dir, &name);
+        let full_path_os = os_str_from_bytes(&full_path);
+        let Ok(lmeta) = fs::symlink_metadata(&full_path_os) else {
             continue;
         };
         let ft = lmeta.file_type();
         let is_symlink = ft.is_symlink();
         let is_dir = ft.is_dir()
             || (is_symlink
-                && fs::metadata(&full_path)
+                && fs::metadata(&full_path_os)
                     .map(|m| m.is_dir())
                     .unwrap_or(false));
         let (stat_key, mtime_sec) = build_stat_key(&lmeta);
         items.push(DirEntry {
-            name: name.to_owned(),
+            name,
             path: full_path,
             stat_key,
             size: lmeta.len(),
@@ -770,9 +813,11 @@ pub fn build_default_rows(
     next_id: &mut i64,
     out: &mut Vec<RowRenderSpec>,
 ) {
-    let listing = scan_dir(dir, hidden, sort_key, reverse);
+    let listing = scan_dir(dir.as_bytes(), hidden, sort_key, reverse);
     for entry in listing {
-        let is_ignored = ignored.get(&entry.path).copied();
+        let entry_name = String::from_utf8_lossy(&entry.name);
+        let entry_path = String::from_utf8_lossy(&entry.path).into_owned();
+        let is_ignored = ignored.get(&entry_path).copied();
         if !show_ignored && is_ignored == Some(true) {
             continue;
         }
@@ -781,7 +826,7 @@ pub fn build_default_rows(
         let id_str = id.to_string();
         let prefix_len = 1 + id_str.len() + 1;
         let sp_len = depth * 2;
-        let encoded = encode_name(&entry.name);
+        let encoded = encode_name(&entry_name);
         let mut line = String::with_capacity(prefix_len + sp_len + encoded.len() + 1);
         line.push('/');
         line.push_str(&id_str);
@@ -794,8 +839,7 @@ pub fn build_default_rows(
             line.push('/');
         }
         let label = line[prefix_len..].to_owned();
-        let dimmed = entry.name.starts_with('.') || is_ignored == Some(true);
-        let entry_path = entry.path.clone();
+        let dimmed = entry.name.first() == Some(&b'.') || is_ignored == Some(true);
         let is_dir = entry.is_dir;
         out.push(RowRenderSpec {
             line,
@@ -820,6 +864,24 @@ pub fn build_default_rows(
                 next_id,
                 out,
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_bytes_path_join_preserves_non_utf8() {
+        let dir = b"/tmp/dir";
+        let name = b"bad_\xff_name.txt";
+        let joined = join_path_bytes(dir, name);
+        assert_eq!(joined, b"/tmp/dir/bad_\xff_name.txt");
+        #[cfg(unix)]
+        {
+            let os = os_str_from_bytes(&joined);
+            assert_eq!(os_str_to_bytes(&os), joined);
         }
     }
 }

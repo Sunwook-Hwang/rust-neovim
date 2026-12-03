@@ -18,6 +18,7 @@ pub mod snippet_indent;
 #[cfg(feature = "steel")]
 pub mod snippet_session;
 pub mod spellfile;
+pub mod startup_vim;
 pub mod ui_open;
 pub mod version;
 

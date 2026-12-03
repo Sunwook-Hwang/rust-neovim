@@ -55,7 +55,7 @@ impl LuaStack {
         unsafe { lua_toboolean(self.0, idx) != 0 }
     }
 
-    pub(crate) fn str(self, idx: c_int) -> Option<String> {
+    pub(crate) fn bytes(self, idx: c_int) -> Option<Vec<u8>> {
         if self.ty(idx) != LUA_TSTRING {
             return None;
         }
@@ -67,15 +67,24 @@ impl LuaStack {
             if ptr.is_null() {
                 return None;
             }
-            let slice = core::slice::from_raw_parts(ptr.cast::<u8>(), len);
-            Some(String::from_utf8_lossy(slice).into_owned())
+            Some(core::slice::from_raw_parts(ptr.cast::<u8>(), len).to_vec())
         }
+    }
+
+    pub(crate) fn str(self, idx: c_int) -> Option<String> {
+        self.bytes(idx)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    #[inline]
+    pub(crate) fn push_bytes(self, bytes: &[u8]) {
+        // SAFETY: `self.0` is a valid LuaJIT state and `bytes` is valid for `bytes.len()` bytes.
+        unsafe { lua_pushlstring(self.0, bytes.as_ptr().cast(), bytes.len()) };
     }
 
     #[inline]
     pub(crate) fn push_str(self, s: &str) {
-        // SAFETY: `self.0` is a valid LuaJIT state and `s` is valid for `s.len()` bytes.
-        unsafe { lua_pushlstring(self.0, s.as_ptr().cast(), s.len()) };
+        self.push_bytes(s.as_bytes());
     }
 
     #[inline]
@@ -167,6 +176,11 @@ impl LuaStack {
         val
     }
 
+    pub(crate) fn set_bytes_field(self, key: &CStr, val: &[u8]) {
+        self.push_bytes(val);
+        self.set_field(-2, key);
+    }
+
     pub(crate) fn set_str_field(self, key: &CStr, val: &str) {
         self.push_str(val);
         self.set_field(-2, key);
@@ -242,7 +256,7 @@ impl LuaStack {
 }
 
 fn scan_dir_impl(lua: LuaStack) -> c_int {
-    let Some(dir) = lua.str(1) else {
+    let Some(dir) = lua.bytes(1) else {
         lua.create_table(0, 0);
         return 1;
     };
@@ -267,8 +281,8 @@ fn scan_dir_impl(lua: LuaStack) -> c_int {
     lua.create_table(entries.len() as c_int, 0);
     for (i, e) in entries.iter().enumerate() {
         lua.create_table(0, 7);
-        lua.set_str_field(c"name", &e.name);
-        lua.set_str_field(c"path", &e.path);
+        lua.set_bytes_field(c"name", &e.name);
+        lua.set_bytes_field(c"path", &e.path);
         lua.set_str_field(c"key", &e.stat_key);
         lua.set_int_field(c"size", e.size as i64);
         lua.set_int_field(c"mtime", e.mtime_sec);

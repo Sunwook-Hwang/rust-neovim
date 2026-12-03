@@ -370,6 +370,11 @@ unsafe fn special_save(text: *const u8, spaces: bool, less: bool, h: &Host) -> *
         array.data
     }
 }
+#[inline(always)]
+fn is_plain_special_ascii(b: u8, spaces: bool, less: bool) -> bool {
+    (32..128).contains(&b) && !(spaces && b == b' ') && !(less && b == b'<')
+}
+
 unsafe fn special_arena(
     text: *const u8,
     spaces: bool,
@@ -377,11 +382,68 @@ unsafe fn special_arena(
     arena: *mut crate::allocation::Arena,
     h: &Host,
 ) -> *mut u8 {
+    // SAFETY: Caller guarantees `text` is a valid NUL-terminated byte string and `arena` is valid.
     unsafe {
+        // Fast path: plain ASCII without any special-escaped bytes -> single memcpy into arena.
+        let mut scan = text;
+        let mut plain = true;
+        while *scan != 0 {
+            if !is_plain_special_ascii(*scan, spaces, less) {
+                plain = false;
+                break;
+            }
+            scan = scan.add(1);
+        }
+        if plain {
+            let len = scan.offset_from(text) as usize;
+            return crate::allocation::reovim_arena_memdupz(arena, text, len, h.allocation());
+        }
+
+        // Single-pass stack buffer for typical key sequences (avoids calling `special_text` twice).
+        let mut stack_buf = [0u8; 256];
+        let mut pos = 0usize;
+        let mut cursor = text;
+        let mut overflow = false;
+        while *cursor != 0 {
+            let b = *cursor;
+            if is_plain_special_ascii(b, spaces, less) {
+                if pos >= stack_buf.len() {
+                    overflow = true;
+                    break;
+                }
+                stack_buf[pos] = b;
+                pos += 1;
+                cursor = cursor.add(1);
+            } else {
+                let part = special_text(&mut cursor, spaces, less, h);
+                let size = crate::garray::string_len(part);
+                if pos + size > stack_buf.len() {
+                    overflow = true;
+                    break;
+                }
+                ptr::copy_nonoverlapping(part, stack_buf.as_mut_ptr().add(pos), size);
+                pos += size;
+            }
+        }
+        if !overflow {
+            return crate::allocation::reovim_arena_memdupz(
+                arena,
+                stack_buf.as_ptr(),
+                pos,
+                h.allocation(),
+            );
+        }
+
+        // Slow fallback for outputs > 256 bytes.
         let mut cursor = text;
         let mut length = 0;
         while *cursor != 0 {
-            length += crate::garray::string_len(special_text(&mut cursor, spaces, less, h));
+            if is_plain_special_ascii(*cursor, spaces, less) {
+                length += 1;
+                cursor = cursor.add(1);
+            } else {
+                length += crate::garray::string_len(special_text(&mut cursor, spaces, less, h));
+            }
         }
         let output =
             crate::allocation::reovim_arena_alloc(arena, length + 1, false, h.allocation())
@@ -389,10 +451,17 @@ unsafe fn special_arena(
         let mut position = 0;
         cursor = text;
         while *cursor != 0 {
-            let part = special_text(&mut cursor, spaces, less, h);
-            let size = crate::garray::string_len(part);
-            ptr::copy_nonoverlapping(part, output.add(position), size);
-            position += size;
+            let b = *cursor;
+            if is_plain_special_ascii(b, spaces, less) {
+                *output.add(position) = b;
+                position += 1;
+                cursor = cursor.add(1);
+            } else {
+                let part = special_text(&mut cursor, spaces, less, h);
+                let size = crate::garray::string_len(part);
+                ptr::copy_nonoverlapping(part, output.add(position), size);
+                position += size;
+            }
         }
         *output.add(position) = 0;
         output
