@@ -824,18 +824,6 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
             *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>(),
             0
         );
-        if reovim_state::DEFERRED_MACRO_REDRAWSTATUS
-            .swap(false, core::sync::atomic::Ordering::Relaxed)
-        {
-            let disabled =
-                *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>();
-            let lazy = *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>();
-            *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() = 0;
-            *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>() = 0;
-            crate::screen::redraw_statuslines();
-            *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() = disabled;
-            *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>() = lazy;
-        }
         if *h.count() == 0 {
             return;
         }

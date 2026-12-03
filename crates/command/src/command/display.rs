@@ -185,17 +185,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *con
         } else {
             super::ex_docmd_retired::status_redraw_curbuf();
         }
-        let executing_macro =
-            *(&raw const crate::startup::globals_retired::reg_executing).cast::<i32>() != 0;
-        // During synchronous macro replay (`1000@a`), `:redrawstatus` (without `!`) has already
-        // marked `w_redr_status = true`; defer statusline evaluation and flush until the next
-        // `update_screen()` or wait-point `ui_flush()` (`:sleep`, `getchar()`, `input()`, etc.).
-        // `:redrawstatus!` (`forceit != 0`) and Visual mode are never deferred.
-        if executing_macro && (*e).forceit == 0 && !*h.visual() {
-            reovim_state::DEFERRED_MACRO_REDRAWSTATUS
-                .store(true, core::sync::atomic::Ordering::Relaxed);
-            return;
-        }
         *h.disabled() = 0;
         *h.lazy() = 0;
         if *h.state() & h.command_mode() != 0 {

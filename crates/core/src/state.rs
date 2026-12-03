@@ -1,13 +1,6 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
 #![allow(clippy::missing_safety_doc)]
 
-/// Set when `:redrawstatus` (without `!`) defers its immediate redraw/flush during
-/// synchronous macro replay (`reg_executing != 0`). Cleared by `update_screen()` /
-/// `redraw_statuslines()`, or flushed right before any wait point (`:sleep`,
-/// `getchar()`, `input()`, prompts) inside `reovim_ui_flush()`.
-pub static DEFERRED_MACRO_REDRAWSTATUS: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
-
 pub use reovim_base::allocation;
 pub mod autocmd_facade;
 pub use autocmd_facade as autocmd;
