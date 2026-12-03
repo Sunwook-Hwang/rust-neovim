@@ -187,6 +187,8 @@ ten core modules with tested examples.  The source in
 *rvim-version*		|vim.version|.
 *rvim-wait*		|vim.wait()|.
 *rvim-watch*		`vim._watch` file watching.
+*vim.rvim.whichkey*	Native leader-key guide primitives for Lua:
+			`vim.rvim.whichkey.{collect_mappings,choices,layout_grid,render_popup,close_popup}`.
 
 ==============================================================================
 5. Known limitations				*rvim-limitations*

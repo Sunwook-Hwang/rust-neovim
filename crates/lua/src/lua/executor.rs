@@ -1974,6 +1974,7 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     #[cfg(feature = "selftest")]
     register_function(state, -2, c"_rvi_selftest".as_ptr().cast(), crate::api::selftest::nlua_rvi_selftest);
     crate::lua::rvim_explorer::register_on_vim(state);
+    crate::lua::rvim_whichkey::register_on_vim(state);
     lua_setfield(state, GLOBALS, c"vim".as_ptr().cast());
     if !reovim_lua_init_packages(state, false, h) {
         return false;

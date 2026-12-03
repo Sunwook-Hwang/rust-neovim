@@ -8,6 +8,7 @@ mod loader;
 pub use loader::{loader_enabled, set_loader_enabled};
 mod luv;
 mod rvim_explorer;
+mod rvim_whichkey;
 mod stack;
 
 // LuaJIT may propagate a foreign exception to an outer protected Lua frame.

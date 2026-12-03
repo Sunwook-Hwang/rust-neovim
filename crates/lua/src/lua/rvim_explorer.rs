@@ -127,6 +127,12 @@ impl LuaStack {
     }
 
     #[inline]
+    pub(crate) fn raw_set(self, idx: c_int) {
+        // SAFETY: `self.0` is a valid LuaJIT state with table at `idx`, key at -2, val at -1.
+        unsafe { crate::ffi::luajit::lua_rawset(self.0, idx) };
+    }
+
+    #[inline]
     pub(crate) fn next(self, idx: c_int) -> bool {
         // SAFETY: `self.0` is a valid LuaJIT state with a table at `idx` and key at top.
         unsafe { lua_next(self.0, idx) != 0 }

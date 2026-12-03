@@ -1,4 +1,4 @@
-//! General-purpose native Rust primitives shared by both Steel (`rvim/*`)
-//! and Lua (`vim.rvim.*`) layers.
+//! General-purpose native Rust primitives shared by Lua (`vim.rvim.*`) and Steel (`rvim/*`).
 
 pub mod explorer;
+pub mod whichkey;
