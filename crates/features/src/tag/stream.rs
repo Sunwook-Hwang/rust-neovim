@@ -70,17 +70,45 @@ const LINE_SIZE: i32 = 512;
 use crate::ffi::libc_ext::strncmp;
 use std::cell::RefCell;
 use std::ffi::CStr;
+use std::io::Read as _;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 const MAX_CACHED_TAG_FILES: usize = 128;
 const MAX_CACHED_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CACHED_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TagFileVersion {
+    device: u64,
+    inode: u64,
+    len: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl TagFileVersion {
+    #[cfg(unix)]
+    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        meta.is_file().then(|| Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            len: meta.len(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn from_metadata(_: &std::fs::Metadata) -> Option<Self> {
+        // Without a reliable file identity and change time, read the file on each lookup.
+        None
+    }
+}
+
 struct CachedTagFile {
     path: Vec<u8>,
-    len: u64,
-    mtime: Option<SystemTime>,
+    version: TagFileVersion,
     data: Arc<[u8]>,
 }
 
@@ -106,31 +134,45 @@ fn load_cached_tag_bytes(path_bytes: &[u8]) -> Option<Arc<[u8]>> {
     if !meta.is_file() {
         return None;
     }
-    let len = meta.len();
-    let mtime = meta.modified().ok();
+    let version = TagFileVersion::from_metadata(&meta);
 
-    let hit = TAG_CACHE.with(|cell| {
-        let mut cache = cell.borrow_mut();
-        if let Some(pos) = cache.iter().position(|e| e.path.as_slice() == path_bytes) {
-            if cache[pos].len == len && cache[pos].mtime == mtime {
-                let data = Arc::clone(&cache[pos].data);
-                if pos + 1 != cache.len() {
-                    let entry = cache.remove(pos);
-                    cache.push(entry);
+    let hit = version.and_then(|version| {
+        TAG_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if let Some(pos) = cache.iter().position(|e| e.path.as_slice() == path_bytes) {
+                if cache[pos].version == version {
+                    let data = Arc::clone(&cache[pos].data);
+                    if pos + 1 != cache.len() {
+                        let entry = cache.remove(pos);
+                        cache.push(entry);
+                    }
+                    return Some(data);
                 }
-                return Some(data);
+                cache.remove(pos);
             }
-            cache.remove(pos);
-        }
-        None
+            None
+        })
     });
     if hit.is_some() {
         return hit;
     }
 
-    let data: Arc<[u8]> = Arc::from(std::fs::read(path).ok()?);
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let data: Arc<[u8]> = Arc::from(bytes);
     note_tag_file_read();
-    if data.len() <= MAX_CACHED_FILE_BYTES {
+    // A replacement between metadata lookup and open must not associate the
+    // new bytes with the old file's cache key.
+    if let Some(version) = version
+        && data.len() <= MAX_CACHED_FILE_BYTES
+        && file
+            .metadata()
+            .ok()
+            .as_ref()
+            .and_then(TagFileVersion::from_metadata)
+            == Some(version)
+    {
         TAG_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
             let mut total: usize = cache.iter().map(|e| e.data.len()).sum();
@@ -143,8 +185,7 @@ fn load_cached_tag_bytes(path_bytes: &[u8]) -> Option<Arc<[u8]>> {
             }
             cache.push(CachedTagFile {
                 path: path_bytes.to_vec(),
-                len,
-                mtime,
+                version,
                 data: Arc::clone(&data),
             });
         });
