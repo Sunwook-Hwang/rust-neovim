@@ -1,11 +1,7 @@
 //! Native Rust replacements for universal startup runtime `.vim` scripts (Item 17):
 //! - `$VIMRUNTIME/plugin/rplugin.vim`
-//! - `$VIMRUNTIME/plugin/matchit.vim` (and `pack/dist/opt/matchit/plugin/matchit.vim`)
 //! - `$VIMRUNTIME/ftplugin.vim`
 //!
-//! Eliminates ~15–22 ms of interpreted Vimscript parsing on every 1-CPU launch
-//! while preserving 100% `nvim 0.12.6`-identical variables, commands, keymaps,
-//! augroups, and autoload paths.
 
 use std::path::Path;
 
@@ -63,35 +59,6 @@ fn get_opt_str(name: &str) -> String {
         Ok(Object::Str(s)) => s,
         _ => String::new(),
     }
-}
-
-fn get_opt_bool(name: &str) -> bool {
-    matches!(
-        api::call(
-            "nvim_get_option_value",
-            &[Object::Str(name.to_owned()), Object::Dict(Vec::new())],
-        ),
-        Ok(Object::Bool(true))
-    )
-}
-
-fn set_keymap(mode: &str, lhs: &str, rhs: &str, noremap: bool, silent: bool) {
-    let mut opts = Vec::with_capacity(2);
-    if noremap {
-        opts.push(("noremap".to_owned(), Object::Bool(true)));
-    }
-    if silent {
-        opts.push(("silent".to_owned(), Object::Bool(true)));
-    }
-    let _ = api::call(
-        "nvim_set_keymap",
-        &[
-            Object::Str(mode.to_owned()),
-            Object::Str(lhs.to_owned()),
-            Object::Str(rhs.to_owned()),
-            Object::Dict(opts),
-        ],
-    );
 }
 
 fn load_native_rplugin() {
@@ -175,158 +142,6 @@ fn load_native_rplugin() {
     }
 }
 
-const MATCHIT_PLUG_MAPS: &[(&str, &str, &str)] = &[
-    (
-        "n",
-        "<Plug>(MatchitNormalForward)",
-        ":<C-U>call matchit#Match_wrapper('',1,'n')<CR>",
-    ),
-    (
-        "n",
-        "<Plug>(MatchitNormalBackward)",
-        ":<C-U>call matchit#Match_wrapper('',0,'n')<CR>",
-    ),
-    (
-        "x",
-        "<Plug>(MatchitVisualForward)",
-        ":<C-U>call matchit#Match_wrapper('',1,'v')<CR>:if col(\"''\") != col(\"$\") | exe \":normal! m'\" | endif<cr>gv``",
-    ),
-    (
-        "x",
-        "<Plug>(MatchitVisualBackward)",
-        ":<C-U>call matchit#Match_wrapper('',0,'v')<CR>m'gv``",
-    ),
-    (
-        "o",
-        "<Plug>(MatchitOperationForward)",
-        ":<C-U>call matchit#Match_wrapper('',1,'o')<CR>",
-    ),
-    (
-        "o",
-        "<Plug>(MatchitOperationBackward)",
-        ":<C-U>call matchit#Match_wrapper('',0,'o')<CR>",
-    ),
-    (
-        "n",
-        "<Plug>(MatchitNormalMultiBackward)",
-        ":<C-U>call matchit#MultiMatch(\"bW\", \"n\")<CR>",
-    ),
-    (
-        "n",
-        "<Plug>(MatchitNormalMultiForward)",
-        ":<C-U>call matchit#MultiMatch(\"W\",  \"n\")<CR>",
-    ),
-    (
-        "x",
-        "<Plug>(MatchitVisualMultiBackward)",
-        ":<C-U>call matchit#MultiMatch(\"bW\", \"n\")<CR>m'gv``",
-    ),
-    (
-        "x",
-        "<Plug>(MatchitVisualMultiForward)",
-        ":<C-U>call matchit#MultiMatch(\"W\",  \"n\")<CR>m'gv``",
-    ),
-    (
-        "o",
-        "<Plug>(MatchitOperationMultiBackward)",
-        ":<C-U>call matchit#MultiMatch(\"bW\", \"o\")<CR>",
-    ),
-    (
-        "o",
-        "<Plug>(MatchitOperationMultiForward)",
-        ":<C-U>call matchit#MultiMatch(\"W\",  \"o\")<CR>",
-    ),
-];
-
-const MATCHIT_USER_MAPS: &[(&str, &str, &str, bool)] = &[
-    ("n", "%", "<Plug>(MatchitNormalForward)", true),
-    ("n", "g%", "<Plug>(MatchitNormalBackward)", true),
-    ("x", "%", "<Plug>(MatchitVisualForward)", true),
-    ("x", "g%", "<Plug>(MatchitVisualBackward)", true),
-    ("o", "%", "<Plug>(MatchitOperationForward)", true),
-    ("o", "g%", "<Plug>(MatchitOperationBackward)", true),
-    ("n", "[%", "<Plug>(MatchitNormalMultiBackward)", true),
-    ("n", "]%", "<Plug>(MatchitNormalMultiForward)", true),
-    ("x", "[%", "<Plug>(MatchitVisualMultiBackward)", true),
-    ("x", "]%", "<Plug>(MatchitVisualMultiForward)", true),
-    ("o", "[%", "<Plug>(MatchitOperationMultiBackward)", true),
-    ("o", "]%", "<Plug>(MatchitOperationMultiForward)", true),
-    ("x", "a%", "<Plug>(MatchitVisualTextObject)", false),
-];
-
-fn load_native_matchit() {
-    if g_var_exists("loaded_matchit") || get_opt_bool("compatible") {
-        return;
-    }
-    let vimruntime = std::env::var("VIMRUNTIME").unwrap_or_default();
-    if vimruntime.is_empty() {
-        return;
-    }
-    let packpath = get_opt_str("packpath");
-    if !packpath.contains(&vimruntime) {
-        return;
-    }
-    let matchit_dir = format!("{}/pack/dist/opt/matchit", vimruntime.trim_end_matches('/'));
-    if !Path::new(&matchit_dir).is_dir() {
-        return;
-    }
-
-    // Add pack/dist/opt/matchit to 'runtimepath' so autoload/matchit.vim and doc/matchit.txt resolve.
-    let rtp = get_opt_str("runtimepath");
-    if !rtp.split(',').any(|p| p == matchit_dir) {
-        let next_rtp = if rtp.is_empty() {
-            matchit_dir
-        } else {
-            format!("{rtp},{matchit_dir}")
-        };
-        let _ = api::call(
-            "nvim_set_option_value",
-            &[
-                Object::Str("runtimepath".to_owned()),
-                Object::Str(next_rtp),
-                Object::Dict(Vec::new()),
-            ],
-        );
-    }
-
-    set_g_var("loaded_matchit", Object::Int(1));
-
-    for &(mode, lhs, rhs) in MATCHIT_PLUG_MAPS {
-        set_keymap(mode, lhs, rhs, true, true);
-    }
-    set_keymap(
-        "x",
-        "<Plug>(MatchitVisualTextObject)",
-        "<Plug>(MatchitVisualMultiBackward)o<Plug>(MatchitVisualMultiForward)",
-        false,
-        true,
-    );
-    if !g_var_exists("no_plugin_maps") {
-        for &(mode, lhs, rhs, silent) in MATCHIT_USER_MAPS {
-            set_keymap(mode, lhs, rhs, false, silent);
-        }
-    }
-
-    let _ = api::call(
-        "nvim_command",
-        &[Object::Str(
-            "if !exists(':MatchDebug') | command! -nargs=0 MatchDebug call matchit#Match_debug() | endif".to_owned(),
-        )],
-    );
-    let _ = api::call(
-        "nvim_command",
-        &[Object::Str(
-            "if !exists(':MatchDisable') | command! -nargs=0 MatchDisable silent! nunmap % | silent! nunmap g% | silent! xunmap % | silent! xunmap g% | silent! ounmap % | silent! ounmap g% | silent! nunmap [% | silent! nunmap ]% | silent! xunmap [% | silent! xunmap ]% | silent! ounmap [% | silent! ounmap ]% | silent! xunmap a% | endif".to_owned(),
-        )],
-    );
-    let _ = api::call(
-        "nvim_command",
-        &[Object::Str(
-            "if !exists(':MatchEnable') | command! -nargs=0 MatchEnable unlet! g:loaded_matchit | runtime plugin/matchit.vim | endif".to_owned(),
-        )],
-    );
-}
-
 fn on_filetype_plugin(amatch: &str) {
     if let Ok(Object::Str(undo)) = api::call(
         "nvim_buf_get_var",
@@ -398,16 +213,11 @@ fn load_native_ftplugin() {
     );
 }
 
-/// Intercepts `$VIMRUNTIME/plugin/rplugin.vim`, `$VIMRUNTIME/plugin/matchit.vim`,
-/// and `$VIMRUNTIME/ftplugin.vim` and runs their native Rust equivalents.
+/// Runs native equivalents of `$VIMRUNTIME/plugin/rplugin.vim` and `$VIMRUNTIME/ftplugin.vim`.
 /// Returns `true` if handled natively (caller should skip Vimscript sourcing).
 pub(crate) fn try_load_native_startup_vim(name_bytes: &[u8]) -> bool {
     if matches_under_vimruntime(name_bytes, b"plugin/rplugin.vim") {
         load_native_rplugin();
-        return true;
-    }
-    if matches_under_vimruntime(name_bytes, b"plugin/matchit.vim") {
-        load_native_matchit();
         return true;
     }
     if matches_under_vimruntime(name_bytes, b"ftplugin.vim") {
