@@ -304,31 +304,12 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
     }
 }
 /// # Safety
-/// Resolves the current window/tab/global/process working directory into a borrowed pointer
-/// or caller-supplied `buf[..cap]`, returning `(ptr, len)` without heap allocation.
+/// Resolves the process working directory (matching 0-arg `getcwd()`, `scope == -1`)
+/// into caller-supplied `buf[..cap]`, returning `(ptr, len)` without heap allocation.
 pub unsafe fn getcwd_current(buf: *mut u8, cap: usize) -> (*const u8, usize) {
-    // SAFETY: Window/tab globals and filesystem services are initialized on the main thread.
+    // SAFETY: Filesystem services are initialized on the main thread and `buf[..cap]` is valid.
     unsafe {
         let h = Fs;
-        let window = h.current_window();
-        let tab = h.current_tab();
-        let mut from = h.window_local(window);
-        if from.is_null() {
-            from = h.tab_local(tab);
-        }
-        if from.is_null() {
-            from = retired::fs_global_directory();
-        }
-        if !from.is_null() {
-            let len = garray::string_len(from).min(cap.saturating_sub(1));
-            if BACKSLASH {
-                ptr::copy_nonoverlapping(from, buf, len);
-                *buf.add(len) = 0;
-                h.slash_adjust(buf);
-                return (buf.cast_const(), len);
-            }
-            return (from, len);
-        }
         if h.dirname(buf, cap) == 0 {
             return (c"".as_ptr().cast(), 0);
         }
