@@ -1489,39 +1489,11 @@ runtime!(reovim_lua_rpcrequest,(h,state:*mut State)->i32,{
 /// Whether `vim.on_key` currently holds at least one Lua callback.
 static LUA_ON_KEY_CALLBACKS: AtomicBool = AtomicBool::new(false);
 
-unsafe extern "C-unwind" fn set_lua_on_key_count(state: *mut State) -> i32 {
+unsafe extern "C-unwind" fn set_lua_on_key_active(state: *mut State) -> i32 {
     // SAFETY: called from Lua with the live main state.
-    let count = unsafe { lua_tointeger(state, 1) };
-    LUA_ON_KEY_CALLBACKS.store(count > 0, Ordering::Release);
+    let active = unsafe { lua_toboolean(state, 1) } != 0;
+    LUA_ON_KEY_CALLBACKS.store(active, Ordering::Release);
     0
-}
-
-/// Wraps `vim.on_key` so every registration or removal (including the removal
-/// `vim._on_key` does after a callback error) refreshes [`LUA_ON_KEY_CALLBACKS`].
-///
-/// # Safety
-/// `state` must be the main Lua state after `vim._init_packages` loaded.
-unsafe fn track_lua_on_key_callbacks(state: *mut State) {
-    const CHUNK: &[u8] = b"local set = ... \
-local on_key = vim.on_key \
-vim.on_key = function(...) local id = on_key(...) set(on_key()) return id end";
-    // SAFETY: `state` is live; the chunk only touches `vim.on_key`.
-    unsafe {
-        if luaL_loadbuffer(
-            state,
-            CHUNK.as_ptr(),
-            CHUNK.len(),
-            c"=rvi.on_key".as_ptr().cast(),
-        ) != 0
-        {
-            pop(state, 1);
-            return;
-        }
-        lua_pushcclosure(state, set_lua_on_key_count, 0);
-        if pcall(state, 1, 0) != 0 {
-            pop(state, 1);
-        }
-    }
 }
 
 /// Pushes `vim._on_key`; raises a Lua error if it is missing or not a function.
@@ -1543,8 +1515,7 @@ runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     if *(&raw mut crate::lua::converter::executor::retired::reovim_lua_key_recursive).cast::<bool>() {
         return false;
     }
-    // Skip the Lua round trip while no Lua `vim.on_key` callback is registered;
-    // `track_lua_on_key_callbacks` updates this flag.
+    // The runtime updates this flag when `vim.on_key` changes the callback table.
     if !LUA_ON_KEY_CALLBACKS.load(Ordering::Acquire) {
         retired::vim_unescape_ks(typed);
         return false;
@@ -1951,12 +1922,14 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     register_function(state, -2, c"_rvi_selftest".as_ptr().cast(), crate::api::selftest::nlua_rvi_selftest);
     crate::lua::rvim_explorer::register_on_vim(state);
     crate::lua::rvim_whichkey::register_on_vim(state);
+    register_function(
+        state,
+        -2,
+        c"_rvi_on_key_active".as_ptr().cast(),
+        set_lua_on_key_active,
+    );
     lua_setfield(state, GLOBALS, c"vim".as_ptr().cast());
-    if !reovim_lua_init_packages(state, false, h) {
-        return false;
-    }
-    track_lua_on_key_callbacks(state);
-    true
+    reovim_lua_init_packages(state, false, h)
 });
 runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
     if !*(&raw mut crate::lua::converter::executor::retired::in_script).cast::<bool>() && retired::reovim_lua_main_thread_current() {
