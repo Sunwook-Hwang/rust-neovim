@@ -92,40 +92,63 @@ unsafe fn match_pattern(pat: *mut Pattern, fname: *mut u8, short: *mut u8, tail:
             if tail.is_null() {
                 return false;
             }
-            if kind == super::registration::FAST_PAT_ANY {
-                return true;
-            }
             let tail_bytes = core::slice::from_raw_parts(tail, string_len(tail));
-            let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
-            let ic = *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() != 0;
-            return match kind {
-                super::registration::FAST_PAT_LITERAL => {
-                    if ic {
-                        tail_bytes.eq_ignore_ascii_case(pat_bytes)
-                    } else {
-                        tail_bytes == pat_bytes
+            // Fast path is only provably equivalent to the regex path when both pattern
+            // (already plain ASCII) and target are pure ASCII without embedded newlines
+            // (avoiding Unicode case-fold mismatches like U+212A/U+017F and combining marks).
+            if tail_bytes.is_ascii() && !tail_bytes.contains(&b'\n') {
+                if kind == super::registration::FAST_PAT_ANY {
+                    return true;
+                }
+                let pat_bytes = core::slice::from_raw_parts((*pat).pattern, (*pat).len as usize);
+                let ic = *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() != 0;
+                return match kind {
+                    super::registration::FAST_PAT_LITERAL => {
+                        if ic {
+                            tail_bytes.eq_ignore_ascii_case(pat_bytes)
+                        } else {
+                            tail_bytes == pat_bytes
+                        }
                     }
-                }
-                super::registration::FAST_PAT_SUFFIX => {
-                    let s = &pat_bytes[1..];
-                    tail_bytes.len() >= s.len()
-                        && if ic {
-                            tail_bytes[tail_bytes.len() - s.len()..].eq_ignore_ascii_case(s)
-                        } else {
-                            &tail_bytes[tail_bytes.len() - s.len()..] == s
-                        }
-                }
-                super::registration::FAST_PAT_PREFIX => {
-                    let p = &pat_bytes[..pat_bytes.len() - 1];
-                    tail_bytes.len() >= p.len()
-                        && if ic {
-                            tail_bytes[..p.len()].eq_ignore_ascii_case(p)
-                        } else {
-                            &tail_bytes[..p.len()] == p
-                        }
-                }
-                _ => false,
-            };
+                    super::registration::FAST_PAT_SUFFIX => {
+                        let s = &pat_bytes[1..];
+                        tail_bytes.len() >= s.len()
+                            && if ic {
+                                tail_bytes[tail_bytes.len() - s.len()..].eq_ignore_ascii_case(s)
+                            } else {
+                                &tail_bytes[tail_bytes.len() - s.len()..] == s
+                            }
+                    }
+                    super::registration::FAST_PAT_PREFIX => {
+                        let p = &pat_bytes[..pat_bytes.len() - 1];
+                        tail_bytes.len() >= p.len()
+                            && if ic {
+                                tail_bytes[..p.len()].eq_ignore_ascii_case(p)
+                            } else {
+                                &tail_bytes[..p.len()] == p
+                            }
+                    }
+                    _ => false,
+                };
+            }
+            if (*pat).regex.is_null() {
+                let Some((prog, _)) = super::registration::intern_or_compile_regex(
+                    (*pat).pattern,
+                    (*pat).len as usize,
+                ) else {
+                    return false;
+                };
+                (*pat).regex = prog;
+            }
+            super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            return super::retired::match_file_pat(
+                ptr::null_mut(),
+                ptr::addr_of_mut!((*pat).regex),
+                fname,
+                short,
+                tail,
+                0,
+            );
         }
         super::registration::REGEX_EXECS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         super::retired::match_file_pat(

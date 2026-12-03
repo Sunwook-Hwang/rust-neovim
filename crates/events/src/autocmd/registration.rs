@@ -25,7 +25,10 @@ thread_local! {
 }
 
 #[inline(never)]
-unsafe fn intern_or_compile_regex(text: *const u8, length: usize) -> Option<(*mut c_void, i8)> {
+pub(super) unsafe fn intern_or_compile_regex(
+    text: *const u8,
+    length: usize,
+) -> Option<(*mut c_void, i8)> {
     let pat_slice = unsafe { core::slice::from_raw_parts(text, length) };
     if let Some(hit) = INTERNED_REGEX.with(|c| {
         let cache = c.borrow();
