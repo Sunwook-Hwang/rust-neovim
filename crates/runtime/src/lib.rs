@@ -1,4 +1,4 @@
-//! L8 `reovim-runtime`: native Rust runtime services (defaults, diagnostic, filetype, glob, health, man, plugins, process, ui, wait).
+//! L8 `reovim-runtime`: native Rust runtime services (diagnostic, glob, plugins, process, ui, wait).
 #![allow(clippy::missing_safety_doc, dead_code, unused_imports)]
 
 pub(crate) use reovim_base::{
@@ -28,18 +28,8 @@ pub mod upcall_exports;
 pub mod runtime_rs {
     pub use reovim_state::runtime_rs::uv;
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub mod defaults;
-    pub mod diagnostic;
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub mod filetype;
-    pub mod glob;
-    pub mod health;
     pub mod plugins;
-    pub mod process;
-    pub mod ui;
     pub mod upcall_exports_l8;
-    pub mod wait;
 }
 
 #[doc(hidden)]
@@ -47,21 +37,6 @@ pub mod runtime_rs {
 pub mod upcall_targets_l8 {
     use crate::runtime_rs::upcall_exports_l8 as l8;
 
-    pub const REOVIM_UPCALL_L8_FLUSH_DEFERRED_INSERT_SHOWS: unsafe extern "C-unwind" fn() =
-        l8::reovim_upcall_l8_flush_deferred_insert_shows;
-    pub const REOVIM_UPCALL_L8_RUN_CHECKHEALTH: unsafe extern "C-unwind" fn(
-        *const u8,
-        usize,
-        *const u8,
-        usize,
-    ) = l8::reovim_upcall_l8_run_checkhealth;
-    pub const REOVIM_UPCALL_L8_HEALTH_COMPLETE_NAMES: unsafe extern "C-unwind" fn(
-        *mut Vec<String>,
-    ) = l8::reovim_upcall_l8_health_complete_names;
-    pub const REOVIM_UPCALL_L8_MATCHPAREN_LOAD_NATIVE: unsafe extern "C-unwind" fn() =
-        l8::reovim_upcall_l8_matchparen_load_native;
-    pub const REOVIM_UPCALL_L8_DISCARD_PROCESSES: unsafe extern "C-unwind" fn() =
-        l8::reovim_upcall_l8_discard_processes;
     pub const REOVIM_UPCALL_L2_GET_SHADA_PARAMETER: unsafe extern "C-unwind" fn(i32) -> i32 =
         l8::reovim_upcall_l2_get_shada_parameter;
     pub const REOVIM_UPCALL_L2_SHADA_WRITE_FILE: unsafe extern "C-unwind" fn(

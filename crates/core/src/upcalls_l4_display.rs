@@ -239,13 +239,6 @@ unsafe extern "C-unwind" {
         end: crate::decoration::MarkPos,
         offset: N,
     );
-    pub fn reovim_upcall_l4d_fuzzy_match_score(
-        text: *const u8,
-        text_len: usize,
-        pattern: *const u8,
-        pattern_len: usize,
-        out_score: *mut i64,
-    ) -> B;
 }
 
 // DirectSymbolIndex-resolved C-ABI wrappers for Ex commands and Vimscript builtins in `reovim-display`.
@@ -281,21 +274,6 @@ pub unsafe extern "C" fn f_diff_filler(a: *mut Value, r: *mut Value, _d: Data) {
 pub unsafe extern "C" fn f_diff_hlID(a: *mut Value, r: *mut Value, _d: Data) {
     // SAFETY: `a` and `r` follow the Vimscript builtin contract.
     unsafe { reovim_upcall_l4d_f_diff_hlID(a, r) }
-}
-
-pub fn fuzzy_match_score(text: &[u8], pattern: &[u8]) -> Option<i64> {
-    let mut score = 0i64;
-    // SAFETY: `text` and `pattern` are valid byte slices and `score` is writable.
-    let ok = unsafe {
-        reovim_upcall_l4d_fuzzy_match_score(
-            text.as_ptr(),
-            text.len(),
-            pattern.as_ptr(),
-            pattern.len(),
-            &raw mut score,
-        )
-    };
-    ok.then_some(score)
 }
 
 #[cfg(test)]
@@ -419,6 +397,5 @@ mod link_test_stubs {
         reovim_upcall_l2_path_os_expand_wildcards(N, *mut *mut u8, *mut N, *mut *mut *mut u8, N) -> N;
         reovim_upcall_l4d_os_call_shell(*mut u8, N, *mut u8) -> N;
         reovim_upcall_l4d_os_system(*mut *mut u8, *const u8, usize, *mut *mut u8, *mut usize) -> N;
-        reovim_upcall_l4d_fuzzy_match_score(*const u8, usize, *const u8, usize, *mut i64) -> B;
     }
 }

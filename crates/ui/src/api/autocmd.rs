@@ -1079,50 +1079,6 @@ fn take_error(e: &mut Error) -> Result<(), std::string::String> {
     Err(message)
 }
 
-/// Safe `nvim_exec_autocmds(event, {buffer, pattern, modeline = false, data})` for
-/// Rust callers. Same validation and error messages as the API.
-#[allow(dead_code)] // consumer: runtime_rs/lsp (E)
-pub fn exec_autocmds(
-    event: &str,
-    buffer: Option<i32>,
-    pattern: Option<&str>,
-    data: crate::script::Object,
-) -> Result<(), std::string::String> {
-    use crate::script::Object as ScriptObject;
-    let mut arena = crate::script::api_object::ApiArena::new();
-    let ev = arena.object(&ScriptObject::Str(event.to_owned()));
-    let mut o = ExecOptions {
-        present: EXEC_BITS[3] | EXEC_BITS[5],
-        buffer: 0,
-        buf: 0,
-        group: Object {
-            kind: 0,
-            data: ApiData { integer: 0 },
-        },
-        modeline: false,
-        pattern: Object {
-            kind: 0,
-            data: ApiData { integer: 0 },
-        },
-        data: arena.object(&data),
-    };
-    if let Some(buffer) = buffer {
-        o.present |= EXEC_BITS[0];
-        o.buffer = buffer;
-    }
-    if let Some(pattern) = pattern {
-        o.present |= EXEC_BITS[4];
-        o.pattern = arena.object(&ScriptObject::Str(pattern.to_owned()));
-    }
-    let mut e = no_error();
-    // SAFETY: every object lives in `arena` until after the call; `execute` only reads
-    // them; `e` is cleared below.
-    unsafe {
-        execute(ev, &mut o, arena.as_mut_ptr(), &mut e);
-        take_error(&mut e)
-    }
-}
-
 /// Channel id of internal (Lua/Rust) API calls.
 const LUA_INTERNAL_CALL: u64 = (1 << 63) + 1;
 
@@ -1234,15 +1190,6 @@ pub fn create_augroup(name: &str, clear: bool) -> Result<i64, std::string::Strin
     // SAFETY: `name` is a NUL-terminated string in `arena`, alive for the call.
     let id = unsafe { group_create(LUA_INTERNAL_CALL, name.data.string, &o, &mut e) };
     take_error(&mut e).map(|()| id)
-}
-
-/// Safe `nvim_del_autocmd(id)`.
-#[allow(dead_code)]
-pub fn del_autocmd(id: i64) -> Result<(), std::string::String> {
-    let mut e = no_error();
-    // SAFETY: `del` only reads the id and writes `e`.
-    unsafe { del(id, &mut e) };
-    take_error(&mut e)
 }
 
 /// Safe `nvim_del_augroup_by_id(id)`.

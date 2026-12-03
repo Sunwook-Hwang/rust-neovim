@@ -330,38 +330,6 @@ const ESCAPE_SUBJECT: &[(&[u8], &[u8])] = &[
     ),
 ];
 
-/// (tag, cursor offset, expected).
-type TrimCase = (&'static [u8], i64, Option<&'static [u8]>);
-const TRIM_TAG: &[TrimCase] = &[
-    (b"|", -1, Some(b"bar")),
-    (b"\"", -1, Some(b"quote")),
-    (b"", -1, None),
-    (b"'ts'", -1, Some(b"ts")),
-    (b"'ts',", 0, Some(b"ts")),
-    (b"(foo)", 2, Some(b"foo")),
-    (b"foo(bar)", -1, Some(b"foo")),
-    (b"vim.fn.expand()", -1, Some(b"vim.fn.expand")),
-    (b"vim.fn.expand(),", 3, Some(b"vim.fn.expand")),
-    (b"|tag|", 0, Some(b"tag")),
-    (b"<cword>,", 6, None),
-    (b"a,b", 1, Some(b"b")),
-    (b"a,b", 2, Some(b"b")),
-    (b"{x}", 5, Some(b"x")),
-    (b"abc", 1, None),
-    (b"((", -1, None),
-    (b"foo('bar')", 1, Some(b"foo")),
-];
-
-const TRIM_TAG_DOTS: &[(&[u8], Option<&[u8]>)] = &[
-    (b"vim.lsp.buf", Some(b"lsp.buf")),
-    (b".x", None),
-    (b"x.", None),
-    (b"x", None),
-    (b"a..b", Some(b".b")),
-    (b"@lsp.type.function", Some(b"type.function")),
-    (b"", None),
-];
-
 #[test]
 fn escape_subject_matches_upstream_lua() {
     for (word, want) in ESCAPE_SUBJECT {
@@ -372,38 +340,4 @@ fn escape_subject_matches_upstream_lua() {
             String::from_utf8_lossy(word)
         );
     }
-}
-
-#[test]
-fn trim_tag_matches_upstream_lua() {
-    for (tag, offset, want) in TRIM_TAG {
-        assert_eq!(
-            trim_tag(tag, *offset).as_deref(),
-            *want,
-            "trim_tag({tag:?}, {offset})"
-        );
-    }
-    for (tag, want) in TRIM_TAG_DOTS {
-        assert_eq!(
-            trim_tag_dots(tag).as_deref(),
-            *want,
-            "trim_tag_dots({tag:?})"
-        );
-    }
-}
-
-#[test]
-fn relpath_and_tagline_follow_vim_fs() {
-    assert!(is_under("/rt", "/rt/doc/help.txt"));
-    assert!(is_under("/rt/", "/rt/./doc/../doc/x.txt"));
-    assert!(!is_under("/rt", "/rtx/doc/x.txt"));
-    assert!(!is_under("/rt", "/other/doc/x.txt"));
-    assert_eq!(basename("/a/doc/help.txt"), "help.txt");
-    assert_eq!(basename("/a/doc/"), "");
-    assert_eq!(
-        parse_tagline("*plug.txt*\tA plugin |x|"),
-        Some(("plug.txt", "A plugin |x|"))
-    );
-    assert_eq!(parse_tagline("**x"), None);
-    assert_eq!(parse_tagline("plug.txt"), None);
 }

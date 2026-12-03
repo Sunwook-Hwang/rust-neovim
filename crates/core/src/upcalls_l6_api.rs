@@ -304,10 +304,6 @@ unsafe extern "C-unwind" {
         word_len: usize,
         out: *mut Vec<u8>,
     );
-    #[cfg(not(test))]
-    pub fn reovim_upcall_l6a_help_local_additions(err_out: *mut Option<std::string::String>);
-    #[cfg(not(test))]
-    pub fn reovim_upcall_l6a_help_resolve_tag(out: *mut Option<Vec<u8>>);
 }
 
 #[cfg(test)]
@@ -322,11 +318,6 @@ mod help_test_stubs {
         _: *mut Vec<u8>,
     ) {
     }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_local_additions(
-        _: *mut Option<std::string::String>,
-    ) {
-    }
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_resolve_tag(_: *mut Option<Vec<u8>>) {}
 }
 
 /// Link stubs for `cargo test -p reovim-state`: the real definitions live in upper crates.

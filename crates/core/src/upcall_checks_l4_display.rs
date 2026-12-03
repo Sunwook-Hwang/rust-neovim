@@ -102,7 +102,6 @@ c!(
     (V, *mut *mut *mut u8, N, B)
 );
 c!(reovim_upcall_l4d_fuzzy_dump_stats, ());
-c!(reovim_upcall_l4d_fuzzy_match_score, (*const u8, usize, *const u8, usize, *mut i64) -> B);
 
 // Moved L2 highlight_group upcalls.
 c_l2!(reovim_upcall_l2_init_highlight, (B, B));

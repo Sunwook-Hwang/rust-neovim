@@ -29,7 +29,6 @@ reovim-edit = { path = "../edit" }
 reovim-eval = { path = "../eval" }
 reovim-events = { path = "../events" }
 reovim-features = { path = "../features" }
-reovim-lsp-ts = { path = "../lsp-ts" }
 reovim-runtime = { path = "../runtime" }
 reovim-lua = { path = "../lua" }
 reovim-options = { path = "../options" }

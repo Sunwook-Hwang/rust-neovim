@@ -208,22 +208,6 @@ pub mod upcall_exports {
         // SAFETY: Caller owns the `Vec<u8>` slot at `out`.
         unsafe { *out = escaped };
     }
-    #[unsafe(export_name = "reovim_upcall_l6a_help_local_additions")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_local_additions(
-        err_out: *mut Option<String>,
-    ) {
-        if let Err(msg) = crate::help_native::local_additions() {
-            // SAFETY: Caller owns the `Option<String>` slot at `err_out`.
-            unsafe { *err_out = Some(msg) };
-        }
-    }
-    #[unsafe(export_name = "reovim_upcall_l6a_help_resolve_tag")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_resolve_tag(out: *mut Option<Vec<u8>>) {
-        if let Ok(Some(tag)) = crate::help_native::resolve_tag() {
-            // SAFETY: Caller owns the `Option<Vec<u8>>` slot at `out`.
-            unsafe { *out = Some(tag) };
-        }
-    }
 
     #[unsafe(export_name = "reovim_upcall_l6g_comp_syn_init")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {

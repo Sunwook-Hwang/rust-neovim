@@ -97,25 +97,6 @@ e!(
     (),
     crate::fuzzy::dump_fuzzy_stats()
 );
-#[unsafe(export_name = "reovim_upcall_l4d_fuzzy_match_score")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l4d_fuzzy_match_score(
-    text: *const u8,
-    text_len: usize,
-    pattern: *const u8,
-    pattern_len: usize,
-    out_score: *mut i64,
-) -> B {
-    // SAFETY: caller guarantees `text`/`pattern` point to valid byte slices and `out_score` is writable.
-    let ts = unsafe { core::slice::from_raw_parts(text, text_len) };
-    let ps = unsafe { core::slice::from_raw_parts(pattern, pattern_len) };
-    if let Some(s) = crate::fuzzy::match_score(ts, ps) {
-        unsafe { *out_score = s };
-        true
-    } else {
-        false
-    }
-}
-
 // Moved L2 highlight_group upcall exports.
 e!(reovim_upcall_l2_init_highlight, (both: B, reset: B), crate::highlight_group::reovim_init_highlight(both, reset, &raw const crate::highlight_group::retired::reovim_highlight_group_host));
 e!(

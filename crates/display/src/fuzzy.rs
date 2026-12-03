@@ -657,37 +657,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str(
         score
     }
 }
-thread_local! {
-    static MATCH_SCRATCH: core::cell::RefCell<Vec<u8>> = const { core::cell::RefCell::new(Vec::new()) };
-}
-/// The score `matchfuzzypos([text], pattern)` returns, or `None` when `text` does not match.
-pub fn match_score(text: &[u8], pattern: &[u8]) -> Option<i64> {
-    MATCH_SCRATCH.with_borrow_mut(|buffer| {
-        buffer.clear();
-        buffer.extend_from_slice(text);
-        buffer.push(0);
-        let split = buffer.len();
-        buffer.extend_from_slice(pattern);
-        buffer.push(0);
-        let mut score = 0;
-        let base = buffer.as_mut_ptr();
-        // SAFETY: `buffer` holds both strings NUL-terminated and outlives the call; the kernel
-        // only reads `text` and splits a private copy of `pattern`. Null positions select the
-        // score-only rows, which compute the same score as `matchfuzzypos`.
-        let matched = unsafe {
-            reovim_fuzzy_match(
-                base,
-                base.add(split),
-                false,
-                &mut score,
-                ptr::null_mut(),
-                MAX as i32,
-                &retired::reovim_fuzzy_host,
-            )
-        };
-        matched.then_some(i64::from(score))
-    })
-}
 fn string_order<const FUNCTIONS: bool>(a: &StringMatch, b: &StringMatch) -> core::cmp::Ordering {
     if FUNCTIONS {
         unsafe {

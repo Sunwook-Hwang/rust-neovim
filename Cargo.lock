@@ -215,7 +215,6 @@ dependencies = [
  "reovim-events",
  "reovim-expr",
  "reovim-features",
- "reovim-lsp-ts",
  "reovim-lua",
  "reovim-options",
  "reovim-runtime",
@@ -293,22 +292,6 @@ dependencies = [
  "libc",
  "mlua",
  "mlua-sys",
-]
-
-[[package]]
-name = "reovim-lsp-ts"
-version = "0.1.0"
-dependencies = [
- "reovim-base",
- "reovim-command",
- "reovim-display",
- "reovim-edit",
- "reovim-events",
- "reovim-features",
- "reovim-lua",
- "reovim-runtime",
- "reovim-state",
- "reovim-ui",
 ]
 
 [[package]]

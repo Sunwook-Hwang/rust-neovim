@@ -491,40 +491,6 @@ unsafe fn get_one(
         mark_to_array(mark, false, opts.details, hl_name, arena)
     }
 }
-/// `nvim_buf_get_extmark_by_id(buf, ns, id, { details = true })` reduced to
-/// the range, for Rust callers: (row, col, end_row, end_col), 0-based.
-pub fn range_by_id(buf: i32, ns: i64, id: i64) -> Option<(i32, i32, i32, i32)> {
-    let mut err = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    // SAFETY: main-thread lookup; `err` is local and cleared below.
-    unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            buf,
-            &mut err,
-        );
-        let valid = !b.is_null() && validate_namespace(ns, &mut err);
-        helpers::reovim_api_api_clear_error(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut err,
-        );
-        if !valid {
-            return None;
-        }
-        let mark = marks::extmark_from_id(b, ns as u32, id as u32);
-        let start = mark.start.pos;
-        if start.row < 0 {
-            return None;
-        }
-        Some(if mark.start.flags & marktree::PAIRED != 0 {
-            (start.row, start.col, mark.end.row, mark.end.col)
-        } else {
-            (start.row, start.col, start.row, start.col)
-        })
-    }
-}
 unsafe fn get_index(
     b: *mut c_void,
     ns: i64,

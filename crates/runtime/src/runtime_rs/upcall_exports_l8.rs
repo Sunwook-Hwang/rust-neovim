@@ -3,57 +3,6 @@
 #![allow(improper_ctypes_definitions)]
 
 /// # Safety
-/// Link-time upcall target invoked from `crate::upcalls_l8_l9`.
-#[unsafe(export_name = "reovim_upcall_l8_flush_deferred_insert_shows")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l8_flush_deferred_insert_shows() {
-    crate::runtime_rs::diagnostic::flush_deferred_insert_shows();
-}
-
-/// # Safety
-/// `mods_ptr`/`arg_ptr` must be valid UTF-8 byte slices for `mods_len`/`arg_len`.
-#[unsafe(export_name = "reovim_upcall_l8_run_checkhealth")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l8_run_checkhealth(
-    mods_ptr: *const u8,
-    mods_len: usize,
-    arg_ptr: *const u8,
-    arg_len: usize,
-) {
-    // SAFETY: Caller passes valid UTF-8 slices from `&str` across the link-time boundary.
-    let (mods, arg) = unsafe {
-        let m = core::str::from_utf8_unchecked(core::slice::from_raw_parts(mods_ptr, mods_len));
-        let a = core::str::from_utf8_unchecked(core::slice::from_raw_parts(arg_ptr, arg_len));
-        (m, a)
-    };
-    crate::runtime_rs::health::run_checkhealth(mods, arg);
-}
-
-/// # Safety
-/// `out` must point to a valid, writable `Vec<String>`.
-#[unsafe(export_name = "reovim_upcall_l8_health_complete_names")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l8_health_complete_names(
-    out: *mut Vec<String>,
-) {
-    // SAFETY: Caller owns the `Vec<String>` slot at `out`.
-    unsafe {
-        *out = crate::runtime_rs::health::complete_names();
-    }
-}
-
-/// # Safety
-/// Link-time upcall target invoked from `crate::upcalls_l8_l9`.
-#[unsafe(export_name = "reovim_upcall_l8_matchparen_load_native")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l8_matchparen_load_native() {
-    crate::runtime_rs::plugins::matchparen::load_native();
-}
-
-/// # Safety
-/// Link-time upcall target invoked from `crate::upcalls_l8_l9`.
-#[unsafe(export_name = "reovim_upcall_l8_discard_processes")]
-pub(crate) unsafe extern "C-unwind" fn reovim_upcall_l8_discard_processes() {
-    crate::runtime_rs::process::discard_processes();
-}
-
-/// # Safety
 /// Returns the integer ShaDa parameter for `kind`.
 #[unsafe(export_name = "reovim_upcall_l2_get_shada_parameter")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32 {

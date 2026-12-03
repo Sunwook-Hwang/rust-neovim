@@ -1392,7 +1392,7 @@ const _: () = {
         crate::upcall_exports_l3::reovim_upcall_l3_out_ex_dump_open_new_buf;
 };
 
-// L9 `reovim-lsp-ts` link-time upcalls.
+// L8 `reovim-runtime` link-time upcalls.
 macro_rules! check_upcall {
     ($name:ident, $def:path, $ty:ty) => {
         const _: () = {
@@ -1402,94 +1402,6 @@ macro_rules! check_upcall {
     };
 }
 
-check_upcall!(
-    reovim_upcall_l9_lsp_dump_send_stats,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_LSP_DUMP_SEND_STATS,
-    unsafe extern "C-unwind" fn()
-);
-check_upcall!(
-    reovim_upcall_l9_ex_lsp,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_EX_LSP,
-    unsafe extern "C-unwind" fn(*const u8, usize)
-);
-check_upcall!(
-    reovim_upcall_l9_lsp_complete,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_LSP_COMPLETE,
-    unsafe extern "C-unwind" fn(*const u8, usize, *mut Vec<String>)
-);
-check_upcall!(
-    reovim_upcall_l9_lsp_terminate_remaining,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_LSP_TERMINATE_REMAINING,
-    unsafe extern "C-unwind" fn()
-);
-check_upcall!(
-    reovim_upcall_l9_lsp_client_count,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_LSP_CLIENT_COUNT,
-    unsafe extern "C-unwind" fn() -> usize
-);
-check_upcall!(
-    reovim_upcall_l9_ts_discard_bg_parses,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_TS_DISCARD_BG_PARSES,
-    unsafe extern "C-unwind" fn()
-);
-check_upcall!(
-    reovim_upcall_l9_ts_on_buffer_unload,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_TS_ON_BUFFER_UNLOAD,
-    unsafe extern "C-unwind" fn(i32)
-);
-check_upcall!(
-    reovim_upcall_l9_ts_active_highlight_lang,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_TS_ACTIVE_HIGHLIGHT_LANG,
-    unsafe extern "C-unwind" fn(i32, *mut Option<String>)
-);
-check_upcall!(
-    reovim_upcall_l9_ts_stop_in_editor,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_TS_STOP_IN_EDITOR,
-    unsafe extern "C-unwind" fn(i32) -> bool
-);
-check_upcall!(
-    reovim_upcall_l9_ts_start_in_editor,
-    reovim_lsp_ts::reovim_upcall_l9_ts_start_in_editor,
-    unsafe extern "C-unwind" fn(i32, *const u8, usize)
-);
-check_upcall!(
-    reovim_upcall_l9_ts_get_captures_at_cursor,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_TS_GET_CAPTURES_AT_CURSOR,
-    unsafe extern "C-unwind" fn(i32, *mut Vec<String>)
-);
-#[cfg(not(test))]
-check_upcall!(
-    reovim_upcall_l9_read_memline_line,
-    reovim_lsp_ts::upcall_targets_l9::REOVIM_UPCALL_L9_READ_MEMLINE_LINE,
-    unsafe extern "C-unwind" fn(i32, usize, *mut String)
-);
-
-// L8 `reovim-runtime` link-time upcalls.
-check_upcall!(
-    reovim_upcall_l8_flush_deferred_insert_shows,
-    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_FLUSH_DEFERRED_INSERT_SHOWS,
-    unsafe extern "C-unwind" fn()
-);
-check_upcall!(
-    reovim_upcall_l8_run_checkhealth,
-    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_RUN_CHECKHEALTH,
-    unsafe extern "C-unwind" fn(*const u8, usize, *const u8, usize)
-);
-check_upcall!(
-    reovim_upcall_l8_health_complete_names,
-    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_HEALTH_COMPLETE_NAMES,
-    unsafe extern "C-unwind" fn(*mut Vec<String>)
-);
-check_upcall!(
-    reovim_upcall_l8_matchparen_load_native,
-    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_MATCHPAREN_LOAD_NATIVE,
-    unsafe extern "C-unwind" fn()
-);
-check_upcall!(
-    reovim_upcall_l8_discard_processes,
-    reovim_runtime::upcall_targets_l8::REOVIM_UPCALL_L8_DISCARD_PROCESSES,
-    unsafe extern "C-unwind" fn()
-);
 const _: unsafe extern "C-unwind" fn(i32) -> i32 =
     reovim_state::upcalls_l2::reovim_upcall_l2_get_shada_parameter;
 const _: unsafe extern "C-unwind" fn(i32) -> i32 =
@@ -1640,16 +1552,6 @@ const _: () = {
         reovim_upcall_l6a_help_escape_subject,
         l6a,
         unsafe extern "C-unwind" fn(*const u8, usize, *mut Vec<u8>)
-    );
-    check_upcall_l6_ui!(
-        reovim_upcall_l6a_help_local_additions,
-        l6a,
-        unsafe extern "C-unwind" fn(*mut Option<String>)
-    );
-    check_upcall_l6_ui!(
-        reovim_upcall_l6a_help_resolve_tag,
-        l6a,
-        unsafe extern "C-unwind" fn(*mut Option<Vec<u8>>)
     );
     check_upcall_l6_ui!(
         reovim_upcall_l6g_comp_syn_init,

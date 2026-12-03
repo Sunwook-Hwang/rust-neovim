@@ -2618,18 +2618,3 @@ pub(crate) unsafe fn check_cursor() {
 pub(crate) mod entry_trace;
 #[path = "executor_retired.rs"]
 pub(crate) mod retired;
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn ts_highlighter_active_bridge_wired_lazily() {
-        let src = include_str!("executor.rs")
-            .split("mod tests {")
-            .next()
-            .unwrap();
-        assert!(
-            src.contains("bridge_native_ts_highlighter_active("),
-            "executor.rs must lazily bridge native ACTIVE_HIGHLIGHT_BUFS into vim.treesitter.highlighter.active"
-        );
-    }
-}

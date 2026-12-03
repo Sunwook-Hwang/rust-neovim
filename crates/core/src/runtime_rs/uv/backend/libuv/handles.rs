@@ -162,7 +162,6 @@ pub fn close_if_main(editor_loop: *mut c_void) {
     });
     if started {
         callback_boundary(crate::runtime_rs::uv::discard_scheduled);
-        callback_boundary(crate::upcalls_l8_l9::discard_processes);
     }
 }
 
