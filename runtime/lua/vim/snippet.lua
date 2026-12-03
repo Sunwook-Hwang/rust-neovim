@@ -1,4 +1,3 @@
--- rvim: Load the snippet grammar on first expansion.
 --- @brief
 --- Snippet expansion and navigation.
 ---
@@ -11,6 +10,7 @@
 ---
 --- Heads-up: |vim.snippet.jump()| re-registers them on every jump.
 
+local G = vim.lsp._snippet_grammar
 local snippet_group = vim.api.nvim_create_augroup('nvim.snippet', {})
 local snippet_ns = vim.api.nvim_create_namespace('nvim.snippet')
 local hl_group = 'SnippetTabstop'
@@ -507,7 +507,6 @@ end
 ---
 --- @param input string
 function M.expand(input)
-  local G = vim.lsp._snippet_grammar
   local snippet = G.parse(input)
   local snippet_text = {}
   ---@type string

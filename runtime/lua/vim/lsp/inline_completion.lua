@@ -1,4 +1,3 @@
--- rvim: Load the snippet grammar on first snippet preview.
 --- @brief
 --- This module provides the LSP "inline completion" feature, for completing multiline text (e.g.,
 --- whole methods) instead of just a word or line, which may result in "syntactically or
@@ -39,6 +38,7 @@
 local util = require('vim.lsp.util')
 local log = require('vim.lsp.log')
 local protocol = require('vim.lsp.protocol')
+local grammar = require('vim.lsp._snippet_grammar')
 local api = vim.api
 
 local Capability = require('vim.lsp._capability')
@@ -210,7 +210,7 @@ function Completor:show(hint)
 
   local insert_text = current.insert_text
   local text = type(insert_text) == 'string' and insert_text
-    or tostring(require('vim.lsp._snippet_grammar').parse(insert_text.value))
+    or tostring(grammar.parse(insert_text.value))
   local lines = {} ---@type [string, string][][]
   for s in vim.gsplit(text, '\n', { plain = true }) do
     table.insert(lines, { { s, 'ComplHint' } })
