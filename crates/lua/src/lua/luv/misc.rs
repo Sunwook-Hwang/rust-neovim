@@ -157,15 +157,18 @@ pub(crate) unsafe extern "C-unwind" fn luv_chdir(l: *mut State) -> i32 {
 /// # Safety
 /// Called by LuaJIT as a `lua_CFunction`.
 pub(crate) unsafe extern "C-unwind" fn luv_exepath(l: *mut State) -> i32 {
-    let mut buf = [0u8; 2048];
-    let mut size = buf.len();
-    // SAFETY: `buf` is writable for `size` bytes; `l` is a valid Lua state.
+    const CAPACITY: usize = 2048;
+    let mut buf = core::mem::MaybeUninit::<[u8; CAPACITY]>::uninit();
+    let mut size = CAPACITY;
+    let ptr = buf.as_mut_ptr().cast::<u8>();
+    // SAFETY: `ptr` is writable for CAPACITY bytes and `l` is a valid Lua state.
+    // On success libuv initializes the path prefix and returns its byte length.
     unsafe {
-        let status = os::exepath_into(buf.as_mut_ptr(), &mut size);
+        let status = os::exepath_into(ptr, &mut size);
         if status < 0 {
             return push_uv_error(l, status as c_int, None);
         }
-        luajit::lua_pushlstring(l, buf.as_ptr(), size);
+        luajit::lua_pushlstring(l, ptr, size);
         1
     }
 }
