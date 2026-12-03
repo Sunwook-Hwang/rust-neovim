@@ -74,8 +74,6 @@ pub unsafe extern "C" fn reovim_event_teardown(
     // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_dump_userfunc_stats() };
     crate::value::window::frame::dump_write_copy_stats();
-    // SAFETY: Exit-time L4 runtime source stats dump has no preconditions.
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_dump_source_stats() };
     // SAFETY: Exit-time L2 highlight stats dump has no preconditions.
     unsafe { crate::upcalls_l2::reovim_upcall_l2_dump_hl_inspect_stats() };
     crate::options::dump_set_option_copy_stats();

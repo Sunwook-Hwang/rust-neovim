@@ -143,8 +143,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_options() {
     }
 }
 
-/// Opens `filename` for `:source` (RS-018); it is read whole on the first line request.
-/// Null if it cannot be opened.
+/// Opens a buffered stdio stream for `:source`, or returns null on failure.
 pub(super) unsafe extern "C" fn reovim_open_script(filename: *const u8) -> *mut c_void {
     unsafe {
         let h = super::retired::commands_host();
@@ -153,7 +152,11 @@ pub(super) unsafe extern "C" fn reovim_open_script(filename: *const u8) -> *mut 
             return ptr::null_mut();
         }
         crate::filesystem::descriptors::os_set_cloexec(fd);
-        Box::into_raw(Box::new(super::script_bytes::ScriptBytes::from_fd(fd))).cast()
+        let stream = crate::ffi::libc_ext::fdopen(fd, c"rb".as_ptr().cast());
+        if stream.is_null() {
+            crate::ffi::libc_ext::close(fd);
+        }
+        stream
     }
 }
 

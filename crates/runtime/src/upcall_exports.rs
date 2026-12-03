@@ -27,11 +27,6 @@ macro_rules! e {
 // Moved directly from upcall_exports_l4.rs:
 e!(reovim_upcall_l4e_estack_pop, (), rt::estack_pop());
 e!(reovim_upcall_l4e_estack_push, (a: i32, b: *mut u8, c: i32) -> *mut c_void, rt::estack_push(a, b, c).cast());
-e!(
-    reovim_upcall_l4e_dump_source_stats,
-    (),
-    rt::script_bytes::dump_source_stats()
-);
 e!(reovim_upcall_l4e_source_runtime_vim_lua, (a: *mut u8, b: i32) -> i32, rtr::c_source_runtime_vim_lua(a, b));
 e!(reovim_upcall_l4e_estack_sfile, (a: i32) -> *mut u8, rtr::c_estack_sfile(a));
 e!(reovim_upcall_l4e_expand_runtime_cmd, (a: *mut u8, b: *mut i32, c: *mut *mut *mut u8) -> i32, rtr::c_expand_runtime_cmd(a, b, c));

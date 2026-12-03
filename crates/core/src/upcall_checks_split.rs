@@ -865,11 +865,6 @@ check_upcall_same!(
     reovim_runtime::upcall_exports::reovim_upcall_l4e_do_source
 );
 check_upcall_same!(
-    reovim_upcall_l4e_dump_source_stats,
-    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_dump_source_stats,
-    reovim_runtime::upcall_exports::reovim_upcall_l4e_dump_source_stats
-);
-check_upcall_same!(
     reovim_upcall_l4e_ends_excmd,
     reovim_state::upcalls_l4_eval::reovim_upcall_l4e_ends_excmd,
     reovim_features::upcall_exports::reovim_upcall_l4e_ends_excmd

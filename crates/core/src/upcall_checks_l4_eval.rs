@@ -71,7 +71,6 @@ macro_rules! crt {
 }
 crt!(reovim_upcall_l4e_estack_pop, ());
 crt!(reovim_upcall_l4e_estack_push, (N, *mut u8, N) -> V);
-crt!(reovim_upcall_l4e_dump_source_stats, ());
 crt!(reovim_upcall_l4e_source_runtime_vim_lua, (*mut u8, N) -> N);
 crt!(reovim_upcall_l4e_estack_sfile, (N) -> *mut u8);
 crt!(reovim_upcall_l4e_expand_runtime_cmd, (*mut u8, *mut N, *mut *mut *mut u8) -> N);

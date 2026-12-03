@@ -89,7 +89,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l4e_time_start(a: U);
     pub fn reovim_upcall_l4e_estack_pop();
     pub fn reovim_upcall_l4e_estack_push(a: N, b: *mut u8, c: N) -> V;
-    pub fn reovim_upcall_l4e_dump_source_stats();
     pub fn reovim_upcall_l4e_source_runtime_vim_lua(a: *mut u8, b: N) -> N;
     pub fn reovim_upcall_l4e_estack_sfile(a: N) -> *mut u8;
     pub fn reovim_upcall_l4e_expand_runtime_cmd(a: *mut u8, b: *mut N, c: *mut *mut *mut u8) -> N;
@@ -771,7 +770,6 @@ mod link_test_stubs_split {
         reovim_upcall_l4e_cause_errthrow(U, B, B, B, *mut B) -> B;
         reovim_upcall_l4e_compute_cmdrow();
         reovim_upcall_l4e_do_in_runtimepath(*mut u8, N, RtpCb, V) -> N;
-        reovim_upcall_l4e_dump_source_stats();
         reovim_upcall_l4e_estack_pop();
         reovim_upcall_l4e_estack_push(N, *mut u8, N) -> V;
         reovim_upcall_l4e_estack_sfile(N) -> *mut u8;

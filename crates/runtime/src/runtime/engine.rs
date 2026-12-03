@@ -421,7 +421,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);
         }
         if !cookie.file.is_null() {
-            super::script_bytes::close_script(cookie.file);
+            crate::ffi::libc_ext::fclose(cookie.file);
         }
         if cookie.from_memory {
             ga_clear_strings(&mut cookie.lines);
