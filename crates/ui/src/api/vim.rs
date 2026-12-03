@@ -1438,7 +1438,7 @@ unsafe fn set_current_buffer(h: &Host, id: i32, err: *mut Error) {
 unsafe fn set_current_window(h: &Host, id: i32, err: *mut Error) {
     unsafe {
         let win = helpers::reovim_api_find_window_by_handle(vim_hf::helpers(), id, err);
-        if win.is_null() || win == *(*vim_hf::windows()).current_win() {
+        if win.is_null() {
             return;
         }
         let mut saved = mem::zeroed();
@@ -1457,7 +1457,7 @@ unsafe fn set_current_window(h: &Host, id: i32, err: *mut Error) {
 unsafe fn set_current_tab(h: &Host, id: i32, err: *mut Error) {
     unsafe {
         let tab = helpers::reovim_api_find_tab_by_handle(vim_hf::helpers(), id, err);
-        if tab.is_null() || tab == *(*vim_hf::windows()).current_tab() {
+        if tab.is_null() {
             return;
         }
         let mut saved = mem::zeroed();
