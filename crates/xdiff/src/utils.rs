@@ -232,6 +232,18 @@ where
     if rc < 0 { Err(()) } else { Ok(()) }
 }
 
+fn push_xdl_num(buf: &mut String, val: isize) {
+    // Mirror upstream libxdiff `xdl_num_out` (`src/xdiff/xutils.c`), which writes
+    // `'-'` at the end of its right-to-left scratch buffer before digits, so
+    // negative numbers format with a trailing `'-'` (e.g. `-2` -> `"2-"`).
+    use core::fmt::Write;
+    if val < 0 {
+        let _ = write!(buf, "{}-", val.unsigned_abs());
+    } else {
+        let _ = write!(buf, "{val}");
+    }
+}
+
 pub(crate) fn emit_hunk_hdr<F>(
     s1: isize,
     c1: isize,
@@ -244,16 +256,16 @@ where
 {
     let mut buf = String::with_capacity(64);
     buf.push_str("@@ -");
-    buf.push_str(&(if c1 != 0 { s1 } else { s1 - 1 }).to_string());
+    push_xdl_num(&mut buf, if c1 != 0 { s1 } else { s1 - 1 });
     if c1 != 1 {
         buf.push(',');
-        buf.push_str(&c1.to_string());
+        push_xdl_num(&mut buf, c1);
     }
     buf.push_str(" +");
-    buf.push_str(&(if c2 != 0 { s2 } else { s2 - 1 }).to_string());
+    push_xdl_num(&mut buf, if c2 != 0 { s2 } else { s2 - 1 });
     if c2 != 1 {
         buf.push(',');
-        buf.push_str(&c2.to_string());
+        push_xdl_num(&mut buf, c2);
     }
     buf.push_str(" @@\n");
     let segs: [&[u8]; 1] = [buf.as_bytes()];
