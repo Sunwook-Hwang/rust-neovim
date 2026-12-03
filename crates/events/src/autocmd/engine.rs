@@ -135,6 +135,30 @@ pub(super) unsafe fn apply(
                 }
             }
             if !has_candidate {
+                // Keep every observable side effect upstream `apply_autocmds_group` performs
+                // when `aucmd_next` finds no matching handler:
+                *SHELL_BUSY = false;
+                if *BUSY {
+                    if flags & FILETYPE != 0
+                        && **field::<*mut u8>(*super::CURRENT_BUFFER, BUFFER[8]) != 0
+                    {
+                        *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = true;
+                    }
+                } else {
+                    *field::<bool>(*super::CURRENT_BUFFER, BUFFER[1]) = false;
+                    while !(*PENDING_BUFFER).is_null() {
+                        let old = *PENDING_BUFFER;
+                        let next = *field::<*mut c_void>(old, BUFFER[9]);
+                        (*crate::autocmd::registry::ARRAYS).free(old);
+                        *PENDING_BUFFER = next;
+                    }
+                    while !(*PENDING_WINDOW).is_null() {
+                        let old = *PENDING_WINDOW;
+                        let next = *field::<*mut c_void>(old, WINDOW[2]);
+                        (*crate::autocmd::registry::ARRAYS).free(old);
+                        *PENDING_WINDOW = next;
+                    }
+                }
                 registry::cleanup();
                 break 'run;
             }
