@@ -7,6 +7,7 @@ mod loader;
 #[cfg(all(feature = "steel", not(test)))]
 pub use loader::{loader_enabled, set_loader_enabled};
 mod luv;
+mod rvim_explorer;
 mod stack;
 
 // LuaJIT may propagate a foreign exception to an outer protected Lua frame.

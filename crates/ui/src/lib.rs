@@ -59,6 +59,7 @@ pub mod help_native;
 pub mod matches;
 pub mod menu;
 pub mod popupmenu;
+pub mod primitives;
 pub mod screen;
 pub mod signs;
 pub mod statusline;

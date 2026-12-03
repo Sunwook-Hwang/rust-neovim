@@ -120,8 +120,12 @@ ten core modules with tested examples.  The source in
 			`vim.ui_attach`.
 *rvim-diagnostic*	|vim.diagnostic|.
 *rvim-diff*		|vim.text.diff()| through the built-in xdiff engine.
-*rvim-explorer*		Directory scanning, sorting and tree parsing for file
-			explorers.  rvim only, no Lua equivalent.
+*rvim-explorer*		Two-layer native explorer primitives (`explorer/scan-dir`,
+			`explorer/render-rows!`, `explorer/draw-tree!`,
+			`explorer/name-column`, `explorer/clamp-cursor!`,
+			`explorer/track-row!`, `explorer/path-row`) plus default
+			`explorer/render!`. Also exposed to Lua as
+			`vim.rvim.explorer.{scan_dir,render_rows,render,draw_tree,name_column,clamp_cursor,track_row,path_row}`.
 *rvim-f*		`vim.F` helpers.
 *rvim-ffi*		Steel equivalents of the LuaJIT `ffi.C` symbols used by
 			plugins.
