@@ -146,7 +146,15 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
                             if index == fraction_start - 1 {
                                 continue;
                             }
-                            significand = significand * 10.0 + f64::from(*byte - b'0');
+                            // Upstream's `significand_part * 10 + digit` is contracted into one
+                            // fused multiply-add by the arm64 release build (clang `fmadd`) and
+                            // done as mulsd + addsd on x86_64; round the same way per arch.
+                            let digit = f64::from(*byte - b'0');
+                            significand = if cfg!(target_arch = "aarch64") {
+                                f64::mul_add(significand, 10.0, digit)
+                            } else {
+                                significand * 10.0 + digit
+                            };
                         }
                         if exponent_start != 0 {
                             crate::text::reovim_text_str2nr(
