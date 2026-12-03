@@ -2726,7 +2726,7 @@ impl OptionHost {
     }
     #[inline(always)]
     pub fn command_typeahead_length(&self) -> *const i32 {
-        ((&raw const typebuf).cast_mut()).wrapping_add(24).cast()
+        (&raw const typebuf).wrapping_byte_add(24).cast()
     }
     #[inline(always)]
     pub fn command_redirect_off(&self) -> *mut bool {
