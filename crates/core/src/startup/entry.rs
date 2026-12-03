@@ -451,7 +451,7 @@ unsafe fn enter(params: *mut Params, remote: bool) {
 
 pub(super) unsafe fn main_entry(argc: i32, argv: Argv, params: *mut Params) {
     unsafe {
-        crate::allocation::purge_freed_heap_immediately();
+        crate::allocation::configure_startup_allocator();
         initialize(argc, argv, params);
         let fname = connect(argc, argv, params);
         let remote = prepare_screen(params);

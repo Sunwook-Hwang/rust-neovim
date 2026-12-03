@@ -5,7 +5,7 @@
 //! produced `libreovim_core.a` keeps its exact symbol surface.
 
 /// The Rust allocator is mimalloc so heap pages freed after startup go back
-/// to the OS (see `purge_freed_heap_immediately` / `release_startup_heap`).
+/// to the OS (see `configure_startup_allocator` / `release_startup_heap`).
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

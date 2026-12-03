@@ -1132,10 +1132,18 @@ mod tests {
 /// `mi_option_purge_delay` in mimalloc v2's `mi_option_t` (`include/mimalloc.h`).
 /// libmimalloc-sys 0.1.44 binds no constant for it; the test below pins it.
 const MI_OPTION_PURGE_DELAY: i32 = 15;
+/// `mi_option_arena_reserve` in mimalloc v2's `mi_option_t`, in KiB.
+const MI_OPTION_ARENA_RESERVE: i32 = 23;
 
-/// Makes mimalloc hand freed Rust heap pages back to the OS at once instead
-/// of after its default 10 ms delay.
-pub fn purge_freed_heap_immediately() {
+/// Configures mimalloc before the editor's first Rust allocations.
+pub fn configure_startup_allocator() {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        // A 1 GiB reservation costs each QEMU user-mode process about 6 MiB
+        // in host bookkeeping. Zero lets mimalloc obtain segments as needed.
+        // SAFETY: this only sets an option default, before other threads start.
+        unsafe { crate::ffi::libc_ext::mi_option_set_default(MI_OPTION_ARENA_RESERVE, 0) };
+    }
+    // Return freed pages immediately rather than after the default 10 ms.
     // SAFETY: setting a mimalloc option only stores an integer.
     unsafe { crate::ffi::libc_ext::mi_option_set(MI_OPTION_PURGE_DELAY, 0) };
 }

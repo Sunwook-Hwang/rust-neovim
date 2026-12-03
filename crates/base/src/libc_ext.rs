@@ -343,6 +343,7 @@ unsafe extern "C" {
     pub fn munmap(addr: *mut c_void, len: usize) -> c_int;
     pub fn mi_collect(force: bool);
     pub fn mi_option_set(option: i32, value: core::ffi::c_long);
+    pub fn mi_option_set_default(option: i32, value: core::ffi::c_long);
     pub fn mi_option_get(option: i32) -> core::ffi::c_long;
     pub fn strpbrk(text: *const u8, accept: *const u8) -> *mut u8;
     pub fn putc(character: i32, file: *mut c_void) -> i32;
