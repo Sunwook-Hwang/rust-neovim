@@ -432,57 +432,119 @@ unsafe fn breakindent_flp_prog(flp: *mut u8) -> *mut crate::regex::Prog {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct BreakindentKey {
+    buffer_number: i32,
+    changedtick: i64,
+    tabstop: i64,
+    vartabstop: *mut i32,
+    listopt: i32,
+    no_tabstop: bool,
+    display_uhex: bool,
+}
+
+#[derive(Default)]
+struct BreakindentCache {
+    key: Option<BreakindentKey>,
+    line: Vec<u8>,
+    pattern: Vec<u8>,
+    indent: i32,
+    list: i32,
+}
+
+thread_local! {
+    static BRI_CACHE: std::cell::RefCell<BreakindentCache> =
+        std::cell::RefCell::new(BreakindentCache::default());
+}
+
 unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8) -> i32 {
+    // SAFETY: the current window, its buffer, and the NUL-terminated text and options are live.
     unsafe {
         let b = load::<*mut c_void>(w, retired::W_BUFFER);
         let effective = load::<i32>(w, retired::W_VIEW_WIDTH) - h.col_off(w) + h.col_off2(w);
         let column = load::<i32>(w, retired::W_BRIOPT_VCOL);
         let listopt = load::<i32>(w, retired::W_BRIOPT_LIST);
-        let mut bri = if column != 0 {
-            column
-        } else {
-            let no_ts =
-                load::<i32>(w, retired::W_P_LIST) != 0 && load::<u32>(w, retired::W_LCS_TAB) == 0;
-            let mut indent = if no_ts {
-                indent_size_no_ts(h, line)
-            } else {
-                indent_size_ts(
-                    h,
-                    line,
-                    load(b, retired::B_P_TS),
-                    load(b, retired::B_P_VTS_ARRAY),
-                )
-            };
-            let mut list = 0;
-            if listopt != 0 {
-                let prog = breakindent_flp_prog(retired::native_edit_flp(b));
-                if !prog.is_null() {
-                    let mut reg: crate::regex::Match = core::mem::zeroed();
-                    reg.prog = prog;
-                    reg.ic = false;
-                    if retired::vim_regexec(&mut reg, line, 0) {
-                        if listopt > 0 {
-                            list = listopt;
-                        } else {
-                            let mut p = reg.start[0];
-                            let mut width = 0;
-                            while p < reg.end[0] {
-                                width += h.chartabsize(w, p, width);
-                                p = p.add(crate::grapheme::reovim_utfc_ptr2len(
-                                    p,
-                                    crate::value::mbyte::retired::utf_composinglike,
-                                ) as usize);
+        let flp = retired::native_edit_flp(b);
+        let key = BreakindentKey {
+            buffer_number: load(b, retired::B_FNUM),
+            changedtick: retired::native_edit_tick(b),
+            tabstop: load(b, retired::B_P_TS),
+            vartabstop: load(b, retired::B_P_VTS_ARRAY),
+            listopt,
+            no_tabstop: load::<i32>(w, retired::W_P_LIST) != 0
+                && load::<u32>(w, retired::W_LCS_TAB) == 0,
+            display_uhex: *(&raw const crate::startup::globals_retired::dy_flags).cast::<u32>()
+                & 0x4
+                != 0,
+        };
+        let (indent, list) = BRI_CACHE.with(|slot| {
+            let mut cache = slot.borrow_mut();
+            // Match the upstream line cache. Regex options only affect compilation
+            // when the cached indent is recomputed, not when it is read.
+            // A populated key always has NUL-terminated copies of both strings.
+            if cache.key.as_ref() != Some(&key)
+                || crate::ffi::libc_ext::strcmp(cache.line.as_ptr(), line) != 0
+                || crate::ffi::libc_ext::strcmp(cache.pattern.as_ptr(), flp) != 0
+            {
+                if column == 0 {
+                    cache.indent = if key.no_tabstop {
+                        indent_size_no_ts(h, line)
+                    } else {
+                        indent_size_ts(h, line, key.tabstop, key.vartabstop)
+                    };
+                }
+                cache.key = Some(key);
+                cache.line.clear();
+                cache
+                    .line
+                    .extend_from_slice(core::ffi::CStr::from_ptr(line.cast()).to_bytes_with_nul());
+                cache.pattern.clear();
+                cache
+                    .pattern
+                    .extend_from_slice(core::ffi::CStr::from_ptr(flp.cast()).to_bytes_with_nul());
+                cache.list = 0;
+
+                if listopt != 0 && column == 0 {
+                    drop(cache);
+                    let prog = breakindent_flp_prog(flp);
+                    if !prog.is_null() {
+                        let mut reg: crate::regex::Match = core::mem::zeroed();
+                        reg.prog = prog;
+                        reg.ic = false;
+                        if retired::vim_regexec(&mut reg, line, 0) {
+                            if listopt > 0 {
+                                slot.borrow_mut().list = listopt;
+                            } else {
+                                let mut p = reg.start[0];
+                                let mut width = 0;
+                                while p < reg.end[0] {
+                                    width += h.chartabsize(w, p, width);
+                                    p = p.add(crate::grapheme::reovim_utfc_ptr2len(
+                                        p,
+                                        crate::value::mbyte::retired::utf_composinglike,
+                                    ) as usize);
+                                }
+                                slot.borrow_mut().indent = width;
                             }
-                            indent = width;
                         }
+                        // The engine may replace the compiled program.
+                        BRI_FLP_PROG.with(|c| c.borrow_mut().prog = reg.prog);
                     }
-                    // `vim_regexec` may swap the program for another engine; keep that one.
-                    BRI_FLP_PROG.with(|c| c.borrow_mut().prog = reg.prog);
+                    cache = slot.borrow_mut();
                 }
             }
-            indent + load::<i32>(w, retired::W_BRIOPT_SHIFT) + list
-        };
-        bri += h.col_off2(w);
+            let indent = if column != 0 {
+                cache.list = 0;
+                column
+            } else {
+                cache.indent + load::<i32>(w, retired::W_BRIOPT_SHIFT)
+            };
+            (indent, cache.list)
+        });
+        let mut bri = indent + h.col_off2(w);
+        if listopt > 0 {
+            bri += list;
+        }
         if load::<bool>(w, retired::W_BRIOPT_SBR) {
             bri -= retired::vim_strsize(retired::native_edit_showbreak(w));
         }

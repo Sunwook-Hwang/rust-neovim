@@ -99,6 +99,7 @@ pub(super) const W_BRIOPT_SHIFT: usize = 4104;
 pub(super) const W_BRIOPT_SBR: usize = 4108;
 pub(super) const W_BRIOPT_LIST: usize = 4112;
 pub(super) const W_BRIOPT_VCOL: usize = 4116;
+pub(super) const B_FNUM: usize = 0;
 pub(crate) const B_ML_LINE_COUNT: usize = 8;
 pub(super) const B_ML_LINE_PTR: usize = 56;
 /// `changedtick_di.di_tv.vval.v_number`, read by the inline `buf_get_changedtick()`.
