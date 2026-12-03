@@ -412,4 +412,119 @@ unsafe extern "C-unwind" fn nlua_api_nvim_list_runtime_paths(lstate: *mut State)
     }
 }
 
+unsafe fn try_parse_augroup_opts(
+    lstate: *mut State,
+    opts_idx: i32,
+    opts: &mut reovim_ui::api::autocmd::GroupOptions,
+) -> bool {
+    const LUA_TBOOLEAN: i32 = 1;
+    const LUA_TTABLE: i32 = 5;
+    // SAFETY: `lstate` is a valid LuaJIT state and `opts_idx` is a valid stack slot.
+    unsafe {
+        if lua_type(lstate, opts_idx) != LUA_TTABLE {
+            return false;
+        }
+        *opts = reovim_ui::api::autocmd::GroupOptions {
+            present: 0,
+            clear: false,
+        };
+        crate::ffi::luajit::lua_pushnil(lstate);
+        while crate::ffi::luajit::lua_next(lstate, opts_idx) != 0 {
+            if lua_type(lstate, -2) == LUA_TSTRING && lua_type(lstate, -1) == LUA_TBOOLEAN {
+                let mut klen = 0usize;
+                let kptr = lua_tolstring(lstate, -2, &mut klen);
+                if core::slice::from_raw_parts(kptr, klen) == b"clear" {
+                    opts.present |= reovim_ui::api::keydict_masks::create_augroup::BIT_CLEAR;
+                    opts.clear = lua_toboolean(lstate, -1) != 0;
+                    lua_settop(lstate, -2);
+                    continue;
+                }
+            }
+            lua_settop(lstate, opts_idx);
+            return false;
+        }
+        true
+    }
+}
+
+unsafe extern "C-unwind" fn nlua_api_nvim_create_augroup(lstate: *mut State) -> i32 {
+    // SAFETY: Direct Lua C API wrapper for `nvim_create_augroup(name, opts)` (zero Arena).
+    unsafe {
+        let mut err = ApiError {
+            kind: -1,
+            message: core::ptr::null_mut(),
+        };
+        if !nlua_api_prologue(
+            lstate,
+            2,
+            c"nvim_create_augroup".as_ptr().cast(),
+            1,
+            &mut err,
+        ) {
+            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+        }
+        let mut opts = reovim_ui::api::autocmd::GroupOptions {
+            present: 0,
+            clear: false,
+        };
+        if lua_type(lstate, 1) == LUA_TSTRING && try_parse_augroup_opts(lstate, 2, &mut opts) {
+            let mut len = 0usize;
+            let ptr = lua_tolstring(lstate, 1, &mut len);
+            let save_active_lstate = active_lstate;
+            active_lstate = lstate;
+            let ret = reovim_ui::api::autocmd::entry_nvim_create_augroup(
+                LUA_INTERNAL_CALL,
+                ApiString {
+                    data: ptr.cast_mut(),
+                    size: len,
+                },
+                &opts,
+                &mut err,
+            );
+            active_lstate = save_active_lstate;
+            if err.kind != -1 {
+                return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+            }
+            lua_pushnumber(lstate, ret as f64);
+            return 1;
+        }
+        let mut arena = Arena {
+            block: core::ptr::null_mut(),
+            position: 0,
+            size: 0,
+        };
+        let mut err_param: *const u8 = core::ptr::null();
+        let mut arg2: KeyDict_create_augroup = core::mem::zeroed();
+        'call: {
+            nlua_pop_keydict(
+                lstate,
+                (&raw mut arg2).cast(),
+                KeyDict_create_augroup_get_field,
+                (&raw mut err_param).cast(),
+                &mut arena,
+                &mut err,
+            );
+            if err.kind != -1 {
+                break 'call;
+            }
+            let arg1 = nlua_pop_String(lstate, &mut arena, &mut err);
+            if err.kind != -1 {
+                err_param = c"name".as_ptr().cast();
+                break 'call;
+            }
+            let save_active_lstate = active_lstate;
+            active_lstate = lstate;
+            let ret = reovim_ui::api::autocmd::entry_nvim_create_augroup(
+                LUA_INTERNAL_CALL,
+                arg1,
+                (&raw const arg2).cast(),
+                &mut err,
+            );
+            lua_pushnumber(lstate, ret as f64);
+            active_lstate = save_active_lstate;
+        }
+        nlua_api_finish(lstate, &mut arena, &mut err, err_param, 1)
+    }
+}
+
 include!(concat!(env!("OUT_DIR"), "/lua_api_bindings.rs"));

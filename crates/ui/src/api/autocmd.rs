@@ -436,9 +436,7 @@ unsafe fn group_create(channel: u64, name: String, o: *const GroupOptions, e: *m
             return -1;
         } // Original early return bypasses WITH_SCRIPT_CONTEXT restoration.
         if clear {
-            for event in 0..NUM_EVENTS {
-                aucmd_del_for_event_and_group(event, id);
-            }
+            aucmd_del_for_event_and_group(-1, id);
         }
         *crate::api::helpers::helpers_hf::script() = old;
         id as i64

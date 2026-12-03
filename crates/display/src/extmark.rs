@@ -574,6 +574,7 @@ pub unsafe fn extmark_splice_delete(
                     invalidated = true;
                     (*raw_key(&itr)).flags |= INVALID;
                     (*raw_key(&enditr)).flags |= INVALID;
+                    marktree::note_invalidated_mark();
                     marktree_revise_meta(tree(b), &itr, mark);
                     decoration::reovim_buf_decor_remove(
                         b,

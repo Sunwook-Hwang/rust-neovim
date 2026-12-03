@@ -1023,23 +1023,52 @@ unsafe fn sign_get_placed_info_dict(mark: crate::marktree::Key, h: &Host) -> *mu
         dict
     }
 }
+const SIGN_META_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
+
 unsafe fn get_buffer_signs(buffer: *mut c_void, h: &Host) -> *mut List {
     unsafe {
         use crate::marktree::iterator::*;
         let list = value::reovim_tv_list_alloc(h.values(), -3);
         let mut itr = mem::zeroed();
         let t = tree(buffer, h);
-        marktree_itr_get(t, 0, 0, &mut itr);
-        while !itr.node.is_null() {
-            let mark = marktree_itr_current(&itr);
-            if mark.flags & crate::marktree::END == 0 && is_sign(mark) {
+        if crate::marktree::has_invalidated_mark() {
+            marktree_itr_get(t, 0, 0, &mut itr);
+            while !itr.node.is_null() {
+                let mark = marktree_itr_current(&itr);
+                if mark.flags & crate::marktree::END == 0 && is_sign(mark) {
+                    value::reovim_tv_list_append_dict(
+                        h.values(),
+                        list,
+                        sign_get_placed_info_dict(mark, h),
+                    );
+                }
+                marktree_itr_next(t, &mut itr);
+            }
+        } else {
+            let mut has = marktree_itr_get_filter(
+                t,
+                0,
+                0,
+                i32::MAX,
+                i32::MAX,
+                SIGN_META_FILTER.as_ptr(),
+                &mut itr,
+            );
+            while has {
+                let mark = marktree_itr_current(&itr);
                 value::reovim_tv_list_append_dict(
                     h.values(),
                     list,
                     sign_get_placed_info_dict(mark, h),
                 );
+                has = marktree_itr_next_filter(
+                    t,
+                    &mut itr,
+                    i32::MAX,
+                    i32::MAX,
+                    SIGN_META_FILTER.as_ptr(),
+                );
             }
-            marktree_itr_next(t, &mut itr);
         }
         list
     }
@@ -1067,21 +1096,52 @@ unsafe fn sign_get_placed_in_buf(
         let t = tree(buffer, h);
         let mut itr = mem::zeroed();
         let mut signs = Scratch::new(h.allocation());
-        marktree_itr_get(t, if line != 0 { line - 1 } else { 0 }, 0, &mut itr);
-        while !itr.node.is_null() {
-            let mark = marktree_itr_current(&itr);
-            if line != 0 && mark.pos.row >= line {
-                break;
+        let start_row = if line != 0 { line - 1 } else { 0 };
+        let stop_row = if line != 0 { line } else { i32::MAX };
+        let stop_col = if line != 0 { 0 } else { i32::MAX };
+        if crate::marktree::has_invalidated_mark() {
+            marktree_itr_get(t, start_row, 0, &mut itr);
+            while !itr.node.is_null() {
+                let mark = marktree_itr_current(&itr);
+                if line != 0 && mark.pos.row >= line {
+                    break;
+                }
+                if mark.flags & crate::marktree::END == 0
+                    && (ns == u32::MAX as i64 || ns == mark.namespace as i64)
+                    && (line == 0 || line == mark.pos.row + 1)
+                    && (id == 0 || id == mark.id as i32)
+                    && is_sign(mark)
+                {
+                    signs.push(mark);
+                }
+                marktree_itr_next(t, &mut itr);
             }
-            if mark.flags & crate::marktree::END == 0
-                && (ns == u32::MAX as i64 || ns == mark.namespace as i64)
-                && (line == 0 || line == mark.pos.row + 1)
-                && (id == 0 || id == mark.id as i32)
-                && is_sign(mark)
-            {
-                signs.push(mark);
+        } else {
+            let mut has = marktree_itr_get_filter(
+                t,
+                start_row,
+                0,
+                stop_row,
+                stop_col,
+                SIGN_META_FILTER.as_ptr(),
+                &mut itr,
+            );
+            while has {
+                let mark = marktree_itr_current(&itr);
+                if (ns == u32::MAX as i64 || ns == mark.namespace as i64)
+                    && (line == 0 || line == mark.pos.row + 1)
+                    && (id == 0 || id == mark.id as i32)
+                {
+                    signs.push(mark);
+                }
+                has = marktree_itr_next_filter(
+                    t,
+                    &mut itr,
+                    stop_row,
+                    stop_col,
+                    SIGN_META_FILTER.as_ptr(),
+                );
             }
-            marktree_itr_next(t, &mut itr);
         }
         signs.as_mut_slice().sort_unstable_by(|a, b| {
             sign_row_cmp(ptr::from_ref(a).cast(), ptr::from_ref(b).cast(), h).cmp(&0)

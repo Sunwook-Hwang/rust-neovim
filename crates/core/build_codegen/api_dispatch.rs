@@ -943,7 +943,10 @@ pub fn render_lua_api_bindings_rs_with_resolver(
         }
         let fn_name = format!("nlua_api_{}", f.name);
         registered.push((fn_name.clone(), f.name.clone()));
-        if f.name == "nvim_list_runtime_paths" {
+        if matches!(
+            f.name.as_str(),
+            "nvim_list_runtime_paths" | "nvim_create_augroup"
+        ) {
             continue;
         }
         emit_lua_api_fn(&mut code, &fn_name, f, &keyset_luaref_mask, &mut extern_fns);

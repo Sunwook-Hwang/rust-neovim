@@ -91,14 +91,39 @@ export!(reovim_autocmd_release, (ac:*mut Command) -> (),|| release(ac));
 export!(reovim_autocmd_cleanup, () -> (), cleanup);
 export!(reovim_autocmd_commands, (event:i32) -> *mut Commands,|| COMMANDS.add(event as usize));
 export!(reovim_autocmd_delete_group_event, (event:i32,group:i32) -> (),|| {
-    let commands=COMMANDS.add(event as usize);
-    let mut i=0;
-    while i<(*commands).size {
-        let ac=(*commands).items.add(i);
-        if !(*ac).pattern.is_null() && (*(*ac).pattern).group==group { release(ac); }
-        i+=1;
+    let mut released = false;
+    if event < 0 {
+        for ev in 0..COUNT {
+            let commands = COMMANDS.add(ev as usize);
+            let size = (*commands).size;
+            if size == 0 {
+                continue;
+            }
+            let mut i = 0;
+            while i < size {
+                let ac = (*commands).items.add(i);
+                if !(*ac).pattern.is_null() && (*(*ac).pattern).group == group {
+                    release(ac);
+                    released = true;
+                }
+                i += 1;
+            }
+        }
+    } else {
+        let commands = COMMANDS.add(event as usize);
+        let mut i = 0;
+        while i < (*commands).size {
+            let ac = (*commands).items.add(i);
+            if !(*ac).pattern.is_null() && (*(*ac).pattern).group == group {
+                release(ac);
+                released = true;
+            }
+            i += 1;
+        }
     }
-    cleanup();
+    if released {
+        cleanup();
+    }
     super::registration::maybe_dump_stats();
 });
 export!(reovim_autocmd_delete_id, (id:i64) -> bool,|| {

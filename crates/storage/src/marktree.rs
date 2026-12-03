@@ -44,7 +44,21 @@ use crate::{
     garray::ArrayHost,
     maps::{self, Map},
 };
-use core::{mem, ptr};
+use core::{
+    mem, ptr,
+    sync::atomic::{AtomicBool, Ordering},
+};
+static HAS_INVALIDATED_MARK: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub fn note_invalidated_mark() {
+    HAS_INVALIDATED_MARK.store(true, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn has_invalidated_mark() -> bool {
+    HAS_INVALIDATED_MARK.load(Ordering::Relaxed)
+}
 pub const BRANCH: usize = 10;
 pub const META_COUNT: usize = 5;
 pub const META_FLAGS: [u32; META_COUNT] = [1 << 12, 1 << 11, 1 << 10, 1 << 9, 1 << 13];
@@ -587,6 +601,8 @@ pub unsafe fn meta_describe_key_inc(meta: *mut u32, key: *const Key) {
             for (i, flag) in META_FLAGS.iter().enumerate() {
                 *meta.add(i) += u32::from((*key).flags as u32 & flag != 0);
             }
+        } else if (*key).flags & INVALID != 0 {
+            note_invalidated_mark();
         }
     }
 }

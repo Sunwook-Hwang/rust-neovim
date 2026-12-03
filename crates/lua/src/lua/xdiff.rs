@@ -72,7 +72,7 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_push_hunk(
         if cb > 0 {
             b = b.wrapping_add(1);
         }
-        lua_createtable(state, 0, 0);
+        lua_createtable(state, 4, 0);
         for (i, value) in [a, ca, b, cb].into_iter().enumerate() {
             lua_pushinteger(state, value as isize);
             lua_rawseti(state, -2, i as i32 + 1);
@@ -289,7 +289,12 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
         'select: {
             let mut indices = false;
             if has(5) {
-                match CStr::from_ptr(options.result.data.cast()).to_bytes() {
+                let bytes = if options.result.data.is_null() {
+                    b""
+                } else {
+                    CStr::from_ptr(options.result.data.cast()).to_bytes()
+                };
+                match bytes {
                     b"unified" => {}
                     b"indices" => indices = true,
                     _ => {
@@ -303,7 +308,12 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
                 }
             }
             if has(3) {
-                let flag = match CStr::from_ptr(options.algorithm.data.cast()).to_bytes() {
+                let bytes = if options.algorithm.data.is_null() {
+                    b""
+                } else {
+                    CStr::from_ptr(options.algorithm.data.cast()).to_bytes()
+                };
+                let flag = match bytes {
                     b"myers" => 0,
                     b"minimal" => 1,
                     b"patience" => 1 << 14,
@@ -400,15 +410,59 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(state: *mut State, buffer: *mu
                 if lua_type(state, 3) != TABLE {
                     return luaL_argerror(state, 3, c"expected table".as_ptr().cast());
                 }
-                mode = reovim_xdiff_options(
-                    state,
-                    &mut configuration,
-                    &mut parameters,
-                    &mut linematch,
-                    &mut error,
-                );
-                if error.kind != -1 {
-                    break 'diff;
+                // Fast path for empty `{}` or `{ result_type = "indices" | "unified" }` without
+                // `nlua_pop_keydict` or heap string allocation/free.
+                let mut fast_done = false;
+                let mut fast_mode = 0i32;
+                let mut saw_any = false;
+                let mut fast_ok = true;
+                crate::ffi::luajit::lua_pushnil(state);
+                while crate::ffi::luajit::lua_next(state, 3) != 0 {
+                    if saw_any {
+                        fast_ok = false;
+                        break;
+                    }
+                    saw_any = true;
+                    if lua_type(state, -2) == 4 && lua_type(state, -1) == 4 {
+                        let mut klen = 0usize;
+                        let kptr = lua_tolstring(state, -2, &mut klen);
+                        let mut vlen = 0usize;
+                        let vptr = lua_tolstring(state, -1, &mut vlen);
+                        if core::slice::from_raw_parts(kptr, klen) == b"result_type" {
+                            match core::slice::from_raw_parts(vptr, vlen) {
+                                b"indices" => fast_mode = 2,
+                                b"unified" => fast_mode = 0,
+                                _ => {
+                                    fast_ok = false;
+                                    break;
+                                }
+                            }
+                        } else {
+                            fast_ok = false;
+                            break;
+                        }
+                    } else {
+                        fast_ok = false;
+                        break;
+                    }
+                    lua_settop(state, -2);
+                }
+                lua_settop(state, 3);
+                if fast_ok {
+                    mode = fast_mode;
+                    fast_done = true;
+                }
+                if !fast_done {
+                    mode = reovim_xdiff_options(
+                        state,
+                        &mut configuration,
+                        &mut parameters,
+                        &mut linematch,
+                        &mut error,
+                    );
+                    if error.kind != -1 {
+                        break 'diff;
+                    }
                 }
             }
             let mut write = Write {
