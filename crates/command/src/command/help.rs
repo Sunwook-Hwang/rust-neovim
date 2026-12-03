@@ -578,20 +578,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
             if !target.is_null() && field::<i32>(field(target, 0, h), 3, h) > 0 {
                 crate::command::ex_docmd_retired::win_enter(target, true);
             } else {
+                // Upstream opens 'helpfile' (`os_fopen(p_hf, READBIN)`) and closes it again: a
+                // directory passes, an unreadable or missing file does not.
                 let helpfile_exists = !(*h.helpfile()).is_null() && {
                     let bytes = core::ffi::CStr::from_ptr((*h.helpfile()).cast()).to_bytes();
                     #[cfg(unix)]
-                    let exists = {
+                    let opened = {
                         use std::os::unix::ffi::OsStrExt as _;
-                        std::fs::metadata(std::ffi::OsStr::from_bytes(bytes))
-                            .is_ok_and(|m| m.is_file())
+                        std::fs::File::open(std::ffi::OsStr::from_bytes(bytes)).is_ok()
                     };
                     #[cfg(not(unix))]
-                    let exists = core::str::from_utf8(bytes)
-                        .ok()
-                        .and_then(|s| std::fs::metadata(s).ok())
-                        .is_some_and(|m| m.is_file());
-                    exists
+                    let opened =
+                        core::str::from_utf8(bytes).is_ok_and(|s| std::fs::File::open(s).is_ok());
+                    opened
                 };
                 if !helpfile_exists {
                     help_error(4, *h.helpfile(), ptr::null());
