@@ -103,11 +103,25 @@ const PURE_BUILTINS: &[&[u8]] = &[
 ];
 
 /// A regex program compiled on first use and owned by its `Expr::Regex` node.
-pub(super) struct CachedRegex(Cell<*mut c_void>);
+pub(super) struct CachedRegex {
+    program: Cell<*mut c_void>,
+    key: Cell<(i32, u64)>,
+    may_use_previous_sub: bool,
+}
+
+impl CachedRegex {
+    fn new(pattern: &[u8]) -> Self {
+        Self {
+            program: Cell::new(ptr::null_mut()),
+            key: Cell::new((0, 0)),
+            may_use_previous_sub: pattern.contains(&b'~'),
+        }
+    }
+}
 
 impl Drop for CachedRegex {
     fn drop(&mut self) {
-        let p = self.0.get();
+        let p = self.program.get();
         if !p.is_null() {
             // SAFETY: `p` came from `regex_compile` (or a regex_exec engine switch) and only
             // this node holds it.
@@ -282,8 +296,8 @@ impl<'a> Parser<'a, '_> {
                 ic,
                 def: ptr::null(),
                 subject,
+                prog: CachedRegex::new(&pat),
                 pat,
-                prog: CachedRegex(Cell::new(ptr::null_mut())),
             },
             rhs => Expr::Cmp(kind, ic, subject, Box::new(rhs)),
         })
@@ -473,7 +487,7 @@ impl<'a> Parser<'a, '_> {
                 return None;
             };
             let subject = Box::new(args.pop()?);
-            let prog = CachedRegex(Cell::new(ptr::null_mut()));
+            let prog = CachedRegex::new(&pat);
             return Some(Expr::Regex {
                 kind: 0,
                 ic: 0,
@@ -852,20 +866,32 @@ unsafe fn regex_find(
         let e = &*e;
         let saved = *e.cpoptions();
         *e.cpoptions() = e.empty_option();
-        if prog.0.get().is_null() {
-            prog.0.set(e.regex_compile(pat.as_ptr(), 3));
+        let revision = if prog.may_use_previous_sub {
+            crate::regex::previous_substitution_revision()
+        } else {
+            0
+        };
+        let key = (crate::regex::compile_engine_option(), revision);
+        let mut program = prog.program.get();
+        if program.is_null() || prog.key.get() != key {
+            if !program.is_null() {
+                e.regex_free(program);
+            }
+            program = e.regex_compile(pat.as_ptr(), 3);
+            prog.key.set(key);
         }
         let mut found = None;
-        if !prog.0.get().is_null() {
+        if !program.is_null() {
             let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
             let regp = reg.as_mut_ptr();
-            (*regp).program = prog.0.get();
+            (*regp).program = program;
             (*regp).ignorecase = ic;
             if e.regex_exec(regp, text, 0) {
                 found = Some((*regp).start[0].offset_from(text) as i64);
             }
-            prog.0.set((*regp).program);
+            program = (*regp).program;
         }
+        prog.program.set(program);
         *e.cpoptions() = saved;
         found
     }

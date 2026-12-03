@@ -5016,7 +5016,17 @@ unsafe fn cpo_literal() -> bool {
 /// Must run on the editor thread after option initialization.
 pub unsafe fn compile_options_key() -> (i32, bool) {
     // SAFETY: the editor thread owns the initialized regex host and options.
-    unsafe { (*option_engine_ptr(&reovim_regex_host) as i32, cpo_literal()) }
+    unsafe { (compile_engine_option(), cpo_literal()) }
+}
+
+/// Value of `'regexpengine'` used when compiling a pattern.
+///
+/// # Safety
+/// Must run on the editor thread after option initialization.
+#[inline]
+pub unsafe fn compile_engine_option() -> i32 {
+    // SAFETY: the editor thread owns the initialized regex host and option.
+    unsafe { *option_engine_ptr(&reovim_regex_host) as i32 }
 }
 
 /// Revision of the last substitution text embedded by the `~` regex atom.
