@@ -5039,7 +5039,7 @@ unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Pr
         let mut expr = expr_arg;
         let opt_engine = *option_engine_ptr(h) as i32;
         let extmatch = *h.extmatch_flags();
-        let can_cache = !expr_arg.is_null() && extmatch == 0;
+        let can_cache = !expr_arg.is_null() && extmatch == 0 && *h.verbose() == 0;
         let mut pat_bytes: &[u8] = &[];
         let mut cpo_lit = false;
         if can_cache {
@@ -5049,6 +5049,7 @@ unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Pr
             if let Some((cached_prog, had_eol)) =
                 cache::lookup(pat_bytes, flags, opt_engine, cpo_lit)
             {
+                *h.compiler_engine() = (*cached_prog).engine_number as i32;
                 *h.had_eol() = had_eol;
                 return cached_prog;
             }

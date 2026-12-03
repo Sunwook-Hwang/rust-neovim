@@ -576,13 +576,6 @@ end
 
 local on_key_cbs = {} --- @type table<integer,[function, table]>
 
--- rvim: let the native input loop skip Lua dispatch when there are no listeners.
-local on_key_active = vim._rvi_on_key_active
-local on_key_next = next
-if on_key_active then
-  vim._rvi_on_key_active = nil
-end
-
 --- Adds Lua function {fn} with namespace id {ns_id} as a listener to every,
 --- yes every, input key.
 ---
@@ -626,9 +619,6 @@ function vim.on_key(fn, ns_id, opts)
   end
 
   on_key_cbs[ns_id] = fn and { fn, opts }
-  if on_key_active then
-    on_key_active(on_key_next(on_key_cbs) ~= nil)
-  end
   return ns_id
 end
 

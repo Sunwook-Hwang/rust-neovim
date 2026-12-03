@@ -16,7 +16,7 @@ use crate::ffi::luajit::{
     luaL_loadbuffer, luaL_newstate, luaL_openlibs, luaL_ref, luaL_unref, luaL_where,
 };
 use crate::filesystem::buffered::{entry_file_close, entry_file_open_stdin, entry_file_read};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::Ordering;
 const REGISTRY: i32 = -10000;
 const GLOBALS: i32 = -10002;
 
@@ -1385,16 +1385,6 @@ runtime!(reovim_lua_rpcrequest,(h,state:*mut State)->i32,{
     }
     reovim_lua_rpc(state, true, h)
 });
-/// Whether `vim.on_key` currently holds at least one Lua callback.
-static LUA_ON_KEY_CALLBACKS: AtomicBool = AtomicBool::new(false);
-
-unsafe extern "C-unwind" fn set_lua_on_key_active(state: *mut State) -> i32 {
-    // SAFETY: called from Lua with the live main state.
-    let active = unsafe { lua_toboolean(state, 1) } != 0;
-    LUA_ON_KEY_CALLBACKS.store(active, Ordering::Release);
-    0
-}
-
 /// Pushes `vim._on_key`; raises a Lua error if it is missing or not a function.
 ///
 /// # Safety
@@ -1412,11 +1402,6 @@ unsafe extern "C-unwind" fn on_key_lookup(state: *mut State) -> i32 {
 }
 runtime!(reovim_lua_execute_on_key,(h,key:i32,typed:*mut u8)->bool,{
     if *(&raw mut crate::lua::converter::executor::retired::reovim_lua_key_recursive).cast::<bool>() {
-        return false;
-    }
-    // The runtime updates this flag when `vim.on_key` changes the callback table.
-    if !LUA_ON_KEY_CALLBACKS.load(Ordering::Acquire) {
-        retired::vim_unescape_ks(typed);
         return false;
     }
     entry_trace::record("nlua_execute_on_key", None);
@@ -1821,12 +1806,6 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     register_function(state, -2, c"_rvi_selftest".as_ptr().cast(), crate::api::selftest::nlua_rvi_selftest);
     crate::lua::rvim_explorer::register_on_vim(state);
     crate::lua::rvim_whichkey::register_on_vim(state);
-    register_function(
-        state,
-        -2,
-        c"_rvi_on_key_active".as_ptr().cast(),
-        set_lua_on_key_active,
-    );
     lua_setfield(state, GLOBALS, c"vim".as_ptr().cast());
     reovim_lua_init_packages(state, false, h)
 });
