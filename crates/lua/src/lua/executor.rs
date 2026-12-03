@@ -1808,6 +1808,11 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     }
     let mut args = core::mem::MaybeUninit::<[Value; 21]>::uninit();
     let args = args.as_mut_ptr().cast::<Value>();
+    // Mutable stack scratch for short NUL-free string arguments: Vimscript builtins
+    // (e.g. `f_mkdir`) may mutate `argv[i].vval.v_string` in-place, so we must never
+    // hand out a pointer into LuaJIT's interned string table.
+    let mut str_buf = [0u8; 512];
+    let mut str_pos: usize = 0;
     let mut converted = 0;
     let mut borrowed_mask: u32 = 0;
     while converted < count {
@@ -1867,19 +1872,24 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                 }
             }
             4 => {
-                // LUA_TSTRING -> borrowed VAR_STRING (pinned on Lua stack for this call)
-                // when free of embedded NUL bytes; fall back to pop_value for NUL strings.
+                // LUA_TSTRING -> copy short NUL-free strings into the mutable stack scratch
+                // buffer (zero xmalloc/xfree without aliasing LuaJIT's interned string table);
+                // fall back to pop_value for embedded NULs (Blobs) or strings exceeding scratch.
                 let mut slen = 0;
                 let text = lua_tolstring(state, slot, &mut slen);
-                if !core::slice::from_raw_parts(text, slen).contains(&0) {
+                if slen < str_buf.len() - str_pos
+                    && !core::slice::from_raw_parts(text, slen).contains(&0)
+                {
+                    let dst_ptr = str_buf.as_mut_ptr().add(str_pos);
+                    ptr::copy_nonoverlapping(text, dst_ptr, slen);
+                    *dst_ptr.add(slen) = 0;
+                    str_pos += slen + 1;
                     ptr::write(
                         dst,
                         Value {
                             kind: 2,
                             lock: 0,
-                            data: crate::value::Payload {
-                                string: text.cast_mut(),
-                            },
+                            data: crate::value::Payload { string: dst_ptr },
                         },
                     );
                     borrowed_mask |= 1u32 << converted;
@@ -1956,7 +1966,9 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                     }
                 }
                 6 => lua_pushnumber(state, result.data.float),
-                7 => lua_pushboolean(state, result.data.small),
+                7 if matches!(result.data.small, 0 | 1) => {
+                    lua_pushboolean(state, i32::from(result.data.small == 1))
+                }
                 _ => {
                     encode::reovim_lua_push_value(state, &mut result, 0, c);
                     crate::value::typval_retired::entry_tv_clear(&mut result);
