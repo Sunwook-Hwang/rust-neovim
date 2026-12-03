@@ -1617,6 +1617,12 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         return luaL_error(state, retired::E_FAST_API_DISABLED.as_ptr().cast(), (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>());
     }
     let count = lua_gettop(state) - 1;
+    if count == 0 && length == 6 && core::slice::from_raw_parts(name, 6) == b"getcwd" {
+        let mut cwd = core::mem::MaybeUninit::<[u8; 4096]>::uninit();
+        let (ptr, len) = crate::value::fs::getcwd_current(cwd.as_mut_ptr().cast(), 4096);
+        lua_pushlstring(state, ptr, len);
+        return 1;
+    }
     if count > 20 {
         return luaL_error(
             state,

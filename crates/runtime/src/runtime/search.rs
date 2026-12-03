@@ -223,7 +223,23 @@ pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
     callback: Callback,
     cookie: *mut c_void,
 ) -> i32 {
+    // SAFETY: Main-thread cached runtimepath traversal with valid callback/cookie.
     unsafe {
+        if name.is_null() {
+            let mut reference = 0;
+            let path = reovim_runtime_search_path_get_cached(&mut reference);
+            let all = flags & ALL != 0;
+            for i in 0..path.size {
+                let item = *path.items.add(i);
+                if !allowed(item.after, flags) {
+                    continue;
+                }
+                let mut directory = item.path;
+                callback(1, &mut directory, all, cookie);
+            }
+            reovim_runtime_search_path_unref(path, &reference);
+            return 0;
+        }
         let mut query = Match {
             name,
             flags,
@@ -233,9 +249,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
         };
         let limit = super::retired::search_host().limit;
         let mut scratch = vec![0u8; limit];
-        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10
-            && !name.is_null()
-        {
+        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10 {
             message(1, name, ptr::null(), ptr::null());
         }
         let mut reference = 0;
@@ -246,10 +260,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
             if !allowed(item.after, flags) {
                 continue;
             }
-            if name.is_null() {
-                let mut directory = item.path;
-                callback(1, &mut directory, flags & ALL != 0, cookie);
-            } else if length + len(name) + 2 < limit {
+            if length + len(name) + 2 < limit {
                 ptr::copy_nonoverlapping(item.path, scratch.as_mut_ptr(), length + 1);
                 native_paths().add_pathsep(scratch.as_mut_ptr());
                 query.patterns(scratch.as_mut_ptr(), true);

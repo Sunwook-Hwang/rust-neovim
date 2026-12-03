@@ -766,14 +766,10 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
             let has = |n: usize| o.present & GET_BITS[n] != 0;
             let id = if has(5) { o.id as i32 } else { -1 };
             let check_event = has(0);
+            let mut single_event: i32 = -1;
             let mut inline_events = [false; 256];
             let mut overflow_events = Vec::new();
-            let event_set = if check_event && NUM_EVENTS as usize > inline_events.len() {
-                overflow_events.resize(NUM_EVENTS as usize, false);
-                overflow_events.as_mut_slice()
-            } else {
-                &mut inline_events[..]
-            };
+            let mut event_set: &mut [bool] = &mut [];
             if check_event {
                 match o.event.kind {
                     4 => {
@@ -781,9 +777,15 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                         if (*e).kind != -1 {
                             break 'query;
                         }
-                        event_set[nr as usize] = true;
+                        single_event = nr;
                     }
                     5 => {
+                        event_set = if NUM_EVENTS as usize > inline_events.len() {
+                            overflow_events.resize(NUM_EVENTS as usize, false);
+                            overflow_events.as_mut_slice()
+                        } else {
+                            &mut inline_events[..]
+                        };
                         let input = o.event.data.array;
                         for i in 0..input.size {
                             let value = *input.items.add(i);
@@ -820,12 +822,13 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                 conflict(e, c"pattern", c"buf");
                 break 'query;
             }
-            let mut filters = [ptr::null::<u8>(); 256];
+            let mut filters_storage = mem::MaybeUninit::<[*const u8; 256]>::uninit();
+            let filters = filters_storage.as_mut_ptr().cast::<*const u8>();
             let mut count = 0;
             if has(2) {
                 match o.pattern.kind {
                     4 => {
-                        filters[0] = o.pattern.data.string.data;
+                        *filters.add(0) = o.pattern.data.string.data;
                         count = 1;
                     }
                     5 => {
@@ -845,7 +848,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                                 expect(e, c"pattern", c"String", value.kind);
                                 break 'query;
                             }
-                            filters[count] = value.data.string.data;
+                            *filters.add(count) = value.data.string.data;
                             count += 1;
                         }
                     }
@@ -860,7 +863,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                 if (*e).kind != -1 {
                     break 'query;
                 }
-                filters[count] = value.data.string.data;
+                *filters.add(count) = value.data.string.data;
                 count += 1;
             } else if buf.kind == 5 {
                 let input = buf.data.array;
@@ -878,14 +881,15 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                     if (*e).kind != -1 {
                         break 'query;
                     }
-                    filters[count] = pat.data.string.data;
+                    *filters.add(count) = pat.data.string.data;
                     count += 1;
                 }
             } else if has_buf {
                 expect(e, c"buffer", c"Integer or Array", buf.kind);
                 break 'query;
             }
-            for filter in &mut filters[..count] {
+            let active_filters = core::slice::from_raw_parts_mut(filters, count);
+            for filter in active_filters.iter_mut() {
                 let n = CStr::from_ptr((*filter).cast()).to_bytes().len() as i32;
                 if aupat_is_buflocal(*filter, n) {
                     let mut local = [0u8; 25];
@@ -898,8 +902,14 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                     *filter = helpers::arena_string(helper(), a, borrowed(local.as_ptr())).data;
                 }
             }
-            for ev in 0..NUM_EVENTS {
-                if check_event && !event_set[ev as usize] {
+            let ev_start = if single_event >= 0 { single_event } else { 0 };
+            let ev_end = if single_event >= 0 {
+                single_event + 1
+            } else {
+                NUM_EVENTS
+            };
+            for ev in ev_start..ev_end {
+                if check_event && single_event < 0 && !event_set[ev as usize] {
                     continue;
                 }
                 let commands = &*au_get_autocmds_for_event(ev);
@@ -917,7 +927,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                     }
                     if count > 0 {
                         use crate::ffi::libc_ext::strcmp;
-                        let matched = filters[..count]
+                        let matched = active_filters
                             .iter()
                             .any(|&pat| strcmp(ap.pattern, pat) == 0);
                         if !matched {

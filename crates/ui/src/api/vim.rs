@@ -1622,6 +1622,27 @@ unsafe fn runtime_file(
 unsafe fn runtime_paths(h: &Host, arena: *mut Arena, err: *mut Error) -> Array {
     unsafe { runtime_file(h, helpers::empty_string(), true, arena, err) }
 }
+/// # Safety
+/// Streams runtimepath entries directly to `callback` without Arena/Array allocation.
+pub unsafe fn for_each_runtime_path(
+    callback: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
+    ctx: *mut c_void,
+    err: *mut Error,
+) {
+    // SAFETY: Caller passes valid callback, context, and ApiError pointer on the main thread.
+    unsafe {
+        let flags = vim_hf::runtime_flags()[0] | vim_hf::runtime_flags()[1];
+        let mut saved = mem::zeroed();
+        helpers::reovim_api_try_enter(vim_hf::helpers(), &mut saved);
+        crate::runtime::reovim_do_in_runtimepath(
+            c"".as_ptr().cast_mut().cast(),
+            flags,
+            callback,
+            ctx,
+        );
+        helpers::reovim_api_try_leave(vim_hf::helpers(), &saved, err);
+    }
+}
 unsafe fn runtime_inspect(_: &Host, arena: *mut Arena) -> Array {
     unsafe { crate::runtime::named::reovim_runtime_inspect(arena) }
 }

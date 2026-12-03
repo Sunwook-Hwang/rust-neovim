@@ -353,4 +353,63 @@ unsafe fn nlua_api_finish(
     }
 }
 
+struct LuaRtpCtx {
+    lstate: *mut State,
+    idx: i32,
+}
+
+unsafe extern "C" fn push_rtp_lua_cb(
+    n: i32,
+    names: *mut *mut u8,
+    _all: bool,
+    data: *mut c_void,
+) -> bool {
+    // SAFETY: `data` points to stack-owned `LuaRtpCtx` with a Lua table on top of `lstate`,
+    // and `names` points to `n` valid NUL-terminated C strings.
+    unsafe {
+        let ctx = &mut *data.cast::<LuaRtpCtx>();
+        for i in 0..n {
+            let s = *names.add(i as usize);
+            let len = core::ffi::CStr::from_ptr(s.cast()).count_bytes();
+            lua_pushlstring(ctx.lstate, s, len);
+            crate::ffi::luajit::lua_rawseti(ctx.lstate, -2, ctx.idx);
+            ctx.idx += 1;
+        }
+        false
+    }
+}
+
+unsafe extern "C-unwind" fn nlua_api_nvim_list_runtime_paths(lstate: *mut State) -> i32 {
+    // SAFETY: Direct Lua C API wrapper for `nvim_list_runtime_paths()` (zero Arena/ApiArray).
+    unsafe {
+        let mut err = ApiError {
+            kind: -1,
+            message: core::ptr::null_mut(),
+        };
+        if !nlua_api_prologue(
+            lstate,
+            0,
+            c"nvim_list_runtime_paths".as_ptr().cast(),
+            1,
+            &mut err,
+        ) {
+            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+        }
+        lua_createtable(lstate, 16, 0);
+        let mut ctx = LuaRtpCtx { lstate, idx: 1 };
+        let save_active_lstate = active_lstate;
+        active_lstate = lstate;
+        reovim_ui::api::vim::for_each_runtime_path(
+            push_rtp_lua_cb,
+            (&raw mut ctx).cast(),
+            &mut err,
+        );
+        active_lstate = save_active_lstate;
+        if err.kind != -1 {
+            return nlua_api_error_cold(lstate, &mut err, core::ptr::null());
+        }
+        1
+    }
+}
+
 include!(concat!(env!("OUT_DIR"), "/lua_api_bindings.rs"));

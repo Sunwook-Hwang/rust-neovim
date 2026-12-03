@@ -303,14 +303,48 @@ unsafe fn directory_scope(h: Fs, args: *mut Value) -> Option<(i32, *mut c_void, 
         Some((scope, tab, window))
     }
 }
+/// # Safety
+/// Resolves the current window/tab/global/process working directory into a borrowed pointer
+/// or caller-supplied `buf[..cap]`, returning `(ptr, len)` without heap allocation.
+pub unsafe fn getcwd_current(buf: *mut u8, cap: usize) -> (*const u8, usize) {
+    // SAFETY: Window/tab globals and filesystem services are initialized on the main thread.
+    unsafe {
+        let h = Fs;
+        let window = h.current_window();
+        let tab = h.current_tab();
+        let mut from = h.window_local(window);
+        if from.is_null() {
+            from = h.tab_local(tab);
+        }
+        if from.is_null() {
+            from = retired::fs_global_directory();
+        }
+        if !from.is_null() {
+            let len = garray::string_len(from).min(cap.saturating_sub(1));
+            if BACKSLASH {
+                ptr::copy_nonoverlapping(from, buf, len);
+                *buf.add(len) = 0;
+                h.slash_adjust(buf);
+                return (buf.cast_const(), len);
+            }
+            return (from, len);
+        }
+        if h.dirname(buf, cap) == 0 {
+            return (c"".as_ptr().cast(), 0);
+        }
+        if BACKSLASH {
+            h.slash_adjust(buf);
+        }
+        (buf.cast_const(), garray::string_len(buf))
+    }
+}
+
 filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = STRING;
     (*result).data.string = ptr::null_mut();
     let Some((scope, tab, window)) = directory_scope(h, args) else {
         return;
     };
-    let _v = &retired::reovim_value_host;
-    let cwd = crate::allocation::xmalloc(MAX_PATH).cast::<u8>();
     let mut from = ptr::null();
     if scope == 0 {
         from = h.window_local(window);
@@ -321,20 +355,20 @@ filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
     if from.is_null() && scope >= 0 {
         from = retired::fs_global_directory();
     }
-    if from.is_null()
-        && h.dirname(cwd, MAX_PATH) == 0 {
-            from = c"".as_ptr().cast();
-        }
     if !from.is_null() {
-        let size = garray::string_len(from).min(MAX_PATH - 1);
-        ptr::copy_nonoverlapping(from, cwd, size);
-        *cwd.add(size) = 0;
+        (*result).data.string = duplicate(h, from);
+    } else {
+        let mut cwd = core::mem::MaybeUninit::<[u8; MAX_PATH]>::uninit();
+        let ptr = cwd.as_mut_ptr().cast::<u8>();
+        if h.dirname(ptr, MAX_PATH) == 0 {
+            (*result).data.string = duplicate(h, c"".as_ptr().cast());
+        } else {
+            (*result).data.string = duplicate(h, ptr);
+        }
     }
-    (*result).data.string = duplicate(h, cwd);
     if BACKSLASH {
         h.slash_adjust((*result).data.string);
     }
-    crate::allocation::xfree(cwd.cast());
 });
 filesystem!(reovim_fs_haslocaldir,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = NUMBER;
