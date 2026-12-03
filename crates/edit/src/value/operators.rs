@@ -2289,9 +2289,6 @@ unsafe fn do_join(
         let mut currsize = 0i32; // size of the current line
         let mut sumsize = 0i32; // size of the long new line
         let remove_comments = use_formatoptions && h.has_format_option(i32::from(b'j'));
-        let fo_m = insert_space && h.has_format_option(i32::from(b'M'));
-        let fo_b = insert_space && h.has_format_option(i32::from(b'B'));
-        let joinspaces = insert_space && *h.joinspaces() != 0;
         let mut prev_was_comment = false;
 
         if save_undo {
@@ -2337,14 +2334,16 @@ unsafe fn do_join(
                 }
             }
 
+            // An on_bytes callback on the preceding splice may have changed the options.
             if insert_space && t > 0 {
                 curr = skipwhite(curr);
                 if *curr != 0
                     && *curr != b')'
                     && sumsize != 0
                     && endcurr1 != i32::from(TAB)
-                    && (!fo_m || (h.ptr2char(curr) < 0x100 && endcurr1 < 0x100))
-                    && (!fo_b
+                    && (!h.has_format_option(i32::from(b'M'))
+                        || (h.ptr2char(curr) < 0x100 && endcurr1 < 0x100))
+                    && (!h.has_format_option(i32::from(b'B'))
                         || (h.ptr2char(curr) < 0x100 && !h.eat_space(endcurr1))
                         || (endcurr1 < 0x100 && !h.eat_space(h.ptr2char(curr))))
                 {
@@ -2355,7 +2354,7 @@ unsafe fn do_join(
                         spaces[ti] += 1;
                     }
                     // Extra space when 'joinspaces' set and line ends in '.', '?' or '!'.
-                    if joinspaces
+                    if *h.joinspaces() != 0
                         && (endcurr1 == i32::from(b'.')
                             || endcurr1 == i32::from(b'?')
                             || endcurr1 == i32::from(b'!'))
