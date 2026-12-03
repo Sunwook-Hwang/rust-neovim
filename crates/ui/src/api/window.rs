@@ -175,6 +175,9 @@ unsafe fn set_buf(id: i32, bid: i32, e: *mut Error) {
             );
             return;
         }
+        if read::<*mut c_void>(p, crate::value::window::WIN_BUFFER) == b {
+            return;
+        }
         window::reovim_win_set_buf(
             p,
             b,

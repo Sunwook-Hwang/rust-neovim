@@ -1790,7 +1790,9 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
     };
     let mut length = 0;
     let name = luaL_checklstring(state, 1, &mut length);
-    if !reovim_lua_deferred_safe(h) && !reovim_lua_viml_fast(name, h) {
+    if *(&raw const crate::lua::converter::executor::retired::in_fast_callback).cast::<i32>() != 0
+        && !reovim_lua_viml_fast(name, h)
+    {
         let capacity = crate::garray::string_len(name).min(100)
             + c"Vimscript function \"\"".to_bytes().len()
             + 1;
@@ -1904,28 +1906,65 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         *(&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>() = false;
         *(&raw mut crate::startup::globals_retired::did_throw).cast::<bool>() = false;
         *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = 0;
-        let mut result = core::mem::MaybeUninit::<Value>::uninit();
-        let mut execution = crate::value::expression::evaluator::FuncExec::evaluated();
-        execution.firstline = retired::reovim_lua_cursor_line();
-        execution.lastline = execution.firstline;
+        let mut result = Value {
+            kind: 1,
+            lock: 0,
+            data: crate::value::Payload { number: 0 },
+        };
         let saved = reovim_api_indirect_reovim_lua_context();
         let mut tried = TryStorage([core::mem::MaybeUninit::uninit(); 128]);
         reovim_api_indirect_reovim_lua_try_enter(tried.0.as_mut_ptr().cast());
-        userfunc::reovim_user_call_func(
-            super::user_host(),
-            name,
-            length as i32,
-            result.as_mut_ptr(),
-            count,
-            args,
-            &mut execution,
-        );
-        reovim_api_indirect_reovim_lua_try_leave(tried.0.as_mut_ptr().cast(), &mut error);
-        ptr::write((&raw mut crate::startup::globals_retired::current_sctx).cast::<crate::value::expression::evaluator::parser::ScriptContext>(), saved);
-        if error.kind == super::ERROR_NONE {
-            encode::reovim_lua_push_value(state, result.as_mut_ptr(), 0, c);
+        let direct_ok = length > 0
+            && (*name).is_ascii_lowercase()
+            && crate::value::expression::evaluator::reovim_call_internal_func(
+                super::evaluator_host(),
+                name,
+                count,
+                args,
+                &mut result,
+            ) == 5;
+        if !direct_ok {
+            let mut execution = crate::value::expression::evaluator::FuncExec::evaluated();
+            execution.firstline = retired::reovim_lua_cursor_line();
+            execution.lastline = execution.firstline;
+            userfunc::reovim_user_call_func(
+                super::user_host(),
+                name,
+                length as i32,
+                &mut result,
+                count,
+                args,
+                &mut execution,
+            );
         }
-        crate::value::typval_retired::entry_tv_clear(result.as_mut_ptr());
+        reovim_api_indirect_reovim_lua_try_leave(tried.0.as_mut_ptr().cast(), &mut error);
+        ptr::write(
+            (&raw mut crate::startup::globals_retired::current_sctx)
+                .cast::<crate::value::expression::evaluator::parser::ScriptContext>(),
+            saved,
+        );
+        if error.kind == super::ERROR_NONE {
+            match result.kind {
+                1 => lua_pushnumber(state, result.data.number as f64),
+                2 => {
+                    let s = result.data.string;
+                    if s.is_null() {
+                        lua_pushlstring(state, c"".as_ptr().cast(), 0);
+                    } else {
+                        lua_pushstring(state, s);
+                        crate::allocation::xfree(s.cast());
+                    }
+                }
+                6 => lua_pushnumber(state, result.data.float),
+                7 => lua_pushboolean(state, result.data.small),
+                _ => {
+                    encode::reovim_lua_push_value(state, &mut result, 0, c);
+                    crate::value::typval_retired::entry_tv_clear(&mut result);
+                }
+            }
+        } else {
+            crate::value::typval_retired::entry_tv_clear(&mut result);
+        }
     }
     while converted > 0 {
         converted -= 1;
