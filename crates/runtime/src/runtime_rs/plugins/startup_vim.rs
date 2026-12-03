@@ -1,5 +1,4 @@
 //! Native Rust replacements for universal startup runtime `.vim` scripts (Item 17):
-//! - `$VIMRUNTIME/plugin/rplugin.vim`
 //! - `$VIMRUNTIME/ftplugin.vim`
 //!
 
@@ -58,87 +57,6 @@ fn get_opt_str(name: &str) -> String {
     ) {
         Ok(Object::Str(s)) => s,
         _ => String::new(),
-    }
-}
-
-fn load_native_rplugin() {
-    if g_var_exists("loaded_remote_plugins") {
-        return;
-    }
-    set_g_var(
-        "loaded_remote_plugins",
-        Object::Str("/path/to/manifest".to_owned()),
-    );
-    let _ = api::call(
-        "nvim_command",
-        &[Object::Str(
-            "command! -bar UpdateRemotePlugins call remote#host#UpdateRemotePlugins()".to_owned(),
-        )],
-    );
-
-    let is_clean = match api::call("nvim_get_vvar", &[Object::Str("argv".to_owned())]) {
-        Ok(Object::Array(argv)) => argv
-            .iter()
-            .any(|o| matches!(o, Object::Str(s) if s == "--clean")),
-        _ => false,
-    };
-    if is_clean {
-        return;
-    }
-
-    let manifest = if let Ok(env_path) = std::env::var("NVIM_RPLUGIN_MANIFEST")
-        && !env_path.is_empty()
-    {
-        match api::call(
-            "nvim_call_function",
-            &[
-                Object::Str("fnamemodify".to_owned()),
-                Object::Array(vec![Object::Str(env_path), Object::Str(":p".to_owned())]),
-            ],
-        ) {
-            Ok(Object::Str(s)) => s,
-            _ => String::new(),
-        }
-    } else {
-        let dest = match api::call(
-            "nvim_call_function",
-            &[
-                Object::Str("stdpath".to_owned()),
-                Object::Array(vec![Object::Str("data".to_owned())]),
-            ],
-        ) {
-            Ok(Object::Str(s)) => s,
-            _ => String::new(),
-        };
-        if !dest.is_empty() {
-            let p = Path::new(&dest);
-            if !p.is_dir() && p.symlink_metadata().is_err() {
-                let _ = std::fs::create_dir_all(p);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700));
-                }
-            }
-            format!("{dest}/rplugin.vim")
-        } else {
-            "/rplugin.vim".to_owned()
-        }
-    };
-
-    set_g_var("loaded_remote_plugins", Object::Str(manifest.clone()));
-    if !manifest.is_empty() && Path::new(&manifest).is_file() {
-        let escaped = match api::call(
-            "nvim_call_function",
-            &[
-                Object::Str("fnameescape".to_owned()),
-                Object::Array(vec![Object::Str(manifest.clone())]),
-            ],
-        ) {
-            Ok(Object::Str(s)) => s,
-            _ => manifest,
-        };
-        let _ = api::call("nvim_command", &[Object::Str(format!("source {escaped}"))]);
     }
 }
 
@@ -213,13 +131,9 @@ fn load_native_ftplugin() {
     );
 }
 
-/// Runs native equivalents of `$VIMRUNTIME/plugin/rplugin.vim` and `$VIMRUNTIME/ftplugin.vim`.
+/// Runs the native equivalent of `$VIMRUNTIME/ftplugin.vim`; `plugin/rplugin.vim` is sourced from upstream (#91).
 /// Returns `true` if handled natively (caller should skip Vimscript sourcing).
 pub(crate) fn try_load_native_startup_vim(name_bytes: &[u8]) -> bool {
-    if matches_under_vimruntime(name_bytes, b"plugin/rplugin.vim") {
-        load_native_rplugin();
-        return true;
-    }
     if matches_under_vimruntime(name_bytes, b"ftplugin.vim") {
         load_native_ftplugin();
         return true;
