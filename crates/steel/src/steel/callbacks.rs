@@ -25,6 +25,103 @@ thread_local! {
         SteelVal::StringV("".into()),
     );
     static EVENT_NAME_CACHE: RefCell<StdHashMap<usize, SteelVal>> = RefCell::new(StdHashMap::new());
+    static CALLBACK_NAME_CACHE: RefCell<StdHashMap<usize, SteelVal>> =
+        RefCell::new(StdHashMap::new());
+}
+
+const CALLBACK_STACK_CAP: usize = 12;
+
+/// Intern static NUL-terminated callback names (`"lines"`, `"win"`, `"line"`, etc.) by pointer.
+unsafe fn cached_callback_name(name: *const u8) -> SteelVal {
+    let ptr = name as usize;
+    CALLBACK_NAME_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache
+            .entry(ptr)
+            .or_insert_with(|| {
+                // SAFETY: `name` is a static NUL-terminated C string from the dispatcher.
+                let s = unsafe { core::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy();
+                SteelVal::StringV(s.as_ref().into())
+            })
+            .clone()
+    })
+}
+
+/// Fast-path `ApiObject` -> `SteelVal` conversion for scalar callback args (`on_lines`/`on_win`).
+#[inline]
+unsafe fn api_object_to_steel_fast(item: &crate::decoration::ApiObject) -> SteelVal {
+    // SAFETY: `item.kind` selects the active union field of `ApiObject`.
+    unsafe {
+        match item.kind {
+            0 => SteelVal::Void,
+            1 => SteelVal::BoolV(item.data.boolean),
+            2 => SteelVal::IntV(item.data.integer as isize),
+            _ => super::convert::object_to_steel(item),
+        }
+    }
+}
+
+/// Zero-allocation Steel callback dispatch directly from `(name, ApiArray)` into a stack slice.
+unsafe fn call_ref_api_array(
+    fast: bool,
+    id: i32,
+    name: *const u8,
+    args: crate::decoration::ApiArray,
+) -> Result<SteelVal, SteelErr> {
+    let has_name = !name.is_null();
+    let count = if args.items.is_null() { 0 } else { args.size };
+    let total = count + usize::from(has_name);
+    if total == 0 {
+        return if fast {
+            let _fast = crate::script::FastCallbackGuard::enter();
+            super::call_ref_0(id)
+        } else {
+            super::call_ref_0(id)
+        };
+    }
+    if total <= CALLBACK_STACK_CAP {
+        let mut stack: [SteelVal; CALLBACK_STACK_CAP] = core::array::from_fn(|_| SteelVal::Void);
+        let mut idx = 0;
+        if has_name {
+            // SAFETY: caller guarantees `name` is a static NUL-terminated C string.
+            stack[idx] = unsafe { cached_callback_name(name) };
+            idx += 1;
+        }
+        if count > 0 {
+            // SAFETY: `args.items` holds `count` live `ApiObject` entries.
+            let items = unsafe { core::slice::from_raw_parts(args.items, count) };
+            for item in items {
+                // SAFETY: each `item` is a live `ApiObject`.
+                stack[idx] = unsafe { api_object_to_steel_fast(item) };
+                idx += 1;
+            }
+        }
+        return if fast {
+            let _fast = crate::script::FastCallbackGuard::enter();
+            super::call_ref_slice(id, &mut stack[..total])
+        } else {
+            super::call_ref_slice(id, &mut stack[..total])
+        };
+    }
+    let mut steel_args = Vec::with_capacity(total);
+    if has_name {
+        // SAFETY: caller guarantees `name` is a static NUL-terminated C string.
+        steel_args.push(unsafe { cached_callback_name(name) });
+    }
+    if count > 0 {
+        // SAFETY: `args.items` holds `count` live `ApiObject` entries.
+        let items = unsafe { core::slice::from_raw_parts(args.items, count) };
+        for item in items {
+            // SAFETY: each `item` is a live `ApiObject`.
+            steel_args.push(unsafe { api_object_to_steel_fast(item) });
+        }
+    }
+    if fast {
+        let _fast = crate::script::FastCallbackGuard::enter();
+        super::call_ref_vec(id, steel_args)
+    } else {
+        super::call_ref_vec(id, steel_args)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -329,6 +426,19 @@ pub fn call_user_complete(
 fn call_ref_reported(id: i32, args: &[Object]) -> Option<SteelVal> {
     let result = if args.is_empty() {
         super::call_ref_0(id)
+    } else if args.len() <= CALLBACK_STACK_CAP {
+        let mut stack: [SteelVal; CALLBACK_STACK_CAP] = core::array::from_fn(|_| SteelVal::Void);
+        let mut conv = Ok(());
+        for (slot, arg) in stack.iter_mut().zip(args.iter()) {
+            match object_to_steel(arg) {
+                Ok(val) => *slot = val,
+                Err(err) => {
+                    conv = Err(err);
+                    break;
+                }
+            }
+        }
+        conv.and_then(|()| super::call_ref_slice(id, &mut stack[..args.len()]))
     } else {
         args.iter()
             .map(object_to_steel)
@@ -374,6 +484,26 @@ pub fn call_ref_detaches(id: i32, args: &[Object]) -> bool {
     matches!(call_ref_reported(id, args), Some(SteelVal::BoolV(true)))
 }
 
+/// Zero-allocation `buf_updates` Steel dispatch (`on_lines`/`on_bytes`/`on_changedtick`/etc.).
+///
+/// # Safety
+/// `name` is a static NUL-terminated C string; `args.items` holds `args.size` live `ApiObject`s.
+pub unsafe fn call_buf_update_ref(
+    id: i32,
+    name: *const u8,
+    args: crate::decoration::ApiArray,
+    mode: i32,
+) -> bool {
+    // SAFETY: caller upholds `name` and `args` validity.
+    match unsafe { call_ref_api_array(false, id, name, args) } {
+        Ok(val) => mode != 0 && matches!(val, SteelVal::BoolV(true)),
+        Err(error) => {
+            crate::script::report_error("Steel callback", &super::error_text(&error));
+            false
+        }
+    }
+}
+
 /// `ScriptFn::call` for the Steel engine.
 pub fn call_ref_object(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
     let to_script = |e: SteelErr| ScriptError::new(super::runtime::error_text(&e));
@@ -403,7 +533,6 @@ pub unsafe fn call_lua_ref_compat(
     arena: *mut crate::allocation::Arena,
     error: *mut crate::decoration::ApiError,
 ) -> crate::decoration::ApiObject {
-    use core::ffi::CStr;
     use core::ptr;
 
     use crate::api::helpers::{
@@ -416,36 +545,8 @@ pub unsafe fn call_lua_ref_compat(
         data: ApiData { integer: 0 },
     };
 
-    let result = if name.is_null() && args.size == 0 {
-        if fast {
-            let _fast = crate::script::FastCallbackGuard::enter();
-            super::call_ref_0(id)
-        } else {
-            super::call_ref_0(id)
-        }
-    } else {
-        let mut steel_args = Vec::with_capacity(args.size + usize::from(!name.is_null()));
-        if !name.is_null() {
-            // SAFETY: `name` is a NUL-terminated static callback name from the dispatcher.
-            let s = unsafe { CStr::from_ptr(name.cast()) }.to_string_lossy();
-            steel_args.push(SteelVal::StringV(s.as_ref().into()));
-        }
-        if !args.items.is_null() && args.size > 0 {
-            // SAFETY: `args.items` holds `args.size` live `ApiObject` entries.
-            let items = unsafe { core::slice::from_raw_parts(args.items, args.size) };
-            for item in items {
-                // SAFETY: each `item` is a live `ApiObject`.
-                steel_args.push(unsafe { super::convert::object_to_steel(item) });
-            }
-        }
-
-        if fast {
-            let _fast = crate::script::FastCallbackGuard::enter();
-            super::call_ref_vec(id, steel_args)
-        } else {
-            super::call_ref_vec(id, steel_args)
-        }
-    };
+    // SAFETY: caller guarantees `name` and `args` obey the `reovim_lua_call_ref_ctx` contract.
+    let result = unsafe { call_ref_api_array(fast, id, name, args) };
 
     let val = match result {
         Ok(val) => val,

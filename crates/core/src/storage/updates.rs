@@ -2,9 +2,7 @@
 //! Native buffers/arenas own the POD state; no Rust destructors cross Lua calls.
 use super::memline::{Host as MemlineHost, Lines, reovim_ml_flush_deleted};
 use crate::script::lua_abi::reovim_lua_runtime_host;
-use crate::script::{
-    BufUpdateEvent, NativeEvent, NativeRef, Object, ScriptEngine, api_object, native,
-};
+use crate::script::{BufUpdateEvent, NativeEvent, NativeRef, ScriptEngine, native};
 pub use crate::value::abi_types::UpdateCallbacks as Callbacks;
 use crate::{
     allocation::{self, AllocationHost, Arena},
@@ -150,27 +148,21 @@ unsafe fn listener_call(
                 native::call(NativeRef(reference), &NativeEvent::Buf(&native_event())).detaches()
             }
             ScriptEngine::Steel => {
-                // Same positional arguments as Lua: the event name, then the values.
-                let mut args = Vec::with_capacity(array.size + 1);
-                args.push(Object::Str(name.to_string_lossy().into_owned()));
-                args.extend(api_object::api_array(array));
-                // The return value is never converted (a pair or box would fail to convert
-                // and raise into the edit); only an explicit `#t` detaches.
-                let detach;
+                // Zero-allocation direct dispatch: converts `name` + `ApiArray` directly into
+                // a stack `[SteelVal; 12]` with cached static event names; only an explicit `#t`
+                // detaches when `mode != 0`.
                 #[cfg(feature = "steel")]
-                {
-                    detach = if mode == 0 {
-                        crate::script::steel_hooks::call_ref_discard(reference, &args);
-                        false
-                    } else {
-                        crate::script::steel_hooks::call_ref_detaches(reference, &args)
-                    };
-                }
+                let detach = crate::script::steel_hooks::call_buf_update_ref(
+                    reference,
+                    name.as_ptr().cast(),
+                    array,
+                    mode,
+                );
                 #[cfg(not(feature = "steel"))]
-                {
-                    let _ = (mode, args);
-                    detach = false;
-                }
+                let detach = {
+                    let _ = (name, array, mode);
+                    false
+                };
                 detach
             }
         };

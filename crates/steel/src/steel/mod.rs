@@ -39,8 +39,9 @@ use std::path::Path;
 pub(crate) use cache_rebuild::{config_written, spawn_deferred_at_exit};
 #[allow(unused_imports)]
 pub use callbacks::{
-    call_autocmd_ref, call_lua_ref_compat, call_ref_detaches, call_ref_discard, call_ref_object,
-    call_ref_scalar, call_user_complete, object_to_steel, steel_to_object,
+    call_autocmd_ref, call_buf_update_ref, call_lua_ref_compat, call_ref_detaches,
+    call_ref_discard, call_ref_object, call_ref_scalar, call_user_complete, object_to_steel,
+    steel_to_object,
 };
 pub(crate) use config_cache::{BINDER_METHOD_GLOBAL, flush_pending_write};
 #[allow(unused_imports)]
@@ -71,6 +72,7 @@ pub(crate) fn register_script_hooks() {
         ref_is_function: |id| ref_value(id).is_some_and(|v| v.is_function()),
         call_ref_discard,
         call_ref_detaches,
+        call_buf_update_ref,
         call_ref_object,
         call_ref_scalar,
         call_autocmd_ref,
@@ -164,6 +166,12 @@ pub(crate) fn call_ref(id: i32, args: &[SteelVal]) -> Result<SteelVal, SteelErr>
 pub(crate) fn call_ref_vec(id: i32, args: Vec<SteelVal>) -> Result<SteelVal, SteelErr> {
     let func = refs::get(id).ok_or_else(|| runtime::generic(format!("invalid Steel ref {id}")))?;
     runtime::call_value(func, args)
+}
+
+/// Slice-based [`call_ref`] fast path (no `Vec` allocation at depth 0).
+pub(crate) fn call_ref_slice(id: i32, args: &mut [SteelVal]) -> Result<SteelVal, SteelErr> {
+    let func = refs::get(id).ok_or_else(|| runtime::generic(format!("invalid Steel ref {id}")))?;
+    runtime::call_value_slice(func, args)
 }
 
 /// Zero-argument [`call_ref`] fast path (no `Vec` allocation at depth 0).

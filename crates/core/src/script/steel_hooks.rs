@@ -47,6 +47,7 @@ pub struct SteelHooks {
     pub ref_is_function: fn(i32) -> bool,
     pub call_ref_discard: fn(i32, &[Object]),
     pub call_ref_detaches: fn(i32, &[Object]) -> bool,
+    pub call_buf_update_ref: unsafe fn(i32, *const u8, ApiArray, i32) -> bool,
     pub call_ref_scalar: fn(i32, &[Object]) -> Result<Object, ScriptError>,
     pub call_ref_object: fn(i32, &[Object]) -> Result<Object, ScriptError>,
     pub call_autocmd_ref: unsafe fn(i32, ApiDict) -> bool,
@@ -132,6 +133,17 @@ pub fn call_ref_detaches(id: i32, args: &[Object]) -> bool {
     STEEL_HOOKS
         .get()
         .is_some_and(|h| (h.call_ref_detaches)(id, args))
+}
+
+/// Zero-allocation Steel `buf_updates` callback (`on_lines`/`on_bytes`/`on_changedtick`/etc.).
+///
+/// # Safety
+/// `name` is a valid NUL-terminated static C string; `args.items` holds `args.size` live `ApiObject`s.
+#[cfg(feature = "steel")]
+pub unsafe fn call_buf_update_ref(id: i32, name: *const u8, args: ApiArray, mode: i32) -> bool {
+    STEEL_HOOKS
+        .get()
+        .is_some_and(|h| unsafe { (h.call_buf_update_ref)(id, name, args, mode) })
 }
 
 #[cfg(feature = "steel")]

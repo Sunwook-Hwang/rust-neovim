@@ -2358,6 +2358,9 @@ unsafe fn do_join(
         let mut currsize = 0i32; // size of the current line
         let mut sumsize = 0i32; // size of the long new line
         let remove_comments = use_formatoptions && h.has_format_option(i32::from(b'j'));
+        let fo_m = insert_space && h.has_format_option(i32::from(b'M'));
+        let fo_b = insert_space && h.has_format_option(i32::from(b'B'));
+        let joinspaces = insert_space && *h.joinspaces() != 0;
         let mut prev_was_comment = false;
 
         if save_undo {
@@ -2409,9 +2412,8 @@ unsafe fn do_join(
                     && *curr != b')'
                     && sumsize != 0
                     && endcurr1 != i32::from(TAB)
-                    && (!h.has_format_option(i32::from(b'M'))
-                        || (h.ptr2char(curr) < 0x100 && endcurr1 < 0x100))
-                    && (!h.has_format_option(i32::from(b'B'))
+                    && (!fo_m || (h.ptr2char(curr) < 0x100 && endcurr1 < 0x100))
+                    && (!fo_b
                         || (h.ptr2char(curr) < 0x100 && !h.eat_space(endcurr1))
                         || (endcurr1 < 0x100 && !h.eat_space(h.ptr2char(curr))))
                 {
@@ -2422,7 +2424,7 @@ unsafe fn do_join(
                         spaces[ti] += 1;
                     }
                     // Extra space when 'joinspaces' set and line ends in '.', '?' or '!'.
-                    if *h.joinspaces() != 0
+                    if joinspaces
                         && (endcurr1 == i32::from(b'.')
                             || endcurr1 == i32::from(b'?')
                             || endcurr1 == i32::from(b'!'))
@@ -2442,16 +2444,29 @@ unsafe fn do_join(
             endcurr2 = 0;
             if insert_space && currsize > 0 {
                 let mut cend = curr.offset(currsize as isize);
-                cend = back(curr, cend);
-                endcurr1 = h.ptr2char(cend);
-                if cend > curr {
+                let b1 = *cend.sub(1);
+                if b1 < 0x80 {
+                    cend = cend.sub(1);
+                    endcurr1 = i32::from(b1);
+                } else {
                     cend = back(curr, cend);
-                    endcurr2 = h.ptr2char(cend);
+                    endcurr1 = h.ptr2char(cend);
+                }
+                if cend > curr {
+                    let b2 = *cend.sub(1);
+                    if b2 < 0x80 {
+                        endcurr2 = i32::from(b2);
+                    } else {
+                        cend = back(curr, cend);
+                        endcurr2 = h.ptr2char(cend);
+                    }
                 }
             }
-            h.line_breakcheck();
-            if h.got_int() {
-                return 0;
+            if (t & 63) == 0 {
+                h.line_breakcheck();
+                if h.got_int() {
+                    return 0;
+                }
             }
             t += 1;
         }

@@ -802,34 +802,40 @@ pub unsafe fn extmark_splice_impl(
             new_byte,
             updates_host(),
         );
-        if old_row > 0 || old_col > 0 {
-            let end_row = row + old_row;
-            let end_col = if old_row != 0 { 0 } else { col } + old_col;
-            let uv = undo_vector(b);
-            extmark_splice_delete(b, row, col, end_row, end_col, uv, false, op);
-        }
-        if old_row > 0 || new_row > 0 {
-            let previous = field::<i32>(b, crate::storage::memline::PREVIOUS_LINES);
-            let count = if *previous > 0 {
-                *previous
-            } else {
-                (*lines(b)).count
-            };
-            signs(b, row, (count - 1).min(row + old_row), 1);
-            *previous = 0;
-        }
-        marktree_splice(
-            tree(b),
-            row,
-            col,
-            old_row,
-            old_col,
-            new_row,
-            new_col,
-            &*tree_host(),
-        );
-        if old_row > 0 || new_row > 0 {
-            signs(b, row, ((*lines(b)).count - 1).min(row + new_row), 0);
+        let t = tree(b);
+        let has_marks = !t.is_null() && (*t).key_count != 0;
+        if has_marks {
+            if old_row > 0 || old_col > 0 {
+                let end_row = row + old_row;
+                let end_col = if old_row != 0 { 0 } else { col } + old_col;
+                let uv = undo_vector(b);
+                extmark_splice_delete(b, row, col, end_row, end_col, uv, false, op);
+            }
+            if old_row > 0 || new_row > 0 {
+                let previous = field::<i32>(b, crate::storage::memline::PREVIOUS_LINES);
+                let count = if *previous > 0 {
+                    *previous
+                } else {
+                    (*lines(b)).count
+                };
+                signs(b, row, (count - 1).min(row + old_row), 1);
+                *previous = 0;
+            }
+            marktree_splice(
+                t,
+                row,
+                col,
+                old_row,
+                old_col,
+                new_row,
+                new_col,
+                &*tree_host(),
+            );
+            if old_row > 0 || new_row > 0 {
+                signs(b, row, ((*lines(b)).count - 1).min(row + new_row), 0);
+            }
+        } else if old_row > 0 || new_row > 0 {
+            *field::<i32>(b, crate::storage::memline::PREVIOUS_LINES) = 0;
         }
         if op != 1 {
             return;

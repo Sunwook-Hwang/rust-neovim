@@ -130,6 +130,25 @@ pub(crate) fn call_value(func: SteelVal, args: Vec<SteelVal>) -> Result<SteelVal
     }
 }
 
+/// Slice-based fast path for [`call_value`] (avoids `Vec` allocation at depth 0).
+pub(crate) fn call_value_slice(
+    func: SteelVal,
+    args: &mut [SteelVal],
+) -> Result<SteelVal, SteelErr> {
+    if let SteelVal::FuncV(native) = func {
+        return caught("Steel call", || native(args));
+    }
+    match VM_STACK.with_borrow(|s| s.last().copied()) {
+        // SAFETY: same nesting contract as `call_value`.
+        Some(vm) => unsafe { (*vm).call_function_reentrant(&func, args.to_vec()) },
+        None => with_engine(move |engine| {
+            caught("Steel call", || {
+                engine.call_function_with_args_from_mut_slice(func, args)
+            })
+        }),
+    }
+}
+
 /// Zero-argument fast path for [`call_value`] (avoids `Vec` allocation at depth 0).
 pub(crate) fn call_value_0(func: SteelVal) -> Result<SteelVal, SteelErr> {
     if let SteelVal::FuncV(native) = func {
