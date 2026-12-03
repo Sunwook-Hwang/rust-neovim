@@ -89,38 +89,11 @@ unsafe fn report(state: *mut State, message: *const u8) {
         pop(state, 1);
     }
 }
+use crate::script::lua_abi::ON_KEY_LUA_ROUNDTRIPS;
 pub use crate::script::lua_abi::dump_lua_hotpath_stats;
-use crate::script::lua_abi::{ON_KEY_LUA_ROUNDTRIPS, PCALL_DEBUG_LOOKUPS};
-static PCALL_HANDLER_STATE: std::sync::atomic::AtomicPtr<State> =
-    std::sync::atomic::AtomicPtr::new(ptr::null_mut());
-static PCALL_HANDLER_REF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static ON_KEY_LOOKUP_STATE: std::sync::atomic::AtomicPtr<State> =
     std::sync::atomic::AtomicPtr::new(ptr::null_mut());
 static ON_KEY_LOOKUP_REF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-
-/// Error-only `lua_pcall` message handler that resolves `_G.debug.traceback`
-/// lazily so the success path avoids two hashed global table lookups per call.
-///
-/// # Safety
-/// Invoked only by `lua_pcall` on error with the error object at stack index 1.
-unsafe extern "C-unwind" fn pcall_traceback_handler(state: *mut State) -> i32 {
-    PCALL_DEBUG_LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // SAFETY: `state` is the live Lua state from `lua_pcall`; stack index 1 holds the error.
-    unsafe {
-        lua_getfield(state, GLOBALS, c"debug".as_ptr().cast());
-        if lua_type(state, -1) == TABLE {
-            lua_getfield(state, -1, c"traceback".as_ptr().cast());
-            if lua_type(state, -1) == 6 {
-                lua_pushvalue(state, 1);
-                lua_pushinteger(state, 2);
-                lua_call(state, 2, 1);
-                return 1;
-            }
-        }
-        lua_pushvalue(state, 1);
-        1
-    }
-}
 
 #[inline]
 unsafe fn push_cached_cfunc(
@@ -154,12 +127,17 @@ unsafe fn push_cached_cfunc(
 unsafe fn pcall(state: *mut State, nargs: i32, mut nresults: i32) -> i32 {
     // SAFETY: caller guarantees `state` is live with `1 + nargs` values on top of stack.
     unsafe {
-        push_cached_cfunc(
-            state,
-            &PCALL_HANDLER_STATE,
-            &PCALL_HANDLER_REF,
-            pcall_traceback_handler,
-        );
+        // Like `nlua_pcall`: the message handler is `debug.traceback` as it is at entry.
+        // A non-table `debug` makes nvim raise "attempt to index"; that error cannot unwind
+        // through these Rust frames, so it becomes a nil handler instead.
+        lua_getfield(state, GLOBALS, c"debug".as_ptr().cast());
+        if lua_type(state, -1) == TABLE {
+            lua_getfield(state, -1, c"traceback".as_ptr().cast());
+            lua_remove(state, -2);
+        } else {
+            pop(state, 1);
+            lua_pushnil(state);
+        }
         lua_insert(state, -2 - nargs);
         let before = lua_gettop(state);
         let status = lua_pcall(state, nargs, nresults, -2 - nargs);

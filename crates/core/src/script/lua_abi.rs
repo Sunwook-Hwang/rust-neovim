@@ -25,19 +25,14 @@ pub static mut global_lstate: *mut State = ptr::null_mut();
 pub static mut in_fast_callback: i32 = 0;
 
 pub static ON_KEY_LUA_ROUNDTRIPS: AtomicU64 = AtomicU64::new(0);
-pub static PCALL_DEBUG_LOOKUPS: AtomicU64 = AtomicU64::new(0);
 
-/// Dump Lua hotpath counters (`on_key_roundtrips`, `pcall_debug_lookups`) if
+/// Dump Lua hotpath counters (`on_key_roundtrips`) if
 /// `RVI_LUA_HOTPATH_STATS_PATH` is set.
 pub fn dump_lua_hotpath_stats() {
     if let Ok(path) = std::env::var("RVI_LUA_HOTPATH_STATS_PATH")
         && !path.is_empty()
     {
         let on_key = ON_KEY_LUA_ROUNDTRIPS.load(CounterOrdering::Relaxed);
-        let pcall_dbg = PCALL_DEBUG_LOOKUPS.load(CounterOrdering::Relaxed);
-        let _ = std::fs::write(
-            &path,
-            format!("{{\"on_key_roundtrips\":{on_key},\"pcall_debug_lookups\":{pcall_dbg}}}\n"),
-        );
+        let _ = std::fs::write(&path, format!("{{\"on_key_roundtrips\":{on_key}}}\n"));
     }
 }
