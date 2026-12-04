@@ -93,7 +93,15 @@ pub fn active_count() -> usize {
 
 enum LineSpan {
     /// Unmodified contiguous lines from the backing file (`orig_start` is 0-based).
-    File { orig_start: u32, count: u32 },
+    /// `byte_start` / `byte_end` cache the exact file byte range `[orig_start, orig_start + count)`
+    /// (`u64::MAX` = uncomputed sentinel), so `find_offset` and `stream_write_range` skip full
+    /// `File` spans in O(1) without `pread` syscalls.
+    File {
+        orig_start: u32,
+        count: u32,
+        byte_start: u64,
+        byte_end: u64,
+    },
     /// CoW modified/inserted lines stored on the heap (each NUL-terminated).
     Owned(Vec<Box<[u8]>>),
 }
@@ -348,9 +356,12 @@ pub struct LargeFileStore {
 impl LargeFileStore {
     fn from_indexed(fnum: i32, idx: IndexedFile) -> Self {
         let mut spans = Vec::with_capacity(4);
+        let byte_end = idx.checkpoints.last().copied().unwrap_or(0);
         spans.push(LineSpan::File {
             orig_start: 0,
             count: idx.line_count as u32,
+            byte_start: 0,
+            byte_end,
         });
         // Match `ml_append_bulk_current` contract: trailing empty placeholder line N+1 that
         // `readfile` removes after handling any `tail`.
@@ -478,38 +489,59 @@ impl LargeFileStore {
         }
     }
 
+    fn make_file_span(
+        &self,
+        orig_start: u32,
+        count: u32,
+        known_start: Option<u64>,
+        known_end: Option<u64>,
+    ) -> LineSpan {
+        let byte_start = known_start
+            .filter(|&v| v != u64::MAX)
+            .or_else(|| self.orig_line_byte_offset(orig_start))
+            .unwrap_or(u64::MAX);
+        let byte_end = known_end
+            .filter(|&v| v != u64::MAX)
+            .or_else(|| self.orig_line_byte_offset(orig_start + count))
+            .unwrap_or(u64::MAX);
+        LineSpan::File {
+            orig_start,
+            count,
+            byte_start,
+            byte_end,
+        }
+    }
+
     fn replace_line(&mut self, lnum: i32, bytes_with_nul: &[u8]) {
         let Some((span_idx, off)) = self.locate(lnum) else {
             return;
         };
         let owned = make_nul_boxed(bytes_with_nul);
-        match &mut self.spans[span_idx] {
+        let file_info = match &mut self.spans[span_idx] {
             LineSpan::Owned(lines) => {
                 lines[off] = owned;
+                return;
             }
-            LineSpan::File { orig_start, count } => {
-                let orig = *orig_start;
-                let cnt = *count;
-                let before = off as u32;
-                let after = cnt - before - 1;
-                let mut replacement = Vec::with_capacity(3);
-                if before > 0 {
-                    replacement.push(LineSpan::File {
-                        orig_start: orig,
-                        count: before,
-                    });
-                }
-                replacement.push(LineSpan::Owned(vec![owned]));
-                if after > 0 {
-                    replacement.push(LineSpan::File {
-                        orig_start: orig + before + 1,
-                        count: after,
-                    });
-                }
-                self.spans.splice(span_idx..=span_idx, replacement);
-                self.coalesce_around(span_idx);
-            }
+            LineSpan::File {
+                orig_start,
+                count,
+                byte_start,
+                byte_end,
+            } => (*orig_start, *count, *byte_start, *byte_end),
+        };
+        let (orig, cnt, b_start, b_end) = file_info;
+        let before = off as u32;
+        let after = cnt - before - 1;
+        let mut replacement = Vec::with_capacity(3);
+        if before > 0 {
+            replacement.push(self.make_file_span(orig, before, Some(b_start), None));
         }
+        replacement.push(LineSpan::Owned(vec![owned]));
+        if after > 0 {
+            replacement.push(self.make_file_span(orig + before + 1, after, None, Some(b_end)));
+        }
+        self.spans.splice(span_idx..=span_idx, replacement);
+        self.coalesce_around(span_idx);
     }
 
     fn shift_marked_insert(&mut self, after_lnum: i32) {
@@ -547,33 +579,33 @@ impl LargeFileStore {
             return;
         };
         let insert_at = off + 1;
-        match &mut self.spans[span_idx] {
+        let (orig, cnt, b_start, b_end) = match &mut self.spans[span_idx] {
             LineSpan::Owned(v) => {
                 v.insert(insert_at, owned);
+                self.total_lines += 1;
+                self.shift_marked_insert(after_lnum);
+                return;
             }
-            LineSpan::File { orig_start, count } => {
-                let orig = *orig_start;
-                let cnt = *count;
-                let before = insert_at as u32;
-                let after = cnt - before;
-                let mut replacement = Vec::with_capacity(3);
-                if before > 0 {
-                    replacement.push(LineSpan::File {
-                        orig_start: orig,
-                        count: before,
-                    });
-                }
-                replacement.push(LineSpan::Owned(vec![owned]));
-                if after > 0 {
-                    replacement.push(LineSpan::File {
-                        orig_start: orig + before,
-                        count: after,
-                    });
-                }
-                self.spans.splice(span_idx..=span_idx, replacement);
-                self.coalesce_around(span_idx);
-            }
+            LineSpan::File {
+                orig_start,
+                count,
+                byte_start,
+                byte_end,
+            } => (*orig_start, *count, *byte_start, *byte_end),
+        };
+        let before = insert_at as u32;
+        let after = cnt - before;
+        let split_off = self.orig_line_byte_offset(orig + before);
+        let mut replacement = Vec::with_capacity(3);
+        if before > 0 {
+            replacement.push(self.make_file_span(orig, before, Some(b_start), split_off));
         }
+        replacement.push(LineSpan::Owned(vec![owned]));
+        if after > 0 {
+            replacement.push(self.make_file_span(orig + before, after, split_off, Some(b_end)));
+        }
+        self.spans.splice(span_idx..=span_idx, replacement);
+        self.coalesce_around(span_idx);
         self.total_lines += 1;
         self.shift_marked_insert(after_lnum);
     }
@@ -600,33 +632,34 @@ impl LargeFileStore {
             if take == sp_len {
                 self.spans.remove(idx);
             } else {
-                match &mut self.spans[idx] {
+                let file_info = match &mut self.spans[idx] {
                     LineSpan::Owned(v) => {
                         v.drain(off as usize..(off + take) as usize);
                         idx += 1;
+                        None
                     }
-                    LineSpan::File { orig_start, count } => {
-                        let orig = *orig_start;
-                        let cnt = *count;
-                        let after = cnt - off - take;
-                        if off == 0 {
-                            *orig_start = orig + take;
-                            *count = after;
-                            idx += 1;
-                        } else if after == 0 {
-                            *count = off;
-                            idx += 1;
-                        } else {
-                            *count = off;
-                            self.spans.insert(
-                                idx + 1,
-                                LineSpan::File {
-                                    orig_start: orig + off + take,
-                                    count: after,
-                                },
-                            );
-                            idx += 2;
-                        }
+                    LineSpan::File {
+                        orig_start,
+                        count,
+                        byte_start,
+                        byte_end,
+                    } => Some((*orig_start, *count, *byte_start, *byte_end)),
+                };
+                if let Some((orig, cnt, b_start, b_end)) = file_info {
+                    let after = cnt - off - take;
+                    if off == 0 {
+                        self.spans[idx] =
+                            self.make_file_span(orig + take, after, None, Some(b_end));
+                        idx += 1;
+                    } else if after == 0 {
+                        self.spans[idx] = self.make_file_span(orig, off, Some(b_start), None);
+                        idx += 1;
+                    } else {
+                        self.spans[idx] = self.make_file_span(orig, off, Some(b_start), None);
+                        let right =
+                            self.make_file_span(orig + off + take, after, None, Some(b_end));
+                        self.spans.insert(idx + 1, right);
+                        idx += 2;
                     }
                 }
             }
@@ -688,6 +721,12 @@ impl LargeFileStore {
         let start_off = *self.checkpoints.get(block_idx)?;
         if rem == 0 {
             return Some(start_off);
+        }
+        if !self.is_dos
+            && let Some(slot) = self.cache.iter().find(|s| s.block_idx == block_idx as u32)
+            && let Some(&(s, _)) = slot.lines.get(rem)
+        {
+            return Some(start_off + u64::from(s));
         }
         let end_off = *self.checkpoints.get(block_idx + 1)?;
         let raw_len = end_off.checked_sub(start_off)? as usize;
@@ -755,9 +794,22 @@ impl LargeFileStore {
             let drop_eol = omit_last_eol && is_final_piece;
 
             match sp {
-                LineSpan::File { orig_start, .. } => {
-                    let b_start = self.orig_line_byte_offset(orig_start + sub_lo)?;
-                    let mut b_end = self.orig_line_byte_offset(orig_start + sub_hi)?;
+                LineSpan::File {
+                    orig_start,
+                    count,
+                    byte_start,
+                    byte_end,
+                } => {
+                    let b_start = if sub_lo == 0 && *byte_start != u64::MAX {
+                        *byte_start
+                    } else {
+                        self.orig_line_byte_offset(orig_start + sub_lo)?
+                    };
+                    let mut b_end = if sub_hi == *count && *byte_end != u64::MAX {
+                        *byte_end
+                    } else {
+                        self.orig_line_byte_offset(orig_start + sub_hi)?
+                    };
                     if b_end < b_start {
                         return None;
                     }
@@ -920,11 +972,24 @@ impl LargeFileStore {
                 }
                 let take = rem.min(sp.len());
                 match sp {
-                    LineSpan::File { orig_start, .. } => {
-                        let Some(b0) = self.orig_line_byte_offset(*orig_start) else {
+                    LineSpan::File {
+                        orig_start,
+                        count,
+                        byte_start,
+                        byte_end,
+                    } => {
+                        let b0 = if *byte_start != u64::MAX {
+                            *byte_start
+                        } else if let Some(v) = self.orig_line_byte_offset(*orig_start) {
+                            v
+                        } else {
                             return -1;
                         };
-                        let Some(b1) = self.orig_line_byte_offset(*orig_start + take) else {
+                        let b1 = if take == *count && *byte_end != u64::MAX {
+                            *byte_end
+                        } else if let Some(v) = self.orig_line_byte_offset(*orig_start + take) {
+                            v
+                        } else {
                             return -1;
                         };
                         size += (b1 - b0) as i64 + i64::from(take) * eol_delta;
@@ -966,11 +1031,24 @@ impl LargeFileStore {
                 continue;
             }
             match sp {
-                LineSpan::File { orig_start, .. } => {
-                    let Some(b0) = self.orig_line_byte_offset(*orig_start) else {
+                LineSpan::File {
+                    orig_start,
+                    byte_start,
+                    byte_end,
+                    ..
+                } => {
+                    let b0 = if *byte_start != u64::MAX {
+                        *byte_start
+                    } else if let Some(v) = self.orig_line_byte_offset(*orig_start) {
+                        v
+                    } else {
                         return -1;
                     };
-                    let Some(b1) = self.orig_line_byte_offset(*orig_start + sp_len) else {
+                    let b1 = if *byte_end != u64::MAX {
+                        *byte_end
+                    } else if let Some(v) = self.orig_line_byte_offset(*orig_start + sp_len) {
+                        v
+                    } else {
                         return -1;
                     };
                     let sp_bytes = (b1 - b0) as i64 + i64::from(sp_len) * eol_delta;
