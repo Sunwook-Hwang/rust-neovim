@@ -276,3 +276,159 @@ pub fn write_lua_modules_rs(out_dir: &Path, entries: &[(String, Vec<u8>)]) {
     code.push_str("]);\n");
     fs::write(out_dir.join("lua_modules.rs"), code).expect("write lua_modules.rs");
 }
+
+/// Discovers hot `$VIMRUNTIME` Lua stdlib & startup files (`filetype.lua`, `plugin/*.lua`,
+/// `lua/vim/diagnostic.lua`, `lua/vim/lsp*.lua`, `lua/vim/treesitter*.lua`, `lua/vim/filetype/*.lua`,
+/// and core `lua/vim/*.lua` helpers) as `(rel_path, full_path)` sorted by `rel_path`.
+#[allow(dead_code)]
+pub fn discover_embedded_stdlib_modules(runtime_dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut modules: Vec<(String, PathBuf)> = Vec::new();
+    let add_file = |modules: &mut Vec<(String, PathBuf)>, rel: &str| {
+        let full = runtime_dir.join(rel);
+        if full.is_file() {
+            modules.push((rel.to_owned(), full));
+        }
+    };
+    let add_dir = |modules: &mut Vec<(String, PathBuf)>, rel_dir: &str| {
+        let dir = runtime_dir.join(rel_dir);
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for entry in rd.filter_map(Result::ok) {
+                let p = entry.path();
+                if p.is_file()
+                    && p.extension().is_some_and(|e| e == "lua")
+                    && let Some(fname) = p.file_name().and_then(|s| s.to_str())
+                {
+                    modules.push((format!("{rel_dir}/{fname}"), p));
+                }
+            }
+        }
+    };
+
+    add_file(&mut modules, "filetype.lua");
+    add_dir(&mut modules, "plugin");
+    for name in [
+        "diagnostic.lua",
+        "lsp.lua",
+        "treesitter.lua",
+        "hl.lua",
+        "ui.lua",
+        "uri.lua",
+        "glob.lua",
+        "iter.lua",
+        "version.lua",
+        "snippet.lua",
+        "re.lua",
+        "provider.lua",
+        "net.lua",
+        "func.lua",
+    ] {
+        add_file(&mut modules, &format!("lua/vim/{name}"));
+    }
+    add_dir(&mut modules, "lua/vim/lsp");
+    add_dir(&mut modules, "lua/vim/treesitter");
+    add_dir(&mut modules, "lua/vim/filetype");
+
+    modules.sort_by(|a, b| a.0.cmp(&b.0));
+    modules.dedup_by(|a, b| a.0 == b.0);
+    modules
+}
+
+#[allow(dead_code)]
+pub type StdlibModuleEntry = (String, usize, Vec<u8>);
+
+/// Pre-compiles hot `$VIMRUNTIME` Lua modules into LuaJIT bytecode blobs along with
+/// their exact on-disk source lengths (used at runtime to detect any local disk edit).
+/// Returns an empty list if `luajit` is unavailable.
+#[allow(dead_code)]
+pub fn load_embedded_stdlib_modules(runtime_dir: &Path) -> (Vec<StdlibModuleEntry>, Vec<PathBuf>) {
+    let discovered = discover_embedded_stdlib_modules(runtime_dir);
+    let mut watched = Vec::with_capacity(discovered.len() + 5);
+    for d in [
+        "plugin",
+        "lua/vim/lsp",
+        "lua/vim/treesitter",
+        "lua/vim/filetype",
+    ] {
+        let p = runtime_dir.join(d);
+        if p.is_dir() {
+            watched.push(p);
+        }
+    }
+    for (_, path) in &discovered {
+        watched.push(path.clone());
+    }
+    let Some(luajit) = find_luajit() else {
+        return (Vec::new(), watched);
+    };
+    watched.push(luajit.clone());
+    let src_lens: Vec<usize> = discovered
+        .iter()
+        .map(|(_, p)| {
+            fs::metadata(p)
+                .unwrap_or_else(|e| panic!("stat Lua stdlib {}: {e}", p.display()))
+                .len() as usize
+        })
+        .collect();
+    let compile_inputs: Vec<(String, PathBuf)> = discovered
+        .iter()
+        .map(|(rel, path)| {
+            let chunk_key = rel
+                .strip_prefix("lua/")
+                .unwrap_or(rel)
+                .strip_suffix(".lua")
+                .unwrap_or(rel)
+                .replace('/', ".");
+            (chunk_key, path.clone())
+        })
+        .collect();
+    let compiled =
+        compile_lua_modules_with_luajit(&luajit, &compile_inputs).unwrap_or_else(|e| panic!("{e}"));
+    let entries = discovered
+        .into_iter()
+        .zip(src_lens)
+        .zip(compiled)
+        .map(|(((rel, _), src_len), (_, mut blob))| {
+            // Strip the trailing NUL added by compile_lua_modules_with_luajit; luaL_loadbuffer
+            // takes an explicit byte length.
+            if blob.last() == Some(&0) {
+                blob.pop();
+            }
+            (rel, src_len, blob)
+        })
+        .collect();
+    (entries, watched)
+}
+
+/// Writes `stdlib_module_{i}.bin` blobs and `embedded_stdlib.rs` into `out_dir`.
+#[allow(dead_code)]
+pub fn write_embedded_stdlib_rs(out_dir: &Path, entries: &[StdlibModuleEntry]) {
+    let mut code = String::new();
+    code.push_str(
+        "pub(crate) struct EmbeddedStdlibEntry {\n\
+         \x20   pub(crate) rel_path: &'static str,\n\
+         \x20   pub(crate) src_len: usize,\n\
+         \x20   pub(crate) bytecode: &'static [u8],\n\
+         }\n",
+    );
+    for (i, (_, _, bytes)) in entries.iter().enumerate() {
+        let file = out_dir.join(format!("stdlib_module_{i}.bin"));
+        fs::write(&file, bytes).expect("write stdlib bytecode blob");
+        writeln!(
+            code,
+            "static STDLIB_MOD_{i}: [u8; {}] = *include_bytes!({:?});",
+            bytes.len(),
+            file.display().to_string()
+        )
+        .unwrap();
+    }
+    code.push_str("pub(crate) static EMBEDDED_STDLIB: &[EmbeddedStdlibEntry] = &[\n");
+    for (i, (rel, src_len, _)) in entries.iter().enumerate() {
+        writeln!(
+            code,
+            "    EmbeddedStdlibEntry {{ rel_path: {rel:?}, src_len: {src_len}, bytecode: &STDLIB_MOD_{i} }},",
+        )
+        .unwrap();
+    }
+    code.push_str("];\n");
+    fs::write(out_dir.join("embedded_stdlib.rs"), code).expect("write embedded_stdlib.rs");
+}

@@ -87,6 +87,20 @@ fn main() {
     };
     build_codegen::lua_modules::write_lua_modules_rs(&out_dir, &entries);
 
+    // 1b. embedded_stdlib.rs (WS-C pre-compiled hot $VIMRUNTIME Lua bytecode)
+    let runtime_dir = manifest_dir.join("../../runtime");
+    let stdlib_entries = if runtime_dir.is_dir() {
+        let (stdlib_entries, stdlib_watched) =
+            build_codegen::lua_modules::load_embedded_stdlib_modules(&runtime_dir);
+        for path in stdlib_watched {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        stdlib_entries
+    } else {
+        Vec::new()
+    };
+    build_codegen::lua_modules::write_embedded_stdlib_rs(&out_dir, &stdlib_entries);
+
     // 2. lua_api_bindings.rs
     let api_dir = upstream_neovim_dir().join("src/nvim/api");
     if api_dir.is_dir() {

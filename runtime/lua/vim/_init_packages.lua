@@ -18,6 +18,13 @@ function vim._load_package(name)
   local paths = { 'lua/' .. basename .. '.lua', 'lua/' .. basename .. '/init.lua' }
   local found = vim.api.nvim__get_runtime(paths, false, { is_lua = true })
   if #found > 0 then
+    local rvim_load = vim.rvim and vim.rvim.load_embedded_stdlib
+    if rvim_load then
+      local ef = rvim_load(found[1])
+      if ef then
+        return ef
+      end
+    end
     local f, err = loadfile(found[1])
     return f or error(err)
   end

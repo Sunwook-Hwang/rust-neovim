@@ -1076,13 +1076,102 @@ runtime!(reovim_lua_require,(h,state:*mut State)->i32,{
     if status == 0 { 1 } else { lua_error(state) }
 });
 
+mod embedded_stdlib {
+    include!(concat!(env!("OUT_DIR"), "/embedded_stdlib.rs"));
+}
+
+unsafe fn try_load_embedded_stdlib(state: *mut State, path_bytes: &[u8]) -> bool {
+    // SAFETY: Caller supplies a live Lua state and valid path bytes.
+    unsafe {
+        if embedded_stdlib::EMBEDDED_STDLIB.is_empty()
+            || *(&raw const crate::startup::globals_retired::nlua_disable_preload).cast::<bool>()
+        {
+            return false;
+        }
+        let Ok(path_str) = core::str::from_utf8(path_bytes) else {
+            return false;
+        };
+        let rt_ptr = retired::os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast());
+        if rt_ptr.is_null() {
+            return false;
+        }
+        let Ok(rt_raw) = std::ffi::CStr::from_ptr(rt_ptr.cast()).to_str() else {
+            return false;
+        };
+        let rt_str = rt_raw.trim_end_matches('/');
+        if rt_str.is_empty() || !path_str.starts_with(rt_str) {
+            return false;
+        }
+        let rest = &path_str[rt_str.len()..];
+        if !rest.starts_with('/') {
+            return false;
+        }
+        let rel = rest.trim_start_matches('/');
+        let Ok(idx) = embedded_stdlib::EMBEDDED_STDLIB.binary_search_by_key(&rel, |e| e.rel_path)
+        else {
+            return false;
+        };
+        let entry = &embedded_stdlib::EMBEDDED_STDLIB[idx];
+        let Ok(meta) = std::fs::metadata(path_str) else {
+            return false;
+        };
+        if meta.len() as usize != entry.src_len {
+            return false;
+        }
+        let mut chunk_name = Vec::with_capacity(path_bytes.len() + 2);
+        chunk_name.push(b'@');
+        chunk_name.extend_from_slice(path_bytes);
+        chunk_name.push(0);
+        if luaL_loadbuffer(
+            state,
+            entry.bytecode.as_ptr().cast(),
+            entry.bytecode.len(),
+            chunk_name.as_ptr().cast(),
+        ) != 0
+        {
+            pop(state, 1);
+            return false;
+        }
+        true
+    }
+}
+
+unsafe extern "C-unwind" fn rvim_load_embedded_stdlib(state: *mut State) -> i32 {
+    // SAFETY: Caller passes `(path: string)` from Lua.
+    unsafe {
+        let mut len = 0usize;
+        let ptr = lua_tolstring(state, 1, &mut len);
+        if ptr.is_null() || len == 0 {
+            return 0;
+        }
+        let path_bytes = core::slice::from_raw_parts(ptr.cast::<u8>(), len);
+        if try_load_embedded_stdlib(state, path_bytes) {
+            1
+        } else {
+            0
+        }
+    }
+}
+
 #[repr(C, align(16))]
 struct StreamStorage([core::mem::MaybeUninit<u8>; 256]);
 runtime!(reovim_lua_exec_file,(h,path:*const u8)->bool,{
     entry_trace::record_cstr("nlua_exec_file", path);
     let state = ensure_global_lstate();
     let allocator = super::allocator_host();
-    if std::ffi::CStr::from_ptr(path.cast()).to_bytes() != b"-" {
+    let path_bytes = std::ffi::CStr::from_ptr(path.cast()).to_bytes();
+    if path_bytes != b"-" && try_load_embedded_stdlib(state, path_bytes) {
+        if pcall(state, 0, 0) != 0 {
+            reovim_lua_error(
+                state,
+                retired::reovim_lua_translate(c"E5113: Lua chunk: %.*s".as_ptr().cast()),
+                h,
+            );
+            return false;
+        }
+        return true;
+    }
+    if path_bytes != b"-" {
         lua_getfield(state, GLOBALS, c"loadfile".as_ptr().cast());
         lua_pushstring(state, path);
     } else {
@@ -1841,6 +1930,16 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
     crate::lua::rvim_explorer::register_on_vim(state);
     crate::lua::rvim_whichkey::register_on_vim(state);
     super::treesitter::highlight::register_on_vim(state);
+    lua_getfield(state, -1, c"rvim".as_ptr().cast());
+    if lua_type(state, -1) == TABLE {
+        register_function(
+            state,
+            -2,
+            c"load_embedded_stdlib".as_ptr().cast(),
+            rvim_load_embedded_stdlib,
+        );
+    }
+    pop(state, 1);
     lua_setfield(state, GLOBALS, c"vim".as_ptr().cast());
     reovim_lua_init_packages(state, false, h)
 });
