@@ -533,20 +533,48 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     let new_len = out_buf.len();
                     out_buf.push(0);
                     if line > undo_saved_until {
-                        let ok = if consecutive_matches >= 4
+                        let ok = if time == 0
+                            && consecutive_matches >= 4
                             && !crate::storage::memline::reovim_ml_has_update_listeners(*r.buffer())
                         {
                             let max_end = line2.min(lines(r));
-                            let chunk = (max_end - line + 1).clamp(1, 4096);
-                            let res = crate::storage::undo::reovim_undo_save_sub_range(
-                                line,
-                                chunk,
-                                (*change).undo(),
-                            );
-                            if res == 1 {
-                                undo_saved_until = line + chunk - 1;
+                            let max_chunk = (max_end - line + 1).clamp(1, 4096);
+                            // Only pre-save the contiguous run of lines that actually match so
+                            // unmodified trailing lines never pollute the undo entry ('] mark,
+                            // change count, on_lines).
+                            let mut chunk = 1i32;
+                            while chunk < max_chunk {
+                                let (p_raw, p_len_i32) =
+                                    crate::storage::memline::ml_get_with_length(
+                                        *r.buffer(),
+                                        line + chunk,
+                                        ml,
+                                    );
+                                let p_len = p_len_i32.max(0) as usize;
+                                let p_bytes = core::slice::from_raw_parts(p_raw, p_len);
+                                if find_next(p_raw, p_bytes, 0).is_none() {
+                                    break;
+                                }
+                                chunk += 1;
                             }
-                            res
+                            if chunk > 1 {
+                                let res = crate::storage::undo::reovim_undo_save_sub_range(
+                                    line,
+                                    chunk,
+                                    (*change).undo(),
+                                );
+                                if res == 1 {
+                                    undo_saved_until = line + chunk - 1;
+                                }
+                                res
+                            } else {
+                                crate::storage::undo::reovim_undo_save_range(
+                                    line,
+                                    1,
+                                    0,
+                                    (*change).undo(),
+                                )
+                            }
                         } else {
                             crate::storage::undo::reovim_undo_save_range(
                                 line,
