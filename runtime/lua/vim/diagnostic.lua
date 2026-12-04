@@ -3028,6 +3028,7 @@ local CHUNK_BATCH_LINES = 64
 local orig_builtin_handlers ---@type table<string, table>?
 local show_gen = {} ---@type table<integer, table<integer, integer>>
 local pending_chunk_show = {} ---@type table<integer, table<integer, table>>
+local pending_rust_show = {} ---@type table<integer, table<integer, table>>
 local chunk_scroll_au_installed = false
 
 local function cancel_chunk_show(bufnr, namespace)
@@ -3042,6 +3043,13 @@ local function cancel_chunk_show(bufnr, namespace)
     bp[namespace] = nil
     if next(bp) == nil then
       pending_chunk_show[bufnr] = nil
+    end
+  end
+  local br = pending_rust_show[bufnr]
+  if br then
+    br[namespace] = nil
+    if next(br) == nil then
+      pending_rust_show[bufnr] = nil
     end
   end
   return bg[namespace]
@@ -3090,13 +3098,127 @@ local function apply_chunk_handlers(namespace, bufnr, chunk, active_handlers, op
   end
 end
 
+local function severity_mask_for_filter(sev_opt)
+  if not sev_opt then
+    return 30 -- bits 1..4 (0b11110)
+  end
+  local pred = severity_predicate(sev_opt)
+  local mask = 0
+  for sev = 1, 4 do
+    if pred(sev) then
+      mask = bit.bor(mask, bit.lshift(1, sev))
+    end
+  end
+  return mask
+end
+
+local function build_rust_show_cfg(namespace, bufnr, opts_res, want_ul, want_signs)
+  local ns = M.get_namespace(namespace)
+  local cfg = {}
+  if want_ul then
+    if not ns.user_data.underline_ns then
+      ns.user_data.underline_ns =
+        api.nvim_create_namespace(string.format('nvim.%s.diagnostic.underline', ns.name))
+    end
+    local get_prio = severity_to_extmark_priority(vim.hl.priorities.diagnostics, opts_res)
+    local ul_hl = {}
+    local ul_prio = {}
+    for sev = 1, 4 do
+      ul_hl[sev] = underline_highlight_map[sev] or ''
+      ul_prio[sev] = get_prio(sev)
+    end
+    cfg.ul_ns = ns.user_data.underline_ns
+    cfg.ul_sev_mask = severity_mask_for_filter(
+      type(opts_res.underline) == 'table' and opts_res.underline.severity or nil
+    )
+    cfg.ul_hl = ul_hl
+    cfg.ul_prio = ul_prio
+  end
+  if want_signs then
+    if not ns.user_data.sign_ns then
+      ns.user_data.sign_ns =
+        api.nvim_create_namespace(string.format('nvim.%s.diagnostic.signs', ns.name))
+    end
+    local sign_opts = type(opts_res.signs) == 'table' and opts_res.signs or {}
+    local base_prio = sign_opts.priority or 10
+    local get_prio = severity_to_extmark_priority(base_prio, opts_res)
+    local text_map = {}
+    for k in pairs(M.severity) do
+      if sign_opts.text and sign_opts.text[k] then
+        text_map[k] = sign_opts.text[k]
+      elseif type(k) == 'string' and not text_map[k] then
+        text_map[k] = k:sub(1, 1):upper()
+      end
+    end
+    local numhl = sign_opts.numhl or {}
+    local linehl = sign_opts.linehl or {}
+    local sign_text = {}
+    local sign_hl = {}
+    local sign_numhl = {}
+    local sign_linehl = {}
+    local sign_prio = {}
+    for sev = 1, 4 do
+      sign_text[sev] = text_map[sev] or text_map[M.severity[sev]] or 'U'
+      sign_hl[sev] = sign_highlight_map[sev] or ''
+      sign_numhl[sev] = numhl[sev] or ''
+      sign_linehl[sev] = linehl[sev] or ''
+      sign_prio[sev] = get_prio(sev)
+    end
+    cfg.sign_ns = ns.user_data.sign_ns
+    cfg.sign_sev_mask = severity_mask_for_filter(sign_opts.severity)
+    cfg.sign_text = sign_text
+    cfg.sign_hl = sign_hl
+    cfg.sign_numhl = sign_numhl
+    cfg.sign_linehl = sign_linehl
+    cfg.sign_prio = sign_prio
+  end
+  return cfg
+end
+
+local function flush_rust_show_ranges(bufnr, ranges)
+  local br = pending_rust_show[bufnr]
+  if not br then
+    return
+  end
+  for namespace, job in pairs(br) do
+    local bg = show_gen[bufnr]
+    if not bg or bg[namespace] ~= job.gen then
+      br[namespace] = nil
+    else
+      rvim_diag.diag_show_bulk(
+        bufnr,
+        namespace,
+        job.rust_cfg,
+        3,
+        job.cursor_idx,
+        0,
+        ranges,
+        job.flushed_ranges
+      )
+      for i = 1, #ranges do
+        job.flushed_ranges[#job.flushed_ranges + 1] = ranges[i]
+      end
+    end
+  end
+  if next(br) == nil then
+    pending_rust_show[bufnr] = nil
+  end
+end
+
 local function flush_visible_pending_for_buf(bufnr)
   local bp = pending_chunk_show[bufnr]
-  if not bp or not api.nvim_buf_is_valid(bufnr) then
+  local br = pending_rust_show[bufnr]
+  if (not bp and not br) or not api.nvim_buf_is_valid(bufnr) then
     return
   end
   local ranges = collect_buf_viewport_ranges(bufnr)
   if #ranges == 0 then
+    return
+  end
+  if br then
+    flush_rust_show_ranges(bufnr, ranges)
+  end
+  if not bp then
     return
   end
   for namespace, job in pairs(bp) do
@@ -3138,7 +3260,7 @@ local function ensure_chunk_scroll_autocmd()
     group = api.nvim_create_augroup('nvim.diagnostic.chunk_show', { clear = true }),
     callback = function()
       local bufnr = api.nvim_get_current_buf()
-      if pending_chunk_show[bufnr] then
+      if pending_chunk_show[bufnr] or pending_rust_show[bufnr] then
         flush_visible_pending_for_buf(bufnr)
       end
     end,
@@ -3147,10 +3269,17 @@ local function ensure_chunk_scroll_autocmd()
   api.nvim_set_decoration_provider(chunk_decor_ns, {
     on_win = function(_, _, bufnr, topline, botline)
       local bp = pending_chunk_show[bufnr]
-      if not bp then
+      local br = pending_rust_show[bufnr]
+      if not bp and not br then
         return false
       end
       local ranges = { { math.max(0, topline - CHUNK_VIEWPORT_MARGIN), botline + CHUNK_VIEWPORT_MARGIN } }
+      if br then
+        flush_rust_show_ranges(bufnr, ranges)
+      end
+      if not bp then
+        return false
+      end
       for namespace, job in pairs(bp) do
         local bg = show_gen[bufnr]
         if not bg or bg[namespace] ~= job.gen then
@@ -3193,6 +3322,44 @@ local function schedule_chunk_slice(bufnr, namespace, job)
         bp[namespace] = nil
         if next(bp) == nil then
           pending_chunk_show[bufnr] = nil
+        end
+      end
+      return
+    end
+    if job.rust_bulk then
+      local ok, done, next_idx = rvim_diag.diag_show_bulk(
+        bufnr,
+        namespace,
+        job.rust_cfg,
+        2,
+        job.cursor_idx,
+        CHUNK_SLICE_BUDGET_NS,
+        job.flushed_ranges
+      )
+      if not ok then
+        local br = pending_rust_show[bufnr]
+        if br and br[namespace] == job then
+          br[namespace] = nil
+          if next(br) == nil then
+            pending_rust_show[bufnr] = nil
+          end
+        end
+        local prev_sync = vim.g._diag_sync_apply
+        vim.g._diag_sync_apply = true
+        pcall(M.show, namespace, bufnr, nil, job.opts_res)
+        vim.g._diag_sync_apply = prev_sync
+        return
+      end
+      job.cursor_idx = next_idx
+      if not done then
+        schedule_chunk_slice(bufnr, namespace, job)
+      else
+        local br = pending_rust_show[bufnr]
+        if br and br[namespace] == job then
+          br[namespace] = nil
+          if next(br) == nil then
+            pending_rust_show[bufnr] = nil
+          end
         end
       end
       return
@@ -3331,24 +3498,20 @@ function M.show(namespace, bufnr, diagnostics, opts)
     return
   end
 
-  M.hide(namespace, bufnr)
-
+  local resolved_bufnr = vim._resolve_bufnr(bufnr)
+  local has_diags
   if diagnostics then
-    if vim.tbl_isempty(diagnostics) then
-      return
-    end
+    has_diags = not vim.tbl_isempty(diagnostics)
+  elseif rvim_diag then
+    has_diags = rvim_diag.diag_has(resolved_bufnr, namespace)
   else
-    local resolved_bufnr = vim._resolve_bufnr(bufnr)
-    if rvim_diag then
-      if not rvim_diag.diag_has(resolved_bufnr, namespace) then
-        return
-      end
-    else
-      local cached = diagnostic_cache[resolved_bufnr][namespace]
-      if not cached or vim.tbl_isempty(cached) then
-        return
-      end
-    end
+    local cached = diagnostic_cache[resolved_bufnr][namespace]
+    has_diags = cached ~= nil and not vim.tbl_isempty(cached)
+  end
+
+  if not has_diags then
+    M.hide(namespace, bufnr)
+    return
   end
 
   local opts_res = get_resolved_options(opts, namespace, bufnr)
@@ -3360,6 +3523,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
     end
   end
   if not has_handler then
+    M.hide(namespace, bufnr)
     if opts_res.update_in_insert then
       clear_scheduled_display(namespace, bufnr)
       return
@@ -3373,9 +3537,128 @@ function M.show(namespace, bufnr, diagnostics, opts)
   else
     local mode = api.nvim_get_mode()
     if mode.mode:sub(1, 1) == 'i' then
+      M.hide(namespace, bufnr)
       schedule_display(namespace, bufnr, opts_res)
       return
     end
+  end
+
+  if not orig_builtin_handlers then
+    orig_builtin_handlers = {
+      signs = M.handlers.signs,
+      underline = M.handlers.underline,
+      virtual_text = M.handlers.virtual_text,
+    }
+  end
+
+  local rust_handled = nil
+  local did_hide = false
+  if
+    diagnostics == nil
+    and rvim_diag
+    and rvim_diag.diag_show_bulk
+    and api.nvim_buf_is_loaded(resolved_bufnr)
+    and api.nvim_buf_set_extmark == orig_set_extmark
+    and api.nvim_buf_get_lines == orig_get_lines
+    and vim.hl.range == orig_hl_range
+  then
+    local want_ul = opts_res.underline
+      and M.handlers.underline
+      and M.handlers.underline == orig_builtin_handlers.underline
+    local want_signs = opts_res.signs
+      and M.handlers.signs
+      and M.handlers.signs == orig_builtin_handlers.signs
+    if want_ul or want_signs then
+      local has_other = false
+      for handler_name, handler in pairs(M.handlers) do
+        if handler.show and opts_res[handler_name] then
+          if
+            not (want_ul and handler_name == 'underline')
+            and not (want_signs and handler_name == 'signs')
+          then
+            has_other = true
+            break
+          end
+        end
+      end
+      -- Hide any non-Rust handlers (e.g. virtual_text or custom handlers) synchronously.
+      -- Rust `diag_show_bulk` itself clears `underline_ns` and `sign_ns` (viewport-first + sliced).
+      cancel_chunk_show(resolved_bufnr, namespace)
+      for handler_name, handler in pairs(M.handlers) do
+        if
+          handler.hide
+          and not (want_ul and handler_name == 'underline')
+          and not (want_signs and handler_name == 'signs')
+        then
+          handler.hide(namespace, resolved_bufnr)
+        end
+      end
+      local ns_obj = M.get_namespace(namespace)
+      if want_ul then
+        cleanup_show_autocmd('underline_show_autocmd', ns_obj)
+      end
+      if want_signs then
+        cleanup_show_autocmd('sign_show_autocmd', ns_obj)
+      end
+      did_hide = true
+
+      local rust_cfg = build_rust_show_cfg(namespace, resolved_bufnr, opts_res, want_ul, want_signs)
+      local ranges = (not vim.g._diag_sync_apply) and collect_buf_viewport_ranges(resolved_bufnr)
+        or {}
+      local use_vp = #ranges > 0
+      local mode = use_vp and 1 or 0
+      local ok, done, next_idx, has_offscreen = rvim_diag.diag_show_bulk(
+        resolved_bufnr,
+        namespace,
+        rust_cfg,
+        mode,
+        0,
+        CHUNK_SLICE_BUDGET_NS,
+        ranges
+      )
+      if ok then
+        local rust_gen = nil
+        if not done and has_offscreen then
+          rust_gen = cancel_chunk_show(resolved_bufnr, namespace)
+          local flushed = {}
+          for i = 1, #ranges do
+            flushed[i] = ranges[i]
+          end
+          local job = {
+            gen = rust_gen,
+            rust_bulk = true,
+            rust_cfg = rust_cfg,
+            cursor_idx = next_idx,
+            flushed_ranges = flushed,
+            opts_res = opts_res,
+          }
+          local br = pending_rust_show[resolved_bufnr]
+          if not br then
+            br = {}
+            pending_rust_show[resolved_bufnr] = br
+          end
+          br[namespace] = job
+          ensure_chunk_scroll_autocmd()
+          schedule_chunk_slice(resolved_bufnr, namespace, job)
+        end
+        if not has_other then
+          return
+        end
+        rust_handled = { underline = want_ul, signs = want_signs, gen = rust_gen }
+      else
+        -- Fallback to full Lua path: clear underline/signs namespaces before falling through.
+        if want_ul and M.handlers.underline.hide then
+          M.handlers.underline.hide(namespace, resolved_bufnr)
+        end
+        if want_signs and M.handlers.signs.hide then
+          M.handlers.signs.hide(namespace, resolved_bufnr)
+        end
+      end
+    end
+  end
+
+  if not did_hide then
+    M.hide(namespace, bufnr)
   end
 
   diagnostics = diagnostics or get_diagnostics(bufnr, { namespace = namespace }, true)
@@ -3396,15 +3679,6 @@ function M.show(namespace, bufnr, diagnostics, opts)
     end
   end
 
-  if not orig_builtin_handlers then
-    orig_builtin_handlers = {
-      signs = M.handlers.signs,
-      underline = M.handlers.underline,
-      virtual_text = M.handlers.virtual_text,
-    }
-  end
-
-  local resolved_bufnr = vim._resolve_bufnr(bufnr)
   local can_chunk = #diagnostics > CHUNK_SHOW_THRESHOLD
     and not vim.g._diag_sync_apply
     and api.nvim_buf_is_loaded(resolved_bufnr)
@@ -3413,7 +3687,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
   local active_builtin = {}
   local active_custom = {}
   for handler_name, handler in pairs(M.handlers) do
-    if handler.show and opts_res[handler_name] then
+    if handler.show and opts_res[handler_name] and not (rust_handled and rust_handled[handler_name]) then
       if
         can_chunk
         and orig_builtin_handlers[handler_name] == handler
@@ -3461,7 +3735,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
       end
       apply_chunk_handlers(namespace, resolved_bufnr, vis_chunk, active_builtin, opts_res)
       if #off_lines > 0 then
-        local gen = cancel_chunk_show(resolved_bufnr, namespace)
+        local gen = (rust_handled and rust_handled.gen) or cancel_chunk_show(resolved_bufnr, namespace)
         local job = {
           gen = gen,
           lines = off_lines,

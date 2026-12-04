@@ -10,12 +10,14 @@ use crate::ffi::luajit::{
 };
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
 use reovim_ui::api::extmark::{
-    OffsetEncoding, apply_semantic_tokens_batch, buf_loaded_line_count, resolve_lsp_ranges,
-    set_diag_location_extmarks,
+    DiagShowItem, DiagSignSpec, DiagUnderlineSpec, OffsetEncoding, apply_diag_show_batch,
+    apply_semantic_tokens_batch, buf_loaded_line_count, clear_diag_ns_range,
+    resolve_hl_group_by_name, resolve_lsp_ranges, set_diag_location_extmarks,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice;
+use std::time::Instant;
 
 const LUA_REGISTRYINDEX: i32 = -10000;
 const LUA_NOREF: i32 = -2;
@@ -234,6 +236,7 @@ struct DiagHookState {
     namespace: i64,
     skip_id: i64,
     mat_fn_ref: i32,
+    cached_diags_ref: i32,
 }
 
 thread_local! {
@@ -250,7 +253,16 @@ pub(super) struct DiagHookGuard {
 
 impl Drop for DiagHookGuard {
     fn drop(&mut self) {
-        DIAG_CHANGED_HOOK.with(|c| c.set(self.prev));
+        let cur = DIAG_CHANGED_HOOK.with(|c| c.replace(self.prev));
+        if let Some(st) = cur
+            && st.cached_diags_ref != LUA_NOREF
+            && !self.state.is_null()
+        {
+            // SAFETY: `self.state` is the live Lua state that created `cached_diags_ref`.
+            unsafe {
+                luaL_unref(self.state, LUA_REGISTRYINDEX, st.cached_diags_ref);
+            }
+        }
         if self.owned_ref != LUA_NOREF && !self.state.is_null() {
             // SAFETY: `self.state` is the live Lua state that created `self.owned_ref` in
             // `exec_diag_changed` on this same call frame.
@@ -328,17 +340,36 @@ pub(super) unsafe fn maybe_inject_diag_changed_data(state: *mut State, tbl_idx: 
             return;
         }
 
-        // Fast path: invoke LuaJIT-compiled template cloner when available.
+        // Fast path 0: reuse cached materialized diagnostics within the same dispatch.
+        if hook.cached_diags_ref != LUA_NOREF {
+            lua_createtable(state, 0, 1);
+            lua_rawgeti(state, LUA_REGISTRYINDEX, hook.cached_diags_ref);
+            lua_setfield(state, -2, c"diagnostics".as_ptr().cast());
+            lua_setfield(state, tbl_idx, c"data".as_ptr().cast());
+            lua_settop(state, base);
+            return;
+        }
+
+        // Fast path 1: invoke LuaJIT-compiled template cloner when available.
         if hook.mat_fn_ref != LUA_NOREF {
             let _suspend = suspend_diag_changed_hook();
             lua_rawgeti(state, LUA_REGISTRYINDEX, hook.mat_fn_ref);
             if lua_pcall(state, 0, 1, 0) == 0 && lua_type(state, -1) == LUA_TTABLE {
                 let diags_tbl = lua_gettop(state);
+                lua_pushvalue(state, diags_tbl);
+                let cached_ref = luaL_ref(state, LUA_REGISTRYINDEX);
                 lua_createtable(state, 0, 1);
                 lua_pushvalue(state, diags_tbl);
                 lua_setfield(state, -2, c"diagnostics".as_ptr().cast());
                 lua_setfield(state, tbl_idx, c"data".as_ptr().cast());
                 lua_settop(state, base);
+                drop(_suspend);
+                DIAG_CHANGED_HOOK.with(|c| {
+                    if let Some(mut st) = c.get() {
+                        st.cached_diags_ref = cached_ref;
+                        c.set(Some(st));
+                    }
+                });
                 return;
             }
             lua_settop(state, base);
@@ -374,6 +405,15 @@ pub(super) unsafe fn maybe_inject_diag_changed_data(state: *mut State, tbl_idx: 
             return;
         }
 
+        lua_pushvalue(state, diags_tbl);
+        let cached_ref = luaL_ref(state, LUA_REGISTRYINDEX);
+        DIAG_CHANGED_HOOK.with(|c| {
+            if let Some(mut st) = c.get() {
+                st.cached_diags_ref = cached_ref;
+                c.set(Some(st));
+            }
+        });
+
         lua_createtable(state, 0, 1);
         lua_pushvalue(state, diags_tbl);
         lua_setfield(state, -2, c"diagnostics".as_ptr().cast());
@@ -406,6 +446,7 @@ pub(super) unsafe fn register(state: *mut State) {
             (c"lsp_diag_set", lsp_diag_set),
             (c"diag_set_extmark_ids", diag_set_extmark_ids),
             (c"diag_place_extmarks", diag_place_extmarks),
+            (c"diag_show_bulk", diag_show_bulk),
             (c"diag_get", diag_get),
             (c"diag_count", diag_count),
             (c"diag_clear", diag_clear),
@@ -1365,6 +1406,487 @@ unsafe extern "C-unwind" fn diag_place_extmarks(state: *mut State) -> i32 {
     }
 }
 
+unsafe fn parse_hl_name_array(
+    state: *mut State,
+    tbl_idx: i32,
+    field: &std::ffi::CStr,
+) -> Option<[i32; 5]> {
+    unsafe {
+        let mut ids = [0i32; 5];
+        lua_getfield(state, tbl_idx, field.as_ptr().cast());
+        if lua_type(state, -1) != LUA_TTABLE {
+            lua_settop(state, -2);
+            return Some(ids);
+        }
+        let arr = lua_gettop(state);
+        for (sev, slot) in ids.iter_mut().enumerate().skip(1) {
+            lua_rawgeti(state, arr, sev as i32);
+            if lua_type(state, -1) == LUA_TSTRING {
+                let s = String::from_utf8_lossy(lua_bytes(state, -1));
+                if !s.is_empty() {
+                    let Some(id) = resolve_hl_group_by_name(&s) else {
+                        lua_settop(state, arr - 1);
+                        return None;
+                    };
+                    *slot = id;
+                }
+            }
+            lua_settop(state, arr);
+        }
+        lua_settop(state, arr - 1);
+        Some(ids)
+    }
+}
+
+unsafe fn parse_u16_array(
+    state: *mut State,
+    tbl_idx: i32,
+    field: &std::ffi::CStr,
+    default: u16,
+) -> [u16; 5] {
+    unsafe {
+        let mut vals = [default; 5];
+        lua_getfield(state, tbl_idx, field.as_ptr().cast());
+        if lua_type(state, -1) != LUA_TTABLE {
+            lua_settop(state, -2);
+            return vals;
+        }
+        let arr = lua_gettop(state);
+        for (sev, slot) in vals.iter_mut().enumerate().skip(1) {
+            lua_rawgeti(state, arr, sev as i32);
+            if lua_type(state, -1) == LUA_TNUMBER {
+                *slot = (lua_tointeger(state, -1).clamp(0, u16::MAX as isize)) as u16;
+            }
+            lua_settop(state, arr);
+        }
+        lua_settop(state, arr - 1);
+        vals
+    }
+}
+
+unsafe fn parse_cstr_array(
+    state: *mut State,
+    tbl_idx: i32,
+    field: &std::ffi::CStr,
+) -> [Vec<u8>; 5] {
+    unsafe {
+        let mut vals: [Vec<u8>; 5] = Default::default();
+        lua_getfield(state, tbl_idx, field.as_ptr().cast());
+        if lua_type(state, -1) != LUA_TTABLE {
+            lua_settop(state, -2);
+            return vals;
+        }
+        let arr = lua_gettop(state);
+        for (sev, slot) in vals.iter_mut().enumerate().skip(1) {
+            lua_rawgeti(state, arr, sev as i32);
+            if lua_type(state, -1) == LUA_TSTRING {
+                let b = lua_bytes(state, -1);
+                if !b.is_empty() {
+                    let mut v = Vec::with_capacity(b.len() + 1);
+                    v.extend_from_slice(b);
+                    v.push(0);
+                    *slot = v;
+                }
+            }
+            lua_settop(state, arr);
+        }
+        lua_settop(state, arr - 1);
+        vals
+    }
+}
+
+unsafe fn parse_vp_ranges(state: *mut State, idx: i32) -> Vec<(i32, i32)> {
+    unsafe {
+        let mut ranges = Vec::new();
+        if lua_type(state, idx) != LUA_TTABLE {
+            return ranges;
+        }
+        let n = lua_objlen(state, idx);
+        ranges.reserve(n);
+        for i in 1..=n {
+            lua_rawgeti(state, idx, i as i32);
+            if lua_type(state, -1) == LUA_TTABLE {
+                let r_tbl = lua_gettop(state);
+                lua_rawgeti(state, r_tbl, 1);
+                let lo = lua_tointeger(state, -1) as i32;
+                lua_rawgeti(state, r_tbl, 2);
+                let hi = lua_tointeger(state, -1) as i32;
+                ranges.push((lo, hi));
+            }
+            lua_settop(state, idx.max(lua_gettop(state) - 3));
+        }
+        ranges
+    }
+}
+
+#[inline]
+fn lnum_in_vp_ranges(lnum: i32, ranges: &[(i32, i32)]) -> bool {
+    ranges.iter().any(|&(lo, hi)| lnum >= lo && lnum <= hi)
+}
+
+/// Subtract `exclude` inclusive intervals from `[lo, hi]`, returning remaining uncovered spans.
+fn subtract_ranges(lo: i32, hi: i32, exclude: &[(i32, i32)]) -> Vec<(i32, i32)> {
+    let mut spans = vec![(lo, hi)];
+    for &(elo, ehi) in exclude {
+        if ehi < lo || elo > hi {
+            continue;
+        }
+        let mut next = Vec::with_capacity(spans.len() + 1);
+        for (slo, shi) in spans {
+            if ehi < slo || elo > shi {
+                next.push((slo, shi));
+            } else {
+                if elo > slo {
+                    next.push((slo, elo - 1));
+                }
+                if ehi < shi {
+                    next.push((ehi + 1, shi));
+                }
+            }
+        }
+        spans = next;
+        if spans.is_empty() {
+            break;
+        }
+    }
+    spans
+}
+
+/// `vim.rvim.diag_show_bulk(bufnr, namespace, cfg_tbl, mode, cursor_idx, budget_ns, vp_ranges)`
+///   `-> (ok, done, next_idx, has_offscreen)`
+///
+/// Applies built-in `underline` and/or `signs` extmarks directly from `DIAG_STORE` without
+/// materializing Lua diagnostic tables:
+/// - `mode == 0`: synchronous full apply
+/// - `mode == 1`: viewport immediate apply (only items in `vp_ranges`); sets `has_offscreen`
+/// - `mode == 2`: off-screen time-sliced apply starting at 0-based `cursor_idx` (skips `vp_ranges`)
+/// - `mode == 3`: scroll viewport flush for items at index `>= cursor_idx` inside `vp_ranges`
+unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
+    unsafe {
+        if lua_type(state, 1) != LUA_TNUMBER
+            || lua_type(state, 2) != LUA_TNUMBER
+            || lua_type(state, 3) != LUA_TTABLE
+            || lua_type(state, 4) != LUA_TNUMBER
+        {
+            lua_pushboolean(state, 0);
+            lua_pushboolean(state, 1);
+            lua_pushinteger(state, 0);
+            lua_pushboolean(state, 0);
+            return 4;
+        }
+        let bufnr = lua_tointeger(state, 1) as i32;
+        let namespace = lua_tointeger(state, 2) as i64;
+        let mode = lua_tointeger(state, 4) as i32;
+        let cursor_idx = if lua_type(state, 5) == LUA_TNUMBER {
+            (lua_tointeger(state, 5).max(0)) as usize
+        } else {
+            0
+        };
+        let budget_ns = if lua_type(state, 6) == LUA_TNUMBER {
+            (lua_tointeger(state, 6).max(0)) as u64
+        } else {
+            3_000_000
+        };
+        let base = lua_gettop(state);
+        let vp_ranges = parse_vp_ranges(state, 7);
+        lua_settop(state, base);
+        let skip_ranges = parse_vp_ranges(state, 8);
+        lua_settop(state, base);
+
+        let ul_spec = {
+            lua_getfield(state, 3, c"ul_ns".as_ptr().cast());
+            let ul_ns_opt = if lua_type(state, -1) == LUA_TNUMBER {
+                Some(lua_tointeger(state, -1) as i64)
+            } else {
+                None
+            };
+            lua_settop(state, base);
+            if let Some(ul_ns) = ul_ns_opt {
+                lua_getfield(state, 3, c"ul_sev_mask".as_ptr().cast());
+                let sev_mask = if lua_type(state, -1) == LUA_TNUMBER {
+                    lua_tointeger(state, -1) as u8
+                } else {
+                    0b11110
+                };
+                lua_settop(state, base);
+                let Some(hl_ids) = parse_hl_name_array(state, 3, c"ul_hl") else {
+                    lua_settop(state, base);
+                    lua_pushboolean(state, 0);
+                    lua_pushboolean(state, 1);
+                    lua_pushinteger(state, 0);
+                    lua_pushboolean(state, 0);
+                    return 4;
+                };
+                let priorities = parse_u16_array(state, 3, c"ul_prio", 200);
+                let deprecated_hl_id =
+                    resolve_hl_group_by_name("DiagnosticDeprecated").unwrap_or(0);
+                let unnecessary_hl_id =
+                    resolve_hl_group_by_name("DiagnosticUnnecessary").unwrap_or(0);
+                Some(DiagUnderlineSpec {
+                    ns: ul_ns,
+                    sev_mask,
+                    hl_ids,
+                    deprecated_hl_id,
+                    unnecessary_hl_id,
+                    priorities,
+                })
+            } else {
+                None
+            }
+        };
+
+        let sign_spec = {
+            lua_getfield(state, 3, c"sign_ns".as_ptr().cast());
+            let sign_ns_opt = if lua_type(state, -1) == LUA_TNUMBER {
+                Some(lua_tointeger(state, -1) as i64)
+            } else {
+                None
+            };
+            lua_settop(state, base);
+            if let Some(sign_ns) = sign_ns_opt {
+                lua_getfield(state, 3, c"sign_sev_mask".as_ptr().cast());
+                let sev_mask = if lua_type(state, -1) == LUA_TNUMBER {
+                    lua_tointeger(state, -1) as u8
+                } else {
+                    0b11110
+                };
+                lua_settop(state, base);
+                let texts = parse_cstr_array(state, 3, c"sign_text");
+                let Some(sign_hl_ids) = parse_hl_name_array(state, 3, c"sign_hl") else {
+                    lua_settop(state, base);
+                    lua_pushboolean(state, 0);
+                    lua_pushboolean(state, 1);
+                    lua_pushinteger(state, 0);
+                    lua_pushboolean(state, 0);
+                    return 4;
+                };
+                let Some(num_hl_ids) = parse_hl_name_array(state, 3, c"sign_numhl") else {
+                    lua_settop(state, base);
+                    lua_pushboolean(state, 0);
+                    lua_pushboolean(state, 1);
+                    lua_pushinteger(state, 0);
+                    lua_pushboolean(state, 0);
+                    return 4;
+                };
+                let Some(line_hl_ids) = parse_hl_name_array(state, 3, c"sign_linehl") else {
+                    lua_settop(state, base);
+                    lua_pushboolean(state, 0);
+                    lua_pushboolean(state, 1);
+                    lua_pushinteger(state, 0);
+                    lua_pushboolean(state, 0);
+                    return 4;
+                };
+                let priorities = parse_u16_array(state, 3, c"sign_prio", 10);
+                Some(DiagSignSpec {
+                    ns: sign_ns,
+                    sev_mask,
+                    priorities,
+                    texts,
+                    sign_hl_ids,
+                    num_hl_ids,
+                    line_hl_ids,
+                })
+            } else {
+                None
+            }
+        };
+
+        if ul_spec.is_none() && sign_spec.is_none() {
+            lua_pushboolean(state, 1);
+            lua_pushboolean(state, 1);
+            lua_pushinteger(state, 0);
+            lua_pushboolean(state, 0);
+            return 4;
+        }
+
+        let Some(line_count) = buf_loaded_line_count(bufnr) else {
+            lua_pushboolean(state, 0);
+            lua_pushboolean(state, 1);
+            lua_pushinteger(state, 0);
+            lua_pushboolean(state, 0);
+            return 4;
+        };
+        let last_row = (line_count - 1).max(0);
+
+        let mut ok = true;
+        let mut done = true;
+        let mut next_idx = 0usize;
+        let mut has_offscreen = false;
+
+        STORE.with(|cell| {
+            let store = cell.borrow();
+            let Some(ns_store) = store.bufs.get(&bufnr).and_then(|m| m.get(&namespace)) else {
+                return;
+            };
+            let diags = &ns_store.diags;
+            let total = diags.len();
+            if total == 0 {
+                return;
+            }
+            // Any diagnostic with custom Lua `tags_ref` falls back to Lua.
+            if ul_spec.is_some() && diags.iter().any(|d| d.tags_ref != LUA_NOREF) {
+                ok = false;
+                return;
+            }
+
+            let to_item = |d: &StoredDiagnostic| DiagShowItem {
+                lnum: d.lnum,
+                col: d.col,
+                end_lnum: d.end_lnum,
+                end_col: d.end_col,
+                severity: d.severity,
+                tags: d.tags,
+            };
+
+            let clear_span = |slo: i32, shi: i32| {
+                if let Some(uc) = ul_spec.as_ref() {
+                    clear_diag_ns_range(bufnr, uc.ns, slo, shi);
+                }
+                if let Some(sc) = sign_spec.as_ref() {
+                    clear_diag_ns_range(bufnr, sc.ns, slo, shi);
+                }
+            };
+
+            match mode {
+                0 => {
+                    // Synchronous full apply (clear full namespace first)
+                    clear_span(0, -1);
+                    let items: Vec<DiagShowItem> = diags.iter().map(to_item).collect();
+                    ok = apply_diag_show_batch(bufnr, &items, ul_spec.as_ref(), sign_spec.as_ref());
+                    done = true;
+                    next_idx = line_count.max(0) as usize;
+                }
+                1 => {
+                    if total <= 500 {
+                        clear_span(0, -1);
+                        let items: Vec<DiagShowItem> = diags.iter().map(to_item).collect();
+                        ok = apply_diag_show_batch(
+                            bufnr,
+                            &items,
+                            ul_spec.as_ref(),
+                            sign_spec.as_ref(),
+                        );
+                        done = true;
+                        next_idx = line_count.max(0) as usize;
+                        return;
+                    }
+                    // Viewport immediate apply: clear ONLY viewport ranges, then apply viewport items
+                    for &(vlo, vhi) in &vp_ranges {
+                        clear_span(vlo.max(0), vhi.min(last_row));
+                    }
+                    let mut vis = Vec::with_capacity(128);
+                    for d in diags {
+                        let clamped = d.lnum.clamp(0, last_row);
+                        if lnum_in_vp_ranges(clamped, &vp_ranges) {
+                            vis.push(to_item(d));
+                        } else {
+                            has_offscreen = true;
+                        }
+                    }
+                    if !vis.is_empty() {
+                        ok = apply_diag_show_batch(
+                            bufnr,
+                            &vis,
+                            ul_spec.as_ref(),
+                            sign_spec.as_ref(),
+                        );
+                    }
+                    done = !has_offscreen;
+                    // `next_idx` is the 0-based line cursor for mode 2
+                    next_idx = 0;
+                }
+                2 => {
+                    // Time-sliced off-screen apply by line-range chunks (512 lines/chunk)
+                    let t0 = Instant::now();
+                    let mut row = cursor_idx as i32;
+                    let mut chunk = Vec::with_capacity(256);
+                    while row <= last_row {
+                        let row_end = (row + 511).min(last_row);
+                        let uncovered = subtract_ranges(row, row_end, &vp_ranges);
+                        if !uncovered.is_empty() {
+                            for &(slo, shi) in &uncovered {
+                                clear_span(slo, shi);
+                            }
+                            chunk.clear();
+                            for d in diags {
+                                let clamped = d.lnum.clamp(0, last_row);
+                                if lnum_in_vp_ranges(clamped, &uncovered) {
+                                    chunk.push(to_item(d));
+                                }
+                            }
+                            if !chunk.is_empty()
+                                && !apply_diag_show_batch(
+                                    bufnr,
+                                    &chunk,
+                                    ul_spec.as_ref(),
+                                    sign_spec.as_ref(),
+                                )
+                            {
+                                ok = false;
+                                return;
+                            }
+                        }
+                        row = row_end + 1;
+                        if budget_ns > 0 && (t0.elapsed().as_nanos() as u64) >= budget_ns {
+                            break;
+                        }
+                    }
+                    if row > last_row {
+                        // Clear any stale extmarks past EOF
+                        clear_span(line_count, -1);
+                    }
+                    next_idx = row.max(0) as usize;
+                    done = row > last_row;
+                    has_offscreen = !done;
+                }
+                3 => {
+                    // Scroll viewport flush: only lines >= cursor_idx and not in skip_ranges
+                    let row_min = cursor_idx as i32;
+                    let mut spans = Vec::new();
+                    for &(vlo, vhi) in &vp_ranges {
+                        let lo = vlo.max(row_min);
+                        let hi = vhi.min(last_row);
+                        if lo <= hi {
+                            spans.extend(subtract_ranges(lo, hi, &skip_ranges));
+                        }
+                    }
+                    if !spans.is_empty() {
+                        for &(slo, shi) in &spans {
+                            clear_span(slo, shi);
+                        }
+                        let mut vis = Vec::with_capacity(128);
+                        for d in diags {
+                            let clamped = d.lnum.clamp(0, last_row);
+                            if lnum_in_vp_ranges(clamped, &spans) {
+                                vis.push(to_item(d));
+                            }
+                        }
+                        if !vis.is_empty() {
+                            ok = apply_diag_show_batch(
+                                bufnr,
+                                &vis,
+                                ul_spec.as_ref(),
+                                sign_spec.as_ref(),
+                            );
+                        }
+                    }
+                    done = false;
+                    next_idx = cursor_idx;
+                }
+                _ => {
+                    ok = false;
+                }
+            }
+        });
+
+        lua_pushboolean(state, i32::from(ok));
+        lua_pushboolean(state, i32::from(done));
+        lua_pushinteger(state, next_idx as isize);
+        lua_pushboolean(state, i32::from(has_offscreen));
+        4
+    }
+}
+
 enum SeverityFilter {
     Any,
     Exact(i32),
@@ -1600,13 +2122,19 @@ struct KeySlots {
     extmark_id: i32,
     user_data: i32,
     lsp: i32,
+    line: i32,
+    character: i32,
+    start: i32,
+    end: i32,
+    range: i32,
+    lsp_tags: i32,
     vim_nil: i32,
 }
 
 unsafe fn push_key_slots(state: *mut State) -> KeySlots {
     // SAFETY: Caller supplies a live Lua state; caller restores stack top after use.
     unsafe {
-        lua_checkstack(state, 32);
+        lua_checkstack(state, 44);
         let push_s = |b: &[u8]| -> i32 {
             lua_pushlstring(state, b.as_ptr(), b.len());
             lua_gettop(state)
@@ -1627,6 +2155,12 @@ unsafe fn push_key_slots(state: *mut State) -> KeySlots {
         let extmark_id = push_s(b"_extmark_id");
         let user_data = push_s(b"user_data");
         let lsp = push_s(b"lsp");
+        let line = push_s(b"line");
+        let character = push_s(b"character");
+        let start = push_s(b"start");
+        let end = push_s(b"end");
+        let range = push_s(b"range");
+        let lsp_tags = push_s(b"tags");
 
         lua_getfield(state, -10002, c"vim".as_ptr().cast());
         if lua_type(state, -1) == LUA_TTABLE {
@@ -1655,6 +2189,12 @@ unsafe fn push_key_slots(state: *mut State) -> KeySlots {
             extmark_id,
             user_data,
             lsp,
+            line,
+            character,
+            start,
+            end,
+            range,
+            lsp_tags,
             vim_nil,
         }
     }
@@ -1851,51 +2391,66 @@ unsafe fn push_stored_diagnostic(
                 lua_createtable(state, 0, 1);
                 lua_pushvalue(state, keys.lsp);
                 lua_createtable(state, 0, 6);
+                let lsp_tbl = lua_gettop(state);
 
                 // range = { start = { line, character }, ['end'] = { line, character } }
+                lua_pushvalue(state, keys.range);
                 lua_createtable(state, 0, 2);
-                lua_createtable(state, 0, 2);
-                lua_pushinteger(state, d.lnum as isize);
-                lua_setfield(state, -2, c"line".as_ptr().cast());
-                lua_pushinteger(state, start_char as isize);
-                lua_setfield(state, -2, c"character".as_ptr().cast());
-                lua_setfield(state, -2, c"start".as_ptr().cast());
 
+                lua_pushvalue(state, keys.start);
                 lua_createtable(state, 0, 2);
+                lua_pushvalue(state, keys.line);
+                lua_pushinteger(state, d.lnum as isize);
+                lua_rawset(state, -3);
+                lua_pushvalue(state, keys.character);
+                lua_pushinteger(state, start_char as isize);
+                lua_rawset(state, -3);
+                lua_rawset(state, -3);
+
+                lua_pushvalue(state, keys.end);
+                lua_createtable(state, 0, 2);
+                lua_pushvalue(state, keys.line);
                 lua_pushinteger(state, d.end_lnum as isize);
-                lua_setfield(state, -2, c"line".as_ptr().cast());
+                lua_rawset(state, -3);
+                lua_pushvalue(state, keys.character);
                 lua_pushinteger(state, end_char as isize);
-                lua_setfield(state, -2, c"character".as_ptr().cast());
-                lua_setfield(state, -2, c"end".as_ptr().cast());
-                lua_setfield(state, -2, c"range".as_ptr().cast());
+                lua_rawset(state, -3);
+                lua_rawset(state, -3);
+                lua_rawset(state, lsp_tbl);
 
                 if has_severity {
+                    lua_pushvalue(state, keys.severity);
                     lua_pushinteger(state, d.severity as isize);
-                    lua_setfield(state, -2, c"severity".as_ptr().cast());
+                    lua_rawset(state, lsp_tbl);
                 }
                 if d.message.is_some() {
-                    let m = d.message.as_slice(arena);
-                    lua_pushlstring(state, m.as_ptr(), m.len());
-                    lua_setfield(state, -2, c"message".as_ptr().cast());
+                    lua_pushvalue(state, keys.message);
+                    lua_pushvalue(state, keys.message);
+                    lua_rawget(state, tbl);
+                    lua_rawset(state, lsp_tbl);
                 }
                 if d.source.is_some() {
-                    let s = d.source.as_slice(arena);
-                    lua_pushlstring(state, s.as_ptr(), s.len());
-                    lua_setfield(state, -2, c"source".as_ptr().cast());
+                    lua_pushvalue(state, keys.source);
+                    lua_pushvalue(state, keys.source);
+                    lua_rawget(state, tbl);
+                    lua_rawset(state, lsp_tbl);
                 }
                 match d.code {
                     DiagCode::Int(iv) => {
+                        lua_pushvalue(state, keys.code);
                         lua_pushinteger(state, iv as isize);
-                        lua_setfield(state, -2, c"code".as_ptr().cast());
+                        lua_rawset(state, lsp_tbl);
                     }
-                    DiagCode::Span(sp) => {
-                        let s = sp.as_slice(arena);
-                        lua_pushlstring(state, s.as_ptr(), s.len());
-                        lua_setfield(state, -2, c"code".as_ptr().cast());
+                    DiagCode::Span(_) => {
+                        lua_pushvalue(state, keys.code);
+                        lua_pushvalue(state, keys.code);
+                        lua_rawget(state, tbl);
+                        lua_rawset(state, lsp_tbl);
                     }
                     DiagCode::None | DiagCode::Ref(_) => {}
                 }
                 if has_tags {
+                    lua_pushvalue(state, keys.lsp_tags);
                     lua_createtable(state, 2, 0);
                     let mut ti = 1i32;
                     if d.tags & TAG_UNNECESSARY != 0 {
@@ -1907,7 +2462,7 @@ unsafe fn push_stored_diagnostic(
                         lua_pushinteger(state, 2);
                         lua_rawseti(state, -2, ti);
                     }
-                    lua_setfield(state, -2, c"tags".as_ptr().cast());
+                    lua_rawset(state, lsp_tbl);
                 }
 
                 lua_rawset(state, -3);
@@ -2410,6 +2965,7 @@ unsafe extern "C-unwind" fn exec_diag_changed(state: *mut State) -> i32 {
                 namespace,
                 skip_id,
                 mat_fn_ref,
+                cached_diags_ref: LUA_NOREF,
             }))
         });
         let _guard = DiagHookGuard {

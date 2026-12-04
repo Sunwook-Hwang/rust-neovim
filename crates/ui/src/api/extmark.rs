@@ -2509,3 +2509,320 @@ pub unsafe fn add_ephemeral_ts_highlight(
         );
     }
 }
+
+/// Compact diagnostic descriptor passed from `DIAG_STORE` to `apply_diag_show_batch`.
+#[derive(Clone, Copy)]
+pub struct DiagShowItem {
+    pub lnum: i32,
+    pub col: i32,
+    pub end_lnum: i32,
+    pub end_col: i32,
+    pub severity: i32,
+    /// Bit 0 = deprecated, Bit 1 = unnecessary.
+    pub tags: u8,
+}
+
+/// Underline handler configuration for `apply_diag_show_batch`.
+pub struct DiagUnderlineSpec {
+    pub ns: i64,
+    pub sev_mask: u8,
+    pub hl_ids: [i32; 5],
+    pub deprecated_hl_id: i32,
+    pub unnecessary_hl_id: i32,
+    pub priorities: [u16; 5],
+}
+
+/// Signs handler configuration for `apply_diag_show_batch`.
+pub struct DiagSignSpec {
+    pub ns: i64,
+    pub sev_mask: u8,
+    pub priorities: [u16; 5],
+    /// NUL-terminated UTF-8 sign text per severity (index 1..=4).
+    pub texts: [Vec<u8>; 5],
+    pub sign_hl_ids: [i32; 5],
+    pub num_hl_ids: [i32; 5],
+    pub line_hl_ids: [i32; 5],
+}
+
+/// Resolve a highlight group name to its Neovim highlight ID on the main editor thread.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn resolve_hl_group_by_name(name: &str) -> Option<i32> {
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        resolve_hl_group_name(name, &mut err)
+    }
+}
+
+/// Clear extmarks in namespace `ns` for inclusive 0-based line range `[start_row, end_row]`
+/// (pass `end_row < 0` to clear through the end of the buffer).
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn clear_diag_ns_range(buf: i32, ns: i64, start_row: i32, end_row: i32) -> bool {
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if b.is_null() || !validate_namespace(ns, &mut err) {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        let max_l = crate::api::helpers::helpers_hf::max_line() as i32;
+        let max_c = crate::api::helpers::helpers_hf::max_column() as i32;
+        let lo = start_row.max(0);
+        let hi = if end_row < 0 || end_row >= max_l {
+            max_l - 1
+        } else {
+            end_row
+        };
+        if hi < lo {
+            return true;
+        }
+        marks::extmark_clear(b, ns as u32, lo, 0, hi, max_c);
+        true
+    }
+}
+
+/// Batch-apply diagnostic `underline` and/or `signs` extmarks directly into `marktree`.
+///
+/// Returns `false` if the buffer/namespace is invalid or if any underline entry requires
+/// `vim.hl.range` fallback (multi-line, empty line, or non-ASCII boundary), leaving the
+/// caller free to fall back to Lua with 100% parity.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn apply_diag_show_batch(
+    buf: i32,
+    items: &[DiagShowItem],
+    ul: Option<&DiagUnderlineSpec>,
+    signs: Option<&DiagSignSpec>,
+) -> bool {
+    unsafe {
+        if items.is_empty() || (ul.is_none() && signs.is_none()) {
+            return true;
+        }
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if b.is_null() {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        if let Some(u) = ul
+            && !validate_namespace(u.ns, &mut err)
+        {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        if let Some(s) = signs
+            && !validate_namespace(s.ns, &mut err)
+        {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        if count <= 0 {
+            return false;
+        }
+        let last_row = count - 1;
+        let storage = crate::api::helpers::helpers_hf::storage();
+        let dh = (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>();
+
+        // Pre-initialize per-severity DecorSignHighlight templates once for the batch.
+        let mut sign_templates: [Option<crate::decoration::SignHighlight>; 5] =
+            [None, None, None, None, None];
+        if let Some(sc) = signs {
+            for sev in 1..=4usize {
+                if sc.sev_mask & (1u8 << sev) == 0 {
+                    continue;
+                }
+                let mut sh = sign_highlight();
+                sh.priority = sc.priorities[sev];
+                sh.highlight = sc.sign_hl_ids[sev];
+                sh.number_highlight = sc.num_hl_ids[sev];
+                sh.line_highlight = sc.line_hl_ids[sev];
+                sh.text[0] = 0;
+                let txt = &sc.texts[sev];
+                if !txt.is_empty() {
+                    if crate::signs::abi::reovim_sign_init_sign_text(
+                        ptr::null_mut(),
+                        sh.text.as_mut_ptr(),
+                        txt.as_ptr().cast_mut(),
+                        &raw const crate::signs::retired::reovim_sign_host,
+                    ) == 0
+                    {
+                        return false;
+                    }
+                    sh.flags |= 1;
+                }
+                sign_templates[sev] = Some(sh);
+            }
+        }
+
+        // Pre-validate underline entries so a fallback never leaves partial extmarks.
+        if let Some(uc) = ul {
+            for item in items {
+                let sev = item.severity;
+                if !(1..=4).contains(&sev) || (uc.sev_mask & (1u8 << sev)) == 0 {
+                    continue;
+                }
+                let lnum = item.lnum.clamp(0, last_row);
+                let end_lnum = item.end_lnum.clamp(0, last_row);
+                if lnum != end_lnum {
+                    return false;
+                }
+                let line_ptr =
+                    crate::storage::memline::reovim_ml_get_impl(b, lnum + 1, false, storage);
+                let line_len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1, storage);
+                if line_ptr.is_null() || line_len <= 0 {
+                    return false;
+                }
+                let col_clamped = item.col.max(0);
+                let start_col = col_clamped.min(line_len - 1);
+                let end_col = item.end_col.max(0);
+                if start_col < 0 || end_col <= start_col || end_col > line_len {
+                    return false;
+                }
+                if *line_ptr.add(start_col as usize) >= 128
+                    || (end_col < line_len && *line_ptr.add(end_col as usize) >= 128)
+                {
+                    return false;
+                }
+            }
+        }
+
+        // Apply all extmarks in one pass.
+        for item in items {
+            let sev = item.severity;
+            if !(1..=4).contains(&sev) {
+                continue;
+            }
+            let sev_idx = sev as usize;
+            let bit = 1u8 << sev_idx;
+            let lnum = item.lnum.clamp(0, last_row);
+
+            if let Some(uc) = ul
+                && (uc.sev_mask & bit) != 0
+            {
+                let line_len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1, storage);
+                let start_col = item.col.max(0).min(line_len - 1);
+                let end_col = item.end_col.max(0);
+                let prio = uc.priorities[sev_idx];
+                let place_ul = |hl_id: i32, err: &mut Error| -> bool {
+                    if hl_id <= 0 {
+                        return true;
+                    }
+                    let mut hl = inline_highlight();
+                    hl.highlight = hl_id;
+                    hl.priority = prio;
+                    let decor = InlineDecoration {
+                        ext: false,
+                        data: InlineData { highlight: hl },
+                    };
+                    let mut id = 0u32;
+                    marks::extmark_set(
+                        b,
+                        uc.ns as u32,
+                        &mut id,
+                        lnum,
+                        start_col,
+                        lnum,
+                        end_col,
+                        decor,
+                        1u16 << 8,
+                        true,
+                        false,
+                        false,
+                        false,
+                        (err as *mut Error).cast(),
+                    );
+                    if err.kind != -1 {
+                        helpers::api_clear_error(err);
+                        return false;
+                    }
+                    true
+                };
+                if !place_ul(uc.hl_ids[sev_idx], &mut err) {
+                    return false;
+                }
+                if (item.tags & 2) != 0 && !place_ul(uc.unnecessary_hl_id, &mut err) {
+                    return false;
+                }
+                if (item.tags & 1) != 0 && !place_ul(uc.deprecated_hl_id, &mut err) {
+                    return false;
+                }
+            }
+
+            if let Some(sc) = signs
+                && (sc.sev_mask & bit) != 0
+                && let Some(mut sh) = sign_templates[sev_idx]
+            {
+                sh.next = u32::MAX;
+                let indexed = decoration::reovim_decor_put_sh(sh, dh);
+                let mut decor_flags = 0u16;
+                if sh.text[0] != 0 {
+                    decor_flags |= 1 << 9;
+                }
+                if sh.number_highlight != 0 || sh.line_highlight != 0 {
+                    decor_flags |= 1 << 10;
+                }
+                let decor = InlineDecoration {
+                    ext: true,
+                    data: InlineData {
+                        ext: decoration::ExtDecoration {
+                            sign_index: indexed,
+                            virtual_text: ptr::null_mut(),
+                        },
+                    },
+                };
+                let mut id = 0u32;
+                marks::extmark_set(
+                    b,
+                    sc.ns as u32,
+                    &mut id,
+                    lnum,
+                    0,
+                    -1,
+                    -1,
+                    decor,
+                    decor_flags,
+                    true,
+                    false,
+                    false,
+                    false,
+                    (&raw mut err).cast(),
+                );
+                if err.kind != -1 {
+                    helpers::api_clear_error(&mut err);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
