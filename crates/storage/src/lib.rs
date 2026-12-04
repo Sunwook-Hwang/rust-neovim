@@ -62,6 +62,7 @@ pub mod linematch;
 pub mod marktree;
 pub mod memfile;
 pub mod memline;
+pub mod parallel_search;
 pub mod paths;
 pub mod undo;
 pub mod upcalls;

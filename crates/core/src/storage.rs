@@ -4,6 +4,7 @@ pub mod buffer_retired;
 pub mod change;
 pub use reovim_storage::memfile;
 pub mod memline;
+pub use reovim_storage::parallel_search;
 pub mod undo;
 pub(crate) mod upcall_exports;
 pub mod updates;

@@ -344,6 +344,7 @@ dependencies = [
 name = "reovim-storage"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "reovim-base",
  "xdiff",
 ]

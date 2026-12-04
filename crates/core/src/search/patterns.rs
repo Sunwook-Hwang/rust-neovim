@@ -2025,6 +2025,31 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         let mut line_number;
         let mut fast_filter = crate::regex::SearchFastFilter::from_multi_match(regex, matched);
         let mut skipped_fast: u32 = 0;
+        let mut parallel_pat = if !COUNT_ONLY
+            && tm.is_null()
+            && !matched.prog.is_null()
+            && (pat_use == 0 || pat_use == 2)
+            && crate::regex::entry_re_multiline(matched.prog) == 0
+        {
+            let raw_bytes = if pat.is_null() || *pat == 0 {
+                let pat_slot = h.patterns().add(*h.last_index() as usize);
+                if !(*pat_slot).pattern.is_null() && (*pat_slot).len > 0 {
+                    core::slice::from_raw_parts((*pat_slot).pattern, (*pat_slot).len)
+                } else {
+                    &[][..]
+                }
+            } else {
+                let len = if patlen > 0 {
+                    patlen
+                } else {
+                    crate::garray::string_len(pat)
+                };
+                core::slice::from_raw_parts(pat, len)
+            };
+            crate::storage::parallel_search::parse_simple_pattern(raw_bytes, matched.ic != 0)
+        } else {
+            None
+        };
         loop {
             let char_len = if (*pos).col == i32::MAX {
                 0
@@ -2087,6 +2112,43 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                     } else {
                         0
                     };
+                    if !first_line && let Some(sp) = parallel_pat {
+                        let (r_lo, r_hi) = if dir == 1 {
+                            let hi = if stop != 0 {
+                                stop.min(lines())
+                            } else {
+                                lines()
+                            };
+                            (line_number, hi)
+                        } else {
+                            let lo = if stop != 0 { stop.max(1) } else { 1 };
+                            (lo, line_number)
+                        };
+                        if r_hi.saturating_sub(r_lo) >= 1024 {
+                            let ml = crate::host_tables::memline();
+                            match crate::storage::parallel_search::find_first_matching_line(
+                                buf,
+                                r_lo,
+                                r_hi,
+                                dir,
+                                sp,
+                                ml,
+                                regex.got_int(),
+                                Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
+                            ) {
+                                crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
+                                    line_number = hit;
+                                }
+                                crate::storage::parallel_search::ScanOutcome::Done(None)
+                                | crate::storage::parallel_search::ScanOutcome::Interrupted => {
+                                    break 'lines;
+                                }
+                                crate::storage::parallel_search::ScanOutcome::Fallback => {
+                                    parallel_pat = None;
+                                }
+                            }
+                        }
+                    }
                     if let Some(ref filter) = fast_filter {
                         if filter.matches_prog(matched.prog) {
                             let raw_line =

@@ -18,65 +18,7 @@ const IDS: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
 use super::ex_cmds_retired::{
     re_multiline, reovim_ex_range_host, search_regcomp, tv_get_string, vim_regfree,
 };
-
-enum FastGlobalPat<'a> {
-    Exact(&'a [u8]),
-    Prefix(&'a [u8]),
-    Suffix(&'a [u8]),
-    Contains(&'a [u8]),
-}
-
-fn parse_fast_global_pat(raw: &[u8]) -> Option<FastGlobalPat<'_>> {
-    if raw.is_empty() {
-        return None;
-    }
-    let anchor_start = raw[0] == b'^';
-    let mut core = if anchor_start { &raw[1..] } else { raw };
-    let anchor_end = core.last() == Some(&b'$');
-    if anchor_end {
-        core = &core[..core.len() - 1];
-    }
-    if core.is_empty() {
-        return None;
-    }
-    let is_plain_ascii = core.iter().all(|&b| {
-        (0x20..=0x7E).contains(&b)
-            && !matches!(
-                b,
-                b'\\'
-                    | b'.'
-                    | b'*'
-                    | b'^'
-                    | b'$'
-                    | b'['
-                    | b']'
-                    | b'~'
-                    | b'&'
-                    | b'?'
-                    | b'+'
-                    | b'='
-                    | b'('
-                    | b')'
-                    | b'{'
-                    | b'}'
-                    | b'|'
-                    | b'<'
-                    | b'>'
-                    | b'@'
-                    | b'%'
-                    | b'#'
-            )
-    });
-    if !is_plain_ascii {
-        return None;
-    }
-    Some(match (anchor_start, anchor_end) {
-        (true, true) => FastGlobalPat::Exact(core),
-        (true, false) => FastGlobalPat::Prefix(core),
-        (false, true) => FastGlobalPat::Suffix(core),
-        (false, false) => FastGlobalPat::Contains(core),
-    })
-}
+use crate::storage::parallel_search::{self, ScanOutcome, parse_simple_pattern};
 unsafe fn global_error(kind: i32) {
     unsafe {
         let msg = match kind {
@@ -206,66 +148,72 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
             let mut count = 0;
             let mut line = (*e).line1;
             let regex_ref = &*regex.as_ptr();
-            let fast_pat = if regex_ref.ic == 0
-                && !used.is_null()
+            let simple_pat = if !used.is_null()
                 && !regex_ref.prog.is_null()
                 && re_multiline(regex_ref.prog) == 0
             {
                 let used_bytes = core::ffi::CStr::from_ptr(used.cast()).to_bytes();
-                parse_fast_global_pat(used_bytes)
+                parse_simple_pattern(used_bytes, regex_ref.ic != 0)
             } else {
                 None
             };
-            if let Some(fp) = fast_pat {
+            let mut ran_fast = false;
+            if let Some(sp) = simple_pat {
                 let buf = *range.buffer();
-                let finder = match fp {
-                    FastGlobalPat::Contains(lit) => {
-                        Some(reovim_state::memchr::memmem::Finder::new(lit))
-                    }
-                    _ => None,
-                };
-                while line <= (*e).line2 && !*print.interrupted() {
-                    let (raw, raw_len_i32) =
-                        crate::storage::memline::ml_get_with_length(buf, line, ml);
-                    let raw_len = raw_len_i32.max(0) as usize;
-                    let line_bytes = core::slice::from_raw_parts(raw, raw_len);
-                    let matched = match fp {
-                        FastGlobalPat::Suffix(lit) => line_bytes.ends_with(lit),
-                        FastGlobalPat::Exact(lit) => line_bytes == lit,
-                        FastGlobalPat::Prefix(lit) => {
-                            line_bytes.starts_with(lit)
-                                && !(line_bytes.len() > lit.len()
-                                    && line_bytes[lit.len()] >= 0x80
-                                    && crate::os_shell::utfc_ptr2len(raw.add(lit.len() - 1)) > 1)
-                        }
-                        FastGlobalPat::Contains(lit) => {
-                            let f = finder.as_ref().unwrap();
-                            let mut from = 0;
-                            let mut hit = false;
-                            while let Some(rel) = f.find(&line_bytes[from..]) {
-                                let mpos = from + rel;
-                                let end = mpos + lit.len();
-                                if end < line_bytes.len()
-                                    && line_bytes[end] >= 0x80
-                                    && crate::os_shell::utfc_ptr2len(raw.add(end - 1)) > 1
-                                {
-                                    from = mpos + 1;
+                match parallel_search::scan_matching_lines(
+                    buf,
+                    (*e).line1,
+                    (*e).line2,
+                    sp,
+                    ml,
+                    print.interrupted(),
+                    Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
+                ) {
+                    ScanOutcome::Done(hits) => {
+                        ran_fast = true;
+                        let mut confirmed: Vec<i32> = Vec::with_capacity(hits.len());
+                        for hit in hits {
+                            if hit.needs_combining_verify {
+                                let matched = crate::regex::reovim_vim_regexec_multi(
+                                    regex.as_mut_ptr(),
+                                    *range.window(),
+                                    buf,
+                                    hit.lnum,
+                                    0,
+                                    ptr::null_mut(),
+                                    ptr::null_mut(),
+                                    rx,
+                                );
+                                if matched == 0 {
                                     continue;
                                 }
-                                hit = true;
-                                break;
                             }
-                            hit
+                            confirmed.push(hit.lnum);
                         }
-                    };
-                    if (kind == b'g' && matched) || (kind == b'v' && !matched) {
-                        crate::storage::memline::reovim_ml_mark(line, ml);
-                        count += 1;
+                        if kind == b'g' {
+                            for lnum in confirmed {
+                                crate::storage::memline::reovim_ml_mark(lnum, ml);
+                                count += 1;
+                            }
+                        } else {
+                            let mut ci = 0usize;
+                            for lnum in (*e).line1..=(*e).line2 {
+                                if ci < confirmed.len() && confirmed[ci] == lnum {
+                                    ci += 1;
+                                } else {
+                                    crate::storage::memline::reovim_ml_mark(lnum, ml);
+                                    count += 1;
+                                }
+                            }
+                        }
                     }
-                    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                    line += 1;
+                    ScanOutcome::Interrupted => {
+                        ran_fast = true;
+                    }
+                    ScanOutcome::Fallback => {}
                 }
-            } else {
+            }
+            if !ran_fast {
                 while line <= (*e).line2 && !*print.interrupted() {
                     let matched = crate::regex::reovim_vim_regexec_multi(
                         regex.as_mut_ptr(),

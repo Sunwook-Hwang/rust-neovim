@@ -160,8 +160,103 @@ unsafe fn matches(
         let ml = retired::memline_host() as *const _;
         let pat_len = string_len(pattern).min(1024);
         let mut found = false;
+        let total_lines = *field::<i32>(b, crate::value::window::BUF_LINES);
+        if flags & FLAGS[0] == 0
+            && total_lines >= 1024
+            && *maximum > 0
+            && !(*m).prog.is_null()
+            && regex::entry_re_multiline((*m).prog) == 0
+        {
+            let pat_bytes = core::slice::from_raw_parts(pattern, string_len(pattern));
+            if let Some(sp) =
+                crate::storage::parallel_search::parse_simple_pattern(pat_bytes, (*m).ic != 0)
+            {
+                match crate::storage::parallel_search::scan_matching_lines(
+                    b,
+                    1,
+                    total_lines,
+                    sp,
+                    ml,
+                    retired::got_int_ptr().cast_const(),
+                    Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
+                ) {
+                    crate::storage::parallel_search::ScanOutcome::Done(hits) => {
+                        for hit in hits {
+                            if *maximum <= 0 || *retired::got_int_ptr() {
+                                break;
+                            }
+                            let line = hit.lnum;
+                            let mut col = 0i32;
+                            while regex::reovim_vim_regexec_multi(
+                                m,
+                                *w.current_win(),
+                                b,
+                                line,
+                                col,
+                                ptr::null_mut(),
+                                ptr::null_mut(),
+                                &raw const regex::reovim_regex_host,
+                            ) > 0
+                            {
+                                let text = memline::reovim_ml_get_buf(
+                                    b,
+                                    (*m).start[0].line.wrapping_add(line),
+                                    ml,
+                                );
+                                let start = (*m).start[0];
+                                let end = (*m).end[0];
+                                if flow::reovim_qf_add_entry(
+                                    list,
+                                    ptr::null_mut(),
+                                    name,
+                                    ptr::null_mut(),
+                                    if duplicate != 0 {
+                                        0
+                                    } else {
+                                        *field(b, crate::value::window::BUF_NUMBER)
+                                    },
+                                    text,
+                                    start.line.wrapping_add(line),
+                                    end.line.wrapping_add(line),
+                                    start.col.wrapping_add(1),
+                                    end.col.wrapping_add(1),
+                                    0,
+                                    ptr::null_mut(),
+                                    0,
+                                    0,
+                                    ptr::null_mut(),
+                                    1,
+                                ) == 0
+                                {
+                                    *retired::got_int_ptr() = true;
+                                    break;
+                                }
+                                found = true;
+                                *maximum -= 1;
+                                if *maximum == 0 {
+                                    break;
+                                }
+                                if flags & FLAGS[1] == 0 || (*m).end[0].line > 0 {
+                                    break;
+                                }
+                                let end = (*m).end[0].col;
+                                col = end.wrapping_add(i32::from(col == end));
+                                if col > memline::reovim_ml_get_length(b, line, ml) {
+                                    break;
+                                }
+                            }
+                        }
+                        return found;
+                    }
+                    crate::storage::parallel_search::ScanOutcome::Interrupted => {
+                        return found;
+                    }
+                    crate::storage::parallel_search::ScanOutcome::Fallback => {}
+                }
+            }
+        }
         let mut line = 1i32;
-        while line <= *field::<i32>(b, crate::value::window::BUF_LINES) && *maximum > 0 {
+        while line <= total_lines && *maximum > 0 {
             let mut col = 0i32;
             if flags & FLAGS[0] == 0 {
                 while regex::reovim_vim_regexec_multi(
