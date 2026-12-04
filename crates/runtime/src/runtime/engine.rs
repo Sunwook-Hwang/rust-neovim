@@ -358,6 +358,57 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             },
             0,
         );
+        struct SourceCleanup {
+            timed: bool,
+            relative: u64,
+            profiling: bool,
+            wait: *mut u64,
+            saved_context: ScriptContext,
+            cookie: *mut Cookie,
+            name: *mut u8,
+            armed: bool,
+        }
+        impl Drop for SourceCleanup {
+            fn drop(&mut self) {
+                if !self.armed {
+                    return;
+                }
+                // SAFETY: Unwind-only cleanup popping `exestack`, unlinking the stack-local
+                // `SavedCall` from `funccal_stack` before it leaves scope, and freeing source state.
+                unsafe {
+                    reovim_estack_pop();
+                    if self.timed {
+                        crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
+                    }
+                    *(&raw mut crate::startup::globals_retired::current_sctx)
+                        .cast::<ScriptContext>() = self.saved_context;
+                    restore_funccal();
+                    if self.profiling {
+                        crate::upcalls_features::reovim_upcall_feat_prof_child_exit(self.wait);
+                    }
+                    let cookie = &mut *self.cookie;
+                    if !cookie.file.is_null() {
+                        crate::ffi::libc_ext::fclose(cookie.file);
+                    }
+                    if cookie.from_memory {
+                        ga_clear_strings(&mut cookie.lines);
+                    }
+                    free(cookie.next);
+                    convert_setup(&mut cookie.conversion, ptr::null_mut(), ptr::null_mut());
+                    free(self.name);
+                }
+            }
+        }
+        let mut source_cleanup = SourceCleanup {
+            timed,
+            relative,
+            profiling,
+            wait: &mut wait,
+            saved_context,
+            cookie: &raw mut cookie,
+            name,
+            armed: true,
+        };
         let stack_len = exestack.len;
         if profiling && !item.is_null() {
             start_profile(item);
@@ -375,6 +426,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         } else {
             firstline = source_vim(&raw mut cookie);
         }
+        source_cleanup.armed = false;
 
         if profiling && !item.is_null() {
             // A recursive source may grow the script table.
