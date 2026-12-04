@@ -2443,7 +2443,6 @@ export!(reovim_ins_compl_new_leader,()->(),h,{
     reovim_ins_compl_del_pum(h);
     if compl_line_matches(h, *h.leader()) {
         *h.insertion_end() = (*completion_cursor(h)).col;
-        h.changed_line(*crate::input::buffer::buffer_hf::current_window());
         h.completed_item(crate::value::reovim_tv_dict_alloc_lock(h.values(), 2));
     } else {
         reovim_ins_compl_delete(true,h);reovim_ins_compl_insert_bytes((*h.leader()).data.add(completion_length(h) as usize),-1,h);
