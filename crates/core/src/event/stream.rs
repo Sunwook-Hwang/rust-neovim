@@ -131,6 +131,7 @@ pub(crate) unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
 
 /// # Safety
 /// Retains Neovim's C `stream_set_blocking` entry point contract.
+#[unsafe(export_name = "stream_set_blocking")]
 pub unsafe extern "C" fn entry_stream_set_blocking(fd: i32, blocking: bool) -> i32 {
     unsafe { set_blocking(fd, blocking) }
 }

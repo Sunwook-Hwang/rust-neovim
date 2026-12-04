@@ -1854,12 +1854,14 @@ entry!("api_set_sctx",entry_api_set_sctx,sctx,(id:u64)->ScriptContext);
 /// # Safety
 /// Retains Neovim's `find_buffer_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers.
+#[unsafe(export_name = "find_buffer_by_handle")]
 pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     unsafe { handle(&reovim_api_helpers_host, id, 0, e) }
 }
 /// # Safety
 /// Retains Neovim's `find_window_by_handle` C entry point contract; exported under the C name for
 /// plugin `ffi.cdef` callers (nvim-ufo, statuscol.nvim, snacks.nvim, nvim-bqf).
+#[unsafe(export_name = "find_window_by_handle")]
 pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> *mut c_void {
     unsafe { handle(&reovim_api_helpers_host, id, 1, e) }
 }

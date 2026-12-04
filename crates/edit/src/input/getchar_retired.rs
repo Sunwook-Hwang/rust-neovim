@@ -679,6 +679,7 @@ pub unsafe extern "C" fn ResetRedobuff() {
 }
 
 // Exported for plugin `ffi.cdef` callers (mini.nvim).
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn CancelRedo() {
     unsafe { reovim_CancelRedo(HOST) }
 }

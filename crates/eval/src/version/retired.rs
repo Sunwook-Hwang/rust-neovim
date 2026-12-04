@@ -182,10 +182,12 @@ pub unsafe extern "C" fn has_nvim_version(version_str: *const c_char) -> bool {
     }
 }
 
+#[unsafe(no_mangle)]
 pub extern "C" fn min_vim_version() -> c_int {
     super::reovim_min_vim_version()
 }
 
+#[unsafe(no_mangle)]
 pub extern "C" fn highest_patch() -> c_int {
     super::reovim_highest_patch()
 }
