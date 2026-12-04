@@ -3238,7 +3238,11 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
                 && (*start).col == (*(*state).current_position).col)
                 || (SKIP_CURSOR_ORIG_MATCH.load(Ordering::Relaxed)
                     && *h.completion_line() == (*(*state).current_position).line
-                    && *h.column() == (*(*state).current_position).col))
+                    && (if fuzzy_collect {
+                        (*(*state).current_position).col.saturating_sub(length)
+                    } else {
+                        (*(*state).current_position).col
+                    }) == *h.column()))
         {
             continue;
         }
