@@ -1836,18 +1836,13 @@ function M.set(namespace, bufnr, diagnostics, opts)
       end
       api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
       local ok, extmarks_placed, err, is_simple, ids =
-        rvim_diag.diag_set(bufnr, namespace, ns.user_data.location_ns, diagnostics, needs_data)
+        rvim_diag.diag_set(bufnr, namespace, ns.user_data.location_ns, diagnostics, true)
       if not ok then
         error(err)
       end
       mark_diag_ns(bufnr, namespace)
       if not extmarks_placed then
         set_diag_template(bufnr, namespace, nil)
-        if not needs_data then
-          for _, diagnostic in ipairs(diagnostics) do
-            norm_diag(bufnr, namespace, diagnostic)
-          end
-        end
         local fallback_ids = place_diag_extmarks_lua(bufnr, ns.user_data.location_ns, diagnostics)
         rvim_diag.diag_set_extmark_ids(bufnr, namespace, fallback_ids)
       elseif is_simple and ids then
@@ -1863,8 +1858,7 @@ function M.set(namespace, bufnr, diagnostics, opts)
       end
     else
       set_diag_template(bufnr, namespace, nil)
-      local ok, _, err =
-        rvim_diag.diag_set(bufnr, namespace, nil, diagnostics, needs_data or not unpatched)
+      local ok, _, err = rvim_diag.diag_set(bufnr, namespace, nil, diagnostics, true)
       if not ok then
         error(err)
       end
