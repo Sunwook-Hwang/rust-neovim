@@ -31,6 +31,7 @@ const B_FLUSH_COUNT: usize = 12744;
 const B_DELETED_CODEPOINTS: usize = 12728;
 const B_DELETED_CODEUNITS: usize = 12736;
 const B_UPDATE_NEED_CODEPOINTS: usize = 12704;
+const B_UPDATE_CHANNELS_SIZE: usize = 12656;
 const B_UPDATE_CALLBACKS_SIZE: usize = 12680;
 pub const B_P_FIXEOL: usize = 10384;
 pub const B_P_BIN: usize = 10136;
@@ -261,6 +262,16 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
         }
         n = n.max(1);
         if (*l).number != n {
+            let next_byte_offset = if (*l).number == n - 1
+                && (*l).byte_offset > 0
+                && !(*l).chunks.is_null()
+                && (*l).chunk_count != -1
+                && (*l).text_length > 0
+            {
+                (*l).byte_offset.saturating_add((*l).text_length as usize)
+            } else {
+                0
+            };
             reovim_ml_flush(b, false, h);
             let block = reovim_ml_find(b, n, 0x13, h);
             if block.is_null() {
@@ -282,6 +293,7 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
             (*l).text = d.cast::<u8>().add(start as usize);
             (*l).text_length = end.wrapping_sub(start) as i32;
             (*l).number = n;
+            (*l).byte_offset = next_byte_offset;
             (*l).flags &= !(2 | 16);
         }
         if change {
@@ -956,6 +968,64 @@ pub unsafe extern "C-unwind" fn reovim_ml_replace_current_len(
     host: *const Host,
 ) -> i32 {
     unsafe { reovim_ml_replace(*(*host).current(), n, text, len, copy, false, host) }
+}
+/// Returns whether buffer `b` has any active `nvim_buf_attach` channels or callbacks.
+///
+/// # Safety
+/// `b` points to a live buffer.
+#[inline]
+pub unsafe fn reovim_ml_has_update_listeners(b: *mut c_void) -> bool {
+    // SAFETY: `b` is a live buffer; `size` is the first `usize` field of both `kvec_t` vectors.
+    unsafe {
+        *field::<usize>(b, B_UPDATE_CHANNELS_SIZE) != 0
+            || *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0
+    }
+}
+/// Overwrites line `n` in place inside its memline data block when its byte length is unchanged
+/// and no `on_bytes` update callbacks or dirty/allocated cached line flags are active.
+/// Returns `true` if replaced in place, `false` if the caller should fall back to `ml_replace`.
+///
+/// # Safety
+/// Current buffer and host pointers are live; `new_bytes` contains no interior NUL bytes.
+pub unsafe fn reovim_ml_replace_same_len_in_place(
+    n: i32,
+    new_bytes: &[u8],
+    host: *const Host,
+) -> bool {
+    // SAFETY: Caller guarantees `host` and current buffer are live and `new_bytes` is readable.
+    unsafe {
+        let h = &*host;
+        let b = *h.current();
+        let l = lines(b, h);
+        let expected_len = (new_bytes.len() as i32).wrapping_add(1);
+        if (*l).number != n
+            || (*l).flags & (2 | 16) != 0
+            || (*l).file.is_null()
+            || (*l).text_length != expected_len
+            || *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0
+        {
+            return false;
+        }
+        let block = reovim_ml_find(b, n, 0x13, h);
+        if block.is_null() {
+            return false;
+        }
+        let d = (*block).data.cast::<DataBlock>();
+        let index = (n - (*l).low) as usize;
+        let start = (*indices(d).add(index) & MASK) as i32;
+        let old = d.cast::<u8>().add(start as usize);
+        let old_len = if index == 0 {
+            (*d).end as i32 - start
+        } else {
+            (*indices(d).add(index - 1) & MASK) as i32 - start
+        };
+        if old_len != expected_len {
+            return false;
+        }
+        ptr::copy_nonoverlapping(new_bytes.as_ptr(), old, new_bytes.len());
+        (*l).flags |= 4 | 8;
+        true
+    }
 }
 /// # Safety
 /// Buffer tree/cache ownership and append flags obey Native; input text survives block allocation/flush.

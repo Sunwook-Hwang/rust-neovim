@@ -474,7 +474,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             let pat_len_isize = pat_bytes.len() as isize;
             let sub_len_i32 = sub_bytes.len() as i32;
             let sub_len_isize = sub_bytes.len() as isize;
+            let same_len = pat_bytes.len() == sub_bytes.len();
             let do_all = FLAGS.do_all;
+            let allow_chunked_undo =
+                !crate::storage::memline::reovim_ml_has_update_listeners(*r.buffer());
+            let mut undo_saved_until: i32 = 0;
+            let mut consecutive_matches: u32 = 0;
             let find_next = |raw: *const u8, line_bytes: &[u8], mut from: usize| -> Option<usize> {
                 while let Some(rel) = finder.find(&line_bytes[from..]) {
                     let mpos = from + rel;
@@ -491,8 +496,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 None
             };
             while line <= line2 && !reovim_aborting(ex) {
-                let raw = crate::storage::memline::reovim_ml_get(line, ml);
-                let raw_len = crate::storage::memline::reovim_ml_length(line, ml).max(0) as usize;
+                let (raw, raw_len_i32) =
+                    crate::storage::memline::ml_get_with_length(*r.buffer(), line, ml);
+                let raw_len = raw_len_i32.max(0) as usize;
                 let line_bytes = core::slice::from_raw_parts(raw, raw_len);
                 if let Some(first_pos) = find_next(raw, line_bytes, 0) {
                     if !got_match {
@@ -526,18 +532,48 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         }
                     }
                     out_buf.extend_from_slice(&line_bytes[pos..]);
+                    let new_len = out_buf.len();
                     out_buf.push(0);
-                    if crate::storage::undo::reovim_undo_save_range(line, 1, 0, (*change).undo())
-                        != 1
-                    {
-                        break;
+                    if line > undo_saved_until {
+                        let ok = if allow_chunked_undo && consecutive_matches >= 4 {
+                            let chunk = (line2 - line + 1).min(4096);
+                            let res = crate::storage::undo::reovim_undo_save_current(
+                                line - 1,
+                                line + chunk,
+                                (*change).undo(),
+                            );
+                            if res == 1 {
+                                undo_saved_until = line + chunk - 1;
+                            }
+                            res
+                        } else {
+                            crate::storage::undo::reovim_undo_save_range(
+                                line,
+                                1,
+                                0,
+                                (*change).undo(),
+                            )
+                        };
+                        if ok != 1 {
+                            break;
+                        }
                     }
-                    crate::storage::memline::reovim_ml_replace_current(
-                        line,
-                        out_buf.as_mut_ptr(),
-                        true,
-                        ml,
-                    );
+                    consecutive_matches = consecutive_matches.saturating_add(1);
+                    let replaced_in_place = same_len
+                        && crate::storage::memline::reovim_ml_replace_same_len_in_place(
+                            line,
+                            &out_buf[..new_len],
+                            ml,
+                        );
+                    if !replaced_in_place {
+                        crate::storage::memline::reovim_ml_replace_current_len(
+                            line,
+                            out_buf.as_mut_ptr(),
+                            new_len,
+                            true,
+                            ml,
+                        );
+                    }
                     for &start_col in &match_cols {
                         crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
                             *r.buffer(),
@@ -558,12 +594,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                         first_changed = line;
                     }
                     last_changed = line + 1;
+                } else {
+                    consecutive_matches = 0;
                 }
                 crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                if crate::profile::reovim_profile_passed_limit(
-                    time,
-                    crate::os_time::reovim_os_hrtime,
-                ) {
+                if time != 0
+                    && crate::profile::reovim_profile_passed_limit(
+                        time,
+                        crate::os_time::reovim_os_hrtime,
+                    )
+                {
                     break;
                 }
                 line += 1;
