@@ -378,8 +378,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
             }
             SORTBUF1 = reovim_xmalloc(maximum as usize + 1, alloc).cast::<u8>();
             SORTBUF2 = reovim_xmalloc(maximum as usize + 1, alloc).cast::<u8>();
-            core::slice::from_raw_parts_mut(records, count)
-                .sort_unstable_by(|a, b| reovim_sort_records_compare(a, b).cmp(&0));
+            unsafe extern "C" fn sort_records_qsort_cmp(
+                a: *const core::ffi::c_void,
+                b: *const core::ffi::c_void,
+            ) -> i32 {
+                // SAFETY: `qsort` passes valid pointers into the `records` array of `SortRecord`.
+                unsafe {
+                    reovim_sort_records_compare(a.cast::<SortRecord>(), b.cast::<SortRecord>())
+                }
+            }
+            crate::ffi::libc_ext::qsort(
+                records.cast(),
+                count,
+                size_of::<SortRecord>(),
+                sort_records_qsort_cmp,
+            );
             if SORT_ABORT {
                 break 'sort;
             }
