@@ -321,7 +321,7 @@ unsafe fn init_sign_text(
         while s < end {
             let mut code = 0;
             let mut length = 0;
-            *output.offset(cells as isize) = crate::render::decode_cluster(
+            let sc = crate::render::decode_cluster(
                 s,
                 &mut length,
                 &mut code,
@@ -343,6 +343,11 @@ unsafe fn init_sign_text(
             }
             let width =
                 crate::unicode::reovim_unicode_ptr2cells(s, &width_options, o.unicode_property());
+            if cells + width > 2 {
+                cells += width;
+                break;
+            }
+            *output.offset(cells as isize) = sc;
             if width == 2 {
                 *output.offset(cells as isize + 1) = 0;
             }

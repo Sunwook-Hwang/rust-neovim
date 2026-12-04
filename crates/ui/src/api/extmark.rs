@@ -2668,7 +2668,7 @@ pub unsafe fn apply_diag_show_batch(
                 sh.line_highlight = sc.line_hl_ids[sev];
                 sh.text[0] = 0;
                 let txt = &sc.texts[sev];
-                if !txt.is_empty() {
+                if txt.len() > 1 && txt[0] != 0 {
                     if crate::signs::abi::reovim_sign_init_sign_text(
                         ptr::null_mut(),
                         sh.text.as_mut_ptr(),
@@ -2680,7 +2680,9 @@ pub unsafe fn apply_diag_show_batch(
                     }
                     sh.flags |= 1;
                 }
-                sign_templates[sev] = Some(sh);
+                if sh.text[0] != 0 || sh.number_highlight != 0 || sh.line_highlight != 0 {
+                    sign_templates[sev] = Some(sh);
+                }
             }
         }
 

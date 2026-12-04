@@ -3320,6 +3320,7 @@ unsafe fn push_parsed_json_val<'a>(
     val: &ParsedJsonVal,
     arena: &'a [u8],
     vim_nil_slot: i32,
+    empty_dict_mt_slot: i32,
     key_cache: &mut HashMap<&'a [u8], i32>,
     key_cache_tbl: i32,
 ) {
@@ -3351,6 +3352,7 @@ unsafe fn push_parsed_json_val<'a>(
                         item,
                         arena,
                         vim_nil_slot,
+                        empty_dict_mt_slot,
                         key_cache,
                         key_cache_tbl,
                     );
@@ -3361,6 +3363,10 @@ unsafe fn push_parsed_json_val<'a>(
                 lua_checkstack(state, 6);
                 lua_createtable(state, 0, pairs.len().min(i32::MAX as usize) as i32);
                 let tbl = lua_gettop(state);
+                if pairs.is_empty() && empty_dict_mt_slot != 0 {
+                    lua_pushvalue(state, empty_dict_mt_slot);
+                    crate::ffi::luajit::lua_setmetatable(state, tbl);
+                }
                 for (ksp, v) in pairs {
                     let kb = ksp.as_slice(arena);
                     if let Some(&slot_id) = key_cache.get(kb) {
@@ -3374,7 +3380,15 @@ unsafe fn push_parsed_json_val<'a>(
                     } else {
                         lua_pushlstring(state, kb.as_ptr(), kb.len());
                     }
-                    push_parsed_json_val(state, v, arena, vim_nil_slot, key_cache, key_cache_tbl);
+                    push_parsed_json_val(
+                        state,
+                        v,
+                        arena,
+                        vim_nil_slot,
+                        empty_dict_mt_slot,
+                        key_cache,
+                        key_cache_tbl,
+                    );
                     lua_rawset(state, tbl);
                 }
             }
@@ -3394,16 +3408,28 @@ unsafe extern "C-unwind" fn lsp_take_parsed_json(state: *mut State) -> i32 {
             lua_pushnil(state);
             return 1;
         };
-        lua_checkstack(state, 12);
+        lua_checkstack(state, 14);
         lua_getfield(state, -10002, c"vim".as_ptr().cast());
+        let mut empty_dict_mt_slot = 0i32;
         if lua_type(state, -1) == LUA_TTABLE {
             lua_getfield(state, -1, c"NIL".as_ptr().cast());
-            crate::ffi::luajit::lua_remove(state, -2);
+            lua_getfield(state, -2, c"_empty_dict_mt".as_ptr().cast());
+            if lua_type(state, -1) == LUA_TTABLE {
+                crate::ffi::luajit::lua_remove(state, -3);
+                empty_dict_mt_slot = lua_gettop(state);
+            } else {
+                lua_settop(state, -2);
+                crate::ffi::luajit::lua_remove(state, -2);
+            }
         } else {
             lua_settop(state, -2);
             lua_pushnil(state);
         }
-        let vim_nil_slot = lua_gettop(state);
+        let vim_nil_slot = if empty_dict_mt_slot != 0 {
+            empty_dict_mt_slot - 1
+        } else {
+            lua_gettop(state)
+        };
         lua_createtable(state, 64, 0);
         let key_cache_tbl = lua_gettop(state);
         let mut key_cache: HashMap<&[u8], i32> = HashMap::with_capacity(64);
@@ -3412,6 +3438,7 @@ unsafe extern "C-unwind" fn lsp_take_parsed_json(state: *mut State) -> i32 {
             &doc.root,
             &doc.arena,
             vim_nil_slot,
+            empty_dict_mt_slot,
             &mut key_cache,
             key_cache_tbl,
         );
