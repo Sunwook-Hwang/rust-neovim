@@ -1,0 +1,881 @@
+//! Large-file lazy `pread` storage with SIMD sparse line index and CoW piece-table (`WS-S1`/`WS-S2`).
+//!
+//! For regular UTF-8 files above `LARGE_FILE_THRESHOLD` (default 16 MiB), avoids copying the entire
+//! file into 4 KiB `memline` `DataBlock`s:
+//! - Streams the file once via `pread` (`File::read_at`) in 1 MiB chunks using `memchr` SIMD to
+//!   validate UTF-8/NUL/CRLF and record a sparse checkpoint `u64` byte offset every 64 lines.
+//! - Retains a `dup()`'d `File` handle so external `unlink()` keeps the inode alive and external
+//!   `truncate(0)` returns EOF (`0` bytes read) instead of ever triggering hardware `SIGBUS`.
+//! - Serves random/sequential `ml_get` through a 16-slot LRU 64-line block cache (~1 MiB RSS).
+//! - Handles `ml_replace`, `ml_append`, and `ml_delete` via a Copy-on-Write piece-table of line
+//!   spans (`LineSpan::File` vs `LineSpan::Owned`), keeping unmodified regions zero-copy on disk.
+//! - Exposes `is_same_backing_file` so `:w` overwriting the same inode writes to a sibling temp
+//!   file and atomically `rename()`s without truncating its own backing file.
+
+use core::ffi::c_void;
+use core::ptr;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::fs::File;
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::io::FromRawFd;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Default threshold above which regular UTF-8 files use lazy `LargeFileStore` (16 MiB).
+pub const DEFAULT_LARGE_FILE_THRESHOLD: u64 = 16 * 1024 * 1024;
+/// Number of lines per sparse checkpoint block (2M lines -> 31,250 checkpoints = 250 KiB).
+const BLOCK_LINES: u32 = 64;
+/// Streaming index chunk size (1 MiB, freed immediately after indexing).
+const SCAN_CHUNK_BYTES: usize = 1024 * 1024;
+/// Number of decoded 64-line blocks retained in the per-buffer LRU cache.
+const CACHE_SLOTS: usize = 16;
+/// Offset of `handle_T handle` (`b_fnum`) in `buf_T`.
+const OFF_B_FNUM: usize = 0;
+
+static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static STORES: RefCell<HashMap<usize, LargeFileStore>> = RefCell::new(HashMap::new());
+}
+
+/// Returns the active large-file byte threshold (honors `RVIM_LARGE_FILE_THRESHOLD` for tests).
+pub fn threshold_bytes() -> u64 {
+    std::env::var("RVIM_LARGE_FILE_THRESHOLD")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_LARGE_FILE_THRESHOLD)
+}
+
+/// Fast-path guard checked on hot `memline` entry points (1 relaxed atomic load when no large
+/// files are open).
+#[inline(always)]
+pub fn has_active() -> bool {
+    ACTIVE_COUNT.load(Ordering::Relaxed) != 0
+}
+
+#[inline]
+unsafe fn buf_fnum(buf: *mut c_void) -> i32 {
+    // SAFETY: Caller passes a live `buf_T*`; `handle` (`b_fnum`) is at offset 0.
+    unsafe { *buf.byte_add(OFF_B_FNUM).cast::<i32>() }
+}
+
+/// Returns whether `buf` is currently backed by a `LargeFileStore`.
+#[inline]
+pub unsafe fn is_active(buf: *mut c_void) -> bool {
+    if !has_active() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow(|m| m.get(&(buf as usize)).is_some_and(|s| s.fnum == fnum))
+}
+
+/// Detaches and drops any `LargeFileStore` attached to `buf`, closing its backing `File` fd.
+pub fn detach(buf: *mut c_void) {
+    if !has_active() || buf.is_null() {
+        return;
+    }
+    let removed = STORES.with_borrow_mut(|m| m.remove(&(buf as usize)).is_some());
+    if removed {
+        ACTIVE_COUNT.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Returns the number of currently active `LargeFileStore` instances (diagnostic/leak check).
+pub fn active_count() -> usize {
+    ACTIVE_COUNT.load(Ordering::Relaxed)
+}
+
+enum LineSpan {
+    /// Unmodified contiguous lines from the backing file (`orig_start` is 0-based).
+    File { orig_start: u32, count: u32 },
+    /// CoW modified/inserted lines stored on the heap (each NUL-terminated).
+    Owned(Vec<Box<[u8]>>),
+}
+
+impl LineSpan {
+    #[inline]
+    fn len(&self) -> u32 {
+        match self {
+            Self::File { count, .. } => *count,
+            Self::Owned(v) => v.len() as u32,
+        }
+    }
+}
+
+struct CacheSlot {
+    block_idx: u32,
+    last_used: u64,
+    /// Packed NUL-terminated lines for this 64-line block.
+    data: Box<[u8]>,
+    /// `(start, len_with_nul)` inside `data` for each line in this block.
+    lines: Vec<(u32, u32)>,
+}
+
+/// Result of streaming-indexing a large file via `pread`.
+pub struct IndexedFile {
+    pub file: File,
+    pub dev: u64,
+    pub ino: u64,
+    pub file_size: u64,
+    pub is_dos: bool,
+    pub switched_to_unix: bool,
+    pub checkpoints: Vec<u64>,
+    pub line_count: i32,
+    /// Bytes consumed from `body` (after `bom_len`), ending right after the last `\n`.
+    pub consumed: usize,
+    /// Trailing bytes after the last `\n` (empty if file ends with `\n`).
+    pub tail: Vec<u8>,
+}
+
+/// Validates UTF-8, checks for NUL/CRLF, and builds a sparse 64-line checkpoint table by
+/// streaming `fd` with `pread` (`File::read_at`) in 1 MiB chunks. Never uses `mmap`.
+///
+/// Returns `None` if the file contains invalid UTF-8, embedded NUL, exceeds `i32::MAX / 2` lines,
+/// or fails I/O.
+pub unsafe fn index_fd_streaming(
+    fd: i32,
+    bom_len: usize,
+    file_size: u64,
+    want_dos: bool,
+    allow_unix_fallback: bool,
+) -> Option<IndexedFile> {
+    // SAFETY: Caller passes a valid open `fd`; `dup` creates an independent fd owned by `File`.
+    let dup_fd = unsafe { reovim_base::libc_ext::dup(fd) };
+    if dup_fd < 0 {
+        return None;
+    }
+    // SAFETY: `dup_fd` is a newly created valid file descriptor.
+    let file = unsafe { File::from_raw_fd(dup_fd) };
+    let meta = file.metadata().ok()?;
+    let dev = meta.dev();
+    let ino = meta.ino();
+
+    let body_start = bom_len as u64;
+    if file_size < body_start {
+        return None;
+    }
+    let body_len = file_size - body_start;
+    if body_len == 0 {
+        return None;
+    }
+
+    let mut buf = vec![0u8; SCAN_CHUNK_BYTES];
+    let mut checkpoints: Vec<u64> = Vec::with_capacity(((body_len / 4096) as usize).max(64));
+    checkpoints.push(body_start);
+
+    let mut line_count: u64 = 0;
+    let mut last_nl_abs: Option<u64> = None;
+    let mut has_bare_lf = false;
+    let mut prev_was_cr = false;
+
+    // Incomplete trailing UTF-8 bytes carried across 1 MiB chunk boundaries (at most 3 bytes).
+    let mut utf8_carry = [0u8; 4];
+    let mut utf8_carry_len: usize = 0;
+
+    let mut offset = body_start;
+    while offset < file_size {
+        let to_read = ((file_size - offset) as usize).min(SCAN_CHUNK_BYTES);
+        let n = read_at_exact_or_eof(&file, &mut buf[..to_read], offset)?;
+        if n == 0 {
+            // File was truncated externally while indexing; bail out to safe fallback.
+            return None;
+        }
+        let chunk = &buf[..n];
+
+        // 1. Reject embedded NUL bytes (fall back to standard readfile).
+        if memchr::memchr(0, chunk).is_some() {
+            return None;
+        }
+
+        // 2. Validate UTF-8 across chunk boundary.
+        let mut validate_start = 0usize;
+        if utf8_carry_len > 0 {
+            let need = utf8_expected_len(utf8_carry[0]);
+            if need == 0 || need > 4 {
+                return None;
+            }
+            let take = (need - utf8_carry_len).min(chunk.len());
+            utf8_carry[utf8_carry_len..utf8_carry_len + take].copy_from_slice(&chunk[..take]);
+            utf8_carry_len += take;
+            validate_start = take;
+            if utf8_carry_len == need {
+                if core::str::from_utf8(&utf8_carry[..need]).is_err() {
+                    return None;
+                }
+                utf8_carry_len = 0;
+            } else {
+                // Still incomplete; continue to next chunk.
+                offset += n as u64;
+                continue;
+            }
+        }
+        let rem = &chunk[validate_start..];
+        if let Err(e) = core::str::from_utf8(rem) {
+            if e.error_len().is_some() {
+                return None;
+            }
+            let valid_up_to = e.valid_up_to();
+            let tail_utf8 = &rem[valid_up_to..];
+            if tail_utf8.len() > 3 {
+                return None;
+            }
+            utf8_carry[..tail_utf8.len()].copy_from_slice(tail_utf8);
+            utf8_carry_len = tail_utf8.len();
+        }
+
+        // 3. SIMD newline scan: count lines, record every 64th line start offset, check bare LF.
+        for nl in memchr::memchr_iter(b'\n', chunk) {
+            if want_dos && !has_bare_lf {
+                let preceded_by_cr = if nl == 0 {
+                    prev_was_cr
+                } else {
+                    chunk[nl - 1] == b'\r'
+                };
+                if !preceded_by_cr {
+                    has_bare_lf = true;
+                }
+            }
+            line_count += 1;
+            let next_line_abs = offset + nl as u64 + 1;
+            last_nl_abs = Some(next_line_abs);
+            if line_count.is_multiple_of(u64::from(BLOCK_LINES)) {
+                checkpoints.push(next_line_abs);
+            }
+        }
+        prev_was_cr = chunk[n - 1] == b'\r';
+        offset += n as u64;
+    }
+
+    if utf8_carry_len != 0 {
+        return None;
+    }
+    if line_count == 0 || line_count > i64::from(i32::MAX / 2) as u64 {
+        return None;
+    }
+
+    let (is_dos, switched_to_unix) = if want_dos && has_bare_lf {
+        if allow_unix_fallback {
+            (false, true)
+        } else {
+            return None;
+        }
+    } else {
+        (want_dos, false)
+    };
+
+    let body_consumed_abs = last_nl_abs.unwrap_or(body_start);
+    if checkpoints.last().copied() != Some(body_consumed_abs) {
+        checkpoints.push(body_consumed_abs);
+    }
+
+    let tail_len = (file_size - body_consumed_abs) as usize;
+    let mut tail = Vec::new();
+    if tail_len > 0 {
+        tail.resize(tail_len, 0);
+        let got = read_at_exact_or_eof(&file, &mut tail, body_consumed_abs)?;
+        tail.truncate(got);
+    }
+
+    Some(IndexedFile {
+        file,
+        dev,
+        ino,
+        file_size,
+        is_dos,
+        switched_to_unix,
+        checkpoints,
+        line_count: line_count as i32,
+        consumed: (body_consumed_abs - body_start) as usize,
+        tail,
+    })
+}
+
+#[inline]
+fn utf8_expected_len(lead: u8) -> usize {
+    if lead < 0x80 {
+        1
+    } else if (lead & 0xE0) == 0xC0 {
+        2
+    } else if (lead & 0xF0) == 0xE0 {
+        3
+    } else if (lead & 0xF8) == 0xF0 {
+        4
+    } else {
+        0
+    }
+}
+
+fn read_at_exact_or_eof(file: &File, mut buf: &mut [u8], mut offset: u64) -> Option<usize> {
+    let mut total = 0usize;
+    while !buf.is_empty() {
+        match file.read_at(buf, offset) {
+            Ok(0) => break,
+            Ok(n) => {
+                total += n;
+                offset += n as u64;
+                buf = &mut buf[n..];
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    Some(total)
+}
+
+pub struct LargeFileStore {
+    fnum: i32,
+    file: File,
+    dev: u64,
+    ino: u64,
+    is_dos: bool,
+    checkpoints: Vec<u64>,
+    spans: Vec<LineSpan>,
+    total_lines: i32,
+    cache: Vec<CacheSlot>,
+    clock: u64,
+    /// Scratch empty NUL-terminated line returned if backing file was externally truncated.
+    empty_line: Box<[u8]>,
+    /// Marked 1-based line numbers for `:global` / `:vglobal`.
+    marked: BTreeSet<i32>,
+}
+
+impl LargeFileStore {
+    fn from_indexed(fnum: i32, idx: IndexedFile) -> Self {
+        let mut spans = Vec::with_capacity(4);
+        spans.push(LineSpan::File {
+            orig_start: 0,
+            count: idx.line_count as u32,
+        });
+        // Match `ml_append_bulk_current` contract: trailing empty placeholder line N+1 that
+        // `readfile` removes after handling any `tail`.
+        spans.push(LineSpan::Owned(vec![Box::from(&[0u8][..])]));
+        Self {
+            fnum,
+            file: idx.file,
+            dev: idx.dev,
+            ino: idx.ino,
+            is_dos: idx.is_dos,
+            checkpoints: idx.checkpoints,
+            spans,
+            total_lines: idx.line_count + 1,
+            cache: Vec::with_capacity(CACHE_SLOTS),
+            clock: 0,
+            empty_line: Box::from(&[0u8][..]),
+            marked: BTreeSet::new(),
+        }
+    }
+
+    /// Locates 1-based `lnum` -> `(span_idx, offset_within_span)`.
+    fn locate(&self, lnum: i32) -> Option<(usize, usize)> {
+        if lnum < 1 || lnum > self.total_lines {
+            return None;
+        }
+        let mut rem = (lnum - 1) as u32;
+        for (i, sp) in self.spans.iter().enumerate() {
+            let len = sp.len();
+            if rem < len {
+                return Some((i, rem as usize));
+            }
+            rem -= len;
+        }
+        None
+    }
+
+    fn load_block(&mut self, block_idx: u32) -> usize {
+        self.clock = self.clock.wrapping_add(1);
+        let clk = self.clock;
+        if let Some(pos) = self.cache.iter().position(|s| s.block_idx == block_idx) {
+            self.cache[pos].last_used = clk;
+            return pos;
+        }
+
+        let b = block_idx as usize;
+        let (data, lines) = if b + 1 < self.checkpoints.len() {
+            let start_off = self.checkpoints[b];
+            let end_off = self.checkpoints[b + 1];
+            let raw_len = end_off.saturating_sub(start_off) as usize;
+            let mut raw = vec![0u8; raw_len];
+            let got = read_at_exact_or_eof(&self.file, &mut raw, start_off).unwrap_or(0);
+            raw.truncate(got);
+
+            let mut packed = Vec::with_capacity(raw.len() + BLOCK_LINES as usize);
+            let mut line_spans = Vec::with_capacity(BLOCK_LINES as usize);
+            let mut pos = 0usize;
+            for nl in memchr::memchr_iter(b'\n', &raw) {
+                let mut end = nl;
+                if self.is_dos && end > pos && raw[end - 1] == b'\r' {
+                    end -= 1;
+                }
+                let start = packed.len() as u32;
+                packed.extend_from_slice(&raw[pos..end]);
+                packed.push(0);
+                line_spans.push((start, (end - pos + 1) as u32));
+                pos = nl + 1;
+            }
+            if pos < raw.len() {
+                let start = packed.len() as u32;
+                packed.extend_from_slice(&raw[pos..]);
+                packed.push(0);
+                line_spans.push((start, (raw.len() - pos + 1) as u32));
+            }
+            (packed.into_boxed_slice(), line_spans)
+        } else {
+            (Box::from(&[0u8][..]), Vec::new())
+        };
+
+        let slot = CacheSlot {
+            block_idx,
+            last_used: clk,
+            data,
+            lines,
+        };
+        if self.cache.len() < CACHE_SLOTS {
+            self.cache.push(slot);
+            self.cache.len() - 1
+        } else {
+            let evict = self
+                .cache
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, s)| s.last_used)
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            self.cache[evict] = slot;
+            evict
+        }
+    }
+
+    fn get_line(&mut self, lnum: i32) -> (*mut u8, usize) {
+        let Some((span_idx, off)) = self.locate(lnum) else {
+            return (self.empty_line.as_mut_ptr(), 1);
+        };
+        match &mut self.spans[span_idx] {
+            LineSpan::Owned(lines) => {
+                let b = &mut lines[off];
+                (b.as_mut_ptr(), b.len())
+            }
+            LineSpan::File { orig_start, .. } => {
+                let orig_line = *orig_start + off as u32;
+                let block_idx = orig_line / BLOCK_LINES;
+                let in_block = (orig_line % BLOCK_LINES) as usize;
+                let slot_idx = self.load_block(block_idx);
+                let slot = &mut self.cache[slot_idx];
+                if let Some(&(s, l)) = slot.lines.get(in_block) {
+                    // SAFETY: `s` is within `slot.data` and slice ends with NUL.
+                    let ptr = unsafe { slot.data.as_mut_ptr().add(s as usize) };
+                    (ptr, l as usize)
+                } else {
+                    // External truncation shortened this block: return empty line safely (no SIGBUS).
+                    (self.empty_line.as_mut_ptr(), 1)
+                }
+            }
+        }
+    }
+
+    fn replace_line(&mut self, lnum: i32, bytes_with_nul: &[u8]) {
+        let Some((span_idx, off)) = self.locate(lnum) else {
+            return;
+        };
+        let owned = make_nul_boxed(bytes_with_nul);
+        match &mut self.spans[span_idx] {
+            LineSpan::Owned(lines) => {
+                lines[off] = owned;
+            }
+            LineSpan::File { orig_start, count } => {
+                let orig = *orig_start;
+                let cnt = *count;
+                let before = off as u32;
+                let after = cnt - before - 1;
+                let mut replacement = Vec::with_capacity(3);
+                if before > 0 {
+                    replacement.push(LineSpan::File {
+                        orig_start: orig,
+                        count: before,
+                    });
+                }
+                replacement.push(LineSpan::Owned(vec![owned]));
+                if after > 0 {
+                    replacement.push(LineSpan::File {
+                        orig_start: orig + before + 1,
+                        count: after,
+                    });
+                }
+                self.spans.splice(span_idx..=span_idx, replacement);
+                self.coalesce_around(span_idx);
+            }
+        }
+    }
+
+    fn shift_marked_insert(&mut self, after_lnum: i32) {
+        if !self.marked.is_empty() {
+            self.marked = self
+                .marked
+                .iter()
+                .map(|&l| if l > after_lnum { l + 1 } else { l })
+                .collect();
+        }
+    }
+
+    fn insert_line(&mut self, after_lnum: i32, bytes_with_nul: &[u8]) {
+        let owned = make_nul_boxed(bytes_with_nul);
+        if after_lnum <= 0 {
+            if let Some(LineSpan::Owned(v)) = self.spans.first_mut() {
+                v.insert(0, owned);
+            } else {
+                self.spans.insert(0, LineSpan::Owned(vec![owned]));
+            }
+            self.total_lines += 1;
+            self.shift_marked_insert(0);
+            return;
+        }
+        if after_lnum >= self.total_lines {
+            if let Some(LineSpan::Owned(v)) = self.spans.last_mut() {
+                v.push(owned);
+            } else {
+                self.spans.push(LineSpan::Owned(vec![owned]));
+            }
+            self.total_lines += 1;
+            return;
+        }
+        let Some((span_idx, off)) = self.locate(after_lnum) else {
+            return;
+        };
+        let insert_at = off + 1;
+        match &mut self.spans[span_idx] {
+            LineSpan::Owned(v) => {
+                v.insert(insert_at, owned);
+            }
+            LineSpan::File { orig_start, count } => {
+                let orig = *orig_start;
+                let cnt = *count;
+                let before = insert_at as u32;
+                let after = cnt - before;
+                let mut replacement = Vec::with_capacity(3);
+                if before > 0 {
+                    replacement.push(LineSpan::File {
+                        orig_start: orig,
+                        count: before,
+                    });
+                }
+                replacement.push(LineSpan::Owned(vec![owned]));
+                if after > 0 {
+                    replacement.push(LineSpan::File {
+                        orig_start: orig + before,
+                        count: after,
+                    });
+                }
+                self.spans.splice(span_idx..=span_idx, replacement);
+                self.coalesce_around(span_idx);
+            }
+        }
+        self.total_lines += 1;
+        self.shift_marked_insert(after_lnum);
+    }
+
+    fn delete_range(&mut self, start: i32, end: i32) {
+        if start < 1 || end < start || start > self.total_lines {
+            return;
+        }
+        let end = end.min(self.total_lines);
+        let mut del_rem = (end - start + 1) as u32;
+        let mut cur_line = 1u32;
+        let target = start as u32;
+        let mut idx = 0usize;
+
+        while idx < self.spans.len() && del_rem > 0 {
+            let sp_len = self.spans[idx].len();
+            if cur_line + sp_len <= target {
+                cur_line += sp_len;
+                idx += 1;
+                continue;
+            }
+            let off = target.saturating_sub(cur_line);
+            let take = (sp_len - off).min(del_rem);
+            if take == sp_len {
+                self.spans.remove(idx);
+            } else {
+                match &mut self.spans[idx] {
+                    LineSpan::Owned(v) => {
+                        v.drain(off as usize..(off + take) as usize);
+                        idx += 1;
+                    }
+                    LineSpan::File { orig_start, count } => {
+                        let orig = *orig_start;
+                        let cnt = *count;
+                        let after = cnt - off - take;
+                        if off == 0 {
+                            *orig_start = orig + take;
+                            *count = after;
+                            idx += 1;
+                        } else if after == 0 {
+                            *count = off;
+                            idx += 1;
+                        } else {
+                            *count = off;
+                            self.spans.insert(
+                                idx + 1,
+                                LineSpan::File {
+                                    orig_start: orig + off + take,
+                                    count: after,
+                                },
+                            );
+                            idx += 2;
+                        }
+                    }
+                }
+            }
+            del_rem -= take;
+        }
+        self.total_lines -= end - start + 1;
+        if !self.marked.is_empty() {
+            let n = end - start + 1;
+            self.marked = self
+                .marked
+                .iter()
+                .filter_map(|&l| {
+                    if l < start {
+                        Some(l)
+                    } else if l > end {
+                        Some(l - n)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+        }
+        if self.total_lines == 0 {
+            self.spans.clear();
+            self.spans
+                .push(LineSpan::Owned(vec![Box::from(&[0u8][..])]));
+            self.total_lines = 1;
+        }
+    }
+
+    fn coalesce_around(&mut self, center: usize) {
+        let start = center.saturating_sub(1);
+        let mut i = start;
+        while i + 1 < self.spans.len() && i <= center + 2 {
+            let both_owned = matches!(
+                (&self.spans[i], &self.spans[i + 1]),
+                (LineSpan::Owned(_), LineSpan::Owned(_))
+            );
+            if both_owned {
+                let next = match self.spans.remove(i + 1) {
+                    LineSpan::Owned(v) => v,
+                    _ => unreachable!(),
+                };
+                if let LineSpan::Owned(cur) = &mut self.spans[i] {
+                    cur.extend(next);
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn is_same_file(&self, path: &Path) -> bool {
+        std::fs::metadata(path).is_ok_and(|m| m.dev() == self.dev && m.ino() == self.ino)
+    }
+}
+
+fn make_nul_boxed(bytes: &[u8]) -> Box<[u8]> {
+    if bytes.last() == Some(&0) {
+        bytes.to_vec().into_boxed_slice()
+    } else {
+        let mut v = Vec::with_capacity(bytes.len() + 1);
+        v.extend_from_slice(bytes);
+        v.push(0);
+        v.into_boxed_slice()
+    }
+}
+
+/// Attaches an `IndexedFile` as a `LargeFileStore` for `buf`.
+pub unsafe fn attach(buf: *mut c_void, idx: IndexedFile) -> i32 {
+    // SAFETY: Caller passes a live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    let line_count = idx.line_count;
+    let store = LargeFileStore::from_indexed(fnum, idx);
+    let was_new = STORES.with_borrow_mut(|m| m.insert(buf as usize, store).is_none());
+    if was_new {
+        ACTIVE_COUNT.fetch_add(1, Ordering::Relaxed);
+    }
+    line_count
+}
+
+/// Fetches 1-based line `lnum` from `buf`'s `LargeFileStore`.
+pub unsafe fn get_line(buf: *mut c_void, lnum: i32) -> Option<(*mut u8, usize)> {
+    if !has_active() || buf.is_null() {
+        return None;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let s = m.get_mut(&(buf as usize))?;
+        if s.fnum != fnum {
+            return None;
+        }
+        Some(s.get_line(lnum))
+    })
+}
+
+/// Replaces 1-based line `lnum` in `buf`'s `LargeFileStore`.
+pub unsafe fn replace_line(buf: *mut c_void, lnum: i32, bytes_with_nul: &[u8]) -> bool {
+    if !has_active() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let Some(s) = m.get_mut(&(buf as usize)) else {
+            return false;
+        };
+        if s.fnum != fnum {
+            return false;
+        }
+        s.replace_line(lnum, bytes_with_nul);
+        true
+    })
+}
+
+/// Inserts a line after `after_lnum` (`0` = before line 1) in `buf`'s `LargeFileStore`.
+pub unsafe fn insert_line(buf: *mut c_void, after_lnum: i32, bytes_with_nul: &[u8]) -> bool {
+    if !has_active() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let Some(s) = m.get_mut(&(buf as usize)) else {
+            return false;
+        };
+        if s.fnum != fnum {
+            return false;
+        }
+        s.insert_line(after_lnum, bytes_with_nul);
+        true
+    })
+}
+
+/// Deletes 1-based inclusive range `start..=end` from `buf`'s `LargeFileStore`.
+pub unsafe fn delete_range(buf: *mut c_void, start: i32, end: i32) -> bool {
+    if !has_active() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let Some(s) = m.get_mut(&(buf as usize)) else {
+            return false;
+        };
+        if s.fnum != fnum {
+            return false;
+        }
+        s.delete_range(start, end);
+        true
+    })
+}
+
+/// Marks/queries/clears `:global` line marks on a `LargeFileStore` buffer.
+pub unsafe fn set_marked(buf: *mut c_void, lnum: i32, mark: bool) -> bool {
+    if !has_active() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let Some(s) = m.get_mut(&(buf as usize)) else {
+            return false;
+        };
+        if s.fnum != fnum {
+            return false;
+        }
+        if mark {
+            s.marked.insert(lnum);
+        } else {
+            s.marked.remove(&lnum);
+        }
+        true
+    })
+}
+
+pub unsafe fn is_marked(buf: *mut c_void, lnum: i32) -> Option<bool> {
+    if !has_active() || buf.is_null() {
+        return None;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow(|m| {
+        let s = m.get(&(buf as usize))?;
+        if s.fnum != fnum {
+            return None;
+        }
+        Some(s.marked.contains(&lnum))
+    })
+}
+
+pub unsafe fn pop_first_marked(buf: *mut c_void, min_lnum: i32) -> Option<i32> {
+    if !has_active() || buf.is_null() {
+        return None;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let s = m.get_mut(&(buf as usize))?;
+        if s.fnum != fnum {
+            return None;
+        }
+        let found = s.marked.range(min_lnum..).next().copied();
+        if let Some(l) = found {
+            s.marked.remove(&l);
+        }
+        Some(found.unwrap_or(0))
+    })
+}
+
+pub unsafe fn clear_marked(buf: *mut c_void) -> bool {
+    if !has_active() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let Some(s) = m.get_mut(&(buf as usize)) else {
+            return false;
+        };
+        if s.fnum != fnum {
+            return false;
+        }
+        s.marked.clear();
+        true
+    })
+}
+
+/// Returns `true` if `dest_path` refers to the same `(dev, ino)` as `buf`'s backing file.
+/// Used by `buf_write` to avoid `O_TRUNC`ing the backing file in-place during `:w`.
+pub unsafe fn is_same_backing_file(buf: *mut c_void, dest_cstr: *const u8) -> bool {
+    if !has_active() || buf.is_null() || dest_cstr.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*` and NUL-terminated path string.
+    let (fnum, path_bytes) = unsafe {
+        let fnum = buf_fnum(buf);
+        let cstr = core::ffi::CStr::from_ptr(dest_cstr.cast());
+        (fnum, cstr.to_bytes())
+    };
+    let Ok(path_str) = core::str::from_utf8(path_bytes) else {
+        return false;
+    };
+    let path = Path::new(path_str);
+    STORES.with_borrow(|m| {
+        m.get(&(buf as usize))
+            .is_some_and(|s| s.fnum == fnum && s.is_same_file(path))
+    })
+}
+
+/// Keeps `ptr::null_mut` imported cleanly for future helpers.
+#[allow(dead_code)]
+fn _null_sentinel() -> *mut u8 {
+    ptr::null_mut()
+}

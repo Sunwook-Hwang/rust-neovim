@@ -261,6 +261,29 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
             return error_line(b, n, h);
         }
         n = n.max(1);
+        if crate::large_file::is_active(b) {
+            if (*l).number != n {
+                reovim_ml_flush(b, false, h);
+                let Some((ptr, len_with_nul)) = crate::large_file::get_line(b, n) else {
+                    return error_line(b, n, h);
+                };
+                (*l).text = ptr;
+                (*l).text_length = len_with_nul as i32;
+                (*l).number = n;
+                (*l).byte_offset = 0;
+                (*l).flags &= !(2 | 16);
+            }
+            if change {
+                if (*l).flags & (2 | 16) == 0 {
+                    (*l).text =
+                        reovim_xmemdup((*l).text.cast(), (*l).text_length as usize, h.allocation())
+                            .cast();
+                }
+                (*l).flags |= 2 | 4 | 8 | 16;
+                reovim_ml_deleted_len(b, (*l).text, -1, h);
+            }
+            return (*l).text;
+        }
         if (*l).number != n {
             let next_byte_offset = if !*h.flushing()
                 && (*l).number == n - 1
@@ -415,6 +438,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
     host: *const Host,
 ) -> *mut Block {
     unsafe {
+        if crate::large_file::is_active(b) {
+            return ptr::null_mut();
+        }
         let h = &*host;
         let l = lines(b, h);
         let m = (*l).file;
@@ -606,6 +632,29 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
         if (*l).number == 0 || (*l).file.is_null() {
             return;
         }
+        if crate::large_file::is_active(b) {
+            if (*l).flags & 2 != 0 {
+                if *h.flushing() {
+                    return;
+                }
+                *h.flushing() = true;
+                *field::<i32>(b, B_FLUSH_COUNT) += 1;
+                let len = (*l).text_length.max(1) as usize;
+                let bytes = core::slice::from_raw_parts((*l).text, len);
+                let _ = crate::large_file::replace_line(b, (*l).number, bytes);
+                (*l).flags |= 4 | 8;
+                (*l).chunk_count = -1;
+                *h.flushing() = false;
+            }
+            if !noalloc && (*l).flags & (2 | 16) != 0 {
+                reovim_xfree((*l).text.cast(), h.allocation());
+                (*l).flags &= !(2 | 16);
+            } else {
+                (*l).flags &= !2;
+            }
+            (*l).number = 0;
+            return;
+        }
         if (*l).flags & 2 != 0 {
             if *h.flushing() {
                 return;
@@ -776,6 +825,10 @@ pub unsafe extern "C-unwind" fn reovim_ml_mark(n: i32, host: *const Host) {
         if *h.lowest() == 0 || *h.lowest() > n {
             *h.lowest() = n;
         }
+        if crate::large_file::set_marked(b, n, true) {
+            (*l).flags |= 4;
+            return;
+        }
         let block = reovim_ml_find(b, n, 0x13, h);
         if block.is_null() {
             return;
@@ -795,6 +848,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_first_marked(host: *const Host) -> i32
             return 0;
         }
         let mut n = *h.lowest();
+        if let Some(found) = crate::large_file::pop_first_marked(b, n.max(1)) {
+            if found > 0 {
+                (*l).flags |= 4;
+                *h.lowest() = found + 1;
+            }
+            return found;
+        }
         while n <= (*l).count {
             let block = reovim_ml_find(b, n, 0x13, h);
             if block.is_null() {
@@ -828,6 +888,10 @@ pub unsafe extern "C-unwind" fn reovim_ml_clear_marked(host: *const Host) {
             return;
         }
         let mut n = *h.lowest();
+        if crate::large_file::clear_marked(b) {
+            (*l).flags |= 4;
+            return;
+        }
         while n <= (*l).count {
             let block = reovim_ml_find(b, n, 0x13, h);
             if block.is_null() {
@@ -1061,6 +1125,21 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
         }
         if len == 0 {
             len = (string_len(text) as i32).wrapping_add(1);
+        }
+        if crate::large_file::is_active(b) {
+            reovim_ml_flush(b, false, h);
+            let slice = core::slice::from_raw_parts(text, len.max(1) as usize);
+            if !crate::large_file::insert_line(b, n, slice) {
+                return 0;
+            }
+            (*l).flags = ((*l).flags & !1) | 4 | 8;
+            if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
+                *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+            }
+            (*l).count += 1;
+            (*l).number = 0;
+            (*l).chunk_count = -1;
+            return 1;
         }
         let mut needed = i64::from(len) + 4;
         let m = (*l).file;
@@ -1393,6 +1472,23 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
         let m = (*l).file;
         if m.is_null() {
             return 0;
+        }
+        if crate::large_file::is_active(b) {
+            reovim_ml_flush(b, false, h);
+            if let Some((old_ptr, old_len)) = crate::large_file::get_line(b, n) {
+                reovim_ml_deleted_len(b, old_ptr, (old_len.saturating_sub(1)) as isize, h);
+            }
+            if !crate::large_file::delete_range(b, n, n) {
+                return 0;
+            }
+            if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
+                *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+            }
+            (*l).count -= 1;
+            (*l).number = 0;
+            (*l).flags |= 4 | 8;
+            (*l).chunk_count = -1;
+            return 1;
         }
         let mut block = reovim_ml_find(b, n, 0x11, h);
         if block.is_null() {
@@ -1973,6 +2069,47 @@ pub unsafe fn reovim_ml_delete_range(
         let h = &*host;
         reovim_ml_flush(b, false, h);
         let l = lines(b, h);
+        if crate::large_file::is_active(b) {
+            if (*l).flags & 1 != 0 || first > (*l).count {
+                return 0;
+            }
+            let avail = ((*l).count - first + 1).min(count);
+            let mut k = avail;
+            if k >= (*l).count {
+                // Leave 1 line for `reovim_ml_delete_impl` to handle the empty-buffer sentinel.
+                k = (*l).count - 1;
+            }
+            let mut deleted = 0;
+            if k > 0 {
+                let end = first + k - 1;
+                if *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0 {
+                    for ln in first..=end {
+                        if let Some((old_ptr, old_len)) = crate::large_file::get_line(b, ln) {
+                            reovim_ml_deleted_len(
+                                b,
+                                old_ptr,
+                                (old_len.saturating_sub(1)) as isize,
+                                h,
+                            );
+                        }
+                    }
+                }
+                if crate::large_file::delete_range(b, first, end) {
+                    if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
+                        *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
+                    }
+                    (*l).count -= k;
+                    (*l).number = 0;
+                    (*l).flags |= 4 | 8;
+                    (*l).chunk_count = -1;
+                    deleted += k;
+                }
+            }
+            if deleted < avail && reovim_ml_delete_impl(b, first, flags, h) != 0 {
+                deleted += 1;
+            }
+            return deleted;
+        }
         let mut deleted = 0;
         while deleted < count {
             if (*l).flags & 1 != 0 || first > (*l).count {
@@ -2524,6 +2661,35 @@ pub unsafe fn ml_append_bulk_current(
             return None;
         }
         Some((l_count, pos))
+    }
+}
+
+/// Attaches a streaming-indexed `LargeFileStore` to the current empty buffer (`WS-S1`).
+///
+/// Matches `ml_append_bulk_current`'s post-condition: `(*l).count = line_count + 1` (including the
+/// trailing empty placeholder line removed by `readfile` after handling any `tail`).
+///
+/// # Safety
+/// Caller guarantees `host` points to the live memline host on the main editor thread.
+pub unsafe fn ml_attach_large_file_current(
+    idx: crate::large_file::IndexedFile,
+    host: *const Host,
+) -> Option<i32> {
+    // SAFETY: Main-thread current buffer and memline host are live.
+    unsafe {
+        let h = &*host;
+        let b = *h.current();
+        let l = lines(b, h);
+        if (*l).file.is_null() || (*l).count != 1 || (*l).flags & 1 == 0 {
+            return None;
+        }
+        let line_count = crate::large_file::attach(b, idx);
+        (*l).count = line_count + 1;
+        (*l).flags = ((*l).flags & !1) | 4;
+        (*l).number = 0;
+        (*l).chunk_count = -1;
+        *h.last_buffer() = ptr::null_mut();
+        Some(line_count)
     }
 }
 

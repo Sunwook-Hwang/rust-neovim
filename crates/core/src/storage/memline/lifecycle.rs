@@ -437,6 +437,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_close(
         if (*l).file.is_null() {
             return;
         }
+        reovim_storage::large_file::detach(b);
         memfile::reovim_mf_close((*l).file, delete != 0, mf(h));
         if (*l).number != 0 && (*l).flags & (2 | 16) != 0 {
             reovim_xfree((*l).text.cast(), (*h.lines()).allocation());

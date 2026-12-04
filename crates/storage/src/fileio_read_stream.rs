@@ -5,8 +5,8 @@ use crate::fileio_read_decode as read_decode;
 use crate::fileio_read_lines::{self as read_lines, Formats, LineBlock, LineInput, ScanResult};
 use crate::filesystem_descriptors::reovim_fileio_read_eintr;
 use crate::memline::{
-    Host as MemlineHost, ml_append_bulk_current, reovim_ml_delete_current, reovim_ml_get,
-    reovim_ml_length,
+    Host as MemlineHost, ml_append_bulk_current, ml_attach_large_file_current,
+    reovim_ml_delete_current, reovim_ml_get, reovim_ml_length,
 };
 use crate::upcalls::{
     reovim_upcall_l2_fileio_convert, reovim_upcall_l2_fileio_emsg,
@@ -618,6 +618,19 @@ impl<'a> Stream<'a> {
                 return false;
             }
 
+            // WS-S1: For regular UTF-8 files >= LARGE_FILE_THRESHOLD (default 16 MiB), stream via
+            // `pread` into a sparse 64-line index + CoW piece-table instead of `mmap` + copying
+            // the entire file into 4 KiB `memline` DataBlocks. Eliminates SIGBUS and cuts RSS.
+            if !self.state.read_undo && (file_size as u64) >= crate::large_file::threshold_bytes() {
+                if self.try_large_file_fast_path(current, file_size as u64) {
+                    return true;
+                }
+                // Reset fd offset if large-file path declined (e.g. non-UTF-8 / NUL / MAC).
+                if reovim_base::libc_ext::lseek(self.state.fd, 0, SEEK_SET) != 0 {
+                    return false;
+                }
+            }
+
             let map_len = file_size as usize;
             let mapped = reovim_base::libc_ext::mmap(
                 ptr::null_mut(),
@@ -778,6 +791,175 @@ impl<'a> Stream<'a> {
                     return true;
                 }
                 ptr::copy_nonoverlapping(body.as_ptr().add(consumed), tail_buf, tail_len);
+                self.block.buffer = tail_buf;
+                self.block.start = tail_buf;
+                self.block.cursor = tail_buf.add(tail_len);
+                self.block.linerest = tail_len as isize;
+            } else {
+                self.block.linerest = 0;
+            }
+            true
+        }
+    }
+
+    #[cfg(unix)]
+    unsafe fn try_large_file_fast_path(&mut self, current: *mut c_void, file_size: u64) -> bool {
+        // SAFETY: `self.state.fd` is an open seekable fd at offset 0 on the main thread;
+        // `current` is the live current buffer.
+        unsafe {
+            let mut probe = [0u8; 65536];
+            let probe_len = (file_size as usize).min(probe.len());
+            let mut got = 0usize;
+            while got < probe_len {
+                let n = reovim_fileio_read_eintr(
+                    self.state.fd,
+                    probe.as_mut_ptr().add(got).cast(),
+                    probe_len - got,
+                    read_errno_address(),
+                    EINTR,
+                );
+                if n <= 0 {
+                    break;
+                }
+                got += n as usize;
+            }
+            if got == 0 {
+                return false;
+            }
+            let head = &probe[..got];
+
+            let mut bom_len = 0usize;
+            let mut next_enc: *mut u8 = self.state.encoding;
+            let mut next_owned = false;
+            let mut enc_changed = false;
+            let mut next_cursor = self.next;
+            let check_bom = self.fio == UCS_BOM
+                || (*field::<i32>(current, BUFFER_BOM) == 0
+                    && matches!(*self.state.encoding, b'u' | 0));
+            if check_bom {
+                let mut blen = 0i32;
+                let bom_name = reovim_fileio_bom(
+                    head.as_ptr().cast_mut(),
+                    head.len().min(4) as i32,
+                    &mut blen,
+                    if self.fio == UCS_BOM {
+                        -1
+                    } else {
+                        reovim_fileio_encoding_flags(self.state.encoding)
+                    },
+                );
+                if !bom_name.is_null() {
+                    if reovim_fileio_need_conversion(bom_name) {
+                        return false;
+                    }
+                    bom_len = blen as usize;
+                    if self.fio == UCS_BOM {
+                        next_enc = bom_name;
+                        next_owned = false;
+                        enc_changed = true;
+                    }
+                } else if self.fio == UCS_BOM {
+                    enc_changed = true;
+                    if self.forced || next_cursor.is_null() {
+                        next_enc = c"".as_ptr().cast_mut().cast();
+                        next_owned = false;
+                    } else {
+                        next_enc = reovim_fileio_next_encoding(
+                            &mut next_cursor,
+                            &mut next_owned,
+                            &raw const reovim_allocation_host,
+                        );
+                    }
+                    if reovim_fileio_need_conversion(next_enc) {
+                        if next_owned {
+                            reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                        }
+                        return false;
+                    }
+                }
+            }
+
+            let head_body = &head[bom_len.min(head.len())..];
+            let mut formats_copy = self.input.formats;
+            let was_unknown = self.state.format == read_lines::UNKNOWN;
+            let mut fmt = if was_unknown {
+                formats_copy.detect(
+                    head_body.as_ptr(),
+                    head_body.len(),
+                    false,
+                    reovim_upcall_l2_fileio_read_host_ptr(),
+                )
+            } else {
+                self.state.format
+            };
+            if fmt == read_lines::MAC {
+                if enc_changed && next_owned {
+                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                }
+                return false;
+            }
+
+            let Some(mut idx) = crate::large_file::index_fd_streaming(
+                self.state.fd,
+                bom_len,
+                file_size,
+                fmt == read_lines::DOS,
+                formats_copy.unix != 0,
+            ) else {
+                if enc_changed && next_owned {
+                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                }
+                return false;
+            };
+            let switched_to_unix = idx.switched_to_unix;
+            if switched_to_unix {
+                fmt = read_lines::UNIX;
+            }
+            let tail = core::mem::take(&mut idx.tail);
+
+            let Some(lines_added) = ml_attach_large_file_current(idx, &MEMLINE_HOST) else {
+                if enc_changed && next_owned {
+                    reovim_xfree(next_enc.cast(), &raw const reovim_allocation_host);
+                }
+                return false;
+            };
+
+            if bom_len > 0 && self.input.set_options {
+                *field::<i32>(current, BUFFER_BOM) = 1;
+                *field::<i32>(current, BUFFER_START_BOM) = 1;
+            }
+            if enc_changed {
+                if self.state.owned {
+                    reovim_xfree(
+                        self.state.encoding.cast(),
+                        &raw const reovim_allocation_host,
+                    );
+                }
+                self.state.encoding = next_enc;
+                self.state.owned = next_owned;
+                self.next = next_cursor;
+                self.fio = 0;
+                self.state.converted = false;
+            }
+            self.input.formats = formats_copy;
+            self.state.format = fmt;
+            if self.input.set_options && (was_unknown || switched_to_unix) {
+                reovim_set_fileformat(fmt, 2);
+            }
+            self.state.bytes = file_size as i64;
+            self.state.line = lines_added;
+            self.state.remaining = self.input.count - lines_added;
+
+            if !tail.is_empty() {
+                let tail_len = tail.len();
+                let tail_buf =
+                    reovim_verbose_try_malloc(tail_len + 1, &raw const reovim_allocation_host)
+                        .cast::<u8>();
+                if tail_buf.is_null() {
+                    self.state.error = true;
+                    return true;
+                }
+                ptr::copy_nonoverlapping(tail.as_ptr(), tail_buf, tail_len);
                 self.block.buffer = tail_buf;
                 self.block.start = tail_buf;
                 self.block.cursor = tail_buf.add(tail_len);

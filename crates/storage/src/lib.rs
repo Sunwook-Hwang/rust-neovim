@@ -58,6 +58,7 @@ pub mod fileio_stdio;
 pub mod filesystem_buffered;
 pub mod filesystem_descriptors;
 pub mod highlight_init_tables;
+pub mod large_file;
 pub mod linematch;
 pub mod marktree;
 pub mod memfile;
