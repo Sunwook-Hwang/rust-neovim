@@ -85,15 +85,35 @@ fn parse_simple_ascii_glob(pat: &[u8]) -> Option<SimpleGlob<'_>> {
 }
 
 impl SimpleGlob<'_> {
+    /// Returns `Some(matched)` for pure-ASCII boundaries, or `None` when a non-ASCII byte
+    /// immediately follows `pre` so the caller lazily falls back to Neovim's regex matcher
+    /// (preserving exact combining-character parity for both `a*` and `a*.txt`).
     #[inline]
-    fn matches(&self, name: &[u8]) -> bool {
+    fn matches(&self, name: &[u8]) -> Option<bool> {
         match *self {
-            Self::Exact(lit) => name == lit,
-            Self::Any => true,
-            Self::Suffix(suf) => name.ends_with(suf),
-            Self::Prefix(pre) => name.starts_with(pre),
+            Self::Exact(lit) => Some(name == lit),
+            Self::Any => Some(true),
+            Self::Suffix(suf) => Some(name.ends_with(suf)),
+            Self::Prefix(pre) => {
+                if !name.starts_with(pre) {
+                    return Some(false);
+                }
+                if name.len() > pre.len() && name[pre.len()] >= 0x80 {
+                    return None;
+                }
+                Some(true)
+            }
             Self::PrefixSuffix(pre, suf) => {
-                name.len() >= pre.len() + suf.len() && name.starts_with(pre) && name.ends_with(suf)
+                if name.len() < pre.len() + suf.len()
+                    || !name.starts_with(pre)
+                    || !name.ends_with(suf)
+                {
+                    return Some(false);
+                }
+                if name.len() > pre.len() && name[pre.len()] >= 0x80 {
+                    return None;
+                }
+                Some(true)
             }
         }
     }
@@ -203,7 +223,7 @@ impl Expansion {
             } else {
                 None
             };
-            let prog = if simple_glob.is_some() {
+            let mut prog = if simple_glob.is_some() {
                 ptr::null_mut()
             } else {
                 let pat =
@@ -238,7 +258,8 @@ impl Expansion {
             } else {
                 buf.cast_const()
             };
-            let handle_entry = |name_bytes: &[u8], known_dir: Option<bool>| {
+            let mut lazy_prog_failed = false;
+            let mut handle_entry = |name_bytes: &[u8], known_dir: Option<bool>| {
                 if name_bytes.is_empty() {
                     return;
                 }
@@ -255,7 +276,35 @@ impl Expansion {
                 ptr::copy_nonoverlapping(name_bytes.as_ptr(), component, name_bytes.len());
                 *component.add(name_bytes.len()) = 0;
                 let matched = if let Some(ref glob) = simple_glob {
-                    glob.matches(name_bytes)
+                    if let Some(m) = glob.matches(name_bytes) {
+                        m
+                    } else {
+                        if prog.is_null() && !lazy_prog_failed {
+                            let pat = reovim_file_pattern_host.translate(
+                                simple_buf.as_ptr(),
+                                simple_buf.as_ptr().add(size),
+                                ptr::null_mut(),
+                                0,
+                            );
+                            if !pat.is_null() {
+                                let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
+                                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) +=
+                                    silent;
+                                prog = crate::upcalls::reovim_upcall_l2_pat_regcomp(
+                                    pat,
+                                    1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
+                                );
+                                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -=
+                                    silent;
+                                reovim_xfree(pat.cast(), alloc);
+                            }
+                            if prog.is_null() {
+                                lazy_prog_failed = true;
+                            }
+                        }
+                        !prog.is_null()
+                            && crate::upcalls::reovim_upcall_l2_path_regexec_ic(prog, ic, component)
+                    }
                 } else {
                     !prog.is_null()
                         && crate::upcalls::reovim_upcall_l2_path_regexec_ic(prog, ic, component)

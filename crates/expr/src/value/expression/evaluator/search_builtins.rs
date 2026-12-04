@@ -100,7 +100,7 @@ unsafe fn fast_search_pair_ascii(
     matched: *mut Position,
     stop: i32,
     time: u64,
-) -> i32 {
+) -> Option<i32> {
     // SAFETY: Caller supplies live `curwin`/`curbuf`, optional valid `skip`/`matched` pointers,
     // and executes on the main editor thread; memline pointers are refreshed after any skip eval.
     unsafe {
@@ -127,6 +127,10 @@ unsafe fn fast_search_pair_ascii(
                     while col < len {
                         let b = *text.add(col);
                         if b == s_byte || b == e_byte {
+                            if col + 1 < len && *text.add(col + 1) >= 0x80 {
+                                *cursor() = saved_cursor;
+                                return None;
+                            }
                             let pos = Position {
                                 line: lnum,
                                 column: col as i32,
@@ -200,6 +204,10 @@ unsafe fn fast_search_pair_ascii(
                         col -= 1;
                         let b = *text.add(col);
                         if b == s_byte || b == e_byte {
+                            if col + 1 < len && *text.add(col + 1) >= 0x80 {
+                                *cursor() = saved_cursor;
+                                return None;
+                            }
                             let pos = Position {
                                 line: lnum,
                                 column: col as i32,
@@ -265,7 +273,7 @@ unsafe fn fast_search_pair_ascii(
         if flags & NOMOVE != 0 || returned == 0 {
             *cursor() = saved_cursor;
         }
-        returned
+        Some(returned)
     }
 }
 /// # Safety
@@ -437,9 +445,10 @@ pub unsafe extern "C" fn reovim_search_pair(
                 single_literal_nonalpha_ascii(end),
             )
             && s_byte != e_byte
+            && let Some(fast_res) =
+                fast_search_pair_ascii(s_byte, e_byte, direction, skip, flags, matched, stop, time)
         {
-            returned =
-                fast_search_pair_ascii(s_byte, e_byte, direction, skip, flags, matched, stop, time);
+            returned = fast_res;
             if *CPOPTIONS == EMPTY_OPTION {
                 *CPOPTIONS = saved_option;
             } else {
