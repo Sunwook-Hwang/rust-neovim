@@ -1359,6 +1359,9 @@ pub unsafe extern "C" fn reovim_ts_query_error_string(
 #[path = "treesitter_language.rs"]
 pub(crate) mod language;
 
+#[path = "treesitter_highlight.rs"]
+pub(crate) mod highlight;
+
 #[path = "treesitter_runtime.rs"]
 mod runtime;
 

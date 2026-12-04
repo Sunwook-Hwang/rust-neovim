@@ -1961,3 +1961,87 @@ pub unsafe fn set_diag_location_extmarks(
         true
     }
 }
+
+/// Validates that `decor_state` has an active decoration provider window matching `buf`
+/// and that `ns` is initialized, returning `(buf_ptr, line_count)` for ephemeral highlight insertion.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void, i32)> {
+    // SAFETY: Caller runs on the main editor thread with live host/buffer/decor state.
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if b.is_null() || !validate_namespace(ns, &mut err) {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return None;
+        }
+        let state = (&raw mut crate::startup::globals_retired::decor_state)
+            .cast::<decoration::DecorState>();
+        let win = (*state).window;
+        if win.is_null() || *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) != b {
+            return None;
+        }
+        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        Some((b, count))
+    }
+}
+
+/// Inserts a single ephemeral tree-sitter highlight/spell range directly into `decor_state`.
+///
+/// # Safety
+/// Must be called on the main editor thread while `ephemeral_decor_context` holds for the
+/// current decoration provider callback.
+pub unsafe fn add_ephemeral_ts_highlight(
+    ns: u32,
+    start_row: i32,
+    start_col: i32,
+    end_row: i32,
+    end_col: i32,
+    hl_id: i32,
+    priority: u16,
+    spell: i8,
+    subpriority: u16,
+) {
+    // SAFETY: Caller holds an active decoration provider context on the main editor thread;
+    // `decor_state` and `reovim_decoration_host` are live process globals.
+    unsafe {
+        let mut hl = inline_highlight();
+        hl.highlight = hl_id;
+        hl.priority = priority;
+        if spell > 0 {
+            hl.flags |= 16;
+        } else if spell < 0 {
+            hl.flags |= 32;
+        }
+        if hl.highlight <= 0 && spell == 0 {
+            return;
+        }
+        let dh = (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>();
+        let state = (&raw mut crate::startup::globals_retired::decor_state)
+            .cast::<decoration::DecorState>();
+        let mut sh = decoration::reovim_decor_sh_from_inline(hl, dh);
+        decoration::reovim_decor_range_add_sh(
+            state,
+            start_row,
+            start_col,
+            end_row,
+            end_col,
+            &mut sh,
+            true,
+            ns,
+            0,
+            subpriority,
+            dh,
+        );
+    }
+}

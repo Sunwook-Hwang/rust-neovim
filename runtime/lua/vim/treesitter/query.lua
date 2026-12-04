@@ -771,8 +771,11 @@ function M.add_predicate(name, handler, opts)
 
   opts = opts or {}
 
-  if predicate_handlers[name] and not opts.force then
-    error(string.format('Overriding existing predicate %s', name))
+  if predicate_handlers[name] then
+    if not opts.force then
+      error(string.format('Overriding existing predicate %s', name))
+    end
+    M._builtin_overridden = true
   end
 
   predicate_handlers[name] = handler
@@ -800,8 +803,11 @@ function M.add_directive(name, handler, opts)
 
   opts = opts or {}
 
-  if directive_handlers[name] and not opts.force then
-    error(string.format('Overriding existing directive %s', name))
+  if directive_handlers[name] then
+    if not opts.force then
+      error(string.format('Overriding existing directive %s', name))
+    end
+    M._builtin_overridden = true
   end
 
   directive_handlers[name] = handler
@@ -1009,6 +1015,9 @@ function Query:iter_captures(node, source, start_row, end_row, opts)
   return iter
 end
 
+M._orig_iter_captures = Query.iter_captures
+M._builtin_overridden = false
+
 --- Iterates the matches of self on a given range.
 ---
 --- Iterate over all matches within a {node}. The arguments are the same as for
@@ -1091,6 +1100,9 @@ function Query:iter_matches(node, source, start, stop, opts)
   end
   return iter
 end
+
+M._orig_iter_captures = Query.iter_captures
+M._builtin_overridden = false
 
 --- Optional keyword arguments:
 --- @class vim.treesitter.query.lint.Opts
