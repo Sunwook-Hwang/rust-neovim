@@ -211,6 +211,7 @@ pub mod retired;
 pub mod tui;
 
 pub(crate) unsafe fn line_puts(col: i32, s: *const u8, len: i32, attr: i32) -> i32 {
+    // SAFETY: Caller guarantees `s` is valid for `len` bytes on the main UI thread.
     unsafe { controller::abi::reovim_grid_grid_line_puts(col, s, len, attr) }
 }
 

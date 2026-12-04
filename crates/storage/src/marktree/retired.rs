@@ -58,6 +58,7 @@ pub unsafe extern "C" fn c_intersect_mov_test(
     dout: *mut u64,
     ndout: *mut usize,
 ) -> bool {
+    // SAFETY: Caller guarantees all input/output slice pointers obey the intersect_mov_test contract.
     unsafe { intersect_mov_test(x, nx, y, ny, win, nwin, wout, nwout, dout, ndout) }
 }
 /// # Safety

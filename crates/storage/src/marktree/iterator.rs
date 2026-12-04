@@ -513,6 +513,7 @@ pub unsafe fn marktree_lookup_ns(
     end: bool,
     itr: *mut Iter,
 ) -> Key {
+    // SAFETY: Caller guarantees `tree` and `itr` obey the marktree lookup contract.
     unsafe { marktree_lookup(tree, lookup_id(namespace, id, end), itr) }
 }
 /// # Safety

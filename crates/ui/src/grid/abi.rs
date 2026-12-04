@@ -15,6 +15,7 @@ pub unsafe extern "C" fn reovim_grid_grid_del_lines(
     col: i32,
     width: i32,
 ) {
+    // SAFETY: Caller guarantees `grid` and coordinates obey the native grid contract.
     unsafe { grid_del_lines(grid, row, line_count, end, col, width, &GridCtl) }
 }
 /// # Safety
@@ -27,6 +28,7 @@ pub unsafe extern "C" fn reovim_grid_grid_ins_lines(
     col: i32,
     width: i32,
 ) {
+    // SAFETY: Caller guarantees `grid` and coordinates obey the native grid contract.
     unsafe { grid_ins_lines(grid, row, line_count, end, col, width, &GridCtl) }
 }
 /// # Safety
@@ -43,6 +45,7 @@ pub unsafe extern "C" fn reovim_grid_grid_alloc(
     copy: bool,
     valid: bool,
 ) {
+    // SAFETY: Caller guarantees `grid` and dimensions obey the native grid contract.
     unsafe { grid_alloc(grid, rows, columns, copy, valid, &GridCtl) }
 }
 /// # Safety
@@ -85,6 +88,7 @@ pub unsafe extern "C" fn reovim_grid_grid_clear(
     end_col: i32,
     attr: i32,
 ) {
+    // SAFETY: Caller guarantees `grid` and clear region obey the native grid contract.
     unsafe { grid_clear(grid, start_row, end_row, start_col, end_col, attr, &GridCtl) }
 }
 /// # Safety
@@ -286,6 +290,7 @@ pub unsafe extern "C" fn reovim_grid_grid_draw_border(
     winbl: i32,
     hl_attr: *mut i32,
 ) {
+    // SAFETY: Caller guarantees `grid`, `config`, `adj`, and `hl_attr` obey the native grid contract.
     unsafe { grid_draw_border(grid, config, adj, winbl, hl_attr, &GridCtl) }
 }
 
