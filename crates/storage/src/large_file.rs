@@ -630,6 +630,7 @@ impl LargeFileStore {
                     }
                 }
             }
+            cur_line = target;
             del_rem -= take;
         }
         self.total_lines -= end - start + 1;
