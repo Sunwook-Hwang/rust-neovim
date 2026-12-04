@@ -1962,6 +1962,470 @@ pub unsafe fn set_diag_location_extmarks(
     }
 }
 
+/// Position encoding used by LSP diagnostic and semantic token protocols.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OffsetEncoding {
+    Utf8,
+    Utf16,
+    Utf32,
+}
+
+fn str_utfindex(line: &[u8], enc: OffsetEncoding) -> usize {
+    match enc {
+        OffsetEncoding::Utf8 => line.len(),
+        OffsetEncoding::Utf16 | OffsetEncoding::Utf32 => {
+            let mut i = 0usize;
+            let mut units = 0usize;
+            let len = line.len();
+            while i < len {
+                let b = line[i];
+                if b < 0x80 {
+                    i += 1;
+                    units += 1;
+                } else {
+                    let ch_len = if b < 0xE0 {
+                        2
+                    } else if b < 0xF0 {
+                        3
+                    } else if b < 0xF8 {
+                        4
+                    } else {
+                        1
+                    };
+                    i = (i + ch_len).min(len);
+                    units += if matches!(enc, OffsetEncoding::Utf16) && ch_len == 4 {
+                        2
+                    } else {
+                        1
+                    };
+                }
+            }
+            units
+        }
+    }
+}
+
+fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> usize {
+    if target <= 0 {
+        return 0;
+    }
+    let target = target as usize;
+    match enc {
+        OffsetEncoding::Utf8 => target.min(line.len()),
+        OffsetEncoding::Utf16 | OffsetEncoding::Utf32 => {
+            let mut byte_idx = 0usize;
+            let mut units = 0usize;
+            let len = line.len();
+            while byte_idx < len && units < target {
+                let b = line[byte_idx];
+                if b < 0x80 {
+                    byte_idx += 1;
+                    units += 1;
+                } else {
+                    let ch_len = if b < 0xE0 {
+                        2
+                    } else if b < 0xF0 {
+                        3
+                    } else if b < 0xF8 {
+                        4
+                    } else {
+                        1
+                    };
+                    byte_idx = (byte_idx + ch_len).min(len);
+                    units += if matches!(enc, OffsetEncoding::Utf16) && ch_len == 4 {
+                        2
+                    } else {
+                        1
+                    };
+                }
+            }
+            byte_idx
+        }
+    }
+}
+
+/// Returns the line count of `buf` if it exists and is loaded, or `None` otherwise.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn buf_loaded_line_count(buf: i32) -> Option<i32> {
+    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if err.kind != -1 {
+            helpers::api_clear_error(&mut err);
+            return None;
+        }
+        if b.is_null() {
+            return None;
+        }
+        let memfile = *field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE);
+        if memfile.is_null() {
+            return None;
+        }
+        Some(*field::<i32>(b, crate::api::helpers::BUFFER_LINES))
+    }
+}
+
+/// Converts LSP `(start_line, start_char, end_line, end_char)` ranges into byte columns
+/// `(start_col, end_col)` directly from memline for a loaded buffer.
+///
+/// Returns `false` if the buffer does not exist or is not loaded.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn resolve_lsp_ranges(
+    buf: i32,
+    encoding: OffsetEncoding,
+    ranges: &[(i32, i32, i32, i32)],
+    out_cols: &mut Vec<(i32, i32)>,
+) -> bool {
+    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if err.kind != -1 {
+            helpers::api_clear_error(&mut err);
+            return false;
+        }
+        if b.is_null() {
+            return false;
+        }
+        let memfile = *field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE);
+        if memfile.is_null() {
+            return false;
+        }
+        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        let storage = crate::api::helpers::helpers_hf::storage();
+        out_cols.clear();
+        out_cols.reserve(ranges.len());
+
+        let get_line_bytes = |lnum: i32| -> &[u8] {
+            if lnum < 0 || lnum >= count {
+                &[]
+            } else {
+                let len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1, storage);
+                if len <= 0 {
+                    &[]
+                } else {
+                    let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum + 1, storage);
+                    if ptr.is_null() {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(ptr, len as usize)
+                    }
+                }
+            }
+        };
+
+        for &(start_line, start_char, end_line, end_char) in ranges {
+            let start_bytes = get_line_bytes(start_line);
+            let start_col = str_byteindex(start_bytes, encoding, start_char) as i32;
+            let end_col = if end_line == start_line {
+                str_byteindex(start_bytes, encoding, end_char) as i32
+            } else {
+                let end_bytes = get_line_bytes(end_line);
+                str_byteindex(end_bytes, encoding, end_char) as i32
+            };
+            out_cols.push((start_col, end_col));
+        }
+        true
+    }
+}
+
+unsafe fn resolve_hl_group_name(name: &str, err: &mut Error) -> Option<i32> {
+    // SAFETY: Caller passes a live main-thread Error and valid UTF-8 highlight group name.
+    unsafe {
+        let obj = Object {
+            kind: 4,
+            data: ApiData {
+                string: String {
+                    data: name.as_ptr().cast_mut(),
+                    size: name.len(),
+                },
+            },
+        };
+        let id = helpers::reovim_api_object_to_hl_id(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            obj,
+            c"hl_group".as_ptr().cast(),
+            err,
+        );
+        if err.kind != -1 {
+            helpers::api_clear_error(err);
+            return None;
+        }
+        Some(id)
+    }
+}
+
+/// Decodes LSP delta-encoded semantic tokens and applies all highlight extmarks directly
+/// in Rust in one pass (mirroring `vim.lsp.semantic_tokens` when no `LspTokenUpdate`
+/// autocmd is active and `nvim_buf_set_extmark` is unpatched).
+///
+/// Returns `false` if any argument or buffer state requires the Lua fallback path.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn apply_semantic_tokens_batch(
+    buf: i32,
+    ns: i64,
+    data: &[i32],
+    token_types: &[&str],
+    token_modifiers: &[&str],
+    encoding: OffsetEncoding,
+    ft: &str,
+    base_priority: u16,
+    eol_offset: i32,
+    topline: i32,
+    botline: i32,
+) -> bool {
+    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if b.is_null() || !validate_namespace(ns, &mut err) {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        let memfile = *field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE);
+        if memfile.is_null() {
+            return false;
+        }
+        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        if count <= 0 {
+            return false;
+        }
+        let storage = crate::api::helpers::helpers_hf::storage();
+        let num_types = token_types.len();
+        let num_mods = token_modifiers.len();
+
+        // Lazy hl_id caches (-1 = unresolved).
+        let mut type_hl_ids = vec![-1i32; num_types];
+        let mut mod_hl_ids = vec![-1i32; num_mods];
+        let mut typemod_hl_ids = vec![-1i32; num_types.saturating_mul(num_mods)];
+        let mut name_buf = std::string::String::with_capacity(64);
+
+        let mut line: i32 = 0;
+        let mut has_line = false;
+        let mut start_char: i32 = 0;
+        let mut i = 0usize;
+
+        while i + 4 < data.len() {
+            let delta_line = data[i];
+            let delta_start = data[i + 1];
+            let length = data[i + 2];
+            let type_idx_raw = data[i + 3];
+            let mod_mask = data[i + 4] as u32;
+            i += 5;
+
+            line = if has_line {
+                line.saturating_add(delta_line)
+            } else {
+                has_line = true;
+                delta_line
+            };
+            start_char = if delta_line == 0 {
+                start_char.saturating_add(delta_start)
+            } else {
+                delta_start
+            };
+
+            if line > botline {
+                break;
+            }
+            if type_idx_raw < 0 || (type_idx_raw as usize) >= num_types {
+                continue;
+            }
+            let type_idx = type_idx_raw as usize;
+
+            let get_line_bytes = |lnum: i32| -> &[u8] {
+                if lnum < 0 || lnum >= count {
+                    &[]
+                } else {
+                    let len = crate::storage::memline::reovim_ml_get_length(b, lnum + 1, storage);
+                    if len <= 0 {
+                        &[]
+                    } else {
+                        let ptr = crate::storage::memline::reovim_ml_get_buf(b, lnum + 1, storage);
+                        if ptr.is_null() {
+                            &[]
+                        } else {
+                            core::slice::from_raw_parts(ptr, len as usize)
+                        }
+                    }
+                }
+            };
+
+            let mut end_char = start_char.saturating_add(length);
+            let mut end_line = line;
+            let buf_line = get_line_bytes(line);
+            let start_col = str_byteindex(buf_line, encoding, start_char) as i32;
+
+            let mut new_end_char =
+                end_char - (str_utfindex(buf_line, encoding) as i32) - eol_offset;
+            let mut end_buf_line = buf_line;
+            while new_end_char > 0 && end_line < count - 1 {
+                end_char = new_end_char;
+                end_line += 1;
+                end_buf_line = get_line_bytes(end_line);
+                new_end_char -= (str_utfindex(end_buf_line, encoding) as i32) + eol_offset;
+            }
+            if end_line < topline {
+                continue;
+            }
+            let end_col = str_byteindex(end_buf_line, encoding, end_char) as i32;
+
+            // Clamp coordinates matching `nvim_buf_set_extmark(..., { strict = false })`.
+            if line < 0 || start_col < 0 || end_line < 0 || end_col < 0 {
+                return false;
+            }
+            let row = line.min(count);
+            let row_len = if row < count {
+                crate::storage::memline::reovim_ml_get_length(b, row + 1, storage)
+            } else {
+                0
+            };
+            let col = start_col.min(row_len);
+            let mut erow = end_line.min(count);
+            let erow_len = if erow < count {
+                if erow == row {
+                    row_len
+                } else {
+                    crate::storage::memline::reovim_ml_get_length(b, erow + 1, storage)
+                }
+            } else {
+                0
+            };
+            let mut ecol = end_col.min(erow_len);
+            if erow < row || (erow == row && ecol < col) {
+                erow = row;
+                ecol = col;
+            }
+
+            let place_hl = |hl_id: i32, priority: u16, err: &mut Error| -> bool {
+                let mut hl = inline_highlight();
+                hl.highlight = hl_id;
+                hl.priority = priority;
+                let decor = InlineDecoration {
+                    ext: false,
+                    data: InlineData { highlight: hl },
+                };
+                let decor_flags = if hl_id > 0 { 1u16 << 8 } else { 0u16 };
+                let mut id = 0u32;
+                marks::extmark_set(
+                    b,
+                    ns as u32,
+                    &mut id,
+                    row,
+                    col,
+                    erow,
+                    ecol,
+                    decor,
+                    decor_flags,
+                    true,
+                    false,
+                    false,
+                    false,
+                    (err as *mut Error).cast(),
+                );
+                if err.kind != -1 {
+                    helpers::api_clear_error(err);
+                    return false;
+                }
+                true
+            };
+
+            let mut type_hl = type_hl_ids[type_idx];
+            if type_hl < 0 {
+                name_buf.clear();
+                name_buf.push_str("@lsp.type.");
+                name_buf.push_str(token_types[type_idx]);
+                name_buf.push('.');
+                name_buf.push_str(ft);
+                let Some(resolved) = resolve_hl_group_name(&name_buf, &mut err) else {
+                    return false;
+                };
+                type_hl = resolved;
+                type_hl_ids[type_idx] = resolved;
+            }
+            if !place_hl(type_hl, base_priority, &mut err) {
+                return false;
+            }
+
+            let mut mask = mod_mask;
+            while mask != 0 {
+                let bit_idx = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                if bit_idx >= num_mods {
+                    return false;
+                }
+                let mut mod_hl = mod_hl_ids[bit_idx];
+                if mod_hl < 0 {
+                    name_buf.clear();
+                    name_buf.push_str("@lsp.mod.");
+                    name_buf.push_str(token_modifiers[bit_idx]);
+                    name_buf.push('.');
+                    name_buf.push_str(ft);
+                    let Some(resolved) = resolve_hl_group_name(&name_buf, &mut err) else {
+                        return false;
+                    };
+                    mod_hl = resolved;
+                    mod_hl_ids[bit_idx] = resolved;
+                }
+                if !place_hl(mod_hl, base_priority.saturating_add(1), &mut err) {
+                    return false;
+                }
+
+                let tm_idx = type_idx * num_mods + bit_idx;
+                let mut tm_hl = typemod_hl_ids[tm_idx];
+                if tm_hl < 0 {
+                    name_buf.clear();
+                    name_buf.push_str("@lsp.typemod.");
+                    name_buf.push_str(token_types[type_idx]);
+                    name_buf.push('.');
+                    name_buf.push_str(token_modifiers[bit_idx]);
+                    name_buf.push('.');
+                    name_buf.push_str(ft);
+                    let Some(resolved) = resolve_hl_group_name(&name_buf, &mut err) else {
+                        return false;
+                    };
+                    tm_hl = resolved;
+                    typemod_hl_ids[tm_idx] = resolved;
+                }
+                if !place_hl(tm_hl, base_priority.saturating_add(2), &mut err) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// Validates that `decor_state` has an active decoration provider window matching `buf`
 /// and that `ns` is initialized, returning `(buf_ptr, line_count)` for ephemeral highlight insertion.
 ///

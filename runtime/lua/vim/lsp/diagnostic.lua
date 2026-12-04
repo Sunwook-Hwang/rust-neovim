@@ -8,6 +8,7 @@ local protocol = lsp.protocol
 local util = lsp.util
 
 local api = vim.api
+local orig_diag_set = vim.diagnostic.set
 
 local M = {}
 
@@ -250,7 +251,39 @@ local function handle_diagnostics(uri, client_id, diagnostics, is_pull, pull_id)
 
   local namespace = M.get_namespace(client_id, is_pull, pull_id)
 
+  if vim.diagnostic.set == orig_diag_set and vim.diagnostic._set_lsp then
+    local client = lsp.get_client_by_id(client_id)
+    local position_encoding = client and client.offset_encoding or 'utf-16'
+    if vim.diagnostic._set_lsp(namespace, bufnr, diagnostics, position_encoding) then
+      return
+    end
+  end
+
   vim.diagnostic.set(namespace, bufnr, diagnostic_lsp_to_vim(diagnostics, bufnr, client_id))
+end
+
+--- Fast-path handler for background-parsed `textDocument/publishDiagnostics`.
+--- @package
+function M._on_parsed_publish_diagnostics(uri, client_id, job_id, count)
+  if vim.diagnostic.set ~= orig_diag_set or not vim.diagnostic._set_lsp_parsed then
+    return false
+  end
+  local fname = vim.uri_to_fname(uri)
+  if count == 0 and vim.fn.bufexists(fname) == 0 then
+    if vim.rvim and vim.rvim.diag_drop_parsed then
+      vim.rvim.diag_drop_parsed(job_id)
+    end
+    return true
+  end
+  local bufnr = vim.fn.bufadd(fname)
+  if not bufnr then
+    return false
+  end
+  client_id = client_id or DEFAULT_CLIENT_ID
+  local namespace = M.get_namespace(client_id, false)
+  local client = lsp.get_client_by_id(client_id)
+  local position_encoding = client and client.offset_encoding or 'utf-16'
+  return vim.diagnostic._set_lsp_parsed(namespace, bufnr, job_id, position_encoding)
 end
 
 --- |lsp-handler| for the method "textDocument/publishDiagnostics"

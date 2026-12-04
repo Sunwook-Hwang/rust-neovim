@@ -1,4 +1,9 @@
 local api = vim.api
+local orig_set_extmark = api.nvim_buf_set_extmark
+local orig_get_lines = api.nvim_buf_get_lines
+local orig_exec_autocmds = api.nvim_exec_autocmds
+local orig_get_autocmds = api.nvim_get_autocmds
+local rvim_st = vim.rvim and vim.rvim.apply_semantic_tokens and vim.rvim or nil
 local bit = require('bit')
 local util = require('vim.lsp.util')
 local Range = require('vim.treesitter._range')
@@ -73,7 +78,28 @@ local function modifiers_from_number(x, modifiers_table)
   return modifiers
 end
 
---- Converts a raw token list to a list of highlight ranges used by the on_win callback
+--- Returns true if no `LspTokenUpdate` autocmd can fire for `bufnr` and APIs are unpatched.
+---@param bufnr integer
+---@return boolean
+local function can_fast_apply_tokens(bufnr)
+  if
+    not rvim_st
+    or api.nvim_buf_set_extmark ~= orig_set_extmark
+    or api.nvim_buf_get_lines ~= orig_get_lines
+    or api.nvim_exec_autocmds ~= orig_exec_autocmds
+    or api.nvim_get_autocmds ~= orig_get_autocmds
+  then
+    return false
+  end
+  local aus = orig_get_autocmds({ event = 'LspTokenUpdate' })
+  for i = 1, #aus do
+    local b = aus[i].buffer
+    if b == nil or b == bufnr then
+      return false
+    end
+  end
+  return true
+end
 ---
 ---@async
 ---@param data integer[]
@@ -554,6 +580,29 @@ function STHighlighter:process_response(response, client, request_id, version, i
 
   local current_result = state.current_result
   local version_changed = version ~= current_result.version
+
+  if
+    not is_range_request
+    and (version_changed or not current_result.highlights)
+    and can_fast_apply_tokens(self.bufnr)
+  then
+    state.has_full_result = true
+    active_request.request_id = nil
+    active_request.version = nil
+    current_result.version = version
+    current_result.result_id = response.resultId
+    current_result.tokens = tokens
+    current_result.highlights = nil
+    current_result.fast_pending = true
+    current_result.fast_applied = false
+    current_result.fast_client = client
+    if version_changed then
+      current_result.namespace_cleared = false
+    end
+    api.nvim__redraw({ buf = self.bufnr, valid = true })
+    return
+  end
+
   local highlights = {} --- @type STTokenRange[]
   if current_result.highlights and not version_changed then
     highlights = assert(current_result.highlights)
@@ -577,6 +626,9 @@ function STHighlighter:process_response(response, client, request_id, version, i
   current_result.result_id = not is_range_request and response.resultId or nil
   current_result.tokens = tokens
   current_result.highlights = highlights
+  current_result.fast_pending = false
+  current_result.fast_applied = false
+  current_result.fast_client = nil
   if version_changed then
     current_result.namespace_cleared = false
   end
@@ -643,6 +695,108 @@ function STHighlighter:on_win(topline, botline)
         api.nvim_buf_clear_namespace(self.bufnr, state.namespace, 0, -1)
         current_result.namespace_cleared = true
       end
+
+      if current_result.fast_pending then
+        local client = current_result.fast_client or vim.lsp.get_client_by_id(client_id)
+        local legend = client
+          and client.server_capabilities
+          and client.server_capabilities.semanticTokensProvider
+          and client.server_capabilities.semanticTokensProvider.legend
+        if legend and can_fast_apply_tokens(self.bufnr) then
+          local marked = current_result.fast_marked_lines
+          if not marked then
+            marked = {}
+            current_result.fast_marked_lines = marked
+          end
+          local eol_offset = vim.bo.fileformat[self.bufnr] == 'dos' and 2 or 1
+          local ft = vim.bo[self.bufnr].filetype
+          local enc = client.offset_encoding or 'utf-16'
+          local prio = vim.hl.priorities.semantic_tokens
+          local is_folded, foldend
+          local run_start
+          local fast_ok = true
+          for l = topline, botline do
+            is_folded, foldend = check_fold(l + 1, foldend)
+            if not is_folded and not marked[l] then
+              if not run_start then
+                run_start = l
+              end
+            elseif run_start then
+              if
+                not rvim_st.apply_semantic_tokens(
+                  self.bufnr,
+                  state.namespace,
+                  current_result.tokens,
+                  legend.tokenTypes,
+                  legend.tokenModifiers,
+                  enc,
+                  ft,
+                  prio,
+                  eol_offset,
+                  run_start,
+                  l - 1
+                )
+              then
+                fast_ok = false
+                break
+              end
+              for ml = run_start, l - 1 do
+                marked[ml] = true
+              end
+              run_start = nil
+            end
+          end
+          if fast_ok and run_start then
+            if
+              rvim_st.apply_semantic_tokens(
+                self.bufnr,
+                state.namespace,
+                current_result.tokens,
+                legend.tokenTypes,
+                legend.tokenModifiers,
+                enc,
+                ft,
+                prio,
+                eol_offset,
+                run_start,
+                botline
+              )
+            then
+              for ml = run_start, botline do
+                marked[ml] = true
+              end
+            else
+              fast_ok = false
+            end
+          end
+          if not fast_ok then
+            current_result.fast_pending = false
+            if client and current_result.tokens then
+              current_result.highlights = tokens_to_ranges(
+                current_result.tokens,
+                self.bufnr,
+                client,
+                state.active_request,
+                {}
+              )
+            end
+          end
+        else
+          -- Fallback to Lua path (e.g. LspTokenUpdate registered after response, or API wrapped).
+          current_result.fast_pending = false
+          if client and current_result.tokens then
+            current_result.highlights = tokens_to_ranges(
+              current_result.tokens,
+              self.bufnr,
+              client,
+              state.active_request,
+              {}
+            )
+          end
+        end
+      end
+
+      if not current_result.fast_pending and current_result.highlights then
 
       -- We can't use ephemeral extmarks because the buffer updates are not in
       -- sync with the list of semantic tokens. There's a delay between the
@@ -720,6 +874,7 @@ function STHighlighter:on_win(topline, botline)
             },
           })
         end
+      end
       end
     end
   end
@@ -887,6 +1042,19 @@ function M.get_at_pos(bufnr, row, col)
   local tokens = {} --- @type STTokenRangeInspect[]
   for client_id, client in pairs(highlighter.client_state) do
     local highlights = client.current_result.highlights
+    if not highlights and client.current_result.tokens then
+      local lsp_client = client.current_result.fast_client or vim.lsp.get_client_by_id(client_id)
+      if lsp_client then
+        highlights = tokens_to_ranges(
+          client.current_result.tokens,
+          bufnr,
+          lsp_client,
+          client.active_request,
+          {}
+        )
+        client.current_result.highlights = highlights
+      end
+    end
     if highlights then
       local idx = vim.list.bisect(highlights, { end_line = row }, {
         key = function(highlight)

@@ -693,6 +693,16 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
     for index in 0..args.size {
         push_object(state, args.items.add(index), 0, c);
     }
+    let _diag_hook_guard = if args.size == 1
+        && name.is_null()
+        && (*args.items).kind == 6
+        && crate::lua::diagnostic_store::has_diag_changed_hook()
+    {
+        crate::lua::diagnostic_store::maybe_inject_diag_changed_data(state, lua_gettop(state));
+        Some(crate::lua::diagnostic_store::suspend_diag_changed_hook())
+    } else {
+        None
+    };
     let nresults = if mode == 3 { -1 } else { 1 };
     if fast {
         if fast_call(state, nargs, nresults, -1) < 0 {
@@ -1721,6 +1731,7 @@ unsafe fn register_function(
 }
 runtime!(reovim_lua_common_vim_init,(h,state:*mut State,thread:bool,standalone:bool)->(),{
     crate::lua::rvim_git::register(state);
+    crate::lua::diagnostic_store::register(state);
     let refs = reovim_lua_new_ref_state(state, thread, h);
     lua_setfield(state, REGISTRY, c"nlua.ref_state".as_ptr().cast());
     lua_pushboolean(state, i32::from(thread));

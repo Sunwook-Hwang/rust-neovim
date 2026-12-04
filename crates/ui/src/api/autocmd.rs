@@ -1060,6 +1060,66 @@ entry!("nvim_del_augroup_by_id",entry_nvim_del_augroup_by_id,group_del_id,(id:i6
 entry!("nvim_del_augroup_by_name",entry_nvim_del_augroup_by_name,group_del_name,(name:String,e:*mut Error)->());
 entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,execute,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->());
 
+/// Dispatches `DiagnosticChanged` for `buf` with `modeline = false` and `data = NULL` ONLY when
+/// every registered `DiagnosticChanged` autocmd is a pure Lua callback (`command == NULL` and
+/// `callback.kind == 3`).
+///
+/// Returns `false` if any non-Lua autocmd (Vimscript command/funcref or native callback) is
+/// registered on `DiagnosticChanged`, or if `buf` is invalid, so the caller can fall back to
+/// `nvim_exec_autocmds` with full C `Object` `data` marshaling.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn exec_diagnostic_changed_lua_only(buf: i32) -> bool {
+    // SAFETY: Caller runs on the main editor thread with live autocmd/buffer state.
+    unsafe {
+        let diag_ev = event_name2nr_str(String {
+            data: c"DiagnosticChanged".as_ptr().cast_mut().cast(),
+            size: "DiagnosticChanged".len(),
+        });
+        if !(0..NUM_EVENTS).contains(&diag_ev) {
+            return false;
+        }
+        let commands = &*au_get_autocmds_for_event(diag_ev);
+        for i in 0..commands.size {
+            let ac = &*commands.items.add(i);
+            if ac.pattern.is_null() {
+                continue;
+            }
+            // Fall back to standard C-Object marshaling if ANY non-Lua autocmd is present.
+            if !ac.command.is_null() || ac.callback.kind != 3 {
+                return false;
+            }
+        }
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            crate::api::vim::vim_hf::helpers(),
+            buf,
+            &mut err,
+        );
+        if err.kind != -1 || b.is_null() {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        let _ = apply_autocmds_group_direct(
+            diag_ev,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            true,
+            AUGROUP_ALL,
+            b,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+        true
+    }
+}
+
 fn no_error() -> Error {
     Error {
         kind: -1,

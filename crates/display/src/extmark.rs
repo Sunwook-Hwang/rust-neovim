@@ -344,6 +344,36 @@ pub unsafe fn extmark_clear(
         let mut any = false;
         let mut cleared_all = lrow == 0 && lcol == 0;
         let mut itr: Iter = mem::zeroed();
+        if cleared_all && (all || (*map).set.hash.keys == 1) {
+            marktree_itr_get(tree(b), 0, 0, &mut itr);
+            let mut can_bulk_clear = true;
+            let mut saw_any = false;
+            loop {
+                let key = marktree_itr_current(&itr);
+                if key.pos.row < 0 {
+                    break;
+                }
+                if key.pos.row > urow
+                    || (key.pos.row == urow && key.pos.col > ucol)
+                    || (!all && key.namespace != ns)
+                    || key.flags & DECOR_MASK != 0
+                {
+                    can_bulk_clear = false;
+                    break;
+                }
+                saw_any = true;
+                marktree_itr_next(tree(b), &mut itr);
+            }
+            if can_bulk_clear {
+                marktree::marktree_clear(tree(b), &*tree_host());
+                maps::reovim_map_destroy(map, (*tree_host()).arrays());
+                ptr::write_bytes(map, 0, 1);
+                if saw_any {
+                    crate::decoration_lifecycle::reovim_decor_state_invalidate(b);
+                }
+                return saw_any;
+            }
+        }
         marktree_itr_get(tree(b), lrow, lcol, &mut itr);
         loop {
             let key = marktree_itr_current(&itr);

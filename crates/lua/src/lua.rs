@@ -2,6 +2,8 @@
 //! Lua calls may jump to their Native error handler; no Rust-owned drop state
 //! is kept live across a potentially throwing Lua API call.
 pub mod converter;
+mod diag_async_parse;
+mod diagnostic_store;
 mod luv;
 mod rvim_explorer;
 mod rvim_git;

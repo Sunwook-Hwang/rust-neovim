@@ -3,6 +3,62 @@ local protocol = require('vim.lsp.protocol')
 local lsp_transport = require('vim.lsp._transport')
 local strbuffer = require('vim._core.stringbuffer')
 local validate, schedule_wrap = vim.validate, vim.schedule_wrap
+local orig_json_decode = vim.json.decode
+local rvim_diag = vim.rvim
+local ASYNC_PUBLISH_MIN_BYTES = 32768
+local async_pending_jobs = {} ---@type table<integer, { client: vim.lsp.rpc.Client, body: string }>
+local async_wake ---@type uv.uv_async_t?
+
+local function drain_parsed_publish_jobs()
+  if not rvim_diag or not rvim_diag.diag_poll_parsed then
+    return
+  end
+  while true do
+    local job_id, ok, uri, count = rvim_diag.diag_poll_parsed()
+    if not job_id then
+      break
+    end
+    local entry = async_pending_jobs[job_id]
+    async_pending_jobs[job_id] = nil
+    if entry then
+      local client = entry.client
+      client.pending_async = math.max(0, (client.pending_async or 1) - 1)
+      local handled = false
+      if ok and client.dispatchers._on_parsed_publish_diagnostics then
+        local call_ok, res =
+          pcall(client.dispatchers._on_parsed_publish_diagnostics, uri, job_id, count)
+        if call_ok and res then
+          handled = true
+        end
+      end
+      if not handled then
+        if ok and rvim_diag.diag_drop_parsed then
+          rvim_diag.diag_drop_parsed(job_id)
+        end
+        client:_handle_body_sync(entry.body)
+      end
+      if client.pending_async == 0 and client.deferred_bodies and #client.deferred_bodies > 0 then
+        local q = client.deferred_bodies
+        client.deferred_bodies = {}
+        for i = 1, #q do
+          client:handle_body(q[i])
+        end
+      end
+    elseif ok and rvim_diag.diag_drop_parsed then
+      rvim_diag.diag_drop_parsed(job_id)
+    end
+  end
+end
+
+local function get_async_wake()
+  if not async_wake and vim.uv and vim.uv.new_async then
+    async_wake = vim.uv.new_async(vim.schedule_wrap(drain_parsed_publish_jobs))
+    if async_wake and async_wake.unref then
+      async_wake:unref()
+    end
+  end
+  return async_wake
+end
 
 --- Embeds the given string into a table and correctly computes `Content-Length`.
 ---
@@ -371,6 +427,35 @@ end
 --- @package
 --- @param body string
 function Client:handle_body(body)
+  if self.pending_async and self.pending_async > 0 then
+    self.deferred_bodies[#self.deferred_bodies + 1] = body
+    return
+  end
+  if
+    #body >= ASYNC_PUBLISH_MIN_BYTES
+    and rvim_diag
+    and rvim_diag.diag_parse_publish_async
+    and vim.json.decode == orig_json_decode
+    and self.dispatchers._on_parsed_publish_diagnostics
+    and log.get_level() > log.levels.DEBUG
+    and body:find('"textDocument/publishDiagnostics"', 1, true)
+  then
+    local wake = get_async_wake()
+    if wake then
+      local job_id = rvim_diag.diag_parse_publish_async(body, wake)
+      if job_id then
+        self.pending_async = (self.pending_async or 0) + 1
+        async_pending_jobs[job_id] = { client = self, body = body }
+        return
+      end
+    end
+  end
+  self:_handle_body_sync(body)
+end
+
+--- @private
+--- @param body string
+function Client:_handle_body_sync(body)
   local ok, decoded = pcall(vim.json.decode, body)
   if not ok then
     self:on_error(M.client_errors.INVALID_SERVER_JSON, decoded)
@@ -507,6 +592,8 @@ local function new_client(dispatchers, transport)
     notify_reply_callbacks = {},
     transport = transport,
     dispatchers = dispatchers,
+    pending_async = 0,
+    deferred_bodies = {},
   }
   return setmetatable(state, { __index = Client })
 end
@@ -590,6 +677,7 @@ local function merge_dispatchers(dispatchers)
     ),
     on_exit = dispatchers.on_exit or default_dispatchers.on_exit,
     server_request = dispatchers.server_request or default_dispatchers.server_request,
+    _on_parsed_publish_diagnostics = dispatchers._on_parsed_publish_diagnostics,
   }
   return merged
 end
