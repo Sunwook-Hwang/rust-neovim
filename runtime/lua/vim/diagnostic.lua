@@ -448,6 +448,7 @@ local bufnr_and_namespace_cacher_mt = {
 -- bufnr -> ns -> Diagnostic[]
 local diagnostic_cache = {} --- @type table<integer,table<integer,vim.Diagnostic[]?>>
 local diag_templates = {} --- @type table<integer,table<integer,table>>
+local diag_ns_keys = {} --- @type table<integer,table<integer,true>>
 local diag_wipeout_watched = {} --- @type table<integer,true>
 local diag_wipeout_group = api.nvim_create_augroup('nvim.diagnostic.buf_wipeout', {})
 local function ensure_wipeout_watch(bufnr)
@@ -460,6 +461,7 @@ local function ensure_wipeout_watch(bufnr)
       callback = function()
         diag_wipeout_watched[bufnr] = nil
         diag_templates[bufnr] = nil
+        diag_ns_keys[bufnr] = nil
         if rvim_diag then
           rvim_diag.diag_clear(bufnr, nil)
         else
@@ -467,6 +469,26 @@ local function ensure_wipeout_watch(bufnr)
         end
       end,
     })
+  end
+end
+
+local function mark_diag_ns(bufnr, namespace)
+  local bt = diag_ns_keys[bufnr]
+  if not bt then
+    bt = {}
+    diag_ns_keys[bufnr] = bt
+  end
+  bt[namespace] = true
+end
+
+local function clear_diag_ns(bufnr, namespace)
+  if namespace == nil then
+    diag_ns_keys[bufnr] = nil
+    return
+  end
+  local bt = diag_ns_keys[bufnr]
+  if bt then
+    bt[namespace] = nil
   end
 end
 do
@@ -919,6 +941,35 @@ local function is_enabled_pair(b, ns_id)
   return M.is_enabled({ bufnr = b, ns_id = ns_id })
 end
 
+local function diag_get_ordered(resolved, opts, clamp, deep_copy)
+  if resolved ~= nil and (opts == nil or opts.namespace == nil) then
+    local bt = diag_ns_keys[resolved]
+    if bt then
+      local first_ns = next(bt)
+      if first_ns ~= nil and next(bt, first_ns) ~= nil then
+        local out = {}
+        local n = 0
+        local ns_opts = {}
+        if opts then
+          for k, v in pairs(opts) do
+            ns_opts[k] = v
+          end
+        end
+        for ns in pairs(bt) do
+          ns_opts.namespace = ns
+          local part = rvim_diag.diag_get(resolved, ns_opts, clamp, deep_copy, is_enabled_pair)
+          for i = 1, #part do
+            n = n + 1
+            out[n] = part[i]
+          end
+        end
+        return out
+      end
+    end
+  end
+  return rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
+end
+
 --- @param bufnr integer?
 --- @param opts vim.diagnostic.GetOpts?
 --- @param clamp boolean
@@ -926,7 +977,7 @@ end
 local function get_diagnostics(bufnr, opts, clamp)
   if rvim_diag then
     local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
-    return rvim_diag.diag_get(resolved, opts, clamp, false, is_enabled_pair)
+    return diag_get_ordered(resolved, opts, clamp, false)
   end
   opts = opts or {}
 
@@ -1697,6 +1748,7 @@ function M._set_lsp(namespace, bufnr, lsp_diagnostics, encoding)
   if not ok then
     return false
   end
+  mark_diag_ns(bufnr, namespace)
   if not extmarks_placed then
     set_diag_template(bufnr, namespace, nil)
     local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
@@ -1743,6 +1795,7 @@ function M._set_lsp_parsed(namespace, bufnr, job_id, encoding)
   if not ok then
     return false
   end
+  mark_diag_ns(bufnr, namespace)
   set_diag_template(bufnr, namespace, nil)
   if not extmarks_placed then
     local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
@@ -1787,6 +1840,7 @@ function M.set(namespace, bufnr, diagnostics, opts)
       if not ok then
         error(err)
       end
+      mark_diag_ns(bufnr, namespace)
       if not extmarks_placed then
         set_diag_template(bufnr, namespace, nil)
         if not needs_data then
@@ -1814,6 +1868,7 @@ function M.set(namespace, bufnr, diagnostics, opts)
       if not ok then
         error(err)
       end
+      mark_diag_ns(bufnr, namespace)
       once_buf_loaded(bufnr, function()
         local ns = M.get_namespace(namespace)
         if not ns.user_data.location_ns then
@@ -2028,7 +2083,7 @@ function M.get(bufnr, opts)
         end
       end
     end
-    return rvim_diag.diag_get(resolved, opts, false, true, is_enabled_pair)
+    return diag_get_ordered(resolved, opts, false, true)
   end
 
   local diags = get_diagnostics(bufnr, opts, false)
@@ -3717,6 +3772,7 @@ function M.reset(namespace, bufnr)
       or (rvim_diag and rvim_diag.diag_namespaces(iter_bufnr) or vim.tbl_keys(diagnostic_cache[iter_bufnr]))
     for _, iter_namespace in ipairs(namespaces) do
       set_diag_template(iter_bufnr, iter_namespace, nil)
+      clear_diag_ns(iter_bufnr, iter_namespace)
       if rvim_diag then
         rvim_diag.diag_clear(iter_bufnr, iter_namespace)
       else
@@ -3733,6 +3789,7 @@ function M.reset(namespace, bufnr)
       })
     else
       diag_templates[iter_bufnr] = nil
+      clear_diag_ns(iter_bufnr, nil)
       if rvim_diag then
         rvim_diag.diag_clear(iter_bufnr, nil)
       else
