@@ -236,7 +236,6 @@ struct DiagHookState {
     namespace: i64,
     skip_id: i64,
     mat_fn_ref: i32,
-    cached_diags_ref: i32,
 }
 
 thread_local! {
@@ -253,16 +252,7 @@ pub(super) struct DiagHookGuard {
 
 impl Drop for DiagHookGuard {
     fn drop(&mut self) {
-        let cur = DIAG_CHANGED_HOOK.with(|c| c.replace(self.prev));
-        if let Some(st) = cur
-            && st.cached_diags_ref != LUA_NOREF
-            && !self.state.is_null()
-        {
-            // SAFETY: `self.state` is the live Lua state that created `cached_diags_ref`.
-            unsafe {
-                luaL_unref(self.state, LUA_REGISTRYINDEX, st.cached_diags_ref);
-            }
-        }
+        DIAG_CHANGED_HOOK.with(|c| c.set(self.prev));
         if self.owned_ref != LUA_NOREF && !self.state.is_null() {
             // SAFETY: `self.state` is the live Lua state that created `self.owned_ref` in
             // `exec_diag_changed` on this same call frame.
@@ -340,36 +330,17 @@ pub(super) unsafe fn maybe_inject_diag_changed_data(state: *mut State, tbl_idx: 
             return;
         }
 
-        // Fast path 0: reuse cached materialized diagnostics within the same dispatch.
-        if hook.cached_diags_ref != LUA_NOREF {
-            lua_createtable(state, 0, 1);
-            lua_rawgeti(state, LUA_REGISTRYINDEX, hook.cached_diags_ref);
-            lua_setfield(state, -2, c"diagnostics".as_ptr().cast());
-            lua_setfield(state, tbl_idx, c"data".as_ptr().cast());
-            lua_settop(state, base);
-            return;
-        }
-
-        // Fast path 1: invoke LuaJIT-compiled template cloner when available.
+        // Fast path: invoke LuaJIT-compiled template cloner when available.
         if hook.mat_fn_ref != LUA_NOREF {
             let _suspend = suspend_diag_changed_hook();
             lua_rawgeti(state, LUA_REGISTRYINDEX, hook.mat_fn_ref);
             if lua_pcall(state, 0, 1, 0) == 0 && lua_type(state, -1) == LUA_TTABLE {
                 let diags_tbl = lua_gettop(state);
-                lua_pushvalue(state, diags_tbl);
-                let cached_ref = luaL_ref(state, LUA_REGISTRYINDEX);
                 lua_createtable(state, 0, 1);
                 lua_pushvalue(state, diags_tbl);
                 lua_setfield(state, -2, c"diagnostics".as_ptr().cast());
                 lua_setfield(state, tbl_idx, c"data".as_ptr().cast());
                 lua_settop(state, base);
-                drop(_suspend);
-                DIAG_CHANGED_HOOK.with(|c| {
-                    if let Some(mut st) = c.get() {
-                        st.cached_diags_ref = cached_ref;
-                        c.set(Some(st));
-                    }
-                });
                 return;
             }
             lua_settop(state, base);
@@ -404,15 +375,6 @@ pub(super) unsafe fn maybe_inject_diag_changed_data(state: *mut State, tbl_idx: 
             lua_settop(state, base);
             return;
         }
-
-        lua_pushvalue(state, diags_tbl);
-        let cached_ref = luaL_ref(state, LUA_REGISTRYINDEX);
-        DIAG_CHANGED_HOOK.with(|c| {
-            if let Some(mut st) = c.get() {
-                st.cached_diags_ref = cached_ref;
-                c.set(Some(st));
-            }
-        });
 
         lua_createtable(state, 0, 1);
         lua_pushvalue(state, diags_tbl);
@@ -2965,7 +2927,6 @@ unsafe extern "C-unwind" fn exec_diag_changed(state: *mut State) -> i32 {
                 namespace,
                 skip_id,
                 mat_fn_ref,
-                cached_diags_ref: LUA_NOREF,
             }))
         });
         let _guard = DiagHookGuard {
