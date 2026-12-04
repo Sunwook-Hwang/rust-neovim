@@ -68,7 +68,6 @@ unsafe extern "C-unwind" fn get_winsize(l: *mut State) -> i32 {
     }
 }
 
-#[unsafe(export_name = "luv_tty_set_vterm_state")]
 pub(super) unsafe extern "C-unwind" fn set_vterm_state(l: *mut State) -> i32 {
     // SAFETY: Lua checks the two native enumeration values in a null-terminated option array.
     unsafe {
@@ -82,7 +81,6 @@ pub(super) unsafe extern "C-unwind" fn set_vterm_state(l: *mut State) -> i32 {
     }
 }
 
-#[unsafe(export_name = "luv_tty_get_vterm_state")]
 pub(super) unsafe extern "C-unwind" fn get_vterm_state(l: *mut State) -> i32 {
     // SAFETY: Lua supplies the live state receiving either a static name or the error.
     unsafe {

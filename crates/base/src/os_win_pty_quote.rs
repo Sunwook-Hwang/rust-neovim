@@ -23,7 +23,7 @@ fn append(line: &mut Vec<u8>, arg: &[u8], cmdexe: bool) {
     line.extend(core::iter::repeat_n(b'\\', 2 * slashes));
     line.push(b'"');
 }
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_quote_cmd_arg(dest: *mut u8, cap: usize, src: *const u8) {
     unsafe {
         if cap == 0 {

@@ -2988,7 +2988,6 @@ pub unsafe extern "C-unwind" fn shift_line(
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn op_delete(oap: *mut c_void) -> i32 {
     unsafe { reovim_op_delete(oap, &raw const reovim_ops_host) }
 }

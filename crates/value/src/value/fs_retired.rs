@@ -246,7 +246,6 @@ pub(super) unsafe extern "C" fn fs_reparse(path: *const u8) -> bool {
 
 /// # Safety
 /// Retains the `modify_fname` C entry point of the retired `eval/fs.c`.
-#[unsafe(export_name = "modify_fname")]
 pub unsafe extern "C" fn entry_modify_fname(
     src: *mut u8,
     tilde_file: bool,

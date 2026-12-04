@@ -855,7 +855,6 @@ impl TryHost {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "aborting")]
 pub unsafe extern "C-unwind" fn c_aborting() -> bool {
     unsafe { reovim_aborting(&raw const reovim_ex_exception_host) }
 }

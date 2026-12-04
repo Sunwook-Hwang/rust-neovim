@@ -168,7 +168,6 @@ unsafe extern "C" fn striequal_compare(a: *const u8, b: *const u8, _len: usize) 
 
 /// # Safety
 /// `a` and `b` are nullable NUL-terminated strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn striequal(a: *const u8, b: *const u8) -> bool {
     unsafe { super::reovim_striequal(a, b, striequal_compare) }
 }

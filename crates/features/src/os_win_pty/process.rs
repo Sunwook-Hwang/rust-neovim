@@ -55,7 +55,6 @@ unsafe extern "system" {
     fn GetExitCodeProcess(handle: Handle, exit: *mut u32) -> i32;
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, data: Handle) {
     unsafe {
         let l = &reovim_win_pty;
@@ -274,7 +273,6 @@ unsafe fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>
         Ok(())
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
     unsafe {
         let l = &reovim_win_pty;
@@ -326,25 +324,18 @@ pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
         status
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_tty_name(_p: Handle) -> *const u8 {
     c"?".as_ptr().cast()
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_resize(p: Handle, w: u16, h: u16) {
     unsafe {
         reovim_os_conpty_set_size(read(p, reovim_win_pty.conpty), w, h);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_resume(_p: Handle) {}
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_flush_master(_p: Handle) {}
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_close_master(_p: Handle) {}
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(_loop: Handle) {}
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
     unsafe {
         let l = &reovim_win_pty;

@@ -159,7 +159,6 @@ pub unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) 
     }
 }
 
-#[unsafe(export_name = "os_free_fullenv")]
 pub unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     if env.is_null() {
         return;

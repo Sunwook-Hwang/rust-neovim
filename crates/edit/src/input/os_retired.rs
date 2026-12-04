@@ -147,12 +147,10 @@ pub unsafe extern "C" fn os_char_avail() -> bool {
     unsafe { reovim_os_char_avail(&raw const reovim_os_input_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_breakcheck() {
     unsafe { reovim_os_breakcheck(&raw const reovim_os_input_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn line_breakcheck() {
     unsafe { reovim_line_breakcheck(&raw const reovim_os_input_host) }
 }
@@ -165,12 +163,10 @@ pub unsafe extern "C" fn os_isatty(fd: i32) -> bool {
     unsafe { reovim_os_isatty(fd, &raw const reovim_os_input_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn input_available() -> usize {
     unsafe { reovim_input_available(&raw const reovim_os_input_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn input_enqueue_raw(data: *const u8, size: usize) {
     unsafe { reovim_input_enqueue_raw(data, size, &raw const reovim_os_input_host) }
 }

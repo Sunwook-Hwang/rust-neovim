@@ -138,7 +138,6 @@ pub unsafe extern "C" fn entry_hash_hash_len(key: *const u8, len: usize) -> usiz
 }
 
 /// Retains Neovim's `_hash_key_removed` C entry point (used by the unit tests' FFI).
-#[unsafe(export_name = "_hash_key_removed")]
 pub extern "C" fn entry_hash_key_removed() -> *const u8 {
     removed()
 }

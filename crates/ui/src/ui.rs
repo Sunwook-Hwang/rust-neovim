@@ -678,7 +678,6 @@ pub unsafe extern "C" fn reovim_ui_remove_cb(
 }
 /// # Safety
 /// Event and arguments follow the native event schema and remain live during dispatch.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray, host: *const UiHost) {
     unsafe {
         let h = &*host;

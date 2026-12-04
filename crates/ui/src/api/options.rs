@@ -410,7 +410,6 @@ pub unsafe extern "C-unwind" fn entry_nvim_get_option_value(
 }
 /// # Safety
 /// Retains Neovim's `nvim_set_option_value` C entry point contract.
-#[unsafe(export_name = "nvim_set_option_value")]
 pub unsafe extern "C-unwind" fn entry_nvim_set_option_value(
     id: u64,
     name: String,
@@ -430,7 +429,6 @@ pub unsafe extern "C-unwind" fn entry_nvim_get_all_options_info(
 }
 /// # Safety
 /// Retains Neovim's `nvim_get_option_info2` C entry point contract.
-#[unsafe(export_name = "nvim_get_option_info2")]
 pub unsafe extern "C-unwind" fn entry_nvim_get_option_info2(
     name: String,
     o: *const Options,

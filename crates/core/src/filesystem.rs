@@ -167,11 +167,9 @@ unsafe extern "C" fn reovim_os_fileid_equal_fileinfo(id: *const FileId, info: *c
     unsafe { *id == (*info).id() }
 }
 
-#[unsafe(export_name = "os_getperm")]
 pub unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
     unsafe { metadata(Query::Path(path)).map_or_else(|error| error.0, |s| s.mode as i32) }
 }
-#[unsafe(export_name = "os_path_exists")]
 pub unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
     unsafe { metadata(Query::Path(path)).is_ok() }
 }

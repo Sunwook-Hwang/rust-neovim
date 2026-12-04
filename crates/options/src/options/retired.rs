@@ -2042,7 +2042,6 @@ pub(crate) unsafe extern "C" fn did_set_fileformat(args: *mut OptionSet) -> *con
     unsafe { super::reovim_did_set_fileformat(args, option_host()) }
 }
 /// `char *get_fileformat_name(expand_T *xp, int idx)`
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_fileformat_name(context: *mut c_void, index: i32) -> *mut u8 {
     unsafe { super::strings::reovim_get_fileformat_name(context, index) }
 }

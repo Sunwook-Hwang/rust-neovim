@@ -224,7 +224,6 @@ unsafe extern "C" fn min_rows() -> i32 {
 ///
 /// # Safety
 /// Retains the C entry point of the retired `drawscreen.c`; Native editor state is live.
-#[unsafe(export_name = "redrawing")]
 pub unsafe extern "C" fn redrawing() -> bool {
     unsafe {
         reovim_redrawing(

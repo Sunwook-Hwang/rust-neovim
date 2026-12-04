@@ -165,7 +165,6 @@ pub unsafe extern "C" fn os_proc_children(pid: i32, out: *mut *mut i32, count: *
 }
 
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_os_proc_children(
     pid: i32,
     out: *mut *mut i32,
@@ -227,7 +226,6 @@ pub unsafe extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
 }
 
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_os_proc_tree_kill(
     pid: i32,
     sig: i32,
@@ -334,7 +332,6 @@ mod win {
             }
         }
     }
-    #[unsafe(no_mangle)]
     pub(super) unsafe extern "C" fn reovim_os_proc_tree_kill_rec(proc: Handle, sig: i32) -> bool {
         unsafe {
             if proc.is_null() {
@@ -361,7 +358,6 @@ mod win {
     pub unsafe extern "C" fn os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
         unsafe { reovim_os_proc_info(pid, arena) }
     }
-    #[unsafe(no_mangle)]
     unsafe extern "C" fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
         unsafe {
             let mut out = vim::empty_dict();

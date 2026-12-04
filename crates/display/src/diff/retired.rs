@@ -319,7 +319,6 @@ pub unsafe extern "C" fn diff_invalidate(buf: *mut c_void) {
     unsafe { super::reovim_diff_invalidate(buf, diff_tabs()) }
 }
 
-#[unsafe(export_name = "ex_diffupdate")]
 pub unsafe extern "C" fn ex_diffupdate(eap: *mut Exarg) {
     unsafe {
         let force = !eap.is_null() && (*eap).forceit != 0;
@@ -363,7 +362,6 @@ pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
     unsafe { anchors::reovim_diffanchors_changed(buflocal, diff_anchors()) }
 }
 
-#[unsafe(export_name = "diffopt_changed")]
 pub unsafe extern "C" fn diffopt_changed() -> i32 {
     unsafe {
         let dip = *option_variable(&*crate::host_tables::option(), K_OPT_DIFFOPT, OPT_GLOBAL)

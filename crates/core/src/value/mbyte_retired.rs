@@ -1097,7 +1097,6 @@ pub unsafe extern "C" fn mb_utf_index_to_bytes(
     unsafe { reovim_text_utf_index(s, len, index, use_utf16_units) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mb_strnicmp(s1: *const u8, s2: *const u8, nn: usize) -> i32 {
     unsafe {
         reovim_text_utf_compare(

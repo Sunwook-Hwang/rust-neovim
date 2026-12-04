@@ -143,7 +143,6 @@ unsafe extern "C" fn reovim_shell_argv_to_str(mut argv: *const *const u8) -> *mu
 
 /// # Safety
 /// Retains Neovim's `shell_build_argv` C entry point contract.
-#[unsafe(export_name = "shell_build_argv")]
 pub unsafe extern "C" fn entry_shell_build_argv(
     cmd: *const u8,
     extra_args: *const u8,

@@ -248,7 +248,7 @@ pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
     }
 }
 
-#[unsafe(export_name = "os_shell_is_cmdexe")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_shell_is_cmdexe(shell: *const u8) -> bool {
     unsafe {
         if *shell == 0 {

@@ -371,7 +371,6 @@ pub unsafe extern "C" fn buflist_findfmark(buffer: *mut c_void) -> *mut c_void {
 }
 /// # Safety
 /// Pinned C contract of `buflist_list`.
-#[unsafe(export_name = "buflist_list")]
 pub unsafe extern "C" fn buflist_list(args: *mut c_void) {
     unsafe { frame::reovim_buflist_list(args, window_host()) }
 }
@@ -409,7 +408,6 @@ pub unsafe extern "C" fn buflist_slash_adjust() {
 }
 /// # Safety
 /// Pinned C contract of `fileinfo`.
-#[unsafe(export_name = "fileinfo")]
 pub unsafe extern "C" fn fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
     unsafe { frame::reovim_fileinfo(full, short_help, dont_truncate, window_host()) }
 }
@@ -439,7 +437,6 @@ pub unsafe extern "C" fn fname_expand(
 }
 /// # Safety
 /// Pinned C contract of `ex_buffer_all`.
-#[unsafe(export_name = "ex_buffer_all")]
 pub unsafe extern "C" fn ex_buffer_all(args: *mut c_void) {
     unsafe { frame::reovim_ex_buffer_all(args, window_host()) }
 }

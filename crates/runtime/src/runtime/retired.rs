@@ -637,7 +637,6 @@ pub unsafe extern "C" fn c_do_in_runtimepath(
 ) -> i32 {
     unsafe { source::reovim_do_in_runtimepath(name, flags, callback, cookie) }
 }
-#[unsafe(export_name = "do_source")]
 pub unsafe extern "C-unwind" fn c_do_source(
     fname: *mut u8,
     check_other: bool,
@@ -661,35 +660,27 @@ pub unsafe extern "C" fn c_estack_push_ufunc(ufunc: *mut c_void, lnum: i32) {
 pub unsafe extern "C" fn c_estack_sfile(which: i32) -> *mut u8 {
     unsafe { super::reovim_estack_sfile(which) }
 }
-#[unsafe(export_name = "ex_finish")]
 pub unsafe extern "C-unwind" fn c_ex_finish(eap: *mut Exarg) {
     unsafe { commands::reovim_ex_finish(eap) }
 }
-#[unsafe(export_name = "ex_options")]
 pub unsafe extern "C-unwind" fn c_ex_options(_eap: *mut Exarg) {
     unsafe { commands::reovim_ex_options() }
 }
-#[unsafe(export_name = "ex_packadd")]
 pub unsafe extern "C" fn c_ex_packadd(eap: *mut Exarg) {
     unsafe { pack::reovim_ex_packadd(eap) }
 }
-#[unsafe(export_name = "ex_packloadall")]
 pub unsafe extern "C" fn c_ex_packloadall(eap: *mut Exarg) {
     unsafe { pack::reovim_ex_packloadall(eap) }
 }
-#[unsafe(export_name = "ex_runtime")]
 pub unsafe extern "C" fn c_ex_runtime(eap: *mut Exarg) {
     unsafe { source::reovim_ex_runtime(eap) }
 }
-#[unsafe(export_name = "ex_scriptencoding")]
 pub unsafe extern "C-unwind" fn c_ex_scriptencoding(eap: *mut Exarg) {
     unsafe { commands::reovim_ex_scriptencoding(eap) }
 }
-#[unsafe(export_name = "ex_scriptnames")]
 pub unsafe extern "C-unwind" fn c_ex_scriptnames(eap: *mut Exarg) {
     unsafe { script_info::reovim_ex_scriptnames(eap) }
 }
-#[unsafe(export_name = "ex_source")]
 pub unsafe extern "C-unwind" fn c_ex_source(eap: *mut Exarg) {
     unsafe { commands::reovim_ex_source(eap) }
 }
@@ -762,7 +753,6 @@ pub unsafe extern "C" fn c_runtimepath_default(clean_arg: bool) -> *mut u8 {
 pub unsafe extern "C" fn c_script_autoload(name: *const u8, name_len: usize, reload: bool) -> bool {
     unsafe { autoload::reovim_script_autoload(name, name_len, reload) }
 }
-#[unsafe(export_name = "script_is_lua")]
 pub unsafe extern "C" fn c_script_is_lua(sid: i32) -> bool {
     unsafe { scripts::reovim_script_is_lua(sid) }
 }

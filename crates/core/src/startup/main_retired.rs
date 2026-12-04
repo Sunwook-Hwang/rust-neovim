@@ -751,7 +751,6 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *mut *mut c_char) -> c_int {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
     unsafe {
         crate::key_trace::flush();
@@ -760,7 +759,6 @@ pub unsafe extern "C" fn os_exit(r: c_int) -> ! {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn getout(exitval: c_int) -> ! {
     unsafe {
         debug_assert!(*(&raw const globals_retired::ui_client_channel_id).cast::<u64>() == 0);

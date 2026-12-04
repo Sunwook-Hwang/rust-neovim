@@ -225,14 +225,12 @@ pub unsafe extern "C" fn reovim_os_time() -> u64 {
 
 /// # Safety
 /// Retains Neovim's `os_hrtime` C entry point contract.
-#[unsafe(export_name = "os_hrtime")]
 pub unsafe extern "C" fn entry_os_hrtime() -> u64 {
     unsafe { reovim_os_hrtime() }
 }
 
 /// # Safety
 /// Retains Neovim's `os_realtime` C entry point contract.
-#[unsafe(export_name = "os_realtime")]
 pub unsafe extern "C" fn entry_os_realtime() -> i64 {
     unsafe { reovim_os_realtime() }
 }

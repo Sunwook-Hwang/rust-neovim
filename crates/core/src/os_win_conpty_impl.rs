@@ -89,7 +89,6 @@ unsafe extern "system" {
         result: *mut ProcessInfo,
     ) -> i32;
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
     unsafe {
         let Ok(mut library) = DynamicLibrary::open(c"kernel32.dll") else {
@@ -120,7 +119,6 @@ pub(crate) unsafe extern "C" fn reovim_os_dyn_conpty_init() -> i32 {
         1
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_has_conpty_working() -> bool {
     static WORKING: OnceLock<bool> = OnceLock::new();
     *WORKING.get_or_init(|| unsafe { reovim_os_dyn_conpty_init() != 0 })
@@ -174,7 +172,6 @@ unsafe fn init_attributes(p: Handle) -> Result<(), (&'static CStr, u32)> {
         Ok(())
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
     input: *mut *mut u8,
     output: *mut *mut u8,
@@ -236,7 +233,6 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
         result
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_conpty_spawn(
     p: Handle,
     process: *mut Handle,
@@ -267,7 +263,6 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_spawn(
         true
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_conpty_set_size(p: Handle, width: u16, height: u16) {
     unsafe {
         if pResizePseudoConsole.unwrap()(p.cast::<Handle>().read(), coord(width, height)) != 0 {
@@ -285,7 +280,6 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_set_size(p: Handle, width: u16,
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_conpty_free(p: Handle) {
     unsafe {
         if !p.is_null() {

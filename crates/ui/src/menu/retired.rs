@@ -329,7 +329,6 @@ pub unsafe extern "C" fn ex_menu(eap: *const c_void) {
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn menu_get(path_name: *mut u8, modes: i32, list: *mut List) -> bool {
     unsafe { reovim_menu_get(path_name, modes, list) }
 }

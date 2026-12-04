@@ -185,7 +185,6 @@ unsafe fn push_error_string(l: *mut State) {
 ///
 /// # Safety
 /// The function and its `nargs` arguments are on a live Lua stack.
-#[unsafe(export_name = "luv_cfpcall")]
 pub(super) unsafe extern "C-unwind" fn protected_call(
     l: *mut State,
     nargs: i32,
@@ -245,7 +244,6 @@ pub(super) unsafe extern "C-unwind" fn protected_call(
     }
 }
 
-#[unsafe(export_name = "luv_cfcpcall")]
 pub(super) unsafe extern "C-unwind" fn protected_c_call(
     l: *mut State,
     function: LuaFn,

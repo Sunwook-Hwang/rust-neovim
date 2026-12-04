@@ -357,7 +357,6 @@ pub unsafe extern "C" fn cmdline_compl_is_fuzzy() -> bool {
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
-#[unsafe(export_name = "ExpandOne")]
 pub unsafe extern "C" fn ExpandOne(
     xp: *mut c_void,
     str: *mut u8,
@@ -450,7 +449,6 @@ pub unsafe extern "C" fn ExpandGeneric(
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
-#[unsafe(export_name = "globpath")]
 pub unsafe extern "C" fn globpath(
     path: *mut u8,
     file: *mut u8,

@@ -666,7 +666,6 @@ pub unsafe extern "C" fn typeahead_noflush(c: i32) {
     unsafe { reovim_typeahead_noflush(c, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn flush_buffers(flush_typeahead: i32) {
     unsafe { reovim_flush_buffers(flush_typeahead, HOST) }
 }
@@ -680,7 +679,6 @@ pub unsafe extern "C" fn ResetRedobuff() {
 }
 
 // Exported for plugin `ffi.cdef` callers (mini.nvim).
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn CancelRedo() {
     unsafe { reovim_CancelRedo(HOST) }
 }
@@ -729,7 +727,6 @@ pub unsafe extern "C" fn stuffReadbuffSpec(text: *const u8) {
     unsafe { reovim_stuffReadbuffSpec(text, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn stuffcharReadbuff(c: i32) {
     unsafe { reovim_stuffcharReadbuff(c, HOST) }
 }
@@ -828,7 +825,6 @@ pub unsafe extern "C" fn merge_modifiers(c_arg: i32, modifiers: *mut i32) -> i32
     unsafe { reovim_merge_modifiers(c_arg, modifiers, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vgetc() -> i32 {
     unsafe { reovim_vgetc(HOST) }
 }

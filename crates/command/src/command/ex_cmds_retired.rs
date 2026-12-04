@@ -990,7 +990,6 @@ pub unsafe extern "C-unwind" fn retired_do_move(line1: i32, line2: i32, dest: i3
 
 /// # Safety
 /// Called on the editor thread with valid line numbers for the current buffer.
-#[unsafe(export_name = "ex_copy")]
 pub unsafe extern "C-unwind" fn retired_ex_copy(line1: i32, line2: i32, n: i32) {
     unsafe { reovim_ex_copy(line1, line2, n, &raw const reovim_printing_host) }
 }
@@ -1334,7 +1333,6 @@ pub unsafe extern "C-unwind" fn retired_ex_perldo(eap: *mut Exarg) {
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
-#[unsafe(export_name = "autowrite")]
 pub unsafe extern "C-unwind" fn retired_autowrite(buf: *mut c_void, forceit: bool) -> i32 {
     unsafe { reovim_cmd_autowrite(buf, forceit, &raw const reovim_buffer_command_host) }
 }

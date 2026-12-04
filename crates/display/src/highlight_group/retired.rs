@@ -3579,7 +3579,6 @@ pub unsafe extern "C" fn init_highlight(both: bool, reset: bool) {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
     unsafe { reovim_load_colors(name, &raw const reovim_highlight_group_host) }
 }
@@ -3680,7 +3679,6 @@ pub unsafe extern "C" fn syn_name2attr(name: *const u8) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_exists(name: *const u8) -> i32 {
     unsafe { reovim_group_highlight_exists(name) }
 }

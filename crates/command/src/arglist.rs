@@ -456,7 +456,6 @@ pub mod retired {
     pub unsafe extern "C" fn alist_add(al: *mut ArgList, fname: *mut u8, set_fnum: i32) {
         unsafe { reovim_arglist_add(al, fname, set_fnum, state_host()) }
     }
-    #[unsafe(export_name = "alist_set")]
     pub unsafe extern "C" fn alist_set(
         al: *mut ArgList,
         count: i32,
@@ -571,7 +570,6 @@ pub mod retired {
         unsafe { query::reovim_arglist_argv(argvars, rettv, state_host()) }
     }
     #[cfg(windows)]
-    #[unsafe(export_name = "alist_expand")]
     pub unsafe extern "C-unwind" fn alist_expand(fnum_list: *const i32, fnum_len: i32) {
         unsafe {
             let p_su =
@@ -586,7 +584,6 @@ pub mod retired {
         }
     }
     #[cfg(windows)]
-    #[unsafe(export_name = "alist_slash_adjust")]
     pub unsafe extern "C" fn alist_slash_adjust() {
         unsafe { platform::reovim_arglist_adjust_slashes(state_host()) }
     }

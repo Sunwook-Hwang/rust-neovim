@@ -6,7 +6,6 @@ use crate::{
 use core::{ffi::c_void, ptr, slice};
 #[path = "quote.rs"]
 use reovim_base::os_win_pty_quote as quote;
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_build_cmd_line(
     argv: *mut *mut u8,
     out: *mut *mut u16,
@@ -17,7 +16,6 @@ pub(super) unsafe extern "C" fn reovim_build_cmd_line(
         utf8_to_utf16(line.as_ptr(), -1, out)
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_build_env_block(
     dict: *mut c_void,
     out: *mut *mut u16,

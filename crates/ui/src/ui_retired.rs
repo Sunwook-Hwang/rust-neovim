@@ -604,7 +604,6 @@ pub unsafe extern "C" fn ui_call_option_set(name: ApiString, value: ApiObject) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
     unsafe {
         let mut any_call = false;

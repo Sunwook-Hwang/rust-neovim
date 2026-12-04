@@ -71,13 +71,11 @@ unsafe fn device(name: &CStr) -> Handle {
         h
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_enable_ctrl_c() {
     unsafe {
         SetConsoleCtrlHandler(None, 0);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_open_conin_fd() -> i32 {
     unsafe {
         let fd = _open_osfhandle(device(c"CONIN$") as isize, 0);
@@ -85,7 +83,6 @@ pub(crate) unsafe extern "C" fn reovim_os_open_conin_fd() -> i32 {
         fd
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_replace_stdin_to_conin() {
     unsafe {
         _close(0);
@@ -93,7 +90,6 @@ pub(crate) unsafe extern "C" fn reovim_os_replace_stdin_to_conin() {
         debug_assert_eq!(fd, 0);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() {
     unsafe {
         let h = device(c"CONOUT$");
@@ -104,7 +100,6 @@ pub(crate) unsafe extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() 
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_swap_to_hidden_console() {
     unsafe {
         FreeConsole();
@@ -115,13 +110,11 @@ pub(crate) unsafe extern "C" fn reovim_os_swap_to_hidden_console() {
         reovim_os_replace_stdout_and_stderr_to_conout();
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_clear_hwnd() {
     unsafe {
         WINDOW = ptr::null_mut();
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
     unsafe {
         if !WINDOW.is_null() {
@@ -133,7 +126,6 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize) {
     unsafe {
         WINDOW = GetConsoleWindow();
@@ -164,19 +156,16 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_title_save() {
     unsafe {
         GetConsoleTitleA((&raw mut ORIGINAL_TITLE).cast(), 256);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_title_reset() {
     unsafe {
         SetConsoleTitleA((&raw const ORIGINAL_TITLE).cast());
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(
     term: *mut *const u8,
     out: i32,

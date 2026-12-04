@@ -524,7 +524,6 @@ pub unsafe extern "C" fn c_set_init_1(clean: bool) {
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
 #[cfg(feature = "exitfree")]
-#[unsafe(export_name = "free_all_options")]
 pub unsafe extern "C" fn c_free_all_options() {
     unsafe { startup::reovim_free_all_options() }
 }
@@ -964,7 +963,6 @@ pub unsafe extern "C" fn c_get_option(index: i32) -> *mut c_void {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-#[unsafe(export_name = "set_option_direct")]
 pub unsafe extern "C" fn c_set_option_direct(
     index: i32,
     value: OptionValue,
@@ -986,7 +984,6 @@ pub unsafe extern "C" fn c_set_option_value(
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-#[unsafe(export_name = "set_option_value_give_err")]
 pub unsafe extern "C" fn c_set_option_value_give_err(index: i32, value: OptionValue, flags: i32) {
     unsafe { reovim_set_option_value_give_err(index, value, flags, option_host()) }
 }
@@ -1115,7 +1112,6 @@ pub unsafe extern "C" fn c_magic_isset() -> bool {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-#[unsafe(export_name = "option_set_callback_func")]
 pub unsafe extern "C" fn c_option_set_callback_func(
     value: *mut u8,
     callback: *mut crate::value::Callback,
@@ -1143,7 +1139,6 @@ pub unsafe extern "C" fn c_get_ve_flags(window: *mut c_void) -> u32 {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-#[unsafe(export_name = "get_showbreak_value")]
 pub unsafe extern "C" fn c_get_showbreak_value(window: *mut c_void) -> *mut u8 {
     unsafe { reovim_get_showbreak_value(window, option_host()) }
 }
@@ -1168,7 +1163,6 @@ pub unsafe extern "C" fn c_skip_to_option_part(value: *const u8) -> *mut u8 {
 
 /// # Safety
 /// Native arguments obey the original `option.c` contract.
-#[unsafe(export_name = "copy_option_part")]
 pub unsafe extern "C" fn c_copy_option_part(
     option: *mut *mut u8,
     buffer: *mut u8,

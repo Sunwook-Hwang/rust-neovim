@@ -19,7 +19,6 @@ pub unsafe extern "C" fn os_open_conin_fd() -> i32 {
     unsafe { reovim_os_open_conin_fd() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_clear_hwnd() {
     unsafe { reovim_os_clear_hwnd() }
 }

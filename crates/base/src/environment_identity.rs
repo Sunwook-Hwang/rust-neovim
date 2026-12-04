@@ -7,7 +7,6 @@ use crate::libc_ext::gethostname;
 #[cfg(target_vendor = "apple")]
 use crate::libc_ext::{task_policy_set, task_self_trap};
 
-#[unsafe(export_name = "os_get_pid")]
 pub extern "C" fn reovim_os_get_pid() -> i64 {
     i64::from(std::process::id())
 }

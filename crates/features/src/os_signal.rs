@@ -165,7 +165,6 @@ pub unsafe extern "C" fn signal_start() {
 
 /// # Safety
 /// Stops Neovim's global signal watchers (leaving `SIGTSTP` until teardown).
-#[unsafe(export_name = "signal_stop")]
 pub unsafe extern "C" fn signal_stop() {
     unsafe {
         for (kind, &num) in SIGNAL_NUMBERS.iter().enumerate() {

@@ -513,7 +513,6 @@ pub unsafe extern "C" fn c_terminal_notify_theme(term: Terminal, dark: bool) {
     unsafe { super::reovim_terminal_notify_theme(term, dark) }
 }
 
-#[unsafe(export_name = "terminal_open")]
 pub unsafe extern "C" fn c_terminal_open(termpp: *mut Terminal, buf: Terminal) {
     unsafe {
         let mut aco = [0u64; 16];

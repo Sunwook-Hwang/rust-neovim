@@ -222,13 +222,11 @@ pub unsafe extern "C-unwind" fn nlua_pcall(state: *mut State, nargs: i32, nresul
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_get_nil_ref(state: *mut State) -> i32 {
     unsafe { reovim_lua_get_nil_ref(state, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_get_empty_dict_ref(state: *mut State) -> i32 {
     unsafe { reovim_lua_get_empty_dict_ref(state, host()) }
 }
@@ -273,7 +271,6 @@ pub unsafe extern "C-unwind" fn nlua_ref(
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_ref_global(state: *mut State, index: i32) -> i32 {
     unsafe { reovim_lua_ref_global(state, index, host()) }
 }
@@ -295,7 +292,6 @@ pub unsafe extern "C-unwind" fn api_free_luaref(ref_: i32) {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_pushref(state: *mut State, ref_: i32) {
     unsafe { reovim_lua_push_ref(state, ref_, host()) }
 }
@@ -398,7 +394,6 @@ pub unsafe extern "C-unwind" fn nlua_is_deferred_safe() -> bool {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ex_lua(command: *mut ExCommand) {
     unsafe { reovim_lua_ex_lua(command, host()) }
 }
@@ -453,7 +448,6 @@ pub unsafe extern "C-unwind" fn nlua_set_sctx(current: *mut ScriptContext) {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_do_ucmd(
     user: *mut c_void,
     command: *mut ExCommand,

@@ -30,7 +30,6 @@ unsafe extern "C" fn log_error(channel: u64, _kind: i64, message: String) {
 
 /// # Safety
 /// Retains the Neovim `nvim_error_event` entry point contract.
-#[unsafe(export_name = "nvim_error_event")]
 pub unsafe extern "C" fn nvim_error_event(channel: u64, kind: i64, message: String) {
     unsafe { log_error(channel, kind, message) }
 }

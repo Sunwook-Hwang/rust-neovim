@@ -323,7 +323,6 @@ pub(crate) mod exitfree {
     ///
     /// # Safety
     /// Called once at exit by `main.c`, on the main thread.
-    #[unsafe(no_mangle)]
     pub unsafe extern "C" fn free_all_mem() {
         unsafe { reovim_free_all_mem() }
     }

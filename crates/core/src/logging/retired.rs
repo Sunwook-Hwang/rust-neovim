@@ -201,7 +201,6 @@ pub extern "C" fn log_unlock() {
 
 /// # Safety
 /// `loop_` points to a live `uv_loop_t`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn log_uv_handles(loop_: *mut c_void) {
     unsafe {
         super::reovim_log_uv_handles(
