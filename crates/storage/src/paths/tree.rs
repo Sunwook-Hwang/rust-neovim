@@ -68,7 +68,7 @@ fn parse_simple_ascii_glob(pat: &[u8]) -> Option<SimpleGlob<'_>> {
             star_pos = Some(i);
         } else if matches!(
             b,
-            b'?' | b'[' | b']' | b'\\' | b'{' | b'}' | b'~' | b'$' | b','
+            b'?' | b'[' | b']' | b'\\' | b'{' | b'}' | b'~' | b'$' | b',' | b'^'
         ) {
             return None;
         }
