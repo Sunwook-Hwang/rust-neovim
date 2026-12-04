@@ -493,7 +493,46 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 }
                 None
             };
-            while line <= line2 && !reovim_aborting(ex) {
+            let prefiltered_lines: Option<Vec<i32>> = if time == 0 && line2 - line >= 1024 {
+                let sp = crate::storage::parallel_search::SimplePattern {
+                    kind: crate::storage::parallel_search::SimplePatKind::Contains,
+                    needle: pat_bytes,
+                    ignore_case: false,
+                };
+                match crate::storage::parallel_search::scan_matching_lines(
+                    *r.buffer(),
+                    line,
+                    line2,
+                    sp,
+                    ml,
+                    (*ex).interrupted(),
+                    Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
+                ) {
+                    crate::storage::parallel_search::ScanOutcome::Done(hits) => {
+                        Some(hits.into_iter().map(|h| h.lnum).collect())
+                    }
+                    crate::storage::parallel_search::ScanOutcome::Interrupted => Some(Vec::new()),
+                    crate::storage::parallel_search::ScanOutcome::Fallback => None,
+                }
+            } else {
+                None
+            };
+            let mut hit_idx: usize = 0;
+            let mut prev_hit_line: i32 = 0;
+            while !reovim_aborting(ex) {
+                if let Some(ref hits) = prefiltered_lines {
+                    if hit_idx >= hits.len() {
+                        break;
+                    }
+                    line = hits[hit_idx];
+                    hit_idx += 1;
+                    if prev_hit_line != 0 && line != prev_hit_line + 1 {
+                        consecutive_matches = 0;
+                    }
+                    prev_hit_line = line;
+                } else if line > line2 {
+                    break;
+                }
                 let (raw, raw_len_i32) =
                     crate::storage::memline::ml_get_with_length(*r.buffer(), line, ml);
                 let raw_len = raw_len_i32.max(0) as usize;
@@ -635,7 +674,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 {
                     break;
                 }
-                line += 1;
+                if prefiltered_lines.is_none() {
+                    line += 1;
+                }
             }
         } else {
             while line <= line2

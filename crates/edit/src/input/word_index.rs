@@ -12,12 +12,16 @@
 use core::ffi::c_void;
 use core::hash::{BuildHasher, Hasher};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock, mpsc};
 
 const OFF_B_FNUM: usize = 0;
 const OFF_B_CHANGEDTICK: usize = 224;
 const OFF_B_CHARTAB: usize = 5592;
 const MAX_CACHED_BUFFERS: usize = 64;
+/// Buffers with at least this many lines are indexed asynchronously on a background worker
+/// thread on first access so cold autocomplete never stalls the main thread (`WS-R2`).
+const BG_INDEX_MIN_LINES: i32 = 512;
 
 #[derive(Default)]
 struct FnvHasher(u64);
@@ -116,9 +120,205 @@ pub(crate) struct QueryHit {
     pub(crate) score: i32,
 }
 
+struct BgJob {
+    key: usize,
+    fnum: i32,
+    changedtick: i64,
+    chartab: [u64; 4],
+    line_count: i32,
+    /// NUL-terminated lines packed sequentially in 1-based line order (ASCII-only snapshot).
+    packed_lines: Vec<u8>,
+}
+
+static BG_READY: OnceLock<Mutex<Vec<(usize, BufferWordIndex)>>> = OnceLock::new();
+static BG_TX: OnceLock<mpsc::Sender<BgJob>> = OnceLock::new();
+
+fn bg_ready() -> &'static Mutex<Vec<(usize, BufferWordIndex)>> {
+    BG_READY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn bg_sender() -> &'static mpsc::Sender<BgJob> {
+    BG_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<BgJob>();
+        let _ = std::thread::Builder::new()
+            .name("rvi-word-index".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let idx = build_index_from_ascii_snapshot(job);
+                    if let Ok(mut guard) = bg_ready().lock() {
+                        guard.push(idx);
+                    }
+                }
+            });
+        tx
+    })
+}
+
+/// Pure-Rust, lock-free ASCII word indexer executed on the background worker thread (`WS-R2`).
+fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
+    let line_count = job.line_count;
+    let chartab = job.chartab;
+    let mut arena: Vec<u8> = Vec::with_capacity((line_count as usize * 8).clamp(256, 131_072));
+    let mut entries: Vec<WordEntry> = Vec::with_capacity((line_count as usize / 2).clamp(32, 4096));
+    let mut hash_buckets: HashMap<u64, u32, FnvBuildHasher> = HashMap::with_capacity_and_hasher(
+        (line_count as usize / 2).clamp(64, 4096),
+        FnvBuildHasher,
+    );
+    let mut next_in_bucket: Vec<u32> = Vec::with_capacity(entries.capacity());
+
+    let mut record_word = |word: &[u8], lnum: i32, col: i32| {
+        let h = fnv64(word);
+        let mut found_idx = u32::MAX;
+        if let Some(&head) = hash_buckets.get(&h) {
+            let mut cur = head;
+            while cur != u32::MAX {
+                let e = &entries[cur as usize];
+                if e.len as usize == word.len()
+                    && &arena[e.off as usize..e.off as usize + e.len as usize] == word
+                {
+                    found_idx = cur;
+                    break;
+                }
+                cur = next_in_bucket[cur as usize];
+            }
+        }
+        if found_idx != u32::MAX {
+            let e = &mut entries[found_idx as usize];
+            e.last_lnum = lnum;
+            e.last_col = col;
+        } else {
+            let idx = entries.len() as u32;
+            let off = arena.len() as u32;
+            arena.extend_from_slice(word);
+            arena.push(0);
+            entries.push(WordEntry {
+                off,
+                len: word.len() as u32,
+                first_lnum: lnum,
+                first_col: col,
+                last_lnum: lnum,
+                last_col: col,
+            });
+            let prev = hash_buckets.insert(h, idx).unwrap_or(u32::MAX);
+            next_in_bucket.push(prev);
+        }
+    };
+
+    for (lnum, line) in (1i32..).zip(job.packed_lines.split(|&b| b == 0)) {
+        if lnum > line_count {
+            break;
+        }
+        let line_len = line.len();
+        let mut i = 0usize;
+        while i < line_len {
+            if is_ascii_word(line[i], &chartab) {
+                let w_start = i;
+                i += 1;
+                while i < line_len && is_ascii_word(line[i], &chartab) {
+                    i += 1;
+                }
+                record_word(&line[w_start..i], lnum, w_start as i32);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    arena.shrink_to_fit();
+    entries.shrink_to_fit();
+
+    let mut by_first_byte: [Vec<u32>; 129] = core::array::from_fn(|_| Vec::new());
+    for (ei, e) in entries.iter().enumerate() {
+        let b0 = arena[e.off as usize];
+        let bucket = if b0 < 0x80 {
+            b0.to_ascii_lowercase() as usize
+        } else {
+            128
+        };
+        by_first_byte[bucket].push(ei as u32);
+    }
+
+    (
+        job.key,
+        BufferWordIndex {
+            fnum: job.fnum,
+            changedtick: job.changedtick,
+            chartab,
+            line_count,
+            last_used: 0,
+            has_non_ascii: false,
+            has_combining: false,
+            arena,
+            entries,
+            by_first_byte,
+        },
+    )
+}
+
+/// Fast main-thread read-only byte snapshot of an ASCII-only buffer for background indexing.
+/// Returns `None` if the buffer contains any non-ASCII byte (so caller uses main-thread `build_index`).
+unsafe fn snapshot_ascii_lines(
+    buf: *mut c_void,
+    line_count: i32,
+    ml: *const crate::storage::memline::Host,
+) -> Option<Vec<u8>> {
+    use crate::storage::memline::{self, DataBlock, MASK};
+    // SAFETY: Caller guarantees live main-thread `buf` and `ml`.
+    unsafe {
+        let l = memline::lines(buf, &*ml);
+        if (*l).file.is_null() {
+            return None;
+        }
+        memline::reovim_ml_flush(buf, false, ml);
+        let mut packed =
+            Vec::with_capacity((line_count as usize * 48).clamp(4096, 2 * 1024 * 1024));
+        let mut cur_lnum = 1i32;
+        while cur_lnum <= line_count {
+            let block = memline::reovim_ml_find(buf, cur_lnum, 0x13, ml);
+            if block.is_null() {
+                return None;
+            }
+            let low = (*l).low;
+            let high = (*l).high;
+            if high < cur_lnum || low > cur_lnum {
+                return None;
+            }
+            let d = (*block).data.cast::<DataBlock>();
+            if d.is_null() || (*d).start > (*d).end {
+                return None;
+            }
+            let base = d.cast::<u8>();
+            let idxs = memline::indices(d);
+            for lnum in cur_lnum..=high.min(line_count) {
+                let index = (lnum - low) as usize;
+                let start = (*idxs.add(index) & MASK) as usize;
+                let end = if index == 0 {
+                    (*d).end as usize
+                } else {
+                    (*idxs.add(index - 1) & MASK) as usize
+                };
+                if start >= end || *base.add(start) == 0 {
+                    packed.push(0);
+                    continue;
+                }
+                let line_len = (end - start).saturating_sub(1);
+                let line = core::slice::from_raw_parts(base.add(start), line_len);
+                if !line.is_ascii() {
+                    return None;
+                }
+                packed.extend_from_slice(line);
+                packed.push(0);
+            }
+            cur_lnum = high.saturating_add(1);
+        }
+        Some(packed)
+    }
+}
+
 struct Cache {
     clock: u64,
     by_buf: HashMap<usize, BufferWordIndex, FnvBuildHasher>,
+    inflight: HashSet<(usize, i32, i64)>,
 }
 
 impl Cache {
@@ -126,6 +326,19 @@ impl Cache {
         Self {
             clock: 0,
             by_buf: HashMap::with_hasher(FnvBuildHasher),
+            inflight: HashSet::new(),
+        }
+    }
+
+    fn drain_bg(&mut self) {
+        if let Ok(mut guard) = bg_ready().try_lock()
+            && !guard.is_empty()
+        {
+            for (key, idx) in guard.drain(..) {
+                self.inflight.remove(&(key, idx.fnum, idx.changedtick));
+                self.evict_if_full();
+                self.by_buf.insert(key, idx);
+            }
         }
     }
 
@@ -459,7 +672,8 @@ where
         return false;
     }
     // SAFETY: `buf` and `curbuf` are live `buf_T` with `handle` at 0, `changedtick` at 224,
-    // `b_chartab` at 5592. Neovim tokenizes other buffers using `curbuf`'s `'iskeyword'` table.
+    // `b_chartab` at 5592. Fall back to native scanner when `curbuf` and `buf` have different
+    // `'iskeyword'` tables (`#1`).
     let (fnum, changedtick, chartab, line_count) = unsafe {
         let l = crate::storage::memline::lines(buf, &*ml);
         if (*l).file.is_null() {
@@ -467,11 +681,16 @@ where
         }
         let fnum = *buf.byte_add(OFF_B_FNUM).cast::<i32>();
         let tick = *buf.byte_add(OFF_B_CHANGEDTICK).cast::<i64>();
-        let ctab = *curbuf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
-        (fnum, tick, ctab, (*l).count)
+        let cur_ctab = *curbuf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
+        let buf_ctab = *buf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
+        if cur_ctab != buf_ctab {
+            return false;
+        }
+        (fnum, tick, cur_ctab, (*l).count)
     };
 
     WORD_CACHE.with_borrow_mut(|cache| {
+        cache.drain_bg();
         let key = buf as usize;
         let need_rebuild = match cache.by_buf.get(&key) {
             Some(idx) => {
@@ -483,6 +702,27 @@ where
             None => true,
         };
         if need_rebuild {
+            if line_count >= BG_INDEX_MIN_LINES {
+                let job_key = (key, fnum, changedtick);
+                if !cache.inflight.contains(&job_key) {
+                    // SAFETY: main-thread read-only snapshot of `buf`'s `DataBlock`s.
+                    if let Some(packed_lines) = unsafe { snapshot_ascii_lines(buf, line_count, ml) }
+                    {
+                        cache.inflight.insert(job_key);
+                        let _ = bg_sender().send(BgJob {
+                            key,
+                            fnum,
+                            changedtick,
+                            chartab,
+                            line_count,
+                            packed_lines,
+                        });
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            }
             // SAFETY: main-thread `buf`, `curbuf`, `ml`, `text_host`.
             let Some(new_idx) =
                 (unsafe { build_index(buf, curbuf, fnum, changedtick, chartab, ml, text_host) })

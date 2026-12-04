@@ -15,7 +15,7 @@
 use core::ffi::c_void;
 use core::ptr;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Write;
@@ -28,8 +28,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Default threshold above which regular UTF-8 files use lazy `LargeFileStore` (16 MiB).
 pub const DEFAULT_LARGE_FILE_THRESHOLD: u64 = 16 * 1024 * 1024;
-/// Number of lines per sparse checkpoint block (2M lines -> 31,250 checkpoints = 250 KiB).
-const BLOCK_LINES: u32 = 64;
+/// Number of lines per sparse checkpoint block (2M lines -> 3,906 checkpoints = 31 KiB).
+const BLOCK_LINES: u32 = 512;
 /// Streaming index chunk size (1 MiB, freed immediately after indexing).
 const SCAN_CHUNK_BYTES: usize = 1024 * 1024;
 /// Number of decoded 64-line blocks retained in the per-buffer LRU cache.
@@ -116,11 +116,324 @@ impl LineSpan {
     }
 }
 
+/// Maximum spans per `SpanChunk` before splitting into two balanced chunks (`WS-R1`).
+const SPAN_CHUNK_MAX: usize = 64;
+
+struct SpanChunk {
+    spans: Vec<LineSpan>,
+    total_lines: u32,
+    /// Exact sum of `(byte_end - byte_start)` across `File` spans in this chunk,
+    /// or `u64::MAX` if any `File` span has uncomputed byte bounds.
+    file_bytes: u64,
+    file_lines: u32,
+    /// Exact sum of `line_nul.len()` across `Owned` lines in this chunk.
+    owned_lf_bytes: u64,
+    owned_lines: u32,
+}
+
+impl SpanChunk {
+    fn from_spans(spans: Vec<LineSpan>) -> Self {
+        let mut c = Self {
+            spans,
+            total_lines: 0,
+            file_bytes: 0,
+            file_lines: 0,
+            owned_lf_bytes: 0,
+            owned_lines: 0,
+        };
+        c.recompute_meta();
+        c
+    }
+
+    fn recompute_meta(&mut self) {
+        let mut total_lines = 0u32;
+        let mut file_bytes = 0u64;
+        let mut file_bytes_valid = true;
+        let mut file_lines = 0u32;
+        let mut owned_lf_bytes = 0u64;
+        let mut owned_lines = 0u32;
+        for sp in &self.spans {
+            match sp {
+                LineSpan::File {
+                    count,
+                    byte_start,
+                    byte_end,
+                    ..
+                } => {
+                    total_lines += *count;
+                    file_lines += *count;
+                    if *byte_start == u64::MAX || *byte_end == u64::MAX {
+                        file_bytes_valid = false;
+                    } else if file_bytes_valid {
+                        file_bytes += *byte_end - *byte_start;
+                    }
+                }
+                LineSpan::Owned(v) => {
+                    let n = v.len() as u32;
+                    total_lines += n;
+                    owned_lines += n;
+                    for line_nul in v {
+                        owned_lf_bytes += line_nul.len() as u64;
+                    }
+                }
+            }
+        }
+        self.total_lines = total_lines;
+        self.file_bytes = if file_bytes_valid {
+            file_bytes
+        } else {
+            u64::MAX
+        };
+        self.file_lines = file_lines;
+        self.owned_lf_bytes = owned_lf_bytes;
+        self.owned_lines = owned_lines;
+    }
+
+    /// Exact byte size of all lines in this chunk under `(dos, eol_delta)` if all `File` spans
+    /// have cached byte bounds.
+    #[inline]
+    fn total_byte_size(&self, dos: i32, eol_delta: i64) -> Option<i64> {
+        if self.file_bytes == u64::MAX {
+            return None;
+        }
+        let fb = self.file_bytes as i64 + i64::from(self.file_lines) * eol_delta;
+        let ob = self.owned_lf_bytes as i64 + i64::from(self.owned_lines) * i64::from(dos);
+        Some(fb + ob)
+    }
+}
+
+/// 2-level chunked span rope (`WS-R1`): keeps per-chunk line & byte sums so `locate`,
+/// `find_offset`, `insert_line`, `replace_line`, and `delete_range` avoid O(N) full-table shifts
+/// and O(N) scans during large `:g/pat/d` or `:%s` workloads.
+struct SpanTree {
+    chunks: Vec<SpanChunk>,
+}
+
+impl SpanTree {
+    fn from_spans(spans: Vec<LineSpan>) -> Self {
+        Self {
+            chunks: vec![SpanChunk::from_spans(spans)],
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &LineSpan> {
+        self.chunks.iter().flat_map(|c| c.spans.iter())
+    }
+
+    fn span_count_hint(&self) -> usize {
+        self.chunks.iter().map(|c| c.spans.len()).sum()
+    }
+
+    /// Locates 1-based `lnum` -> `(chunk_idx, span_idx_in_chunk, offset_in_span)`.
+    fn locate(&self, lnum: i32, total_lines: i32) -> Option<(usize, usize, usize)> {
+        if lnum < 1 || lnum > total_lines {
+            return None;
+        }
+        let mut rem = (lnum - 1) as u32;
+        for (ci, chunk) in self.chunks.iter().enumerate() {
+            if rem < chunk.total_lines {
+                for (si, sp) in chunk.spans.iter().enumerate() {
+                    let len = sp.len();
+                    if rem < len {
+                        return Some((ci, si, rem as usize));
+                    }
+                    rem -= len;
+                }
+                return None;
+            }
+            rem -= chunk.total_lines;
+        }
+        None
+    }
+
+    fn split_if_oversized(&mut self, ci: usize) {
+        if self.chunks[ci].spans.len() > SPAN_CHUNK_MAX {
+            let mid = self.chunks[ci].spans.len() / 2;
+            let right_spans = self.chunks[ci].spans.split_off(mid);
+            self.chunks[ci].recompute_meta();
+            self.chunks
+                .insert(ci + 1, SpanChunk::from_spans(right_spans));
+        }
+    }
+
+    fn coalesce_around(&mut self, ci: usize, center: usize) {
+        let chunk = &mut self.chunks[ci];
+        let start = center.saturating_sub(1);
+        let mut i = start;
+        let mut changed = false;
+        while i + 1 < chunk.spans.len() && i <= center + 2 {
+            let both_owned = matches!(
+                (&chunk.spans[i], &chunk.spans[i + 1]),
+                (LineSpan::Owned(_), LineSpan::Owned(_))
+            );
+            if both_owned {
+                let next = match chunk.spans.remove(i + 1) {
+                    LineSpan::Owned(v) => v,
+                    _ => unreachable!(),
+                };
+                if let LineSpan::Owned(cur) = &mut chunk.spans[i] {
+                    cur.extend(next);
+                }
+                changed = true;
+            } else {
+                i += 1;
+            }
+        }
+        if changed {
+            chunk.recompute_meta();
+        }
+    }
+
+    fn reset_single_empty(&mut self) {
+        self.chunks.clear();
+        self.chunks
+            .push(SpanChunk::from_spans(vec![LineSpan::Owned(vec![
+                Box::from(&[0u8][..]),
+            ])]));
+    }
+}
+
+/// Sorted ascending 1-based marked line set with O(1) uniform suffix shift (`WS-R1`).
+/// During `:g/pat/d`, all remaining marks after `pop_first_ge` are strictly greater than
+/// the deleted line, so `shift_delete` updates `shift_delta` in O(1) with zero allocations.
+#[derive(Default)]
+struct MarkedLines {
+    lines: VecDeque<i32>,
+    shift_delta: i32,
+}
+
+impl MarkedLines {
+    fn clear(&mut self) {
+        self.lines.clear();
+        self.shift_delta = 0;
+    }
+
+    fn materialize(&mut self) {
+        if self.shift_delta != 0 {
+            let d = self.shift_delta;
+            for v in &mut self.lines {
+                *v += d;
+            }
+            self.shift_delta = 0;
+        }
+    }
+
+    fn insert(&mut self, lnum: i32) {
+        if let Some(&back) = self.lines.back() {
+            let eff_back = back + self.shift_delta;
+            if lnum > eff_back {
+                self.lines.push_back(lnum - self.shift_delta);
+                return;
+            }
+            if lnum == eff_back {
+                return;
+            }
+        } else {
+            self.shift_delta = 0;
+            self.lines.push_back(lnum);
+            return;
+        }
+        self.materialize();
+        let slice = self.lines.make_contiguous();
+        if let Err(pos) = slice.binary_search(&lnum) {
+            self.lines.insert(pos, lnum);
+        }
+    }
+
+    fn remove(&mut self, lnum: i32) {
+        if self.lines.is_empty() {
+            return;
+        }
+        self.materialize();
+        let slice = self.lines.make_contiguous();
+        if let Ok(pos) = slice.binary_search(&lnum) {
+            self.lines.remove(pos);
+        }
+    }
+
+    fn contains(&self, lnum: i32) -> bool {
+        if self.lines.is_empty() {
+            return false;
+        }
+        let target = lnum - self.shift_delta;
+        let (a, b) = self.lines.as_slices();
+        a.binary_search(&target).is_ok() || b.binary_search(&target).is_ok()
+    }
+
+    fn pop_first_ge(&mut self, min_lnum: i32) -> i32 {
+        if let Some(&front) = self.lines.front() {
+            let eff = front + self.shift_delta;
+            if eff >= min_lnum {
+                self.lines.pop_front();
+                if self.lines.is_empty() {
+                    self.shift_delta = 0;
+                }
+                return eff;
+            }
+        } else {
+            return 0;
+        }
+        self.materialize();
+        let slice = self.lines.make_contiguous();
+        let idx = slice.partition_point(|&v| v < min_lnum);
+        if idx < self.lines.len() {
+            self.lines.remove(idx).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    fn shift_insert(&mut self, after_lnum: i32) {
+        if let Some(&front) = self.lines.front() {
+            if front + self.shift_delta > after_lnum {
+                self.shift_delta += 1;
+                return;
+            }
+            self.materialize();
+            for v in &mut self.lines {
+                if *v > after_lnum {
+                    *v += 1;
+                }
+            }
+        }
+    }
+
+    fn shift_delete(&mut self, start: i32, end: i32) {
+        let Some(&front) = self.lines.front() else {
+            return;
+        };
+        let n = end - start + 1;
+        if front + self.shift_delta > end {
+            self.shift_delta -= n;
+            return;
+        }
+        if let Some(&back) = self.lines.back()
+            && back + self.shift_delta < start
+        {
+            return;
+        }
+        self.materialize();
+        let mut write = 0usize;
+        let len = self.lines.len();
+        for read in 0..len {
+            let l = self.lines[read];
+            if l < start {
+                self.lines[write] = l;
+                write += 1;
+            } else if l > end {
+                self.lines[write] = l - n;
+                write += 1;
+            }
+        }
+        self.lines.truncate(write);
+    }
+}
+
 struct CacheSlot {
     block_idx: u32,
     last_used: u64,
-    /// Packed NUL-terminated lines for this 64-line block.
-    data: Box<[u8]>,
+    /// Packed NUL-terminated lines for this `BLOCK_LINES`-line block (capacity reused on eviction).
+    data: Vec<u8>,
     /// `(start, len_with_nul)` inside `data` for each line in this block.
     lines: Vec<(u32, u32)>,
 }
@@ -347,24 +660,31 @@ pub struct LargeFileStore {
     ino: u64,
     is_dos: bool,
     checkpoints: Vec<u64>,
-    spans: Vec<LineSpan>,
+    spans: SpanTree,
     total_lines: i32,
     cache: Vec<CacheSlot>,
     clock: u64,
     /// Scratch empty NUL-terminated line returned if backing file was externally truncated.
     empty_line: Box<[u8]>,
     /// Marked 1-based line numbers for `:global` / `:vglobal`.
-    marked: BTreeSet<i32>,
+    marked: MarkedLines,
+    /// O(1) sequential access cursor cache (`WS-R1`): caches the last located span
+    /// `(span_first_lnum, span_last_lnum, chunk_idx, span_idx)` and the last decoded
+    /// cache slot `(block_idx, slot_idx)` so sequential `get_line(n, n+1, ...)` avoids
+    /// repeated `SpanTree::locate` and `cache` scans.
+    last_locate: Option<(i32, i32, usize, usize)>,
+    last_slot: Option<(u32, usize)>,
 }
 
 impl LargeFileStore {
     fn from_indexed(fnum: i32, idx: IndexedFile) -> Self {
         let mut spans = Vec::with_capacity(4);
-        let byte_end = idx.checkpoints.last().copied().unwrap_or(0);
+        let byte_start = idx.checkpoints.first().copied().unwrap_or(0);
+        let byte_end = idx.checkpoints.last().copied().unwrap_or(byte_start);
         spans.push(LineSpan::File {
             orig_start: 0,
             count: idx.line_count as u32,
-            byte_start: 0,
+            byte_start,
             byte_end,
         });
         // Match `ml_append_bulk_current` contract: trailing empty placeholder line N+1 that
@@ -377,29 +697,20 @@ impl LargeFileStore {
             ino: idx.ino,
             is_dos: idx.is_dos,
             checkpoints: idx.checkpoints,
-            spans,
+            spans: SpanTree::from_spans(spans),
             total_lines: idx.line_count + 1,
             cache: Vec::with_capacity(CACHE_SLOTS),
             clock: 0,
             empty_line: Box::from(&[0u8][..]),
-            marked: BTreeSet::new(),
+            marked: MarkedLines::default(),
+            last_locate: None,
+            last_slot: None,
         }
     }
 
-    /// Locates 1-based `lnum` -> `(span_idx, offset_within_span)`.
-    fn locate(&self, lnum: i32) -> Option<(usize, usize)> {
-        if lnum < 1 || lnum > self.total_lines {
-            return None;
-        }
-        let mut rem = (lnum - 1) as u32;
-        for (i, sp) in self.spans.iter().enumerate() {
-            let len = sp.len();
-            if rem < len {
-                return Some((i, rem as usize));
-            }
-            rem -= len;
-        }
-        None
+    /// Locates 1-based `lnum` -> `(chunk_idx, span_idx, offset_within_span)`.
+    fn locate(&self, lnum: i32) -> Option<(usize, usize, usize)> {
+        self.spans.locate(lnum, self.total_lines)
     }
 
     fn load_block(&mut self, block_idx: u32) -> usize {
@@ -410,48 +721,13 @@ impl LargeFileStore {
             return pos;
         }
 
-        let b = block_idx as usize;
-        let (data, lines) = if b + 1 < self.checkpoints.len() {
-            let start_off = self.checkpoints[b];
-            let end_off = self.checkpoints[b + 1];
-            let raw_len = end_off.saturating_sub(start_off) as usize;
-            let mut raw = vec![0u8; raw_len];
-            let got = read_at_exact_or_eof(&self.file, &mut raw, start_off).unwrap_or(0);
-            raw.truncate(got);
-
-            let mut packed = Vec::with_capacity(raw.len() + BLOCK_LINES as usize);
-            let mut line_spans = Vec::with_capacity(BLOCK_LINES as usize);
-            let mut pos = 0usize;
-            for nl in memchr::memchr_iter(b'\n', &raw) {
-                let mut end = nl;
-                if self.is_dos && end > pos && raw[end - 1] == b'\r' {
-                    end -= 1;
-                }
-                let start = packed.len() as u32;
-                packed.extend_from_slice(&raw[pos..end]);
-                packed.push(0);
-                line_spans.push((start, (end - pos + 1) as u32));
-                pos = nl + 1;
-            }
-            if pos < raw.len() {
-                let start = packed.len() as u32;
-                packed.extend_from_slice(&raw[pos..]);
-                packed.push(0);
-                line_spans.push((start, (raw.len() - pos + 1) as u32));
-            }
-            (packed.into_boxed_slice(), line_spans)
-        } else {
-            (Box::from(&[0u8][..]), Vec::new())
-        };
-
-        let slot = CacheSlot {
-            block_idx,
-            last_used: clk,
-            data,
-            lines,
-        };
-        if self.cache.len() < CACHE_SLOTS {
-            self.cache.push(slot);
+        let idx = if self.cache.len() < CACHE_SLOTS {
+            self.cache.push(CacheSlot {
+                block_idx,
+                last_used: clk,
+                data: Vec::new(),
+                lines: Vec::with_capacity(BLOCK_LINES as usize),
+            });
             self.cache.len() - 1
         } else {
             let evict = self
@@ -461,16 +737,70 @@ impl LargeFileStore {
                 .min_by_key(|(_, s)| s.last_used)
                 .map(|(i, _)| i)
                 .unwrap_or(0);
-            self.cache[evict] = slot;
+            self.cache[evict].block_idx = block_idx;
+            self.cache[evict].last_used = clk;
+            self.cache[evict].data.clear();
+            self.cache[evict].lines.clear();
             evict
+        };
+
+        let b = block_idx as usize;
+        if b + 1 < self.checkpoints.len() {
+            let start_off = self.checkpoints[b];
+            let end_off = self.checkpoints[b + 1];
+            let raw_len = end_off.saturating_sub(start_off) as usize;
+            let slot = &mut self.cache[idx];
+            slot.data.resize(raw_len, 0);
+            let got =
+                read_at_exact_or_eof(&self.file, &mut slot.data[..raw_len], start_off).unwrap_or(0);
+            slot.data.truncate(got);
+
+            let mut pos = 0usize;
+            for nl in memchr::memchr_iter(b'\n', &slot.data) {
+                let mut end = nl;
+                if self.is_dos && end > pos && slot.data[end - 1] == b'\r' {
+                    end -= 1;
+                }
+                slot.lines.push((pos as u32, (end - pos + 1) as u32));
+                pos = nl + 1;
+            }
+            for &(s, l) in &slot.lines {
+                slot.data[(s + l - 1) as usize] = 0;
+            }
+            if pos < got {
+                let mut end = got;
+                if self.is_dos && end > pos && slot.data[end - 1] == b'\r' {
+                    end -= 1;
+                    slot.data[end] = 0;
+                } else {
+                    slot.data.push(0);
+                }
+                slot.lines.push((pos as u32, (end - pos + 1) as u32));
+            }
+        } else {
+            self.cache[idx].data.push(0);
         }
+
+        self.last_slot = Some((block_idx, idx));
+        idx
     }
 
     fn get_line(&mut self, lnum: i32) -> (*mut u8, usize) {
-        let Some((span_idx, off)) = self.locate(lnum) else {
-            return (self.empty_line.as_mut_ptr(), 1);
+        let (ci, si, off) = if let Some((lo, hi, ci, si)) = self.last_locate
+            && lnum >= lo
+            && lnum <= hi
+        {
+            (ci, si, (lnum - lo) as usize)
+        } else {
+            let Some((ci, si, off)) = self.locate(lnum) else {
+                return (self.empty_line.as_mut_ptr(), 1);
+            };
+            let sp_len = self.spans.chunks[ci].spans[si].len() as i32;
+            let lo = lnum - off as i32;
+            self.last_locate = Some((lo, lo + sp_len - 1, ci, si));
+            (ci, si, off)
         };
-        match &mut self.spans[span_idx] {
+        match &mut self.spans.chunks[ci].spans[si] {
             LineSpan::Owned(lines) => {
                 let b = &mut lines[off];
                 (b.as_mut_ptr(), b.len())
@@ -479,7 +809,15 @@ impl LargeFileStore {
                 let orig_line = *orig_start + off as u32;
                 let block_idx = orig_line / BLOCK_LINES;
                 let in_block = (orig_line % BLOCK_LINES) as usize;
-                let slot_idx = self.load_block(block_idx);
+                let slot_idx = if let Some((lb, ls)) = self.last_slot
+                    && lb == block_idx
+                {
+                    ls
+                } else {
+                    let s = self.load_block(block_idx);
+                    self.last_slot = Some((block_idx, s));
+                    s
+                };
                 let slot = &mut self.cache[slot_idx];
                 if let Some(&(s, l)) = slot.lines.get(in_block) {
                     // SAFETY: `s` is within `slot.data` and slice ends with NUL.
@@ -517,13 +855,17 @@ impl LargeFileStore {
     }
 
     fn replace_line(&mut self, lnum: i32, bytes_with_nul: &[u8]) {
-        let Some((span_idx, off)) = self.locate(lnum) else {
+        let Some((ci, si, off)) = self.locate(lnum) else {
             return;
         };
         let owned = make_nul_boxed(bytes_with_nul);
-        let file_info = match &mut self.spans[span_idx] {
+        let file_info = match &mut self.spans.chunks[ci].spans[si] {
             LineSpan::Owned(lines) => {
+                let old_len = lines[off].len() as u64;
+                let new_len = owned.len() as u64;
                 lines[off] = owned;
+                self.spans.chunks[ci].owned_lf_bytes =
+                    self.spans.chunks[ci].owned_lf_bytes + new_len - old_len;
                 return;
             }
             LineSpan::File {
@@ -544,48 +886,64 @@ impl LargeFileStore {
         if after > 0 {
             replacement.push(self.make_file_span(orig + before + 1, after, None, Some(b_end)));
         }
-        self.spans.splice(span_idx..=span_idx, replacement);
-        self.coalesce_around(span_idx);
+        self.spans.chunks[ci].spans.splice(si..=si, replacement);
+        self.spans.chunks[ci].recompute_meta();
+        self.spans.coalesce_around(ci, si);
+        self.spans.split_if_oversized(ci);
+        self.last_locate = None;
     }
 
     fn shift_marked_insert(&mut self, after_lnum: i32) {
-        if !self.marked.is_empty() {
-            self.marked = self
-                .marked
-                .iter()
-                .map(|&l| if l > after_lnum { l + 1 } else { l })
-                .collect();
-        }
+        self.marked.shift_insert(after_lnum);
     }
 
     fn insert_line(&mut self, after_lnum: i32, bytes_with_nul: &[u8]) {
+        self.last_locate = None;
         let owned = make_nul_boxed(bytes_with_nul);
+        let owned_len = owned.len() as u64;
         if after_lnum <= 0 {
-            if let Some(LineSpan::Owned(v)) = self.spans.first_mut() {
+            let chunk = &mut self.spans.chunks[0];
+            if let Some(LineSpan::Owned(v)) = chunk.spans.first_mut() {
                 v.insert(0, owned);
+                chunk.total_lines += 1;
+                chunk.owned_lines += 1;
+                chunk.owned_lf_bytes += owned_len;
             } else {
-                self.spans.insert(0, LineSpan::Owned(vec![owned]));
+                chunk.spans.insert(0, LineSpan::Owned(vec![owned]));
+                chunk.recompute_meta();
+                self.spans.split_if_oversized(0);
             }
             self.total_lines += 1;
             self.shift_marked_insert(0);
             return;
         }
         if after_lnum >= self.total_lines {
-            if let Some(LineSpan::Owned(v)) = self.spans.last_mut() {
+            let last_ci = self.spans.chunks.len() - 1;
+            let chunk = &mut self.spans.chunks[last_ci];
+            if let Some(LineSpan::Owned(v)) = chunk.spans.last_mut() {
                 v.push(owned);
+                chunk.total_lines += 1;
+                chunk.owned_lines += 1;
+                chunk.owned_lf_bytes += owned_len;
             } else {
-                self.spans.push(LineSpan::Owned(vec![owned]));
+                chunk.spans.push(LineSpan::Owned(vec![owned]));
+                chunk.recompute_meta();
+                self.spans.split_if_oversized(last_ci);
             }
             self.total_lines += 1;
             return;
         }
-        let Some((span_idx, off)) = self.locate(after_lnum) else {
+        let Some((ci, si, off)) = self.locate(after_lnum) else {
             return;
         };
         let insert_at = off + 1;
-        let (orig, cnt, b_start, b_end) = match &mut self.spans[span_idx] {
+        let (orig, cnt, b_start, b_end) = match &mut self.spans.chunks[ci].spans[si] {
             LineSpan::Owned(v) => {
                 v.insert(insert_at, owned);
+                let chunk = &mut self.spans.chunks[ci];
+                chunk.total_lines += 1;
+                chunk.owned_lines += 1;
+                chunk.owned_lf_bytes += owned_len;
                 self.total_lines += 1;
                 self.shift_marked_insert(after_lnum);
                 return;
@@ -608,112 +966,88 @@ impl LargeFileStore {
         if after > 0 {
             replacement.push(self.make_file_span(orig + before, after, split_off, Some(b_end)));
         }
-        self.spans.splice(span_idx..=span_idx, replacement);
-        self.coalesce_around(span_idx);
+        self.spans.chunks[ci].spans.splice(si..=si, replacement);
+        self.spans.chunks[ci].recompute_meta();
+        self.spans.coalesce_around(ci, si);
+        self.spans.split_if_oversized(ci);
         self.total_lines += 1;
         self.shift_marked_insert(after_lnum);
     }
 
     fn delete_range(&mut self, start: i32, end: i32) {
+        self.last_locate = None;
         if start < 1 || end < start || start > self.total_lines {
             return;
         }
         let end = end.min(self.total_lines);
         let mut del_rem = (end - start + 1) as u32;
-        let mut cur_line = 1u32;
-        let target = start as u32;
-        let mut idx = 0usize;
+        let Some((mut ci, mut si, first_off)) = self.locate(start) else {
+            return;
+        };
+        let mut off = first_off as u32;
 
-        while idx < self.spans.len() && del_rem > 0 {
-            let sp_len = self.spans[idx].len();
-            if cur_line + sp_len <= target {
-                cur_line += sp_len;
-                idx += 1;
-                continue;
-            }
-            let off = target.saturating_sub(cur_line);
-            let take = (sp_len - off).min(del_rem);
-            if take == sp_len {
-                self.spans.remove(idx);
-            } else {
-                let file_info = match &mut self.spans[idx] {
-                    LineSpan::Owned(v) => {
-                        v.drain(off as usize..(off + take) as usize);
-                        idx += 1;
-                        None
-                    }
-                    LineSpan::File {
-                        orig_start,
-                        count,
-                        byte_start,
-                        byte_end,
-                    } => Some((*orig_start, *count, *byte_start, *byte_end)),
-                };
-                if let Some((orig, cnt, b_start, b_end)) = file_info {
-                    let after = cnt - off - take;
-                    if off == 0 {
-                        self.spans[idx] =
-                            self.make_file_span(orig + take, after, None, Some(b_end));
-                        idx += 1;
-                    } else if after == 0 {
-                        self.spans[idx] = self.make_file_span(orig, off, Some(b_start), None);
-                        idx += 1;
-                    } else {
-                        self.spans[idx] = self.make_file_span(orig, off, Some(b_start), None);
-                        let right =
-                            self.make_file_span(orig + off + take, after, None, Some(b_end));
-                        self.spans.insert(idx + 1, right);
-                        idx += 2;
+        while ci < self.spans.chunks.len() && del_rem > 0 {
+            let mut chunk_dirty = false;
+            while si < self.spans.chunks[ci].spans.len() && del_rem > 0 {
+                let sp_len = self.spans.chunks[ci].spans[si].len();
+                let take = (sp_len - off).min(del_rem);
+                chunk_dirty = true;
+                if take == sp_len {
+                    self.spans.chunks[ci].spans.remove(si);
+                } else {
+                    let file_info = match &mut self.spans.chunks[ci].spans[si] {
+                        LineSpan::Owned(v) => {
+                            v.drain(off as usize..(off + take) as usize);
+                            si += 1;
+                            None
+                        }
+                        LineSpan::File {
+                            orig_start,
+                            count,
+                            byte_start,
+                            byte_end,
+                        } => Some((*orig_start, *count, *byte_start, *byte_end)),
+                    };
+                    if let Some((orig, cnt, b_start, b_end)) = file_info {
+                        let after = cnt - off - take;
+                        if off == 0 {
+                            self.spans.chunks[ci].spans[si] =
+                                self.make_file_span(orig + take, after, None, Some(b_end));
+                            si += 1;
+                        } else if after == 0 {
+                            self.spans.chunks[ci].spans[si] =
+                                self.make_file_span(orig, off, Some(b_start), None);
+                            si += 1;
+                        } else {
+                            self.spans.chunks[ci].spans[si] =
+                                self.make_file_span(orig, off, Some(b_start), None);
+                            let right =
+                                self.make_file_span(orig + off + take, after, None, Some(b_end));
+                            self.spans.chunks[ci].spans.insert(si + 1, right);
+                            si += 2;
+                        }
                     }
                 }
+                off = 0;
+                del_rem -= take;
             }
-            cur_line = target;
-            del_rem -= take;
+            if chunk_dirty {
+                if self.spans.chunks[ci].spans.is_empty() && self.spans.chunks.len() > 1 {
+                    self.spans.chunks.remove(ci);
+                    si = 0;
+                    continue;
+                }
+                self.spans.chunks[ci].recompute_meta();
+                self.spans.split_if_oversized(ci);
+            }
+            ci += 1;
+            si = 0;
         }
         self.total_lines -= end - start + 1;
-        if !self.marked.is_empty() {
-            let n = end - start + 1;
-            self.marked = self
-                .marked
-                .iter()
-                .filter_map(|&l| {
-                    if l < start {
-                        Some(l)
-                    } else if l > end {
-                        Some(l - n)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-        }
+        self.marked.shift_delete(start, end);
         if self.total_lines == 0 {
-            self.spans.clear();
-            self.spans
-                .push(LineSpan::Owned(vec![Box::from(&[0u8][..])]));
+            self.spans.reset_single_empty();
             self.total_lines = 1;
-        }
-    }
-
-    fn coalesce_around(&mut self, center: usize) {
-        let start = center.saturating_sub(1);
-        let mut i = start;
-        while i + 1 < self.spans.len() && i <= center + 2 {
-            let both_owned = matches!(
-                (&self.spans[i], &self.spans[i + 1]),
-                (LineSpan::Owned(_), LineSpan::Owned(_))
-            );
-            if both_owned {
-                let next = match self.spans.remove(i + 1) {
-                    LineSpan::Owned(v) => v,
-                    _ => unreachable!(),
-                };
-                if let LineSpan::Owned(cur) = &mut self.spans[i] {
-                    cur.extend(next);
-                }
-            } else {
-                i += 1;
-            }
         }
     }
 
@@ -775,14 +1109,14 @@ impl LargeFileStore {
 
         // Phase 1: Plan all byte ranges and verify backing file length BEFORE writing a single byte.
         let eol_len: u64 = if want_dos { 2 } else { 1 };
-        let mut plan: Vec<WritePiece<'_>> = Vec::with_capacity(self.spans.len());
+        let mut plan: Vec<WritePiece<'_>> = Vec::with_capacity(self.spans.span_count_hint());
         let mut max_file_end: u64 = 0;
 
         let req_start = (start - 1) as u32;
         let req_end = end as u32; // exclusive 0-based
         let mut cur_line: u32 = 0;
 
-        for sp in &self.spans {
+        for sp in self.spans.iter() {
             let sp_len = sp.len();
             let sp_end = cur_line + sp_len;
             if sp_end <= req_start {
@@ -970,42 +1304,54 @@ impl LargeFileStore {
             let target_lines = (n - 1) as u32; // number of lines before line `n`
             let mut rem = target_lines;
             let mut size: i64 = 0;
-            for sp in &self.spans {
+            for chunk in &self.spans.chunks {
                 if rem == 0 {
                     break;
                 }
-                let take = rem.min(sp.len());
-                match sp {
-                    LineSpan::File {
-                        orig_start,
-                        count,
-                        byte_start,
-                        byte_end,
-                    } => {
-                        let b0 = if *byte_start != u64::MAX {
-                            *byte_start
-                        } else if let Some(v) = self.orig_line_byte_offset(*orig_start) {
-                            v
-                        } else {
-                            return -1;
-                        };
-                        let b1 = if take == *count && *byte_end != u64::MAX {
-                            *byte_end
-                        } else if let Some(v) = self.orig_line_byte_offset(*orig_start + take) {
-                            v
-                        } else {
-                            return -1;
-                        };
-                        size += (b1 - b0) as i64 + i64::from(take) * eol_delta;
+                if rem >= chunk.total_lines
+                    && let Some(chunk_bytes) = chunk.total_byte_size(dos, eol_delta)
+                {
+                    size += chunk_bytes;
+                    rem -= chunk.total_lines;
+                    continue;
+                }
+                for sp in &chunk.spans {
+                    if rem == 0 {
+                        break;
                     }
-                    LineSpan::Owned(vec) => {
-                        for line_nul in &vec[..take as usize] {
-                            // `line_nul.len()` = text_len + 1 (NUL), which equals text_len + 1 (LF).
-                            size += line_nul.len() as i64 + i64::from(dos);
+                    let take = rem.min(sp.len());
+                    match sp {
+                        LineSpan::File {
+                            orig_start,
+                            count,
+                            byte_start,
+                            byte_end,
+                        } => {
+                            let b0 = if *byte_start != u64::MAX {
+                                *byte_start
+                            } else if let Some(v) = self.orig_line_byte_offset(*orig_start) {
+                                v
+                            } else {
+                                return -1;
+                            };
+                            let b1 = if take == *count && *byte_end != u64::MAX {
+                                *byte_end
+                            } else if let Some(v) = self.orig_line_byte_offset(*orig_start + take) {
+                                v
+                            } else {
+                                return -1;
+                            };
+                            size += (b1 - b0) as i64 + i64::from(take) * eol_delta;
+                        }
+                        LineSpan::Owned(vec) => {
+                            for line_nul in &vec[..take as usize] {
+                                // `line_nul.len()` = text_len + 1 (NUL), which equals text_len + 1 (LF).
+                                size += line_nul.len() as i64 + i64::from(dos);
+                            }
                         }
                     }
+                    rem -= take;
                 }
-                rem -= take;
             }
             if rem != 0 {
                 return -1;
@@ -1029,110 +1375,119 @@ impl LargeFileStore {
 
         let mut cur_line: i32 = 1;
         let mut size: i64 = 0;
-        for sp in &self.spans {
-            let sp_len = sp.len();
-            if sp_len == 0 {
+        for chunk in &self.spans.chunks {
+            if let Some(chunk_bytes) = chunk.total_byte_size(dos, eol_delta)
+                && offset >= size + chunk_bytes
+            {
+                size += chunk_bytes;
+                cur_line += chunk.total_lines as i32;
                 continue;
             }
-            match sp {
-                LineSpan::File {
-                    orig_start,
-                    byte_start,
-                    byte_end,
-                    ..
-                } => {
-                    let b0 = if *byte_start != u64::MAX {
-                        *byte_start
-                    } else if let Some(v) = self.orig_line_byte_offset(*orig_start) {
-                        v
-                    } else {
-                        return -1;
-                    };
-                    let b1 = if *byte_end != u64::MAX {
-                        *byte_end
-                    } else if let Some(v) = self.orig_line_byte_offset(*orig_start + sp_len) {
-                        v
-                    } else {
-                        return -1;
-                    };
-                    let sp_bytes = (b1 - b0) as i64 + i64::from(sp_len) * eol_delta;
-                    if offset >= size + sp_bytes {
-                        size += sp_bytes;
-                        cur_line += sp_len as i32;
-                        continue;
-                    }
-                    // Binary search 64-line checkpoints within this File span.
-                    let first_blk = (*orig_start / BLOCK_LINES) as usize;
-                    let last_blk = ((*orig_start + sp_len - 1) / BLOCK_LINES) as usize;
-                    let mut lo = first_blk;
-                    let mut hi = last_blk;
-                    while lo < hi {
-                        let mid = lo + (hi - lo).div_ceil(2);
-                        let mid_orig = (mid as u32) * BLOCK_LINES;
-                        let lines_before = mid_orig - *orig_start;
-                        let mid_bytes = (self.checkpoints[mid] - b0) as i64
-                            + i64::from(lines_before) * eol_delta;
-                        if size + mid_bytes <= offset {
-                            lo = mid;
-                        } else {
-                            hi = mid - 1;
-                        }
-                    }
-                    let blk = lo;
-                    let blk_orig_start = (blk as u32) * BLOCK_LINES;
-                    let scan_orig_lo = blk_orig_start.max(*orig_start);
-                    let scan_orig_hi = (blk_orig_start + BLOCK_LINES).min(*orig_start + sp_len);
-                    let Some(blk_b0) = self.orig_line_byte_offset(scan_orig_lo) else {
-                        return -1;
-                    };
-                    let Some(blk_b1) = self.orig_line_byte_offset(scan_orig_hi) else {
-                        return -1;
-                    };
-                    let lines_before_blk = scan_orig_lo - *orig_start;
-                    let mut pos_size =
-                        size + (blk_b0 - b0) as i64 + i64::from(lines_before_blk) * eol_delta;
-                    let raw_len = (blk_b1 - blk_b0) as usize;
-                    let mut raw = vec![0u8; raw_len];
-                    let Some(got) = read_at_exact_or_eof(&self.file, &mut raw, blk_b0) else {
-                        return -1;
-                    };
-                    if got < raw_len {
-                        return -1;
-                    }
-                    let mut line_start = 0usize;
-                    for (lnum, nl) in
-                        (cur_line + lines_before_blk as i32..).zip(memchr::memchr_iter(b'\n', &raw))
-                    {
-                        let raw_line_bytes = (nl - line_start + 1) as i64;
-                        let line_bytes = raw_line_bytes + eol_delta;
-                        if offset < pos_size + line_bytes {
-                            if !off.is_null() {
-                                // SAFETY: `off` is non-null and writable per caller contract.
-                                unsafe {
-                                    *off = (offset - pos_size) as i32;
-                                }
-                            }
-                            return lnum;
-                        }
-                        pos_size += line_bytes;
-                        line_start = nl + 1;
-                    }
-                    return -1;
+            for sp in &chunk.spans {
+                let sp_len = sp.len();
+                if sp_len == 0 {
+                    continue;
                 }
-                LineSpan::Owned(vec) => {
-                    for line_nul in vec {
-                        let line_bytes = line_nul.len() as i64 + i64::from(dos);
-                        if offset < size + line_bytes {
-                            if !off.is_null() {
-                                // SAFETY: `off` is non-null and writable per caller contract.
-                                unsafe {
-                                    *off = (offset - size) as i32;
-                                }
-                            }
-                            return cur_line;
+                match sp {
+                    LineSpan::File {
+                        orig_start,
+                        byte_start,
+                        byte_end,
+                        ..
+                    } => {
+                        let b0 = if *byte_start != u64::MAX {
+                            *byte_start
+                        } else if let Some(v) = self.orig_line_byte_offset(*orig_start) {
+                            v
+                        } else {
+                            return -1;
+                        };
+                        let b1 = if *byte_end != u64::MAX {
+                            *byte_end
+                        } else if let Some(v) = self.orig_line_byte_offset(*orig_start + sp_len) {
+                            v
+                        } else {
+                            return -1;
+                        };
+                        let sp_bytes = (b1 - b0) as i64 + i64::from(sp_len) * eol_delta;
+                        if offset >= size + sp_bytes {
+                            size += sp_bytes;
+                            cur_line += sp_len as i32;
+                            continue;
                         }
-                        size += line_bytes;
-                        cur_line += 1;
+                        // Binary search 64-line checkpoints within this File span.
+                        let first_blk = (*orig_start / BLOCK_LINES) as usize;
+                        let last_blk = ((*orig_start + sp_len - 1) / BLOCK_LINES) as usize;
+                        let mut lo = first_blk;
+                        let mut hi = last_blk;
+                        while lo < hi {
+                            let mid = lo + (hi - lo).div_ceil(2);
+                            let mid_orig = (mid as u32) * BLOCK_LINES;
+                            let lines_before = mid_orig - *orig_start;
+                            let mid_bytes = (self.checkpoints[mid] - b0) as i64
+                                + i64::from(lines_before) * eol_delta;
+                            if size + mid_bytes <= offset {
+                                lo = mid;
+                            } else {
+                                hi = mid - 1;
+                            }
+                        }
+                        let blk = lo;
+                        let blk_orig_start = (blk as u32) * BLOCK_LINES;
+                        let scan_orig_lo = blk_orig_start.max(*orig_start);
+                        let scan_orig_hi = (blk_orig_start + BLOCK_LINES).min(*orig_start + sp_len);
+                        let Some(blk_b0) = self.orig_line_byte_offset(scan_orig_lo) else {
+                            return -1;
+                        };
+                        let Some(blk_b1) = self.orig_line_byte_offset(scan_orig_hi) else {
+                            return -1;
+                        };
+                        let lines_before_blk = scan_orig_lo - *orig_start;
+                        let mut pos_size =
+                            size + (blk_b0 - b0) as i64 + i64::from(lines_before_blk) * eol_delta;
+                        let raw_len = (blk_b1 - blk_b0) as usize;
+                        let mut raw = vec![0u8; raw_len];
+                        let Some(got) = read_at_exact_or_eof(&self.file, &mut raw, blk_b0) else {
+                            return -1;
+                        };
+                        if got < raw_len {
+                            return -1;
+                        }
+                        let mut line_start = 0usize;
+                        for (lnum, nl) in (cur_line + lines_before_blk as i32..)
+                            .zip(memchr::memchr_iter(b'\n', &raw))
+                        {
+                            let raw_line_bytes = (nl - line_start + 1) as i64;
+                            let line_bytes = raw_line_bytes + eol_delta;
+                            if offset < pos_size + line_bytes {
+                                if !off.is_null() {
+                                    // SAFETY: `off` is non-null and writable per caller contract.
+                                    unsafe {
+                                        *off = (offset - pos_size) as i32;
+                                    }
+                                }
+                                return lnum;
+                            }
+                            pos_size += line_bytes;
+                            line_start = nl + 1;
+                        }
+                        return -1;
+                    }
+                    LineSpan::Owned(vec) => {
+                        for line_nul in vec {
+                            let line_bytes = line_nul.len() as i64 + i64::from(dos);
+                            if offset < size + line_bytes {
+                                if !off.is_null() {
+                                    // SAFETY: `off` is non-null and writable per caller contract.
+                                    unsafe {
+                                        *off = (offset - size) as i32;
+                                    }
+                                }
+                                return cur_line;
+                            }
+                            size += line_bytes;
+                            cur_line += 1;
+                        }
                     }
                 }
             }
@@ -1171,9 +1526,9 @@ impl LargeFileStore {
 
         // Target ~4096 lines (~300-512 KiB) per FileChunk, aligned to `BLOCK_LINES` checkpoints
         // so chunk boundaries require zero `pread`s.
-        const CHUNK_LINES: u32 = BLOCK_LINES * 64;
+        const CHUNK_LINES: u32 = BLOCK_LINES * 8;
 
-        for sp in &self.spans {
+        for sp in self.spans.iter() {
             let sp_len = sp.len();
             let sp_end = cur_line + sp_len;
             if sp_end <= req_start {
@@ -1427,7 +1782,7 @@ pub unsafe fn set_marked(buf: *mut c_void, lnum: i32, mark: bool) -> bool {
         if mark {
             s.marked.insert(lnum);
         } else {
-            s.marked.remove(&lnum);
+            s.marked.remove(lnum);
         }
         true
     })
@@ -1444,7 +1799,7 @@ pub unsafe fn is_marked(buf: *mut c_void, lnum: i32) -> Option<bool> {
         if s.fnum != fnum {
             return None;
         }
-        Some(s.marked.contains(&lnum))
+        Some(s.marked.contains(lnum))
     })
 }
 
@@ -1459,11 +1814,7 @@ pub unsafe fn pop_first_marked(buf: *mut c_void, min_lnum: i32) -> Option<i32> {
         if s.fnum != fnum {
             return None;
         }
-        let found = s.marked.range(min_lnum..).next().copied();
-        if let Some(l) = found {
-            s.marked.remove(&l);
-        }
-        Some(found.unwrap_or(0))
+        Some(s.marked.pop_first_ge(min_lnum))
     })
 }
 

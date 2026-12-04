@@ -52,7 +52,7 @@ fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
     Some(out)
 }
 
-fn scan_rt_dir_into(dir: &Path, stems: &mut Vec<CString>) {
+fn scan_rt_dir_into(dir: &Path, ignore_case: bool, stems: &mut Vec<CString>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
@@ -66,7 +66,12 @@ fn scan_rt_dir_into(dir: &Path, stems: &mut Vec<CString>) {
             continue;
         }
         let ext = &bytes[bytes.len() - 4..];
-        if !(ext.eq_ignore_ascii_case(b".vim") || ext.eq_ignore_ascii_case(b".lua")) {
+        let ext_ok = if ignore_case {
+            ext.eq_ignore_ascii_case(b".vim") || ext.eq_ignore_ascii_case(b".lua")
+        } else {
+            ext == b".vim" || ext == b".lua"
+        };
+        if !ext_ok {
             continue;
         }
         // Upstream's glob keeps only names that exist with symlinks followed, so a dangling
@@ -82,20 +87,35 @@ fn scan_rt_dir_into(dir: &Path, stems: &mut Vec<CString>) {
     }
 }
 
-fn scan_pack_subdir(base: &Path, subdir: &str, rt_dir: &str, stems: &mut Vec<CString>) {
+fn scan_pack_subdir(
+    base: &Path,
+    subdir: &str,
+    rt_dir: &str,
+    ignore_case: bool,
+    stems: &mut Vec<CString>,
+) {
     let Ok(rd) = std::fs::read_dir(base.join(subdir)) else {
         return;
     };
     for pkg in rd.flatten() {
-        scan_rt_dir_into(&pkg.path().join(rt_dir), stems);
+        scan_rt_dir_into(&pkg.path().join(rt_dir), ignore_case, stems);
     }
 }
 
 /// Single-pass `read_dir` fast path for empty-pattern runtime directory completion
 /// (e.g. `getcompletion("", "color")`, `getcompletion("", "filetype")`).
-/// Returns `None` if any `rtp`/`pp` entry uses glob metacharacters so callers
-/// fall back to `reovim_globpath`.
+/// Returns `None` if `'wildignore'` is non-empty or any `rtp`/`pp` entry uses glob
+/// metacharacters so callers fall back to `reovim_globpath`.
 unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> Option<GArray> {
+    // SAFETY: Main-thread read of global `p_wig` (`'wildignore'`).
+    let wig = unsafe { *(&raw const crate::startup::globals_retired::p_wig).cast::<*const u8>() };
+    // SAFETY: `wig` is either null or a NUL-terminated C string.
+    if !wig.is_null() && unsafe { *wig } != 0 {
+        return None;
+    }
+    // SAFETY: Main-thread read of global `p_fic` (`'fileignorecase'`).
+    let ignore_case =
+        unsafe { *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() } != 0;
     let mut dir_names = Vec::new();
     // SAFETY: `names` is a NULL-terminated array of NUL-terminated C strings.
     unsafe {
@@ -128,25 +148,25 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
     let mut stems = Vec::with_capacity(96);
     for &rt_dir in &dir_names {
         for base in &rtp_entries {
-            scan_rt_dir_into(&base.join(rt_dir), &mut stems);
+            scan_rt_dir_into(&base.join(rt_dir), ignore_case, &mut stems);
         }
         for base in &pp_entries {
             if let Ok(packs) = std::fs::read_dir(base.join("pack")) {
                 for pack in packs.flatten() {
                     let p = pack.path();
                     if flags & START != 0 {
-                        scan_pack_subdir(&p, "start", rt_dir, &mut stems);
+                        scan_pack_subdir(&p, "start", rt_dir, ignore_case, &mut stems);
                     }
                     if flags & OPT != 0 {
-                        scan_pack_subdir(&p, "opt", rt_dir, &mut stems);
+                        scan_pack_subdir(&p, "opt", rt_dir, ignore_case, &mut stems);
                     }
                 }
             }
             if flags & START != 0 {
-                scan_pack_subdir(base, "start", rt_dir, &mut stems);
+                scan_pack_subdir(base, "start", rt_dir, ignore_case, &mut stems);
             }
             if flags & OPT != 0 {
-                scan_pack_subdir(base, "opt", rt_dir, &mut stems);
+                scan_pack_subdir(base, "opt", rt_dir, ignore_case, &mut stems);
             }
         }
     }
