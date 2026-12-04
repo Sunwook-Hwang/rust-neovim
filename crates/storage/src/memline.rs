@@ -623,6 +623,36 @@ pub unsafe extern "C-unwind" fn reovim_ml_lineadd(b: *mut c_void, count: i32, ho
         }
     }
 }
+/// Syncs a dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore` without freeing
+/// the cached pointer, so `large_file::stream_write_fd` observes the latest edit.
+///
+/// # Safety
+/// `b` must be a live main-thread `buf_T *`.
+pub unsafe fn sync_dirty_large_file_line(b: *mut c_void) {
+    // SAFETY: Caller guarantees `b` is a live main-thread `buf_T *`.
+    unsafe {
+        if !crate::large_file::is_active(b) {
+            return;
+        }
+        let l: *mut Lines = field(b, LINES_OFFSET);
+        if (*l).number == 0 || (*l).file.is_null() || ((*l).flags & 2) == 0 || (*l).text.is_null() {
+            return;
+        }
+        *field::<i32>(b, B_FLUSH_COUNT) += 1;
+        let len = if (*l).text_length > 0 {
+            (*l).text_length as usize
+        } else {
+            core::ffi::CStr::from_ptr((*l).text.cast())
+                .to_bytes_with_nul()
+                .len()
+        };
+        let bytes = core::slice::from_raw_parts((*l).text, len);
+        let _ = crate::large_file::replace_line(b, (*l).number, bytes);
+        (*l).flags = ((*l).flags | 4 | 8) & !2;
+        (*l).chunk_count = -1;
+    }
+}
+
 /// # Safety
 /// Dirty cached text ownership, noalloc and recursion follow Native's original flush contract.
 pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, host: *const Host) {
