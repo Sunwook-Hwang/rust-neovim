@@ -475,7 +475,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             let sub_len_i32 = sub_bytes.len() as i32;
             let sub_len_isize = sub_bytes.len() as isize;
             let do_all = FLAGS.do_all;
-            let mut ticks: u32 = 0;
             let find_next = |raw: *const u8, line_bytes: &[u8], mut from: usize| -> Option<usize> {
                 while let Some(rel) = finder.find(&line_bytes[from..]) {
                     let mpos = from + rel;
@@ -554,15 +553,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     }
                     last_changed = line + 1;
                 }
-                ticks = ticks.wrapping_add(1);
-                if (ticks & 63) == 0 {
-                    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                    if crate::profile::reovim_profile_passed_limit(
-                        time,
-                        crate::os_time::reovim_os_hrtime,
-                    ) {
-                        break;
-                    }
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+                if crate::profile::reovim_profile_passed_limit(
+                    time,
+                    crate::os_time::reovim_os_hrtime,
+                ) {
+                    break;
                 }
                 line += 1;
             }

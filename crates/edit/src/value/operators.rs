@@ -2392,11 +2392,9 @@ unsafe fn do_join(
                     }
                 }
             }
-            if (t & 63) == 0 {
-                h.line_breakcheck();
-                if h.got_int() {
-                    return 0;
-                }
+            h.line_breakcheck();
+            if h.got_int() {
+                return 0;
             }
             t += 1;
         }
