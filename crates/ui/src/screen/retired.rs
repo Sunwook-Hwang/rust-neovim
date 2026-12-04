@@ -6,7 +6,7 @@
 //! function (checked by `tests/ui_retired_drawscreen_verify.py`).
 #![allow(non_upper_case_globals, dead_code)]
 use super::{
-    FoldInfo, ScreenHost, SpellVars, reovim_comp_col, reovim_compute_foldcolumn,
+    FoldInfo, Screen, SpellVars, reovim_comp_col, reovim_compute_foldcolumn,
     reovim_conceal_check_cursor_line, reovim_conceal_cursor_line, reovim_number_width,
     reovim_redraw_all_later, reovim_redraw_buf_later, reovim_redraw_buf_line_later,
     reovim_redraw_buf_range_later, reovim_redraw_buf_status_later, reovim_redraw_curbuf_later,
@@ -136,12 +136,6 @@ pub(super) unsafe extern "C" fn reovim_screen_draw_line(
 
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 
-/// `reovim_screen_host` of the retired `drawscreen.c`.
-#[unsafe(no_mangle)]
-pub static reovim_screen_host: ScreenHost = ScreenHost(0);
-
-const HOST: *const ScreenHost = &raw const reovim_screen_host;
-
 /// One retained C entry point of the retired `drawscreen.c`: `$c` forwards to the Rust
 /// implementation `$rust` with the screen host appended.
 macro_rules! entry {
@@ -153,7 +147,7 @@ macro_rules! entry {
         #[unsafe(export_name = stringify!($c))]
         $(#[$meta])*
         pub unsafe extern "C" fn $c($($arg: $ty),*) $(-> $ret)? {
-            unsafe { $rust($($arg,)* HOST) }
+            unsafe { $rust($($arg),*) }
         }
     };
 }
@@ -212,12 +206,12 @@ entry!(win_update_cursorline => reovim_win_update_cursorline,
 /// # Safety
 /// Retains the C entry point of the retired `drawscreen.c`; Native editor state is live.
 pub unsafe extern "C" fn check_screensize() {
-    unsafe { super::reovim_check_screensize(min_rows, super::MIN_COLUMNS, HOST) }
+    unsafe { super::reovim_check_screensize(min_rows, super::MIN_COLUMNS) }
 }
 
 /// `min_rows_for_all_tabpages()` without the C trampoline.
 unsafe extern "C" fn min_rows() -> i32 {
-    unsafe { crate::value::window::reovim_min_rows_for_all_tabpages(reovim_screen_host.windows()) }
+    unsafe { crate::value::window::reovim_min_rows_for_all_tabpages(Screen.windows()) }
 }
 
 /// `bool redrawing(void)`: `reovim_redrawing(&p_lz, &do_redraw, &reovim_screen_host)`.
@@ -225,11 +219,5 @@ unsafe extern "C" fn min_rows() -> i32 {
 /// # Safety
 /// Retains the C entry point of the retired `drawscreen.c`; Native editor state is live.
 pub unsafe extern "C" fn redrawing() -> bool {
-    unsafe {
-        reovim_redrawing(
-            reovim_screen_host.lazyredraw(),
-            reovim_screen_host.do_redraw(),
-            HOST,
-        )
-    }
+    unsafe { reovim_redrawing(Screen.lazyredraw(), Screen.do_redraw()) }
 }

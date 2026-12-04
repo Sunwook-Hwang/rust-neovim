@@ -9,7 +9,7 @@ use crate::{
         ApiArray as Array, ApiData, ApiError as Error, ApiObject as Object, ApiString as String,
         NativeVec, VirtChunk,
     },
-    grid::controller::Host as GridHost,
+    grid::controller::GridCtl,
     value::window::{self, WindowHost},
 };
 use core::{
@@ -135,7 +135,7 @@ unsafe fn defaults() -> Config {
 }
 unsafe fn cells(s: *const u8, len: usize, bounded: bool) -> i32 {
     unsafe {
-        let g = &*(&raw const reovim_grid_host).cast::<GridHost>();
+        let g = &GridCtl;
         let o = &*g.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(
@@ -525,7 +525,7 @@ unsafe fn parse_winborder(c: *mut Config, value: *mut u8, e: *mut Error) -> bool
                     part.as_mut_ptr(),
                     part.len(),
                     c",".as_ptr().cast_mut().cast(),
-                    (*(&raw const reovim_grid_host).cast::<GridHost>()).options(),
+                    GridCtl.options(),
                 );
                 if n == 0 || part[0] == 0 {
                     helpers::reovim_api_api_free_array(helpers, chars);
@@ -691,12 +691,7 @@ unsafe fn parse_config_inner(
                 conflict(e, c"relative", c"external");
                 return false;
             }
-            if c.external
-                && !crate::ui::reovim_ui_has(
-                    6,
-                    (*(&raw const reovim_grid_host).cast::<GridHost>()).ui(),
-                )
-            {
+            if c.external && !crate::ui::reovim_ui_has(6, GridCtl.ui()) {
                 fail(e, 1, b"UI doesn't support external windows");
                 return false;
             }
@@ -802,8 +797,7 @@ unsafe fn parse_config_inner(
                 }
             }
         } else {
-            let border =
-                *(*(*(&raw const reovim_grid_host).cast::<GridHost>()).options()).window_border();
+            let border = *(*GridCtl.options()).window_border();
             if *border != 0
                 && (wp.is_null() || !read::<bool>(wp, crate::value::window::WIN_FLOATING))
                 && !parse_winborder(c, border, e)
@@ -1566,11 +1560,7 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
                 restore_current(win, moving);
                 return false;
             }
-            crate::screen::reovim_redraw_later(
-                win,
-                40i32,
-                (&raw const crate::api::window::reovim_screen_host).cast(),
-            );
+            crate::screen::reovim_redraw_later(win, 40i32);
         }
         if tp != parent_tp {
             window::reovim_win_remove(
@@ -1602,19 +1592,9 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
             {
                 *field::<*mut c_void>(tp, crate::value::window::TAB_CURRENT) = alt;
             }
-            compositor::reovim_ui_comp_remove_grid(
-                field(win, crate::value::window::WIN_GRID),
-                crate::host_tables::compositor(),
-            );
-            crate::screen::reovim_redraw_later(
-                win,
-                40i32,
-                (&raw const crate::api::window::reovim_screen_host).cast(),
-            );
-            crate::screen::reovim_set_must_redraw(
-                40i32,
-                (&raw const crate::api::window::reovim_screen_host).cast(),
-            );
+            compositor::reovim_ui_comp_remove_grid(field(win, crate::value::window::WIN_GRID));
+            crate::screen::reovim_redraw_later(win, 40i32);
+            crate::screen::reovim_set_must_redraw(40i32);
         }
         configure_float(win, c);
         true
@@ -1941,7 +1921,6 @@ macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:t
 export!(reovim_api_win_config_winborder,parse_winborder,(c:*mut Config,value:*mut u8,e:*mut Error)->bool);
 
 // Retired `api/win_config.c`: the host table and the C entry points now live here.
-pub(crate) use crate::grid::retired::reovim_grid_host;
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 /// `reovim_api_win_config_host` from the retired `api/win_config.c`; every scalar is the
 /// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).

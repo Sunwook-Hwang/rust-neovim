@@ -515,7 +515,6 @@ pub(super) unsafe fn reovim_winline_finish_row(
                 (*line).row,
                 *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT),
                 ATTENTION_HIGHLIGHT,
-                screen,
             );
             screen.set_empty_rows(w, (*line).row);
             (*line).row = end_row;
@@ -1579,12 +1578,11 @@ pub(super) unsafe fn kernel_conceal(
 ) {
     unsafe {
         let windows = &*windows_host();
-        let screen = screen_host();
         let level = *field::<i64>(w, WINDOW_CONCEAL_LEVEL);
         if level > 0
             && (w != *windows.current_win()
                 || line.line != (*field::<Position>(w, windows.win_cursor())).line
-                || crate::screen::reovim_conceal_cursor_line(w, screen))
+                || crate::screen::reovim_conceal_cursor_line(w))
             && (syntax_flags & SYNTAX_CONCEAL_FLAG != 0 || match_kind > 0 || decoration_kind > 0)
             && !(in_visual_area
                 && !core::ffi::CStr::from_ptr(

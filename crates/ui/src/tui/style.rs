@@ -251,11 +251,7 @@ pub(super) unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString)
             for col in 0..(*g).width {
                 let cell = *line.add(col as usize);
                 let mut buf = [0u8; 32];
-                reovim_grid_schar_get(
-                    buf.as_mut_ptr(),
-                    cell.data,
-                    &raw const crate::grid::retired::reovim_grid_host,
-                );
+                reovim_grid_schar_get(buf.as_mut_ptr(), cell.data);
                 render::reovim_tui_print_cell(tui, buf.as_ptr(), cell.attr);
             }
         }

@@ -1,6 +1,6 @@
 //! Line rendering borrows native scratch buffers and decoration storage.
 use crate::decoration::{NativeVec, SignTextAttrs, VirtChunk};
-use crate::screen::{FoldInfo, ScreenHost};
+use crate::screen::{FoldInfo, Screen};
 use crate::startup::globals_retired as globals;
 use crate::value::window::WindowHost;
 use core::{ffi::c_void, ptr};
@@ -102,12 +102,12 @@ pub(crate) unsafe fn windows_host() -> *const WindowHost {
     (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
 }
 #[inline]
-pub(crate) unsafe fn screen_host() -> *const ScreenHost {
-    (&raw const crate::screen::retired::reovim_screen_host).cast()
+pub(crate) unsafe fn screen_host() -> *const Screen {
+    &Screen
 }
 #[inline]
-pub(crate) unsafe fn grid_host() -> *const crate::grid::controller::Host {
-    (&raw const crate::grid::retired::reovim_grid_host).cast()
+pub(crate) unsafe fn grid_host() -> *const crate::grid::controller::GridCtl {
+    &crate::grid::controller::GridCtl
 }
 #[inline]
 pub(crate) unsafe fn highlight_host() -> *const crate::highlight::core::Host {
@@ -562,7 +562,7 @@ pub(crate) unsafe fn reovim_fill_foldcolumn(
 }
 pub(crate) unsafe fn reovim_draw_foldcolumn(win: *mut c_void, line: *mut LineVars) {
     unsafe {
-        let width = crate::screen::reovim_compute_foldcolumn(win, 0, screen_host());
+        let width = crate::screen::reovim_compute_foldcolumn(win, 0);
         if width > 0 {
             let kind = if cursorline_highlight(win, (*line).line) {
                 CURSOR_FOLD_HIGHLIGHT
@@ -605,7 +605,7 @@ pub(crate) unsafe fn reovim_draw_sign(
             && (*line).filler_todo <= 0
         {
             let width = if number_column {
-                crate::screen::reovim_number_width(win, screen_host()) + 1
+                crate::screen::reovim_number_width(win) + 1
             } else {
                 2
             };
@@ -713,7 +713,7 @@ pub(crate) unsafe fn reovim_get_line_number_str(
             buffer,
             size,
             left,
-            crate::screen::reovim_number_width(win, screen_host()),
+            crate::screen::reovim_number_width(win),
             number,
         );
     }
@@ -741,7 +741,7 @@ pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars)
             {
                 reovim_draw_sign(true, win, line, 0);
             } else {
-                let width = crate::screen::reovim_number_width(win, screen_host()) + 1;
+                let width = crate::screen::reovim_number_width(win) + 1;
                 let attr = number_attribute(win, line);
                 if (*line).row == (*line).start_row + (*line).filler_lines
                     && (load::<i32>(win, crate::value::window::WIN_SKIPCOL) == 0
@@ -1441,7 +1441,6 @@ pub(crate) unsafe fn reovim_wlv_put_linebuf(
             0,
             (*line).virtual_column - 1,
             flags,
-            grid_host(),
         );
     }
 }
@@ -1529,7 +1528,7 @@ pub(crate) unsafe fn reovim_draw_statuscol(
                 *number_width = i32::from(
                     load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
                         || load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0,
-                ) * crate::screen::reovim_number_width(win, screen_host());
+                ) * crate::screen::reovim_number_width(win);
             } else {
                 *number_width +=
                     (width - (*column).width).min(MAXIMUM_STATUS_WIDTH - (*column).width);

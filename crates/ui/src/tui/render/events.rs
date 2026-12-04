@@ -178,7 +178,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
     unsafe {
         let h = super::super::retired::render_host();
         ugrid_clear(grid(tui));
-        reovim_grid_schar_cache_clear_if_full(&raw const crate::grid::retired::reovim_grid_host);
+        reovim_grid_schar_cache_clear_if_full();
         (*regions(tui)).size = 0;
         clear_pending_wraps();
         reovim_tui_clear_region(tui, 0, read(tui, h.height), 0, read(tui, h.width), 0);

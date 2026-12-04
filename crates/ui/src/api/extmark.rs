@@ -741,10 +741,7 @@ unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
         let p = decoration::reovim_get_decor_provider(ns as i32, true);
         assert!(!p.is_null());
         decoration::reovim_decor_provider_clear(p);
-        crate::screen::reovim_redraw_all_later(
-            40,
-            &raw const crate::screen::retired::reovim_screen_host,
-        );
+        crate::screen::reovim_redraw_all_later(40);
         let offsets = [
             mem::offset_of!(Provider, start),
             mem::offset_of!(Provider, buffer),
@@ -1592,10 +1589,7 @@ unsafe fn set_mark(
                 if !allocated.is_null()
                     || indexed != u32::MAX
                     || !url.is_null()
-                    || crate::grid::controller::abi::reovim_grid_schar_high(
-                        hl.conceal_char,
-                        &raw const crate::grid::retired::reovim_grid_host,
-                    )
+                    || crate::grid::controller::abi::reovim_grid_schar_high(hl.conceal_char)
                 {
                     if has_hl {
                         let mut sh = decoration::reovim_decor_sh_from_inline(hl);
@@ -1660,7 +1654,7 @@ unsafe fn text_width(p: *const u8) -> usize {
         if *p == 0 {
             return 0;
         }
-        let g = &crate::grid::retired::reovim_grid_host;
+        let g = &crate::grid::controller::GridCtl;
         let o = &*g.options();
         let widths = crate::value::mbyte::retired::reovim_width_options();
         crate::unicode::reovim_string_cells(

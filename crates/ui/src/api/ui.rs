@@ -3,7 +3,6 @@
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
 use crate::foundations::garray_retired::reovim_array_host;
-use crate::grid::retired::reovim_grid_host;
 use crate::highlight::core::retired::reovim_highlight_core_host;
 use crate::{
     allocation::{self, Arena},
@@ -704,7 +703,7 @@ impl LineEncoder {
                     array(buf, size);
                     let size_byte = *buf;
                     *buf = (*buf).add(1);
-                    let len = grid::schar_get_adv(buf, cell, &reovim_grid_host);
+                    let len = grid::schar_get_adv(buf, cell, &grid::GridCtl);
                     *size_byte = 0xa0 | len as u8;
                     if size >= 2 {
                         uint(buf, attr as u32);
@@ -819,11 +818,7 @@ unsafe fn raw_line(
                 cursor(h, ui, row, start + i as i64);
                 highlight_set(h, ui, *attrs.add(i as usize));
                 let mut cell = [0u8; 32];
-                grid::abi::reovim_grid_schar_get(
-                    cell.as_mut_ptr(),
-                    *chunk.add(i as usize),
-                    (&raw const reovim_grid_host),
-                );
+                grid::abi::reovim_grid_schar_get(cell.as_mut_ptr(), *chunk.add(i as usize));
                 put_cell(h, ui, cell.as_ptr());
                 if crate::unicode::reovim_utf_ambiguous(cell.as_ptr(), reovim_unicode_property) {
                     (*ui).client_col = -1;

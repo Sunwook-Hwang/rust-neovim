@@ -6,13 +6,13 @@
 //! (checked by `tests/render_retired_grid_compositor_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{
-    CompositorHost, Grid, Layers, reovim_ui_comp_attach, reovim_ui_comp_compose_grid,
-    reovim_ui_comp_detach, reovim_ui_comp_free_all_mem, reovim_ui_comp_get_grid_at_coord,
-    reovim_ui_comp_grid_cursor_goto, reovim_ui_comp_grid_resize, reovim_ui_comp_grid_scroll,
-    reovim_ui_comp_init, reovim_ui_comp_layers_adjust, reovim_ui_comp_mouse_focus,
-    reovim_ui_comp_msg_set_pos, reovim_ui_comp_put_grid, reovim_ui_comp_raise_grid,
-    reovim_ui_comp_raw_line, reovim_ui_comp_remove_grid, reovim_ui_comp_set_grid,
-    reovim_ui_comp_set_screen_valid, reovim_ui_comp_should_draw, reovim_ui_comp_syn_init,
+    Grid, Layers, reovim_ui_comp_attach, reovim_ui_comp_compose_grid, reovim_ui_comp_detach,
+    reovim_ui_comp_free_all_mem, reovim_ui_comp_get_grid_at_coord, reovim_ui_comp_grid_cursor_goto,
+    reovim_ui_comp_grid_resize, reovim_ui_comp_grid_scroll, reovim_ui_comp_init,
+    reovim_ui_comp_layers_adjust, reovim_ui_comp_mouse_focus, reovim_ui_comp_msg_set_pos,
+    reovim_ui_comp_put_grid, reovim_ui_comp_raise_grid, reovim_ui_comp_raw_line,
+    reovim_ui_comp_remove_grid, reovim_ui_comp_set_grid, reovim_ui_comp_set_screen_valid,
+    reovim_ui_comp_should_draw, reovim_ui_comp_syn_init,
 };
 use crate::{decoration::ApiString, startup::globals_retired, ui::RemoteUi};
 use core::ptr;
@@ -123,48 +123,44 @@ pub(super) unsafe extern "C" fn reovim_compositor_resized(width: i32, height: i3
     }
 }
 
-pub static reovim_compositor_host: CompositorHost = CompositorHost(0);
-
-const H: *const CompositorHost = &raw const reovim_compositor_host;
-
 // C entry points of the retired file.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `ui_compositor.c`; same contract as the C function.
  #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 }}
-entry!("ui_comp_init",entry_ui_comp_init,()->(),reovim_ui_comp_init(H));
+entry!("ui_comp_init",entry_ui_comp_init,()->(),reovim_ui_comp_init());
 // `#ifdef EXITFREE` in C; exported unconditionally (unused unless the C side defines EXITFREE).
-entry!("ui_comp_free_all_mem",entry_ui_comp_free_all_mem,()->(),reovim_ui_comp_free_all_mem(H));
+entry!("ui_comp_free_all_mem",entry_ui_comp_free_all_mem,()->(),reovim_ui_comp_free_all_mem());
 entry!("ui_comp_syn_init",entry_ui_comp_syn_init,()->(),
-    reovim_ui_comp_syn_init(&raw const crate::highlight_group::retired::reovim_highlight_group_host,H));
-entry!("ui_comp_attach",entry_ui_comp_attach,(ui:*mut RemoteUi)->(),reovim_ui_comp_attach(ui,H));
-entry!("ui_comp_detach",entry_ui_comp_detach,(ui:*mut RemoteUi)->(),reovim_ui_comp_detach(ui,H));
-entry!("ui_comp_should_draw",entry_ui_comp_should_draw,()->bool,reovim_ui_comp_should_draw(H));
+    reovim_ui_comp_syn_init(&raw const crate::highlight_group::retired::reovim_highlight_group_host));
+entry!("ui_comp_attach",entry_ui_comp_attach,(ui:*mut RemoteUi)->(),reovim_ui_comp_attach(ui));
+entry!("ui_comp_detach",entry_ui_comp_detach,(ui:*mut RemoteUi)->(),reovim_ui_comp_detach(ui));
+entry!("ui_comp_should_draw",entry_ui_comp_should_draw,()->bool,reovim_ui_comp_should_draw());
 entry!("ui_comp_layers_adjust",entry_ui_comp_layers_adjust,(layer_idx:usize,raise:bool)->(),
-    reovim_ui_comp_layers_adjust(layer_idx,raise,H));
+    reovim_ui_comp_layers_adjust(layer_idx,raise));
 entry!("ui_comp_put_grid",entry_ui_comp_put_grid,(grid:*mut Grid,row:i32,col:i32,height:i32,width:i32,valid:bool,on_top:bool)->bool,
-    reovim_ui_comp_put_grid(grid,row,col,height,width,valid,on_top,H));
-entry!("ui_comp_remove_grid",entry_ui_comp_remove_grid,(grid:*mut Grid)->(),reovim_ui_comp_remove_grid(grid,H));
-entry!("ui_comp_set_grid",entry_ui_comp_set_grid,(handle:i32)->bool,reovim_ui_comp_set_grid(handle,H));
+    reovim_ui_comp_put_grid(grid,row,col,height,width,valid,on_top));
+entry!("ui_comp_remove_grid",entry_ui_comp_remove_grid,(grid:*mut Grid)->(),reovim_ui_comp_remove_grid(grid));
+entry!("ui_comp_set_grid",entry_ui_comp_set_grid,(handle:i32)->bool,reovim_ui_comp_set_grid(handle));
 entry!("ui_comp_raise_grid",entry_ui_comp_raise_grid,(grid:*mut Grid,new_index:usize)->(),
-    reovim_ui_comp_raise_grid(grid,new_index,H));
+    reovim_ui_comp_raise_grid(grid,new_index));
 entry!("ui_comp_grid_cursor_goto",entry_ui_comp_grid_cursor_goto,(grid_handle:i64,r:i64,c:i64)->(),
-    reovim_ui_comp_grid_cursor_goto(grid_handle,r,c,H));
+    reovim_ui_comp_grid_cursor_goto(grid_handle,r,c));
 entry!("ui_comp_mouse_focus",entry_ui_comp_mouse_focus,(row:i32,col:i32)->*mut Grid,
-    reovim_ui_comp_mouse_focus(row,col,H));
+    reovim_ui_comp_mouse_focus(row,col));
 entry!("ui_comp_get_grid_at_coord",entry_ui_comp_get_grid_at_coord,(row:i32,col:i32)->*mut Grid,
-    reovim_ui_comp_get_grid_at_coord(row,col,H));
-entry!("ui_comp_compose_grid",entry_ui_comp_compose_grid,(grid:*mut Grid)->(),reovim_ui_comp_compose_grid(grid,H));
+    reovim_ui_comp_get_grid_at_coord(row,col));
+entry!("ui_comp_compose_grid",entry_ui_comp_compose_grid,(grid:*mut Grid)->(),reovim_ui_comp_compose_grid(grid));
 entry!("ui_comp_raw_line",entry_ui_comp_raw_line,(grid:i64,row:i64,startcol:i64,endcol:i64,clearcol:i64,
     clearattr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->(),
-    reovim_ui_comp_raw_line(grid,row,startcol,endcol,clearcol,clearattr,flags,chunk,attrs,H));
+    reovim_ui_comp_raw_line(grid,row,startcol,endcol,clearcol,clearattr,flags,chunk,attrs));
 entry!("ui_comp_set_screen_valid",entry_ui_comp_set_screen_valid,(valid:bool)->bool,
-    reovim_ui_comp_set_screen_valid(valid,H));
+    reovim_ui_comp_set_screen_valid(valid));
 entry!("ui_comp_msg_set_pos",entry_ui_comp_msg_set_pos,(grid:i64,row:i64,scrolled:bool,sep_char:ApiString,
     zindex:i64,compindex:i64)->(),
-    reovim_ui_comp_msg_set_pos(grid,row,scrolled,sep_char,zindex,compindex,H));
+    reovim_ui_comp_msg_set_pos(grid,row,scrolled,sep_char,zindex,compindex));
 entry!("ui_comp_grid_scroll",entry_ui_comp_grid_scroll,(grid:i64,top:i64,bot:i64,left:i64,right:i64,rows:i64,cols:i64)->(),
-    reovim_ui_comp_grid_scroll(grid,top,bot,left,right,rows,cols,H));
+    reovim_ui_comp_grid_scroll(grid,top,bot,left,right,rows,cols));
 entry!("ui_comp_grid_resize",entry_ui_comp_grid_resize,(grid:i64,width:i64,height:i64)->(),
-    reovim_ui_comp_grid_resize(grid,width,height,H));
+    reovim_ui_comp_grid_resize(grid,width,height));

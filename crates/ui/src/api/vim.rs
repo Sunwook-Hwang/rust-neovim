@@ -7,7 +7,6 @@ use super::{
     converter,
     helpers::{self, Host as HelpersHost},
 };
-use crate::grid::retired::reovim_grid_host;
 use crate::highlight::core::retired::reovim_highlight_core_host;
 use crate::script::lua_abi::reovim_lua_runtime_host;
 use crate::{
@@ -26,7 +25,7 @@ use crate::{
         state,
     },
     keycodes::{self, KeyHost},
-    screen::{self, ScreenHost},
+    screen::{self, Screen},
     upcalls as executor,
     value::{
         self,
@@ -214,8 +213,8 @@ pub mod vim_hf {
         (&raw const reovim_highlight_core_host)
     }
     #[inline(always)]
-    pub(crate) fn screen() -> *const ScreenHost {
-        (&raw const crate::screen::retired::reovim_screen_host)
+    pub(crate) fn screen() -> *const Screen {
+        &Screen
     }
     #[inline(always)]
     pub(crate) fn ns_win_bit() -> u64 {
@@ -266,8 +265,8 @@ pub mod vim_hf {
         })
     }
     #[inline(always)]
-    pub fn grids() -> *const crate::grid::controller::Host {
-        (&raw const reovim_grid_host)
+    pub fn grids() -> *const crate::grid::controller::GridCtl {
+        &crate::grid::controller::GridCtl
     }
     #[inline(always)]
     pub(crate) fn runtime_flags() -> [i32; 2] {
@@ -1145,7 +1144,7 @@ unsafe fn set_highlight_ns(h: &Host, ns: i64, err: *mut Error) {
         }
         *(*vim_hf::highlight_core()).ns_global().cast_mut() = ns as i32;
         hlcore::namespace::hl_check_ns(&*vim_hf::highlight_core());
-        screen::reovim_redraw_all_later(UPD_NOT_VALID, vim_hf::screen());
+        screen::reovim_redraw_all_later(UPD_NOT_VALID);
     }
 }
 unsafe fn set_highlight_ns_fast(h: &Host, ns: i64, _err: *mut Error) {
@@ -1747,10 +1746,7 @@ unsafe fn inspect_cell(
         if grid == (*pum_grid).handle as i64 {
             g = pum_grid;
         } else if grid > 1 {
-            let win = crate::grid::controller::abi::reovim_grid_get_win_by_grid_handle(
-                grid as i32,
-                vim_hf::grids(),
-            );
+            let win = crate::grid::controller::abi::reovim_grid_get_win_by_grid_handle(grid as i32);
             if win.is_null() {
                 invalid_integer(h, err, c"grid handle", grid);
                 return out;
@@ -1773,11 +1769,7 @@ unsafe fn inspect_cell(
             crate::api::helpers::helpers_hf::allocation(),
         )
         .cast::<u8>();
-        crate::grid::controller::abi::reovim_grid_schar_get(
-            text,
-            *(*g).chars.add(off),
-            vim_hf::grids(),
-        );
+        crate::grid::controller::abi::reovim_grid_schar_get(text, *(*g).chars.add(off));
         append(&mut out, string(cstring(text)));
         let attr = *(*g).attrs.add(off);
         append(
@@ -1815,7 +1807,7 @@ unsafe fn screenshot(_h: &Host, path: String) {
 }
 unsafe fn invalidate_glyphs(h: &Host) {
     unsafe {
-        crate::grid::controller::abi::reovim_grid_schar_cache_clear(vim_hf::grids());
+        crate::grid::controller::abi::reovim_grid_schar_cache_clear();
         *(*vim_hf::screen()).must_redraw() = CLEAR_REDRAW;
     }
 }
@@ -2304,7 +2296,7 @@ unsafe fn redraw_status(h: &Host, win: *mut c_void, opts: *mut RedrawOptions, fl
             .byte_add(crate::value::window::WIN_GRIDVIEW)
             .cast::<crate::grid::controller::View>();
         let row = (*view).row;
-        crate::grid::controller::abi::reovim_grid_win_grid_alloc(win, vim_hf::grids());
+        crate::grid::controller::abi::reovim_grid_win_grid_alloc(win);
         if read::<i32>(win, crate::value::window::WIN_LINES_VALID) == 0 || (*view).row != row {
             *flush = true;
         }
@@ -2362,11 +2354,11 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
                 UPD_NOT_VALID
             };
             if !win.is_null() {
-                screen::reovim_redraw_later(win, kind, vim_hf::screen());
+                screen::reovim_redraw_later(win, kind);
             } else if !buf.is_null() {
-                screen::reovim_redraw_buf_later(buf, kind, vim_hf::screen());
+                screen::reovim_redraw_buf_later(buf, kind);
             } else {
-                screen::reovim_redraw_all_later(kind, vim_hf::screen());
+                screen::reovim_redraw_all_later(kind);
             }
         }
         if has_range {
@@ -2397,7 +2389,7 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
                 end_raw.max(begin as i64).min(count as i64) as i32
             };
             if begin < end {
-                screen::reovim_redraw_buf_range_later(rbuf, 1 + begin, end, vim_hf::screen());
+                screen::reovim_redraw_buf_range_later(rbuf, 1 + begin, end);
             }
         }
         if has_valid || has_range {
@@ -2448,10 +2440,10 @@ unsafe fn redraw(h: &Host, opts: *mut RedrawOptions, err: *mut Error) {
         if (*opts).flush && !*vim_hf::command_preview() {
             s.validate_cursor(*w.current_win());
             s.update_topline(*w.current_win());
-            screen::reovim_update_screen(vim_hf::screen());
+            screen::reovim_update_screen();
         }
         if (*opts).cursor {
-            screen::reovim_setcursor_mayforce(cwin, true, vim_hf::screen());
+            screen::reovim_setcursor_mayforce(cwin, true);
             flush_ui = true;
         }
         if flush_ui {
@@ -2854,7 +2846,7 @@ unsafe fn eval_statusline(
             column.signs = signs.as_mut_ptr();
             column.fold = fold_info_screen(win, line);
             let mut fold = mem::zeroed();
-            screen::reovim_win_update_cursorline(win, &mut fold, vim_hf::screen());
+            screen::reovim_win_update_cursorline(win, &mut fold);
             column.sign_cursorline =
                 if crate::drawline::reovim_use_cursor_line_highlight(win, line, s.lines()) {
                     cursor_id

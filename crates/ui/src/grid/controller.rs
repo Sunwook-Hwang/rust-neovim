@@ -12,10 +12,9 @@ const CONFIG_OFFSETS: [usize; 10] = [356, 66, 388, 424, 392, 400, 428, 464, 432,
 const LINE_SIZE: usize = 16;
 const BORDER_HL: [i32; 2] = [68, 69];
 
-#[repr(C)]
-pub struct Host(pub u8);
+pub struct GridCtl;
 
-impl Host {
+impl GridCtl {
     #[inline(always)]
     pub(crate) fn size(&self) -> *mut usize {
         &raw mut crate::grid::retired::linebuf_size
@@ -155,7 +154,7 @@ fn index(sc: u32) -> u32 {
         sc >> 8
     }
 }
-pub(crate) unsafe fn schar_from_buf(buf: *const u8, len: usize, _h: &Host) -> u32 {
+pub(crate) unsafe fn schar_from_buf(buf: *const u8, len: usize, _h: &GridCtl) -> u32 {
     unsafe {
         assert!(len < 32);
         if len <= 4 {
@@ -173,7 +172,7 @@ pub(crate) unsafe fn schar_from_buf(buf: *const u8, len: usize, _h: &Host) -> u3
         }
     }
 }
-unsafe fn schar_from_str(p: *const u8, h: &Host) -> u32 {
+unsafe fn schar_from_str(p: *const u8, h: &GridCtl) -> u32 {
     unsafe {
         if p.is_null() {
             0
@@ -182,7 +181,7 @@ unsafe fn schar_from_str(p: *const u8, h: &Host) -> u32 {
         }
     }
 }
-pub(crate) unsafe fn schar_get_adv(out: *mut *mut u8, sc: u32, _h: &Host) -> usize {
+pub(crate) unsafe fn schar_get_adv(out: *mut *mut u8, sc: u32, _h: &GridCtl) -> usize {
     unsafe {
         let bytes = sc.to_ne_bytes();
         let p = if schar_high(sc) {
@@ -200,7 +199,7 @@ pub(crate) unsafe fn schar_get_adv(out: *mut *mut u8, sc: u32, _h: &Host) -> usi
         len
     }
 }
-unsafe fn schar_get(out: *mut u8, sc: u32, h: &Host) -> usize {
+unsafe fn schar_get(out: *mut u8, sc: u32, h: &GridCtl) -> usize {
     unsafe {
         let mut p = out;
         let len = schar_get_adv(&mut p, sc, h);
@@ -208,7 +207,7 @@ unsafe fn schar_get(out: *mut u8, sc: u32, h: &Host) -> usize {
         len
     }
 }
-pub(crate) unsafe fn schar_len(sc: u32, _h: &Host) -> usize {
+pub(crate) unsafe fn schar_len(sc: u32, _h: &GridCtl) -> usize {
     unsafe {
         if schar_high(sc) {
             crate::garray::string_len(super::retired::reovim_grid_glyph_at(index(sc)))
@@ -217,7 +216,7 @@ pub(crate) unsafe fn schar_len(sc: u32, _h: &Host) -> usize {
         }
     }
 }
-unsafe fn schar_get_first_byte(sc: u32, _h: &Host) -> i8 {
+unsafe fn schar_get_first_byte(sc: u32, _h: &GridCtl) -> i8 {
     unsafe {
         if schar_high(sc) {
             *super::retired::reovim_grid_glyph_at(index(sc)) as i8
@@ -234,10 +233,10 @@ pub fn schar_get_ascii(sc: u32) -> i8 {
         0
     }
 }
-unsafe fn schar_in_arabic_block(sc: u32, h: &Host) -> bool {
+unsafe fn schar_in_arabic_block(sc: u32, h: &GridCtl) -> bool {
     unsafe { (schar_get_first_byte(sc, h) as u8 & 254) == 216 }
 }
-unsafe fn glyph_with<T>(sc: u32, _h: &Host, f: impl FnOnce(*const u8) -> T) -> T {
+unsafe fn glyph_with<T>(sc: u32, _h: &GridCtl, f: impl FnOnce(*const u8) -> T) -> T {
     unsafe {
         if schar_high(sc) {
             f(super::retired::reovim_grid_glyph_at(index(sc)))
@@ -248,10 +247,10 @@ unsafe fn glyph_with<T>(sc: u32, _h: &Host, f: impl FnOnce(*const u8) -> T) -> T
         }
     }
 }
-pub(crate) unsafe fn schar_get_first_codepoint(sc: u32, h: &Host) -> i32 {
+pub(crate) unsafe fn schar_get_first_codepoint(sc: u32, h: &GridCtl) -> i32 {
     unsafe { glyph_with(sc, h, |p| crate::utf8::reovim_utf_ptr2char(p)) }
 }
-unsafe fn schar_get_first_two_codepoints(sc: u32, c0: *mut i32, c1: *mut i32, h: &Host) {
+unsafe fn schar_get_first_two_codepoints(sc: u32, c0: *mut i32, c1: *mut i32, h: &GridCtl) {
     unsafe {
         glyph_with(sc, h, |p| {
             *c0 = crate::utf8::reovim_utf_ptr2char(p);
@@ -264,7 +263,7 @@ unsafe fn schar_get_first_two_codepoints(sc: u32, c0: *mut i32, c1: *mut i32, h:
         });
     }
 }
-pub(crate) unsafe fn schar_from_char(mut c: i32, h: &Host) -> u32 {
+pub(crate) unsafe fn schar_from_char(mut c: i32, h: &GridCtl) -> u32 {
     unsafe {
         if c >= 0x200000 {
             c = 0xfffd;
@@ -274,7 +273,7 @@ pub(crate) unsafe fn schar_from_char(mut c: i32, h: &Host) -> u32 {
         schar_from_buf(b.as_ptr(), len as usize, h)
     }
 }
-unsafe fn schar_cache_clear(h: &Host) {
+unsafe fn schar_cache_clear(h: &GridCtl) {
     unsafe {
         crate::decoration::reovim_decor_check_invalid_glyphs();
         super::retired::reovim_grid_glyph_clear();
@@ -283,7 +282,7 @@ unsafe fn schar_cache_clear(h: &Host) {
         }
     }
 }
-unsafe fn schar_cache_clear_if_full(h: &Host) -> bool {
+unsafe fn schar_cache_clear_if_full(h: &GridCtl) -> bool {
     unsafe {
         if super::retired::reovim_grid_glyph_count() > 1 << 21 {
             schar_cache_clear(h);
@@ -327,7 +326,7 @@ unsafe fn grid_getchar(g: *mut Grid, row: i32, col: i32, attr: *mut i32) -> u32 
         *(*g).chars.add(off)
     }
 }
-unsafe fn screengrid_line_start(g: *mut Grid, row: i32, col: i32, h: &Host) {
+unsafe fn screengrid_line_start(g: *mut Grid, row: i32, col: i32, h: &GridCtl) {
     unsafe {
         *h.max() = (*g).cols;
         assert!((*h.grid()).is_null());
@@ -349,14 +348,14 @@ unsafe fn screengrid_line_start(g: *mut Grid, row: i32, col: i32, h: &Host) {
         }
     }
 }
-unsafe fn grid_line_start(v: *mut View, mut row: i32, h: &Host) {
+unsafe fn grid_line_start(v: *mut View, mut row: i32, h: &GridCtl) {
     unsafe {
         let mut col = 0;
         let g = grid_adjust(v, &mut row, &mut col);
         screengrid_line_start(g, row, col, h);
     }
 }
-unsafe fn grid_line_getchar(mut col: i32, attr: *mut i32, h: &Host) -> u32 {
+unsafe fn grid_line_getchar(mut col: i32, attr: *mut i32, h: &GridCtl) -> u32 {
     unsafe {
         if col < *h.max() {
             col += *h.col();
@@ -371,7 +370,7 @@ unsafe fn grid_line_getchar(mut col: i32, attr: *mut i32, h: &Host) -> u32 {
         }
     }
 }
-unsafe fn grid_line_put_schar(col: i32, sc: u32, attr: i32, h: &Host) {
+unsafe fn grid_line_put_schar(col: i32, sc: u32, attr: i32, h: &GridCtl) {
     unsafe {
         assert!(!(*h.grid()).is_null());
         if col >= *h.max() {
@@ -384,7 +383,7 @@ unsafe fn grid_line_put_schar(col: i32, sc: u32, attr: i32, h: &Host) {
         *h.last() = (*h.last()).max(col + 1);
     }
 }
-unsafe fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr: i32, h: &Host) -> i32 {
+unsafe fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr: i32, h: &GridCtl) -> i32 {
     unsafe {
         end = end.min(*h.max());
         if start >= end {
@@ -399,7 +398,7 @@ unsafe fn grid_line_fill(start: i32, mut end: i32, sc: u32, attr: i32, h: &Host)
         end
     }
 }
-unsafe fn grid_line_clear_end(start: i32, end: i32, bg: i32, clear: i32, h: &Host) {
+unsafe fn grid_line_clear_end(start: i32, end: i32, bg: i32, clear: i32, h: &GridCtl) {
     unsafe {
         if *h.first() > start {
             *h.first() = start;
@@ -410,7 +409,7 @@ unsafe fn grid_line_clear_end(start: i32, end: i32, bg: i32, clear: i32, h: &Hos
         *h.clear_attr() = clear;
     }
 }
-unsafe fn grid_line_cursor_goto(col: i32, h: &Host) {
+unsafe fn grid_line_cursor_goto(col: i32, h: &GridCtl) {
     unsafe {
         crate::ui::reovim_ui_grid_cursor_goto((**h.grid()).handle, *h.row(), col, h.ui());
     }
@@ -420,7 +419,7 @@ pub(crate) unsafe fn linebuf_mirror(
     last: *mut i32,
     clear: *mut i32,
     width: i32,
-    h: &Host,
+    h: &GridCtl,
 ) {
     unsafe {
         let f = *first;
@@ -467,7 +466,7 @@ pub(crate) unsafe fn linebuf_mirror(
         *last = width - l;
     }
 }
-unsafe fn grid_line_mirror(width: i32, h: &Host) {
+unsafe fn grid_line_mirror(width: i32, h: &GridCtl) {
     unsafe {
         *h.clear() = (*h.last()).max(*h.clear());
         if *h.first() >= *h.clear() {
@@ -477,7 +476,7 @@ unsafe fn grid_line_mirror(width: i32, h: &Host) {
         *h.flags() |= SLF_RIGHTLEFT;
     }
 }
-unsafe fn grid_free(g: *mut Grid, h: &Host) {
+unsafe fn grid_free(g: *mut Grid, h: &GridCtl) {
     unsafe {
         free(h, (*g).chars.cast());
         free(h, (*g).attrs.cast());
@@ -489,7 +488,7 @@ unsafe fn grid_free(g: *mut Grid, h: &Host) {
         (*g).line_offset = ptr::null_mut();
     }
 }
-unsafe fn grid_alloc(g: *mut Grid, rows: i32, cols: i32, copy: bool, valid: bool, h: &Host) {
+unsafe fn grid_alloc(g: *mut Grid, rows: i32, cols: i32, copy: bool, valid: bool, h: &GridCtl) {
     unsafe {
         assert!(rows >= 0 && cols >= 0);
         let mut n = ptr::read(g);
@@ -545,7 +544,7 @@ unsafe fn scroll_lines(
     col: i32,
     width: i32,
     insert: bool,
-    _h: &Host,
+    _h: &GridCtl,
 ) {
     unsafe {
         if count <= 0 {
@@ -606,7 +605,7 @@ unsafe fn grid_ins_lines(
     end: i32,
     col: i32,
     width: i32,
-    h: &Host,
+    h: &GridCtl,
 ) {
     unsafe {
         scroll_lines(g, row, count, end, col, width, true, h);
@@ -619,14 +618,14 @@ unsafe fn grid_del_lines(
     end: i32,
     col: i32,
     width: i32,
-    h: &Host,
+    h: &GridCtl,
 ) {
     unsafe {
         scroll_lines(g, row, count, end, col, width, false, h);
     }
 }
 #[inline(always)]
-unsafe fn combine(a: i32, b: i32, h: &Host) -> i32 {
+unsafe fn combine(a: i32, b: i32, h: &GridCtl) -> i32 {
     if a == 0 {
         b
     } else if b == 0 {
@@ -647,7 +646,7 @@ unsafe fn grid_put_linebuf(
     mut clear_attr: i32,
     mut last_vcol: i32,
     flags: i32,
-    h: &Host,
+    h: &GridCtl,
 ) {
     unsafe {
         debug_assert!(row >= 0 && row < (*g).rows);
@@ -827,7 +826,7 @@ unsafe fn grid_put_linebuf(
         }
     }
 }
-unsafe fn grid_line_flush(h: &Host) {
+unsafe fn grid_line_flush(h: &GridCtl) {
     unsafe {
         let g = *h.grid();
         *h.grid() = ptr::null_mut();
@@ -851,7 +850,7 @@ unsafe fn grid_line_flush(h: &Host) {
         );
     }
 }
-unsafe fn grid_line_flush_if_valid_row(h: &Host) {
+unsafe fn grid_line_flush_if_valid_row(h: &GridCtl) {
     unsafe {
         if *h.row() < 0 || *h.row() >= (**h.grid()).rows {
             if *h.debug() & RDB_INVALID != 0 {
@@ -871,7 +870,7 @@ unsafe fn grid_clear(
     start_col: i32,
     mut end_col: i32,
     attr: i32,
-    h: &Host,
+    h: &GridCtl,
 ) {
     unsafe {
         for row in start_row..end_row {
@@ -888,7 +887,7 @@ unsafe fn grid_clear(
 }
 #[path = "abi.rs"]
 pub mod abi;
-pub(crate) unsafe fn schar_cells(sc: u32, h: &Host) -> i32 {
+pub(crate) unsafe fn schar_cells(sc: u32, h: &GridCtl) -> i32 {
     unsafe {
         if schar_get_ascii(sc) != 0 || sc == 0 {
             return 1;
@@ -900,7 +899,7 @@ pub(crate) unsafe fn schar_cells(sc: u32, h: &Host) -> i32 {
         })
     }
 }
-unsafe fn grid_assign_handle(g: *mut Grid, h: &Host) {
+unsafe fn grid_assign_handle(g: *mut Grid, h: &GridCtl) {
     unsafe {
         if (*g).handle == 0 {
             *h.last_handle() += 1;
@@ -908,7 +907,7 @@ unsafe fn grid_assign_handle(g: *mut Grid, h: &Host) {
         }
     }
 }
-unsafe fn cluster(p: *const u8, len: i32, bounded: bool, h: &Host) -> i32 {
+unsafe fn cluster(p: *const u8, len: i32, bounded: bool, h: &GridCtl) -> i32 {
     unsafe {
         crate::grapheme::reovim_cluster_len(
             p,
@@ -919,7 +918,7 @@ unsafe fn cluster(p: *const u8, len: i32, bounded: bool, h: &Host) -> i32 {
         )
     }
 }
-unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: &Host) -> i32 {
+unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: &GridCtl) -> i32 {
     unsafe {
         assert!(!(*h.grid()).is_null());
         let start = col;
@@ -990,7 +989,7 @@ unsafe fn grid_line_puts(mut col: i32, text: *const u8, len: i32, attr: i32, h: 
         col - start
     }
 }
-unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &Host) {
+unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &GridCtl) {
     unsafe {
         // SAFETY: the caller passes `cols` linebuf cells starting at `buf`.
         let cells = core::slice::from_raw_parts(buf, cols.max(0) as usize);
@@ -1076,7 +1075,7 @@ unsafe fn line_do_arabic_shape(buf: *mut u32, cols: i32, h: &Host) {
 unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(off).cast() }
 }
-unsafe fn win_grid_alloc(w: *mut c_void, h: &Host) {
+unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
     unsafe {
         let o = &WIN_OFFSETS;
         let v = field::<View>(w, o[0]);
@@ -1129,7 +1128,7 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &Host) {
         }
     }
 }
-pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, h: &Host) -> *mut c_void {
+pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, h: &GridCtl) -> *mut c_void {
     unsafe {
         let wh = &*h.windows();
         let mut w = *wh.first_win();
@@ -1142,7 +1141,7 @@ pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, h: &Host) -> *mut c_voi
         ptr::null_mut()
     }
 }
-unsafe fn grid_free_all_mem(h: &Host) {
+unsafe fn grid_free_all_mem(h: &GridCtl) {
     unsafe {
         grid_free(h.default(), h);
         grid_free(h.message_grid(), h);
@@ -1155,7 +1154,7 @@ unsafe fn grid_free_all_mem(h: &Host) {
         super::retired::reovim_grid_glyph_destroy();
     }
 }
-unsafe fn get_bordertext_col(total: i32, width: i32, align: i32, _h: &Host) -> i32 {
+unsafe fn get_bordertext_col(total: i32, width: i32, align: i32, _h: &GridCtl) -> i32 {
     match align {
         0 => 1,
         1 => ((total - width) / 2 + 1).max(1),
@@ -1163,7 +1162,7 @@ unsafe fn get_bordertext_col(total: i32, width: i32, align: i32, _h: &Host) -> i
         _ => unreachable!(),
     }
 }
-unsafe fn string_cells(p: *const u8, h: &Host) -> i32 {
+unsafe fn string_cells(p: *const u8, h: &GridCtl) -> i32 {
     unsafe {
         let o = &*h.options();
         let w = crate::value::mbyte::retired::reovim_width_options();
@@ -1185,7 +1184,7 @@ unsafe fn grid_draw_bordertext(
     hl: *const i32,
     bt: i32,
     mut overflow: i32,
-    h: &Host,
+    h: &GridCtl,
 ) {
     unsafe {
         let default = *hl.offset(BORDER_HL[if bt == 0 { 0 } else { 1 }] as isize);
@@ -1238,7 +1237,7 @@ unsafe fn grid_draw_border(
     mut adj: *mut i32,
     winbl: i32,
     mut hl: *mut i32,
-    h: &Host,
+    h: &GridCtl,
 ) {
     unsafe {
         let o = &CONFIG_OFFSETS;
@@ -1318,13 +1317,13 @@ unsafe fn grid_draw_border(
     }
 }
 
-unsafe fn malloc(h: &Host, n: usize) -> *mut c_void {
+unsafe fn malloc(h: &GridCtl, n: usize) -> *mut c_void {
     unsafe { crate::allocation::reovim_xmalloc(n, h.allocation()) }
 }
-unsafe fn free(h: &Host, p: *mut c_void) {
+unsafe fn free(h: &GridCtl, p: *mut c_void) {
     unsafe { crate::allocation::reovim_xfree(p, h.allocation()) }
 }
-unsafe fn calloc(h: &Host, n: usize, size: usize) -> *mut c_void {
+unsafe fn calloc(h: &GridCtl, n: usize, size: usize) -> *mut c_void {
     unsafe { crate::allocation::reovim_xcalloc(n, size, h.allocation()) }
 }
 
@@ -1339,7 +1338,7 @@ pub unsafe fn api_schar<T>(p: *const u8, firstc: *mut i32, _host: *const T) -> u
             *firstc = i32::from(*p);
             return u32::from(*p);
         }
-        let h = &crate::grid::retired::reovim_grid_host;
+        let h = &GridCtl;
         let breaks = crate::grapheme::utf8proc_grapheme_break_stateful;
         let arabic = *h.arabic() != 0 && *h.bidi() == 0;
         crate::render::ptr2schar(

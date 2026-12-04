@@ -2,8 +2,8 @@
 use super::*;
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_from_char(c: i32, host: *const Host) -> u32 {
-    unsafe { schar_from_char(c, &*host) }
+pub unsafe extern "C" fn reovim_grid_schar_from_char(c: i32) -> u32 {
+    unsafe { schar_from_char(c, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -14,9 +14,8 @@ pub unsafe extern "C" fn reovim_grid_grid_del_lines(
     end: i32,
     col: i32,
     width: i32,
-    host: *const Host,
 ) {
-    unsafe { grid_del_lines(grid, row, line_count, end, col, width, &*host) }
+    unsafe { grid_del_lines(grid, row, line_count, end, col, width, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -27,14 +26,13 @@ pub unsafe extern "C" fn reovim_grid_grid_ins_lines(
     end: i32,
     col: i32,
     width: i32,
-    host: *const Host,
 ) {
-    unsafe { grid_ins_lines(grid, row, line_count, end, col, width, &*host) }
+    unsafe { grid_ins_lines(grid, row, line_count, end, col, width, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_free(grid: *mut Grid, host: *const Host) {
-    unsafe { grid_free(grid, &*host) }
+pub unsafe extern "C" fn reovim_grid_grid_free(grid: *mut Grid) {
+    unsafe { grid_free(grid, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -44,9 +42,8 @@ pub unsafe extern "C" fn reovim_grid_grid_alloc(
     columns: i32,
     copy: bool,
     valid: bool,
-    host: *const Host,
 ) {
-    unsafe { grid_alloc(grid, rows, columns, copy, valid, &*host) }
+    unsafe { grid_alloc(grid, rows, columns, copy, valid, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -61,7 +58,6 @@ pub unsafe extern "C" fn reovim_grid_grid_put_linebuf(
     clear_attr: i32,
     last_vcol: i32,
     flags: i32,
-    host: *const Host,
 ) {
     unsafe {
         grid_put_linebuf(
@@ -75,7 +71,7 @@ pub unsafe extern "C" fn reovim_grid_grid_put_linebuf(
             clear_attr,
             last_vcol,
             flags,
-            &*host,
+            &GridCtl,
         )
     }
 }
@@ -88,19 +84,18 @@ pub unsafe extern "C" fn reovim_grid_grid_clear(
     start_col: i32,
     end_col: i32,
     attr: i32,
-    host: *const Host,
 ) {
-    unsafe { grid_clear(grid, start_row, end_row, start_col, end_col, attr, &*host) }
+    unsafe { grid_clear(grid, start_row, end_row, start_col, end_col, attr, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_line_flush_if_valid_row(host: *const Host) {
-    unsafe { grid_line_flush_if_valid_row(&*host) }
+pub unsafe extern "C" fn reovim_grid_grid_line_flush_if_valid_row() {
+    unsafe { grid_line_flush_if_valid_row(&GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_line_flush(host: *const Host) {
-    unsafe { grid_line_flush(&*host) }
+pub unsafe extern "C" fn reovim_grid_grid_line_flush() {
+    unsafe { grid_line_flush(&GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -109,19 +104,18 @@ pub unsafe extern "C" fn reovim_grid_linebuf_mirror(
     lastp: *mut i32,
     clearp: *mut i32,
     width: i32,
-    host: *const Host,
 ) {
-    unsafe { linebuf_mirror(firstp, lastp, clearp, width, &*host) }
+    unsafe { linebuf_mirror(firstp, lastp, clearp, width, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_line_mirror(width: i32, host: *const Host) {
-    unsafe { grid_line_mirror(width, &*host) }
+pub unsafe extern "C" fn reovim_grid_grid_line_mirror(width: i32) {
+    unsafe { grid_line_mirror(width, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_line_cursor_goto(col: i32, host: *const Host) {
-    unsafe { grid_line_cursor_goto(col, &*host) }
+pub unsafe extern "C" fn reovim_grid_grid_line_cursor_goto(col: i32) {
+    unsafe { grid_line_cursor_goto(col, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -130,9 +124,8 @@ pub unsafe extern "C" fn reovim_grid_grid_line_clear_end(
     end_col: i32,
     bg_attr: i32,
     clear_attr: i32,
-    host: *const Host,
 ) {
-    unsafe { grid_line_clear_end(start_col, end_col, bg_attr, clear_attr, &*host) }
+    unsafe { grid_line_clear_end(start_col, end_col, bg_attr, clear_attr, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -141,43 +134,28 @@ pub unsafe extern "C" fn reovim_grid_grid_line_fill(
     end_col: i32,
     sc: u32,
     attr: i32,
-    host: *const Host,
 ) -> i32 {
-    unsafe { grid_line_fill(start_col, end_col, sc, attr, &*host) }
+    unsafe { grid_line_fill(start_col, end_col, sc, attr, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_line_put_schar(
-    col: i32,
-    schar: u32,
-    attr: i32,
-    host: *const Host,
-) {
-    unsafe { grid_line_put_schar(col, schar, attr, &*host) }
+pub unsafe extern "C" fn reovim_grid_grid_line_put_schar(col: i32, schar: u32, attr: i32) {
+    unsafe { grid_line_put_schar(col, schar, attr, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_line_getchar(
-    col: i32,
-    attr: *mut i32,
-    host: *const Host,
-) -> u32 {
-    unsafe { grid_line_getchar(col, attr, &*host) }
+pub unsafe extern "C" fn reovim_grid_grid_line_getchar(col: i32, attr: *mut i32) -> u32 {
+    unsafe { grid_line_getchar(col, attr, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_screengrid_line_start(
-    grid: *mut Grid,
-    row: i32,
-    col: i32,
-    host: *const Host,
-) {
-    unsafe { screengrid_line_start(grid, row, col, &*host) }
+pub unsafe extern "C" fn reovim_grid_screengrid_line_start(grid: *mut Grid, row: i32, col: i32) {
+    unsafe { screengrid_line_start(grid, row, col, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_line_start(view: *mut View, row: i32, host: *const Host) {
-    unsafe { grid_line_start(view, row, &*host) }
+pub unsafe extern "C" fn reovim_grid_grid_line_start(view: *mut View, row: i32) {
+    unsafe { grid_line_start(view, row, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -186,13 +164,12 @@ pub unsafe extern "C" fn reovim_grid_grid_getchar(
     row: i32,
     col: i32,
     attrp: *mut i32,
-    _host: *const Host,
 ) -> u32 {
     unsafe { grid_getchar(grid, row, col, attrp) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_invalidate(grid: *mut Grid, _host: *const Host) {
+pub unsafe extern "C" fn reovim_grid_grid_invalidate(grid: *mut Grid) {
     unsafe { grid_invalidate(grid) }
 }
 /// # Safety
@@ -202,71 +179,58 @@ pub unsafe extern "C" fn reovim_grid_grid_clear_line(
     off: usize,
     width: i32,
     valid: bool,
-    _host: *const Host,
 ) {
     unsafe { grid_clear_line(grid, off, width, valid) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_get_ascii(sc: u32, _host: *const Host) -> i8 {
+pub unsafe extern "C" fn reovim_grid_schar_get_ascii(sc: u32) -> i8 {
     schar_get_ascii(sc)
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_get_first_codepoint(sc: u32, host: *const Host) -> i32 {
-    unsafe { schar_get_first_codepoint(sc, &*host) }
+pub unsafe extern "C" fn reovim_grid_schar_get_first_codepoint(sc: u32) -> i32 {
+    unsafe { schar_get_first_codepoint(sc, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_len(sc: u32, host: *const Host) -> usize {
-    unsafe { schar_len(sc, &*host) }
+pub unsafe extern "C" fn reovim_grid_schar_len(sc: u32) -> usize {
+    unsafe { schar_len(sc, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_get_adv(
-    buf_out: *mut *mut u8,
-    sc: u32,
-    host: *const Host,
-) -> usize {
-    unsafe { schar_get_adv(buf_out, sc, &*host) }
+pub unsafe extern "C" fn reovim_grid_schar_get_adv(buf_out: *mut *mut u8, sc: u32) -> usize {
+    unsafe { schar_get_adv(buf_out, sc, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_get(
-    buf_out: *mut u8,
-    sc: u32,
-    host: *const Host,
-) -> usize {
-    unsafe { schar_get(buf_out, sc, &*host) }
+pub unsafe extern "C" fn reovim_grid_schar_get(buf_out: *mut u8, sc: u32) -> usize {
+    unsafe { schar_get(buf_out, sc, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_high(sc: u32, _host: *const Host) -> bool {
+pub unsafe extern "C" fn reovim_grid_schar_high(sc: u32) -> bool {
     schar_high(sc)
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_cache_clear(host: *const Host) {
-    unsafe { schar_cache_clear(&*host) }
+pub unsafe extern "C" fn reovim_grid_schar_cache_clear() {
+    unsafe { schar_cache_clear(&GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_cache_clear_if_full(host: *const Host) -> bool {
-    unsafe { schar_cache_clear_if_full(&*host) }
+pub unsafe extern "C" fn reovim_grid_schar_cache_clear_if_full() -> bool {
+    unsafe { schar_cache_clear_if_full(&GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_from_buf(
-    buf: *const u8,
-    len: usize,
-    host: *const Host,
-) -> u32 {
-    unsafe { schar_from_buf(buf, len, &*host) }
+pub unsafe extern "C" fn reovim_grid_schar_from_buf(buf: *const u8, len: usize) -> u32 {
+    unsafe { schar_from_buf(buf, len, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_from_str(str: *const u8, host: *const Host) -> u32 {
-    unsafe { schar_from_str(str, &*host) }
+pub unsafe extern "C" fn reovim_grid_schar_from_str(str: *const u8) -> u32 {
+    unsafe { schar_from_str(str, &GridCtl) }
 }
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
@@ -274,15 +238,14 @@ pub unsafe extern "C" fn reovim_grid_grid_adjust(
     grid: *mut View,
     row_off: *mut i32,
     col_off: *mut i32,
-    _host: *const Host,
 ) -> *mut Grid {
     unsafe { grid_adjust(grid, row_off, col_off) }
 }
 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_assign_handle(grid: *mut Grid, host: *const Host) {
-    unsafe { grid_assign_handle(grid, &*host) }
+pub unsafe extern "C" fn reovim_grid_grid_assign_handle(grid: *mut Grid) {
+    unsafe { grid_assign_handle(grid, &GridCtl) }
 }
 
 /// # Safety
@@ -292,34 +255,26 @@ pub unsafe extern "C" fn reovim_grid_grid_line_puts(
     text: *const u8,
     textlen: i32,
     attr: i32,
-    host: *const Host,
 ) -> i32 {
-    unsafe { grid_line_puts(col, text, textlen, attr, &*host) }
+    unsafe { grid_line_puts(col, text, textlen, attr, &GridCtl) }
 }
 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_line_do_arabic_shape(
-    buf: *mut u32,
-    cols: i32,
-    host: *const Host,
-) {
-    unsafe { line_do_arabic_shape(buf, cols, &*host) }
+pub unsafe extern "C" fn reovim_grid_line_do_arabic_shape(buf: *mut u32, cols: i32) {
+    unsafe { line_do_arabic_shape(buf, cols, &GridCtl) }
 }
 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_schar_cells(sc: u32, host: *const Host) -> i32 {
-    unsafe { schar_cells(sc, &*host) }
+pub unsafe extern "C" fn reovim_grid_schar_cells(sc: u32) -> i32 {
+    unsafe { schar_cells(sc, &GridCtl) }
 }
 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_get_win_by_grid_handle(
-    handle: i32,
-    host: *const Host,
-) -> *mut c_void {
-    unsafe { get_win_by_grid_handle(handle, &*host) }
+pub unsafe extern "C" fn reovim_grid_get_win_by_grid_handle(handle: i32) -> *mut c_void {
+    unsafe { get_win_by_grid_handle(handle, &GridCtl) }
 }
 
 /// # Safety
@@ -330,27 +285,26 @@ pub unsafe extern "C" fn reovim_grid_grid_draw_border(
     adj: *mut i32,
     winbl: i32,
     hl_attr: *mut i32,
-    host: *const Host,
 ) {
-    unsafe { grid_draw_border(grid, config, adj, winbl, hl_attr, &*host) }
+    unsafe { grid_draw_border(grid, config, adj, winbl, hl_attr, &GridCtl) }
 }
 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_win_grid_alloc(wp: *mut c_void, host: *const Host) {
-    unsafe { win_grid_alloc(wp, &*host) }
+pub unsafe extern "C" fn reovim_grid_win_grid_alloc(wp: *mut c_void) {
+    unsafe { win_grid_alloc(wp, &GridCtl) }
 }
 
 /// # Safety
 /// Arguments and state obey the corresponding Native grid contract.
-pub unsafe extern "C" fn reovim_grid_grid_free_all_mem(host: *const Host) {
-    unsafe { grid_free_all_mem(&*host) }
+pub unsafe extern "C" fn reovim_grid_grid_free_all_mem() {
+    unsafe { grid_free_all_mem(&GridCtl) }
 }
 
 pub(crate) mod direct {
     use super::reovim_grid_schar_get_adv;
 
     pub(crate) unsafe fn schar_get_adv(buf_out: *mut *mut u8, sc: u32) -> usize {
-        unsafe { reovim_grid_schar_get_adv(buf_out, sc, crate::host_tables::grid()) }
+        unsafe { reovim_grid_schar_get_adv(buf_out, sc) }
     }
 }

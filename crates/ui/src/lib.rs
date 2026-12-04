@@ -34,18 +34,6 @@ pub mod host_tables {
         (&raw const crate::ui::retired::reovim_ui_host).cast()
     }
 
-    pub unsafe fn compositor() -> *const crate::compositor::CompositorHost {
-        (&raw const crate::compositor::retired::reovim_compositor_host).cast()
-    }
-
-    pub unsafe fn grid() -> *const crate::grid::controller::Host {
-        &raw const crate::grid::retired::reovim_grid_host
-    }
-
-    pub unsafe fn screen() -> *const crate::screen::ScreenHost {
-        (&raw const crate::screen::retired::reovim_screen_host).cast()
-    }
-
     pub unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
         &raw const crate::syntax::reovim_syntax_host
     }

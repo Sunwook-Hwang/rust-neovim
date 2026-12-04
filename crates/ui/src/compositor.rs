@@ -11,10 +11,9 @@ pub struct Layers {
     pub capacity: usize,
     pub items: *mut *mut Grid,
 }
-#[repr(C)]
-pub struct CompositorHost(pub u8);
+pub struct Compositor;
 
-impl CompositorHost {
+impl Compositor {
     #[inline(always)]
     pub(crate) fn windows(&self) -> *const WindowHost {
         &raw const crate::value::window::reovim_window_host
@@ -111,21 +110,17 @@ impl CompositorHost {
     pub(crate) fn groups(&self) -> *const crate::highlight_group::GroupHost {
         &raw const crate::highlight_group::retired::reovim_highlight_group_host
     }
-    #[inline(always)]
-    pub(crate) fn grids(&self) -> *const crate::grid::controller::Host {
-        &raw const crate::grid::retired::reovim_grid_host
-    }
 }
-unsafe fn layer(h: &CompositorHost, i: usize) -> *mut Grid {
+unsafe fn layer(h: &Compositor, i: usize) -> *mut Grid {
     unsafe { *(*h.layers()).items.add(i) }
 }
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
 }
-unsafe fn should_draw(h: &CompositorHost) -> bool {
+unsafe fn should_draw(h: &Compositor) -> bool {
     unsafe { *h.composed_uis() != 0 && *h.screen_valid() }
 }
-unsafe fn set_grid(h: &CompositorHost, handle: i32) -> bool {
+unsafe fn set_grid(h: &Compositor, handle: i32) -> bool {
     unsafe {
         if (**h.current()).handle == handle {
             return true;
@@ -140,7 +135,7 @@ unsafe fn set_grid(h: &CompositorHost, handle: i32) -> bool {
         false
     }
 }
-unsafe fn debug_delay(h: &CompositorHost, lines: i64) {
+unsafe fn debug_delay(h: &Compositor, lines: i64) {
     unsafe {
         retired::ui_call_flush();
         crate::os_time::entry_os_sleep(
@@ -149,7 +144,7 @@ unsafe fn debug_delay(h: &CompositorHost, lines: i64) {
     }
 }
 unsafe fn compose_debug(
-    h: &CompositorHost,
+    h: &Compositor,
     start_row: i64,
     end_row: i64,
     start: i64,
@@ -187,7 +182,7 @@ unsafe fn compose_debug(
         }
     }
 }
-unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut flags: i32) {
+unsafe fn compose_line(h: &Compositor, row: i64, start: i64, end: i64, mut flags: i32) {
     unsafe {
         let mut start = start.max(0);
         let mut end = end;
@@ -326,7 +321,7 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
         );
     }
 }
-unsafe fn compose_area(h: &CompositorHost, start_row: i64, end_row: i64, start: i64, end: i64) {
+unsafe fn compose_area(h: &Compositor, start_row: i64, end_row: i64, start: i64, end: i64) {
     unsafe {
         compose_debug(
             h,
@@ -349,7 +344,7 @@ unsafe fn compose_area(h: &CompositorHost, start_row: i64, end_row: i64, start: 
         }
     }
 }
-unsafe fn compose_grid(h: &CompositorHost, grid: *mut Grid) {
+unsafe fn compose_grid(h: &Compositor, grid: *mut Grid) {
     unsafe {
         if should_draw(h) {
             compose_area(
@@ -362,14 +357,14 @@ unsafe fn compose_grid(h: &CompositorHost, grid: *mut Grid) {
         }
     }
 }
-unsafe fn covered_above(h: &CompositorHost, row: i32) -> bool {
+unsafe fn covered_above(h: &Compositor, row: i32) -> bool {
     unsafe {
         let above_message = layer(h, (*h.layers()).size - 1) == h.message_grid()
             && row < *h.message_row() - i32::from(*h.message_scrolled());
         (*h.layers()).size - usize::from(above_message) > (**h.current()).comp_index + 1
     }
 }
-unsafe fn raise_grid(h: &CompositorHost, grid: *mut Grid, index: usize) {
+unsafe fn raise_grid(h: &Compositor, grid: *mut Grid, index: usize) {
     unsafe {
         let old = (*grid).comp_index;
         for i in old..index {
@@ -396,19 +391,19 @@ unsafe fn raise_grid(h: &CompositorHost, grid: *mut Grid, index: usize) {
 macro_rules! export {
     ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
-        /// Host references live native compositor state; arguments obey the native UI contract.
+        /// Native compositor state is live; arguments obey the native UI contract.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty,)* host: *const CompositorHost) -> $ret {
-            unsafe { let $h = &*host; $body }
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { let $h = &Compositor; $body }
         }
     };
 }
 macro_rules! internal {
     ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
-        /// Host references live native compositor state; arguments obey the native UI contract.
-        pub unsafe extern "C" fn $name($($arg: $ty,)* host: *const CompositorHost) -> $ret {
-            unsafe { let $h = &*host; $body }
+        /// Native compositor state is live; arguments obey the native UI contract.
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { let $h = &Compositor; $body }
         }
     };
 }
@@ -567,7 +562,7 @@ internal!(reovim_ui_comp_msg_set_pos, (_grid: i64, row: i64, scrolled: bool, sep
     (*h.message_grid()).pending_comp_index_update = true; (*h.message_grid()).comp_row = row as i32;
     if scrolled && row > 0 {
         *h.separator_row() = row as i32 - 1;
-        if !separator.data.is_null() { *h.separator_char() = crate::grid::controller::schar_from_buf(separator.data, separator.size, &*h.grids()); }
+        if !separator.data.is_null() { *h.separator_char() = crate::grid::controller::schar_from_buf(separator.data, separator.size, &crate::grid::controller::GridCtl); }
     } else { *h.separator_row() = -1; }
     if row > *h.message_row() as i64 && should_draw(h) {
         compose_area(h, (*h.message_row() - 1).max(0) as i64, row, 0, (*h.default_grid()).cols as i64);
@@ -663,12 +658,9 @@ export!(reovim_ui_comp_attach, (ui:*mut RemoteUi) -> (), h, { *h.composed_uis()+
 export!(reovim_ui_comp_should_draw, () -> bool, h, { should_draw(h) });
 /// # Safety
 /// Hosts reference live compositor and group storage.
-pub unsafe extern "C" fn reovim_ui_comp_syn_init(
-    groups: *const crate::highlight_group::GroupHost,
-    host: *const CompositorHost,
-) {
+pub unsafe extern "C" fn reovim_ui_comp_syn_init(groups: *const crate::highlight_group::GroupHost) {
     unsafe {
-        let h = &*host;
+        let h = &Compositor;
         for (name, dest) in [
             (c"RedrawDebugNormal", h.debug_normal()),
             (c"RedrawDebugClear", h.debug_clear()),
@@ -688,7 +680,6 @@ pub(crate) unsafe fn ui_comp_syn_init() {
     unsafe {
         reovim_ui_comp_syn_init(
             &raw const crate::highlight_group::retired::reovim_highlight_group_host,
-            crate::host_tables::compositor(),
         )
     }
 }

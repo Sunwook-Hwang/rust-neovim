@@ -1,7 +1,6 @@
 //! L6 (`grid`, `compositor`, `statusline`, `popupmenu`, `terminal`, `tui`) link-time downcall
 //! shims for L1–L5 (`upcalls_l6_grid.rs`).
 use super::controller::abi;
-use super::retired::reovim_grid_host as GH;
 use crate::compositor as comp;
 use crate::popupmenu as pum;
 use crate::script::api_object::ApiString;
@@ -9,7 +8,6 @@ use crate::statusline as stl;
 use crate::terminal as term;
 use crate::value::Dict;
 use crate::value::abi_types::{ClickDefinition, GridView, ScreenGrid, TerminalOptions};
-use comp::retired::reovim_compositor_host as CH;
 use core::ffi::c_void;
 use stl::retired::reovim_status_host as SH;
 macro_rules! upcall_export {
@@ -30,44 +28,44 @@ macro_rules! upcall_export {
         }
     };
 }
-upcall_export!(reovim_upcall_l6g_grid_free, (grid: *mut ScreenGrid), abi::reovim_grid_grid_free(grid, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_alloc, (grid: *mut ScreenGrid, rows: i32, columns: i32, copy: bool, valid: bool), abi::reovim_grid_grid_alloc(grid, rows, columns, copy, valid, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_clear, (grid: *mut GridView, start_row: i32, end_row: i32, start_col: i32, end_col: i32, attr: i32), abi::reovim_grid_grid_clear(grid, start_row, end_row, start_col, end_col, attr, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_clear_line, (grid: *mut ScreenGrid, off: usize, width: i32, valid: bool), abi::reovim_grid_grid_clear_line(grid, off, width, valid, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_del_lines, (grid: *mut ScreenGrid, row: i32, line_count: i32, end: i32, col: i32, width: i32), abi::reovim_grid_grid_del_lines(grid, row, line_count, end, col, width, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_ins_lines, (grid: *mut ScreenGrid, row: i32, line_count: i32, end: i32, col: i32, width: i32), abi::reovim_grid_grid_ins_lines(grid, row, line_count, end, col, width, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_line_start, (view: *mut GridView, row: i32), abi::reovim_grid_grid_line_start(view, row, &raw const GH));
+upcall_export!(reovim_upcall_l6g_grid_free, (grid: *mut ScreenGrid), abi::reovim_grid_grid_free(grid));
+upcall_export!(reovim_upcall_l6g_grid_alloc, (grid: *mut ScreenGrid, rows: i32, columns: i32, copy: bool, valid: bool), abi::reovim_grid_grid_alloc(grid, rows, columns, copy, valid));
+upcall_export!(reovim_upcall_l6g_grid_clear, (grid: *mut GridView, start_row: i32, end_row: i32, start_col: i32, end_col: i32, attr: i32), abi::reovim_grid_grid_clear(grid, start_row, end_row, start_col, end_col, attr));
+upcall_export!(reovim_upcall_l6g_grid_clear_line, (grid: *mut ScreenGrid, off: usize, width: i32, valid: bool), abi::reovim_grid_grid_clear_line(grid, off, width, valid));
+upcall_export!(reovim_upcall_l6g_grid_del_lines, (grid: *mut ScreenGrid, row: i32, line_count: i32, end: i32, col: i32, width: i32), abi::reovim_grid_grid_del_lines(grid, row, line_count, end, col, width));
+upcall_export!(reovim_upcall_l6g_grid_ins_lines, (grid: *mut ScreenGrid, row: i32, line_count: i32, end: i32, col: i32, width: i32), abi::reovim_grid_grid_ins_lines(grid, row, line_count, end, col, width));
+upcall_export!(reovim_upcall_l6g_grid_line_start, (view: *mut GridView, row: i32), abi::reovim_grid_grid_line_start(view, row));
 upcall_export!(
     reovim_upcall_l6g_grid_line_flush,
     (),
-    abi::reovim_grid_grid_line_flush(&raw const GH)
+    abi::reovim_grid_grid_line_flush()
 );
 upcall_export!(
     reovim_upcall_l6g_grid_line_flush_if_valid_row,
     (),
-    abi::reovim_grid_grid_line_flush_if_valid_row(&raw const GH)
+    abi::reovim_grid_grid_line_flush_if_valid_row()
 );
-upcall_export!(reovim_upcall_l6g_grid_line_fill, (start_col: i32, end_col: i32, sc: u32, attr: i32) -> i32, abi::reovim_grid_grid_line_fill(start_col, end_col, sc, attr, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_line_put_schar, (col: i32, schar: u32, attr: i32), abi::reovim_grid_grid_line_put_schar(col, schar, attr, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_line_puts, (col: i32, text: *const u8, textlen: i32, attr: i32) -> i32, abi::reovim_grid_grid_line_puts(col, text, textlen, attr, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_line_getchar, (col: i32, attr: *mut i32) -> u32, abi::reovim_grid_grid_line_getchar(col, attr, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_line_mirror, (width: i32), abi::reovim_grid_grid_line_mirror(width, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_line_cursor_goto, (col: i32), abi::reovim_grid_grid_line_cursor_goto(col, &raw const GH));
-upcall_export!(reovim_upcall_l6g_grid_getchar, (grid: *mut ScreenGrid, row: i32, col: i32, attrp: *mut i32) -> u32, abi::reovim_grid_grid_getchar(grid, row, col, attrp, &raw const GH));
+upcall_export!(reovim_upcall_l6g_grid_line_fill, (start_col: i32, end_col: i32, sc: u32, attr: i32) -> i32, abi::reovim_grid_grid_line_fill(start_col, end_col, sc, attr));
+upcall_export!(reovim_upcall_l6g_grid_line_put_schar, (col: i32, schar: u32, attr: i32), abi::reovim_grid_grid_line_put_schar(col, schar, attr));
+upcall_export!(reovim_upcall_l6g_grid_line_puts, (col: i32, text: *const u8, textlen: i32, attr: i32) -> i32, abi::reovim_grid_grid_line_puts(col, text, textlen, attr));
+upcall_export!(reovim_upcall_l6g_grid_line_getchar, (col: i32, attr: *mut i32) -> u32, abi::reovim_grid_grid_line_getchar(col, attr));
+upcall_export!(reovim_upcall_l6g_grid_line_mirror, (width: i32), abi::reovim_grid_grid_line_mirror(width));
+upcall_export!(reovim_upcall_l6g_grid_line_cursor_goto, (col: i32), abi::reovim_grid_grid_line_cursor_goto(col));
+upcall_export!(reovim_upcall_l6g_grid_getchar, (grid: *mut ScreenGrid, row: i32, col: i32, attrp: *mut i32) -> u32, abi::reovim_grid_grid_getchar(grid, row, col, attrp));
 upcall_export!(reovim_upcall_l6g_grid_adjust, (v: *mut GridView, row: *mut i32, col: *mut i32) -> *mut ScreenGrid, super::controller::grid_adjust(v, row, col));
-upcall_export!(reovim_upcall_l6g_grid_assign_handle, (grid: *mut ScreenGrid), abi::reovim_grid_grid_assign_handle(grid, &raw const GH));
-upcall_export!(reovim_upcall_l6g_win_grid_alloc, (wp: *mut c_void), abi::reovim_grid_win_grid_alloc(wp, &raw const GH));
-upcall_export!(reovim_upcall_l6g_get_win_by_grid_handle, (handle: i32) -> *mut c_void, super::controller::get_win_by_grid_handle(handle, &GH));
-upcall_export!(reovim_upcall_l6g_schar_from_char, (c: i32) -> u32, abi::reovim_grid_schar_from_char(c, &raw const GH));
-upcall_export!(reovim_upcall_l6g_schar_from_str, (s: *const u8) -> u32, abi::reovim_grid_schar_from_str(s, &raw const GH));
-upcall_export!(reovim_upcall_l6g_schar_from_buf, (buf: *const u8, len: usize) -> u32, abi::reovim_grid_schar_from_buf(buf, len, &raw const GH));
-upcall_export!(reovim_upcall_l6g_schar_get, (buf_out: *mut u8, sc: u32) -> usize, abi::reovim_grid_schar_get(buf_out, sc, &raw const GH));
-upcall_export!(reovim_upcall_l6g_schar_high, (sc: u32) -> bool, abi::reovim_grid_schar_high(sc, &raw const GH));
-upcall_export!(reovim_upcall_l6g_schar_get_first_codepoint, (sc: u32) -> i32, abi::reovim_grid_schar_get_first_codepoint(sc, &raw const GH));
-upcall_export!(reovim_upcall_l6g_ui_comp_remove_grid, (grid: *mut ScreenGrid), comp::reovim_ui_comp_remove_grid(grid, &raw const CH));
-upcall_export!(reovim_upcall_l6g_ui_comp_put_grid, (grid: *mut ScreenGrid, row: i32, col: i32, height: i32, width: i32, valid: bool, on_top: bool) -> bool, comp::reovim_ui_comp_put_grid(grid, row, col, height, width, valid, on_top, &raw const CH));
-upcall_export!(reovim_upcall_l6g_ui_comp_layers_adjust, (index: usize, raise: bool), comp::reovim_ui_comp_layers_adjust(index, raise, &raw const CH));
-upcall_export!(reovim_upcall_l6g_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut ScreenGrid, comp::reovim_ui_comp_mouse_focus(row, col, &raw const CH));
+upcall_export!(reovim_upcall_l6g_grid_assign_handle, (grid: *mut ScreenGrid), abi::reovim_grid_grid_assign_handle(grid));
+upcall_export!(reovim_upcall_l6g_win_grid_alloc, (wp: *mut c_void), abi::reovim_grid_win_grid_alloc(wp));
+upcall_export!(reovim_upcall_l6g_get_win_by_grid_handle, (handle: i32) -> *mut c_void, super::controller::get_win_by_grid_handle(handle, &super::controller::GridCtl));
+upcall_export!(reovim_upcall_l6g_schar_from_char, (c: i32) -> u32, abi::reovim_grid_schar_from_char(c));
+upcall_export!(reovim_upcall_l6g_schar_from_str, (s: *const u8) -> u32, abi::reovim_grid_schar_from_str(s));
+upcall_export!(reovim_upcall_l6g_schar_from_buf, (buf: *const u8, len: usize) -> u32, abi::reovim_grid_schar_from_buf(buf, len));
+upcall_export!(reovim_upcall_l6g_schar_get, (buf_out: *mut u8, sc: u32) -> usize, abi::reovim_grid_schar_get(buf_out, sc));
+upcall_export!(reovim_upcall_l6g_schar_high, (sc: u32) -> bool, abi::reovim_grid_schar_high(sc));
+upcall_export!(reovim_upcall_l6g_schar_get_first_codepoint, (sc: u32) -> i32, abi::reovim_grid_schar_get_first_codepoint(sc));
+upcall_export!(reovim_upcall_l6g_ui_comp_remove_grid, (grid: *mut ScreenGrid), comp::reovim_ui_comp_remove_grid(grid));
+upcall_export!(reovim_upcall_l6g_ui_comp_put_grid, (grid: *mut ScreenGrid, row: i32, col: i32, height: i32, width: i32, valid: bool, on_top: bool) -> bool, comp::reovim_ui_comp_put_grid(grid, row, col, height, width, valid, on_top));
+upcall_export!(reovim_upcall_l6g_ui_comp_layers_adjust, (index: usize, raise: bool), comp::reovim_ui_comp_layers_adjust(index, raise));
+upcall_export!(reovim_upcall_l6g_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut ScreenGrid, comp::reovim_ui_comp_mouse_focus(row, col));
 upcall_export!(reovim_upcall_l6g_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut ScreenGrid, comp::retired::entry_ui_comp_get_grid_at_coord(row, col));
 upcall_export!(reovim_upcall_l6g_stl_string_width, (text: *const u8) -> i32, stl::string_width(text, &SH));
 upcall_export!(reovim_upcall_l6g_stl_connected, (win: *mut c_void) -> bool, stl::reovim_stl_connected(win, &raw const SH));

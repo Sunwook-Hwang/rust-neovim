@@ -54,20 +54,16 @@ fn pum_grid() -> *mut Grid {
     (&raw mut globals_retired::pum_grid).cast()
 }
 #[inline(always)]
-fn grid_host() -> *const crate::grid::controller::Host {
-    (&raw const crate::grid::retired::reovim_grid_host).cast()
+fn grid_host() -> *const crate::grid::controller::GridCtl {
+    &crate::grid::controller::GridCtl
 }
 #[inline(always)]
 fn ui_host() -> *const crate::ui::UiHost {
     (&raw const crate::ui::retired::reovim_ui_host).cast()
 }
 #[inline(always)]
-fn comp_host() -> *const crate::compositor::CompositorHost {
-    (&raw const crate::compositor::retired::reovim_compositor_host).cast()
-}
-#[inline(always)]
-fn screen_host() -> *const crate::screen::ScreenHost {
-    (&raw const crate::screen::retired::reovim_screen_host).cast()
+fn screen_host() -> *const crate::screen::Screen {
+    &crate::screen::Screen
 }
 #[inline(always)]
 fn mouse_host() -> *const crate::cursor::mouse::Host {
@@ -757,7 +753,6 @@ unsafe fn grid_puts_with_attrs(
                 position,
                 length,
                 *attrs.offset(index as isize),
-                grid_host(),
             );
             let options = &*grid.options();
             let widths = crate::value::mbyte::retired::reovim_width_options();
@@ -818,12 +813,12 @@ unsafe fn check_clear() {
             if (*s).external {
                 crate::ui::retired::ui_call_popupmenu_hide();
             } else {
-                crate::compositor::reovim_ui_comp_remove_grid(pum_grid(), comp_host());
+                crate::compositor::reovim_ui_comp_remove_grid(pum_grid());
                 if *(*ui_host()).extensions().add(6) {
                     crate::ui::retired::ui_call_win_close((*pum_grid()).handle as i64);
                     crate::ui::retired::ui_call_grid_destroy((*pum_grid()).handle as i64);
                 }
-                crate::grid::controller::abi::reovim_grid_grid_free(pum_grid(), grid_host());
+                crate::grid::controller::abi::reovim_grid_grid_free(pum_grid());
             }
             (*s).drawn = false;
             (*s).external = false;
@@ -1468,7 +1463,7 @@ unsafe fn set_info(selected: i32, info: *mut u8, scratch: *mut c_void) -> *mut c
         preview_text(window, info, &mut line, &mut width);
         *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
         *w.redrawing_disabled() -= 1;
-        crate::screen::reovim_redraw_later(window, REDRAW_NOT_VALID, screen_host());
+        crate::screen::reovim_redraw_later(window, REDRAW_NOT_VALID);
         if !adjust_info(window, width, scratch) {
             window = ptr::null_mut();
         }
@@ -1558,7 +1553,7 @@ unsafe fn show_menu(
             (*state).drawn = true;
             (*pum_grid()).zindex = POPUP_ZINDEX[1];
             redraw(config);
-            crate::screen::reovim_setcursor_mayforce(*w.current_win(), true, screen_host());
+            crate::screen::reovim_setcursor_mayforce(*w.current_win(), true);
             let key = crate::input::buffer::reovim_vgetc((*complete_host()).buffers());
             if key == 27 || key == 3 || (*state).array.is_null() {
                 break;
@@ -1917,11 +1912,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                                 *w.current_win(),
                                 (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
                             );
-                            crate::screen::reovim_redraw_later(
-                                *w.current_win(),
-                                REDRAW_SOME_VALID,
-                                screen_host(),
-                            );
+                            crate::screen::reovim_redraw_later(*w.current_win(), REDRAW_SOME_VALID);
                             if resized && valid_window(saved_window) {
                                 *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
                                 enter_window(saved_window, true);
@@ -1929,7 +1920,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                                 (*screen_host()).update_topline(*w.current_win());
                             }
                             (*s).visible = false;
-                            crate::screen::reovim_update_screen(screen_host());
+                            crate::screen::reovim_update_screen();
                             (*s).visible = true;
                             if !resized && valid_window(saved_window) {
                                 *(&raw mut globals_retired::no_u_sync).cast::<i32>() += 1;
@@ -1937,7 +1928,7 @@ unsafe fn set_selected(selected: i32, repeat: i32, scratch: *mut c_void) -> bool
                                 *(&raw mut globals_retired::no_u_sync).cast::<i32>() -= 1;
                             }
                             (*s).visible = false;
-                            crate::screen::reovim_update_screen(screen_host());
+                            crate::screen::reovim_update_screen();
                             (*s).visible = true;
                         }
                     }
@@ -2109,13 +2100,10 @@ unsafe fn redraw(config: *mut c_void) {
             }
             options.clear_error(&mut error);
             if (*s).scrollbar != 0 {
-                border_char = grid::reovim_grid_schar_from_str(
-                    config.cast::<u8>().add(
-                        crate::value::window::CONFIG_BORDER_CHARS
-                            + 3 * crate::value::window::CONFIG_BORDER_CHAR_SIZE,
-                    ),
-                    grid_host(),
-                );
+                border_char = grid::reovim_grid_schar_from_str(config.cast::<u8>().add(
+                    crate::value::window::CONFIG_BORDER_CHARS
+                        + 3 * crate::value::window::CONFIG_BORDER_CHAR_SIZE,
+                ));
                 border_attr = attrs.add(3).read();
             }
         }
@@ -2128,7 +2116,7 @@ unsafe fn redraw(config: *mut c_void) {
             }
         }
         (*pum_grid()).blending = *(&raw const globals_retired::p_pb).cast::<i64>() > 0 || shadow;
-        grid::reovim_grid_grid_assign_handle(pum_grid(), grid_host());
+        grid::reovim_grid_grid_assign_handle(pum_grid());
         (*s).left_col = (*s).col - col_off;
         (*s).right_col = (*s).left_col + grid_width;
         let moved = crate::compositor::reovim_ui_comp_put_grid(
@@ -2139,7 +2127,6 @@ unsafe fn redraw(config: *mut c_void) {
             grid_width + border,
             false,
             true,
-            comp_host(),
         );
         let invalid = moved || (*s).invalid;
         (*s).invalid = false;
@@ -2154,7 +2141,6 @@ unsafe fn redraw(config: *mut c_void) {
                 grid_width + border,
                 !invalid,
                 false,
-                grid_host(),
             );
             crate::ui::retired::ui_call_grid_resize(
                 (*pum_grid()).handle as i64,
@@ -2162,7 +2148,7 @@ unsafe fn redraw(config: *mut c_void) {
                 (*pum_grid()).rows as i64,
             );
         } else if invalid {
-            grid::reovim_grid_grid_invalidate(pum_grid(), grid_host());
+            grid::reovim_grid_grid_invalidate(pum_grid());
         }
         if *(*ui_host()).extensions().add(6) {
             let offset = if (*s).above { -(*s).height } else { 0 };
@@ -2192,7 +2178,6 @@ unsafe fn redraw(config: *mut c_void) {
                 ptr::null_mut(),
                 0,
                 ptr::null_mut(),
-                grid_host(),
             );
             if !shadow {
                 row += 1;
@@ -2218,7 +2203,7 @@ unsafe fn redraw(config: *mut c_void) {
                 highlights[2]
             });
             let attr = combine(window_attribute(highlights[2]), window_attribute(hlfs[0]));
-            grid::reovim_grid_screengrid_line_start(pum_grid(), row, 0, grid_host());
+            grid::reovim_grid_screengrid_line_start(pum_grid(), row, 0);
             if extra_space {
                 crate::grid::controller::abi::reovim_grid_grid_line_puts(
                     if (*s).rightleft {
@@ -2229,7 +2214,6 @@ unsafe fn redraw(config: *mut c_void) {
                     c" ".as_ptr().cast(),
                     1,
                     attr,
-                    grid_host(),
                 );
             }
             let mut col = col_off;
@@ -2329,7 +2313,6 @@ unsafe fn redraw(config: *mut c_void) {
                                     start,
                                     -1,
                                     attr,
-                                    grid_host(),
                                 );
                             } else {
                                 grid_puts_with_attrs(col - cells + 1, cells, start, -1, attrs);
@@ -2363,11 +2346,7 @@ unsafe fn redraw(config: *mut c_void) {
                             }
                             if attrs.is_null() {
                                 crate::grid::controller::abi::reovim_grid_grid_line_puts(
-                                    col,
-                                    translated,
-                                    -1,
-                                    attr,
-                                    grid_host(),
+                                    col, translated, -1, attr,
                                 );
                             } else {
                                 grid_puts_with_attrs(col, cells, translated, -1, attrs);
@@ -2396,7 +2375,6 @@ unsafe fn redraw(config: *mut c_void) {
                                 c"  ".as_ptr().cast(),
                                 end - first,
                                 attr,
-                                grid_host(),
                             );
                         }
                         col += if (*s).rightleft { -2 } else { 2 };
@@ -2424,7 +2402,6 @@ unsafe fn redraw(config: *mut c_void) {
                         col + 1,
                         fill,
                         original_attr,
-                        grid_host(),
                     );
                     col = col_off - basic - padding;
                 } else {
@@ -2433,7 +2410,6 @@ unsafe fn redraw(config: *mut c_void) {
                         col_off + basic + padding,
                         fill,
                         original_attr,
-                        grid_host(),
                     );
                     col = col_off + basic + padding;
                 }
@@ -2441,7 +2417,7 @@ unsafe fn redraw(config: *mut c_void) {
             }
             if (*s).rightleft {
                 let left = col_off - (*s).width + 1;
-                grid::reovim_grid_grid_line_fill(left, col + 1, fill, original_attr, grid_host());
+                grid::reovim_grid_grid_line_fill(left, col + 1, fill, original_attr);
                 if needs_trunc {
                     (*g.chars()).add(left as usize).write(if trunc != 0 {
                         trunc
@@ -2455,7 +2431,7 @@ unsafe fn redraw(config: *mut c_void) {
                 }
             } else {
                 let right = col_off + (*s).width;
-                grid::reovim_grid_grid_line_fill(col, right, fill, original_attr, grid_host());
+                grid::reovim_grid_grid_line_fill(col, right, fill, original_attr);
                 if needs_trunc {
                     if (*s).width > 1 && (*g.chars()).add((right - 1) as usize).read() == 0 {
                         (*g.chars()).add((right - 2) as usize).write(fill);
@@ -2486,10 +2462,9 @@ unsafe fn redraw(config: *mut c_void) {
                     } else {
                         attr_scroll
                     },
-                    grid_host(),
                 );
             }
-            grid::reovim_grid_grid_line_flush(grid_host());
+            grid::reovim_grid_grid_line_flush();
             row += 1;
         }
     }
@@ -2595,7 +2570,7 @@ export!(reovim_pum_clear, () -> (), {(*pum_state()).first=0;});
 export!(reovim_pum_visible, () -> bool, {(*pum_state()).visible});
 export!(reovim_pum_drawn, () -> bool, {(*pum_state()).visible && !(*pum_state()).external});
 export!(reovim_pum_invalidate, () -> (), {(*pum_state()).invalid=true;});
-export!(reovim_pum_recompose, () -> (), {crate::compositor::reovim_ui_comp_compose_grid(pum_grid(),comp_host())});
+export!(reovim_pum_recompose, () -> (), {crate::compositor::reovim_ui_comp_compose_grid(pum_grid())});
 export!(reovim_pum_ext_select_item, (item:i32,insert:bool,finish:bool) -> (), {ext_select(item,insert,finish)});
 export!(reovim_pum_get_height, () -> i32, {height()});
 

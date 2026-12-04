@@ -9,8 +9,7 @@ use crate::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiPair as Pair, ApiString as String,
     },
-    screen::{self, ScreenHost},
-    upcalls as executor,
+    screen, upcalls as executor,
     value::{
         mbyte::Position,
         window::{self, WindowHost},
@@ -260,11 +259,7 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             true,
             (&raw const reovim_window_host).cast::<WindowHost>(),
         );
-        screen::reovim_redraw_later(
-            p,
-            10i32,
-            (&raw const reovim_screen_host).cast::<ScreenHost>(),
-        );
+        screen::reovim_redraw_later(p, 10i32);
         *field::<bool>(p, crate::value::window::WIN_REDR_STATUS) = true;
     }
 }
@@ -630,11 +625,7 @@ unsafe fn set_hl_ns(id: i32, ns: i64, e: *mut Error) {
         }
         *field::<i32>(p, crate::value::window::WIN_NS_HL) = ns as i32;
         *field::<i32>(p, 100usize) = 1;
-        screen::reovim_redraw_later(
-            p,
-            40i32,
-            (&raw const reovim_screen_host).cast::<ScreenHost>(),
-        );
+        screen::reovim_redraw_later(p, 40i32);
     }
 }
 unsafe fn put(d: *mut Dict, key: &CStr, value: Object) {
@@ -830,7 +821,6 @@ unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
     }
 }
 use crate::ffi::libc_ext::abort;
-pub(super) use crate::screen::retired::reovim_screen_host;
 pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
     unsafe {
