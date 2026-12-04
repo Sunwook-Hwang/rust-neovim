@@ -9,10 +9,10 @@ use super::{State, TsMeta, check_udata, reovim_ts_query_check};
 use crate::allocation::xfree;
 use crate::ffi::{
     luajit::{
-        lua_createtable, lua_getfield, lua_newuserdata, lua_pushboolean, lua_pushcclosure,
-        lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawgeti,
-        lua_rawseti, lua_setfield, lua_setmetatable, lua_settop, lua_toboolean, lua_tointeger,
-        lua_tonumber, lua_type, luaL_checkudata, luaL_newmetatable,
+        lua_checkstack, lua_createtable, lua_getfield, lua_newuserdata, lua_pushboolean,
+        lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber,
+        lua_pushvalue, lua_rawgeti, lua_rawseti, lua_setfield, lua_setmetatable, lua_settop,
+        lua_toboolean, lua_tointeger, lua_tonumber, lua_type, luaL_checkudata, luaL_newmetatable,
     },
     treesitter::{
         Node, Point, PredicateStep, QueryMatch, Range, ts_node_child_with_descendant,
@@ -36,6 +36,7 @@ const PLAN_META: &CStr = c"reovim_ts_hl_plan";
 const CURSOR_META: &CStr = c"reovim_ts_hl_cursor";
 const INJ_PLAN_META: &CStr = c"reovim_ts_inj_plan";
 const LUA_TNIL: i32 = 0;
+const LUA_TNUMBER: i32 = 3;
 const LUA_TTABLE: i32 = 5;
 const MATCH_LIMIT: u32 = 256;
 const LUA_MATCH_STEP_LIMIT: usize = 100_000;
@@ -534,6 +535,19 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+#[inline(always)]
+unsafe fn match_captures_slice(matched: &QueryMatch) -> &[super::Capture] {
+    // SAFETY: Guards against `matched.count == 0` with a null `captures` pointer, avoiding
+    // `slice::from_raw_parts(null, 0)` UB.
+    unsafe {
+        if matched.count == 0 || matched.captures.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(matched.captures, matched.count as usize)
+        }
+    }
+}
+
 unsafe fn eval_predicates(
     predicates: &[Pred],
     matched: &QueryMatch,
@@ -542,10 +556,10 @@ unsafe fn eval_predicates(
     scratch: &mut Vec<u8>,
     rhs_scratch: &mut Vec<u8>,
 ) -> bool {
-    // SAFETY: `matched.captures` is valid for `matched.count` entries from `ts_query_cursor_next_capture`,
+    // SAFETY: `matched.captures` is guarded for null/empty via `match_captures_slice`,
     // and `buf_ptr` is a live buffer on the main thread.
     unsafe {
-        let captures = core::slice::from_raw_parts(matched.captures, matched.count as usize);
+        let captures = match_captures_slice(matched);
         for pred in predicates {
             let (raw_res, negated) = match pred {
                 Pred::Eq {
@@ -561,9 +575,12 @@ unsafe fn eval_predicates(
                             continue;
                         }
                         found_any = true;
-                        let lhs_bytes = extract_node_text(buf_ptr, line_count, cap.node, scratch);
                         let res = match rhs {
-                            EqRhs::Literal(lit) => lhs_bytes == lit.as_ref(),
+                            EqRhs::Literal(lit) => {
+                                let lhs_bytes =
+                                    extract_node_text(buf_ptr, line_count, cap.node, scratch);
+                                lhs_bytes == lit.as_ref()
+                            }
                             EqRhs::Capture(other_cap) => {
                                 let mut other_node = None;
                                 let mut other_count = 0usize;
@@ -573,14 +590,15 @@ unsafe fn eval_predicates(
                                         other_count += 1;
                                     }
                                 }
-                                if other_count == 1 {
-                                    let rhs_bytes = extract_node_text(
-                                        buf_ptr,
-                                        line_count,
-                                        other_node.unwrap(),
-                                        rhs_scratch,
-                                    );
-                                    lhs_bytes == rhs_bytes
+                                if let (1, Some(other)) = (other_count, other_node) {
+                                    // Copy LHS out of memline before a second `ml_get_buf` call
+                                    // can evict the first block.
+                                    let lhs_owned =
+                                        extract_node_text(buf_ptr, line_count, cap.node, scratch)
+                                            .to_vec();
+                                    let rhs_bytes =
+                                        extract_node_text(buf_ptr, line_count, other, rhs_scratch);
+                                    lhs_owned.as_slice() == rhs_bytes
                                 } else {
                                     false
                                 }
@@ -1093,16 +1111,20 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
             column: next_col_f.max(0.0) as u32,
         };
 
+        if lua_checkstack(s, 8) == 0 {
+            lua_pushboolean(s, 0);
+            return 1;
+        }
         let cursor_is_nil = lua_type(s, 6) == LUA_TNIL;
         let need_exec = cursor_is_nil || pos_lt(next_pos, range_start);
 
         let cursor_ud_idx = if cursor_is_nil {
-            let boxed = Box::into_raw(Box::new(TsHighlightCursor::new()));
             let ud = lua_newuserdata(s, size_of::<*mut TsHighlightCursor>())
                 .cast::<*mut TsHighlightCursor>();
-            *ud = boxed;
+            *ud = ptr::null_mut();
             lua_getfield(s, -10000, CURSOR_META.as_ptr().cast());
             lua_setmetatable(s, -2);
+            *ud = Box::into_raw(Box::new(TsHighlightCursor::new()));
             lua_gettop_idx(s)
         } else {
             6
@@ -1149,8 +1171,13 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                 break;
             }
             let matched = matched.assume_init();
-            let capture = *matched.captures.add(cap_idx_in_match as usize);
-            let pat_plan = &plan.patterns[matched.pattern as usize];
+            let captures = match_captures_slice(&matched);
+            let Some(&capture) = captures.get(cap_idx_in_match as usize) else {
+                continue;
+            };
+            let Some(pat_plan) = plan.patterns.get(matched.pattern as usize) else {
+                continue;
+            };
 
             if !pat_plan.predicates.is_empty() {
                 let passed = match state.match_cache.get(&matched.id) {
@@ -1190,7 +1217,9 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                 next_pos = outer_start;
             }
 
-            let cap_meta = plan.captures[capture.index as usize];
+            let Some(&cap_meta) = plan.captures.get(capture.index as usize) else {
+                continue;
+            };
             if (!on_spell || cap_meta.spell != 0) && (cap_meta.hl_id > 0 || cap_meta.spell != 0) {
                 let mut priority = pat_plan
                     .pattern_priority
@@ -1431,12 +1460,12 @@ unsafe extern "C-unwind" fn ts_compile_injection_plan(s: *mut State) -> i32 {
             patterns.push(plan);
         }
 
-        let boxed = Box::into_raw(Box::new(TsInjectionPlan { captures, patterns }));
         let ud =
             lua_newuserdata(s, size_of::<*mut TsInjectionPlan>()).cast::<*mut TsInjectionPlan>();
-        *ud = boxed;
+        *ud = ptr::null_mut();
         lua_getfield(s, -10000, INJ_PLAN_META.as_ptr().cast());
         lua_setmetatable(s, -2);
+        *ud = Box::into_raw(Box::new(TsInjectionPlan { captures, patterns }));
         1
     }
 }
@@ -1514,6 +1543,14 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
     // SAFETY: Arguments are validated via `check_udata`/`luaL_checkudata`; the temporary
     // `TSQueryCursor` is deterministically deleted before returning.
     unsafe {
+        if lua_type(s, 1) != LUA_TNUMBER
+            || lua_type(s, 5) != LUA_TNUMBER
+            || lua_type(s, 6) != LUA_TNUMBER
+            || lua_checkstack(s, 12) == 0
+        {
+            lua_pushboolean(s, 0);
+            return 1;
+        }
         let buf = lua_tointeger(s, 1) as i32;
         let buf_ptr = crate::api::helpers::reovim_api_helpers_host.find_buffer(buf);
         if buf_ptr.is_null() {
@@ -1542,8 +1579,8 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
         }
         let plan = &*plan_ptr;
 
-        let start_line = lua_tointeger(s, 5).max(0) as u32;
-        let end_line = lua_tointeger(s, 6).max(0) as u32;
+        let start_line = lua_tonumber(s, 5).clamp(0.0, f64::from(u32::MAX)) as u32;
+        let end_line = lua_tonumber(s, 6).clamp(0.0, f64::from(u32::MAX)) as u32;
 
         let cursor = ts_query_cursor_new();
         ts_query_cursor_set_point_range(
@@ -1575,7 +1612,9 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
         let mut matched = MaybeUninit::<QueryMatch>::uninit();
         while ts_query_cursor_next_match(cursor, matched.as_mut_ptr()) {
             let matched = matched.assume_init();
-            let pat_plan = &plan.patterns[matched.pattern as usize];
+            let Some(pat_plan) = plan.patterns.get(matched.pattern as usize) else {
+                continue;
+            };
             if !pat_plan.predicates.is_empty()
                 && !eval_predicates(
                     &pat_plan.predicates,
@@ -1586,7 +1625,6 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
                     &mut rhs_scratch,
                 )
             {
-                ts_query_cursor_remove_match(cursor, matched.id);
                 continue;
             }
 
@@ -1602,9 +1640,12 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
             let mut lang_str: Option<Box<[u8]>> = pat_plan.injection_language.clone();
             let mut ranges: Vec<[u32; 6]> = Vec::new();
 
-            let captures = core::slice::from_raw_parts(matched.captures, matched.count as usize);
+            let captures = match_captures_slice(&matched);
             for cap in captures {
-                match plan.captures[cap.index as usize] {
+                let Some(&role) = plan.captures.get(cap.index as usize) else {
+                    continue;
+                };
+                match role {
                     InjCaptureRole::Ignored => {}
                     InjCaptureRole::Language => {
                         let text = extract_node_text(buf_ptr, line_count, cap.node, &mut scratch);
@@ -1630,6 +1671,9 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
                             let [mut sr, mut sc, mut sb, er, ec, eb] = base;
                             for ci in 0..child_count {
                                 let child = ts_node_named_child(cap.node, ci);
+                                if ts_node_is_null(child) {
+                                    continue;
+                                }
                                 let cs = ts_node_start_point(child);
                                 let ce = ts_node_end_point(child);
                                 let csb = ts_node_start_byte(child);
