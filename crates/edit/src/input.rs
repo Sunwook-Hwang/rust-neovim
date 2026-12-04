@@ -872,6 +872,7 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), h, {
 pub mod register;
 
 pub mod complete;
+pub mod word_index;
 
 pub mod clipboard;
 

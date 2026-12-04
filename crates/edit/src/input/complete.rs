@@ -3253,6 +3253,115 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
     let mut text=ptr::null_mut();let mut length=0;let fuzzy_collect= *h.continuation() & 1==0 && fuzzy(h) && *h.length()>0;let leader=leader_text(h).data;let mut score=i32::MIN;let current=(*state).buffer== *h.current_buffer();
     let old_case= *h.smart_case();if field::<i32>((*state).buffer,h.buffer_infer_case_offset())!=0 {*h.smart_case()=0;}
     let old_wrap= *h.wrap_scan();if !current {*h.wrap_scan()=0;} else if *(*state).source==b'.' {*h.wrap_scan()=1;}
+    // WS-M3 fast path: serve standard keyword / fuzzy buffer completion from per-buffer WordIndex.
+    if *h.mode() == 0 && (*h.continuation() & (1 | 16)) == 0 {
+        let leader_len = (*h.length()).max(0) as usize;
+        let leader_slice = if !leader.is_null() && leader_len > 0 {
+            core::slice::from_raw_parts(leader, leader_len)
+        } else {
+            &[][..]
+        };
+        let eff_ic = *h.ignore_case() != 0
+            && !(*h.smart_case() != 0 && leader_slice.iter().any(u8::is_ascii_uppercase));
+        let leader_eligible = if fuzzy_collect {
+            !leader.is_null() && leader_len > 0
+        } else if eff_ic {
+            leader_slice.iter().all(|&b| b < 0x80)
+        } else {
+            true
+        };
+        if leader_eligible {
+            let min_word_len = if fuzzy_collect {
+                1
+            } else if leader_slice.len() <= 1 {
+                2
+            } else {
+                leader_slice.len()
+            };
+            let wrap = *h.wrap_scan() != 0;
+            let nearest = (*h.autocomplete() || completion_flags(h) & h.nearest() != 0)
+                && !fuzzy(h)
+                && current;
+            let start_pos = if current {
+                if *h.autocomplete() && nearest && (*start).col == 0 {
+                    ((*start).line, -1)
+                } else {
+                    ((*start).line, (*start).col)
+                }
+            } else {
+                (1, 0)
+            };
+            let skip_cursor = if current && SKIP_CURSOR_ORIG_MATCH.load(Ordering::Relaxed) {
+                Some((*h.completion_line(), *h.column()))
+            } else {
+                None
+            };
+            let cur_line = (*completion_cursor(h)).line;
+            let preinsert = reovim_ins_compl_has_preinsert(h);
+            let filename = if current {
+                ptr::null_mut()
+            } else {
+                field::<*mut u8>((*state).buffer, h.buffer_scan_offsets()[4])
+            };
+            let ml = crate::host_tables::memline();
+            let handled = super::word_index::with_buffer_matches(
+                (*state).buffer,
+                ml,
+                h.text(),
+                leader_slice,
+                min_word_len,
+                eff_ic,
+                fuzzy_collect,
+                if fuzzy_collect {
+                    Some(|wptr: *const u8| h.fuzzy_string(wptr.cast_mut(), leader))
+                } else {
+                    None
+                },
+                current,
+                start_pos,
+                *h.direction(),
+                wrap,
+                skip_cursor,
+                |idx, hits| {
+                    for hit in hits {
+                        let entry = &idx.entries[hit.entry_idx as usize];
+                        let wptr = idx.word_ptr(entry).cast_mut();
+                        let wlen = entry.len as i32;
+                        if preinsert && strings_equal(wptr, leader) {
+                            continue;
+                        }
+                        let s = if fuzzy_collect {
+                            hit.score
+                        } else if nearest {
+                            (hit.lnum - cur_line).abs()
+                        } else {
+                            i32::MIN
+                        };
+                        if reovim_ins_compl_add_infercase(
+                            wptr,
+                            wlen,
+                            *h.ignore_case() != 0,
+                            filename,
+                            0,
+                            false,
+                            s,
+                            h,
+                        ) != 2
+                            && fuzzy_collect
+                            && s == (*(**h.first()).next).score
+                        {
+                            *h.best_count() += 1;
+                        }
+                    }
+                },
+            );
+            if handled {
+                *h.smart_case() = old_case;
+                *h.wrap_scan() = old_wrap;
+                return 0;
+            }
+        }
+    }
     let mut looped=false;let mut result;
     loop {
         let mut continued=false;*crate::input::buffer::buffer_hf::message_silent().cast_mut()+=1;
