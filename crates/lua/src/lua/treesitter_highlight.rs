@@ -444,10 +444,16 @@ fn single_match(c: u8, pat: &[u8], pi: usize, ec: usize) -> bool {
     }
 }
 
-fn match_at(text: &[u8], mut ti: usize, pat: &[u8], mut pi: usize, steps: &mut usize) -> bool {
+fn match_at(
+    text: &[u8],
+    mut ti: usize,
+    pat: &[u8],
+    mut pi: usize,
+    steps: &mut usize,
+) -> Option<bool> {
     loop {
         if *steps >= LUA_MATCH_STEP_LIMIT {
-            return false;
+            return None;
         }
         *steps += 1;
 
@@ -455,10 +461,10 @@ fn match_at(text: &[u8], mut ti: usize, pat: &[u8], mut pi: usize, steps: &mut u
             pi += 1;
         }
         if pi >= pat.len() {
-            return true;
+            return Some(true);
         }
         if pat[pi] == b'$' && pi + 1 == pat.len() {
-            return ti == text.len();
+            return Some(ti == text.len());
         }
         let ec = class_end(pat, pi);
         let quant = if ec < pat.len() { pat[ec] } else { 0 };
@@ -469,29 +475,29 @@ fn match_at(text: &[u8], mut ti: usize, pat: &[u8], mut pi: usize, steps: &mut u
                     count += 1;
                 }
                 loop {
-                    if match_at(text, ti + count, pat, ec + 1, steps) {
-                        return true;
+                    if match_at(text, ti + count, pat, ec + 1, steps)? {
+                        return Some(true);
                     }
                     if count == 0 {
-                        return false;
+                        return Some(false);
                     }
                     count -= 1;
                 }
             }
             b'+' => {
                 if ti >= text.len() || !single_match(text[ti], pat, pi, ec) {
-                    return false;
+                    return Some(false);
                 }
                 let mut count = 1usize;
                 while ti + count < text.len() && single_match(text[ti + count], pat, pi, ec) {
                     count += 1;
                 }
                 loop {
-                    if match_at(text, ti + count, pat, ec + 1, steps) {
-                        return true;
+                    if match_at(text, ti + count, pat, ec + 1, steps)? {
+                        return Some(true);
                     }
                     if count == 1 {
-                        return false;
+                        return Some(false);
                     }
                     count -= 1;
                 }
@@ -499,22 +505,22 @@ fn match_at(text: &[u8], mut ti: usize, pat: &[u8], mut pi: usize, steps: &mut u
             b'-' => {
                 let mut cur = ti;
                 loop {
-                    if match_at(text, cur, pat, ec + 1, steps) {
-                        return true;
+                    if match_at(text, cur, pat, ec + 1, steps)? {
+                        return Some(true);
                     }
                     if cur < text.len() && single_match(text[cur], pat, pi, ec) {
                         cur += 1;
                     } else {
-                        return false;
+                        return Some(false);
                     }
                 }
             }
             b'?' => {
                 if ti < text.len()
                     && single_match(text[ti], pat, pi, ec)
-                    && match_at(text, ti + 1, pat, ec + 1, steps)
+                    && match_at(text, ti + 1, pat, ec + 1, steps)?
                 {
-                    return true;
+                    return Some(true);
                 }
                 pi = ec + 1;
             }
@@ -523,7 +529,7 @@ fn match_at(text: &[u8], mut ti: usize, pat: &[u8], mut pi: usize, steps: &mut u
                     ti += 1;
                     pi = ec;
                 } else {
-                    return false;
+                    return Some(false);
                 }
             }
         }
@@ -531,17 +537,18 @@ fn match_at(text: &[u8], mut ti: usize, pat: &[u8], mut pi: usize, steps: &mut u
 }
 
 /// Evaluates Lua 5.1 `string.find(text, pat) ~= nil` for validated patterns.
-pub(crate) fn lua_pattern_find(text: &[u8], pat: &[u8]) -> bool {
+/// Returns `None` if `LUA_MATCH_STEP_LIMIT` is exceeded so callers fall back to Lua.
+pub(crate) fn lua_pattern_find(text: &[u8], pat: &[u8]) -> Option<bool> {
     let mut steps = 0usize;
     if pat.first() == Some(&b'^') {
         return match_at(text, 0, pat, 1, &mut steps);
     }
     for start in 0..=text.len() {
-        if match_at(text, start, pat, 0, &mut steps) {
-            return true;
+        if match_at(text, start, pat, 0, &mut steps)? {
+            return Some(true);
         }
     }
-    false
+    Some(false)
 }
 
 /// Extracts buffer text for `node` directly from memline without Lua allocations.
@@ -658,7 +665,7 @@ unsafe fn eval_predicates(
     line_count: i32,
     scratch: &mut Vec<u8>,
     rhs_scratch: &mut Vec<u8>,
-) -> bool {
+) -> Option<bool> {
     // SAFETY: `matched.captures` is guarded for null/empty via `match_captures_slice`,
     // and `buf_ptr` is a live buffer on the main thread.
     unsafe {
@@ -783,7 +790,7 @@ unsafe fn eval_predicates(
                         }
                         found_any = true;
                         let text = extract_node_text(buf_ptr, line_count, cap.node, scratch);
-                        let res = lua_pattern_find(text, pattern);
+                        let res = lua_pattern_find(text, pattern)?;
                         if *any && res {
                             outcome = true;
                             break;
@@ -844,10 +851,10 @@ unsafe fn eval_predicates(
                 }
             };
             if raw_res == negated {
-                return false;
+                return Some(false);
             }
         }
-        true
+        Some(true)
     }
 }
 
@@ -1401,14 +1408,18 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                 let passed = match state.match_cache.get(&matched.id) {
                     Some(&v) => v,
                     None => {
-                        let ok = eval_predicates(
+                        let Some(ok) = eval_predicates(
                             &pat_plan.predicates,
                             &matched,
                             buf_ptr,
                             line_count,
                             &mut state.scratch,
                             &mut state.rhs_scratch,
-                        );
+                        ) else {
+                            state.close();
+                            lua_pushboolean(s, 0);
+                            return 1;
+                        };
                         if !ok {
                             ts_query_cursor_remove_match(state.cursor, matched.id);
                             let cstart = ts_node_start_point(capture.node);
@@ -1876,17 +1887,22 @@ unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
             let Some(pat_plan) = plan.patterns.get(matched.pattern as usize) else {
                 continue;
             };
-            if !pat_plan.predicates.is_empty()
-                && !eval_predicates(
+            if !pat_plan.predicates.is_empty() {
+                let Some(ok) = eval_predicates(
                     &pat_plan.predicates,
                     &matched,
                     buf_ptr,
                     line_count,
                     &mut scratch,
                     &mut rhs_scratch,
-                )
-            {
-                continue;
+                ) else {
+                    ts_query_cursor_delete(cursor);
+                    lua_pushnil(s);
+                    return 1;
+                };
+                if !ok {
+                    continue;
+                }
             }
 
             let mut lang_kind: u8 = if pat_plan.injection_self {
@@ -2063,43 +2079,78 @@ mod tests {
     fn lua_pattern_matcher_handles_bundled_query_patterns() {
         // lua/highlights.scm
         assert!(validate_lua_pattern(b"^[A-Z][A-Z_0-9]*$"));
-        assert!(lua_pattern_find(b"FOO_BAR_1", b"^[A-Z][A-Z_0-9]*$"));
-        assert!(lua_pattern_find(b"A", b"^[A-Z][A-Z_0-9]*$"));
-        assert!(!lua_pattern_find(b"foo", b"^[A-Z][A-Z_0-9]*$"));
-        assert!(!lua_pattern_find(b"_FOO", b"^[A-Z][A-Z_0-9]*$"));
-        assert!(!lua_pattern_find(b"FOObar", b"^[A-Z][A-Z_0-9]*$"));
+        assert_eq!(
+            lua_pattern_find(b"FOO_BAR_1", b"^[A-Z][A-Z_0-9]*$"),
+            Some(true)
+        );
+        assert_eq!(lua_pattern_find(b"A", b"^[A-Z][A-Z_0-9]*$"), Some(true));
+        assert_eq!(lua_pattern_find(b"foo", b"^[A-Z][A-Z_0-9]*$"), Some(false));
+        assert_eq!(lua_pattern_find(b"_FOO", b"^[A-Z][A-Z_0-9]*$"), Some(false));
+        assert_eq!(
+            lua_pattern_find(b"FOObar", b"^[A-Z][A-Z_0-9]*$"),
+            Some(false)
+        );
 
         assert!(validate_lua_pattern(b"^[-][-][-]"));
-        assert!(lua_pattern_find(b"--- doc comment", b"^[-][-][-]"));
-        assert!(!lua_pattern_find(b"-- regular comment", b"^[-][-][-]"));
+        assert_eq!(
+            lua_pattern_find(b"--- doc comment", b"^[-][-][-]"),
+            Some(true)
+        );
+        assert_eq!(
+            lua_pattern_find(b"-- regular comment", b"^[-][-][-]"),
+            Some(false)
+        );
 
         assert!(validate_lua_pattern(b"^[-][-](%s?)@"));
-        assert!(lua_pattern_find(b"--@param x integer", b"^[-][-](%s?)@"));
-        assert!(lua_pattern_find(b"-- @param x integer", b"^[-][-](%s?)@"));
-        assert!(!lua_pattern_find(b"--  @param x integer", b"^[-][-](%s?)@"));
+        assert_eq!(
+            lua_pattern_find(b"--@param x integer", b"^[-][-](%s?)@"),
+            Some(true)
+        );
+        assert_eq!(
+            lua_pattern_find(b"-- @param x integer", b"^[-][-](%s?)@"),
+            Some(true)
+        );
+        assert_eq!(
+            lua_pattern_find(b"--  @param x integer", b"^[-][-](%s?)@"),
+            Some(false)
+        );
 
         // c/highlights.scm
         assert!(validate_lua_pattern(b"^__builtin_"));
-        assert!(lua_pattern_find(b"__builtin_expect", b"^__builtin_"));
-        assert!(!lua_pattern_find(b"x__builtin_", b"^__builtin_"));
+        assert_eq!(
+            lua_pattern_find(b"__builtin_expect", b"^__builtin_"),
+            Some(true)
+        );
+        assert_eq!(
+            lua_pattern_find(b"x__builtin_", b"^__builtin_"),
+            Some(false)
+        );
 
         assert!(validate_lua_pattern(b"^/[*][*][^*].*[*]/$"));
-        assert!(lua_pattern_find(b"/** doc */", b"^/[*][*][^*].*[*]/$"));
-        assert!(!lua_pattern_find(
-            b"/*** banner ***/",
-            b"^/[*][*][^*].*[*]/$"
-        ));
+        assert_eq!(
+            lua_pattern_find(b"/** doc */", b"^/[*][*][^*].*[*]/$"),
+            Some(true)
+        );
+        assert_eq!(
+            lua_pattern_find(b"/*** banner ***/", b"^/[*][*][^*].*[*]/$"),
+            Some(false)
+        );
 
         // query/highlights.scm
         assert!(validate_lua_pattern(b"^;+%s*format%-ignore%s*$"));
-        assert!(lua_pattern_find(
-            b";; format-ignore ",
-            b"^;+%s*format%-ignore%s*$"
-        ));
-        assert!(!lua_pattern_find(
-            b";; format-ignore x",
-            b"^;+%s*format%-ignore%s*$"
-        ));
+        assert_eq!(
+            lua_pattern_find(b";; format-ignore ", b"^;+%s*format%-ignore%s*$"),
+            Some(true)
+        );
+        assert_eq!(
+            lua_pattern_find(b";; format-ignore x", b"^;+%s*format%-ignore%s*$"),
+            Some(false)
+        );
+
+        // Exceeding LUA_MATCH_STEP_LIMIT must return None (fallback), never silent Some(false)
+        let mut huge = vec![b'a'; LUA_MATCH_STEP_LIMIT + 10_000];
+        huge.extend_from_slice(b"NEEDLE");
+        assert_eq!(lua_pattern_find(&huge, b"NEEDLE"), None);
     }
 
     #[test]
