@@ -596,7 +596,39 @@ pub(super) unsafe fn reovim_winline_viewport(
             *field::<i32>(context, SIZE_MAX_HEAD) = start;
             let mut column = (*line).virtual_column;
             let mut ci = crate::render::char_info((*out).position);
+            let list_on = *field::<i32>(w, crate::value::window::WIN_LIST) != 0;
+            let line_len = if kind {
+                let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+                crate::storage::memline::reovim_ml_get_length(buffer, (*line).line, memline_host())
+                    as usize
+            } else {
+                0
+            };
             while column < start {
+                if kind && start - column >= 8 {
+                    let cur_off = ci.ptr.offset_from(text) as usize;
+                    let max_scan = line_len
+                        .saturating_sub(cur_off)
+                        .min((start - column) as usize);
+                    let skipped = if list_on {
+                        crate::render::scan_printable_ascii_swar::<true>(ci.ptr, max_scan)
+                    } else {
+                        crate::render::scan_printable_ascii_swar::<false>(ci.ptr, max_scan)
+                    };
+                    if skipped > 0 {
+                        column += skipped as i32;
+                        previous = ci.ptr.add(skipped - 1);
+                        size = crate::cursor::CharSize { width: 1, head: 0 };
+                        ci = crate::render::char_info(ci.ptr.add(skipped));
+                        if list_on {
+                            (*out).in_multispace = false;
+                            (*out).multispace_position = 0;
+                        }
+                        if column >= start {
+                            break;
+                        }
+                    }
+                }
                 size = cursor.char_size(kind, column, ci.ptr, ci.chr.value, context);
                 column += size.width;
                 previous = ci.ptr;

@@ -100,7 +100,7 @@ func s:Highlight_Matching_Pair()
     defer setpos('.', save_cursor)
   endif
 
-  if !has("syntax") || !exists("g:syntax_on")
+  if !has("syntax") || !exists("g:syntax_on") || (!exists("b:ts_highlight") && &syntax == 'OFF')
     let s_skip = "0"
   elseif exists("b:ts_highlight") && &syntax != 'on'
     let s_skip = "match(v:lua.vim.treesitter.get_captures_at_cursor(), '"

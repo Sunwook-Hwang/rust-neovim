@@ -544,6 +544,57 @@ pub unsafe extern "C" fn reovim_linesize_unicode(
     }
 }
 
+#[inline]
+fn all_printable_ascii_8(w: u64) -> bool {
+    let high = w & 0x8080_8080_8080_8080;
+    let below_space = w.wrapping_sub(0x2020_2020_2020_2020) & 0x8080_8080_8080_8080;
+    let is_del = w.wrapping_add(0x0101_0101_0101_0101) & 0x8080_8080_8080_8080;
+    (high | below_space | is_del) == 0
+}
+
+#[inline]
+fn all_nonspace_printable_ascii_8(w: u64) -> bool {
+    let high = w & 0x8080_8080_8080_8080;
+    let below_bang = w.wrapping_sub(0x2121_2121_2121_2121) & 0x8080_8080_8080_8080;
+    let is_del = w.wrapping_add(0x0101_0101_0101_0101) & 0x8080_8080_8080_8080;
+    (high | below_bang | is_del) == 0
+}
+
+/// Advance across a contiguous run of printable ASCII bytes (`0x20..=0x7E`, or
+/// `0x21..=0x7E` when `NO_SPACE` is true) using 8-byte SWAR reads, stopping
+/// before any ASCII byte immediately followed by a non-ASCII byte (`>= 0x80`)
+/// so combining characters stay attached to their base character.
+///
+/// # Safety
+/// `p` must be readable for at least `max_bytes + 1` bytes (including the byte
+/// at `p.add(max_bytes)`).
+#[inline]
+pub unsafe fn scan_printable_ascii_swar<const NO_SPACE: bool>(
+    p: *const u8,
+    max_bytes: usize,
+) -> usize {
+    // SAFETY: caller guarantees `p[0..=max_bytes]` is readable.
+    unsafe {
+        let mut i = 0usize;
+        while i + 8 <= max_bytes {
+            let w = core::ptr::read_unaligned(p.add(i).cast::<u64>());
+            let ok = if NO_SPACE {
+                all_nonspace_printable_ascii_8(w)
+            } else {
+                all_printable_ascii_8(w)
+            };
+            if !ok {
+                break;
+            }
+            i += 8;
+        }
+        if i > 0 && *p.add(i) >= 0x80 {
+            i -= 1;
+        }
+        i
+    }
+}
+
 unsafe fn linesize_loop<
     F: FnMut(*const u8, i32, i32) -> i32,
     C: FnMut(i32, i32, *mut i32) -> bool,

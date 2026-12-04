@@ -623,7 +623,19 @@ pub(crate) unsafe fn vcol(
         (*ctx).maximum_head = -1;
         let mut on_nul = false;
         let mut col = 0;
-        let mut ci = crate::render::char_info(text);
+        let mut ci = if fast_type && end_col > 0 {
+            let line_len = crate::storage::memline::reovim_ml_get_length(
+                buffer(h, w),
+                (*pos).line,
+                memline_host(),
+            ) as usize;
+            let max_scan = (end_col as usize).min(line_len);
+            let skipped = crate::render::scan_printable_ascii_swar::<false>(text, max_scan);
+            col = skipped as i32;
+            crate::render::char_info(text.add(skipped))
+        } else {
+            crate::render::char_info(text)
+        };
         let mut char_size;
         loop {
             if fast_type && *ci.ptr == 0 {
@@ -753,9 +765,14 @@ unsafe fn nofill(h: &Host, w: *mut c_void, n: i32, limit: bool) -> i32 {
         {
             return 1;
         }
-        let lines = nofold(h, w, n);
-        if limit {
-            lines.min(load(w, crate::value::window::WIN_VIEW_HEIGHT))
+        let limit_lines = if limit {
+            Some(load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT))
+        } else {
+            None
+        };
+        let lines = nofold_limited(h, w, n, limit_lines);
+        if let Some(max_lines) = limit_lines {
+            lines.min(max_lines)
         } else {
             lines
         }
@@ -763,6 +780,10 @@ unsafe fn nofill(h: &Host, w: *mut c_void, n: i32, limit: bool) -> i32 {
 }
 #[inline(never)]
 unsafe fn nofold(h: &Host, w: *mut c_void, n: i32) -> i32 {
+    unsafe { nofold_limited(h, w, n, None) }
+}
+#[inline(never)]
+unsafe fn nofold_limited(h: &Host, w: *mut c_void, n: i32, limit_lines: Option<i32>) -> i32 {
     unsafe {
         let text = line(h, w, n);
         let mut scratch = core::mem::MaybeUninit::<Context>::uninit();
@@ -771,20 +792,50 @@ unsafe fn nofold(h: &Host, w: *mut c_void, n: i32) -> i32 {
         if *text == 0 && (*ctx).virtual_row < 0 {
             return 1;
         }
-        let mut col = i64::from(linesize(h, ctx, fast_type, 0, i32::MAX));
-        if load::<i32>(w, W_P_LIST) != 0 && load::<i32>(w, W_P_LCS_EOL) != 0 {
-            col += 1;
-        }
         let mut width = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH)
             - crate::cursor::viewport::reovim_win_col_off(w, viewport_host());
         if width <= 0 {
             return 32000;
         }
+        let width2 = width + crate::cursor::viewport::reovim_win_col_off2(w, viewport_host());
+        let mut col = if fast_type {
+            let line_len =
+                crate::storage::memline::reovim_ml_get_length(buffer(h, w), n, memline_host())
+                    as usize;
+            let max_col_opt = limit_lines.and_then(|ml| {
+                if ml <= 0 || width2 <= 0 {
+                    None
+                } else {
+                    let threshold = i64::from(width) + i64::from(ml - 1) * i64::from(width2) + 1;
+                    Some(threshold.min(i64::from(i32::MAX)) as usize)
+                }
+            });
+            let max_scan = max_col_opt.map_or(line_len, |m| line_len.min(m));
+            let skipped = crate::render::scan_printable_ascii_swar::<false>(text, max_scan);
+            if let Some(threshold) = max_col_opt
+                && skipped >= threshold
+            {
+                return limit_lines.unwrap();
+            }
+            if skipped == line_len {
+                skipped as i64
+            } else {
+                (*ctx).line = text.add(skipped);
+                let total = linesize(h, ctx, true, skipped as i32, i32::MAX);
+                (*ctx).line = text;
+                i64::from(total)
+            }
+        } else {
+            i64::from(linesize(h, ctx, false, 0, i32::MAX))
+        };
+        if load::<i32>(w, W_P_LIST) != 0 && load::<i32>(w, W_P_LCS_EOL) != 0 {
+            col += 1;
+        }
         if col <= i64::from(width) {
             return 1;
         }
         col -= i64::from(width);
-        width += crate::cursor::viewport::reovim_win_col_off2(w, viewport_host());
+        width = width2;
         let lines = (col + i64::from(width - 1)) / i64::from(width) + 1;
         if lines > 0 && lines <= i64::from(i32::MAX) {
             lines as i32
@@ -866,7 +917,17 @@ export!(reovim_plines_win_col,(w:*mut c_void,n:i32,column:isize)->i32,h,{
     let mut column=column;let mut lines=fill(h,w,n);
     if load::<i32>(w,crate::value::window::WIN_WRAP)==0||load::<i32>(w,crate::value::window::WIN_VIEW_WIDTH)==0 {return lines+1;}
     let text=line(h,w,n);let mut scratch=core::mem::MaybeUninit::<Context>::uninit();let ctx=scratch.as_mut_ptr();let fast_type=init(h,ctx,w,n,text);
-    let mut col=0;let mut ci=crate::render::char_info(text);
+    let mut col=0;
+    let mut ci = if fast_type && column > 0 {
+        let line_len = crate::storage::memline::reovim_ml_get_length(buffer(h, w), n, memline_host()) as usize;
+        let max_scan = (column as usize).min(line_len);
+        let skipped = crate::render::scan_printable_ascii_swar::<false>(text, max_scan);
+        column -= skipped as isize;
+        col = skipped as i32;
+        crate::render::char_info(text.add(skipped))
+    } else {
+        crate::render::char_info(text)
+    };
     while *ci.ptr!=0 {column-=1;if column<0 {break;}col+=size(h,ctx,fast_type,ci.ptr,col,ci.chr.value).width;ci=next(h,ci);}
     if ci.chr.value==9&&*state_ptr()&1!=0&&(*ctx).tabstop {col+=size(h,ctx,fast_type,ci.ptr,col,ci.chr.value).width-1;}
     let width=load::<i32>(w,crate::value::window::WIN_VIEW_WIDTH)-crate::cursor::viewport::reovim_win_col_off(w, viewport_host());if width<=0 {return 9999;}

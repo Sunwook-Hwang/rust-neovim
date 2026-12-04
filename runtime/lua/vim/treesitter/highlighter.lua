@@ -9,6 +9,7 @@ local rvim = vim.rvim
 local rvim_compile_plan = rvim and rvim.ts_compile_highlight_plan
 local rvim_highlight_range = rvim and rvim.ts_highlight_range
 local rvim_cursor_close = rvim and rvim.ts_cursor_close
+local rvim_hl_cache_invalidate = rvim and rvim.ts_hl_cache_invalidate
 
 ---@alias vim.treesitter.highlighter.Iter fun(end_line: integer|nil, end_col: integer|nil): integer, TSNode, vim.treesitter.query.TSMetadata, TSQueryMatch, TSTree
 
@@ -173,7 +174,14 @@ function TSHighlighter.new(tree, opts)
   end
 
   tree:register_cbs({
-    on_bytes = function(buf)
+    on_bytes = function(buf, _, start_row, _, _, old_end_row, _, _, new_end_row)
+      if rvim_hl_cache_invalidate then
+        if old_end_row == new_end_row and start_row ~= nil then
+          rvim_hl_cache_invalidate(buf, start_row, start_row + new_end_row)
+        else
+          rvim_hl_cache_invalidate(buf, -1, -1)
+        end
+      end
       -- Clear conceal_lines marks whenever the buffer text changes. Marks are added
       -- back as either the _conceal_line or on_win callback comes across them.
       local hl = TSHighlighter.active[buf]
@@ -186,11 +194,17 @@ function TSHighlighter.new(tree, opts)
       self:on_changedtree(...)
     end,
     on_child_removed = function(child)
+      if rvim_hl_cache_invalidate then
+        rvim_hl_cache_invalidate(self.bufnr, -1, -1)
+      end
       child:for_each_tree(function(t)
         self:on_changedtree(t:included_ranges(true))
       end)
     end,
     on_child_added = function(child)
+      if rvim_hl_cache_invalidate then
+        rvim_hl_cache_invalidate(self.bufnr, -1, -1)
+      end
       child:for_each_tree(function(t)
         set_conceal_lines(t:lang())
       end)
@@ -242,6 +256,9 @@ end
 --- Removes all internal references to the highlighter
 function TSHighlighter:destroy()
   close_rust_cursors(self._highlight_states)
+  if rvim_hl_cache_invalidate then
+    rvim_hl_cache_invalidate(self.bufnr, -1, -1)
+  end
   TSHighlighter.active[self.bufnr] = nil
 
   if api.nvim_buf_is_loaded(self.bufnr) then
@@ -316,6 +333,13 @@ end
 function TSHighlighter:on_changedtree(changes)
   for _, ch in ipairs(changes) do
     api.nvim__redraw({ buf = self.bufnr, range = { ch[1], ch[4] + 1 }, flush = false })
+    if rvim_hl_cache_invalidate then
+      if ch[4] >= 2 ^ 31 then
+        rvim_hl_cache_invalidate(self.bufnr, -1, -1)
+      else
+        rvim_hl_cache_invalidate(self.bufnr, ch[1], ch[4])
+      end
+    end
     -- Only invalidate the _conceal_checked range if _conceal_line is set and
     -- ch[4] is not UINT32_MAX (empty range on first changedtree).
     if ch[4] == 2 ^ 32 - 1 then
@@ -719,6 +743,9 @@ function TSHighlighter._on_start()
           == highlighter.tree:parse(ranges, function(_, trees)
             if trees and highlighter.parsing then
               highlighter.parsing = false
+              if rvim_hl_cache_invalidate then
+                rvim_hl_cache_invalidate(buf, -1, -1)
+              end
               api.nvim__redraw({ buf = buf, valid = false, flush = false })
             end
           end)

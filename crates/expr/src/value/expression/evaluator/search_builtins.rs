@@ -45,6 +45,225 @@ fn zero() -> Position {
         added: 0,
     }
 }
+unsafe fn single_literal_nonalpha_ascii(pat: *const u8) -> Option<u8> {
+    unsafe {
+        if pat.is_null() {
+            return None;
+        }
+        let b0 = *pat;
+        if b0 == 0 {
+            return None;
+        }
+        let b1 = *pat.add(1);
+        if b1 == 0 {
+            if (0x20..0x7F).contains(&b0)
+                && !b0.is_ascii_alphabetic()
+                && !matches!(b0, b'^' | b'$' | b'.' | b'*' | b'[' | b'\\' | b'~')
+            {
+                return Some(b0);
+            }
+            return None;
+        }
+        if b0 == b'\\'
+            && *pat.add(2) == 0
+            && matches!(b1, b'[' | b']' | b'.' | b'*' | b'\\' | b'~' | b'^' | b'$')
+        {
+            return Some(b1);
+        }
+        None
+    }
+}
+unsafe fn skip_is_trivially_false(skip: *const Value) -> bool {
+    unsafe {
+        if skip.is_null() {
+            return true;
+        }
+        match (*skip).kind {
+            NUMBER => (*skip).data.number == 0,
+            STRING => {
+                let s = (*skip).data.string;
+                s.is_null() || *s == 0 || (*s == b'0' && *s.add(1) == 0)
+            }
+            _ => false,
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+unsafe fn fast_search_pair_ascii(
+    s_byte: u8,
+    e_byte: u8,
+    direction: i32,
+    skip: *const Value,
+    flags: i32,
+    matched: *mut Position,
+    stop: i32,
+    time: u64,
+) -> i32 {
+    unsafe {
+        let mut returned = 0i32;
+        let mut nesting = 1i32;
+        let eval_skip = !skip_is_trivially_false(skip)
+            && reovim_eval_expr_valid_arg((&raw const vars::retired::reovim_evaluator_host), skip);
+        let saved_cursor = *cursor();
+        let total_lines = retired::hosts::reovim_system_lines(*BUFFER);
+        let mut scanned_bytes = 0usize;
+
+        'scan: {
+            if direction == 1 {
+                let max_line = if stop > 0 && stop < total_lines {
+                    stop
+                } else {
+                    total_lines
+                };
+                let mut lnum = saved_cursor.line;
+                let mut col = (saved_cursor.column.max(0) as usize).saturating_add(1);
+                while lnum <= max_line {
+                    let mut text = funcs_retired::native::ml_get(lnum);
+                    let mut len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
+                    while col < len {
+                        let b = *text.add(col);
+                        if b == s_byte || b == e_byte {
+                            let pos = Position {
+                                line: lnum,
+                                column: col as i32,
+                                added: 0,
+                            };
+                            if eval_skip {
+                                if time != 0 && funcs_retired::native::os_hrtime() >= time {
+                                    break 'scan;
+                                }
+                                let old = *cursor();
+                                *cursor() = pos;
+                                let mut error = false;
+                                let skipped = reovim_eval_expr_to_bool(
+                                    (&raw const vars::retired::reovim_evaluator_host),
+                                    skip,
+                                    &mut error,
+                                );
+                                *cursor() = old;
+                                if error {
+                                    *cursor() = saved_cursor;
+                                    returned = -1;
+                                    break 'scan;
+                                }
+                                text = funcs_retired::native::ml_get(lnum);
+                                len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
+                                if skipped {
+                                    col += 1;
+                                    continue;
+                                }
+                            }
+                            if b == s_byte {
+                                nesting = nesting.wrapping_add(1);
+                            } else {
+                                nesting = nesting.wrapping_sub(1);
+                                if nesting == 0 {
+                                    returned = lnum;
+                                    if flags & MARK != 0 {
+                                        funcs_retired::native::setpcmark();
+                                    }
+                                    *cursor() = pos;
+                                    break 'scan;
+                                }
+                            }
+                        }
+                        col += 1;
+                        scanned_bytes += 1;
+                        if scanned_bytes & 0xFFFF == 0
+                            && time != 0
+                            && funcs_retired::native::os_hrtime() >= time
+                        {
+                            break 'scan;
+                        }
+                    }
+                    lnum += 1;
+                    col = 0;
+                }
+            } else {
+                let min_line = if stop > 0 { stop.max(1) } else { 1 };
+                let mut lnum = saved_cursor.line;
+                let mut first_line = true;
+                while lnum >= min_line {
+                    let mut text = funcs_retired::native::ml_get(lnum);
+                    let mut len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
+                    let mut col = if first_line {
+                        first_line = false;
+                        (saved_cursor.column.max(0) as usize).min(len)
+                    } else {
+                        len
+                    };
+                    while col > 0 {
+                        col -= 1;
+                        let b = *text.add(col);
+                        if b == s_byte || b == e_byte {
+                            let pos = Position {
+                                line: lnum,
+                                column: col as i32,
+                                added: 0,
+                            };
+                            if eval_skip {
+                                if time != 0 && funcs_retired::native::os_hrtime() >= time {
+                                    break 'scan;
+                                }
+                                let old = *cursor();
+                                *cursor() = pos;
+                                let mut error = false;
+                                let skipped = reovim_eval_expr_to_bool(
+                                    (&raw const vars::retired::reovim_evaluator_host),
+                                    skip,
+                                    &mut error,
+                                );
+                                *cursor() = old;
+                                if error {
+                                    *cursor() = saved_cursor;
+                                    returned = -1;
+                                    break 'scan;
+                                }
+                                text = funcs_retired::native::ml_get(lnum);
+                                len = funcs_retired::native::ml_get_len(lnum).max(0) as usize;
+                                if col > len {
+                                    col = len;
+                                }
+                                if skipped {
+                                    continue;
+                                }
+                            }
+                            if b == e_byte {
+                                nesting = nesting.wrapping_add(1);
+                            } else {
+                                nesting = nesting.wrapping_sub(1);
+                                if nesting == 0 {
+                                    returned = lnum;
+                                    if flags & MARK != 0 {
+                                        funcs_retired::native::setpcmark();
+                                    }
+                                    *cursor() = pos;
+                                    break 'scan;
+                                }
+                            }
+                        }
+                        scanned_bytes += 1;
+                        if scanned_bytes & 0xFFFF == 0
+                            && time != 0
+                            && funcs_retired::native::os_hrtime() >= time
+                        {
+                            break 'scan;
+                        }
+                    }
+                    lnum -= 1;
+                }
+            }
+        }
+        if !matched.is_null() {
+            (*matched).line = (*cursor()).line;
+            (*matched).column = (*cursor()).column.wrapping_add(1);
+        }
+        if flags & NOMOVE != 0 || returned == 0 {
+            *cursor() = saved_cursor;
+        }
+        returned
+    }
+}
 /// # Safety
 /// Arguments, positions and live Native window/buffer pointers satisfy search's contract.
 pub unsafe extern "C" fn reovim_search_common(
@@ -205,6 +424,28 @@ pub unsafe extern "C" fn reovim_search_pair(
         *CPOPTIONS = EMPTY_OPTION;
         let mut time =
             crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
+        if *middle == 0
+            && (direction == 1 || direction == -1)
+            && flags & (START | REPEAT | COUNT) == 0
+            && *WRAPSCAN == 0
+            && let (Some(s_byte), Some(e_byte)) = (
+                single_literal_nonalpha_ascii(start),
+                single_literal_nonalpha_ascii(end),
+            )
+            && s_byte != e_byte
+        {
+            returned =
+                fast_search_pair_ascii(s_byte, e_byte, direction, skip, flags, matched, stop, time);
+            if *CPOPTIONS == EMPTY_OPTION {
+                *CPOPTIONS = saved_option;
+            } else {
+                if **CPOPTIONS == 0 {
+                    search_builtins_funcs_retired::reovim_search_restore_option(saved_option);
+                }
+                funcs_retired::native::free_string_option(saved_option);
+            }
+            return returned;
+        }
         let start_len = garray::string_len(start);
         let end_len = garray::string_len(end);
         let pair_size = start_len.wrapping_add(end_len).wrapping_add(17);

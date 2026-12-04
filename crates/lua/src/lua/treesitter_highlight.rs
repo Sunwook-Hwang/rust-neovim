@@ -107,6 +107,108 @@ struct TsHighlightCursor {
     match_cache: HashMap<u32, bool>,
     scratch: Vec<u8>,
     rhs_scratch: Vec<u8>,
+    pending_row: u32,
+    pending_spans: Vec<CachedTsSpan>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CachedTsSpan {
+    sr: i32,
+    sc: i32,
+    er: i32,
+    ec: i32,
+    hl_id: i32,
+    priority: u16,
+    spell: i8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct TsHlCacheKey {
+    buf: i32,
+    ns: u32,
+    plan_ptr: usize,
+    subtree_counter: u16,
+    on_spell: bool,
+    base_priority: u16,
+}
+
+#[derive(Default)]
+struct TsHlBufCache {
+    rows: HashMap<u32, Vec<CachedTsSpan>>,
+    multiline: Vec<CachedTsSpan>,
+}
+
+const TS_HL_CACHE_MAX_ROWS: usize = 256;
+const TS_CURSOR_POOL_MAX: usize = 8;
+
+std::thread_local! {
+    static TS_CURSOR_POOL: std::cell::RefCell<Vec<*mut c_void>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TS_HL_CACHE: std::cell::RefCell<HashMap<TsHlCacheKey, TsHlBufCache>> = std::cell::RefCell::new(HashMap::new());
+}
+
+fn acquire_ts_cursor() -> *mut c_void {
+    TS_CURSOR_POOL.with(|pool| {
+        if let Some(c) = pool.borrow_mut().pop() {
+            return c;
+        }
+        // SAFETY: `ts_query_cursor_new` allocates a new cursor owned by caller.
+        unsafe { ts_query_cursor_new() }
+    })
+}
+
+fn release_ts_cursor(cursor: *mut c_void) {
+    if cursor.is_null() {
+        return;
+    }
+    let pushed = TS_CURSOR_POOL.with(|pool| {
+        let mut guard = pool.borrow_mut();
+        if guard.len() < TS_CURSOR_POOL_MAX {
+            guard.push(cursor);
+            true
+        } else {
+            false
+        }
+    });
+    if !pushed {
+        // SAFETY: `cursor` was allocated by `ts_query_cursor_new` and is uniquely owned here.
+        unsafe {
+            ts_query_cursor_delete(cursor);
+        }
+    }
+}
+
+fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
+    TS_HL_CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if start_row < 0 {
+            map.retain(|k, _| k.buf != buf);
+            return;
+        }
+        let sr = start_row;
+        let er = end_row.max(start_row);
+        map.retain(|k, v| {
+            if k.buf != buf {
+                return true;
+            }
+            let multi_hit = v
+                .multiline
+                .iter()
+                .any(|s| s.sr <= er && (s.er > sr || (s.er == sr && s.ec > 0)));
+            if multi_hit {
+                return false;
+            }
+            for r in sr..=er {
+                v.rows.remove(&(r as u32));
+            }
+            true
+        });
+    });
+}
+
+fn purge_ts_hl_cache_plan(plan_ptr: usize) {
+    TS_HL_CACHE.with(|cache| {
+        cache.borrow_mut().retain(|k, _| k.plan_ptr != plan_ptr);
+    });
 }
 
 impl TsHighlightCursor {
@@ -117,15 +219,14 @@ impl TsHighlightCursor {
             match_cache: HashMap::new(),
             scratch: Vec::new(),
             rhs_scratch: Vec::new(),
+            pending_row: u32::MAX,
+            pending_spans: Vec::new(),
         }
     }
 
     fn close(&mut self) {
         if !self.cursor.is_null() {
-            // SAFETY: `self.cursor` was allocated by `ts_query_cursor_new` and is owned solely by `self`.
-            unsafe {
-                ts_query_cursor_delete(self.cursor);
-            }
+            release_ts_cursor(self.cursor);
             self.cursor = ptr::null_mut();
         }
         self.tree_ranges.clear();
@@ -136,6 +237,8 @@ impl TsHighlightCursor {
         self.scratch.shrink_to_fit();
         self.rhs_scratch.clear();
         self.rhs_scratch.shrink_to_fit();
+        self.pending_row = u32::MAX;
+        self.pending_spans.clear();
     }
 }
 
@@ -1006,9 +1109,21 @@ unsafe extern "C-unwind" fn ts_hl_plan_gc(s: *mut State) -> i32 {
     unsafe {
         let ud = luaL_checkudata(s, 1, PLAN_META.as_ptr().cast()).cast::<*mut TsHighlightPlan>();
         if !(*ud).is_null() {
+            purge_ts_hl_cache_plan(*ud as usize);
             drop(Box::from_raw(*ud));
             *ud = ptr::null_mut();
         }
+        0
+    }
+}
+
+unsafe extern "C-unwind" fn ts_hl_cache_invalidate(s: *mut State) -> i32 {
+    // SAFETY: Caller passes `(buf, start_row, end_row)` integers.
+    unsafe {
+        let buf = lua_tointeger(s, 1) as i32;
+        let start_row = lua_tointeger(s, 2) as i32;
+        let end_row = lua_tointeger(s, 3) as i32;
+        invalidate_ts_hl_cache_buf(buf, start_row, end_row);
         0
     }
 }
@@ -1106,6 +1221,87 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
             return 5;
         }
 
+        let ns_u32 = ns as u32;
+        let cache_key = TsHlCacheKey {
+            buf,
+            ns: ns_u32,
+            plan_ptr: plan_ptr as usize,
+            subtree_counter,
+            on_spell,
+            base_priority,
+        };
+        let row_range_cacheable = range_start.column == 0
+            && range_end.column == 0
+            && range_end.row > range_start.row
+            && (range_end.row - range_start.row) as usize <= TS_HL_CACHE_MAX_ROWS;
+
+        if row_range_cacheable {
+            let hit = TS_HL_CACHE.with(|cache| {
+                let map = cache.borrow();
+                let entry = map.get(&cache_key)?;
+                for r in range_start.row..range_end.row {
+                    if !entry.rows.contains_key(&r) {
+                        return None;
+                    }
+                }
+                for r in range_start.row..range_end.row {
+                    if let Some(spans) = entry.rows.get(&r) {
+                        for sp in spans {
+                            if sp.er + i32::from(sp.ec > 0) <= line_count {
+                                reovim_ui::api::extmark::add_ephemeral_ts_highlight(
+                                    ns_u32,
+                                    sp.sr,
+                                    sp.sc,
+                                    sp.er,
+                                    sp.ec,
+                                    sp.hl_id,
+                                    sp.priority,
+                                    sp.spell,
+                                    subtree_counter,
+                                );
+                            }
+                        }
+                    }
+                }
+                let r_start = range_start.row as i32;
+                let r_end = range_end.row as i32;
+                for sp in &entry.multiline {
+                    if sp.sr < r_end
+                        && (sp.er > r_start || (sp.er == r_start && sp.ec > 0))
+                        && sp.er + i32::from(sp.ec > 0) <= line_count
+                    {
+                        reovim_ui::api::extmark::add_ephemeral_ts_highlight(
+                            ns_u32,
+                            sp.sr,
+                            sp.sc,
+                            sp.er,
+                            sp.ec,
+                            sp.hl_id,
+                            sp.priority,
+                            sp.spell,
+                            subtree_counter,
+                        );
+                    }
+                }
+                Some(())
+            });
+            if hit.is_some() {
+                if lua_type(s, 6) != LUA_TNIL {
+                    let ud = luaL_checkudata(s, 6, CURSOR_META.as_ptr().cast())
+                        .cast::<*mut TsHighlightCursor>();
+                    if !(*ud).is_null() {
+                        (**ud).close();
+                    }
+                }
+                lua_pushboolean(s, 1);
+                lua_pushnumber(s, f64::from(range_end.row));
+                lua_pushnumber(s, 0.0);
+                lua_pushnil(s);
+                lua_pushboolean(s, 0);
+                return 5;
+            }
+        }
+
         let mut next_pos = Point {
             row: next_row_f.max(0.0) as u32,
             column: next_col_f.max(0.0) as u32,
@@ -1133,14 +1329,18 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
         let state = &mut **luaL_checkudata(s, cursor_ud_idx, CURSOR_META.as_ptr().cast())
             .cast::<*mut TsHighlightCursor>();
 
+        let mut did_exec = false;
         if need_exec || state.cursor.is_null() {
             if state.cursor.is_null() {
-                state.cursor = ts_query_cursor_new();
+                state.cursor = acquire_ts_cursor();
             }
             ts_query_cursor_set_point_range(state.cursor, range_start, root_end);
             ts_query_cursor_set_match_limit(state.cursor, MATCH_LIMIT);
             ts_query_cursor_exec(state.cursor, tsquery, root_node);
             state.match_cache.clear();
+            state.pending_row = u32::MAX;
+            state.pending_spans.clear();
+            did_exec = true;
 
             // Refresh included ranges once per exec and immediately free the C array.
             let mut range_len = 0u32;
@@ -1156,7 +1356,25 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
             }
         }
 
-        let ns_u32 = ns as u32;
+        let can_record_cache = row_range_cacheable
+            && (did_exec
+                || state.pending_row == range_start.row
+                || (next_pos.row == range_start.row
+                    && next_pos.column == 0
+                    && state.pending_row == u32::MAX));
+        let mut recorded_rows: Vec<Vec<CachedTsSpan>> = if can_record_cache {
+            let mut rows = vec![Vec::new(); (range_end.row - range_start.row) as usize];
+            if !did_exec && state.pending_row == range_start.row {
+                rows[0].extend_from_slice(&state.pending_spans);
+            }
+            rows
+        } else {
+            Vec::new()
+        };
+        let mut recorded_multi: Vec<CachedTsSpan> = Vec::new();
+        state.pending_row = u32::MAX;
+        state.pending_spans.clear();
+
         let mut exhausted = false;
 
         while pos_lt(next_pos, range_end) {
@@ -1249,9 +1467,52 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                             cap_meta.spell,
                             subtree_counter,
                         );
+                        if can_record_cache {
+                            let span = CachedTsSpan {
+                                sr: is.row as i32,
+                                sc: is.column as i32,
+                                er: ie.row as i32,
+                                ec: ie.column as i32,
+                                hl_id: cap_meta.hl_id,
+                                priority,
+                                spell: cap_meta.spell,
+                            };
+                            if is.row == ie.row {
+                                if is.row >= range_start.row && is.row < range_end.row {
+                                    recorded_rows[(is.row - range_start.row) as usize].push(span);
+                                } else if is.row >= range_end.row {
+                                    if state.pending_row != is.row {
+                                        state.pending_row = is.row;
+                                        state.pending_spans.clear();
+                                    }
+                                    state.pending_spans.push(span);
+                                }
+                            } else {
+                                recorded_multi.push(span);
+                            }
+                        }
                     }
                 }
             }
+        }
+
+        if can_record_cache {
+            TS_HL_CACHE.with(|cache| {
+                let mut map = cache.borrow_mut();
+                let entry = map.entry(cache_key).or_default();
+                if entry.rows.len() + recorded_rows.len() > TS_HL_CACHE_MAX_ROWS {
+                    entry.rows.clear();
+                    entry.multiline.clear();
+                }
+                for (offset, spans) in recorded_rows.into_iter().enumerate() {
+                    entry.rows.insert(range_start.row + offset as u32, spans);
+                }
+                for sp in recorded_multi {
+                    if !entry.multiline.contains(&sp) {
+                        entry.multiline.push(sp);
+                    }
+                }
+            });
         }
 
         if exhausted {
@@ -1780,6 +2041,9 @@ pub(crate) unsafe fn register_on_vim(state: *mut State) {
 
         lua_pushcclosure(state, ts_cursor_close, 0);
         lua_setfield(state, -2, c"ts_cursor_close".as_ptr().cast());
+
+        lua_pushcclosure(state, ts_hl_cache_invalidate, 0);
+        lua_setfield(state, -2, c"ts_hl_cache_invalidate".as_ptr().cast());
 
         lua_pushcclosure(state, ts_compile_injection_plan, 0);
         lua_setfield(state, -2, c"ts_compile_injection_plan".as_ptr().cast());
