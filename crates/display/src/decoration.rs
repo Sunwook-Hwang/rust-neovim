@@ -50,10 +50,9 @@ pub use reovim_state::decoration::{
     CharacterSizeContext, ExtDecoration, InlineData, InlineDecoration, InlineHighlight, MarkIter,
     MarkPos, MarkStack, NO_REF, SignHighlight, VirtData, VirtLine, VirtText, clear_api_error,
 };
-#[repr(C)]
-pub struct ProviderHost(pub u8);
+pub struct DecorProviders;
 
-impl ProviderHost {
+impl DecorProviders {
     #[inline(always)]
     pub(crate) fn providers(&self) -> *mut ProviderVec {
         &raw mut crate::decoration_provider::DECOR_PROVIDERS
@@ -94,10 +93,6 @@ impl ProviderHost {
     pub(crate) fn active_namespace(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::ns_hl_active).cast()
     }
-    #[inline(always)]
-    pub(crate) fn decorations(&self) -> *const DecorationHost {
-        (&raw const crate::decoration_retired::reovim_decoration_host).cast()
-    }
 }
 const ACTIVE: i32 = 1;
 const WIN_DISABLED: i32 = 2;
@@ -106,7 +101,7 @@ const DISABLED: i32 = 4;
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
 }
-unsafe fn provider(h: &ProviderHost, index: usize) -> *mut Provider {
+unsafe fn provider(h: &DecorProviders, index: usize) -> *mut Provider {
     unsafe { (*h.providers()).items.add(index) }
 }
 fn integer(kind: i32, value: i64) -> ApiObject {
@@ -123,7 +118,7 @@ fn empty_array() -> ApiArray {
     }
 }
 unsafe fn call<const N: usize>(
-    h: &ProviderHost,
+    h: &DecorProviders,
     index: usize,
     name: &'static core::ffi::CStr,
     reference: i32,
@@ -147,7 +142,7 @@ unsafe fn call<const N: usize>(
     }
 }
 unsafe fn invoke(
-    h: &ProviderHost,
+    h: &DecorProviders,
     index: usize,
     name: *const u8,
     reference: i32,
@@ -187,7 +182,7 @@ unsafe fn invoke(
                 (*p).state = DISABLED;
             }
         }
-        clear_api_error(&mut error, (*(*h.decorations()).messages()).allocation());
+        clear_api_error(&mut error, (*Decorations.messages()).allocation());
         crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(ret);
         false
     }
@@ -201,12 +196,11 @@ pub unsafe extern "C" fn reovim_decor_provider_invoke(
     args: ApiArray,
     default_true: bool,
     result: *mut ApiArray,
-    host: *const ProviderHost,
 ) -> bool {
     // SAFETY: host points to the process-lifetime decoration host singleton; the other pointers follow this function's documented contract.
     unsafe {
         invoke(
-            &*host,
+            &DecorProviders,
             index as usize,
             name,
             reference,
@@ -224,10 +218,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
     start_col: i32,
     end_row: i32,
     end_col: i32,
-    host: *const ProviderHost,
 ) {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         let mut i = 0;
         while i < (*h.providers()).size {
             let p = provider(h, i);
@@ -253,7 +246,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
         }
     }
 }
-unsafe fn key_count(_h: &ProviderHost, window: *mut c_void) -> usize {
+unsafe fn key_count(_h: &DecorProviders, window: *mut c_void) -> usize {
     unsafe {
         let buffer = load::<*mut c_void>(window, WIN_BUFFER);
         load(field::<c_void>(buffer, BUF_MARKTREE), TREE_KEYS)
@@ -264,10 +257,9 @@ unsafe fn key_count(_h: &ProviderHost, window: *mut c_void) -> usize {
 pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
     window: *mut c_void,
     row: i32,
-    host: *const ProviderHost,
 ) -> bool {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         let buffer = load::<*mut c_void>(window, WIN_BUFFER);
         let native = crate::decoration_provider::invoke_native_on_conceal_line(
             load::<i32>(window, WIN_HANDLE),
@@ -300,9 +292,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
 }
 /// # Safety
 /// Host points to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_providers_start(host: *const ProviderHost) {
+pub unsafe extern "C" fn reovim_decor_providers_start() {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         let mut i = 0;
         while i < (*h.providers()).size {
             let p = provider(h, i);
@@ -325,12 +317,9 @@ pub unsafe extern "C" fn reovim_decor_providers_start(host: *const ProviderHost)
 }
 /// # Safety
 /// Window and host point to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
-    window: *mut c_void,
-    host: *const ProviderHost,
-) {
+pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         debug_assert!(*h.current_end() == 0 && *h.future_begin() == *h.ranges_size() as i32);
         if (*h.providers()).size > 0 || crate::decoration_provider::has_native_on_win() {
             h.validate_botline(window);
@@ -406,14 +395,10 @@ pub unsafe fn has_active_line_or_range_provider() -> bool {
 
 /// # Safety
 /// Window and host point to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_providers_invoke_line(
-    window: *mut c_void,
-    row: i32,
-    host: *const ProviderHost,
-) {
+pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void, row: i32) {
     unsafe {
         let trace_t0 = crate::key_trace::enter_stage();
-        let h = &*host;
+        let h = &DecorProviders;
         *h.running() = true;
         let mut i = 0;
         while i < (*h.providers()).size {
@@ -450,10 +435,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
     start_col: i32,
     end_row: i32,
     end_col: i32,
-    host: *const ProviderHost,
 ) {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         *h.running() = true;
         let mut i = 0;
         while i < (*h.providers()).size {
@@ -523,12 +507,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
 }
 /// # Safety
 /// Buffer and host point to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(
-    buffer: *mut c_void,
-    host: *const ProviderHost,
-) {
+pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(buffer: *mut c_void) {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         let mut i = 0;
         while i < (*h.providers()).size {
             let p = provider(h, i);
@@ -551,9 +532,9 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(
 }
 /// # Safety
 /// Host points to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_providers_invoke_end(host: *const ProviderHost) {
+pub unsafe extern "C" fn reovim_decor_providers_invoke_end() {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         let mut i = 0;
         while i < (*h.providers()).size {
             let p = provider(h, i);
@@ -569,14 +550,14 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_end(host: *const Provider
             }
             i += 1;
         }
-        reovim_decor_check_to_be_deleted(h.decorations());
+        reovim_decor_check_to_be_deleted();
     }
 }
 /// # Safety
 /// Host points to live native editor storage.
-pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl(host: *const ProviderHost) {
+pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl() {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         for i in 0..(*h.providers()).size {
             (*provider(h, i)).hl_cached = false;
         }
@@ -588,13 +569,9 @@ pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl(host: *const Provid
 }
 /// # Safety
 /// Host points to live native editor storage; namespace is positive.
-pub unsafe extern "C" fn reovim_get_decor_provider(
-    namespace: i32,
-    force: bool,
-    host: *const ProviderHost,
-) -> *mut Provider {
+pub unsafe extern "C" fn reovim_get_decor_provider(namespace: i32, force: bool) -> *mut Provider {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         debug_assert!(namespace > 0);
         let length = (*h.providers()).size;
         for i in 0..length {
@@ -631,12 +608,12 @@ pub unsafe extern "C" fn reovim_get_decor_provider(
 }
 /// # Safety
 /// Provider is null or native-owned storage; host points to the editor.
-pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *const ProviderHost) {
+pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider) {
     unsafe {
         if p.is_null() {
             return;
         }
-        let _h = &*host;
+        let _h = &DecorProviders;
         for reference in [
             ptr::addr_of_mut!((*p).start),
             ptr::addr_of_mut!((*p).buffer),
@@ -657,15 +634,15 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
 }
 /// # Safety
 /// Host points to the native editor during teardown.
-pub unsafe extern "C" fn reovim_decor_free_all_mem(host: *const ProviderHost) {
+pub unsafe extern "C" fn reovim_decor_free_all_mem() {
     unsafe {
-        let h = &*host;
+        let h = &DecorProviders;
         for i in 0..(*h.providers()).size {
-            reovim_decor_provider_clear(provider(h, i), host);
+            reovim_decor_provider_clear(provider(h, i));
         }
         crate::allocation::reovim_xfree(
             (*h.providers()).items.cast(),
-            (*(*h.decorations()).messages()).allocation(),
+            (*Decorations.messages()).allocation(),
         );
         (*h.providers()).items = ptr::null_mut();
         (*h.providers()).size = 0;
@@ -674,10 +651,9 @@ pub unsafe extern "C" fn reovim_decor_free_all_mem(host: *const ProviderHost) {
 }
 
 pub use crate::value::abi_types::{NativeVec, VirtChunk};
-#[repr(C)]
-pub struct DecorationHost(pub u8);
+pub struct Decorations;
 
-impl DecorationHost {
+impl Decorations {
     #[inline(always)]
     pub(crate) fn items(&self) -> *mut NativeVec<SignHighlight> {
         (&raw mut crate::startup::globals_retired::decor_items).cast()
@@ -747,10 +723,6 @@ impl DecorationHost {
         unsafe { crate::decoration_retired::meta_total(buffer, index) }
     }
     #[inline(always)]
-    pub fn provider_host(&self) -> *const ProviderHost {
-        (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST.0).cast()
-    }
-    #[inline(always)]
     pub(crate) fn highlight_modes(&self) -> *const *const u8 {
         (&raw const crate::startup::globals_retired::hl_mode_str).cast()
     }
@@ -766,23 +738,16 @@ impl DecorationHost {
     pub(crate) fn messages(&self) -> *const crate::message::Host {
         (&raw const crate::message::retired::reovim_message_core_host).cast()
     }
-    #[inline(always)]
-    pub(crate) fn marktree(&self) -> *const crate::marktree::TreeHost {
-        (&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST).cast()
-    }
 }
 const INVALID_DECOR: u32 = u32::MAX;
-unsafe fn sign(h: &DecorationHost, index: u32) -> *mut SignHighlight {
+unsafe fn sign(h: &Decorations, index: u32) -> *mut SignHighlight {
     unsafe { (*h.items()).items.add(index as usize) }
 }
 /// # Safety
 /// Host points to native decoration storage.
-pub unsafe extern "C" fn reovim_decor_put_sh(
-    item: SignHighlight,
-    host: *const DecorationHost,
-) -> u32 {
+pub unsafe extern "C" fn reovim_decor_put_sh(item: SignHighlight) -> u32 {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         if *h.freelist() != INVALID_DECOR {
             let index = *h.freelist();
             let slot = sign(h, index);
@@ -796,7 +761,7 @@ pub unsafe extern "C" fn reovim_decor_put_sh(
         }
     }
 }
-unsafe fn clear_text(h: &DecorationHost, text: *mut NativeVec<VirtChunk>) {
+unsafe fn clear_text(h: &Decorations, text: *mut NativeVec<VirtChunk>) {
     unsafe {
         for i in 0..(*text).size {
             crate::allocation::reovim_xfree(
@@ -810,7 +775,7 @@ unsafe fn clear_text(h: &DecorationHost, text: *mut NativeVec<VirtChunk>) {
         (*text).capacity = 0;
     }
 }
-unsafe fn clear_lines(h: &DecorationHost, lines: *mut NativeVec<VirtLine>) {
+unsafe fn clear_lines(h: &Decorations, lines: *mut NativeVec<VirtLine>) {
     unsafe {
         for i in 0..(*lines).size {
             clear_text(h, ptr::addr_of_mut!((*(*lines).items.add(i)).line));
@@ -823,25 +788,19 @@ unsafe fn clear_lines(h: &DecorationHost, lines: *mut NativeVec<VirtLine>) {
 }
 /// # Safety
 /// Text points to a native-owned vector of native-owned chunks.
-pub unsafe extern "C" fn reovim_clear_virttext(
-    text: *mut NativeVec<VirtChunk>,
-    host: *const DecorationHost,
-) {
+pub unsafe extern "C" fn reovim_clear_virttext(text: *mut NativeVec<VirtChunk>) {
     unsafe {
-        clear_text(&*host, text);
+        clear_text(&Decorations, text);
     }
 }
 /// # Safety
 /// Lines points to a native-owned vector of native-owned virtual lines.
-pub unsafe extern "C" fn reovim_clear_virtlines(
-    lines: *mut NativeVec<VirtLine>,
-    host: *const DecorationHost,
-) {
+pub unsafe extern "C" fn reovim_clear_virtlines(lines: *mut NativeVec<VirtLine>) {
     unsafe {
-        clear_lines(&*host, lines);
+        clear_lines(&Decorations, lines);
     }
 }
-unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
+unsafe fn free_inner(h: &Decorations, mut vt: *mut VirtText, first: u32) {
     unsafe {
         while !vt.is_null() {
             if (*vt).flags & 1 != 0 {
@@ -882,23 +841,19 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
 }
 /// # Safety
 /// Decoration chains are owned by the native editor and safe to destroy now.
-pub unsafe extern "C" fn reovim_decor_free_inner(
-    vt: *mut VirtText,
-    first: u32,
-    host: *const DecorationHost,
-) {
+pub unsafe extern "C" fn reovim_decor_free_inner(vt: *mut VirtText, first: u32) {
     unsafe {
-        free_inner(&*host, vt, first);
+        free_inner(&Decorations, vt, first);
     }
 }
 /// # Safety
 /// Decoration and host belong to the active native editor.
-pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration, host: *const DecorationHost) {
+pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration) {
     unsafe {
         if !decor.ext {
             return;
         }
-        let h = &*host;
+        let h = &Decorations;
         let ext = decor.data.ext;
         if *h.running() {
             let mut vt = ext.virtual_text;
@@ -927,9 +882,9 @@ pub unsafe extern "C" fn reovim_decor_free(decor: InlineDecoration, host: *const
 }
 /// # Safety
 /// No decoration provider is running; host points to the native deletion lists.
-pub unsafe extern "C" fn reovim_decor_check_to_be_deleted(host: *const DecorationHost) {
+pub unsafe extern "C" fn reovim_decor_check_to_be_deleted() {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         debug_assert!(!*h.running());
         free_inner(h, *h.pending_virtual(), *h.pending_sign());
         *h.pending_virtual() = ptr::null_mut();
@@ -943,10 +898,9 @@ pub unsafe extern "C" fn reovim_next_virt_text_chunk(
     text: NativeVec<VirtChunk>,
     position: *mut usize,
     attr: *mut i32,
-    host: *const DecorationHost,
 ) -> *mut u8 {
     unsafe {
-        let _h = &*host;
+        let _h = &Decorations;
         let mut result: *mut u8 = ptr::null_mut();
         while result.is_null() && *position < text.size {
             let chunk = *text.items.add(*position);
@@ -969,9 +923,9 @@ pub unsafe extern "C" fn reovim_next_virt_text_chunk(
 }
 /// # Safety
 /// Host points to live native glyph and sign storage.
-pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs(host: *const DecorationHost) {
+pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs() {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         for i in 0..(*h.items()).size {
             let item = (*h.items()).items.add(i);
             let width = if (*item).flags & 1 != 0 {
@@ -994,10 +948,7 @@ pub unsafe extern "C" fn reovim_decor_check_invalid_glyphs(host: *const Decorati
 }
 /// # Safety
 /// Decoration references and host point to live native decoration chains.
-pub unsafe extern "C" fn reovim_decor_type_flags(
-    decor: InlineDecoration,
-    host: *const DecorationHost,
-) -> u16 {
+pub unsafe extern "C" fn reovim_decor_type_flags(decor: InlineDecoration) -> u16 {
     unsafe {
         if !decor.ext {
             return if decor.data.highlight.flags & 1 != 0 {
@@ -1006,7 +957,7 @@ pub unsafe extern "C" fn reovim_decor_type_flags(
                 32
             };
         }
-        let h = &*host;
+        let h = &Decorations;
         let mut flags = 1;
         let ext = decor.data.ext;
         let mut vt = ext.virtual_text;
@@ -1044,14 +995,11 @@ fn inline_sign(item: InlineHighlight) -> SignHighlight {
 }
 /// # Safety
 /// Inline item is a non-sign native decoration.
-pub unsafe extern "C" fn reovim_decor_sh_from_inline(
-    item: InlineHighlight,
-    _host: *const DecorationHost,
-) -> SignHighlight {
+pub unsafe extern "C" fn reovim_decor_sh_from_inline(item: InlineHighlight) -> SignHighlight {
     inline_sign(item)
 }
 unsafe fn redraw_sign(
-    h: &DecorationHost,
+    h: &Decorations,
     buffer: *mut c_void,
     row1: i32,
     row2: i32,
@@ -1093,14 +1041,13 @@ pub unsafe extern "C" fn reovim_decor_redraw_sh(
     row1: i32,
     row2: i32,
     sh: SignHighlight,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        redraw_sign(&*host, buffer, row1, row2, sh);
+        redraw_sign(&Decorations, buffer, row1, row2, sh);
     }
 }
 unsafe fn redraw(
-    h: &DecorationHost,
+    h: &Decorations,
     buffer: *mut c_void,
     row1: i32,
     row2: i32,
@@ -1157,13 +1104,12 @@ pub unsafe extern "C" fn reovim_decor_redraw(
     row2: i32,
     col1: i32,
     decor: InlineDecoration,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        redraw(&*host, buffer, row1, row2, col1, decor);
+        redraw(&Decorations, buffer, row1, row2, col1, decor);
     }
 }
-unsafe fn recompute_number_width(h: &DecorationHost, buffer: *mut c_void, unplace: bool) {
+unsafe fn recompute_number_width(h: &Decorations, buffer: *mut c_void, unplace: bool) {
     unsafe {
         let w = &*h.windows();
         let mut tab = *w.first_tab();
@@ -1193,14 +1139,13 @@ unsafe fn recompute_number_width(h: &DecorationHost, buffer: *mut c_void, unplac
 pub unsafe extern "C" fn reovim_may_force_numberwidth_recompute(
     buffer: *mut c_void,
     unplace: bool,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        recompute_number_width(&*host, buffer, unplace);
+        recompute_number_width(&Decorations, buffer, unplace);
     }
 }
 unsafe fn put_sign(
-    h: &DecorationHost,
+    h: &Decorations,
     buffer: *mut c_void,
     sh: *mut SignHighlight,
     row1: i32,
@@ -1211,7 +1156,7 @@ unsafe fn put_sign(
             (*sh).sign_add_id = *h.sign_add_id();
             *h.sign_add_id() = (*h.sign_add_id()).wrapping_add(1);
             if (*sh).text[0] != 0 {
-                reovim_buf_signcols_count_range(buffer, row1, row2, 1, 0, h);
+                reovim_buf_signcols_count_range(buffer, row1, row2, 1, 0);
                 recompute_number_width(h, buffer, false);
             }
         }
@@ -1224,10 +1169,9 @@ pub unsafe extern "C" fn reovim_buf_put_decor_sh(
     sh: *mut SignHighlight,
     row1: i32,
     row2: i32,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        put_sign(&*host, buffer, sh, row1, row2);
+        put_sign(&Decorations, buffer, sh, row1, row2);
     }
 }
 /// # Safety
@@ -1237,10 +1181,9 @@ pub unsafe extern "C" fn reovim_buf_put_decor(
     decor: InlineDecoration,
     row1: i32,
     row2: i32,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         let lines = load::<i32>(buffer, crate::value::window::BUF_LINES);
         if decor.ext && row1 < lines {
             let mut index = decor.data.ext.sign_index;
@@ -1254,7 +1197,7 @@ pub unsafe extern "C" fn reovim_buf_put_decor(
     }
 }
 unsafe fn remove_sign(
-    h: &DecorationHost,
+    h: &Decorations,
     buffer: *mut c_void,
     row1: i32,
     row2: i32,
@@ -1263,7 +1206,7 @@ unsafe fn remove_sign(
     unsafe {
         if (*sh).flags & 1 != 0 && (*sh).text[0] != 0 {
             if crate::decoration_retired::sign_meta(buffer) != 0 {
-                reovim_buf_signcols_count_range(buffer, row1, row2, -1, 0, h);
+                reovim_buf_signcols_count_range(buffer, row1, row2, -1, 0);
             } else {
                 recompute_number_width(h, buffer, true);
                 *field::<i32>(buffer, h.buf_sign_count()) = 0;
@@ -1279,10 +1222,9 @@ pub unsafe extern "C" fn reovim_buf_remove_decor_sh(
     row1: i32,
     row2: i32,
     sh: *mut SignHighlight,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        remove_sign(&*host, buffer, row1, row2, sh);
+        remove_sign(&Decorations, buffer, row1, row2, sh);
     }
 }
 /// # Safety
@@ -1294,11 +1236,10 @@ pub unsafe extern "C" fn reovim_buf_decor_remove(
     col1: i32,
     decor: InlineDecoration,
     free: bool,
-    host: *const DecorationHost,
 ) {
     // SAFETY: host points to the process-lifetime decoration host singleton and buffer is a live buffer per the caller contract.
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         redraw(h, buffer, row1, row2, col1, decor);
         let lines = load::<i32>(buffer, crate::value::window::BUF_LINES);
         if decor.ext && row1 < lines {
@@ -1311,7 +1252,7 @@ pub unsafe extern "C" fn reovim_buf_decor_remove(
             }
         }
         if free {
-            reovim_decor_free(decor, host);
+            reovim_decor_free(decor);
         }
     }
 }
@@ -1361,14 +1302,13 @@ unsafe fn mark_end(
     tree: *mut c_void,
     key: MarkKey,
     iterator: *mut MarkIter,
-    h: &DecorationHost,
+    _h: &Decorations,
 ) -> MarkPos {
     unsafe {
         let pos = crate::marktree::abi::reovim_mt_marktree_get_altpos(
             tree.cast(),
             core::mem::transmute::<MarkKey, crate::marktree::Key>(key),
             mark_iter(iterator),
-            h.marktree(),
         );
         MarkPos {
             row: pos.row,
@@ -1443,7 +1383,7 @@ fn inline_mark(mark: MarkKey) -> InlineDecoration {
         data: mark.decoration,
     }
 }
-unsafe fn tree(h: &DecorationHost, buffer: *mut c_void) -> *mut c_void {
+unsafe fn tree(h: &Decorations, buffer: *mut c_void) -> *mut c_void {
     unsafe { field(buffer, h.buf_marktree()) }
 }
 unsafe fn slot_range(state: *mut DecorState, index: i32) -> *mut DecorRange {
@@ -1463,7 +1403,7 @@ unsafe fn position_kind(range: *const DecorRange) -> i32 {
         }
     }
 }
-unsafe fn insert_range(_h: &DecorationHost, state: *mut DecorState, range: *mut DecorRange) {
+unsafe fn insert_range(_h: &Decorations, state: *mut DecorState, range: *mut DecorRange) {
     unsafe {
         (*range).ordering = (*state).new_ordering;
         (*state).new_ordering += 1;
@@ -1510,17 +1450,13 @@ unsafe fn insert_range(_h: &DecorationHost, state: *mut DecorState, range: *mut 
 }
 /// # Safety
 /// State and range reference live native decoration storage.
-pub unsafe extern "C" fn reovim_decor_range_insert(
-    state: *mut DecorState,
-    range: *mut DecorRange,
-    host: *const DecorationHost,
-) {
+pub unsafe extern "C" fn reovim_decor_range_insert(state: *mut DecorState, range: *mut DecorRange) {
     unsafe {
-        insert_range(&*host, state, range);
+        insert_range(&Decorations, state, range);
     }
 }
 unsafe fn add_virtual(
-    h: &DecorationHost,
+    h: &Decorations,
     state: *mut DecorState,
     start: MarkPos,
     end: MarkPos,
@@ -1554,12 +1490,11 @@ pub unsafe extern "C" fn reovim_decor_range_add_virt(
     end_col: i32,
     vt: *mut VirtText,
     owned: bool,
-    host: *const DecorationHost,
 ) {
     // SAFETY: host points to the process-lifetime decoration host singleton; the other pointers follow this function's documented contract.
     unsafe {
         add_virtual(
-            &*host,
+            &Decorations,
             state,
             MarkPos {
                 row: start_row,
@@ -1576,7 +1511,7 @@ pub unsafe extern "C" fn reovim_decor_range_add_virt(
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn add_sign(
-    h: &DecorationHost,
+    h: &Decorations,
     state: *mut DecorState,
     start: MarkPos,
     end: MarkPos,
@@ -1637,12 +1572,11 @@ pub unsafe extern "C" fn reovim_decor_range_add_sh(
     namespace: u32,
     mark: u32,
     subpriority: u16,
-    host: *const DecorationHost,
 ) {
     // SAFETY: host points to the process-lifetime decoration host singleton; the other pointers follow this function's documented contract.
     unsafe {
         add_sign(
-            &*host,
+            &Decorations,
             state,
             MarkPos {
                 row: start_row,
@@ -1662,7 +1596,7 @@ pub unsafe extern "C" fn reovim_decor_range_add_sh(
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn add_inline(
-    h: &DecorationHost,
+    h: &Decorations,
     state: *mut DecorState,
     start: MarkPos,
     end: MarkPos,
@@ -1703,12 +1637,11 @@ pub unsafe extern "C" fn reovim_decor_range_add_from_inline(
     owned: bool,
     namespace: u32,
     mark: u32,
-    host: *const DecorationHost,
 ) {
     // SAFETY: host points to the process-lifetime decoration host singleton; the other pointers follow this function's documented contract.
     unsafe {
         add_inline(
-            &*host,
+            &Decorations,
             state,
             MarkPos {
                 row: start_row,
@@ -1730,10 +1663,9 @@ pub unsafe extern "C" fn reovim_decor_range_add_from_inline(
 pub unsafe extern "C" fn reovim_decor_redraw_reset(
     window: *mut c_void,
     state: *mut DecorState,
-    host: *const DecorationHost,
 ) -> bool {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         (*state).row = -1;
         (*state).window = window;
         for (start, end) in [
@@ -1788,16 +1720,13 @@ unsafe fn pack_state(state: *mut DecorState) {
 }
 /// # Safety
 /// State references a native decoration range index vector.
-pub unsafe extern "C" fn reovim_decor_state_pack(
-    state: *mut DecorState,
-    _host: *const DecorationHost,
-) {
+pub unsafe extern "C" fn reovim_decor_state_pack(state: *mut DecorState) {
     unsafe {
         pack_state(state);
     }
 }
 unsafe fn redraw_start(
-    h: &DecorationHost,
+    h: &Decorations,
     window: *mut c_void,
     top: i32,
     state: *mut DecorState,
@@ -1821,7 +1750,6 @@ unsafe fn redraw_start(
             (marks).cast(),
             mark_iter(iterator),
             mark_pair(pair.as_mut_ptr()),
-            h.marktree(),
         ) {
             let pair = pair.assume_init_ref();
             let mark = pair.start;
@@ -1848,9 +1776,8 @@ pub unsafe extern "C" fn reovim_decor_redraw_start(
     window: *mut c_void,
     top: i32,
     state: *mut DecorState,
-    host: *const DecorationHost,
 ) -> bool {
-    unsafe { redraw_start(&*host, window, top, state) }
+    unsafe { redraw_start(&Decorations, window, top, state) }
 }
 /// # Safety
 /// Window and state reference live native editor storage.
@@ -1858,10 +1785,9 @@ pub unsafe extern "C" fn reovim_decor_redraw_line(
     window: *mut c_void,
     row: i32,
     state: *mut DecorState,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         pack_state(state);
         if (*state).row == -1 {
             redraw_start(h, window, row, state);
@@ -1885,7 +1811,6 @@ pub unsafe extern "C" fn reovim_decor_redraw_line(
 pub unsafe extern "C" fn reovim_decor_has_more_decorations(
     state: *mut DecorState,
     row: i32,
-    _host: *const DecorationHost,
 ) -> bool {
     unsafe {
         if (*state).current_end != 0 || (*state).future_begin != (*state).indices.size as i32 {
@@ -1922,7 +1847,6 @@ pub unsafe extern "C" fn reovim_decor_init_draw_col(
     win_col: i32,
     hidden: bool,
     range: *mut DecorRange,
-    _host: *const DecorationHost,
 ) {
     unsafe {
         init_draw_col(win_col, hidden, range);
@@ -1934,7 +1858,6 @@ pub unsafe extern "C" fn reovim_decor_recheck_draw_col(
     win_col: i32,
     hidden: bool,
     state: *mut DecorState,
-    _host: *const DecorationHost,
 ) {
     unsafe {
         for i in 0..(*state).current_end {
@@ -1951,10 +1874,9 @@ pub unsafe extern "C" fn reovim_decor_find_virttext(
     buffer: *mut c_void,
     row: i32,
     namespace: u64,
-    host: *const DecorationHost,
 ) -> *mut VirtText {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         let marks = tree(h, buffer);
         let mut iterator: MarkIter = core::mem::zeroed();
         crate::marktree::abi::reovim_mt_marktree_itr_get(
@@ -1990,7 +1912,7 @@ pub unsafe extern "C" fn reovim_decor_find_virttext(
     }
 }
 unsafe fn redraw_col(
-    h: &DecorationHost,
+    h: &Decorations,
     window: *mut c_void,
     col: i32,
     win_col: i32,
@@ -2176,14 +2098,21 @@ pub unsafe fn decor_redraw_col(
     hidden: bool,
     state: *mut DecorState,
     max_col_last: i32,
-    host: *const DecorationHost,
 ) -> i32 {
     // SAFETY: the caller passes a live window, decoration state and host.
     unsafe {
         if col <= (*state).col_last {
             return (*state).current;
         }
-        redraw_col(&*host, window, col, win_col, hidden, state, max_col_last)
+        redraw_col(
+            &Decorations,
+            window,
+            col,
+            win_col,
+            hidden,
+            state,
+            max_col_last,
+        )
     }
 }
 /// # Safety
@@ -2195,10 +2124,19 @@ pub unsafe extern "C" fn reovim_decor_redraw_col_impl(
     hidden: bool,
     state: *mut DecorState,
     max_col_last: i32,
-    host: *const DecorationHost,
 ) -> i32 {
     // SAFETY: host points to the process-lifetime decoration host singleton; window and state follow this function's documented contract.
-    unsafe { redraw_col(&*host, window, col, win_col, hidden, state, max_col_last) }
+    unsafe {
+        redraw_col(
+            &Decorations,
+            window,
+            col,
+            win_col,
+            hidden,
+            state,
+            max_col_last,
+        )
+    }
 }
 /// # Safety
 /// Window and state reference live native decorations; attr is writable.
@@ -2207,10 +2145,9 @@ pub unsafe extern "C" fn reovim_decor_redraw_eol(
     state: *mut DecorState,
     attr: *mut i32,
     col: i32,
-    host: *const DecorationHost,
 ) -> bool {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         if i32::MAX > (*state).col_last {
             redraw_col(h, window, i32::MAX, i32::MAX, false, state, i32::MAX);
         }
@@ -2233,12 +2170,7 @@ const CONCEAL_FILTER: [u32; 5] = [0, 0, 0, 0, u32::MAX];
 const SIGN_FILTER: [u32; 5] = [0, 0, u32::MAX, u32::MAX, 0];
 const SIGN_TEXT_FILTER: [u32; 5] = [0, 0, 0, u32::MAX, 0];
 const LINES_FILTER: [u32; 5] = [0, u32::MAX, 0, 0, 0];
-unsafe fn conceal_line(
-    h: &DecorationHost,
-    window: *mut c_void,
-    row: i32,
-    check_cursor: bool,
-) -> bool {
+unsafe fn conceal_line(h: &Decorations, window: *mut c_void, row: i32, check_cursor: bool) -> bool {
     unsafe {
         let w = &*h.windows();
         if row < 0
@@ -2252,7 +2184,7 @@ unsafe fn conceal_line(
         }
         let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         if h.meta_total(buffer, 4) == 0 {
-            return reovim_decor_providers_invoke_conceal_line(window, row, h.provider_host());
+            return reovim_decor_providers_invoke_conceal_line(window, row);
         }
         let marks = tree(h, buffer);
         let mut iterator = core::mem::MaybeUninit::<MarkIter>::uninit();
@@ -2267,7 +2199,6 @@ unsafe fn conceal_line(
             (marks).cast(),
             mark_iter(iterator.as_mut_ptr()),
             mark_pair(pair.as_mut_ptr()),
-            h.marktree(),
         ) {
             let mark = pair.assume_init_ref().start;
             if mark.flags & (1 << 13) != 0
@@ -2299,7 +2230,7 @@ unsafe fn conceal_line(
                 CONCEAL_FILTER.as_ptr(),
             );
         }
-        reovim_decor_providers_invoke_conceal_line(window, row, h.provider_host())
+        reovim_decor_providers_invoke_conceal_line(window, row)
     }
 }
 /// # Safety
@@ -2308,9 +2239,8 @@ pub unsafe extern "C" fn reovim_decor_conceal_line(
     window: *mut c_void,
     row: i32,
     check_cursor: bool,
-    host: *const DecorationHost,
 ) -> bool {
-    unsafe { conceal_line(&*host, window, row, check_cursor) }
+    unsafe { conceal_line(&Decorations, window, row, check_cursor) }
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -2349,14 +2279,10 @@ unsafe fn compare_signs(a: *const SignItem, b: *const SignItem) -> i32 {
 }
 /// # Safety
 /// Inputs reference live native SignItem values and their sign decorations.
-pub unsafe extern "C" fn reovim_sign_item_cmp(
-    first: *const c_void,
-    second: *const c_void,
-    _host: *const DecorationHost,
-) -> i32 {
+pub unsafe extern "C" fn reovim_sign_item_cmp(first: *const c_void, second: *const c_void) -> i32 {
     unsafe { compare_signs(first.cast(), second.cast()) }
 }
-unsafe fn find_sign(h: &DecorationHost, decor: InlineDecoration) -> *mut SignHighlight {
+unsafe fn find_sign(h: &Decorations, decor: InlineDecoration) -> *mut SignHighlight {
     unsafe {
         if !decor.ext {
             return ptr::null_mut();
@@ -2374,11 +2300,8 @@ unsafe fn find_sign(h: &DecorationHost, decor: InlineDecoration) -> *mut SignHig
 }
 /// # Safety
 /// Decoration and host reference live native sign chains.
-pub unsafe extern "C" fn reovim_decor_find_sign(
-    decor: InlineDecoration,
-    host: *const DecorationHost,
-) -> *mut SignHighlight {
-    unsafe { find_sign(&*host, decor) }
+pub unsafe extern "C" fn reovim_decor_find_sign(decor: InlineDecoration) -> *mut SignHighlight {
+    unsafe { find_sign(&Decorations, decor) }
 }
 /// # Safety
 /// Inputs and output pointers reference live native editor sign/grid storage.
@@ -2390,11 +2313,10 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
     line: *mut i32,
     cursor_line: *mut i32,
     number: *mut i32,
-    host: *const DecorationHost,
 ) {
     // SAFETY: host is the process-lifetime decoration host singleton; window, buffer and out pointers are live per the documented contract.
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         if h.meta_total(buffer, 2)
             .wrapping_add(h.meta_total(buffer, 3))
             == 0
@@ -2416,7 +2338,6 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             (marks).cast(),
             mark_iter(iterator.as_mut_ptr()),
             mark_pair(pair.as_mut_ptr()),
-            h.marktree(),
         ) {
             let mark = pair.assume_init_ref().start;
             if mark.flags & MARK_INVALID == 0
@@ -2497,10 +2418,9 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
     row2: i32,
     add: i32,
     clear: i32,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         if !load::<bool>(buffer, h.buf_sign_auto()) || row2 < row1 || h.meta_total(buffer, 3) == 0 {
             return;
         }
@@ -2518,7 +2438,6 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
             (marks).cast(),
             mark_iter(iterator.as_mut_ptr()),
             mark_pair(&mut pair),
-            h.marktree(),
         ) {
             if pair.start.flags & (1 << 9) != 0 && pair.start.flags & MARK_INVALID == 0 {
                 for i in row1..=row2.min(pair.end.row) {
@@ -2576,11 +2495,10 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
     below: *mut i32,
     lines: *mut NativeVec<VirtLine>,
     apply_folds: bool,
-    host: *const DecorationHost,
 ) -> i32 {
     // SAFETY: host is the process-lifetime decoration host singleton; window, buffer and out pointers are live per the documented contract.
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
         if h.meta_total(buffer, 1) == 0 {
             return 0;
@@ -2672,7 +2590,7 @@ fn array_object(value: ApiArray) -> ApiObject {
     }
 }
 unsafe fn put(
-    _h: &DecorationHost,
+    _h: &Decorations,
     dict: *mut ApiDict,
     key: &'static core::ffi::CStr,
     value: ApiObject,
@@ -2690,7 +2608,6 @@ pub unsafe extern "C" fn reovim_bufhl_add_hl_pos_offset(
     start: MarkPos,
     end: MarkPos,
     offset: i32,
-    _host: *const DecorationHost,
 ) {
     // SAFETY: buffer is a live buffer per the documented contract; rows and columns follow the native extmark position contract.
     unsafe {
@@ -2750,10 +2667,9 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
     decor: InlineDecoration,
     highlight_name: bool,
     arena: *mut c_void,
-    host: *const DecorationHost,
 ) {
     unsafe {
-        let h = &*host;
+        let h = &Decorations;
         let default_sign = inline_sign(InlineHighlight {
             flags: 0,
             priority: 0x1000,
@@ -3242,7 +3158,7 @@ unsafe fn provider_call(
     args: ApiArray,
     multi: bool,
     error: *mut ApiError,
-    _h: &ProviderHost,
+    _h: &DecorProviders,
 ) -> ApiObject {
     unsafe {
         crate::upcalls::reovim_lua_call_ref(
@@ -3257,14 +3173,14 @@ unsafe fn provider_call(
     }
 }
 
-impl DecorationHost {
+impl Decorations {
     #[inline]
     pub(crate) unsafe fn changed_window(&self, a0: *mut c_void) {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(a0) }
     }
 }
 
-impl ProviderHost {
+impl DecorProviders {
     #[inline]
     pub(crate) unsafe fn validate_botline(&self, a0: *mut c_void) {
         unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(a0) }

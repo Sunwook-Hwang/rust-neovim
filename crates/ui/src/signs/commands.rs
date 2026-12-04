@@ -107,10 +107,7 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8, 
                     });
                     message(1, ptr::null(), h);
                     for (i, mark) in signs.as_slice().iter().enumerate() {
-                        let sign = crate::decoration::reovim_decor_find_sign(
-                            mark_decor(*mark),
-                            &raw const crate::decoration_retired::reovim_decoration_host,
-                        );
+                        let sign = crate::decoration::reovim_decor_find_sign(mark_decor(*mark));
                         let name = if (*sign).sign_name.is_null() {
                             ptr::null()
                         } else {

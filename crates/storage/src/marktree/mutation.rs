@@ -8,7 +8,6 @@ pub unsafe fn marktree_intersect_pair(
     itr: *mut Iter,
     end: *const Iter,
     delete: bool,
-    host: &TreeHost,
 ) {
     unsafe {
         fn at(itr: &Iter, level: i32, offset: i32) -> i32 {
@@ -52,7 +51,7 @@ pub unsafe fn marktree_intersect_pair(
                 if delete {
                     unintersect_node(tree, child, id, true);
                 } else {
-                    intersect_node(tree, child, id, host);
+                    intersect_node(tree, child, id);
                 }
             }
             marktree_itr_next_skip(tree, itr, skip, true, ptr::null_mut(), ptr::null());
@@ -61,17 +60,11 @@ pub unsafe fn marktree_intersect_pair(
 }
 /// # Safety
 /// Parent is internal and nonfull; child at index is full.
-pub unsafe fn split_node(
-    tree: *mut Tree,
-    parent: *mut Node,
-    index: i32,
-    next: Key,
-    host: &TreeHost,
-) {
+pub unsafe fn split_node(tree: *mut Tree, parent: *mut Node, index: i32, next: Key) {
     unsafe {
         let i = index as usize;
         let y = (*inner(parent)).children[i];
-        let z = marktree_alloc_node(tree, (*y).level != 0, host);
+        let z = marktree_alloc_node(tree, (*y).level != 0);
         (*z).level = (*y).level;
         (*z).count = BRANCH as i32 - 1;
         let last_start = if next.flags & END != 0 {
@@ -83,7 +76,7 @@ pub unsafe fn split_node(
         let zi = ptr::addr_of_mut!((*z).intersect);
         let yi = ptr::addr_of!((*y).intersect);
         if (*zi).capacity < (*yi).size {
-            resize_intersection(zi, (*yi).size, host);
+            resize_intersection(zi, (*yi).size);
         }
         (*zi).size = (*yi).size;
         ptr::copy_nonoverlapping((*yi).items, (*zi).items, (*yi).size);
@@ -92,28 +85,20 @@ pub unsafe fn split_node(
             for j in 0..BRANCH {
                 let key = (*y).keys[j];
                 if key.flags & (PAIRED | END) == PAIRED && lookup_key(key) != last_start {
-                    let end = pseudo_index_for_id(
-                        tree,
-                        lookup_id(key.namespace, key.id, true),
-                        true,
-                        host,
-                    );
+                    let end =
+                        pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, true), true);
                     if end > position {
-                        intersect_node(tree, z, lookup_id(key.namespace, key.id, false), host);
+                        intersect_node(tree, z, lookup_id(key.namespace, key.id, false));
                     }
                 }
             }
             for j in BRANCH - 1..2 * BRANCH - 1 {
                 let key = (*y).keys[j];
                 if key.flags & END != 0 {
-                    let start = pseudo_index_for_id(
-                        tree,
-                        lookup_id(key.namespace, key.id, false),
-                        true,
-                        host,
-                    );
+                    let start =
+                        pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, false), true);
                     if start > 0 && start < position {
-                        intersect_node(tree, y, lookup_id(key.namespace, key.id, false), host);
+                        intersect_node(tree, y, lookup_id(key.namespace, key.id, false));
                     }
                 }
             }
@@ -124,7 +109,7 @@ pub unsafe fn split_node(
             BRANCH - 1,
         );
         for j in 0..BRANCH - 1 {
-            refkey(tree, z, j as i32, host);
+            refkey(tree, z, j as i32);
         }
         if (*y).level != 0 {
             let ys = inner(y);
@@ -170,7 +155,7 @@ pub unsafe fn split_node(
             remaining,
         );
         (*parent).keys[i] = (*y).keys[BRANCH - 1];
-        refkey(tree, parent, index, host);
+        refkey(tree, parent, index);
         (*parent).count += 1;
         let mut increment = [0; META_COUNT];
         meta_describe_key(increment.as_mut_ptr(), (*parent).keys[i]);
@@ -185,8 +170,8 @@ pub unsafe fn split_node(
             unrelative((*parent).keys[i - 1].pos, &mut (*parent).keys[i].pos);
         }
         if (*y).level != 0 {
-            bubble_up(y, host);
-            bubble_up(z, host);
+            bubble_up(y);
+            bubble_up(z);
         }
     }
 }
@@ -196,7 +181,6 @@ unsafe fn marktree_putp_aux_pos(
     mut key: Key,
     increment: *const u32,
     did_split: &mut bool,
-    host: &TreeHost,
 ) -> (*mut Node, i32) {
     // SAFETY: Caller guarantees `node` is nonfull and writable and `increment` has `META_COUNT` entries.
     unsafe {
@@ -211,12 +195,12 @@ unsafe fn marktree_putp_aux_pos(
                     );
                 }
                 (*node).keys[i] = key;
-                refkey(tree, node, i as i32, host);
+                refkey(tree, node, i as i32);
                 (*node).count += 1;
                 return (node, i as i32);
             }
             if (*(*inner(node)).children[i]).count == (2 * BRANCH - 1) as i32 {
-                split_node(tree, node, i as i32, key, host);
+                split_node(tree, node, i as i32, key);
                 *did_split = true;
                 if key_cmp_ref(&key, &(*node).keys[i]) > 0 {
                     i += 1;
@@ -236,34 +220,27 @@ unsafe fn marktree_putp_aux_pos(
 }
 /// # Safety
 /// Node is nonfull and writable; increment has five readable entries.
-pub unsafe fn marktree_putp_aux(
-    tree: *mut Tree,
-    node: *mut Node,
-    key: Key,
-    increment: *const u32,
-    host: &TreeHost,
-) {
+pub unsafe fn marktree_putp_aux(tree: *mut Tree, node: *mut Node, key: Key, increment: *const u32) {
     // SAFETY: Same preconditions as `marktree_putp_aux_pos`.
     unsafe {
         let mut did_split = false;
-        let _ = marktree_putp_aux_pos(tree, node, key, increment, &mut did_split, host);
+        let _ = marktree_putp_aux_pos(tree, node, key, increment, &mut did_split);
     }
 }
 unsafe fn marktree_put_key_pos(
     tree: *mut Tree,
     mut key: Key,
     did_split: &mut bool,
-    host: &TreeHost,
 ) -> (*mut Node, i32) {
     // SAFETY: Caller guarantees `tree` owns its nodes/map and `key` has valid mark identity/flags.
     unsafe {
         key.flags |= REAL;
         if (*tree).root.is_null() {
-            (*tree).root = marktree_alloc_node(tree, true, host);
+            (*tree).root = marktree_alloc_node(tree, true);
         }
         let mut root = (*tree).root;
         if (*root).count == (2 * BRANCH - 1) as i32 {
-            let new_root = marktree_alloc_node(tree, true, host);
+            let new_root = marktree_alloc_node(tree, true);
             (*tree).root = new_root;
             (*new_root).level = (*root).level + 1;
             (*new_root).count = 0;
@@ -271,13 +248,13 @@ unsafe fn marktree_put_key_pos(
             (*inner(new_root)).meta[0] = (*tree).meta;
             (*root).parent = new_root;
             (*root).parent_index = 0;
-            split_node(tree, new_root, 0, key, host);
+            split_node(tree, new_root, 0, key);
             *did_split = true;
             root = new_root;
         }
         let mut increment = [0; META_COUNT];
         meta_describe_key(increment.as_mut_ptr(), key);
-        let inserted = marktree_putp_aux_pos(tree, root, key, increment.as_ptr(), did_split, host);
+        let inserted = marktree_putp_aux_pos(tree, root, key, increment.as_ptr(), did_split);
         for (m, value) in increment.iter().enumerate() {
             (*tree).meta[m] = (*tree).meta[m].wrapping_add(*value);
         }
@@ -287,11 +264,11 @@ unsafe fn marktree_put_key_pos(
 }
 /// # Safety
 /// Tree owns its nodes/map; key has valid Native mark identity/flags.
-pub unsafe fn marktree_put_key(tree: *mut Tree, key: Key, host: &TreeHost) {
+pub unsafe fn marktree_put_key(tree: *mut Tree, key: Key) {
     // SAFETY: Same preconditions as `marktree_put_key_pos`.
     unsafe {
         let mut did_split = false;
-        let _ = marktree_put_key_pos(tree, key, &mut did_split, host);
+        let _ = marktree_put_key_pos(tree, key, &mut did_split);
     }
 }
 struct IntersectPath {
@@ -341,7 +318,6 @@ unsafe fn marktree_intersect_pair_nodes(
     start_idx: i32,
     end_node: *mut Node,
     end_idx: i32,
-    host: &TreeHost,
 ) {
     // SAFETY: `start_node` and `end_node` are live nodes in `tree` delimiting a newly inserted pair.
     unsafe {
@@ -378,7 +354,7 @@ unsafe fn marktree_intersect_pair_nodes(
             };
             if skip && (*node).level != 0 {
                 let child = (*inner(node)).children[start.index as usize + 1];
-                intersect_node(tree, child, id, host);
+                intersect_node(tree, child, id);
             }
             start.index += 1;
             if (*node).level == 0 || skip {
@@ -422,7 +398,6 @@ pub unsafe fn marktree_put(
     end_row: i32,
     end_col: i32,
     end_right: bool,
-    host: &TreeHost,
 ) {
     unsafe {
         debug_assert!(key.flags & !0x7ff0 == 0);
@@ -430,8 +405,7 @@ pub unsafe fn marktree_put(
             key.flags |= PAIRED;
         }
         let mut start_split = false;
-        let (mut start_node, mut start_idx) =
-            marktree_put_key_pos(tree, key, &mut start_split, host);
+        let (mut start_node, mut start_idx) = marktree_put_key_pos(tree, key, &mut start_split);
         if end_row >= 0 {
             let mut end = key;
             end.flags = (key.flags & !RIGHT) | END | if end_right { RIGHT } else { 0 };
@@ -440,13 +414,13 @@ pub unsafe fn marktree_put(
                 col: end_col,
             };
             let mut end_split = false;
-            let (end_node, end_idx) = marktree_put_key_pos(tree, end, &mut end_split, host);
+            let (end_node, end_idx) = marktree_put_key_pos(tree, end, &mut end_split);
             if !end_split && start_node == end_node {
                 return;
             }
             let id = lookup_key(key);
             if end_split {
-                start_node = id2node(tree, id, host);
+                start_node = id2node(tree, id);
                 start_idx = 0;
                 let count = (*start_node).count;
                 while start_idx < count {
@@ -456,7 +430,7 @@ pub unsafe fn marktree_put(
                     start_idx += 1;
                 }
             }
-            marktree_intersect_pair_nodes(tree, id, start_node, start_idx, end_node, end_idx, host);
+            marktree_intersect_pair_nodes(tree, id, start_node, start_idx, end_node, end_idx);
         }
     }
 }
@@ -492,7 +466,6 @@ pub unsafe fn intersect_mov(
     y: *mut Intersection,
     w: *mut Intersection,
     d: *mut Intersection,
-    host: &TreeHost,
 ) {
     unsafe {
         let (mut wi, mut yi, mut wn, mut yn, mut xi) = (0, 0, 0, 0, 0);
@@ -503,7 +476,7 @@ pub unsafe fn intersect_mov(
                     xi += 1;
                 }
                 while yi < (*y).size && *(*y).items.add(yi) < value {
-                    push_intersection(d, *(*y).items.add(yi), host);
+                    push_intersection(d, *(*y).items.add(yi));
                     yi += 1;
                 }
                 if yi < (*y).size && *(*y).items.add(yi) == value {
@@ -519,7 +492,7 @@ pub unsafe fn intersect_mov(
             } else {
                 let value = *(*x).items.add(xi);
                 while yi < (*y).size && *(*y).items.add(yi) < value {
-                    push_intersection(d, *(*y).items.add(yi), host);
+                    push_intersection(d, *(*y).items.add(yi));
                     yi += 1;
                 }
                 if yi < (*y).size && *(*y).items.add(yi) == value {
@@ -530,7 +503,7 @@ pub unsafe fn intersect_mov(
                 } else {
                     if wi == wn {
                         let n = (*w).size - wn;
-                        push_intersection(w, 0, host);
+                        push_intersection(w, 0);
                         if n > 0 {
                             ptr::copy((*w).items.add(wn), (*w).items.add(wn + 1), n);
                         }
@@ -548,7 +521,7 @@ pub unsafe fn intersect_mov(
         }
         if yi < (*y).size {
             let n = (*y).size - yi;
-            ensure_more(d, n, host);
+            ensure_more(d, n);
             ptr::copy_nonoverlapping((*y).items.add(yi), (*d).items.add((*d).size), n);
             (*d).size += n;
         }
@@ -558,12 +531,7 @@ pub unsafe fn intersect_mov(
 }
 /// # Safety
 /// Adjacent children are mergeable and exclusively owned by parent/tree.
-pub unsafe fn merge_node(
-    tree: *mut Tree,
-    parent: *mut Node,
-    index: i32,
-    host: &TreeHost,
-) -> *mut Node {
+pub unsafe fn merge_node(tree: *mut Tree, parent: *mut Node, index: i32) -> *mut Node {
     unsafe {
         let i = index as usize;
         let ps = inner(parent);
@@ -577,10 +545,9 @@ pub unsafe fn merge_node(
             &mut common,
             ptr::addr_of_mut!((*x).intersect),
             ptr::addr_of_mut!((*y).intersect),
-            host,
         );
         (*x).keys[xn] = (*parent).keys[i];
-        refkey(tree, x, xn as i32, host);
+        refkey(tree, x, xn as i32);
         if i > 0 {
             relative((*parent).keys[i - 1].pos, &mut (*x).keys[xn].pos);
         }
@@ -588,7 +555,7 @@ pub unsafe fn merge_node(
         meta_describe_key(increment.as_mut_ptr(), (*x).keys[xn]);
         ptr::copy_nonoverlapping((*y).keys.as_ptr(), (*x).keys.as_mut_ptr().add(xn + 1), yn);
         for k in 0..yn {
-            refkey(tree, x, (xn + 1 + k) as i32, host);
+            refkey(tree, x, (xn + 1 + k) as i32);
             unrelative((*x).keys[xn].pos, &mut (*x).keys[xn + 1 + k].pos);
         }
         if (*x).level != 0 {
@@ -606,7 +573,7 @@ pub unsafe fn merge_node(
             );
             for k in 0..=xn {
                 for j in 0..(*x).intersect.size {
-                    intersect_node(tree, (*xs).children[k], *(*x).intersect.items.add(j), host);
+                    intersect_node(tree, (*xs).children[k], *(*x).intersect.items.add(j));
                 }
             }
             for ky in 0..=yn {
@@ -615,7 +582,7 @@ pub unsafe fn merge_node(
                 (*child).parent = x;
                 (*child).parent_index = k as i16;
                 for j in 0..(*y).intersect.size {
-                    intersect_node(tree, child, *(*y).intersect.items.add(j), host);
+                    intersect_node(tree, child, *(*y).intersect.items.add(j));
                 }
             }
         }
@@ -644,21 +611,15 @@ pub unsafe fn merge_node(
             (*(*ps).children[j]).parent_index = j as i16;
         }
         (*parent).count -= 1;
-        marktree_free_node(tree, y, host);
-        destroy_intersection(ptr::addr_of_mut!((*x).intersect), host);
+        marktree_free_node(tree, y);
+        destroy_intersection(ptr::addr_of_mut!((*x).intersect));
         kvi_move(ptr::addr_of_mut!((*x).intersect), &common);
         x
     }
 }
 /// # Safety
 /// Both adjacent child nodes are live; left child has a spare key.
-pub unsafe fn pivot_right(
-    tree: *mut Tree,
-    _parent_pos: Pos,
-    parent: *mut Node,
-    index: i32,
-    host: &TreeHost,
-) {
+pub unsafe fn pivot_right(tree: *mut Tree, _parent_pos: Pos, parent: *mut Node, index: i32) {
     unsafe {
         let i = index as usize;
         let ps = inner(parent);
@@ -679,9 +640,9 @@ pub unsafe fn pivot_right(
             }
         }
         (*y).keys[0] = (*parent).keys[i];
-        refkey(tree, y, 0, host);
+        refkey(tree, y, 0);
         (*parent).keys[i] = (*x).keys[(*x).count as usize - 1];
-        refkey(tree, parent, index, host);
+        refkey(tree, parent, index);
         let mut yi = [0; META_COUNT];
         let mut xi = [0; META_COUNT];
         meta_describe_key(yi.as_mut_ptr(), (*y).keys[0]);
@@ -720,27 +681,22 @@ pub unsafe fn pivot_right(
                 ptr::addr_of_mut!((*y).intersect),
                 ptr::addr_of_mut!((*child).intersect),
                 &mut d,
-                host,
             );
             if d.size != 0 {
                 for j in 1..=(*y).count as usize {
-                    intersect_add(
-                        ptr::addr_of_mut!((*(*inner(y)).children[j]).intersect),
-                        &d,
-                        host,
-                    );
+                    intersect_add(ptr::addr_of_mut!((*(*inner(y)).children[j]).intersect), &d);
                 }
             }
-            destroy_intersection(&mut d, host);
-            bubble_up(x, host);
+            destroy_intersection(&mut d);
+            bubble_up(x);
         } else {
             let key = (*parent).keys[i];
             if key.flags & END != 0 {
                 let position = pseudo_index(x, 0);
                 let id = lookup_id(key.namespace, key.id, false);
-                let start = pseudo_index_for_id(tree, id, true, host);
+                let start = pseudo_index_for_id(tree, id, true);
                 if start > 0 && start < position {
-                    intersect_node(tree, x, id, host);
+                    intersect_node(tree, x, id);
                 }
             }
             let key = (*y).keys[0];
@@ -752,13 +708,7 @@ pub unsafe fn pivot_right(
 }
 /// # Safety
 /// Both adjacent child nodes are live; right child has a spare key.
-pub unsafe fn pivot_left(
-    tree: *mut Tree,
-    _parent_pos: Pos,
-    parent: *mut Node,
-    index: i32,
-    host: &TreeHost,
-) {
+pub unsafe fn pivot_left(tree: *mut Tree, _parent_pos: Pos, parent: *mut Node, index: i32) {
     unsafe {
         let i = index as usize;
         let ps = inner(parent);
@@ -774,9 +724,9 @@ pub unsafe fn pivot_left(
             relative((*parent).keys[i - 1].pos, &mut (*parent).keys[i].pos);
         }
         (*x).keys[xn] = (*parent).keys[i];
-        refkey(tree, x, xn as i32, host);
+        refkey(tree, x, xn as i32);
         (*parent).keys[i] = (*y).keys[0];
-        refkey(tree, parent, index, host);
+        refkey(tree, parent, index);
         let mut xi = [0; META_COUNT];
         let mut yi = [0; META_COUNT];
         meta_describe_key(xi.as_mut_ptr(), (*x).keys[xn]);
@@ -821,26 +771,20 @@ pub unsafe fn pivot_left(
                 ptr::addr_of_mut!((*x).intersect),
                 ptr::addr_of_mut!((*child).intersect),
                 &mut d,
-                host,
             );
             if d.size != 0 {
                 for j in 0..(*x).count as usize {
-                    intersect_add(
-                        ptr::addr_of_mut!((*(*inner(x)).children[j]).intersect),
-                        &d,
-                        host,
-                    );
+                    intersect_add(ptr::addr_of_mut!((*(*inner(x)).children[j]).intersect), &d);
                 }
             }
-            destroy_intersection(&mut d, host);
-            bubble_up(y, host);
+            destroy_intersection(&mut d);
+            bubble_up(y);
         } else {
             let key = (*parent).keys[i];
             if key.flags & (PAIRED | END) == PAIRED {
-                let end =
-                    pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, true), true, host);
+                let end = pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, true), true);
                 if end > pseudo_index(y, 0) {
-                    intersect_node(tree, y, lookup_key(key), host);
+                    intersect_node(tree, y, lookup_key(key));
                 }
             }
             let key = (*x).keys[(*x).count as usize - 1];
@@ -854,12 +798,7 @@ use crate::ffi::libc_ext::abort;
 pub(super) use crate::foundations::garray_retired::reovim_array_host;
 /// # Safety
 /// Iterator selects a live key in this tree; forward deletion repairs its stack.
-pub unsafe fn marktree_del_itr(
-    tree: *mut Tree,
-    itr: *mut Iter,
-    reverse: bool,
-    host: &TreeHost,
-) -> u64 {
+pub unsafe fn marktree_del_itr(tree: *mut Tree, itr: *mut Iter, reverse: bool) -> u64 {
     unsafe {
         let mut adjustment = 0;
         let current = (*itr).node;
@@ -870,13 +809,13 @@ pub unsafe fn marktree_del_itr(
         if raw.flags & PAIRED != 0 && raw.flags & 8 == 0 {
             other = lookup_id(raw.namespace, raw.id, raw.flags & END == 0);
             let mut other_itr: Iter = mem::zeroed();
-            marktree_lookup(tree, other, &mut other_itr, host);
+            marktree_lookup(tree, other, &mut other_itr);
             (*raw_key(&other_itr)).flags |= 8;
             if raw.flags & END == 0 {
                 let mut copy = ptr::read(itr);
-                marktree_intersect_pair(tree, id, &mut copy, &other_itr, true, host);
+                marktree_intersect_pair(tree, id, &mut copy, &other_itr, true);
             } else {
-                marktree_intersect_pair(tree, other, &mut other_itr, itr, true, host);
+                marktree_intersect_pair(tree, other, &mut other_itr, itr, true);
             }
         }
         if (*(*itr).node).level != 0 {
@@ -910,7 +849,7 @@ pub unsafe fn marktree_del_itr(
             mem::size_of::<*mut Node>(),
             ptr::addr_of_mut!(removed_node).cast(),
             ptr::null_mut(),
-            host.arrays(),
+            array_host(),
         );
         if adjustment == -1 {
             let mut level = (*itr).level - 1;
@@ -941,7 +880,7 @@ pub unsafe fn marktree_del_itr(
                     for k in 0..(*parent).count as usize + last {
                         unintersect_node(tree, (*inner(parent)).children[k], start_id, true);
                     }
-                    intersect_node(tree, parent, start_id, host);
+                    intersect_node(tree, parent, start_id);
                     bubbled = true;
                 }
                 for (m, delta) in increment.iter().enumerate() {
@@ -957,12 +896,12 @@ pub unsafe fn marktree_del_itr(
             let mut deleted = (*current).keys[current_index as usize];
             meta_describe_key(increment.as_mut_ptr(), deleted);
             (*current).keys[current_index as usize] = internal_key;
-            refkey(tree, current, current_index, host);
+            refkey(tree, current, current_index);
             if internal_key.flags & END != 0 && !bubbled {
                 let position = pseudo_index(node, 0);
-                let start = pseudo_index_for_id(tree, start_id, true, host);
+                let start = pseudo_index_for_id(tree, start_id, true);
                 if start > 0 && start < position {
-                    intersect_node(tree, node, start_id, host);
+                    intersect_node(tree, node, start_id);
                 }
             }
             relative(internal_key.pos, &mut deleted.pos);
@@ -1013,17 +952,17 @@ pub unsafe fn marktree_del_itr(
             if pi > 0 && (*(*inner(parent)).children[pi - 1]).count > BRANCH as i32 - 1 {
                 *last_index += 1;
                 dirty = true;
-                pivot_right(tree, parent_pos, parent, pi as i32 - 1, host);
+                pivot_right(tree, parent_pos, parent, pi as i32 - 1);
                 break;
             } else if pi < (*parent).count as usize
                 && (*(*inner(parent)).children[pi + 1]).count > BRANCH as i32 - 1
             {
-                pivot_left(tree, parent_pos, parent, pi as i32, host);
+                pivot_left(tree, parent_pos, parent, pi as i32);
                 break;
             } else if pi > 0 {
                 debug_assert!((*(*inner(parent)).children[pi - 1]).count == BRANCH as i32 - 1);
                 *last_index += BRANCH as i32;
-                node = merge_node(tree, parent, pi as i32 - 1, host);
+                node = merge_node(tree, parent, pi as i32 - 1);
                 if last_index == ptr::addr_of_mut!((*itr).index) {
                     (*itr).node = node;
                 }
@@ -1034,7 +973,7 @@ pub unsafe fn marktree_del_itr(
                     pi < (*parent).count as usize
                         && (*(*inner(parent)).children[pi + 1]).count == BRANCH as i32 - 1
                 );
-                merge_node(tree, parent, pi as i32, host);
+                merge_node(tree, parent, pi as i32);
             }
             last_index = ptr::addr_of_mut!((*itr).steps[level as usize].index);
             level -= 1;
@@ -1054,7 +993,7 @@ pub unsafe fn marktree_del_itr(
                 (*tree).root = (*inner(old_root)).children[0];
                 debug_assert!((*tree).meta == (*inner(old_root)).meta[0]);
                 (*(*tree).root).parent = ptr::null_mut();
-                marktree_free_node(tree, old_root, host);
+                marktree_free_node(tree, old_root);
             } else {
                 (*itr).node = ptr::null_mut();
             }
@@ -1088,13 +1027,7 @@ pub struct DamagePair {
 }
 /// # Safety
 /// Damage map is Native-compatible and iterators select live keys to be swapped.
-pub unsafe fn check_damage(
-    _tree: *mut Tree,
-    damage: *mut Map,
-    from: *const Iter,
-    to: *const Iter,
-    host: &TreeHost,
-) {
+pub unsafe fn check_damage(_tree: *mut Tree, damage: *mut Map, from: *const Iter, to: *const Iter) {
     unsafe {
         let key = *raw_key(from);
         let id = lookup_id(key.namespace, key.id, false);
@@ -1108,7 +1041,7 @@ pub unsafe fn check_damage(
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            host.arrays(),
+            array_host(),
         )
         .cast::<DamagePair>();
         let slot = if key.flags & END != 0 {
@@ -1127,20 +1060,14 @@ pub unsafe fn check_damage(
 }
 /// # Safety
 /// Iterators select distinct live keys and metadata/map may be exclusively mutated.
-pub unsafe fn swap_keys(
-    tree: *mut Tree,
-    a: *const Iter,
-    b: *const Iter,
-    damage: *mut Map,
-    host: &TreeHost,
-) {
+pub unsafe fn swap_keys(tree: *mut Tree, a: *const Iter, b: *const Iter, damage: *mut Map) {
     unsafe {
         if (*(*a).node).level != 0 || (*a).node != (*b).node {
             if (*raw_key(a)).flags & PAIRED != 0 {
-                check_damage(tree, damage, a, b, host);
+                check_damage(tree, damage, a, b);
             }
             if (*raw_key(b)).flags & PAIRED != 0 {
-                check_damage(tree, damage, b, a, host);
+                check_damage(tree, damage, b, a);
             }
         }
         if (*a).node != (*b).node {
@@ -1177,8 +1104,8 @@ pub unsafe fn swap_keys(
         (*raw_key(a)).pos = left.pos;
         *raw_key(b) = left;
         (*raw_key(b)).pos = right.pos;
-        refkey(tree, (*a).node, (*a).index, host);
-        refkey(tree, (*b).node, (*b).index, host);
+        refkey(tree, (*a).node, (*a).index);
+        refkey(tree, (*b).node, (*b).index);
     }
 }
 /// # Safety
@@ -1192,7 +1119,6 @@ pub unsafe fn marktree_splice(
     old_cols: i32,
     new_rows: i32,
     new_cols: i32,
-    host: &TreeHost,
 ) -> bool {
     unsafe {
         let start = Pos {
@@ -1267,7 +1193,7 @@ pub unsafe fn marktree_splice(
                             marktree_itr_prev(tree, &mut end_itr);
                         }
                         if (*raw_key(&end_itr)).flags & RIGHT == 0 {
-                            swap_keys(tree, &itr, &end_itr, &mut damage, host);
+                            swap_keys(tree, &itr, &end_itr, &mut damage);
                         } else {
                             break 'deleted;
                         }
@@ -1368,51 +1294,46 @@ pub unsafe fn marktree_splice(
             if !d.start.old.is_null() && !d.end.old.is_null() {
                 marktree_itr_set_node(tree, &mut itr, d.start.old, d.start.old_index);
                 marktree_itr_set_node(tree, &mut end_itr, d.end.old, d.end.old_index);
-                marktree_intersect_pair(tree, id, &mut itr, &end_itr, true, host);
+                marktree_intersect_pair(tree, id, &mut itr, &end_itr, true);
                 marktree_itr_set_node(tree, &mut itr, d.start.new, d.start.new_index);
                 marktree_itr_set_node(tree, &mut end_itr, d.end.new, d.end.new_index);
-                marktree_intersect_pair(tree, id, &mut itr, &end_itr, false, host);
+                marktree_intersect_pair(tree, id, &mut itr, &end_itr, false);
             } else if !d.start.old.is_null() {
                 let mut end_pos: Iter = mem::zeroed();
-                marktree_lookup(tree, id | 1, &mut end_pos, host);
+                marktree_lookup(tree, id | 1, &mut end_pos);
                 if !end_pos.node.is_null() {
                     marktree_itr_set_node(tree, &mut itr, d.start.old, d.start.old_index);
                     end_itr = ptr::read(&end_pos);
-                    marktree_intersect_pair(tree, id, &mut itr, &end_itr, true, host);
+                    marktree_intersect_pair(tree, id, &mut itr, &end_itr, true);
                     marktree_itr_set_node(tree, &mut itr, d.start.new, d.start.new_index);
                     end_itr = ptr::read(&end_pos);
-                    marktree_intersect_pair(tree, id, &mut itr, &end_itr, false, host);
+                    marktree_intersect_pair(tree, id, &mut itr, &end_itr, false);
                 }
             } else if !d.end.old.is_null() {
                 let mut start_pos: Iter = mem::zeroed();
-                marktree_lookup(tree, id, &mut start_pos, host);
+                marktree_lookup(tree, id, &mut start_pos);
                 if !start_pos.node.is_null() {
                     itr = ptr::read(&start_pos);
                     marktree_itr_set_node(tree, &mut end_itr, d.end.old, d.end.old_index);
-                    marktree_intersect_pair(tree, id, &mut itr, &end_itr, true, host);
+                    marktree_intersect_pair(tree, id, &mut itr, &end_itr, true);
                     itr = ptr::read(&start_pos);
                     marktree_itr_set_node(tree, &mut end_itr, d.end.new, d.end.new_index);
-                    marktree_intersect_pair(tree, id, &mut itr, &end_itr, false, host);
+                    marktree_intersect_pair(tree, id, &mut itr, &end_itr, false);
                 }
             }
         }
-        maps::reovim_map_destroy(&mut damage, host.arrays());
+        maps::reovim_map_destroy(&mut damage, array_host());
         moved
     }
 }
 /// # Safety
 /// Tree owns its marks; movement coordinates are valid and optional paired sides may be restored later.
-pub unsafe fn marktree_restore_pair(tree: *mut Tree, key: Key, host: &TreeHost) {
+pub unsafe fn marktree_restore_pair(tree: *mut Tree, key: Key) {
     unsafe {
         let mut itr: Iter = mem::zeroed();
         let mut end: Iter = mem::zeroed();
-        marktree_lookup(
-            tree,
-            lookup_id(key.namespace, key.id, false),
-            &mut itr,
-            host,
-        );
-        marktree_lookup(tree, lookup_id(key.namespace, key.id, true), &mut end, host);
+        marktree_lookup(tree, lookup_id(key.namespace, key.id, false), &mut itr);
+        marktree_lookup(tree, lookup_id(key.namespace, key.id, true), &mut end);
         if itr.node.is_null() || end.node.is_null() {
             return;
         }
@@ -1424,13 +1345,12 @@ pub unsafe fn marktree_restore_pair(tree: *mut Tree, key: Key, host: &TreeHost) 
             &mut itr,
             &end,
             false,
-            host,
         );
     }
 }
 /// # Safety
 /// Iterator selects a live key; move may invalidate it as in the original contract.
-pub unsafe fn marktree_move(tree: *mut Tree, itr: *mut Iter, row: i32, col: i32, host: &TreeHost) {
+pub unsafe fn marktree_move(tree: *mut Tree, itr: *mut Iter, row: i32, col: i32) {
     unsafe {
         let mut key = *raw_key(itr);
         let node = (*itr).node;
@@ -1479,11 +1399,11 @@ pub unsafe fn marktree_move(tree: *mut Tree, itr: *mut Iter, row: i32, col: i32,
                 return;
             }
         }
-        let other = marktree_del_itr(tree, itr, false, host);
+        let other = marktree_del_itr(tree, itr, false);
         key.pos = Pos { row, col };
-        marktree_put_key(tree, key, host);
+        marktree_put_key(tree, key);
         if other != 0 {
-            marktree_restore_pair(tree, key, host);
+            marktree_restore_pair(tree, key);
         }
         (*itr).node = ptr::null_mut();
     }
@@ -1499,7 +1419,6 @@ pub unsafe fn marktree_move_region(
     cols: i32,
     new_row: i32,
     new_col: i32,
-    host: &TreeHost,
 ) {
     unsafe {
         let start = Pos {
@@ -1536,37 +1455,28 @@ pub unsafe fn marktree_move_region(
                 saved = allocation::reovim_xrealloc(
                     saved.cast(),
                     capacity * mem::size_of::<Key>(),
-                    host.allocation(),
+                    allocation_host(),
                 )
                 .cast();
             }
             *saved.add(count) = key;
             count += 1;
-            marktree_del_itr(tree, &mut itr, false, host);
+            marktree_del_itr(tree, &mut itr, false);
         }
-        marktree_splice(tree, start.row, start.col, size.row, size.col, 0, 0, host);
+        marktree_splice(tree, start.row, start.col, size.row, size.col, 0, 0);
         let new_start = Pos {
             row: new_row,
             col: new_col,
         };
-        marktree_splice(
-            tree,
-            new_start.row,
-            new_start.col,
-            0,
-            0,
-            size.row,
-            size.col,
-            host,
-        );
+        marktree_splice(tree, new_start.row, new_start.col, 0, 0, size.row, size.col);
         for i in 0..count {
             let mut key = *saved.add(i);
             unrelative(new_start, &mut key.pos);
-            marktree_put_key(tree, key, host);
+            marktree_put_key(tree, key);
             if key.flags & PAIRED != 0 {
-                marktree_restore_pair(tree, key, host);
+                marktree_restore_pair(tree, key);
             }
         }
-        (*host.arrays()).free(saved.cast());
+        (*array_host()).free(saved.cast());
     }
 }

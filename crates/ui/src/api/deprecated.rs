@@ -214,17 +214,9 @@ unsafe fn virtual_text(
         if (*e).kind != -1 {
             return 0;
         }
-        let existing = decoration::reovim_decor_find_virttext(
-            buf,
-            line as i32,
-            ns as u64,
-            (&raw const extmark::reovim_decoration_host).cast(),
-        );
+        let existing = decoration::reovim_decor_find_virttext(buf, line as i32, ns as u64);
         if !existing.is_null() {
-            decoration::reovim_clear_virttext(
-                ptr::addr_of_mut!((*existing).data.text),
-                (&raw const extmark::reovim_decoration_host).cast(),
-            );
+            decoration::reovim_clear_virttext(ptr::addr_of_mut!((*existing).data.text));
             (*existing).data.text = text;
             (*existing).width = width;
             return source;

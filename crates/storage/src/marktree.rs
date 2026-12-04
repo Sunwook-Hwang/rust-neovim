@@ -151,18 +151,14 @@ pub struct Iter {
     pub intersect_pos: Pos,
     pub intersect_node_pos: Pos,
 }
-#[repr(transparent)]
-pub struct TreeHost(pub u8);
+#[inline(always)]
+pub(crate) fn allocation_host() -> *const AllocationHost {
+    crate::allocation::host()
+}
 
-impl TreeHost {
-    #[inline(always)]
-    pub fn allocation(&self) -> *const AllocationHost {
-        crate::allocation::host()
-    }
-    #[inline(always)]
-    pub fn arrays(&self) -> *const ArrayHost {
-        &raw const mutation::reovim_array_host
-    }
+#[inline(always)]
+pub fn array_host() -> *const ArrayHost {
+    &raw const mutation::reovim_array_host
 }
 
 pub fn invalid_key() -> Key {
@@ -331,7 +327,7 @@ pub unsafe fn inner(node: *mut Node) -> *mut Inner {
 }
 /// # Safety
 /// Tree and hash storage are live and satisfy the Native map contract.
-pub unsafe fn id2node(tree: *mut Tree, id: u64, host: &TreeHost) -> *mut Node {
+pub unsafe fn id2node(tree: *mut Tree, id: u64) -> *mut Node {
     unsafe {
         let value = maps::reovim_map_ref(
             ptr::addr_of_mut!((*tree).index),
@@ -340,7 +336,7 @@ pub unsafe fn id2node(tree: *mut Tree, id: u64, host: &TreeHost) -> *mut Node {
             1,
             mem::size_of::<*mut Node>(),
             ptr::null_mut(),
-            host.arrays(),
+            array_host(),
         );
         if value.is_null() {
             ptr::null_mut()
@@ -351,7 +347,7 @@ pub unsafe fn id2node(tree: *mut Tree, id: u64, host: &TreeHost) -> *mut Node {
 }
 /// # Safety
 /// Key belongs to the live node; map reallocations do not retain pointers to its slots.
-pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32, host: &TreeHost) {
+pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32) {
     unsafe {
         let id = lookup_key((*node).keys[index as usize]);
         let initial = ptr::null_mut::<Node>();
@@ -364,7 +360,7 @@ pub unsafe fn refkey(tree: *mut Tree, node: *mut Node, index: i32, host: &TreeHo
             ptr::addr_of!(initial).cast(),
             ptr::null_mut(),
             ptr::null_mut(),
-            host.arrays(),
+            array_host(),
         );
         *slot.cast::<*mut Node>() = node;
     }
@@ -380,7 +376,7 @@ pub unsafe fn init_intersection(vector: *mut Intersection) {
 }
 /// # Safety
 /// Vector has Native inline/heap ownership, and allocation services are live.
-pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize, host: &TreeHost) {
+pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize) {
     unsafe {
         let capacity = capacity.max(4);
         let local = ptr::addr_of_mut!((*vector).inline).cast::<u64>();
@@ -388,12 +384,12 @@ pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize, ho
         if capacity == 4 {
             if (*vector).items != local {
                 ptr::copy_nonoverlapping((*vector).items, local, (*vector).size);
-                (*host.arrays()).free((*vector).items.cast());
+                (*array_host()).free((*vector).items.cast());
                 (*vector).items = local;
             }
         } else if (*vector).items == local {
             let data =
-                allocation::reovim_xmalloc(capacity * mem::size_of::<u64>(), host.allocation())
+                allocation::reovim_xmalloc(capacity * mem::size_of::<u64>(), allocation_host())
                     .cast::<u64>();
             ptr::copy_nonoverlapping(local, data, (*vector).size);
             (*vector).items = data;
@@ -401,7 +397,7 @@ pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize, ho
             (*vector).items = allocation::reovim_xrealloc(
                 (*vector).items.cast(),
                 capacity * mem::size_of::<u64>(),
-                host.allocation(),
+                allocation_host(),
             )
             .cast();
         }
@@ -409,7 +405,7 @@ pub unsafe fn resize_intersection(vector: *mut Intersection, capacity: usize, ho
 }
 /// # Safety
 /// Vector is initialized; caller retains ownership of all existing entries.
-pub unsafe fn ensure_more(vector: *mut Intersection, count: usize, host: &TreeHost) {
+pub unsafe fn ensure_more(vector: *mut Intersection, count: usize) {
     unsafe {
         if (*vector).capacity < (*vector).size + count {
             // Same rounding as Native kv_roundup32, with the original five shift steps.
@@ -419,16 +415,16 @@ pub unsafe fn ensure_more(vector: *mut Intersection, count: usize, host: &TreeHo
                 size |= size >> shift;
             }
             size += 1;
-            resize_intersection(vector, size, host);
+            resize_intersection(vector, size);
         }
     }
 }
 /// # Safety
 /// Vector is initialized and may grow without aliasing another vector's heap storage.
-pub unsafe fn push_intersection(vector: *mut Intersection, id: u64, host: &TreeHost) {
+pub unsafe fn push_intersection(vector: *mut Intersection, id: u64) {
     unsafe {
         if (*vector).size == (*vector).capacity {
-            resize_intersection(vector, (*vector).capacity << 1, host);
+            resize_intersection(vector, (*vector).capacity << 1);
         }
         *(*vector).items.add((*vector).size) = id;
         (*vector).size += 1;
@@ -436,10 +432,10 @@ pub unsafe fn push_intersection(vector: *mut Intersection, id: u64, host: &TreeH
 }
 /// # Safety
 /// Vector has Native ownership; inline storage must never be freed.
-pub unsafe fn destroy_intersection(vector: *mut Intersection, host: &TreeHost) {
+pub unsafe fn destroy_intersection(vector: *mut Intersection) {
     unsafe {
         if (*vector).items != ptr::addr_of_mut!((*vector).inline).cast() {
-            (*host.arrays()).free((*vector).items.cast());
+            (*array_host()).free((*vector).items.cast());
         }
     }
 }
@@ -458,12 +454,12 @@ pub unsafe fn intersection_has(vector: *const Intersection, id: u64) -> bool {
 }
 #[cold]
 #[inline(never)]
-unsafe fn intersect_node_slow(vector: *mut Intersection, id: u64, host: &TreeHost) {
+unsafe fn intersect_node_slow(vector: *mut Intersection, id: u64) {
     // SAFETY: Caller guarantees `vector` is exclusively owned and sorted.
     unsafe {
         let len = (*vector).size;
         if len == (*vector).capacity {
-            resize_intersection(vector, (*vector).capacity << 1, host);
+            resize_intersection(vector, (*vector).capacity << 1);
         }
         let items = (*vector).items;
         if len == 0 || *items.add(len - 1) <= id {
@@ -479,7 +475,7 @@ unsafe fn intersect_node_slow(vector: *mut Intersection, id: u64, host: &TreeHos
 /// # Safety
 /// Node vector is exclusively mutated and follows sorted Native intersection storage.
 #[inline(always)]
-pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64, host: &TreeHost) {
+pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64) {
     // SAFETY: Caller guarantees `node` is exclusively owned and `intersect` is sorted.
     unsafe {
         debug_assert!(id & 1 == 0);
@@ -491,7 +487,7 @@ pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64, host: &
             (*vector).size = len + 1;
             return;
         }
-        intersect_node_slow(vector, id, host);
+        intersect_node_slow(vector, id);
     }
 }
 /// # Safety
@@ -520,7 +516,6 @@ pub unsafe fn intersect_merge(
     merged: *mut Intersection,
     x: *mut Intersection,
     y: *mut Intersection,
-    host: &TreeHost,
 ) {
     unsafe {
         let x_len = (*x).size;
@@ -538,7 +533,7 @@ pub unsafe fn intersect_merge(
             let a = *x_items.add(xi);
             let b = *y_items.add(yi);
             if a == b {
-                push_intersection(merged, a, host);
+                push_intersection(merged, a);
                 xi += 1;
                 yi += 1;
             } else if a < b {
@@ -575,7 +570,6 @@ pub unsafe fn intersect_common(
     output: *mut Intersection,
     x: *const Intersection,
     y: *const Intersection,
-    host: &TreeHost,
 ) {
     unsafe {
         let x_len = (*x).size;
@@ -593,7 +587,7 @@ pub unsafe fn intersect_common(
             let a = *x_items.add(xi);
             let b = *y_items.add(yi);
             if a == b {
-                push_intersection(output, a, host);
+                push_intersection(output, a);
                 xi += 1;
                 yi += 1;
             } else if a < b {
@@ -606,7 +600,7 @@ pub unsafe fn intersect_common(
 }
 /// # Safety
 /// Destination and source have disjoint storage; both are sorted.
-pub unsafe fn intersect_add(x: *mut Intersection, y: *const Intersection, host: &TreeHost) {
+pub unsafe fn intersect_add(x: *mut Intersection, y: *const Intersection) {
     unsafe {
         let y_len = (*y).size;
         if y_len == 0 {
@@ -615,7 +609,7 @@ pub unsafe fn intersect_add(x: *mut Intersection, y: *const Intersection, host: 
         let x_len = (*x).size;
         let y_items = (*y).items;
         if x_len == 0 {
-            ensure_more(x, y_len, host);
+            ensure_more(x, y_len);
             ptr::copy_nonoverlapping(y_items, (*x).items, y_len);
             (*x).size = y_len;
             return;
@@ -623,7 +617,7 @@ pub unsafe fn intersect_add(x: *mut Intersection, y: *const Intersection, host: 
         let x_items = (*x).items;
         // Fast path: all of `y` strictly follows `x`.
         if *x_items.add(x_len - 1) < *y_items {
-            ensure_more(x, y_len, host);
+            ensure_more(x, y_len);
             ptr::copy_nonoverlapping(y_items, (*x).items.add(x_len), y_len);
             (*x).size = x_len + y_len;
             return;
@@ -647,7 +641,7 @@ pub unsafe fn intersect_add(x: *mut Intersection, y: *const Intersection, host: 
         if extra == 0 {
             return;
         }
-        ensure_more(x, extra, host);
+        ensure_more(x, extra);
         let x_items = (*x).items;
         let mut rx = x_len;
         let mut ry = y_len;
@@ -737,10 +731,10 @@ pub unsafe fn kvi_move(dest: *mut Intersection, source: *const Intersection) {
 }
 /// # Safety
 /// Tree host allocation may release unrelated storage but must not invalidate this live tree.
-pub unsafe fn marktree_alloc_node(tree: *mut Tree, internal: bool, host: &TreeHost) -> *mut Node {
+pub unsafe fn marktree_alloc_node(tree: *mut Tree, internal: bool) -> *mut Node {
     unsafe {
         let size = mem::size_of::<Node>() + if internal { mem::size_of::<Inner>() } else { 0 };
-        let node = allocation::reovim_xcalloc(1, size, host.allocation()).cast::<Node>();
+        let node = allocation::reovim_xcalloc(1, size, allocation_host()).cast::<Node>();
         init_intersection(ptr::addr_of_mut!((*node).intersect));
         (*tree).node_count += 1;
         node
@@ -797,7 +791,7 @@ pub unsafe fn meta_has(meta: *const u32, filter: *const u32) -> bool {
 }
 /// # Safety
 /// Internal node owns its child intersections exclusively.
-pub unsafe fn bubble_up(node: *mut Node, host: &TreeHost) {
+pub unsafe fn bubble_up(node: *mut Node) {
     unsafe {
         let first = (*inner(node)).children[0];
         let last = (*inner(node)).children[(*node).count as usize];
@@ -810,7 +804,6 @@ pub unsafe fn bubble_up(node: *mut Node, host: &TreeHost) {
             &mut common,
             ptr::addr_of!((*first).intersect),
             ptr::addr_of!((*last).intersect),
-            host,
         );
         if common.size != 0 {
             for i in 0..=(*node).count {
@@ -819,41 +812,41 @@ pub unsafe fn bubble_up(node: *mut Node, host: &TreeHost) {
                     &common,
                 );
             }
-            intersect_add(ptr::addr_of_mut!((*node).intersect), &common, host);
+            intersect_add(ptr::addr_of_mut!((*node).intersect), &common);
         }
-        destroy_intersection(&mut common, host);
+        destroy_intersection(&mut common);
     }
 }
 /// # Safety
 /// Node is unlinked and its heap intersection belongs to this tree.
-pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node, host: &TreeHost) {
+pub unsafe fn marktree_free_node(tree: *mut Tree, node: *mut Node) {
     unsafe {
-        destroy_intersection(ptr::addr_of_mut!((*node).intersect), host);
-        (*host.arrays()).free(node.cast());
+        destroy_intersection(ptr::addr_of_mut!((*node).intersect));
+        (*array_host()).free(node.cast());
         (*tree).node_count -= 1;
     }
 }
 /// # Safety
 /// Subtree ownership is exclusive and child pointers form a valid finite tree.
-pub unsafe fn marktree_free_subtree(tree: *mut Tree, node: *mut Node, host: &TreeHost) {
+pub unsafe fn marktree_free_subtree(tree: *mut Tree, node: *mut Node) {
     unsafe {
         if (*node).level != 0 {
             for i in 0..=(*node).count {
-                marktree_free_subtree(tree, (*inner(node)).children[i as usize], host);
+                marktree_free_subtree(tree, (*inner(node)).children[i as usize]);
             }
         }
-        marktree_free_node(tree, node, host);
+        marktree_free_node(tree, node);
     }
 }
 /// # Safety
 /// Tree owns its node and map storage exclusively.
-pub unsafe fn marktree_clear(tree: *mut Tree, host: &TreeHost) {
+pub unsafe fn marktree_clear(tree: *mut Tree) {
     unsafe {
         if !(*tree).root.is_null() {
-            marktree_free_subtree(tree, (*tree).root, host);
+            marktree_free_subtree(tree, (*tree).root);
             (*tree).root = ptr::null_mut();
         }
-        maps::reovim_map_destroy(ptr::addr_of_mut!((*tree).index), host.arrays());
+        maps::reovim_map_destroy(ptr::addr_of_mut!((*tree).index), array_host());
         (*tree).key_count = 0;
         (*tree).meta = [0; META_COUNT];
         debug_assert!((*tree).node_count == 0);

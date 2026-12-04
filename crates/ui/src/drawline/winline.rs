@@ -765,7 +765,6 @@ pub(super) unsafe fn reovim_winline_highlights(
                 &mut (*line).virtual_below,
                 virtual_lines,
                 true,
-                screen.decorations(),
             );
         }
         (*line).filler_lines += (*line).virtual_line_count;
@@ -800,7 +799,6 @@ pub(super) unsafe fn reovim_winline_highlights(
                 &mut sign_attr,
                 &mut (*line).sign_cursorline_attribute,
                 &mut (*line).sign_number_attribute,
-                screen.decorations(),
             );
         }
         let cursorline = || super::reovim_use_cursor_line_highlight(w, n, ptr::null());
@@ -903,7 +901,6 @@ pub(super) unsafe fn reovim_winline_margins(
     out: *mut Margins,
 ) -> i32 {
     unsafe {
-        let screen = &*screen_host();
         let windows = &*windows_host();
         if cursorline_screen {
             (*line).cursorline_attribute = 0;
@@ -1022,7 +1019,6 @@ pub(super) unsafe fn reovim_winline_margins(
                 true,
                 decoration_state(),
                 provider_end - 1,
-                screen.decorations(),
             );
         }
         if (*line).column >= view_width {
@@ -1300,7 +1296,6 @@ pub(super) unsafe fn kernel_area(
     out: &mut AreaState,
 ) {
     unsafe {
-        let decorations = (*screen_host()).decorations();
         if line.extra_count == 0 || !line.extra_for_extmark {
             line.reset_extra_attribute = false;
         }
@@ -1324,7 +1319,6 @@ pub(super) unsafe fn kernel_area(
                         line.offset,
                         selected,
                         decoration_state(),
-                        decorations,
                     );
                 }
                 out.recheck = false;
@@ -1336,7 +1330,6 @@ pub(super) unsafe fn kernel_area(
                 selected,
                 decoration_state(),
                 provider_end - 1,
-                decorations,
             );
             if inline {
                 super::reovim_handle_inline_virtual_text(

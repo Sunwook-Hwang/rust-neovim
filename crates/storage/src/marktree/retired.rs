@@ -7,17 +7,6 @@
 use super::*;
 use super::{inspection::*, iterator::*, mutation::*};
 
-pub struct SyncTreeWrap(pub TreeHost);
-unsafe impl Sync for SyncTreeWrap {}
-
-#[unsafe(export_name = "reovim_marktree_host")]
-pub static REOVIM_MARKTREE_HOST: SyncTreeWrap = SyncTreeWrap(TreeHost(0));
-
-#[inline]
-fn host() -> &'static TreeHost {
-    &REOVIM_MARKTREE_HOST.0
-}
-
 /// # Safety
 /// Arguments obey the C `marktree_put` contract.
 pub unsafe extern "C" fn c_marktree_put(
@@ -27,7 +16,7 @@ pub unsafe extern "C" fn c_marktree_put(
     end_col: i32,
     end_right: bool,
 ) {
-    unsafe { marktree_put(b, key, end_row, end_col, end_right, host()) }
+    unsafe { marktree_put(b, key, end_row, end_col, end_right) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_intersect_pair` contract.
@@ -38,17 +27,17 @@ pub unsafe extern "C" fn c_marktree_intersect_pair(
     end_itr: *mut Iter,
     delete: bool,
 ) {
-    unsafe { marktree_intersect_pair(b, id, itr, end_itr, delete, host()) }
+    unsafe { marktree_intersect_pair(b, id, itr, end_itr, delete) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_put_key` contract.
 pub unsafe extern "C" fn c_marktree_put_key(b: *mut Tree, k: Key) {
-    unsafe { marktree_put_key(b, k, host()) }
+    unsafe { marktree_put_key(b, k) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_del_itr` contract.
 pub unsafe extern "C" fn c_marktree_del_itr(b: *mut Tree, itr: *mut Iter, rev: bool) -> u64 {
-    unsafe { marktree_del_itr(b, itr, rev, host()) }
+    unsafe { marktree_del_itr(b, itr, rev) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_revise_meta` contract.
@@ -69,7 +58,7 @@ pub unsafe extern "C" fn c_intersect_mov_test(
     dout: *mut u64,
     ndout: *mut usize,
 ) -> bool {
-    unsafe { intersect_mov_test(x, nx, y, ny, win, nwin, wout, nwout, dout, ndout, host()) }
+    unsafe { intersect_mov_test(x, nx, y, ny, win, nwin, wout, nwout, dout, ndout) }
 }
 /// # Safety
 /// Arguments obey the C `kvi_move` contract.
@@ -79,22 +68,22 @@ pub unsafe extern "C" fn c_kvi_move(dest: *mut Intersection, src: *mut Intersect
 /// # Safety
 /// Arguments obey the C `marktree_clear` contract.
 pub unsafe extern "C" fn c_marktree_clear(b: *mut Tree) {
-    unsafe { marktree_clear(b, host()) }
+    unsafe { marktree_clear(b) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_free_subtree` contract.
 pub unsafe extern "C" fn c_marktree_free_subtree(b: *mut Tree, x: *mut Node) {
-    unsafe { marktree_free_subtree(b, x, host()) }
+    unsafe { marktree_free_subtree(b, x) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_move` contract.
 pub unsafe extern "C" fn c_marktree_move(b: *mut Tree, itr: *mut Iter, row: i32, col: i32) {
-    unsafe { marktree_move(b, itr, row, col, host()) }
+    unsafe { marktree_move(b, itr, row, col) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_restore_pair` contract.
 pub unsafe extern "C" fn c_marktree_restore_pair(b: *mut Tree, key: Key) {
-    unsafe { marktree_restore_pair(b, key, host()) }
+    unsafe { marktree_restore_pair(b, key) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_itr_get` contract.
@@ -204,7 +193,7 @@ pub unsafe extern "C" fn c_marktree_itr_step_overlap(
     itr: *mut Iter,
     pair: *mut Pair,
 ) -> bool {
-    unsafe { marktree_itr_step_overlap(b, itr, pair, host()) }
+    unsafe { marktree_itr_step_overlap(b, itr, pair) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_splice` contract.
@@ -226,7 +215,6 @@ pub unsafe extern "C" fn c_marktree_splice(
             old_extent_col,
             new_extent_line,
             new_extent_col,
-            host(),
         )
     }
 }
@@ -243,14 +231,7 @@ pub unsafe extern "C" fn c_marktree_move_region(
 ) {
     unsafe {
         marktree_move_region(
-            b,
-            start_row,
-            start_col,
-            extent_row,
-            extent_col,
-            new_row,
-            new_col,
-            host(),
+            b, start_row, start_col, extent_row, extent_col, new_row, new_col,
         )
     }
 }
@@ -263,12 +244,12 @@ pub unsafe extern "C" fn c_marktree_lookup_ns(
     end: bool,
     itr: *mut Iter,
 ) -> Key {
-    unsafe { marktree_lookup_ns(b, ns, id, end, itr, host()) }
+    unsafe { marktree_lookup_ns(b, ns, id, end, itr) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_lookup` contract.
 pub unsafe extern "C" fn c_marktree_lookup(b: *mut Tree, id: u64, itr: *mut Iter) -> Key {
-    unsafe { marktree_lookup(b, id, itr, host()) }
+    unsafe { marktree_lookup(b, id, itr) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_itr_set_node` contract.
@@ -283,12 +264,12 @@ pub unsafe extern "C" fn c_marktree_itr_set_node(
 /// # Safety
 /// Arguments obey the C `marktree_get_altpos` contract.
 pub unsafe extern "C" fn c_marktree_get_altpos(b: *mut Tree, mark: Key, itr: *mut Iter) -> Pos {
-    unsafe { marktree_get_altpos(b, mark, itr, host()) }
+    unsafe { marktree_get_altpos(b, mark, itr) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_get_alt` contract.
 pub unsafe extern "C" fn c_marktree_get_alt(b: *mut Tree, mark: Key, itr: *mut Iter) -> Key {
-    unsafe { marktree_get_alt(b, mark, itr, host()) }
+    unsafe { marktree_get_alt(b, mark, itr) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_put_test` contract.
@@ -316,7 +297,6 @@ pub unsafe extern "C" fn c_marktree_put_test(
             end_col,
             end_right,
             meta_inline,
-            host(),
         )
     }
 }
@@ -328,12 +308,12 @@ pub unsafe extern "C" fn c_mt_right_test(key: Key) -> bool {
 /// # Safety
 /// Arguments obey the C `marktree_del_pair_test` contract.
 pub unsafe extern "C" fn c_marktree_del_pair_test(b: *mut Tree, ns: u32, id: u32) {
-    unsafe { marktree_del_pair_test(b, ns, id, host()) }
+    unsafe { marktree_del_pair_test(b, ns, id) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_check` contract.
 pub unsafe extern "C" fn c_marktree_check(b: *mut Tree) {
-    unsafe { marktree_check(b, host()) }
+    unsafe { marktree_check(b) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_check_node` contract.
@@ -344,22 +324,22 @@ pub unsafe extern "C" fn c_marktree_check_node(
     last_right: *mut bool,
     meta_node_ref: *const u32,
 ) -> usize {
-    unsafe { marktree_check_node(b, x, last, last_right, meta_node_ref, host()) }
+    unsafe { marktree_check_node(b, x, last, last_right, meta_node_ref) }
 }
 /// # Safety
 /// Arguments obey the C `marktree_check_intersections` contract.
 pub unsafe extern "C" fn c_marktree_check_intersections(b: *mut Tree) -> bool {
-    unsafe { marktree_check_intersections(b, host()) }
+    unsafe { marktree_check_intersections(b) }
 }
 /// # Safety
 /// Arguments obey the C `mt_recurse_nodes` contract.
 pub unsafe extern "C" fn c_mt_recurse_nodes(x: *mut Node, checked: *mut Map) {
-    unsafe { mt_recurse_nodes(x, checked, host()) }
+    unsafe { mt_recurse_nodes(x, checked) }
 }
 /// # Safety
 /// Arguments obey the C `mt_recurse_nodes_compare` contract.
 pub unsafe extern "C" fn c_mt_recurse_nodes_compare(x: *mut Node, checked: *mut Map) -> bool {
-    unsafe { mt_recurse_nodes_compare(x, checked, host()) }
+    unsafe { mt_recurse_nodes_compare(x, checked) }
 }
 /// # Safety
 /// Arguments obey the C `mt_inspect` contract.
@@ -368,5 +348,5 @@ pub unsafe extern "C" fn c_mt_inspect(
     keys: bool,
     dot: bool,
 ) -> crate::decoration::ApiString {
-    unsafe { mt_inspect(b, keys, dot, host()) }
+    unsafe { mt_inspect(b, keys, dot) }
 }

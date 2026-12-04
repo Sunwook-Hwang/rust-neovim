@@ -29,7 +29,6 @@ use crate::{
     allocation::Arena,
     autocmd::apply_autocmds,
     decoration::{ApiDict, ApiError, ApiString},
-    decoration_provider::REOVIM_DECOR_PROVIDER_HOST,
     garray::{ArrayHost, GArray},
     highlight::HlAttrs,
     maps::{Map, MapHash, Set},
@@ -3412,10 +3411,6 @@ impl GroupHost {
     #[inline(always)]
     pub(crate) unsafe fn group_event(&self, a0: crate::decoration::ApiString, a1: i32) {
         unsafe { reovim_highlight_group_event(a0, a1) }
-    }
-    #[inline(always)]
-    pub(crate) fn providers(&self) -> *const crate::decoration::ProviderHost {
-        &raw const REOVIM_DECOR_PROVIDER_HOST.0
     }
     #[inline(always)]
     pub(crate) fn completion_context(&self) -> usize {

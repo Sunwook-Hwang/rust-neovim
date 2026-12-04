@@ -5,9 +5,7 @@
 //! Non-pointer Host values are the C expressions of the retired initializers, written as
 //! numbers with the expression in a comment; `tests/deco_retired_extmark_provider_verify.py`
 //! checks every field against the C headers.
-use crate::decoration::{self, Provider, ProviderHost, ProviderVec};
-pub use crate::decoration_retired::reovim_decoration_host;
-pub use crate::marktree::retired::REOVIM_MARKTREE_HOST as reovim_marktree_host;
+use crate::decoration::{self, Provider, ProviderVec};
 pub(crate) use crate::script::{Object, ScriptFn};
 pub use crate::startup::globals_retired::curbuf_splice_pending;
 use core::cell::{Cell, RefCell};
@@ -291,10 +289,6 @@ pub(crate) unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Pr
     }
 }
 
-#[unsafe(export_name = "reovim_decor_provider_host")]
-pub static REOVIM_DECOR_PROVIDER_HOST: SyncWrap<ProviderHost> = SyncWrap(ProviderHost(0));
-const H: *const ProviderHost = &raw const REOVIM_DECOR_PROVIDER_HOST.0;
-
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_providers_invoke_spell(
@@ -305,30 +299,28 @@ pub unsafe extern "C" fn decor_providers_invoke_spell(
     end_col: i32,
 ) {
     unsafe {
-        decoration::reovim_decor_providers_invoke_spell(
-            wp, start_row, start_col, end_row, end_col, H,
-        )
+        decoration::reovim_decor_providers_invoke_spell(wp, start_row, start_col, end_row, end_col)
     }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_providers_invoke_conceal_line(wp: *mut c_void, row: i32) -> bool {
-    unsafe { decoration::reovim_decor_providers_invoke_conceal_line(wp, row, H) }
+    unsafe { decoration::reovim_decor_providers_invoke_conceal_line(wp, row) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_providers_start() {
-    unsafe { decoration::reovim_decor_providers_start(H) }
+    unsafe { decoration::reovim_decor_providers_start() }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_providers_invoke_win(wp: *mut c_void) {
-    unsafe { decoration::reovim_decor_providers_invoke_win(wp, H) }
+    unsafe { decoration::reovim_decor_providers_invoke_win(wp) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_providers_invoke_line(wp: *mut c_void, row: i32) {
-    unsafe { decoration::reovim_decor_providers_invoke_line(wp, row, H) }
+    unsafe { decoration::reovim_decor_providers_invoke_line(wp, row) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
@@ -340,41 +332,39 @@ pub unsafe extern "C" fn decor_providers_invoke_range(
     end_col: i32,
 ) {
     unsafe {
-        decoration::reovim_decor_providers_invoke_range(
-            wp, start_row, start_col, end_row, end_col, H,
-        )
+        decoration::reovim_decor_providers_invoke_range(wp, start_row, start_col, end_row, end_col)
     }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_providers_invoke_buf(buf: *mut c_void) {
-    unsafe { decoration::reovim_decor_providers_invoke_buf(buf, H) }
+    unsafe { decoration::reovim_decor_providers_invoke_buf(buf) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_providers_invoke_end() {
-    unsafe { decoration::reovim_decor_providers_invoke_end(H) }
+    unsafe { decoration::reovim_decor_providers_invoke_end() }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_provider_invalidate_hl() {
-    unsafe { decoration::reovim_decor_provider_invalidate_hl(H) }
+    unsafe { decoration::reovim_decor_provider_invalidate_hl() }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn get_decor_provider(ns_id: i32, force: bool) -> *mut Provider {
-    unsafe { decoration::reovim_get_decor_provider(ns_id, force, H) }
+    unsafe { decoration::reovim_get_decor_provider(ns_id, force) }
 }
 
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_provider_clear(p: *mut Provider) {
-    unsafe { decoration::reovim_decor_provider_clear(p, H) }
+    unsafe { decoration::reovim_decor_provider_clear(p) }
 }
 /// # Safety
 /// Same contract as the retired `decoration_provider.c` entry point.
 pub unsafe extern "C" fn decor_free_all_mem() {
-    unsafe { decoration::reovim_decor_free_all_mem(H) }
+    unsafe { decoration::reovim_decor_free_all_mem() }
 }
 
 #[cfg(test)]

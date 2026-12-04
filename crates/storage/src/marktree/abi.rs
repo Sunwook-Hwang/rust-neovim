@@ -9,9 +9,8 @@ pub unsafe extern "C" fn reovim_mt_marktree_get_altpos(
     b: *mut Tree,
     mark: Key,
     itr: *mut Iter,
-    host: *const TreeHost,
 ) -> Pos {
-    unsafe { marktree_get_altpos(b, mark, itr, &*host) }
+    unsafe { marktree_get_altpos(b, mark, itr) }
 }
 /// # Safety
 /// Arguments obey the corresponding Native mark-tree function contract.
@@ -19,9 +18,8 @@ pub unsafe extern "C" fn reovim_mt_marktree_itr_step_overlap(
     b: *mut Tree,
     itr: *mut Iter,
     pair: *mut Pair,
-    host: *const TreeHost,
 ) -> bool {
-    unsafe { marktree_itr_step_overlap(b, itr, pair, &*host) }
+    unsafe { marktree_itr_step_overlap(b, itr, pair) }
 }
 /// # Safety
 /// Arguments obey the corresponding Native mark-tree function contract.

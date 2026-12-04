@@ -1376,7 +1376,7 @@ pub unsafe extern "C" fn reovim_highlight_changed(host: *const GroupHost) {
             }
         }
         (*h.groups()).len = count;
-        crate::decoration::reovim_decor_provider_invalidate_hl(h.providers());
+        crate::decoration::reovim_decor_provider_invalidate_hl();
     }
 }
 unsafe fn list_highlight(h: &GroupHost) {

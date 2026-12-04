@@ -243,17 +243,9 @@ pub(crate) unsafe fn reovim_win_line(
             );
             (text, position) = reload(w, n, offset);
         }
-        crate::decoration::reovim_decor_redraw_line(
-            w,
-            n - 1,
-            decoration_state(),
-            screen.decorations(),
-        );
-        let mut has_decor = crate::decoration::reovim_decor_has_more_decorations(
-            decoration_state(),
-            n - 1,
-            screen.decorations(),
-        );
+        crate::decoration::reovim_decor_redraw_line(w, n - 1, decoration_state());
+        let mut has_decor =
+            crate::decoration::reovim_decor_has_more_decorations(decoration_state(), n - 1);
         // `extra` without the decoration share: the ASCII run below may still
         // apply on a decorated line where no decoration covers the run.
         let mut plain_extra = preparation.extra;
@@ -346,7 +338,6 @@ pub(crate) unsafe fn reovim_win_line(
                     && crate::decoration::reovim_decor_has_more_decorations(
                         decoration_state(),
                         n - 1,
-                        screen.decorations(),
                     )
                 {
                     has_decor = true;
@@ -918,7 +909,7 @@ pub(crate) unsafe fn reovim_win_line(
                 }
             }
         }
-        crate::decoration::reovim_clear_virttext(&mut fold_virtual, screen.decorations());
+        crate::decoration::reovim_clear_virttext(&mut fold_virtual);
         crate::allocation::reovim_xfree(
             virtual_lines.items.cast(),
             (*screen.messages()).allocation(),

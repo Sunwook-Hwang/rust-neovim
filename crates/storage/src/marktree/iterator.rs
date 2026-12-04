@@ -415,9 +415,9 @@ pub unsafe fn pseudo_index(mut node: *mut Node, mut index: i32) -> u64 {
 }
 /// # Safety
 /// Lookup map and all linked tree nodes are live.
-pub unsafe fn pseudo_index_for_id(tree: *mut Tree, id: u64, sloppy: bool, host: &TreeHost) -> u64 {
+pub unsafe fn pseudo_index_for_id(tree: *mut Tree, id: u64, sloppy: bool) -> u64 {
     unsafe {
-        let node = id2node(tree, id, host);
+        let node = id2node(tree, id);
         if node.is_null() {
             return 0;
         }
@@ -487,9 +487,9 @@ pub unsafe fn marktree_itr_set_node(
 }
 /// # Safety
 /// Tree lookup map references live nodes; optional iterator is writable.
-pub unsafe fn marktree_lookup(tree: *mut Tree, id: u64, itr: *mut Iter, host: &TreeHost) -> Key {
+pub unsafe fn marktree_lookup(tree: *mut Tree, id: u64, itr: *mut Iter) -> Key {
     unsafe {
-        let node = id2node(tree, id, host);
+        let node = id2node(tree, id);
         if node.is_null() {
             if !itr.is_null() {
                 (*itr).node = ptr::null_mut();
@@ -512,16 +512,15 @@ pub unsafe fn marktree_lookup_ns(
     id: u32,
     end: bool,
     itr: *mut Iter,
-    host: &TreeHost,
 ) -> Key {
-    unsafe { marktree_lookup(tree, lookup_id(namespace, id, end), itr, host) }
+    unsafe { marktree_lookup(tree, lookup_id(namespace, id, end), itr) }
 }
 /// # Safety
 /// Paired key has a live alternate identity in the tree.
-pub unsafe fn marktree_get_alt(tree: *mut Tree, key: Key, itr: *mut Iter, host: &TreeHost) -> Key {
+pub unsafe fn marktree_get_alt(tree: *mut Tree, key: Key, itr: *mut Iter) -> Key {
     unsafe {
         if key.flags & PAIRED != 0 {
-            marktree_lookup_ns(tree, key.namespace, key.id, key.flags & END == 0, itr, host)
+            marktree_lookup_ns(tree, key.namespace, key.id, key.flags & END == 0, itr)
         } else {
             key
         }
@@ -529,13 +528,8 @@ pub unsafe fn marktree_get_alt(tree: *mut Tree, key: Key, itr: *mut Iter, host: 
 }
 /// # Safety
 /// Paired key and optional iterator follow the tree lookup contract.
-pub unsafe fn marktree_get_altpos(
-    tree: *mut Tree,
-    key: Key,
-    itr: *mut Iter,
-    host: &TreeHost,
-) -> Pos {
-    unsafe { marktree_get_alt(tree, key, itr, host).pos }
+pub unsafe fn marktree_get_altpos(tree: *mut Tree, key: Key, itr: *mut Iter) -> Pos {
+    unsafe { marktree_get_alt(tree, key, itr).pos }
 }
 /// # Safety
 /// Tree and writable iterator are live.
@@ -569,12 +563,7 @@ fn pair_from(start: Key, end: Key) -> Pair {
 }
 /// # Safety
 /// Iterator was initialized by overlap lookup; pair is writable.
-pub unsafe fn marktree_itr_step_overlap(
-    tree: *mut Tree,
-    itr: *mut Iter,
-    pair: *mut Pair,
-    host: &TreeHost,
-) -> bool {
+pub unsafe fn marktree_itr_step_overlap(tree: *mut Tree, itr: *mut Iter, pair: *mut Pair) -> bool {
     unsafe {
         while (*itr).index == -1 {
             let node = (*itr).node;
@@ -582,8 +571,8 @@ pub unsafe fn marktree_itr_step_overlap(
                 let id = *(*node).intersect.items.add((*itr).intersect_index);
                 (*itr).intersect_index += 1;
                 *pair = pair_from(
-                    marktree_lookup(tree, id, ptr::null_mut(), host),
-                    marktree_lookup(tree, id | 1, ptr::null_mut(), host),
+                    marktree_lookup(tree, id, ptr::null_mut()),
+                    marktree_lookup(tree, id | 1, ptr::null_mut()),
                 );
                 return true;
             }
@@ -622,7 +611,6 @@ pub unsafe fn marktree_itr_step_overlap(
                     tree,
                     lookup_id(key.namespace, key.id, true),
                     ptr::null_mut(),
-                    host,
                 );
                 if pos_less(end.pos, (*itr).intersect_pos) {
                     continue;
@@ -637,11 +625,11 @@ pub unsafe fn marktree_itr_step_overlap(
             (*itr).index += 1;
             if key.flags & END != 0 {
                 let id = lookup_id(key.namespace, key.id, false);
-                if id2node(tree, id, host) == (*itr).node {
+                if id2node(tree, id) == (*itr).node {
                     continue;
                 }
                 unrelative((*itr).pos, &mut key.pos);
-                let start = marktree_lookup(tree, id, ptr::null_mut(), host);
+                let start = marktree_lookup(tree, id, ptr::null_mut());
                 if pos_leq((*itr).intersect_pos, start.pos) {
                     continue;
                 }

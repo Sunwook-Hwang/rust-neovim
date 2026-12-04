@@ -22,7 +22,6 @@ pub unsafe fn intersect_mov_test(
     output_size: *mut usize,
     deleted: *mut u64,
     deleted_size: *mut usize,
-    host: &TreeHost,
 ) -> bool {
     unsafe {
         let xi = Intersection {
@@ -42,9 +41,9 @@ pub unsafe fn intersect_mov_test(
         init_intersection(&mut w);
         init_intersection(&mut d);
         for i in 0..input_size {
-            push_intersection(&mut w, *input.add(i), host);
+            push_intersection(&mut w, *input.add(i));
         }
-        intersect_mov(&xi, &mut yi, &mut w, &mut d, host);
+        intersect_mov(&xi, &mut yi, &mut w, &mut d);
         // Match the existing helper's ownership on all returns; production kernels destroy their scratch vectors.
         if w.size > *output_size || d.size > *deleted_size {
             return false;
@@ -70,7 +69,6 @@ pub unsafe fn marktree_put_test(
     end_col: i32,
     end_right: bool,
     inline: bool,
-    host: &TreeHost,
 ) {
     unsafe {
         let mut key = invalid_key();
@@ -78,7 +76,7 @@ pub unsafe fn marktree_put_test(
         key.namespace = namespace;
         key.id = id;
         key.flags = if right { RIGHT } else { 0 } | if inline { 1 << 12 } else { 0 };
-        marktree_put(tree, key, end_row, end_col, end_right, host);
+        marktree_put(tree, key, end_row, end_col, end_right);
     }
 }
 pub fn mt_right_test(key: Key) -> bool {
@@ -86,19 +84,19 @@ pub fn mt_right_test(key: Key) -> bool {
 }
 /// # Safety
 /// Both sides of the specified pair exist in the tree.
-pub unsafe fn marktree_del_pair_test(tree: *mut Tree, namespace: u32, id: u32, host: &TreeHost) {
+pub unsafe fn marktree_del_pair_test(tree: *mut Tree, namespace: u32, id: u32) {
     unsafe {
         let mut itr: Iter = mem::zeroed();
-        marktree_lookup_ns(tree, namespace, id, false, &mut itr, host);
-        let other = marktree_del_itr(tree, &mut itr, false, host);
+        marktree_lookup_ns(tree, namespace, id, false, &mut itr);
+        let other = marktree_del_itr(tree, &mut itr, false);
         debug_assert!(other != 0);
-        marktree_lookup(tree, other, &mut itr, host);
-        marktree_del_itr(tree, &mut itr, false, host);
+        marktree_lookup(tree, other, &mut itr);
+        marktree_del_itr(tree, &mut itr, false);
     }
 }
 /// # Safety
 /// Tree is live; diagnostics require valid pointers even when assertions are disabled.
-pub unsafe fn marktree_check(tree: *mut Tree, host: &TreeHost) {
+pub unsafe fn marktree_check(tree: *mut Tree) {
     unsafe {
         // Native NDEBUG removes the complete controller, not just individual assertions.
         if !cfg!(debug_assertions) {
@@ -118,7 +116,6 @@ pub unsafe fn marktree_check(tree: *mut Tree, host: &TreeHost) {
             &mut last,
             &mut right,
             (*tree).meta.as_ptr(),
-            host,
         );
         debug_assert!((*tree).key_count == count);
         debug_assert!((*tree).key_count == (*tree).index.set.hash.size as usize);
@@ -132,7 +129,6 @@ pub unsafe fn marktree_check_node(
     last: *mut Pos,
     last_right: *mut bool,
     expected: *const u32,
-    host: &TreeHost,
 ) -> usize {
     unsafe {
         debug_assert!((*node).count <= (2 * BRANCH - 1) as i32);
@@ -153,7 +149,6 @@ pub unsafe fn marktree_check_node(
                     last,
                     last_right,
                     (*inner(node)).meta[i].as_ptr(),
-                    host,
                 );
             } else {
                 *last = Pos::default();
@@ -168,7 +163,7 @@ pub unsafe fn marktree_check_node(
             }
             *last_right = key.flags & RIGHT != 0;
             debug_assert!(key.pos.col >= 0);
-            debug_assert!(id2node(tree, lookup_key(key), host) == node);
+            debug_assert!(id2node(tree, lookup_key(key)) == node);
         }
         if (*node).level != 0 {
             let n = (*node).count as usize;
@@ -178,7 +173,6 @@ pub unsafe fn marktree_check_node(
                 last,
                 last_right,
                 (*inner(node)).meta[n].as_ptr(),
-                host,
             );
             unrelative((*node).keys[n - 1].pos, &mut *last);
             for i in 0..=n {
@@ -203,15 +197,15 @@ pub unsafe fn marktree_check_node(
 }
 /// # Safety
 /// Node subtree and diagnostic map are exclusively owned and live.
-pub unsafe fn mt_recurse_nodes(node: *mut Node, checked: *mut Map, host: &TreeHost) {
+pub unsafe fn mt_recurse_nodes(node: *mut Node, checked: *mut Map) {
     unsafe {
         if (*node).intersect.size != 0 {
             let vector = ptr::addr_of_mut!((*node).intersect);
-            push_intersection(vector, u64::MAX, host);
+            push_intersection(vector, u64::MAX);
             let data = if (*vector).items == ptr::addr_of_mut!((*vector).inline).cast() {
                 let p = allocation::reovim_xmalloc(
                     (*vector).size * mem::size_of::<u64>(),
-                    host.allocation(),
+                    allocation_host(),
                 )
                 .cast::<u64>();
                 ptr::copy_nonoverlapping((*vector).items, p, (*vector).size);
@@ -231,25 +225,21 @@ pub unsafe fn mt_recurse_nodes(node: *mut Node, checked: *mut Map, host: &TreeHo
                 ptr::addr_of!(empty).cast(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                host.arrays(),
+                array_host(),
             );
             *value.cast::<*mut u64>() = data;
             init_intersection(vector);
         }
         if (*node).level != 0 {
             for i in 0..=(*node).count as usize {
-                mt_recurse_nodes((*inner(node)).children[i], checked, host);
+                mt_recurse_nodes((*inner(node)).children[i], checked);
             }
         }
     }
 }
 /// # Safety
 /// Diagnostic map references sentinel-terminated snapshots and tree is live.
-pub unsafe fn mt_recurse_nodes_compare(
-    node: *mut Node,
-    checked: *mut Map,
-    host: &TreeHost,
-) -> bool {
+pub unsafe fn mt_recurse_nodes_compare(node: *mut Node, checked: *mut Map) -> bool {
     unsafe {
         let size = mem::size_of::<*mut Node>();
         let slot = maps::reovim_map_ref(
@@ -259,7 +249,7 @@ pub unsafe fn mt_recurse_nodes_compare(
             u32::from(size == 8),
             size,
             ptr::null_mut(),
-            host.arrays(),
+            array_host(),
         );
         let reference = if slot.is_null() {
             ptr::null_mut()
@@ -286,7 +276,7 @@ pub unsafe fn mt_recurse_nodes_compare(
         }
         if (*node).level != 0 {
             for i in 0..=(*node).count as usize {
-                if !mt_recurse_nodes_compare((*inner(node)).children[i], checked, host) {
+                if !mt_recurse_nodes_compare((*inner(node)).children[i], checked) {
                     return false;
                 }
             }
@@ -296,13 +286,13 @@ pub unsafe fn mt_recurse_nodes_compare(
 }
 /// # Safety
 /// Tree is live and may be mutated to reconstruct its intersection metadata.
-pub unsafe fn marktree_check_intersections(tree: *mut Tree, host: &TreeHost) -> bool {
+pub unsafe fn marktree_check_intersections(tree: *mut Tree) -> bool {
     unsafe {
         if (*tree).root.is_null() {
             return true;
         }
         let mut checked: Map = mem::zeroed();
-        mt_recurse_nodes((*tree).root, &mut checked, host);
+        mt_recurse_nodes((*tree).root, &mut checked);
         let mut itr: Iter = mem::zeroed();
         marktree_itr_first(tree, &mut itr);
         loop {
@@ -312,20 +302,19 @@ pub unsafe fn marktree_check_intersections(tree: *mut Tree, host: &TreeHost) -> 
             }
             if key.flags & (PAIRED | END) == PAIRED {
                 let mut end: Iter = mem::zeroed();
-                let value =
-                    marktree_lookup(tree, lookup_id(key.namespace, key.id, true), &mut end, host);
+                let value = marktree_lookup(tree, lookup_id(key.namespace, key.id, true), &mut end);
                 if value.pos.row >= 0 {
                     let mut start = ptr::read(&itr);
-                    marktree_intersect_pair(tree, lookup_key(key), &mut start, &end, false, host);
+                    marktree_intersect_pair(tree, lookup_key(key), &mut start, &end, false);
                 }
             }
             marktree_itr_next(tree, &mut itr);
         }
-        let status = mt_recurse_nodes_compare((*tree).root, &mut checked, host);
+        let status = mt_recurse_nodes_compare((*tree).root, &mut checked);
         for i in 0..checked.set.hash.keys as usize {
-            (*host.arrays()).free((*checked.values.cast::<*mut u64>().add(i)).cast());
+            (*array_host()).free((*checked.values.cast::<*mut u64>().add(i)).cast());
         }
-        maps::reovim_map_destroy(&mut checked, host.arrays());
+        maps::reovim_map_destroy(&mut checked, array_host());
         status
     }
 }
@@ -345,12 +334,12 @@ impl Write for TextBuffer {
         Ok(())
     }
 }
-unsafe fn append(ga: *mut GArray, text: &[u8], host: &TreeHost) {
+unsafe fn append(ga: *mut GArray, text: &[u8]) {
     unsafe {
-        garray::reovim_ga_concat_len(host.arrays(), ga, text.as_ptr(), text.len());
+        garray::reovim_ga_concat_len(array_host(), ga, text.as_ptr(), text.len());
     }
 }
-unsafe fn formatted(ga: *mut GArray, args: fmt::Arguments<'_>, host: &TreeHost) {
+unsafe fn formatted(ga: *mut GArray, args: fmt::Arguments<'_>) {
     unsafe {
         let mut buffer = TextBuffer {
             bytes: [0; 1024],
@@ -358,7 +347,7 @@ unsafe fn formatted(ga: *mut GArray, args: fmt::Arguments<'_>, host: &TreeHost) 
             limit: 1023,
         };
         let _ = buffer.write_fmt(args);
-        append(ga, &buffer.bytes[..buffer.len], host);
+        append(ga, &buffer.bytes[..buffer.len]);
     }
 }
 /// # Safety
@@ -369,46 +358,44 @@ pub unsafe fn mt_inspect_node(
     keys: bool,
     node: *mut Node,
     offset: Pos,
-    host: &TreeHost,
 ) {
     unsafe {
-        append(ga, b"[", host);
+        append(ga, b"[");
         if keys && (*node).intersect.size != 0 {
             for i in 0..(*node).intersect.size {
-                append(ga, if i == 0 { b"{" } else { b";" }, host);
+                append(ga, if i == 0 { b"{" } else { b";" });
                 formatted(
                     ga,
                     format_args!("{}", mt_dbg_id(*(*node).intersect.items.add(i))),
-                    host,
                 );
             }
-            append(ga, b"},", host);
+            append(ga, b"},");
         }
         if (*node).level != 0 {
-            mt_inspect_node(_tree, ga, keys, (*inner(node)).children[0], offset, host);
+            mt_inspect_node(_tree, ga, keys, (*inner(node)).children[0], offset);
         }
         for i in 0..(*node).count as usize {
             let mut pos = (*node).keys[i].pos;
             unrelative(offset, &mut pos);
-            formatted(ga, format_args!("{}/{}", pos.row, pos.col), host);
+            formatted(ga, format_args!("{}/{}", pos.row, pos.col));
             if keys {
                 let key = (*node).keys[i];
-                append(ga, b":", host);
+                append(ga, b":");
                 if key.flags & (PAIRED | END) == PAIRED {
-                    append(ga, b"<", host);
+                    append(ga, b"<");
                 }
-                formatted(ga, format_args!("{}", key.id), host);
+                formatted(ga, format_args!("{}", key.id));
                 if key.flags & END != 0 {
-                    append(ga, b">", host);
+                    append(ga, b">");
                 }
             }
             if (*node).level != 0 {
-                mt_inspect_node(_tree, ga, keys, (*inner(node)).children[i + 1], pos, host);
+                mt_inspect_node(_tree, ga, keys, (*inner(node)).children[i + 1], pos);
             } else {
-                append(ga, b",", host);
+                append(ga, b",");
             }
         }
-        append(ga, b"]", host);
+        append(ga, b"]");
     }
 }
 /// # Safety
@@ -419,7 +406,6 @@ pub unsafe fn mt_inspect_dotfile_node(
     node: *mut Node,
     offset: Pos,
     parent: *const u8,
-    host: &TreeHost,
 ) {
     unsafe {
         let mut name = TextBuffer {
@@ -441,45 +427,43 @@ pub unsafe fn mt_inspect_dotfile_node(
         } else {
             let _ = name.write_str("MTNode");
         }
-        append(ga, b"  ", host);
-        append(ga, &name.bytes[..name.len], host);
+        append(ga, b"  ");
+        append(ga, &name.bytes[..name.len]);
         append(
             ga,
             b"[shape=plaintext, label=<\n    <table border='0' cellborder='1' cellspacing='0'>\n",
-            host,
         );
         if (*node).intersect.size != 0 {
-            append(ga, b"    <tr><td>", host);
+            append(ga, b"    <tr><td>");
             for i in 0..(*node).intersect.size {
                 if i > 0 {
-                    append(ga, b", ", host);
+                    append(ga, b", ");
                 }
                 formatted(
                     ga,
                     format_args!("{}", mt_dbg_id(*(*node).intersect.items.add(i))),
-                    host,
                 );
             }
-            append(ga, b"</td></tr>\n", host);
+            append(ga, b"</td></tr>\n");
         }
-        append(ga, b"    <tr><td>", host);
+        append(ga, b"    <tr><td>");
         for i in 0..(*node).count as usize {
             let key = (*node).keys[i];
             if i > 0 {
-                append(ga, b", ", host);
+                append(ga, b", ");
             }
-            formatted(ga, format_args!("{}", key.id as i32), host);
+            formatted(ga, format_args!("{}", key.id as i32));
             if key.flags & PAIRED != 0 {
-                append(ga, if key.flags & END != 0 { b"e" } else { b"s" }, host);
+                append(ga, if key.flags & END != 0 { b"e" } else { b"s" });
             }
         }
-        append(ga, b"</td></tr>\n    </table>\n>];\n", host);
+        append(ga, b"</td></tr>\n    </table>\n>];\n");
         if !parent.is_null() {
-            append(ga, b"  ", host);
-            append(ga, CStr::from_ptr(parent.cast()).to_bytes(), host);
-            append(ga, b" -> ", host);
-            append(ga, &name.bytes[..name.len], host);
-            append(ga, b"\n", host);
+            append(ga, b"  ");
+            append(ga, CStr::from_ptr(parent.cast()).to_bytes());
+            append(ga, b" -> ");
+            append(ga, &name.bytes[..name.len]);
+            append(ga, b"\n");
         }
         if (*node).level != 0 {
             mt_inspect_dotfile_node(
@@ -488,7 +472,6 @@ pub unsafe fn mt_inspect_dotfile_node(
                 (*inner(node)).children[0],
                 offset,
                 name.bytes.as_ptr(),
-                host,
             );
         }
         for i in 0..(*node).count as usize {
@@ -501,7 +484,6 @@ pub unsafe fn mt_inspect_dotfile_node(
                     (*inner(node)).children[i + 1],
                     pos,
                     name.bytes.as_ptr(),
-                    host,
                 );
             }
         }
@@ -509,24 +491,17 @@ pub unsafe fn mt_inspect_dotfile_node(
 }
 /// # Safety
 /// Tree and allocation host are live; caller takes ownership of the returned Native string.
-pub unsafe fn mt_inspect(tree: *mut Tree, keys: bool, dot: bool, host: &TreeHost) -> ApiString {
+pub unsafe fn mt_inspect(tree: *mut Tree, keys: bool, dot: bool) -> ApiString {
     unsafe {
         let mut ga: GArray = mem::zeroed();
-        garray::reovim_ga_init(host.arrays(), &mut ga, 1, 80);
+        garray::reovim_ga_init(array_host(), &mut ga, 1, 80);
         if !(*tree).root.is_null() {
             if dot {
-                append(&mut ga, b"digraph D {\n\n", host);
-                mt_inspect_dotfile_node(
-                    tree,
-                    &mut ga,
-                    (*tree).root,
-                    Pos::default(),
-                    ptr::null(),
-                    host,
-                );
-                append(&mut ga, b"\n}", host);
+                append(&mut ga, b"digraph D {\n\n");
+                mt_inspect_dotfile_node(tree, &mut ga, (*tree).root, Pos::default(), ptr::null());
+                append(&mut ga, b"\n}");
             } else {
-                mt_inspect_node(tree, &mut ga, keys, (*tree).root, Pos::default(), host);
+                mt_inspect_node(tree, &mut ga, keys, (*tree).root, Pos::default());
             }
         }
         ApiString {

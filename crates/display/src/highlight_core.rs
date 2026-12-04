@@ -2,9 +2,7 @@
 //! Storage remains Native owned; table slots never survive a publishing callback.
 use crate::{
     allocation::{self, AllocationHost, Arena},
-    decoration::{
-        ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString, ProviderHost,
-    },
+    decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
     garray::{self, ArrayHost},
     maps::{self, Map, Set},
 };
@@ -39,10 +37,6 @@ impl Host {
     #[inline(always)]
     pub(crate) fn arrays(&self) -> *const ArrayHost {
         (&raw const crate::foundations::garray_retired::reovim_array_host).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn providers(&self) -> *const ProviderHost {
-        (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast()
     }
     #[inline(always)]
     pub(crate) fn entries(&self) -> *mut Set {

@@ -2850,7 +2850,6 @@ unsafe fn eval_statusline(
                 &mut line_id,
                 &mut cursor_id,
                 &mut number_id,
-                (*vim_hf::screen()).decorations(),
             );
             column.signs = signs.as_mut_ptr();
             column.fold = fold_info_screen(win, line);

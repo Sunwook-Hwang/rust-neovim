@@ -111,7 +111,6 @@ pub(super) unsafe fn reovim_winline_eol_finish(
                 decoration_state(),
                 ptr::addr_of_mut!((*line).line_attribute),
                 (*line).column + i32::from(eol_pending && eol_offset == 0),
-                (*screen_host()).decorations(),
             );
         }
         for i in (*line).column..width {

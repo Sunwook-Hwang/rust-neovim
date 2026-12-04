@@ -126,10 +126,6 @@ unsafe fn text_host() -> *const crate::value::expression::text::TextHost {
     (&raw const crate::value::expression::text::retired::reovim_text_host).cast()
 }
 #[inline]
-unsafe fn providers_host() -> *const crate::decoration::ProviderHost {
-    (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast()
-}
-#[inline]
 pub(crate) unsafe fn decoration_state() -> *mut crate::decoration::DecorState {
     (&raw mut globals::decor_state).cast()
 }
@@ -665,7 +661,6 @@ unsafe fn number_attribute(win: *mut c_void, line: *mut LineVars) -> i32 {
                     ptr::null_mut(),
                     ptr::null_mut(),
                     ptr::addr_of_mut!((*line).previous_number_attribute),
-                    (*screen_host()).decorations(),
                 );
                 if (*line).previous_number_attribute > 0 {
                     (*line).previous_number_attribute =
@@ -739,7 +734,7 @@ pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars)
                 && load::<i32>(win, crate::value::window::WIN_SKIPCOL) > 0
                 && (*line).line == load::<i32>(win, crate::value::window::WIN_TOPLINE))
         {
-            if load::<i32>(win, (*(*screen_host()).decorations()).win_min_sign_width()) == -2
+            if load::<i32>(win, crate::decoration::Decorations.win_min_sign_width()) == -2
                 && (*line).sign_attributes[0].text[0] != 0
                 && (*line).row == (*line).start_row + (*line).filler_lines
                 && (*line).filler_todo <= 0
@@ -887,14 +882,7 @@ pub(crate) unsafe fn reovim_invoke_range_next(
             i32::MAX
         };
         if end == i32::MAX && offset > length - begin {
-            crate::decoration::reovim_decor_providers_invoke_range(
-                win,
-                line - 1,
-                begin,
-                line,
-                0,
-                providers_host(),
-            );
+            crate::decoration::reovim_decor_providers_invoke_range(win, line - 1, begin, line, 0);
         } else {
             crate::decoration::reovim_decor_providers_invoke_range(
                 win,
@@ -902,7 +890,6 @@ pub(crate) unsafe fn reovim_invoke_range_next(
                 begin,
                 line - 1,
                 end,
-                providers_host(),
             );
         }
         w.validate_virtual_column(win);
@@ -925,7 +912,7 @@ pub(crate) unsafe fn reovim_decor_providers_setup(
         } else {
             width
         };
-        crate::decoration::reovim_decor_providers_invoke_line(win, line - 1, providers_host());
+        crate::decoration::reovim_decor_providers_invoke_line(win, line - 1);
         w.validate_virtual_column(win);
         reovim_invoke_range_next(win, line, column, remaining + 1)
     }
@@ -1087,7 +1074,6 @@ pub(crate) unsafe fn reovim_handle_inline_virtual_text(
                             (*line).offset,
                             selected,
                             range,
-                            (*screen_host()).decorations(),
                         );
                     }
                     if (*range).start_row != (*state).row || (*range).kind != 2 {
@@ -1113,7 +1099,6 @@ pub(crate) unsafe fn reovim_handle_inline_virtual_text(
                     (*line).inline_text,
                     ptr::addr_of_mut!((*line).inline_index),
                     &mut attr,
-                    (*screen_host()).decorations(),
                 );
                 if text.is_null() {
                     continue;
@@ -1186,7 +1171,6 @@ pub(crate) unsafe fn reovim_draw_virt_text_item(
                     text,
                     &mut position,
                     &mut attribute,
-                    (*screen_host()).decorations(),
                 );
                 if source.is_null() {
                     break;

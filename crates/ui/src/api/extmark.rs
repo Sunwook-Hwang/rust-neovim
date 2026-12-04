@@ -84,7 +84,6 @@ pub struct ProviderOptions {
     pub present: u64,
     pub refs: [i32; 9],
 }
-pub(super) use crate::decoration_retired::reovim_decoration_host;
 use crate::startup::globals_retired::{namespace_ids, namespace_localscope};
 use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
@@ -447,13 +446,7 @@ unsafe fn mark_to_array(
                 ext: start.flags & (1 << 7) != 0,
                 data: mem::transmute::<marktree::DecorData, InlineData>(start.decor),
             };
-            decoration::reovim_decor_to_dict_legacy(
-                &mut dict,
-                decor,
-                hl_name,
-                arena.cast(),
-                (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>(),
-            );
+            decoration::reovim_decor_to_dict_legacy(&mut dict, decor, hl_name, arena.cast());
             add(
                 &mut out,
                 Object {
@@ -745,11 +738,9 @@ unsafe fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: *mut Error) {
 }
 unsafe fn provider(ns: i64, opts: *mut ProviderOptions, _err: *mut Error) {
     unsafe {
-        let ph = (*(&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>())
-            .provider_host();
-        let p = decoration::reovim_get_decor_provider(ns as i32, true, ph);
+        let p = decoration::reovim_get_decor_provider(ns as i32, true);
         assert!(!p.is_null());
-        decoration::reovim_decor_provider_clear(p, ph);
+        decoration::reovim_decor_provider_clear(p);
         crate::screen::reovim_redraw_all_later(
             40,
             &raw const crate::screen::retired::reovim_screen_host,
@@ -877,10 +868,7 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
             true
         })();
         if !result {
-            decoration::reovim_clear_virttext(
-                &mut out,
-                (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>(),
-            );
+            decoration::reovim_clear_virttext(&mut out);
         } else if !width.is_null() {
             *width = w;
         }
@@ -897,18 +885,8 @@ unsafe fn debug(buf: i32, keys: bool, dot: bool, err: *mut Error) -> String {
         if b.is_null() {
             return helpers::empty_string();
         }
-        let tree = field::<marktree::Tree>(
-            b,
-            (*(&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>())
-                .buf_marktree(),
-        );
-        marktree::inspection::mt_inspect(
-            tree,
-            keys,
-            dot,
-            &*(&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST)
-                .cast::<marktree::TreeHost>(),
-        )
+        let tree = field::<marktree::Tree>(b, crate::decoration::Decorations.buf_marktree());
+        marktree::inspection::mt_inspect(tree, keys, dot)
     }
 }
 unsafe fn each_window(mut visit: impl FnMut(*mut c_void)) {
@@ -1254,9 +1232,7 @@ unsafe fn set_mark(
                     hl.conceal_char = crate::grid::controller::api_schar(
                         o.conceal.data,
                         &mut ch,
-                        (*(&raw const reovim_decoration_host)
-                            .cast::<crate::decoration::DecorationHost>())
-                        .grids(),
+                        crate::decoration::Decorations.grids(),
                     );
                     if hl.conceal_char == 0
                         || !crate::unicode::reovim_isprint(
@@ -1512,8 +1488,7 @@ unsafe fn set_mark(
             } else if line2 >= 0 {
                 col2 = 0;
             }
-            let _dh =
-                &*(&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>();
+            let _dh = &crate::decoration::Decorations;
             let state = (&raw mut crate::startup::globals_retired::decor_state)
                 .cast::<decoration::DecorState>();
             let win = (*state).window;
@@ -1537,52 +1512,17 @@ unsafe fn set_mark(
                 }
                 if vt.data.text.size > 0 {
                     let p = decoration_lifecycle::reovim_decor_put_vt(vt, ptr::null_mut());
-                    decoration::reovim_decor_range_add_virt(
-                        state,
-                        r,
-                        c,
-                        line2,
-                        col2,
-                        p,
-                        true,
-                        (&raw const reovim_decoration_host)
-                            .cast::<crate::decoration::DecorationHost>(),
-                    );
+                    decoration::reovim_decor_range_add_virt(state, r, c, line2, col2, p, true);
                 }
                 if vl.data.lines.size > 0 {
                     let p = decoration_lifecycle::reovim_decor_put_vt(vl, ptr::null_mut());
-                    decoration::reovim_decor_range_add_virt(
-                        state,
-                        r,
-                        c,
-                        line2,
-                        col2,
-                        p,
-                        true,
-                        (&raw const reovim_decoration_host)
-                            .cast::<crate::decoration::DecorationHost>(),
-                    );
+                    decoration::reovim_decor_range_add_virt(state, r, c, line2, col2, p, true);
                 }
                 if has_hl {
-                    let mut sh = decoration::reovim_decor_sh_from_inline(
-                        hl,
-                        (&raw const reovim_decoration_host)
-                            .cast::<crate::decoration::DecorationHost>(),
-                    );
+                    let mut sh = decoration::reovim_decor_sh_from_inline(hl);
                     sh.url = url;
                     decoration::reovim_decor_range_add_sh(
-                        state,
-                        r,
-                        c,
-                        line2,
-                        col2,
-                        &mut sh,
-                        true,
-                        ns as u32,
-                        id,
-                        sub,
-                        (&raw const reovim_decoration_host)
-                            .cast::<crate::decoration::DecorationHost>(),
+                        state, r, c, line2, col2, &mut sh, true, ns as u32, id, sub,
                     );
                 }
             } else {
@@ -1610,11 +1550,7 @@ unsafe fn set_mark(
                 let mut indexed = u32::MAX;
                 if sign.flags & 1 != 0 {
                     sign.next = indexed;
-                    indexed = decoration::reovim_decor_put_sh(
-                        sign,
-                        (&raw const reovim_decoration_host)
-                            .cast::<crate::decoration::DecorationHost>(),
-                    );
+                    indexed = decoration::reovim_decor_put_sh(sign);
                     if sign.text[0] != 0 {
                         decor_flags |= 1 << 9;
                     }
@@ -1639,11 +1575,7 @@ unsafe fn set_mark(
                             sh.highlight = id;
                             sh.flags = if o.hl_eol { 2 } else { 0 };
                             sh.next = indexed;
-                            indexed = decoration::reovim_decor_put_sh(
-                                sh,
-                                (&raw const reovim_decoration_host)
-                                    .cast::<crate::decoration::DecorationHost>(),
-                            );
+                            indexed = decoration::reovim_decor_put_sh(sh);
                             decor_flags |= 1 << 8;
                         }
                     }
@@ -1666,18 +1598,10 @@ unsafe fn set_mark(
                     )
                 {
                     if has_hl {
-                        let mut sh = decoration::reovim_decor_sh_from_inline(
-                            hl,
-                            (&raw const reovim_decoration_host)
-                                .cast::<crate::decoration::DecorationHost>(),
-                        );
+                        let mut sh = decoration::reovim_decor_sh_from_inline(hl);
                         sh.url = url;
                         sh.next = indexed;
-                        indexed = decoration::reovim_decor_put_sh(
-                            sh,
-                            (&raw const reovim_decoration_host)
-                                .cast::<crate::decoration::DecorationHost>(),
-                        );
+                        indexed = decoration::reovim_decor_put_sh(sh);
                     }
                     decor.ext = true;
                     decor.data.ext = decoration::ExtDecoration {
@@ -1707,11 +1631,7 @@ unsafe fn set_mark(
                     err.cast(),
                 );
                 if (*err).kind != -1 {
-                    decoration::reovim_decor_free(
-                        decor,
-                        (&raw const reovim_decoration_host)
-                            .cast::<crate::decoration::DecorationHost>(),
-                    );
+                    decoration::reovim_decor_free(decor);
                     return Ok(0);
                 }
             }
@@ -1720,14 +1640,8 @@ unsafe fn set_mark(
         match result {
             Ok(id) => id as i64,
             Err(()) => {
-                decoration::reovim_clear_virttext(
-                    &mut vt.data.text,
-                    (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>(),
-                );
-                decoration::reovim_clear_virtlines(
-                    &mut vl.data.lines,
-                    (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>(),
-                );
+                decoration::reovim_clear_virttext(&mut vt.data.text);
+                decoration::reovim_clear_virtlines(&mut vl.data.lines);
                 if !url.is_null() {
                     allocation::reovim_xfree(
                         url.cast(),
@@ -2497,10 +2411,9 @@ pub unsafe fn add_ephemeral_ts_highlight(
         if hl.highlight <= 0 && spell == 0 {
             return;
         }
-        let dh = (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>();
         let state = (&raw mut crate::startup::globals_retired::decor_state)
             .cast::<decoration::DecorState>();
-        let mut sh = decoration::reovim_decor_sh_from_inline(hl, dh);
+        let mut sh = decoration::reovim_decor_sh_from_inline(hl);
         decoration::reovim_decor_range_add_sh(
             state,
             start_row,
@@ -2512,7 +2425,6 @@ pub unsafe fn add_ephemeral_ts_highlight(
             ns,
             0,
             subpriority,
-            dh,
         );
     }
 }
@@ -2658,7 +2570,6 @@ pub unsafe fn apply_diag_show_batch(
         }
         let last_row = count - 1;
         let storage = crate::api::helpers::helpers_hf::storage();
-        let dh = (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>();
 
         // Pre-initialize per-severity DecorSignHighlight templates once for the batch.
         let mut sign_templates: [Option<crate::decoration::SignHighlight>; 5] =
@@ -2793,7 +2704,7 @@ pub unsafe fn apply_diag_show_batch(
                 && let Some(mut sh) = sign_templates[sev_idx]
             {
                 sh.next = u32::MAX;
-                let indexed = decoration::reovim_decor_put_sh(sh, dh);
+                let indexed = decoration::reovim_decor_put_sh(sh);
                 let mut decor_flags = 0u16;
                 if sh.text[0] != 0 {
                     decor_flags |= 1 << 9;

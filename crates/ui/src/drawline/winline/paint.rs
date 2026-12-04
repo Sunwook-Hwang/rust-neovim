@@ -65,8 +65,6 @@ pub(super) unsafe fn kernel_paint(
     unsafe {
         let windows = &*windows_host();
         let grid = &*grid_host();
-        let screen = &*screen_host();
-        let decor = screen.decorations();
         if line.filler_todo <= 0 && line.column == width - 1 && !foldtext {
             let ext =
                 crate::drawline::reovim_get_lcs_ext(w, WINDOW_WRAP_FLAGS, LIST_EXT, INSECURE_WRAP);
@@ -79,7 +77,6 @@ pub(super) unsafe fn kernel_paint(
                         false,
                         decoration_state(),
                         provider_end - 1,
-                        decor,
                     );
                 }
                 if *position != 0
@@ -257,16 +254,10 @@ pub(super) unsafe fn kernel_paint(
                     false,
                     decoration_state(),
                     provider_end - 1,
-                    decor,
                 );
                 out.decoration_recheck = true;
             } else if !wrapped {
-                crate::decoration::reovim_decor_recheck_draw_col(
-                    -1,
-                    true,
-                    decoration_state(),
-                    decor,
-                );
+                crate::decoration::reovim_decor_recheck_draw_col(-1, true, decoration_state());
                 crate::decoration::decor_redraw_col(
                     w,
                     i32::MAX,
@@ -274,7 +265,6 @@ pub(super) unsafe fn kernel_paint(
                     true,
                     decoration_state(),
                     provider_end - 1,
-                    decor,
                 );
             }
         }

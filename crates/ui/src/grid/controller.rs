@@ -134,10 +134,6 @@ impl Host {
         (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
     }
     #[inline(always)]
-    pub(crate) fn decoration(&self) -> *const crate::decoration::DecorationHost {
-        &raw const crate::decoration_retired::reovim_decoration_host
-    }
-    #[inline(always)]
     pub(crate) fn ui(&self) -> *const crate::ui::UiHost {
         &raw const crate::ui::retired::reovim_ui_host
     }
@@ -280,7 +276,7 @@ pub(crate) unsafe fn schar_from_char(mut c: i32, h: &Host) -> u32 {
 }
 unsafe fn schar_cache_clear(h: &Host) {
     unsafe {
-        crate::decoration::reovim_decor_check_invalid_glyphs(h.decoration());
+        crate::decoration::reovim_decor_check_invalid_glyphs();
         super::retired::reovim_grid_glyph_clear();
         if !crate::options::reovim_check_chars_options(h.options()).is_null() {
             abort();
@@ -1206,12 +1202,7 @@ unsafe fn grid_draw_bordertext(
         let mut i = 0;
         while i < v.size {
             let mut attr = -1;
-            let mut text = crate::decoration::reovim_next_virt_text_chunk(
-                v,
-                &mut i,
-                &mut attr,
-                h.decoration(),
-            );
+            let mut text = crate::decoration::reovim_next_virt_text_chunk(v, &mut i, &mut attr);
             if text.is_null() {
                 break;
             }

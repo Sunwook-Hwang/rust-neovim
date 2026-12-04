@@ -195,29 +195,24 @@ e!(reovim_upcall_l4d_em_clear, (buf: V, ns_id: u32, l_row: N, l_col: N, u_row: N
 
 // Moved L2 decoration upcall exports.
 e!(reovim_upcall_l2_bump_decor_provider_hl_valid, (namespace: N), {
-    let provider = crate::decoration::reovim_get_decor_provider(
-        namespace,
-        true,
-        (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST.0).cast(),
-    );
+    let provider = crate::decoration::reovim_get_decor_provider(namespace, true);
     if !provider.is_null() {
         (*provider).hl_valid = (*provider).hl_valid.wrapping_add(1);
     }
 });
-e!(reovim_upcall_l2_decor_conceal_line, (window: V, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(window, row, check_cursor, &raw const crate::decoration_retired::reovim_decoration_host));
-e!(reovim_upcall_l2_clear_virttext, (text: V), crate::decoration::reovim_clear_virttext(text.cast(), &raw const crate::decoration_retired::reovim_decoration_host));
+e!(reovim_upcall_l2_decor_conceal_line, (window: V, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(window, row, check_cursor));
+e!(reovim_upcall_l2_clear_virttext, (text: V), crate::decoration::reovim_clear_virttext(text.cast()));
 
 // Moved L3 decoration upcall exports (for reovim-text::spell_navigation).
 e!(reovim_upcall_l3_decor_spell_col, (w: V, lnum: N, previous: *mut N, col: N) -> N, {
-    let dh = &raw const crate::decoration_retired::reovim_decoration_host;
     let state = (&raw mut crate::startup::globals_retired::decor_state).cast::<crate::decoration::DecorState>();
     if *previous != lnum {
-        crate::decoration::reovim_decor_redraw_reset(w, state, dh);
-        crate::decoration::reovim_decor_providers_invoke_spell(w, lnum - 1, col, lnum - 1, -1, (*dh).provider_host());
-        crate::decoration::reovim_decor_redraw_line(w, lnum - 1, state, dh);
+        crate::decoration::reovim_decor_redraw_reset(w, state);
+        crate::decoration::reovim_decor_providers_invoke_spell(w, lnum - 1, col, lnum - 1, -1);
+        crate::decoration::reovim_decor_redraw_line(w, lnum - 1, state);
         *previous = lnum;
     }
-    crate::decoration::decor_redraw_col(w, col, 0, false, state, i32::MAX, dh);
+    crate::decoration::decor_redraw_col(w, col, 0, false, state, i32::MAX);
     (*state).spell
 });
 e!(reovim_upcall_l3_decor_state_push, () -> V, {
@@ -239,12 +234,12 @@ e!(
     (),
     crate::decoration_provider::decor_free_all_mem()
 );
-e!(reovim_upcall_l4d_decor_next_virt_text_chunk, (text: crate::decoration::NativeVec<crate::decoration::VirtChunk>, position: *mut usize, attr: *mut N) -> *mut u8, crate::decoration::reovim_next_virt_text_chunk(text, position, attr, &raw const crate::decoration_retired::reovim_decoration_host));
-e!(reovim_upcall_l4d_decor_clear_virttext, (text: *mut crate::decoration::NativeVec<crate::decoration::VirtChunk>), crate::decoration::reovim_clear_virttext(text, &raw const crate::decoration_retired::reovim_decoration_host));
+e!(reovim_upcall_l4d_decor_next_virt_text_chunk, (text: crate::decoration::NativeVec<crate::decoration::VirtChunk>, position: *mut usize, attr: *mut N) -> *mut u8, crate::decoration::reovim_next_virt_text_chunk(text, position, attr));
+e!(reovim_upcall_l4d_decor_clear_virttext, (text: *mut crate::decoration::NativeVec<crate::decoration::VirtChunk>), crate::decoration::reovim_clear_virttext(text));
 e!(reovim_upcall_l4d_decor_win_lines_concealed, (w: V) -> B, crate::decoration_lifecycle::reovim_win_lines_concealed(w));
-e!(reovim_upcall_l4d_decor_conceal_line, (w: V, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor, &raw const crate::decoration_retired::reovim_decoration_host));
-e!(reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset, (buffer: V, namespace: N, highlight: N, start: crate::decoration::MarkPos, end: crate::decoration::MarkPos, offset: N), crate::decoration::reovim_bufhl_add_hl_pos_offset(buffer, namespace, highlight, start, end, offset, &raw const crate::decoration_retired::reovim_decoration_host));
-e!(reovim_upcall_l4d_decor_virt_lines, (window: V, start: N, end: N, below: *mut N, lines: *mut crate::decoration::NativeVec<crate::decoration::VirtLine>, apply_folds: B) -> N, crate::decoration::reovim_decor_virt_lines(window, start, end, below, lines, apply_folds, &raw const crate::decoration_retired::reovim_decoration_host));
+e!(reovim_upcall_l4d_decor_conceal_line, (w: V, row: N, check_cursor: B) -> B, crate::decoration::reovim_decor_conceal_line(w, row, check_cursor));
+e!(reovim_upcall_l4d_decor_bufhl_add_hl_pos_offset, (buffer: V, namespace: N, highlight: N, start: crate::decoration::MarkPos, end: crate::decoration::MarkPos, offset: N), crate::decoration::reovim_bufhl_add_hl_pos_offset(buffer, namespace, highlight, start, end, offset));
+e!(reovim_upcall_l4d_decor_virt_lines, (window: V, start: N, end: N, below: *mut N, lines: *mut crate::decoration::NativeVec<crate::decoration::VirtLine>, apply_folds: B) -> N, crate::decoration::reovim_decor_virt_lines(window, start, end, below, lines, apply_folds));
 e!(reovim_upcall_l4d_decor_visible_ns, (namespace: u32, window: V) -> B, crate::decoration_retired::visible_namespace(namespace, window));
 
 // L4 display (`os_shell`) upcall exports.

@@ -143,12 +143,8 @@ pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
             ptr::null_mut(),
             ptr::null_mut(),
             &raw const reovim_fold_query_host,
-        ) || reovim_decor_conceal_line(
-            win,
-            line - 1,
-            false,
-            (&raw const crate::decoration_retired::reovim_decoration_host).cast(),
-        ) {
+        ) || reovim_decor_conceal_line(win, line - 1, false)
+        {
             return 0;
         }
         let tab = *w.current_tab();

@@ -106,7 +106,7 @@ pub unsafe extern "C" fn reovim_win_lines_concealed(window: *mut c_void) -> bool
         crate::upcalls_features::reovim_upcall_feat_fold_has_any_folding(window) != 0
             || *window
                 .cast::<u8>()
-                .add(crate::decoration_retired::reovim_decoration_host.win_conceallevel())
+                .add(crate::decoration::Decorations.win_conceallevel())
                 .cast::<i64>()
                 >= 2
     }
