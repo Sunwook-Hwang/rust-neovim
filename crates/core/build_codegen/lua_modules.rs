@@ -334,10 +334,21 @@ pub fn discover_embedded_stdlib_modules(runtime_dir: &Path) -> Vec<(String, Path
 }
 
 #[allow(dead_code)]
-pub type StdlibModuleEntry = (String, usize, Vec<u8>);
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+#[allow(dead_code)]
+pub type StdlibModuleEntry = (String, usize, u64, Vec<u8>);
 
 /// Pre-compiles hot `$VIMRUNTIME` Lua modules into LuaJIT bytecode blobs along with
-/// their exact on-disk source lengths (used at runtime to detect any local disk edit).
+/// their exact on-disk source lengths and FNV-1a 64-bit hashes (used at runtime to detect
+/// any local disk edit, including same-length edits or unreadable files).
 /// Returns an empty list if `luajit` is unavailable.
 #[allow(dead_code)]
 pub fn load_embedded_stdlib_modules(runtime_dir: &Path) -> (Vec<StdlibModuleEntry>, Vec<PathBuf>) {
@@ -361,12 +372,12 @@ pub fn load_embedded_stdlib_modules(runtime_dir: &Path) -> (Vec<StdlibModuleEntr
         return (Vec::new(), watched);
     };
     watched.push(luajit.clone());
-    let src_lens: Vec<usize> = discovered
+    let src_meta: Vec<(usize, u64)> = discovered
         .iter()
         .map(|(_, p)| {
-            fs::metadata(p)
-                .unwrap_or_else(|e| panic!("stat Lua stdlib {}: {e}", p.display()))
-                .len() as usize
+            let bytes =
+                fs::read(p).unwrap_or_else(|e| panic!("read Lua stdlib {}: {e}", p.display()));
+            (bytes.len(), fnv1a_64(&bytes))
         })
         .collect();
     let compile_inputs: Vec<(String, PathBuf)> = discovered
@@ -385,15 +396,15 @@ pub fn load_embedded_stdlib_modules(runtime_dir: &Path) -> (Vec<StdlibModuleEntr
         compile_lua_modules_with_luajit(&luajit, &compile_inputs).unwrap_or_else(|e| panic!("{e}"));
     let entries = discovered
         .into_iter()
-        .zip(src_lens)
+        .zip(src_meta)
         .zip(compiled)
-        .map(|(((rel, _), src_len), (_, mut blob))| {
+        .map(|(((rel, _), (src_len, src_hash)), (_, mut blob))| {
             // Strip the trailing NUL added by compile_lua_modules_with_luajit; luaL_loadbuffer
             // takes an explicit byte length.
             if blob.last() == Some(&0) {
                 blob.pop();
             }
-            (rel, src_len, blob)
+            (rel, src_len, src_hash, blob)
         })
         .collect();
     (entries, watched)
@@ -407,10 +418,11 @@ pub fn write_embedded_stdlib_rs(out_dir: &Path, entries: &[StdlibModuleEntry]) {
         "pub(crate) struct EmbeddedStdlibEntry {\n\
          \x20   pub(crate) rel_path: &'static str,\n\
          \x20   pub(crate) src_len: usize,\n\
+         \x20   pub(crate) src_hash: u64,\n\
          \x20   pub(crate) bytecode: &'static [u8],\n\
          }\n",
     );
-    for (i, (_, _, bytes)) in entries.iter().enumerate() {
+    for (i, (_, _, _, bytes)) in entries.iter().enumerate() {
         let file = out_dir.join(format!("stdlib_module_{i}.bin"));
         fs::write(&file, bytes).expect("write stdlib bytecode blob");
         writeln!(
@@ -422,10 +434,10 @@ pub fn write_embedded_stdlib_rs(out_dir: &Path, entries: &[StdlibModuleEntry]) {
         .unwrap();
     }
     code.push_str("pub(crate) static EMBEDDED_STDLIB: &[EmbeddedStdlibEntry] = &[\n");
-    for (i, (rel, src_len, _)) in entries.iter().enumerate() {
+    for (i, (rel, src_len, src_hash, _)) in entries.iter().enumerate() {
         writeln!(
             code,
-            "    EmbeddedStdlibEntry {{ rel_path: {rel:?}, src_len: {src_len}, bytecode: &STDLIB_MOD_{i} }},",
+            "    EmbeddedStdlibEntry {{ rel_path: {rel:?}, src_len: {src_len}, src_hash: {src_hash}_u64, bytecode: &STDLIB_MOD_{i} }},",
         )
         .unwrap();
     }
