@@ -1277,6 +1277,10 @@ unsafe fn buf_write(
             destination = filename;
             #[cfg(unix)]
             let mut cow_temp_cstr: Option<std::ffi::CString> = None;
+            #[cfg(unix)]
+            let mut cow_copy_back = false;
+            #[cfg(unix)]
+            let mut cow_orig_mode: Option<u32> = None;
             let encoding = if !args.is_null()
                 && load::<i32>(args, super::WRITE_EX_FORCE_ENCODING) != 0
             {
@@ -1387,10 +1391,24 @@ unsafe fn buf_write(
                         && destination == filename
                         && cow_temp_cstr.is_none()
                         && reovim_storage::large_file::is_same_backing_file(buffer, destination)
-                        && let Ok(dest_str) = CStr::from_ptr(destination.cast()).to_str()
                     {
-                        let tmp_str = format!("{dest_str}.rvim_cow.{}", std::process::id());
-                        if let Ok(cs) = std::ffi::CString::new(tmp_str) {
+                        use std::os::unix::ffi::OsStrExt;
+                        use std::os::unix::fs::MetadataExt;
+                        let dst_bytes = CStr::from_ptr(destination.cast()).to_bytes();
+                        let dst_path = std::path::Path::new(std::ffi::OsStr::from_bytes(dst_bytes));
+                        if let Ok(sym_meta) = std::fs::symlink_metadata(dst_path) {
+                            cow_copy_back =
+                                sym_meta.file_type().is_symlink() || sym_meta.nlink() > 1;
+                        }
+                        if let Ok(meta) = std::fs::metadata(dst_path) {
+                            cow_orig_mode = Some(meta.mode() & 0o7777);
+                        }
+                        let mut tmp_bytes = Vec::with_capacity(dst_bytes.len() + 24);
+                        tmp_bytes.extend_from_slice(dst_bytes);
+                        tmp_bytes.extend_from_slice(
+                            format!(".rvim_cow.{}", std::process::id()).as_bytes(),
+                        );
+                        if let Ok(cs) = std::ffi::CString::new(tmp_bytes) {
                             destination = cs.as_ptr().cast_mut().cast();
                             cow_temp_cstr = Some(cs);
                         }
@@ -1402,7 +1420,11 @@ unsafe fn buf_write(
                         } else {
                             super::WRITE_OPEN_CREATE | super::WRITE_OPEN_TRUNCATE
                         };
-                    let mode = if permissions < 0 {
+                    let mode = if cow_temp_cstr.is_some() {
+                        // Create CoW temp file private (0o600) to avoid TOCTOU exposure before
+                        // restoring exact original st_mode prior to rename.
+                        0o600
+                    } else if permissions < 0 {
                         0o666
                     } else {
                         permissions & 0o777
@@ -1752,17 +1774,47 @@ unsafe fn buf_write(
                 }
                 #[cfg(unix)]
                 if let Some(ref tmp_cs) = cow_temp_cstr {
-                    if let (Ok(tmp_s), Ok(dst_s)) =
-                        (tmp_cs.to_str(), CStr::from_ptr(filename.cast()).to_str())
-                    {
-                        if end != 0 {
-                            if std::fs::rename(tmp_s, dst_s).is_err() {
-                                let _ = std::fs::remove_file(tmp_s);
+                    use std::os::unix::ffi::OsStrExt;
+                    let tmp_path =
+                        std::path::Path::new(std::ffi::OsStr::from_bytes(tmp_cs.as_bytes()));
+                    let dst_path = std::path::Path::new(std::ffi::OsStr::from_bytes(
+                        CStr::from_ptr(filename.cast()).to_bytes(),
+                    ));
+                    if end != 0 {
+                        if cow_copy_back {
+                            // Preserve symlink or hardlink (nlink > 1) by isolating the backing
+                            // file fd first and copying temp contents back into the existing inode.
+                            let copy_ok =
+                                reovim_storage::large_file::isolate_backing_file(buffer, tmp_path)
+                                    && (|| -> std::io::Result<()> {
+                                        let mut src = std::fs::File::open(tmp_path)?;
+                                        let mut dst = std::fs::OpenOptions::new()
+                                            .write(true)
+                                            .truncate(true)
+                                            .open(dst_path)?;
+                                        std::io::copy(&mut src, &mut dst)?;
+                                        Ok(())
+                                    })()
+                                    .is_ok();
+                            let _ = std::fs::remove_file(tmp_path);
+                            if !copy_ok {
                                 end = 0;
                             }
                         } else {
-                            let _ = std::fs::remove_file(tmp_s);
+                            if let Some(orig_mode) = cow_orig_mode {
+                                use std::os::unix::fs::PermissionsExt;
+                                let _ = std::fs::set_permissions(
+                                    tmp_path,
+                                    std::fs::Permissions::from_mode(orig_mode),
+                                );
+                            }
+                            if std::fs::rename(tmp_path, dst_path).is_err() {
+                                let _ = std::fs::remove_file(tmp_path);
+                                end = 0;
+                            }
                         }
+                    } else {
+                        let _ = std::fs::remove_file(tmp_path);
                     }
                 } else if destination != filename {
                     if end != 0 && h.write_character_convert(encoding, destination, filename) == 0 {

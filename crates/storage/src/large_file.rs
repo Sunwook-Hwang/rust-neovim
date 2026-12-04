@@ -16,9 +16,11 @@ use core::ffi::c_void;
 use core::ptr;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Write;
 use std::mem::ManuallyDrop;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::os::unix::io::FromRawFd;
 use std::path::Path;
@@ -889,6 +891,172 @@ impl LargeFileStore {
         Some(Ok(total_written))
     }
 
+    /// Implements `reovim_ml_find_offset` semantics for `LargeFileStore`:
+    /// - When `n > 0`: returns 0-based byte offset of 1-based line `n` (or `-1` if out of range).
+    /// - When `n == 0`: searches by 1-based byte offset `*off`, returns 1-based line number (or `-1`)
+    ///   and writes the 0-based byte offset within that line to `*off`.
+    fn find_offset(&self, n: i32, off: *mut i32, dos: i32, no_eol_last: bool) -> i32 {
+        if n < 0 {
+            return -1;
+        }
+        let eol_target = 1i64 + i64::from(dos);
+        let eol_file = if self.is_dos { 2i64 } else { 1i64 };
+        let eol_delta = eol_target - eol_file;
+
+        if n > 0 {
+            if n > self.total_lines + 1 {
+                return -1;
+            }
+            if n == 1 {
+                return 0;
+            }
+            let target_lines = (n - 1) as u32; // number of lines before line `n`
+            let mut rem = target_lines;
+            let mut size: i64 = 0;
+            for sp in &self.spans {
+                if rem == 0 {
+                    break;
+                }
+                let take = rem.min(sp.len());
+                match sp {
+                    LineSpan::File { orig_start, .. } => {
+                        let Some(b0) = self.orig_line_byte_offset(*orig_start) else {
+                            return -1;
+                        };
+                        let Some(b1) = self.orig_line_byte_offset(*orig_start + take) else {
+                            return -1;
+                        };
+                        size += (b1 - b0) as i64 + i64::from(take) * eol_delta;
+                    }
+                    LineSpan::Owned(vec) => {
+                        for line_nul in &vec[..take as usize] {
+                            // `line_nul.len()` = text_len + 1 (NUL), which equals text_len + 1 (LF).
+                            size += line_nul.len() as i64 + i64::from(dos);
+                        }
+                    }
+                }
+                rem -= take;
+            }
+            if rem != 0 {
+                return -1;
+            }
+            if no_eol_last && n > self.total_lines {
+                size -= eol_target;
+            }
+            return size as i32;
+        }
+
+        // `n == 0`: byte offset -> 1-based line number.
+        // SAFETY: Caller passes either null or a valid writable `*mut i32`.
+        let offset = if off.is_null() {
+            0
+        } else {
+            i64::from(unsafe { *off })
+        };
+        if offset <= 0 {
+            return 1;
+        }
+
+        let mut cur_line: i32 = 1;
+        let mut size: i64 = 0;
+        for sp in &self.spans {
+            let sp_len = sp.len();
+            if sp_len == 0 {
+                continue;
+            }
+            match sp {
+                LineSpan::File { orig_start, .. } => {
+                    let Some(b0) = self.orig_line_byte_offset(*orig_start) else {
+                        return -1;
+                    };
+                    let Some(b1) = self.orig_line_byte_offset(*orig_start + sp_len) else {
+                        return -1;
+                    };
+                    let sp_bytes = (b1 - b0) as i64 + i64::from(sp_len) * eol_delta;
+                    if offset >= size + sp_bytes {
+                        size += sp_bytes;
+                        cur_line += sp_len as i32;
+                        continue;
+                    }
+                    // Binary search 64-line checkpoints within this File span.
+                    let first_blk = (*orig_start / BLOCK_LINES) as usize;
+                    let last_blk = ((*orig_start + sp_len - 1) / BLOCK_LINES) as usize;
+                    let mut lo = first_blk;
+                    let mut hi = last_blk;
+                    while lo < hi {
+                        let mid = lo + (hi - lo).div_ceil(2);
+                        let mid_orig = (mid as u32) * BLOCK_LINES;
+                        let lines_before = mid_orig - *orig_start;
+                        let mid_bytes = (self.checkpoints[mid] - b0) as i64
+                            + i64::from(lines_before) * eol_delta;
+                        if size + mid_bytes <= offset {
+                            lo = mid;
+                        } else {
+                            hi = mid - 1;
+                        }
+                    }
+                    let blk = lo;
+                    let blk_orig_start = (blk as u32) * BLOCK_LINES;
+                    let scan_orig_lo = blk_orig_start.max(*orig_start);
+                    let scan_orig_hi = (blk_orig_start + BLOCK_LINES).min(*orig_start + sp_len);
+                    let Some(blk_b0) = self.orig_line_byte_offset(scan_orig_lo) else {
+                        return -1;
+                    };
+                    let Some(blk_b1) = self.orig_line_byte_offset(scan_orig_hi) else {
+                        return -1;
+                    };
+                    let lines_before_blk = scan_orig_lo - *orig_start;
+                    let mut pos_size =
+                        size + (blk_b0 - b0) as i64 + i64::from(lines_before_blk) * eol_delta;
+                    let raw_len = (blk_b1 - blk_b0) as usize;
+                    let mut raw = vec![0u8; raw_len];
+                    let Some(got) = read_at_exact_or_eof(&self.file, &mut raw, blk_b0) else {
+                        return -1;
+                    };
+                    if got < raw_len {
+                        return -1;
+                    }
+                    let mut line_start = 0usize;
+                    for (lnum, nl) in
+                        (cur_line + lines_before_blk as i32..).zip(memchr::memchr_iter(b'\n', &raw))
+                    {
+                        let raw_line_bytes = (nl - line_start + 1) as i64;
+                        let line_bytes = raw_line_bytes + eol_delta;
+                        if offset < pos_size + line_bytes {
+                            if !off.is_null() {
+                                // SAFETY: `off` is non-null and writable per caller contract.
+                                unsafe {
+                                    *off = (offset - pos_size) as i32;
+                                }
+                            }
+                            return lnum;
+                        }
+                        pos_size += line_bytes;
+                        line_start = nl + 1;
+                    }
+                    return -1;
+                }
+                LineSpan::Owned(vec) => {
+                    for line_nul in vec {
+                        let line_bytes = line_nul.len() as i64 + i64::from(dos);
+                        if offset < size + line_bytes {
+                            if !off.is_null() {
+                                // SAFETY: `off` is non-null and writable per caller contract.
+                                unsafe {
+                                    *off = (offset - size) as i32;
+                                }
+                            }
+                            return cur_line;
+                        }
+                        size += line_bytes;
+                        cur_line += 1;
+                    }
+                }
+            }
+        }
+        -1
+    }
+
     fn is_same_file(&self, path: &Path) -> bool {
         std::fs::metadata(path).is_ok_and(|m| m.dev() == self.dev && m.ino() == self.ino)
     }
@@ -1066,6 +1234,31 @@ pub unsafe fn clear_marked(buf: *mut c_void) -> bool {
     })
 }
 
+/// Implements `reovim_ml_find_offset` for a `LargeFileStore`-backed buffer.
+///
+/// # Safety
+/// `buf` must be a live `buf_T*` on the main editor thread; `off` must be null or writable.
+pub unsafe fn find_offset(
+    buf: *mut c_void,
+    n: i32,
+    off: *mut i32,
+    dos: i32,
+    no_eol_last: bool,
+) -> Option<i32> {
+    if !has_active() || buf.is_null() {
+        return None;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow(|m| {
+        let s = m.get(&(buf as usize))?;
+        if s.fnum != fnum {
+            return None;
+        }
+        Some(s.find_offset(n, off, dos, no_eol_last))
+    })
+}
+
 /// Streams lines `start..=end` (1-based) of a `LargeFileStore`-backed buffer directly to `fd`
 /// using 1 MiB `pread` -> `write` chunks for unmodified `LineSpan::File` runs.
 ///
@@ -1093,22 +1286,79 @@ pub unsafe fn stream_write_fd(
     })
 }
 
+/// Copies `buf`'s backing file to a private unlinked temporary file next to `anchor_path`
+/// and swaps `store.file` to it. Used before in-place copy-back on symlinks or hardlinks
+/// (`nlink > 1`) so truncating the shared inode never invalidates `LineSpan::File` offsets.
+///
+/// # Safety
+/// `buf` must be a live `buf_T*` on the main editor thread.
+pub unsafe fn isolate_backing_file(buf: *mut c_void, anchor_path: &Path) -> bool {
+    if !has_active() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let Some(s) = m.get_mut(&(buf as usize)) else {
+            return false;
+        };
+        if s.fnum != fnum {
+            return false;
+        }
+        let mut copy_bytes = anchor_path.as_os_str().as_bytes().to_vec();
+        copy_bytes.extend_from_slice(b".orig");
+        let copy_path = Path::new(OsStr::from_bytes(&copy_bytes));
+        let Ok(mut copy_file) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(copy_path)
+        else {
+            return false;
+        };
+        let _ = std::fs::remove_file(copy_path);
+        let Ok(file_len) = s.file.metadata().map(|meta| meta.len()) else {
+            return false;
+        };
+        let mut buf_chunk = vec![0u8; SCAN_CHUNK_BYTES];
+        let mut off = 0u64;
+        while off < file_len {
+            let to_read = ((file_len - off) as usize).min(SCAN_CHUNK_BYTES);
+            let Some(got) = read_at_exact_or_eof(&s.file, &mut buf_chunk[..to_read], off) else {
+                return false;
+            };
+            if got == 0 {
+                break;
+            }
+            if copy_file.write_all(&buf_chunk[..got]).is_err() {
+                return false;
+            }
+            off += got as u64;
+        }
+        let Ok(new_meta) = copy_file.metadata() else {
+            return false;
+        };
+        s.file = copy_file;
+        s.dev = new_meta.dev();
+        s.ino = new_meta.ino();
+        true
+    })
+}
+
 /// Returns `true` if `dest_path` refers to the same `(dev, ino)` as `buf`'s backing file.
 /// Used by `buf_write` to avoid `O_TRUNC`ing the backing file in-place during `:w`.
 pub unsafe fn is_same_backing_file(buf: *mut c_void, dest_cstr: *const u8) -> bool {
     if !has_active() || buf.is_null() || dest_cstr.is_null() {
         return false;
     }
-    // SAFETY: Caller passes live `buf_T*` and NUL-terminated path string.
+    // SAFETY: Caller passes live `buf_T*` and NUL-terminated path string (possibly non-UTF-8).
     let (fnum, path_bytes) = unsafe {
         let fnum = buf_fnum(buf);
         let cstr = core::ffi::CStr::from_ptr(dest_cstr.cast());
         (fnum, cstr.to_bytes())
     };
-    let Ok(path_str) = core::str::from_utf8(path_bytes) else {
-        return false;
-    };
-    let path = Path::new(path_str);
+    let path = Path::new(OsStr::from_bytes(path_bytes));
     STORES.with_borrow(|m| {
         m.get(&(buf as usize))
             .is_some_and(|s| s.fnum == fnum && s.is_same_file(path))

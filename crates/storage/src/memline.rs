@@ -639,7 +639,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
                 }
                 *h.flushing() = true;
                 *field::<i32>(b, B_FLUSH_COUNT) += 1;
-                let len = (*l).text_length.max(1) as usize;
+                let len = if (*l).text_length > 0 {
+                    (*l).text_length as usize
+                } else {
+                    core::ffi::CStr::from_ptr((*l).text.cast())
+                        .to_bytes_with_nul()
+                        .len()
+                };
                 let bytes = core::slice::from_raw_parts((*l).text, len);
                 let _ = crate::large_file::replace_line(b, (*l).number, bytes);
                 (*l).flags |= 4 | 8;
@@ -1485,6 +1491,11 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
                 *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
             }
             (*l).count -= 1;
+            if (*l).count == 0 {
+                let _ = crate::large_file::insert_line(b, 0, &[0u8]);
+                (*l).count = 1;
+                (*l).flags |= 1;
+            }
             (*l).number = 0;
             (*l).flags |= 4 | 8;
             (*l).chunk_count = -1;
@@ -1830,6 +1841,17 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
         } else if cache && (*l).byte_offset > 0 {
             return (*l).byte_offset as i32;
         }
+        if crate::large_file::is_active(b) {
+            // Ensure any dirty cached line in `b` is flushed before computing offsets.
+            if *h.current() != b {
+                reovim_ml_flush(b, false, h);
+            }
+            let no_eol_last = (*field::<i32>(b, B_P_FIXEOL) == 0 || *field::<i32>(b, B_P_BIN) != 0)
+                && *field::<i32>(b, B_P_EOL) == 0;
+            if let Some(res) = crate::large_file::find_offset(b, n, off, dos, no_eol_last) {
+                return res;
+            }
+        }
         if (*l).chunk_count == -1 || (*l).chunks.is_null() || n < 0 {
             if no_ff && !(*l).file.is_null() && matches!(n, 1 | 2) {
                 return n - 1;
@@ -2099,6 +2121,11 @@ pub unsafe fn reovim_ml_delete_range(
                         *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
                     }
                     (*l).count -= k;
+                    if (*l).count == 0 {
+                        let _ = crate::large_file::insert_line(b, 0, &[0u8]);
+                        (*l).count = 1;
+                        (*l).flags |= 1;
+                    }
                     (*l).number = 0;
                     (*l).flags |= 4 | 8;
                     (*l).chunk_count = -1;

@@ -69,6 +69,8 @@ pub(crate) struct BufferWordIndex {
     chartab: [u64; 4],
     line_count: i32,
     last_used: u64,
+    has_non_ascii: bool,
+    has_combining: bool,
     /// NUL-terminated word bytes packed contiguously.
     pub(crate) arena: Vec<u8>,
     /// Unique words in ascending first-occurrence order.
@@ -236,6 +238,8 @@ unsafe fn build_index(
             }
         };
 
+        let mut has_non_ascii = false;
+        let compose = crate::value::mbyte::retired::utf_composinglike;
         let mut cur_lnum = 1i32;
         while cur_lnum <= line_count {
             let block = memline::reovim_ml_find(buf, cur_lnum, 0x13, ml);
@@ -263,6 +267,36 @@ unsafe fn build_index(
                 let line_len = end - start - 1;
                 let line_ptr = base.add(start);
                 let line = core::slice::from_raw_parts(line_ptr, line_len);
+
+                if !line.is_ascii() {
+                    has_non_ascii = true;
+                    // Check for UTF-8 combining characters; if present, cache a lightweight
+                    // fallback sentinel so the native grapheme-aware scanner handles this buffer.
+                    let mut ci = 0usize;
+                    while ci < line_len {
+                        let base_len = utf8_char_len(line[ci]).min(line_len - ci);
+                        if ci + base_len < line_len && line[ci + base_len] >= 0x80 {
+                            let cluster_len =
+                                crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(ci), compose)
+                                    as usize;
+                            if cluster_len > base_len {
+                                return Some(BufferWordIndex {
+                                    fnum,
+                                    changedtick,
+                                    chartab,
+                                    line_count,
+                                    last_used: 0,
+                                    has_non_ascii: true,
+                                    has_combining: true,
+                                    arena: Vec::new(),
+                                    entries: Vec::new(),
+                                    by_first_byte: core::array::from_fn(|_| Vec::new()),
+                                });
+                            }
+                        }
+                        ci += base_len;
+                    }
+                }
 
                 let mut i = 0usize;
                 while i < line_len {
@@ -348,6 +382,8 @@ unsafe fn build_index(
             chartab,
             line_count,
             last_used: 0,
+            has_non_ascii,
+            has_combining: false,
             arena,
             entries,
             by_first_byte,
@@ -384,7 +420,7 @@ where
     // during Insert mode with `autocomplete = true`, `changedtick` bumps on every keystroke, so
     // rebuilding `curbuf` per key causes p95/max spikes. All other open buffers (`current == false`)
     // stay unmodified during Insert mode and get 100% cache hits.
-    if buf.is_null() || current {
+    if buf.is_null() || current || (ignore_case && !prefix.is_ascii()) {
         return false;
     }
     // SAFETY: `buf` is a live `buf_T` with `handle` at 0, `changedtick` at 224, `b_chartab` at 5592.
@@ -424,6 +460,9 @@ where
         let clock = cache.clock;
         let idx = cache.by_buf.get_mut(&key).unwrap();
         idx.last_used = clock;
+        if idx.has_combining || (ignore_case && idx.has_non_ascii) {
+            return false;
+        }
 
         let mut hits: Vec<QueryHit> = Vec::new();
 

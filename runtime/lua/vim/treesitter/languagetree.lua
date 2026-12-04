@@ -69,19 +69,23 @@ end
 
 local function cancel_rvim_bg_jobs(tree, reschedule)
   local jobs = tree._rvim_bg_jobs
-  if not jobs then
-    return
-  end
-  tree._rvim_bg_jobs = nil
-  local rvim = vim.rvim
-  for job_id in pairs(jobs) do
-    local cb = rvim_ts_async_waiters[job_id]
-    rvim_ts_async_waiters[job_id] = nil
-    if rvim and rvim.ts_parse_async_cancel then
-      rvim.ts_parse_async_cancel(job_id)
+  if jobs then
+    tree._rvim_bg_jobs = nil
+    local rvim = vim.rvim
+    for job_id in pairs(jobs) do
+      local cb = rvim_ts_async_waiters[job_id]
+      rvim_ts_async_waiters[job_id] = nil
+      if rvim and rvim.ts_parse_async_cancel then
+        rvim.ts_parse_async_cancel(job_id)
+      end
+      if reschedule and cb then
+        vim.schedule(cb)
+      end
     end
-    if reschedule and cb then
-      vim.schedule(cb)
+  end
+  if tree._children then
+    for _, child in pairs(tree._children) do
+      cancel_rvim_bg_jobs(child, reschedule)
     end
   end
 end
@@ -676,10 +680,16 @@ function LanguageTree:_async_parse(range, on_parse)
 
   local thread_state = {} ---@type ParserThreadState
 
+  local parse_gen = self._rvim_parse_gen or 0
   ---@type fun(): table<integer, TSTree>, boolean
   local parse = coroutine.wrap(self._parse)
 
   local function step()
+    if (self._rvim_parse_gen or 0) ~= parse_gen then
+      self._ranges_being_parsed[range_string] = nil
+      cancel_rvim_bg_jobs(self, false)
+      return nil
+    end
     if is_buffer_parser then
       if
         not vim.api.nvim_buf_is_valid(source --[[@as number]])
@@ -755,7 +765,8 @@ function LanguageTree:parse(range, on_parse)
   if on_parse then
     return self:_async_parse(range, on_parse)
   end
-  cancel_rvim_bg_jobs(self, true)
+  self._rvim_parse_gen = (self._rvim_parse_gen or 0) + 1
+  cancel_rvim_bg_jobs(self, false)
   local trees, _ = self:_parse(range, {})
   return trees
 end

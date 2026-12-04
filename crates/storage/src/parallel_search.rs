@@ -188,6 +188,12 @@ unsafe fn collect_blocks(
         if (*l).file.is_null() {
             return None;
         }
+        // When a swapfile is active (`mf_fd >= 0`), `reovim_ml_find` may evict earlier
+        // `DataBlock`s via `mf_release`/`xfree` once `'maxmem'` is reached, which would
+        // dangle raw `BlockRef` pointers in worker threads. Fall back to sequential search.
+        if (*(*l).file).fd >= 0 {
+            return None;
+        }
         let max_line = (*l).count;
         let hi_limit = end_lnum.min(max_line);
         if start_lnum > hi_limit {
@@ -223,6 +229,9 @@ unsafe fn collect_blocks(
                 byte_len,
             });
             cur = high.saturating_add(1);
+        }
+        if (*(*l).file).fd >= 0 {
+            return None;
         }
         Some((blocks, total_bytes))
     }
