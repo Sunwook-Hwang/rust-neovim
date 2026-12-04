@@ -121,6 +121,7 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
         return None;
     }
     // SAFETY: Main-thread read of global `p_fic` (`'fileignorecase'`).
+    // Note: upstream `globpath()` honors `'fileignorecase'`, not `'wildignorecase'`.
     let ignore_case =
         unsafe { *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() } != 0;
     let mut dir_names = Vec::new();

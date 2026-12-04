@@ -3140,6 +3140,15 @@ end
 local function build_rust_show_cfg(namespace, bufnr, opts_res, want_ul, want_signs)
   local ns = M.get_namespace(namespace)
   local cfg = {}
+  if opts_res.severity_sort then
+    if type(opts_res.severity_sort) == 'table' and opts_res.severity_sort.reverse then
+      cfg.severity_sort = 2
+    else
+      cfg.severity_sort = 1
+    end
+  else
+    cfg.severity_sort = 0
+  end
   if want_ul then
     if not ns.user_data.underline_ns then
       ns.user_data.underline_ns =

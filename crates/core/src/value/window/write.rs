@@ -1401,21 +1401,46 @@ unsafe fn buf_write(
                         use std::os::unix::fs::MetadataExt;
                         let dst_bytes = CStr::from_ptr(destination.cast()).to_bytes();
                         let dst_path = std::path::Path::new(std::ffi::OsStr::from_bytes(dst_bytes));
-                        if let Ok(sym_meta) = std::fs::symlink_metadata(dst_path) {
-                            cow_copy_back =
-                                sym_meta.file_type().is_symlink() || sym_meta.nlink() > 1;
-                        }
-                        if let Ok(meta) = std::fs::metadata(dst_path) {
-                            cow_orig_mode = Some(meta.mode() & 0o7777);
-                        }
-                        let mut tmp_bytes = Vec::with_capacity(dst_bytes.len() + 24);
-                        tmp_bytes.extend_from_slice(dst_bytes);
-                        tmp_bytes.extend_from_slice(
-                            format!(".rvim_cow.{}", std::process::id()).as_bytes(),
-                        );
-                        if let Ok(cs) = std::ffi::CString::new(tmp_bytes) {
-                            destination = cs.as_ptr().cast_mut().cast();
-                            cow_temp_cstr = Some(cs);
+                        // #14: Verify the target file itself is actually writable before
+                        // redirecting to a CoW temp file, so read-only files (e.g. 0444 with
+                        // `cpo+=W`) still fail with E212 instead of being bypassed via rename.
+                        if std::fs::OpenOptions::new()
+                            .write(true)
+                            .open(dst_path)
+                            .is_ok()
+                        {
+                            if let Ok(sym_meta) = std::fs::symlink_metadata(dst_path) {
+                                cow_copy_back = backup_copy
+                                    || (backup_options & super::BACKUPCOPY_YES != 0)
+                                    || sym_meta.file_type().is_symlink()
+                                    || sym_meta.nlink() > 1;
+                            }
+                            if let Ok(meta) = std::fs::metadata(dst_path) {
+                                let mut orig_mode = meta.mode() & 0o7777;
+                                // #13: Strip temporary +0o200 added by `made_writable` so `:w!`
+                                // restores the original 0444 permissions.
+                                if made_writable {
+                                    orig_mode &= !0o200;
+                                }
+                                cow_orig_mode = Some(orig_mode);
+                            }
+                            static COW_TEMP_SEQ: core::sync::atomic::AtomicU64 =
+                                core::sync::atomic::AtomicU64::new(0);
+                            let seq =
+                                COW_TEMP_SEQ.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                            let short_name = format!(".rvim_cow.{}.{}", std::process::id(), seq);
+                            let sibling_path = match dst_path.parent() {
+                                Some(parent) if !parent.as_os_str().is_empty() => {
+                                    parent.join(&short_name)
+                                }
+                                _ => std::path::PathBuf::from(&short_name),
+                            };
+                            if let Ok(cs) =
+                                std::ffi::CString::new(sibling_path.as_os_str().as_bytes())
+                            {
+                                destination = cs.as_ptr().cast_mut().cast();
+                                cow_temp_cstr = Some(cs);
+                            }
                         }
                     }
                     let open_flags = super::WRITE_OPEN_BASE
@@ -1824,6 +1849,16 @@ unsafe fn buf_write(
                                     })()
                                     .is_ok();
                             let _ = std::fs::remove_file(tmp_path);
+                            if copy_ok
+                                && made_writable
+                                && let Some(orig_mode) = cow_orig_mode
+                            {
+                                use std::os::unix::fs::PermissionsExt;
+                                let _ = std::fs::set_permissions(
+                                    dst_path,
+                                    std::fs::Permissions::from_mode(orig_mode),
+                                );
+                            }
                             if !copy_ok {
                                 end = 0;
                             }

@@ -16,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, mpsc};
 
 const OFF_B_FNUM: usize = 0;
-const OFF_B_NEXT: usize = 120;
 const OFF_B_CHANGEDTICK: usize = 224;
 const OFF_B_CHARTAB: usize = 5592;
 const MAX_CACHED_BUFFERS: usize = 64;
@@ -66,6 +65,9 @@ pub(crate) struct WordEntry {
     pub(crate) first_col: i32,
     pub(crate) last_lnum: i32,
     pub(crate) last_col: i32,
+    /// First column on `last_lnum` where this word appears (used for `fuzzy_collect && dir < 0`,
+    /// where upstream scans lines backwards but scans left-to-right within each line).
+    pub(crate) last_lnum_first_col: i32,
 }
 
 pub(crate) struct BufferWordIndex {
@@ -185,7 +187,10 @@ fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
         }
         if found_idx != u32::MAX {
             let e = &mut entries[found_idx as usize];
-            e.last_lnum = lnum;
+            if lnum != e.last_lnum {
+                e.last_lnum = lnum;
+                e.last_lnum_first_col = col;
+            }
             e.last_col = col;
         } else {
             let idx = entries.len() as u32;
@@ -199,6 +204,7 @@ fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
                 first_col: col,
                 last_lnum: lnum,
                 last_col: col,
+                last_lnum_first_col: col,
             });
             let prev = hash_buckets.insert(h, idx).unwrap_or(u32::MAX);
             next_in_bucket.push(prev);
@@ -445,7 +451,10 @@ unsafe fn build_index(
             }
             if found_idx != u32::MAX {
                 let e = &mut entries[found_idx as usize];
-                e.last_lnum = lnum;
+                if lnum != e.last_lnum {
+                    e.last_lnum = lnum;
+                    e.last_lnum_first_col = col;
+                }
                 e.last_col = col;
             } else {
                 let idx = entries.len() as u32;
@@ -459,6 +468,7 @@ unsafe fn build_index(
                     first_col: col,
                     last_lnum: lnum,
                     last_col: col,
+                    last_lnum_first_col: col,
                 });
                 let prev = hash_buckets.insert(h, idx).unwrap_or(u32::MAX);
                 next_in_bucket.push(prev);
@@ -758,7 +768,7 @@ where
                 let (lnum, col) = if dir >= 0 {
                     (entry.first_lnum, entry.first_col)
                 } else {
-                    (entry.last_lnum, entry.last_col)
+                    (entry.last_lnum, entry.last_lnum_first_col)
                 };
                 hits.push(QueryHit {
                     entry_idx: ei as u32,
@@ -823,6 +833,10 @@ where
 
         if dir >= 0 {
             hits.sort_unstable_by_key(|h| (h.lnum, h.col));
+        } else if fuzzy_collect {
+            // Upstream `reovim_search_for_fuzzy_match` walks lines backwards (`line -= 1`)
+            // while scanning each line left-to-right (`col` ascending).
+            hits.sort_unstable_by(|a, b| b.lnum.cmp(&a.lnum).then_with(|| a.col.cmp(&b.col)));
         } else {
             hits.sort_unstable_by(|a, b| b.lnum.cmp(&a.lnum).then_with(|| b.col.cmp(&a.col)));
         }
@@ -830,63 +844,4 @@ where
         cb(idx, &hits);
         true
     })
-}
-
-/// Prewarms the background `rvi-word-index` worker on `InsertEnter` by scheduling ASCII snapshots
-/// of loaded inactive buffers (`>= BG_INDEX_MIN_LINES` lines) with matching `'iskeyword'` tables.
-/// Non-blocking on the main thread so the very first Insert-mode autocomplete keystroke hits the
-/// warm cache instead of falling back to the synchronous scanner.
-pub(crate) fn prewarm_inactive_buffers(curbuf: *mut c_void) {
-    if curbuf.is_null() {
-        return;
-    }
-    let ml = crate::host_tables::memline();
-    // SAFETY: Main-thread read of `curbuf`'s `b_chartab` and the global `firstbuf` intrusive list.
-    unsafe {
-        let cur_ctab = *curbuf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
-        let mut buf = *(&raw const crate::startup::globals_retired::firstbuf).cast::<*mut c_void>();
-        let mut scheduled = 0usize;
-        WORD_CACHE.with_borrow_mut(|cache| {
-            cache.drain_bg();
-            while !buf.is_null() && scheduled < MAX_CACHED_BUFFERS {
-                let next = *buf.byte_add(OFF_B_NEXT).cast::<*mut c_void>();
-                if buf != curbuf && !crate::storage::large_file::is_active(buf) {
-                    let l = crate::storage::memline::lines(buf, &*ml);
-                    if !(*l).file.is_null() && (*l).count >= BG_INDEX_MIN_LINES {
-                        let buf_ctab = *buf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
-                        if buf_ctab == cur_ctab {
-                            let fnum = *buf.byte_add(OFF_B_FNUM).cast::<i32>();
-                            let changedtick = *buf.byte_add(OFF_B_CHANGEDTICK).cast::<i64>();
-                            let line_count = (*l).count;
-                            let key = buf as usize;
-                            let already_warm = cache.by_buf.get(&key).is_some_and(|idx| {
-                                idx.fnum == fnum
-                                    && idx.changedtick == changedtick
-                                    && idx.chartab == cur_ctab
-                                    && idx.line_count == line_count
-                            });
-                            let job_key = (key, fnum, changedtick);
-                            if !already_warm
-                                && !cache.inflight.contains(&job_key)
-                                && let Some(packed_lines) =
-                                    snapshot_ascii_lines(buf, line_count, ml)
-                            {
-                                cache.inflight.insert(job_key);
-                                let _ = bg_sender().send(BgJob {
-                                    key,
-                                    fnum,
-                                    changedtick,
-                                    chartab: cur_ctab,
-                                    line_count,
-                                    packed_lines,
-                                });
-                                scheduled += 1;
-                            }
-                        }
-                    }
-                }
-                buf = next;
-            }
-        });
-    }
 }

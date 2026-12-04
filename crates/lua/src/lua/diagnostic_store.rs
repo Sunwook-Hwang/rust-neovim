@@ -1564,6 +1564,17 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
         let skip_ranges = parse_vp_ranges(state, 8);
         lua_settop(state, base);
 
+        let severity_sort = {
+            lua_getfield(state, 3, c"severity_sort".as_ptr().cast());
+            let v = if lua_type(state, -1) == LUA_TNUMBER {
+                lua_tointeger(state, -1) as i32
+            } else {
+                0
+            };
+            lua_settop(state, base);
+            v
+        };
+
         let ul_spec = {
             lua_getfield(state, 3, c"ul_ns".as_ptr().cast());
             let ul_ns_opt = if lua_type(state, -1) == LUA_TNUMBER {
@@ -1718,11 +1729,26 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                 }
             };
 
+            let sort_items = |items: &mut [DiagShowItem]| match severity_sort {
+                // `severity_sort = true` -> upstream `diagnostic_cmp(..., 'severity', true)` (descending)
+                1 => items.sort_by(|a, b| {
+                    (b.severity, b.lnum, b.col, b.end_lnum, b.end_col)
+                        .cmp(&(a.severity, a.lnum, a.col, a.end_lnum, a.end_col))
+                }),
+                // `severity_sort = { reverse = true }` -> upstream `diagnostic_cmp(..., 'severity', false)` (ascending)
+                2 => items.sort_by(|a, b| {
+                    (a.severity, a.lnum, a.col, a.end_lnum, a.end_col)
+                        .cmp(&(b.severity, b.lnum, b.col, b.end_lnum, b.end_col))
+                }),
+                _ => {}
+            };
+
             match mode {
                 0 => {
                     // Synchronous full apply (clear full namespace first)
                     clear_span(0, -1);
-                    let items: Vec<DiagShowItem> = diags.iter().map(to_item).collect();
+                    let mut items: Vec<DiagShowItem> = diags.iter().map(to_item).collect();
+                    sort_items(&mut items);
                     ok = apply_diag_show_batch(bufnr, &items, ul_spec.as_ref(), sign_spec.as_ref());
                     done = true;
                     next_idx = line_count.max(0) as usize;
@@ -1730,7 +1756,8 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                 1 => {
                     if total <= 500 {
                         clear_span(0, -1);
-                        let items: Vec<DiagShowItem> = diags.iter().map(to_item).collect();
+                        let mut items: Vec<DiagShowItem> = diags.iter().map(to_item).collect();
+                        sort_items(&mut items);
                         ok = apply_diag_show_batch(
                             bufnr,
                             &items,
@@ -1755,6 +1782,7 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                         }
                     }
                     if !vis.is_empty() {
+                        sort_items(&mut vis);
                         ok = apply_diag_show_batch(
                             bufnr,
                             &vis,
@@ -1790,16 +1818,17 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                                     chunk.push(to_item(d));
                                 }
                             }
-                            if !chunk.is_empty()
-                                && !apply_diag_show_batch(
+                            if !chunk.is_empty() {
+                                sort_items(&mut chunk);
+                                if !apply_diag_show_batch(
                                     bufnr,
                                     &chunk,
                                     ul_spec.as_ref(),
                                     sign_spec.as_ref(),
-                                )
-                            {
-                                ok = false;
-                                return;
+                                ) {
+                                    ok = false;
+                                    return;
+                                }
                             }
                         }
                         row = row_end + 1;
@@ -1838,6 +1867,7 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                             }
                         }
                         if !vis.is_empty() {
+                            sort_items(&mut vis);
                             ok = apply_diag_show_batch(
                                 bufnr,
                                 &vis,
