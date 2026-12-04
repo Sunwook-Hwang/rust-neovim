@@ -3518,6 +3518,13 @@ unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
             lua_pushnil(state);
             return 1;
         }
+        let base = lua_gettop(state);
+        // v0.4.1 #22: Fall back to Lua when `items` has a metatable (e.g. `__index` proxy).
+        if lua_getmetatable(state, 1) != 0 {
+            lua_settop(state, base);
+            lua_pushnil(state);
+            return 1;
+        }
         let mut plen: usize = 0;
         let pptr = lua_tolstring(state, 2, &mut plen);
         if pptr.is_null() || plen == 0 {
@@ -3551,6 +3558,11 @@ unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
                 continue;
             }
             let item_slot = lua_gettop(state);
+            if lua_getmetatable(state, item_slot) != 0 {
+                lua_settop(state, base);
+                lua_pushnil(state);
+                return 1;
+            }
 
             // 1) filterText (truthy non-string such as vim.NIL does not fall through to label)
             lua_pushvalue(state, k_filter);
@@ -3583,6 +3595,11 @@ unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
             lua_pushvalue(state, k_textedit);
             lua_rawget(state, item_slot);
             if lua_type(state, -1) == LUA_TTABLE {
+                if lua_getmetatable(state, -1) != 0 {
+                    lua_settop(state, base);
+                    lua_pushnil(state);
+                    return 1;
+                }
                 lua_pushvalue(state, k_newtext);
                 lua_rawget(state, -2);
                 let no_new_text = lua_type(state, -1) == LUA_TNIL
