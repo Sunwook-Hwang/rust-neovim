@@ -1535,7 +1535,53 @@ unsafe fn buf_write(
                 let mut output = bytes;
                 let mac = file_format == super::WRITE_EOL_MAC;
                 line = start;
-                while line <= end {
+                #[cfg(unix)]
+                let streamed_large_file = if !checking_conversion
+                    && !undo_file
+                    && write_flags == 0
+                    && state.iconv as usize == usize::MAX
+                    && state.fd >= 0
+                    && state.len == 0
+                    && !mac
+                    && start <= end
+                    && reovim_storage::large_file::is_active(buffer)
+                {
+                    let omit_last_eol = (binary != 0
+                        || load::<i32>(buffer, super::BUFFER_FIXEOL) == 0)
+                        && ((binary != 0
+                            && end
+                                == load::<i32>(buffer, crate::value::window::BUFFER_NOEOL_LINE))
+                            || (end == load::<i32>(buffer, crate::value::window::BUF_LINES)
+                                && load::<i32>(buffer, crate::value::window::BUFFER_EOL) == 0));
+                    let want_dos = file_format == super::WRITE_EOL_DOS;
+                    match reovim_storage::large_file::stream_write_fd(
+                        buffer,
+                        state.fd,
+                        start,
+                        end,
+                        want_dos,
+                        omit_last_eol,
+                    ) {
+                        Some(Ok(written_bytes)) => {
+                            characters = characters.wrapping_add(written_bytes as i32);
+                            line = end + 1;
+                            if omit_last_eol {
+                                no_eol = true;
+                            }
+                            true
+                        }
+                        Some(Err(())) => {
+                            end = 0;
+                            true
+                        }
+                        None => false,
+                    }
+                } else {
+                    false
+                };
+                #[cfg(not(unix))]
+                let streamed_large_file = false;
+                while !streamed_large_file && line <= end {
                     let input = eval_retired::reovim_buffer_get_line(buffer, line);
                     let mut rest = CStr::from_ptr(input.cast()).to_bytes();
                     if undo_file {

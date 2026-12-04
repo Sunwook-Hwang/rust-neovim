@@ -17,6 +17,8 @@ use core::ptr;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
+use std::io::Write;
+use std::mem::ManuallyDrop;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::os::unix::io::FromRawFd;
 use std::path::Path;
@@ -675,6 +677,218 @@ impl LargeFileStore {
         }
     }
 
+    /// Returns the exact byte offset in `self.file` where 0-based `orig_line` starts
+    /// (or ends when `orig_line == orig_line_count`).
+    fn orig_line_byte_offset(&self, orig_line: u32) -> Option<u64> {
+        let block_idx = (orig_line / BLOCK_LINES) as usize;
+        let rem = (orig_line % BLOCK_LINES) as usize;
+        let start_off = *self.checkpoints.get(block_idx)?;
+        if rem == 0 {
+            return Some(start_off);
+        }
+        let end_off = *self.checkpoints.get(block_idx + 1)?;
+        let raw_len = end_off.checked_sub(start_off)? as usize;
+        let mut raw = vec![0u8; raw_len];
+        let got = read_at_exact_or_eof(&self.file, &mut raw, start_off)?;
+        if got < raw_len {
+            return None;
+        }
+        let nl = memchr::memchr_iter(b'\n', &raw).nth(rem - 1)?;
+        Some(start_off + nl as u64 + 1)
+    }
+
+    /// Streams lines `start..=end` (1-based) to `fd` using 1 MiB `pread` -> `write` chunks
+    /// for unmodified `LineSpan::File` runs and buffered writes for CoW `LineSpan::Owned` runs.
+    ///
+    /// Returns:
+    /// - `None` if preconditions fail before any bytes are written (caller falls back to line loop).
+    /// - `Some(Ok(bytes_written))` on full success.
+    /// - `Some(Err(()))` if an I/O write error occurs after writing has begun.
+    fn stream_write_range(
+        &self,
+        fd: i32,
+        start: i32,
+        end: i32,
+        want_dos: bool,
+        omit_last_eol: bool,
+    ) -> Option<Result<u64, ()>> {
+        if self.is_dos != want_dos || start < 1 || end < start || end > self.total_lines {
+            return None;
+        }
+
+        enum WritePiece<'a> {
+            FileBytes {
+                byte_start: u64,
+                byte_end: u64,
+            },
+            OwnedLines {
+                lines: &'a [Box<[u8]>],
+                omit_final_eol: bool,
+            },
+        }
+
+        // Phase 1: Plan all byte ranges and verify backing file length BEFORE writing a single byte.
+        let eol_len: u64 = if want_dos { 2 } else { 1 };
+        let mut plan: Vec<WritePiece<'_>> = Vec::with_capacity(self.spans.len());
+        let mut max_file_end: u64 = 0;
+
+        let req_start = (start - 1) as u32;
+        let req_end = end as u32; // exclusive 0-based
+        let mut cur_line: u32 = 0;
+
+        for sp in &self.spans {
+            let sp_len = sp.len();
+            let sp_end = cur_line + sp_len;
+            if sp_end <= req_start {
+                cur_line = sp_end;
+                continue;
+            }
+            if cur_line >= req_end {
+                break;
+            }
+            let sub_lo = req_start.saturating_sub(cur_line);
+            let sub_hi = req_end.min(sp_end) - cur_line;
+            let is_final_piece = cur_line + sub_hi == req_end;
+            let drop_eol = omit_last_eol && is_final_piece;
+
+            match sp {
+                LineSpan::File { orig_start, .. } => {
+                    let b_start = self.orig_line_byte_offset(orig_start + sub_lo)?;
+                    let mut b_end = self.orig_line_byte_offset(orig_start + sub_hi)?;
+                    if b_end < b_start {
+                        return None;
+                    }
+                    if drop_eol {
+                        b_end = b_end.checked_sub(eol_len)?;
+                    }
+                    if b_end > max_file_end {
+                        max_file_end = b_end;
+                    }
+                    if b_end > b_start {
+                        plan.push(WritePiece::FileBytes {
+                            byte_start: b_start,
+                            byte_end: b_end,
+                        });
+                    }
+                }
+                LineSpan::Owned(vec) => {
+                    plan.push(WritePiece::OwnedLines {
+                        lines: &vec[sub_lo as usize..sub_hi as usize],
+                        omit_final_eol: drop_eol,
+                    });
+                }
+            }
+            cur_line = sp_end;
+        }
+
+        if max_file_end > 0 {
+            let actual_len = self.file.metadata().ok()?.len();
+            if actual_len < max_file_end {
+                // Backing file was externally truncated; fall back cleanly to line-by-line loop.
+                return None;
+            }
+        }
+
+        // Phase 2: Stream all pieces to `fd` with a single reusable 1 MiB buffer (without closing `fd`).
+        // SAFETY: `fd` is a valid open write descriptor owned by `buf_write`; `ManuallyDrop` ensures
+        // `File::drop` never closes `fd`.
+        let mut out_file = ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
+        let mut buf = vec![0u8; SCAN_CHUNK_BYTES];
+        let mut out_len: usize = 0;
+        let mut total_written: u64 = 0;
+        let eol_bytes: &[u8] = if want_dos { b"\r\n" } else { b"\n" };
+
+        let flush_buf = |out_file: &mut File,
+                         buf: &[u8],
+                         out_len: &mut usize,
+                         total_written: &mut u64|
+         -> Result<(), ()> {
+            if *out_len > 0 {
+                if out_file.write_all(&buf[..*out_len]).is_err() {
+                    return Err(());
+                }
+                *total_written += *out_len as u64;
+                *out_len = 0;
+            }
+            Ok(())
+        };
+
+        for piece in plan {
+            match piece {
+                WritePiece::FileBytes {
+                    mut byte_start,
+                    byte_end,
+                } => {
+                    if flush_buf(&mut out_file, &buf, &mut out_len, &mut total_written).is_err() {
+                        return Some(Err(()));
+                    }
+                    while byte_start < byte_end {
+                        let to_read = ((byte_end - byte_start) as usize).min(SCAN_CHUNK_BYTES);
+                        let Some(got) =
+                            read_at_exact_or_eof(&self.file, &mut buf[..to_read], byte_start)
+                        else {
+                            return Some(Err(()));
+                        };
+                        if got == 0 {
+                            return Some(Err(()));
+                        }
+                        if out_file.write_all(&buf[..got]).is_err() {
+                            return Some(Err(()));
+                        }
+                        total_written += got as u64;
+                        byte_start += got as u64;
+                    }
+                }
+                WritePiece::OwnedLines {
+                    lines,
+                    omit_final_eol,
+                } => {
+                    let last_idx = lines.len().saturating_sub(1);
+                    for (idx, line_nul) in lines.iter().enumerate() {
+                        let raw = &line_nul[..line_nul.len().saturating_sub(1)];
+                        let has_nl = memchr::memchr(b'\n', raw).is_some();
+                        let mut pos = 0usize;
+                        while pos < raw.len() {
+                            if out_len == SCAN_CHUNK_BYTES
+                                && flush_buf(&mut out_file, &buf, &mut out_len, &mut total_written)
+                                    .is_err()
+                            {
+                                return Some(Err(()));
+                            }
+                            let take = (raw.len() - pos).min(SCAN_CHUNK_BYTES - out_len);
+                            let dst = &mut buf[out_len..out_len + take];
+                            dst.copy_from_slice(&raw[pos..pos + take]);
+                            if has_nl {
+                                for b in dst.iter_mut() {
+                                    if *b == b'\n' {
+                                        *b = 0;
+                                    }
+                                }
+                            }
+                            out_len += take;
+                            pos += take;
+                        }
+                        if !(omit_final_eol && idx == last_idx) {
+                            if out_len + eol_bytes.len() > SCAN_CHUNK_BYTES
+                                && flush_buf(&mut out_file, &buf, &mut out_len, &mut total_written)
+                                    .is_err()
+                            {
+                                return Some(Err(()));
+                            }
+                            buf[out_len..out_len + eol_bytes.len()].copy_from_slice(eol_bytes);
+                            out_len += eol_bytes.len();
+                        }
+                    }
+                }
+            }
+        }
+
+        if flush_buf(&mut out_file, &buf, &mut out_len, &mut total_written).is_err() {
+            return Some(Err(()));
+        }
+        Some(Ok(total_written))
+    }
+
     fn is_same_file(&self, path: &Path) -> bool {
         std::fs::metadata(path).is_ok_and(|m| m.dev() == self.dev && m.ino() == self.ino)
     }
@@ -849,6 +1063,33 @@ pub unsafe fn clear_marked(buf: *mut c_void) -> bool {
         }
         s.marked.clear();
         true
+    })
+}
+
+/// Streams lines `start..=end` (1-based) of a `LargeFileStore`-backed buffer directly to `fd`
+/// using 1 MiB `pread` -> `write` chunks for unmodified `LineSpan::File` runs.
+///
+/// # Safety
+/// `buf` must be a live `buf_T*` on the main editor thread and `fd` must be a valid open write fd.
+pub unsafe fn stream_write_fd(
+    buf: *mut c_void,
+    fd: i32,
+    start: i32,
+    end: i32,
+    want_dos: bool,
+    omit_last_eol: bool,
+) -> Option<Result<u64, ()>> {
+    if !has_active() || buf.is_null() || fd < 0 {
+        return None;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow(|m| {
+        let s = m.get(&(buf as usize))?;
+        if s.fnum != fnum {
+            return None;
+        }
+        s.stream_write_range(fd, start, end, want_dos, omit_last_eol)
     })
 }
 
