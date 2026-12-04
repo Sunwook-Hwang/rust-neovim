@@ -43,6 +43,9 @@
 local query = require('vim.treesitter.query')
 local language = require('vim.treesitter.language')
 local Range = require('vim.treesitter._range')
+local rvim = vim.rvim
+local rvim_compile_inj_plan = rvim and rvim.ts_compile_injection_plan
+local rvim_match_injections = rvim and rvim.ts_match_injections
 local hrtime = vim.uv.hrtime
 
 -- Parse in 3ms chunks.
@@ -1078,6 +1081,22 @@ function LanguageTree:_get_injection(match, metadata)
   return lang, combined, ranges
 end
 
+local orig_get_injection = LanguageTree._get_injection
+
+local function get_rust_inj_plan(inj_query)
+  local plan = inj_query._rust_inj_plan
+  if plan ~= nil then
+    return plan or nil
+  end
+  if not rvim_compile_inj_plan then
+    inj_query._rust_inj_plan = false
+    return nil
+  end
+  plan = rvim_compile_inj_plan(inj_query.query)
+  inj_query._rust_inj_plan = plan or false
+  return plan
+end
+
 --- Gets language injection regions by language.
 ---
 --- This is where most of the injection processing occurs.
@@ -1106,6 +1125,16 @@ function LanguageTree:_get_injections(range, thread_state)
   end
   ---@cast range Range[]
 
+  local inj_query = self._injection_query
+  local rust_plan = rvim_match_injections ~= nil
+    and type(self._source) == 'number'
+    and not query._builtin_overridden
+    and inj_query.iter_matches == query._orig_iter_matches
+    and self._get_injection == orig_get_injection
+    and get_rust_inj_plan(inj_query)
+  local rust_buf = rust_plan
+    and (self._source == 0 and vim.api.nvim_get_current_buf() or self._source)
+
   for tree_index, tree in pairs(self._trees) do
     ---@type vim.treesitter.languagetree.Injection
     local injections = {}
@@ -1121,20 +1150,62 @@ function LanguageTree:_get_injections(range, thread_state)
 
     for _, r in ipairs(scan_region) do
       local start_line, _, end_line, _ = Range.unpack4(r)
-      for pattern, match, metadata in
-        self._injection_query:iter_matches(root_node, self._source, start_line, end_line + 1)
-      do
-        local lang, combined, ranges = self:_get_injection(match, metadata)
-        if lang then
-          add_injection(injections, pattern, lang, combined, ranges, parent_ranges, result)
-        else
-          self:_log('match from injection query failed for pattern', pattern)
+      local handled = false
+      if rust_plan then
+        local ok, matches = rvim_match_injections(
+          rust_buf,
+          tree,
+          inj_query.query,
+          rust_plan,
+          start_line,
+          end_line + 1
+        )
+        if ok then
+          handled = true
+          if matches then
+            for i = 1, #matches do
+              local m = matches[i]
+              local pattern, lang_kind, lang_str, combined, ranges =
+                m[1], m[2], m[3], m[4], m[5]
+              local lang ---@type string?
+              if lang_kind == 0 then
+                lang = lang_str and resolve_lang(lang_str)
+              elseif lang_kind == 1 then
+                lang = self:lang()
+              elseif lang_kind == 2 then
+                lang = self._parent and self._parent:lang()
+              elseif lang_kind == 3 then
+                local ft = lang_str and vim.filetype.match({ filename = lang_str })
+                lang = ft and resolve_lang(ft)
+              end
+              if lang then
+                add_injection(injections, pattern, lang, combined, ranges, parent_ranges, result)
+              else
+                self:_log('match from injection query failed for pattern', pattern)
+              end
+            end
+          end
+          local current_time = hrtime()
+          self:_subtract_time(thread_state, current_time - start)
+          start = hrtime()
         end
+      end
+      if not handled then
+        for pattern, match, metadata in
+          inj_query:iter_matches(root_node, self._source, start_line, end_line + 1)
+        do
+          local lang, combined, ranges = self:_get_injection(match, metadata)
+          if lang then
+            add_injection(injections, pattern, lang, combined, ranges, parent_ranges, result)
+          else
+            self:_log('match from injection query failed for pattern', pattern)
+          end
 
-        -- Check the current function duration against the timeout, if it exists.
-        local current_time = hrtime()
-        self:_subtract_time(thread_state, current_time - start)
-        start = hrtime()
+          -- Check the current function duration against the timeout, if it exists.
+          local current_time = hrtime()
+          self:_subtract_time(thread_state, current_time - start)
+          start = hrtime()
+        end
       end
     end
   end

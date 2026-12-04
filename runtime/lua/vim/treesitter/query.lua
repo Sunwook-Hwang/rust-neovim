@@ -1016,6 +1016,7 @@ function Query:iter_captures(node, source, start_row, end_row, opts)
 end
 
 M._orig_iter_captures = Query.iter_captures
+M._orig_iter_matches = Query.iter_matches
 M._builtin_overridden = false
 
 --- Iterates the matches of self on a given range.
@@ -1102,6 +1103,7 @@ function Query:iter_matches(node, source, start, stop, opts)
 end
 
 M._orig_iter_captures = Query.iter_captures
+M._orig_iter_matches = Query.iter_matches
 M._builtin_overridden = false
 
 --- Optional keyword arguments:
