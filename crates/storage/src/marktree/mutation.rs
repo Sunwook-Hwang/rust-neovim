@@ -192,7 +192,7 @@ pub unsafe fn split_node(
 }
 unsafe fn marktree_putp_aux_pos(
     tree: *mut Tree,
-    node: *mut Node,
+    mut node: *mut Node,
     mut key: Key,
     increment: *const u32,
     did_split: &mut bool,
@@ -200,43 +200,37 @@ unsafe fn marktree_putp_aux_pos(
 ) -> (*mut Node, i32) {
     // SAFETY: Caller guarantees `node` is nonfull and writable and `increment` has `META_COUNT` entries.
     unsafe {
-        let mut i = (marktree_getp_aux(node, key, ptr::null_mut()) + 1) as usize;
-        if (*node).level == 0 {
-            if i != (*node).count as usize {
-                ptr::copy(
-                    (*node).keys.as_ptr().add(i),
-                    (*node).keys.as_mut_ptr().add(i + 1),
-                    (*node).count as usize - i,
-                );
+        loop {
+            let mut i = (marktree_getp_aux_ref(node, &key) + 1) as usize;
+            if (*node).level == 0 {
+                if i != (*node).count as usize {
+                    ptr::copy(
+                        (*node).keys.as_ptr().add(i),
+                        (*node).keys.as_mut_ptr().add(i + 1),
+                        (*node).count as usize - i,
+                    );
+                }
+                (*node).keys[i] = key;
+                refkey(tree, node, i as i32, host);
+                (*node).count += 1;
+                return (node, i as i32);
             }
-            (*node).keys[i] = key;
-            refkey(tree, node, i as i32, host);
-            (*node).count += 1;
-            (node, i as i32)
-        } else {
             if (*(*inner(node)).children[i]).count == (2 * BRANCH - 1) as i32 {
                 split_node(tree, node, i as i32, key, host);
                 *did_split = true;
-                if key_cmp(key, (*node).keys[i]) > 0 {
+                if key_cmp_ref(&key, &(*node).keys[i]) > 0 {
                     i += 1;
                 }
             }
             if i > 0 {
                 relative((*node).keys[i - 1].pos, &mut key.pos);
             }
-            let inserted = marktree_putp_aux_pos(
-                tree,
-                (*inner(node)).children[i],
-                key,
-                increment,
-                did_split,
-                host,
-            );
+            let parent_inner = inner(node);
             for m in 0..META_COUNT {
-                (*inner(node)).meta[i][m] =
-                    (*inner(node)).meta[i][m].wrapping_add(*increment.add(m));
+                (*parent_inner).meta[i][m] =
+                    (*parent_inner).meta[i][m].wrapping_add(*increment.add(m));
             }
-            inserted
+            node = (*parent_inner).children[i];
         }
     }
 }
@@ -300,6 +294,126 @@ pub unsafe fn marktree_put_key(tree: *mut Tree, key: Key, host: &TreeHost) {
         let _ = marktree_put_key_pos(tree, key, &mut did_split, host);
     }
 }
+struct IntersectPath {
+    node: *mut Node,
+    index: i32,
+    level: i32,
+    steps: [i32; 20],
+}
+
+impl IntersectPath {
+    #[inline(always)]
+    unsafe fn from_node(tree: *mut Tree, node: *mut Node, index: i32) -> Self {
+        // SAFETY: `tree` and `node` are live nodes in the same marktree.
+        unsafe {
+            let root_level = (*(*tree).root).level;
+            let level = (root_level - (*node).level) as i32;
+            let mut steps = [0i32; 20];
+            let mut cur = node;
+            while !(*cur).parent.is_null() {
+                let parent = (*cur).parent;
+                steps[(root_level - (*parent).level) as usize] = (*cur).parent_index as i32;
+                cur = parent;
+            }
+            Self {
+                node,
+                index,
+                level,
+                steps,
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn at(&self, level: i32, offset: i32) -> i32 {
+        if level == self.level {
+            self.index + offset
+        } else {
+            self.steps[level as usize]
+        }
+    }
+}
+
+unsafe fn marktree_intersect_pair_nodes(
+    tree: *mut Tree,
+    id: u64,
+    start_node: *mut Node,
+    start_idx: i32,
+    end_node: *mut Node,
+    end_idx: i32,
+    host: &TreeHost,
+) {
+    // SAFETY: `start_node` and `end_node` are live nodes in `tree` delimiting a newly inserted pair.
+    unsafe {
+        let mut start = IntersectPath::from_node(tree, start_node, start_idx);
+        let end = IntersectPath::from_node(tree, end_node, end_idx);
+        let mut level = 0;
+        let max_level = start.level.min(end.level);
+        while level < max_level {
+            let a = start.steps[level as usize];
+            let b = end.steps[level as usize];
+            if a > b {
+                return;
+            }
+            if a < b {
+                break;
+            }
+            level += 1;
+        }
+        if level == max_level && start.at(level, 1) > end.at(level, 0) {
+            return;
+        }
+        while !start.node.is_null() {
+            let node = start.node;
+            let skip = if node == end.node {
+                if (*node).level == 0 || start.index >= end.index {
+                    break;
+                }
+                true
+            } else if start.level > level || start.at(level, 1) < end.at(level, 1) {
+                true
+            } else {
+                level += 1;
+                false
+            };
+            if skip && (*node).level != 0 {
+                let child = (*inner(node)).children[start.index as usize + 1];
+                intersect_node(tree, child, id, host);
+            }
+            start.index += 1;
+            if (*node).level == 0 || skip {
+                if (*node).level == 0 && skip {
+                    start.index = (*node).count;
+                } else if start.index < (*node).count {
+                    continue;
+                }
+                while start.index >= (*start.node).count {
+                    start.node = (*start.node).parent;
+                    if start.node.is_null() {
+                        break;
+                    }
+                    start.level -= 1;
+                    start.index = start.steps[start.level as usize];
+                }
+            } else {
+                while (*start.node).level > 0 {
+                    let n = start.node;
+                    start.steps[start.level as usize] = start.index;
+                    let child = (*inner(n)).children[start.index as usize];
+                    debug_assert!((*child).parent == n);
+                    start.level += 1;
+                    start.node = child;
+                    if (*child).level != 0 {
+                        start.index = -1;
+                        break;
+                    }
+                    start.index = 0;
+                }
+            }
+        }
+    }
+}
+
 /// # Safety
 /// Start/end form a valid Native mark interval; tree owns its storage.
 pub unsafe fn marktree_put(
@@ -316,7 +430,8 @@ pub unsafe fn marktree_put(
             key.flags |= PAIRED;
         }
         let mut start_split = false;
-        let (start_node, start_idx) = marktree_put_key_pos(tree, key, &mut start_split, host);
+        let (mut start_node, mut start_idx) =
+            marktree_put_key_pos(tree, key, &mut start_split, host);
         if end_row >= 0 {
             let mut end = key;
             end.flags = (key.flags & !RIGHT) | END | if end_right { RIGHT } else { 0 };
@@ -329,15 +444,19 @@ pub unsafe fn marktree_put(
             if !end_split && start_node == end_node {
                 return;
             }
-            let mut itr: Iter = mem::zeroed();
-            let mut end_itr: Iter = mem::zeroed();
+            let id = lookup_key(key);
             if end_split {
-                marktree_lookup(tree, lookup_key(key), &mut itr, host);
-            } else {
-                marktree_itr_set_node(tree, &mut itr, start_node, start_idx);
+                start_node = id2node(tree, id, host);
+                start_idx = 0;
+                let count = (*start_node).count;
+                while start_idx < count {
+                    if lookup_key((*start_node).keys[start_idx as usize]) == id {
+                        break;
+                    }
+                    start_idx += 1;
+                }
             }
-            marktree_itr_set_node(tree, &mut end_itr, end_node, end_idx);
-            marktree_intersect_pair(tree, lookup_key(key), &mut itr, &end_itr, false, host);
+            marktree_intersect_pair_nodes(tree, id, start_node, start_idx, end_node, end_idx, host);
         }
     }
 }

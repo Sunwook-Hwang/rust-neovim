@@ -218,24 +218,70 @@ pub fn compose(base: &mut Pos, value: Pos) {
         base.col = value.col;
     }
 }
-pub fn key_cmp(a: Key, b: Key) -> i32 {
+#[inline(always)]
+pub fn key_cmp_ref(a: &Key, b: &Key) -> i32 {
     let mask = RIGHT | END | REAL | LAST;
-    let row = a.pos.row.cmp(&b.pos.row);
-    if row != core::cmp::Ordering::Equal {
-        return row as i32;
+    if a.pos.row != b.pos.row {
+        return if a.pos.row < b.pos.row { -1 } else { 1 };
     }
-    let col = a.pos.col.cmp(&b.pos.col);
-    if col != core::cmp::Ordering::Equal {
-        return col as i32;
+    if a.pos.col != b.pos.col {
+        return if a.pos.col < b.pos.col { -1 } else { 1 };
     }
-    (a.flags & mask).cmp(&(b.flags & mask)) as i32
+    let af = a.flags & mask;
+    let bf = b.flags & mask;
+    if af != bf {
+        if af < bf { -1 } else { 1 }
+    } else {
+        0
+    }
+}
+#[inline(always)]
+pub fn key_cmp(a: Key, b: Key) -> i32 {
+    key_cmp_ref(&a, &b)
+}
+
+/// # Safety
+/// `node` is a live mark-tree node.
+#[inline]
+pub(crate) unsafe fn marktree_getp_aux_ref(node: *const Node, key: &Key) -> i32 {
+    // SAFETY: Caller guarantees `node` is a live mark-tree node with `count` valid keys.
+    unsafe {
+        let end = (*node).count;
+        if end == 0 {
+            return -1;
+        }
+        let keys = (*node).keys.as_ptr();
+        let c0 = key_cmp_ref(&*keys, key);
+        if c0 >= 0 {
+            return if c0 == 0 { 0 } else { -1 };
+        }
+        if key_cmp_ref(&*keys.add(end as usize - 1), key) < 0 {
+            return end - 1;
+        }
+        let mut begin = 1;
+        let mut hi = end - 1;
+        while begin < hi {
+            let middle = (begin + hi) >> 1;
+            if key_cmp_ref(&*keys.add(middle as usize), key) < 0 {
+                begin = middle + 1;
+            } else {
+                hi = middle;
+            }
+        }
+        if key_cmp_ref(key, &*keys.add(begin as usize)) == 0 {
+            begin
+        } else {
+            begin - 1
+        }
+    }
 }
 
 /// # Safety
 /// `node` is a live mark-tree node; optional match is writable.
+#[inline]
 pub unsafe fn marktree_getp_aux(node: *const Node, key: Key, matched: *mut bool) -> i32 {
+    // SAFETY: Caller guarantees `node` is live and `matched`, if non-null, is writable.
     unsafe {
-        let mut begin = 0;
         let mut end = (*node).count;
         if end == 0 {
             if !matched.is_null() {
@@ -243,21 +289,32 @@ pub unsafe fn marktree_getp_aux(node: *const Node, key: Key, matched: *mut bool)
             }
             return -1;
         }
+        let keys = (*node).keys.as_ptr();
+        let c0 = key_cmp_ref(&*keys, &key);
+        if c0 >= 0 {
+            let found = c0 == 0;
+            if !matched.is_null() {
+                *matched = found;
+            }
+            return if found { 0 } else { -1 };
+        }
+        if key_cmp_ref(&*keys.add(end as usize - 1), &key) < 0 {
+            if !matched.is_null() {
+                *matched = false;
+            }
+            return end - 1;
+        }
+        let mut begin = 1;
+        end -= 1;
         while begin < end {
             let middle = (begin + end) >> 1;
-            if key_cmp((*node).keys[middle as usize], key) < 0 {
+            if key_cmp_ref(&*keys.add(middle as usize), &key) < 0 {
                 begin = middle + 1;
             } else {
                 end = middle;
             }
         }
-        if begin == (*node).count {
-            if !matched.is_null() {
-                *matched = false;
-            }
-            return begin - 1;
-        }
-        let found = key_cmp(key, (*node).keys[begin as usize]) == 0;
+        let found = key_cmp_ref(&key, &*keys.add(begin as usize)) == 0;
         if !matched.is_null() {
             *matched = found;
         }
@@ -399,12 +456,11 @@ pub unsafe fn intersection_has(vector: *const Intersection, id: u64) -> bool {
             .is_ok()
     }
 }
-/// # Safety
-/// Node vector is exclusively mutated and follows sorted Native intersection storage.
-pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64, host: &TreeHost) {
+#[cold]
+#[inline(never)]
+unsafe fn intersect_node_slow(vector: *mut Intersection, id: u64, host: &TreeHost) {
+    // SAFETY: Caller guarantees `vector` is exclusively owned and sorted.
     unsafe {
-        debug_assert!(id & 1 == 0);
-        let vector = ptr::addr_of_mut!((*node).intersect);
         let len = (*vector).size;
         if len == (*vector).capacity {
             resize_intersection(vector, (*vector).capacity << 1, host);
@@ -418,6 +474,24 @@ pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64, host: &
             *items.add(pos) = id;
         }
         (*vector).size = len + 1;
+    }
+}
+/// # Safety
+/// Node vector is exclusively mutated and follows sorted Native intersection storage.
+#[inline(always)]
+pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64, host: &TreeHost) {
+    // SAFETY: Caller guarantees `node` is exclusively owned and `intersect` is sorted.
+    unsafe {
+        debug_assert!(id & 1 == 0);
+        let vector = ptr::addr_of_mut!((*node).intersect);
+        let len = (*vector).size;
+        let items = (*vector).items;
+        if len < (*vector).capacity && (len == 0 || *items.add(len - 1) <= id) {
+            *items.add(len) = id;
+            (*vector).size = len + 1;
+            return;
+        }
+        intersect_node_slow(vector, id, host);
     }
 }
 /// # Safety
