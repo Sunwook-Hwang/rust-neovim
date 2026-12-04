@@ -140,7 +140,7 @@ unsafe fn sub_error(kind: i32, text: *const u8, length: i32) {
                 crate::message::emsg(c"E476: Invalid command".as_ptr().cast());
             }
             7 => {
-                crate::message::emsg(c"Interrupted".as_ptr().cast());
+                crate::message::emsg((&raw const crate::startup::globals_retired::e_interr).cast());
             }
             _ => {
                 crate::message::semsg_fmt(

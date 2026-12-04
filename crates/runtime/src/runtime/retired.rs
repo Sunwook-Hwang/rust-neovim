@@ -391,7 +391,7 @@ unsafe extern "C-unwind" fn source_message(kind: i32, name: *const u8) {
                 }
             }
             4 => {
-                emsg(c"Interrupted".as_ptr().cast());
+                emsg((&raw const crate::startup::globals_retired::e_interr).cast());
             }
             _ => {}
         }

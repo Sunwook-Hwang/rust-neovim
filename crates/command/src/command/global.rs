@@ -33,7 +33,11 @@ unsafe fn global_message(kind: i32, pattern: *const u8) {
         let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
         match kind {
             0 => {
-                crate::message::reovim_msg(c"Interrupted".as_ptr().cast(), 0, msg_host);
+                crate::message::reovim_msg(
+                    (&raw const crate::startup::globals_retired::e_interr).cast(),
+                    0,
+                    msg_host,
+                );
             }
             1 => {
                 crate::message::smsg_fmt(

@@ -163,7 +163,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(
             return true;
         }
         if *h.interrupted() {
-            crate::message::emsg(c"Interrupted".as_ptr().cast());
+            crate::message::emsg((&raw const crate::startup::globals_retired::e_interr).cast());
             return true;
         }
         false

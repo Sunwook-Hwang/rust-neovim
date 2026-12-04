@@ -122,7 +122,7 @@ unsafe fn sort_error(kind: i32, text: *const u8) {
                 crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
             }
             _ => {
-                crate::message::emsg(c"Interrupted".as_ptr().cast());
+                crate::message::emsg((&raw const crate::startup::globals_retired::e_interr).cast());
             }
         }
     }
