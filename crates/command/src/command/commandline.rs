@@ -90,6 +90,82 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             *ex.messages() = saved_messages;
             return 0;
         }
+        struct CmdlineCleanup {
+            saved_messages: *mut *mut Message,
+            private_messages: *mut *mut Message,
+            saved_debug: *mut DebugState,
+            restore_debug: bool,
+            inc_nesting: bool,
+            did_inc: *const bool,
+            did_block: *const bool,
+            stack: *mut ConditionalStack,
+            lines: *mut GArray,
+            copy: *const *mut u8,
+            armed: bool,
+        }
+        impl Drop for CmdlineCleanup {
+            fn drop(&mut self) {
+                if !self.armed {
+                    return;
+                }
+                // SAFETY: Unwind-only cleanup restoring global `msg_list` before stack-local
+                // `private_messages` leaves scope, and unwinding command nesting/debug/silent state.
+                unsafe {
+                    let ex = &*(*normal_native::exceptions()).primitive();
+                    if self.inc_nesting {
+                        *super::execution::nesting() -= 1;
+                    }
+                    if self.restore_debug {
+                        reovim_restore_debug(self.saved_debug);
+                    }
+                    if !(*self.private_messages).is_null() {
+                        crate::ex_eval::reovim_free_global_msglist(
+                            (*normal_native::exceptions()).primitive(),
+                        );
+                    }
+                    *ex.messages() = self.saved_messages;
+                    clear_lines(self.lines);
+                    if !self.copy.is_null() {
+                        reovim_xfree(
+                            (*self.copy).cast(),
+                            super::ex_docmd_retired::line_native::allocation(),
+                        );
+                    }
+                    let mut silent = (*self.stack).silent_states;
+                    while !silent.is_null() {
+                        let next = (*silent).next;
+                        reovim_xfree(
+                            silent.cast(),
+                            super::ex_docmd_retired::line_native::allocation(),
+                        );
+                        silent = next;
+                    }
+                    if *self.did_inc {
+                        *commandline_native::redraw_disabled() -= 1;
+                        *commandline_native::no_wait() -= 1;
+                        *normal_native::scroll() = 0;
+                    }
+                    if *self.did_block {
+                        super::ex_docmd_retired::ui_ext_cmdline_block_leave();
+                    }
+                    *commandline_native::did_endif() = false;
+                    reovim_do_cmdline_end(normal_native::services());
+                }
+            }
+        }
+        let mut cmdline_cleanup = CmdlineCleanup {
+            saved_messages,
+            private_messages: &raw mut private_messages,
+            saved_debug: &raw mut saved_debug,
+            restore_debug: false,
+            inc_nesting: false,
+            did_inc: &raw const did_inc,
+            did_block: &raw const did_block,
+            stack: &raw mut stack,
+            lines: &raw mut lines,
+            copy: &raw const copy,
+            armed: true,
+        };
         let raw = getter.map_or(ptr::null(), |g| g as *const c_void);
         let real_cookie = reovim_cmd_getline_cookie(raw, cookie);
         let equal = |wanted| reovim_cmd_getline_equal(raw, cookie, wanted);
@@ -98,6 +174,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             && *super::execution::nesting() == super::ex_docmd_retired::func_level(real_cookie)
         {
             *super::execution::nesting() += 1;
+            cmdline_cleanup.inc_nesting = true;
         }
         if is_function {
             name = super::ex_docmd_retired::func_name(real_cookie);
@@ -114,6 +191,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         }
         if flags & 0x10 != 0 {
             reovim_save_debug(&mut saved_debug);
+            cmdline_cleanup.restore_debug = true;
         }
         let initial_try = *ex.try_level();
         *ex.thrown() = false;
@@ -402,6 +480,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             copy.cast(),
             super::ex_docmd_retired::line_native::allocation(),
         );
+        cmdline_cleanup.copy = ptr::null();
         *super::execution::syntax_error() = false;
         clear_lines(&mut lines);
         if stack.index >= 0 {
@@ -489,6 +568,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 ));
             }
         }
+        cmdline_cleanup.armed = false;
         if flags & 0x10 != 0 {
             reovim_restore_debug(&mut saved_debug);
         }
