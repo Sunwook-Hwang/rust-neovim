@@ -18,7 +18,8 @@ use std::sync::OnceLock;
 pub(super) static REGEX_COMPILES: AtomicU64 = AtomicU64::new(0);
 pub(super) static REGEX_EXECS: AtomicU64 = AtomicU64::new(0);
 
-type InternedRegex = (Box<[u8]>, *mut c_void, i8);
+type InternedRegexKey = (Box<[u8]>, bool, i64);
+type InternedRegex = (InternedRegexKey, *mut c_void, i8);
 
 thread_local! {
     static INTERNED_REGEX: RefCell<Vec<InternedRegex>> = const { RefCell::new(Vec::new()) };
@@ -29,11 +30,27 @@ pub(super) unsafe fn intern_or_compile_regex(
     text: *const u8,
     length: usize,
 ) -> Option<(*mut c_void, i8)> {
-    let pat_slice = unsafe { core::slice::from_raw_parts(text, length) };
+    // SAFETY: Caller guarantees `text..text+length` is valid and `p_cpo`/`p_re` are live main-thread globals.
+    let (pat_slice, cpo_l, re_engine) = unsafe {
+        let pat_slice = core::slice::from_raw_parts(text, length);
+        let cpo_ptr = *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>();
+        let cpo_l = !cpo_ptr.is_null()
+            && core::ffi::CStr::from_ptr(cpo_ptr.cast())
+                .to_bytes()
+                .contains(&b'l');
+        let re_engine = *(&raw const crate::startup::globals_retired::p_re).cast::<i64>();
+        (pat_slice, cpo_l, re_engine)
+    };
     if let Some(hit) = INTERNED_REGEX.with(|c| {
         let cache = c.borrow();
         cache
-            .binary_search_by(|e| e.0.as_ref().cmp(pat_slice))
+            .binary_search_by(|e| {
+                e.0.0
+                    .as_ref()
+                    .cmp(pat_slice)
+                    .then_with(|| e.0.1.cmp(&cpo_l))
+                    .then_with(|| e.0.2.cmp(&re_engine))
+            })
             .ok()
             .map(|i| (cache[i].1, cache[i].2))
     }) {
@@ -63,8 +80,17 @@ pub(super) unsafe fn intern_or_compile_regex(
     REGEX_COMPILES.fetch_add(1, Ordering::Relaxed);
     INTERNED_REGEX.with(|c| {
         let mut cache = c.borrow_mut();
-        if let Err(idx) = cache.binary_search_by(|e| e.0.as_ref().cmp(pat_slice)) {
-            cache.insert(idx, (pat_slice.into(), prog, allow_dirs));
+        if let Err(idx) = cache.binary_search_by(|e| {
+            e.0.0
+                .as_ref()
+                .cmp(pat_slice)
+                .then_with(|| e.0.1.cmp(&cpo_l))
+                .then_with(|| e.0.2.cmp(&re_engine))
+        }) {
+            cache.insert(
+                idx,
+                ((pat_slice.into(), cpo_l, re_engine), prog, allow_dirs),
+            );
         }
     });
     Some((prog, allow_dirs))

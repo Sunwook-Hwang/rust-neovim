@@ -493,7 +493,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 }
                 None
             };
-            let prefiltered_lines: Option<Vec<i32>> = if time == 0 && line2 - line >= 1024 {
+            let prefiltered_lines: Option<Vec<i32>> = if time == 0
+                && line2 - line >= 1024
+                && crate::storage::large_file::is_active(*r.buffer())
+            {
                 let sp = crate::storage::parallel_search::SimplePattern {
                     kind: crate::storage::parallel_search::SimplePatKind::Contains,
                     needle: pat_bytes,
