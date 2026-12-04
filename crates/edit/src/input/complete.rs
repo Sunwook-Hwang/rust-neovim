@@ -2275,8 +2275,12 @@ unsafe fn compl_line_matches_at_word_end(h: &CompleteHost, expected: ApiString) 
         if cur_col >= line_len {
             return true;
         }
-        let next = *h.current_line().add(cur_col as usize);
-        next < 0x80 && !next.is_ascii_alphanumeric() && next != b'_'
+        let next_ptr = h.current_line().add(cur_col as usize);
+        !crate::value::expression::text::reovim_vim_iswordp_buf(
+            h.text(),
+            next_ptr,
+            *h.current_buffer(),
+        )
     }
 }
 export!(reovim_ins_compl_refresh_always,()->bool,h,{matches!(*h.mode(),12|13) && *h.refresh_always()});
