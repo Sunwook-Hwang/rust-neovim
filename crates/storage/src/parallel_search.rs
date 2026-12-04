@@ -497,6 +497,461 @@ fn partition_blocks(blocks: &[BlockRef], k: usize) -> Vec<&[BlockRef]> {
     parts
 }
 
+/// Partitions `units` into `k` contiguous byte-balanced slices.
+fn partition_units(
+    units: &[crate::large_file::SearchUnit],
+    k: usize,
+) -> Vec<&[crate::large_file::SearchUnit]> {
+    if k <= 1 || units.len() <= 1 {
+        return vec![units];
+    }
+    let total_bytes: usize = units.iter().map(|u| u.byte_len().max(1)).sum();
+    let target = (total_bytes / k).max(1);
+    let mut parts = Vec::with_capacity(k);
+    let mut start = 0usize;
+    let mut acc = 0usize;
+    for (i, u) in units.iter().enumerate() {
+        acc += u.byte_len().max(1);
+        if parts.len() + 1 < k && acc >= target && i + 1 < units.len() {
+            parts.push(&units[start..=i]);
+            start = i + 1;
+            acc = 0;
+        }
+    }
+    if start < units.len() {
+        parts.push(&units[start..]);
+    }
+    parts
+}
+
+fn scan_lf_units_all(
+    file: &std::fs::File,
+    is_dos: bool,
+    units: &[crate::large_file::SearchUnit],
+    matcher: &PreparedMatcher<'_>,
+    cancel: &AtomicBool,
+    fallback: &AtomicBool,
+    got_int_main: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>,
+) -> Vec<LineHit> {
+    use crate::large_file::SearchUnit;
+    let mut hits = Vec::new();
+    let mut scratch: Vec<u8> = Vec::new();
+    for (ui, unit) in units.iter().enumerate() {
+        if (ui & 7) == 0 {
+            if let Some((gi, bc)) = got_int_main {
+                if let Some(f) = bc {
+                    // SAFETY: main-thread breakcheck callback.
+                    unsafe { f() };
+                }
+                // SAFETY: `gi` points to `got_int` on main thread.
+                if !gi.is_null() && unsafe { ptr::read_volatile(gi) } {
+                    cancel.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+            if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+        match unit {
+            SearchUnit::FileChunk {
+                first_lnum,
+                byte_start,
+                byte_end,
+                ..
+            } => {
+                let len = (byte_end - byte_start) as usize;
+                if len == 0 {
+                    continue;
+                }
+                if scratch.len() < len {
+                    scratch.resize(len, 0);
+                }
+                let raw = &mut scratch[..len];
+                match crate::large_file::read_at_exact_or_eof(file, raw, *byte_start) {
+                    Some(got) if got == len => {}
+                    _ => {
+                        fallback.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+                match matcher.block_may_match(raw) {
+                    Ok(false) => continue,
+                    Err(()) => {
+                        fallback.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    Ok(true) => {}
+                }
+                let mut pos = 0usize;
+                let mut lnum = *first_lnum;
+                for nl in memchr::memchr_iter(b'\n', raw) {
+                    let mut end = nl;
+                    if is_dos && end > pos && raw[end - 1] == b'\r' {
+                        end -= 1;
+                    }
+                    if let Some(needs_verify) = matcher.match_line(&raw[pos..end]) {
+                        hits.push(LineHit {
+                            lnum,
+                            needs_combining_verify: needs_verify,
+                        });
+                    }
+                    pos = nl + 1;
+                    lnum += 1;
+                }
+                if pos < len {
+                    let mut end = len;
+                    if is_dos && end > pos && raw[end - 1] == b'\r' {
+                        end -= 1;
+                    }
+                    if let Some(needs_verify) = matcher.match_line(&raw[pos..end]) {
+                        hits.push(LineHit {
+                            lnum,
+                            needs_combining_verify: needs_verify,
+                        });
+                    }
+                }
+            }
+            SearchUnit::Owned { first_lnum, lines } => {
+                for (i, line_nul) in lines.iter().enumerate() {
+                    let line = if line_nul.last() == Some(&0) {
+                        &line_nul[..line_nul.len() - 1]
+                    } else {
+                        &line_nul[..]
+                    };
+                    if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
+                        fallback.store(true, Ordering::Relaxed);
+                        return hits;
+                    }
+                    if let Some(needs_verify) = matcher.match_line(line) {
+                        hits.push(LineHit {
+                            lnum: *first_lnum + i as i32,
+                            needs_combining_verify: needs_verify,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    hits
+}
+
+unsafe fn scan_large_file_all(
+    buf: *mut c_void,
+    start_lnum: i32,
+    end_lnum: i32,
+    pat: SimplePattern<'_>,
+    ml: *const MemlineHost,
+    got_int: *const bool,
+    breakcheck: Option<unsafe extern "C-unwind" fn()>,
+) -> ScanOutcome<Vec<LineHit>> {
+    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
+    unsafe {
+        memline::reovim_ml_flush(buf, false, ml);
+    }
+    // SAFETY: `buf` is live on the main thread and dirty line was just flushed.
+    let Some(snap) = (unsafe { crate::large_file::search_snapshot(buf, start_lnum, end_lnum) })
+    else {
+        return ScanOutcome::Fallback;
+    };
+    if snap.units.is_empty() {
+        return ScanOutcome::Done(Vec::new());
+    }
+    let n_workers = worker_count(snap.total_lines, snap.total_bytes, snap.units.len());
+    let matcher = PreparedMatcher::new(pat);
+    let cancel = AtomicBool::new(false);
+    let fallback = AtomicBool::new(false);
+
+    if n_workers == 1 {
+        let hits = scan_lf_units_all(
+            &snap.file,
+            snap.is_dos,
+            &snap.units,
+            &matcher,
+            &cancel,
+            &fallback,
+            Some((got_int, breakcheck)),
+        );
+        if cancel.load(Ordering::Relaxed) {
+            return ScanOutcome::Interrupted;
+        }
+        if fallback.load(Ordering::Relaxed) {
+            return ScanOutcome::Fallback;
+        }
+        return ScanOutcome::Done(hits);
+    }
+
+    let chunks = partition_units(&snap.units, n_workers);
+    let mut results: Vec<Vec<LineHit>> = Vec::with_capacity(chunks.len());
+    std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(chunks.len().saturating_sub(1));
+        for chunk in &chunks[1..] {
+            let f = &snap.file;
+            let dos = snap.is_dos;
+            let m = &matcher;
+            let c = &cancel;
+            let fb = &fallback;
+            handles.push(s.spawn(move || scan_lf_units_all(f, dos, chunk, m, c, fb, None)));
+        }
+        let first = scan_lf_units_all(
+            &snap.file,
+            snap.is_dos,
+            chunks[0],
+            &matcher,
+            &cancel,
+            &fallback,
+            Some((got_int, breakcheck)),
+        );
+        results.push(first);
+        for h in handles {
+            match h.join() {
+                Ok(v) => results.push(v),
+                Err(_) => fallback.store(true, Ordering::Relaxed),
+            }
+        }
+    });
+
+    if cancel.load(Ordering::Relaxed) {
+        return ScanOutcome::Interrupted;
+    }
+    if fallback.load(Ordering::Relaxed) {
+        return ScanOutcome::Fallback;
+    }
+    let total_hits: usize = results.iter().map(Vec::len).sum();
+    let mut merged = Vec::with_capacity(total_hits);
+    for v in results {
+        merged.extend(v);
+    }
+    ScanOutcome::Done(merged)
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn find_large_file_first(
+    buf: *mut c_void,
+    start_lnum: i32,
+    end_lnum: i32,
+    dir: i32,
+    pat: SimplePattern<'_>,
+    ml: *const MemlineHost,
+    got_int: *const bool,
+    breakcheck: Option<unsafe extern "C-unwind" fn()>,
+) -> ScanOutcome<Option<i32>> {
+    use crate::large_file::SearchUnit;
+    // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
+    unsafe {
+        memline::reovim_ml_flush(buf, false, ml);
+    }
+    // SAFETY: `buf` is live on the main thread and dirty line was just flushed.
+    let Some(snap) = (unsafe { crate::large_file::search_snapshot(buf, start_lnum, end_lnum) })
+    else {
+        return ScanOutcome::Fallback;
+    };
+    if snap.units.is_empty() {
+        return ScanOutcome::Done(None);
+    }
+    let forward = dir >= 0;
+    let n_workers = worker_count(snap.total_lines, snap.total_bytes, snap.units.len());
+    let matcher = PreparedMatcher::new(pat);
+    let cancel = AtomicBool::new(false);
+    let fallback = AtomicBool::new(false);
+    let best_unit = AtomicUsize::new(if forward { usize::MAX } else { 0 });
+
+    let scan_range = |base_idx: usize,
+                      slice: &[SearchUnit],
+                      main_ctrl: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>|
+     -> Option<i32> {
+        let len = slice.len();
+        let mut scratch: Vec<u8> = Vec::new();
+        for step in 0..len {
+            let local_i = if forward { step } else { len - 1 - step };
+            let global_i = base_idx + local_i;
+            if (step & 7) == 0 {
+                if let Some((gi, bc)) = main_ctrl {
+                    if let Some(f) = bc {
+                        // SAFETY: main-thread breakcheck callback.
+                        unsafe { f() };
+                    }
+                    // SAFETY: `gi` points to `got_int` on main thread.
+                    if !gi.is_null() && unsafe { ptr::read_volatile(gi) } {
+                        cancel.store(true, Ordering::Relaxed);
+                        return None;
+                    }
+                }
+                if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
+                    return None;
+                }
+            }
+            let cur_best = best_unit.load(Ordering::Relaxed);
+            if forward {
+                if global_i >= cur_best {
+                    return None;
+                }
+            } else if cur_best > 0 && global_i < cur_best {
+                return None;
+            }
+            match &slice[local_i] {
+                SearchUnit::FileChunk {
+                    first_lnum,
+                    byte_start,
+                    byte_end,
+                    ..
+                } => {
+                    let blen = (byte_end - byte_start) as usize;
+                    if blen == 0 {
+                        continue;
+                    }
+                    if scratch.len() < blen {
+                        scratch.resize(blen, 0);
+                    }
+                    let raw = &mut scratch[..blen];
+                    match crate::large_file::read_at_exact_or_eof(&snap.file, raw, *byte_start) {
+                        Some(got) if got == blen => {}
+                        _ => {
+                            fallback.store(true, Ordering::Relaxed);
+                            return None;
+                        }
+                    }
+                    match matcher.block_may_match(raw) {
+                        Ok(false) => continue,
+                        Err(()) => {
+                            fallback.store(true, Ordering::Relaxed);
+                            return None;
+                        }
+                        Ok(true) => {}
+                    }
+                    let mut pos = 0usize;
+                    let mut lnum = *first_lnum;
+                    let mut last_hit: Option<i32> = None;
+                    for nl in memchr::memchr_iter(b'\n', raw) {
+                        let mut end = nl;
+                        if snap.is_dos && end > pos && raw[end - 1] == b'\r' {
+                            end -= 1;
+                        }
+                        if matcher.match_line(&raw[pos..end]).is_some() {
+                            if forward {
+                                best_unit.fetch_min(global_i, Ordering::Relaxed);
+                                return Some(lnum);
+                            }
+                            last_hit = Some(lnum);
+                        }
+                        pos = nl + 1;
+                        lnum += 1;
+                    }
+                    if pos < blen {
+                        let mut end = blen;
+                        if snap.is_dos && end > pos && raw[end - 1] == b'\r' {
+                            end -= 1;
+                        }
+                        if matcher.match_line(&raw[pos..end]).is_some() {
+                            if forward {
+                                best_unit.fetch_min(global_i, Ordering::Relaxed);
+                                return Some(lnum);
+                            }
+                            last_hit = Some(lnum);
+                        }
+                    }
+                    if let Some(hit) = last_hit {
+                        best_unit.fetch_max(global_i + 1, Ordering::Relaxed);
+                        return Some(hit);
+                    }
+                }
+                SearchUnit::Owned { first_lnum, lines } => {
+                    if forward {
+                        for (i, line_nul) in lines.iter().enumerate() {
+                            let line = if line_nul.last() == Some(&0) {
+                                &line_nul[..line_nul.len() - 1]
+                            } else {
+                                &line_nul[..]
+                            };
+                            if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
+                                fallback.store(true, Ordering::Relaxed);
+                                return None;
+                            }
+                            if matcher.match_line(line).is_some() {
+                                best_unit.fetch_min(global_i, Ordering::Relaxed);
+                                return Some(*first_lnum + i as i32);
+                            }
+                        }
+                    } else {
+                        for (i, line_nul) in lines.iter().enumerate().rev() {
+                            let line = if line_nul.last() == Some(&0) {
+                                &line_nul[..line_nul.len() - 1]
+                            } else {
+                                &line_nul[..]
+                            };
+                            if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
+                                fallback.store(true, Ordering::Relaxed);
+                                return None;
+                            }
+                            if matcher.match_line(line).is_some() {
+                                best_unit.fetch_max(global_i + 1, Ordering::Relaxed);
+                                return Some(*first_lnum + i as i32);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    if n_workers == 1 {
+        let hit = scan_range(0, &snap.units, Some((got_int, breakcheck)));
+        if cancel.load(Ordering::Relaxed) {
+            return ScanOutcome::Interrupted;
+        }
+        if fallback.load(Ordering::Relaxed) {
+            return ScanOutcome::Fallback;
+        }
+        return ScanOutcome::Done(hit);
+    }
+
+    let chunks = partition_units(&snap.units, n_workers);
+    let mut base_offsets = Vec::with_capacity(chunks.len());
+    let mut off = 0usize;
+    for ch in &chunks {
+        base_offsets.push(off);
+        off += ch.len();
+    }
+
+    let mut chunk_hits: Vec<Option<i32>> = vec![None; chunks.len()];
+    std::thread::scope(|s| {
+        let main_idx = if forward { 0 } else { chunks.len() - 1 };
+        let mut handles = Vec::with_capacity(chunks.len().saturating_sub(1));
+        for (ci, (&ch, &bo)) in chunks.iter().zip(base_offsets.iter()).enumerate() {
+            if ci == main_idx {
+                continue;
+            }
+            let sr = &scan_range;
+            handles.push((ci, s.spawn(move || sr(bo, ch, None))));
+        }
+        chunk_hits[main_idx] = scan_range(
+            base_offsets[main_idx],
+            chunks[main_idx],
+            Some((got_int, breakcheck)),
+        );
+        for (ci, h) in handles {
+            match h.join() {
+                Ok(res) => chunk_hits[ci] = res,
+                Err(_) => fallback.store(true, Ordering::Relaxed),
+            }
+        }
+    });
+
+    if cancel.load(Ordering::Relaxed) {
+        return ScanOutcome::Interrupted;
+    }
+    if fallback.load(Ordering::Relaxed) {
+        return ScanOutcome::Fallback;
+    }
+    let best = if forward {
+        chunk_hits.into_iter().flatten().min()
+    } else {
+        chunk_hits.into_iter().flatten().max()
+    };
+    ScanOutcome::Done(best)
+}
+
 /// Scans `[start_lnum..=end_lnum]` in parallel with SIMD and returns all matching lines
 /// in strictly ascending `lnum` order.
 ///
@@ -511,6 +966,13 @@ pub unsafe fn scan_matching_lines(
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
 ) -> ScanOutcome<Vec<LineHit>> {
+    // SAFETY: Caller guarantees main-thread ownership of `buf`.
+    if unsafe { crate::large_file::is_active(buf) } {
+        // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
+        return unsafe {
+            scan_large_file_all(buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck)
+        };
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum, ml) })
     else {
@@ -601,6 +1063,13 @@ pub unsafe fn find_first_matching_line(
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
 ) -> ScanOutcome<Option<i32>> {
+    // SAFETY: Caller guarantees main-thread ownership of `buf`.
+    if unsafe { crate::large_file::is_active(buf) } {
+        // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
+        return unsafe {
+            find_large_file_first(buf, start_lnum, end_lnum, dir, pat, ml, got_int, breakcheck)
+        };
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     let Some((blocks, total_bytes)) = (unsafe { collect_blocks(buf, start_lnum, end_lnum, ml) })
     else {

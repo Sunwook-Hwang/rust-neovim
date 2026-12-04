@@ -319,7 +319,11 @@ fn utf8_expected_len(lead: u8) -> usize {
     }
 }
 
-fn read_at_exact_or_eof(file: &File, mut buf: &mut [u8], mut offset: u64) -> Option<usize> {
+pub(crate) fn read_at_exact_or_eof(
+    file: &File,
+    mut buf: &mut [u8],
+    mut offset: u64,
+) -> Option<usize> {
     let mut total = 0usize;
     while !buf.is_empty() {
         match file.read_at(buf, offset) {
@@ -1139,6 +1143,174 @@ impl LargeFileStore {
     fn is_same_file(&self, path: &Path) -> bool {
         std::fs::metadata(path).is_ok_and(|m| m.dev() == self.dev && m.ino() == self.ino)
     }
+
+    /// Builds a read-only search snapshot over 1-based `[start_lnum..=end_lnum]` suitable
+    /// for multi-threaded `pread` + SIMD scanning in `parallel_search`.
+    fn build_search_snapshot(
+        &self,
+        start_lnum: i32,
+        end_lnum: i32,
+    ) -> Option<LargeFileSearchSnapshot> {
+        let hi_limit = end_lnum.min(self.total_lines);
+        if start_lnum < 1 || start_lnum > hi_limit {
+            return Some(LargeFileSearchSnapshot {
+                file: self.file.try_clone().ok()?,
+                is_dos: self.is_dos,
+                units: Vec::new(),
+                total_lines: 0,
+                total_bytes: 0,
+            });
+        }
+        let file = self.file.try_clone().ok()?;
+        let req_start = (start_lnum - 1) as u32;
+        let req_end = hi_limit as u32; // exclusive 0-based
+        let mut units: Vec<SearchUnit> = Vec::with_capacity(64);
+        let mut total_bytes: usize = 0;
+        let mut max_file_end: u64 = 0;
+        let mut cur_line: u32 = 0;
+
+        // Target ~4096 lines (~300-512 KiB) per FileChunk, aligned to `BLOCK_LINES` checkpoints
+        // so chunk boundaries require zero `pread`s.
+        const CHUNK_LINES: u32 = BLOCK_LINES * 64;
+
+        for sp in &self.spans {
+            let sp_len = sp.len();
+            let sp_end = cur_line + sp_len;
+            if sp_end <= req_start {
+                cur_line = sp_end;
+                continue;
+            }
+            if cur_line >= req_end {
+                break;
+            }
+            let sub_lo = req_start.saturating_sub(cur_line);
+            let sub_hi = req_end.min(sp_end) - cur_line;
+            match sp {
+                LineSpan::File {
+                    orig_start,
+                    count,
+                    byte_start,
+                    byte_end,
+                } => {
+                    let span_lo = *orig_start + sub_lo;
+                    let span_hi = *orig_start + sub_hi;
+                    let mut chunk_lo = span_lo;
+                    let mut lnum = (cur_line + sub_lo) as i32 + 1;
+                    while chunk_lo < span_hi {
+                        let next_aligned = ((chunk_lo / CHUNK_LINES) + 1) * CHUNK_LINES;
+                        let chunk_hi = next_aligned.min(span_hi);
+                        let b0 = if chunk_lo == *orig_start && *byte_start != u64::MAX {
+                            *byte_start
+                        } else {
+                            self.orig_line_byte_offset(chunk_lo)?
+                        };
+                        let b1 = if chunk_hi == *orig_start + *count && *byte_end != u64::MAX {
+                            *byte_end
+                        } else {
+                            self.orig_line_byte_offset(chunk_hi)?
+                        };
+                        if b1 < b0 {
+                            return None;
+                        }
+                        if b1 > max_file_end {
+                            max_file_end = b1;
+                        }
+                        let line_count = chunk_hi - chunk_lo;
+                        total_bytes = total_bytes.saturating_add((b1 - b0) as usize);
+                        units.push(SearchUnit::FileChunk {
+                            first_lnum: lnum,
+                            byte_start: b0,
+                            byte_end: b1,
+                        });
+                        lnum += line_count as i32;
+                        chunk_lo = chunk_hi;
+                    }
+                }
+                LineSpan::Owned(vec) => {
+                    let slice = &vec[sub_lo as usize..sub_hi as usize];
+                    let bytes: usize = slice.iter().map(|b| b.len()).sum();
+                    total_bytes = total_bytes.saturating_add(bytes);
+                    units.push(SearchUnit::Owned {
+                        first_lnum: (cur_line + sub_lo) as i32 + 1,
+                        lines: slice.to_vec(),
+                    });
+                }
+            }
+            cur_line = sp_end;
+        }
+
+        if max_file_end > 0 {
+            let actual_len = file.metadata().ok()?.len();
+            if actual_len < max_file_end {
+                return None;
+            }
+        }
+
+        Some(LargeFileSearchSnapshot {
+            file,
+            is_dos: self.is_dos,
+            units,
+            total_lines: hi_limit - start_lnum + 1,
+            total_bytes,
+        })
+    }
+}
+
+pub(crate) enum SearchUnit {
+    FileChunk {
+        first_lnum: i32,
+        byte_start: u64,
+        byte_end: u64,
+    },
+    Owned {
+        first_lnum: i32,
+        lines: Vec<Box<[u8]>>,
+    },
+}
+
+impl SearchUnit {
+    #[inline]
+    pub(crate) fn byte_len(&self) -> usize {
+        match self {
+            Self::FileChunk {
+                byte_start,
+                byte_end,
+                ..
+            } => (byte_end - byte_start) as usize,
+            Self::Owned { lines, .. } => lines.iter().map(|b| b.len()).sum(),
+        }
+    }
+}
+
+pub(crate) struct LargeFileSearchSnapshot {
+    pub(crate) file: File,
+    pub(crate) is_dos: bool,
+    pub(crate) units: Vec<SearchUnit>,
+    pub(crate) total_lines: i32,
+    pub(crate) total_bytes: usize,
+}
+
+/// Builds a `LargeFileSearchSnapshot` for `buf` over 1-based `[start_lnum..=end_lnum]`.
+///
+/// # Safety
+/// Caller must invoke on the main editor thread with live `buf` after flushing any dirty line.
+pub(crate) unsafe fn search_snapshot(
+    buf: *mut c_void,
+    start_lnum: i32,
+    end_lnum: i32,
+) -> Option<LargeFileSearchSnapshot> {
+    if !has_active() || buf.is_null() {
+        return None;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow(|m| {
+        let s = m.get(&(buf as usize))?;
+        if s.fnum != fnum {
+            return None;
+        }
+        s.build_search_snapshot(start_lnum, end_lnum)
+    })
 }
 
 fn make_nul_boxed(bytes: &[u8]) -> Box<[u8]> {
