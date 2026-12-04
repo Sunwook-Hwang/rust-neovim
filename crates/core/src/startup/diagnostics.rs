@@ -1,25 +1,19 @@
 //! Startup help, diagnostics, and the Lua local-config entry point.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::main_retired as host;
+use super::{globals_retired, main_retired as host};
 use crate::{
-    lua::converter::executor::{nlua_init, nlua_pcall},
     os_signal::signal_stop,
     paths::path_tail,
+    upcalls::{nlua_init, nlua_pcall},
+    upcalls_l4_eval::reovim_upcall_l4e_list_version as list_version,
 };
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::c_char;
 use core::ptr;
 
-unsafe extern "C" {
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> c_int;
-}
+use crate::ffi::libc_ext::fprintf;
 
-unsafe extern "C-unwind" {
-    fn list_version();
-    fn lua_getfield(state: *mut c_void, index: i32, key: *const u8);
-    fn lua_pushstring(state: *mut c_void, value: *const u8);
-    fn lua_tolstring(state: *mut c_void, index: i32, length: *mut usize) -> *const u8;
-}
+use crate::ffi::luajit::{lua_getfield, lua_pushstring, lua_tolstring};
 
 pub(super) unsafe fn print_mainerr(msg: *const c_char, arg: *const c_char, detail: *const c_char) {
     unsafe {
@@ -47,20 +41,20 @@ pub(super) unsafe fn mainerr(msg: *const c_char, arg: *const c_char, detail: *co
 pub(super) unsafe fn version() {
     unsafe {
         nlua_init(ptr::null_mut(), 0, -1);
-        host::info_message = true;
+        *(&raw mut globals_retired::info_message).cast::<bool>() = true;
         list_version();
         crate::message::msg_putchar(i32::from(b'\n'));
-        host::msg_didout = false;
+        *(&raw mut globals_retired::msg_didout).cast::<bool>() = false;
     }
 }
 
 pub(super) unsafe fn do_exrc_initialization() {
     unsafe {
-        let state = host::get_global_lstate();
+        let state = host::get_global_lstate().cast::<crate::ffi::luajit::State>();
         debug_assert!(!state.is_null());
         lua_getfield(state, host::LUA_GLOBALSINDEX, c"require".as_ptr().cast());
         lua_pushstring(state, c"vim._core.exrc".as_ptr().cast());
-        if nlua_pcall(state.cast(), 1, 0) != 0 {
+        if nlua_pcall(state, 1, 0) != 0 {
             fprintf(
                 host::c_stderr(),
                 c"%s\n".as_ptr().cast(),

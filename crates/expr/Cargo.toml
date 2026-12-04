@@ -1,0 +1,15 @@
+[package]
+name = "reovim-expr"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+exitfree = ["reovim-state/exitfree", "reovim-value/exitfree"]
+
+[dependencies]
+reovim-base = { path = "../base" }
+reovim-features = { path = "../features" }
+reovim-state = { path = "../state" }
+reovim-text = { path = "../text" }
+reovim-value = { path = "../value" }

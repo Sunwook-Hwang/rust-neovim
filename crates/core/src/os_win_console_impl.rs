@@ -1,4 +1,5 @@
 //! Windows console attachment, terminal detection and saved window state.
+use crate::runtime_rs::uv::legacy;
 use crate::{
     allocation::xfree,
     environment::{reovim_os_getenv, reovim_os_getenv_noalloc},
@@ -51,13 +52,9 @@ unsafe extern "system" {
     ) -> Handle;
     fn SendMessageA(window: Handle, message: u32, what: usize, icon: isize) -> isize;
 }
-unsafe extern "C" {
-    fn _open_osfhandle(handle: isize, flags: i32) -> i32;
-    fn _get_osfhandle(fd: i32) -> isize;
-    fn _close(fd: i32) -> i32;
-    fn uv_tty_set_vterm_state(state: i32);
-    fn snprintf(dst: *mut u8, len: usize, fmt: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
+
+use crate::ffi::libc_ext::{_close, _get_osfhandle, _open_osfhandle};
 unsafe fn device(name: &CStr) -> Handle {
     unsafe {
         // GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
@@ -74,13 +71,11 @@ unsafe fn device(name: &CStr) -> Handle {
         h
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_enable_ctrl_c() {
     unsafe {
         SetConsoleCtrlHandler(None, 0);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_open_conin_fd() -> i32 {
     unsafe {
         let fd = _open_osfhandle(device(c"CONIN$") as isize, 0);
@@ -88,7 +83,6 @@ pub(crate) unsafe extern "C" fn reovim_os_open_conin_fd() -> i32 {
         fd
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_replace_stdin_to_conin() {
     unsafe {
         _close(0);
@@ -96,7 +90,6 @@ pub(crate) unsafe extern "C" fn reovim_os_replace_stdin_to_conin() {
         debug_assert_eq!(fd, 0);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() {
     unsafe {
         let h = device(c"CONOUT$");
@@ -107,7 +100,6 @@ pub(crate) unsafe extern "C" fn reovim_os_replace_stdout_and_stderr_to_conout() 
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_swap_to_hidden_console() {
     unsafe {
         FreeConsole();
@@ -118,13 +110,11 @@ pub(crate) unsafe extern "C" fn reovim_os_swap_to_hidden_console() {
         reovim_os_replace_stdout_and_stderr_to_conout();
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_clear_hwnd() {
     unsafe {
         WINDOW = ptr::null_mut();
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
     unsafe {
         if !WINDOW.is_null() {
@@ -136,7 +126,6 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize) {
     unsafe {
         WINDOW = GetConsoleWindow();
@@ -167,19 +156,16 @@ pub(crate) unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_title_save() {
     unsafe {
         GetConsoleTitleA((&raw mut ORIGINAL_TITLE).cast(), 256);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_title_reset() {
     unsafe {
         SetConsoleTitleA((&raw const ORIGINAL_TITLE).cast());
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(
     term: *mut *const u8,
     out: i32,
@@ -205,7 +191,7 @@ pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(
             .cast();
         }
         if conemu {
-            uv_tty_set_vterm_state(supported);
+            legacy::set_tty_vterm_state(supported);
         }
     }
 }

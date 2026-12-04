@@ -1,10 +1,8 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::{xfree, xmalloc};
-use crate::message::Host as MessageHost;
+use crate::os_shell::argv::escape_text;
 use crate::paths::{after_pathsep, is_pathsep};
 use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
-use crate::text_unicode::escape_text;
-use crate::value::expression::evaluator::reovim_skip_expr;
 use core::{ffi::CStr, ptr};
 
 const CT_ID_CHAR: u32 = 0x20;
@@ -14,15 +12,11 @@ const CT_FNAME_CHAR: u32 = 0x40;
 #[allow(non_upper_case_globals)]
 pub(super) static mut reovim_env_homedir: *mut u8 = ptr::null_mut();
 
-unsafe extern "C" {
-    static reovim_message_core_host: MessageHost;
-}
-
 unsafe fn vim_is_id_c(c: i32) -> bool {
     unsafe {
         reovim_text_chartab(
             c,
-            (*reovim_message_core_host.text).chartab,
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
             CT_ID_CHAR,
             false,
         )
@@ -34,7 +28,7 @@ unsafe fn vim_is_file_c(c: i32) -> bool {
     unsafe {
         reovim_text_chartab(
             c,
-            (*reovim_message_core_host.text).chartab,
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
             CT_FNAME_CHAR,
             true,
         )
@@ -126,10 +120,9 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
         }
         #[cfg(windows)]
         {
-            unsafe extern "C" {
-                static mut p_ssl: i32;
-            }
-            if p_ssl != 0 && !super::strchr(value.text, i32::from(b'\\')).is_null() {
+            if crate::autocmd::retired::p_ssl != 0
+                && !super::strchr(value.text, i32::from(b'\\')).is_null()
+            {
                 value = Value::allocated(crate::allocation::xstrdup(value.text));
                 crate::fileio::reovim_fileio_forward_slash(value.text);
             }
@@ -163,8 +156,7 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
     }
 }
 
-#[unsafe(export_name = "expand_env_esc")]
-pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
+pub unsafe extern "C" fn reovim_expand_env_esc(
     source: *const u8,
     dst: *mut u8,
     capacity: i32,
@@ -185,11 +177,7 @@ pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
             let room = limit - written;
             if src.starts_with(b"`=") {
                 let mut end = src.as_ptr().add(2).cast_mut();
-                reovim_skip_expr(
-                    reovim_message_core_host.evaluator,
-                    &mut end,
-                    ptr::null_mut(),
-                );
+                crate::upcalls_l4_eval::reovim_upcall_l4e_e_skip_expr(&mut end, ptr::null_mut());
                 let consumed = end.offset_from_unsigned(src.as_ptr()) + usize::from(*end == b'`');
                 let copied = consumed.min(room);
                 ptr::copy_nonoverlapping(src.as_ptr(), out, copied);
@@ -224,12 +212,7 @@ pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
     }
 }
 
-#[unsafe(export_name = "expand_env")]
-pub(crate) unsafe extern "C" fn reovim_expand_env(
-    src: *const u8,
-    dst: *mut u8,
-    capacity: i32,
-) -> usize {
+pub unsafe extern "C" fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
     unsafe { reovim_expand_env_esc(src, dst, capacity, false, false, ptr::null()) }
 }
 
@@ -247,20 +230,18 @@ pub(super) unsafe fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *m
 
 const MAXPATHL: i32 = 4096;
 
-#[unsafe(export_name = "expand_env_save_opt")]
 pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mut u8 {
     unsafe { reovim_expand_env_save_opt(src, one, MAXPATHL) }
 }
 
-#[unsafe(export_name = "expand_env_save")]
 pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
     unsafe { reovim_expand_env_save(src, MAXPATHL) }
 }
 
-pub(crate) unsafe fn expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
+pub unsafe fn expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
     unsafe { reovim_expand_env(src, dst, capacity) }
 }
 
-pub(crate) unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
+pub unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
     unsafe { reovim_expand_env_save(src, MAXPATHL) }
 }

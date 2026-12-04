@@ -3,28 +3,39 @@ use super::{channel, loop_state, multiqueue, proc, proc_host, runtime, server, s
 use crate::{
     autocmd::commands as autocmd_commands,
     environment::reovim_env_init,
-    input::os as os_input,
     os_signal::{reovim_signal_init, reovim_signal_teardown},
-    storage::memline::lifecycle as memline_lifecycle,
-    terminal::{reovim_terminal_init, reovim_terminal_teardown},
-    ui,
+    upcalls_l2_storage::reovim_upcall_l2s_ml_close_all,
+    upcalls_l6_grid::{
+        reovim_upcall_l6g_terminal_init as reovim_terminal_init,
+        reovim_upcall_l6g_terminal_teardown as reovim_terminal_teardown,
+    },
 };
 use core::{ffi::c_void, ptr};
 
-unsafe extern "C" {
-    fn timer_teardown();
+use crate::upcalls_l6_ui::reovim_upcall_l6u_c_stop as ui_call_stop;
+use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_stop as ui_client_stop;
 
-    static mut exiting: bool;
-    static mut ui_client_channel_id: u64;
-    static mut ui_client_exit_status: i32;
-    static mut used_stdin: bool;
-    fn ui_client_stop();
-    fn ui_call_stop();
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_timer_teardown as timer_teardown;
+
+#[inline]
+unsafe fn set_exiting(val: bool) {
+    unsafe {
+        *(&raw mut crate::startup::globals_retired::exiting).cast::<bool>() = val;
+    }
+}
+
+#[inline]
+unsafe fn ui_client_channel_id() -> u64 {
+    unsafe { *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>() }
+}
+
+#[inline]
+unsafe fn used_stdin() -> bool {
+    unsafe { *(&raw const crate::startup::globals_retired::used_stdin).cast::<bool>() }
 }
 
 /// # Safety
 /// The three pointers refer to the native main loop, its events field and the resize queue slot.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_event_init(
     main_loop: *mut c_void,
     events: *const *mut c_void,
@@ -34,71 +45,97 @@ pub unsafe extern "C" fn reovim_event_init(
         let host = runtime::native_host();
         loop_state::reovim_event_loop_loop_init(main_loop, ptr::null_mut(), host);
         reovim_env_init();
-        *resize_events =
-            multiqueue::reovim_multiqueue_new_child((*events).cast(), host.allocation).cast();
+        *resize_events = multiqueue::reovim_multiqueue_new_child(
+            (*events).cast(),
+            runtime::runtime_hf::allocation(),
+        )
+        .cast();
         autocmd_commands::init();
         reovim_signal_init();
         channel::reovim_channel_channel_init(channel::native_host());
         reovim_terminal_init();
-        ui::init();
+        crate::upcalls_l6_ui::reovim_upcall_l6u_init();
     }
 }
 
 /// # Safety
 /// The caller owns the main loop and passes its current event queue, possibly null during startup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_event_teardown(
     main_loop: *mut c_void,
     events: *mut c_void,
 ) -> bool {
+    // SAFETY: Exit-time L3 stats dump has no preconditions.
+    unsafe { crate::upcalls_l3::reovim_upcall_l3_dump_exit_stats() };
+    // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
+    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_dump_pum_width_stats() };
+    crate::script::lua_abi::dump_lua_hotpath_stats();
+    // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
+    unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_dump_breakindent_stats() };
+    // SAFETY: Shutdown diagnostics dump is safe to invoke on the main editor thread.
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_dump_userfunc_stats() };
+    crate::value::window::frame::dump_write_copy_stats();
+    // SAFETY: Exit-time L2 highlight stats dump has no preconditions.
+    unsafe { crate::upcalls_l2::reovim_upcall_l2_dump_hl_inspect_stats() };
+    crate::options::dump_set_option_copy_stats();
+    // SAFETY: Exit-time L6 API dispatch stats dump has no preconditions.
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_dump_dispatch_stats() };
+    crate::autocmd::engine::dump_fire_stats();
     unsafe {
         if events.is_null() {
-            os_input::stop();
+            crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
+            multiqueue::drain_item_freelist(runtime::runtime_hf::allocation());
             return true;
         }
         let host = runtime::native_host();
-        multiqueue::reovim_multiqueue_process_events(events.cast(), host.allocation);
+        multiqueue::reovim_multiqueue_process_events(
+            events.cast(),
+            runtime::runtime_hf::allocation(),
+        );
         loop_state::reovim_event_loop_loop_poll_events(main_loop, 0, host);
-        os_input::stop();
+        crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
         server::teardown_native();
         channel::reovim_channel_channel_teardown(channel::native_host());
         proc::reovim_event_proc_proc_teardown(main_loop, proc_host::native_host());
+        crate::runtime_rs::uv::discard_scheduled();
+        crate::runtime_rs::uv::teardown_processes(main_loop);
         timer_teardown();
         reovim_signal_teardown();
         reovim_terminal_teardown();
-        loop_state::reovim_event_loop_loop_close(main_loop, true, host)
+        let closed = loop_state::reovim_event_loop_loop_close(main_loop, true, host);
+        multiqueue::drain_item_freelist(runtime::runtime_hf::allocation());
+        closed
     }
 }
 
 /// # Safety
 /// Called during process exit with valid native event and platform terminal services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_os_exit(
     mut status: i32,
     teardown: unsafe extern "C" fn() -> bool,
     drain_output: unsafe extern "C" fn(),
 ) -> i32 {
     unsafe {
-        exiting = true;
-        if ui_client_channel_id != 0 {
+        set_exiting(true);
+        if ui_client_channel_id() != 0 {
             ui_client_stop();
             if status == 0 {
-                status = ui_client_exit_status;
+                status = *(&raw mut crate::startup::globals_retired::ui_client_exit_status)
+                    .cast::<i32>();
             }
         } else {
-            ui::flush();
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             ui_call_stop();
         }
         if !teardown() && status == 0 {
             status = 1;
         }
         // Teardown can dispatch queued events. Read the live channel again.
-        if ui_client_channel_id != 0 {
+        if ui_client_channel_id() != 0 {
             drain_output();
         } else {
-            memline_lifecycle::close_all(true);
+            reovim_upcall_l2s_ml_close_all(true);
         }
-        if used_stdin {
+        if used_stdin() {
             stream::set_blocking(0, true);
         }
         status

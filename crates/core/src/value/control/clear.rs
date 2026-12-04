@@ -1,28 +1,20 @@
 //! Iterative value release uses the original inline conversion frames and allocator.
 use super::*;
-use crate::value::expression::evaluator::{self, parser::*};
-use crate::viml::{self, Host, Vector};
+use crate::value::expr_types::{
+    ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
+    ConversionValue,
+};
+use crate::viml_vec::{self as viml, Vector};
 use core::mem::MaybeUninit;
 type Stack = Vector<ConversionValue, 8>;
-unsafe extern "C" fn unused_check(_: bool) {}
 
-unsafe fn push(
-    stack: *mut Stack,
-    frame: ConversionValue,
-    allocation: &Host,
-) -> *mut ConversionValue {
+unsafe fn push(stack: *mut Stack, frame: ConversionValue) -> *mut ConversionValue {
     unsafe {
-        viml::push(stack, frame, allocation);
+        viml::push(stack, frame);
         (*stack).items.add((*stack).size - 1)
     }
 }
-unsafe fn dict_frame(
-    stack: *mut Stack,
-    value: *mut Value,
-    location: *mut *mut Dict,
-    copy_id: i32,
-    allocation: &Host,
-) {
+unsafe fn dict_frame(stack: *mut Stack, value: *mut Value, location: *mut *mut Dict, copy_id: i32) {
     unsafe {
         let dict = *location;
         let saved = (*dict).copy_id;
@@ -42,7 +34,6 @@ unsafe fn dict_frame(
                     },
                 },
             },
-            allocation,
         );
         reovim_value_clear_dict_start(value, location, ptr::null(), frame);
     }
@@ -87,13 +78,7 @@ unsafe fn detach_shared(value: *mut Value, copy_id: i32) -> bool {
         detached
     }
 }
-unsafe fn one(
-    h: &ControlHost,
-    stack: *mut Stack,
-    value: *mut Value,
-    copy_id: i32,
-    allocation: &Host,
-) -> bool {
+unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i32) -> bool {
     unsafe {
         // UNKNOWN is an error inside containers; only top-level clear accepts it.
         if (*value).kind != UNKNOWN && clear_scalar(value) {
@@ -102,15 +87,15 @@ unsafe fn one(
         if detach_shared(value, copy_id) {
             return true;
         }
-        let v = &*h.values;
+        let _v = &*h.values();
         match (*value).kind {
             STRING => {
-                (v.free)((*value).data.string.cast());
+                crate::allocation::xfree((*value).data.string.cast());
                 (*value).data.string = ptr::null_mut();
                 (*value).lock = 0;
             }
             BLOB => {
-                reovim_tv_blob_unref(h.values, (*value).data.blob);
+                reovim_tv_blob_unref(h.values(), (*value).data.blob);
                 (*value).data.blob = ptr::null_mut();
                 (*value).lock = 0;
             }
@@ -120,7 +105,7 @@ unsafe fn one(
                     if partial.is_null() {
                         ptr::null_mut()
                     } else {
-                        evaluator::reovim_partial_name(h.evaluator, partial)
+                        crate::upcalls_l4_eval::reovim_upcall_l4e_x_partial_name(partial)
                     }
                 } else {
                     (*value).data.string
@@ -141,14 +126,13 @@ unsafe fn one(
                                 partial: ConversionPartial { stage: 0, partial },
                             },
                         },
-                        allocation,
                     );
                 }
             }
             LIST => {
                 let list = (*value).data.list;
                 if list_len(list) == 0 {
-                    reovim_tv_list_unref(h.values, list);
+                    reovim_tv_list_unref(h.values(), list);
                     (*value).data.list = ptr::null_mut();
                     (*value).lock = 0;
                 } else if (*list).copy_id != copy_id {
@@ -167,7 +151,6 @@ unsafe fn one(
                                 },
                             },
                         },
-                        allocation,
                     );
                     reovim_value_clear_list_start(value, frame);
                 }
@@ -177,11 +160,11 @@ unsafe fn one(
                 if dict_len(*location) == 0 {
                     reovim_value_clear_empty_dict(h, value, location);
                 } else if (**location).copy_id != copy_id {
-                    dict_frame(stack, value, location, copy_id, allocation);
+                    dict_frame(stack, value, location, copy_id);
                 }
             }
             UNKNOWN => {
-                ((*(*h.evaluator).expression).internal_error)(
+                crate::message::retired::msg::internal_error(
                     c"_typval_encode_nothing_convert_one_value()"
                         .as_ptr()
                         .cast(),
@@ -196,7 +179,6 @@ unsafe fn one(
 /// # Safety
 /// Value owns its Native references, and host callbacks/allocator remain live
 /// throughout release. Container graph may contain shared or cyclic references.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_full(
     host: *const ControlHost,
     value: *mut Value,
@@ -206,7 +188,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
             return 1;
         }
         let h = &*host;
-        let copy_id = evaluator::reovim_get_copyID(h.evaluator);
+        let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
         if detach_shared(value, copy_id) {
             return 1;
         }
@@ -227,18 +209,10 @@ pub unsafe extern "C" fn reovim_value_clear_full(
             }
             return 1;
         }
-        let array = &*(*h.values).array;
-        let allocation = Host {
-            mbyte: ptr::null(),
-            malloc: array.alloc,
-            realloc: array.realloc,
-            free: array.free,
-            check: unused_check,
-        };
         let mut storage = MaybeUninit::<Stack>::uninit();
         let stack = storage.as_mut_ptr();
         viml::initialize(stack);
-        let mut ok = one(h, stack, value, copy_id, &allocation);
+        let mut ok = one(h, stack, value, copy_id);
         while ok && (*stack).size != 0 {
             let frame = (*stack).items.add((*stack).size - 1);
             let leaf = match (*frame).kind {
@@ -251,7 +225,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                         continue;
                     }
                     let mut slot = data.slot;
-                    while (*slot).key.is_null() || (*slot).key == (*h.values).removed {
+                    while (*slot).key.is_null() || (*slot).key == (*h.values()).removed() {
                         slot = slot.add(1);
                     }
                     let item = dict_slot_item(slot);
@@ -291,7 +265,6 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                                             },
                                         },
                                     },
-                                    &allocation,
                                 );
                             }
                         }
@@ -303,13 +276,7 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                                     if dict_len(*location) == 0 {
                                         reovim_value_clear_empty_dict(h, ptr::null_mut(), location);
                                     } else if (**location).copy_id != copy_id {
-                                        dict_frame(
-                                            stack,
-                                            ptr::null_mut(),
-                                            location,
-                                            copy_id,
-                                            &allocation,
-                                        );
+                                        dict_frame(stack, ptr::null_mut(), location, copy_id);
                                     }
                                 }
                             }
@@ -335,14 +302,14 @@ pub unsafe extern "C" fn reovim_value_clear_full(
                 _ => unreachable!(),
             };
             // Never retain a frame reference across allocator/callback execution.
-            ok = one(h, stack, leaf, copy_id, &allocation);
+            ok = one(h, stack, leaf, copy_id);
         }
-        viml::destroy(stack, &allocation);
+        viml::destroy(stack);
         i32::from(ok)
     }
 }
 
-pub(crate) unsafe fn tv_clear(value: *mut Value) {
+pub unsafe fn tv_clear(value: *mut Value) {
     let result = unsafe { reovim_value_clear_full(crate::host_tables::value_control(), value) };
     debug_assert_eq!(result, 1);
 }

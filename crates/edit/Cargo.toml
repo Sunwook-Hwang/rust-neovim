@@ -1,0 +1,14 @@
+[package]
+name = "reovim-edit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+
+[dependencies]
+reovim-features = { path = "../features" }
+reovim-command = { path = "../command" }
+reovim-base = { path = "../base" }
+reovim-eval = { path = "../eval" }
+reovim-state = { path = "../state" }

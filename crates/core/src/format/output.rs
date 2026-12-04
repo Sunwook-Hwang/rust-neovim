@@ -1,9 +1,6 @@
 //! Vim formatting owns parsing, argument selection and output placement in Rust.
 //! Native services extract ABI-specific va_list values and format platform floats/pointers.
-use crate::{
-    value::mbyte::MbyteHost,
-    value::{Value, ValueHost, expression::text::TextHost},
-};
+use crate::{text::strings_retired, value::Value};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -15,20 +12,6 @@ pub union Argument {
     pub unsigned: u64,
     pub float: f64,
     pub pointer: *const c_void,
-}
-#[repr(C)]
-pub struct FormatHost {
-    pub text: *const TextHost,
-    pub values: *const ValueHost,
-    pub mbyte: *const MbyteHost,
-    pub read: unsafe extern "C" fn(*mut c_void, i32) -> Argument,
-    pub reset: unsafe extern "C" fn(*mut c_void),
-    pub float_format: unsafe extern "C" fn(*mut u8, usize, *const u8, f64) -> i32,
-    pub pointer_format: unsafe extern "C" fn(*mut u8, usize, *const c_void) -> i32,
-    pub cells: unsafe extern "C" fn(*const u8) -> i32,
-    pub error: unsafe extern "C" fn(i32, i32, *const u8),
-    pub allocation: *const crate::allocation::AllocationHost,
-    pub system_format: unsafe extern "C" fn(*mut u8, usize, *const u8, *mut c_void) -> i32,
 }
 struct Output {
     buffer: *mut u8,
@@ -60,16 +43,14 @@ impl Output {
         }
     }
 }
-struct Arguments<'a> {
-    host: &'a FormatHost,
-    context: *mut c_void,
+struct Arguments {
     types: *mut *const u8,
     index: i32,
     current: i32,
     format: *const u8,
     values: *mut Value,
 }
-impl Arguments<'_> {
+impl Arguments {
     unsafe fn select(&mut self) {
         unsafe {
             if self.current + 1 == self.index {
@@ -78,7 +59,6 @@ impl Arguments<'_> {
                 return;
             }
             let minimum = if self.current >= self.index {
-                (self.host.reset)(self.context);
                 0
             } else {
                 self.current
@@ -86,34 +66,27 @@ impl Arguments<'_> {
             self.current = minimum;
             while self.current < self.index - 1 {
                 if self.types.is_null() || (*self.types.add(self.current as usize)).is_null() {
-                    (self.host.error)(0, self.current, self.format);
+                    strings_retired::format_error(0, self.current, self.format);
                     return;
                 }
-                let kind =
+                let _ =
                     crate::format::reovim_text_format_type(*self.types.add(self.current as usize));
-                if !matches!(kind, -1 | 9) {
-                    (self.host.read)(self.context, kind);
-                }
                 self.current += 1;
             }
             self.current += 1;
             self.index += 1;
         }
     }
-    unsafe fn read(&mut self, kind: i32) -> Argument {
+    unsafe fn read(&mut self, _kind: i32) -> Argument {
         unsafe {
             self.select();
-            (self.host.read)(self.context, kind)
+            Argument { unsigned: 0 }
         }
     }
     unsafe fn number(&mut self, kind: i32) -> i64 {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_nr(
-                    self.host.text,
-                    self.values,
-                    &mut self.index,
-                )
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_nr(self.values, &mut self.index)
             } else {
                 self.read(kind).signed
             }
@@ -122,11 +95,8 @@ impl Arguments<'_> {
     unsafe fn unsigned(&mut self, kind: i32) -> u64 {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_nr(
-                    self.host.text,
-                    self.values,
-                    &mut self.index,
-                ) as u64
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_nr(self.values, &mut self.index)
+                    as u64
             } else {
                 self.read(kind).unsigned
             }
@@ -135,8 +105,7 @@ impl Arguments<'_> {
     unsafe fn string(&mut self, owned: *mut *mut u8) -> *const u8 {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_str(
-                    self.host.text,
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_str(
                     self.values,
                     &mut self.index,
                     owned,
@@ -149,11 +118,7 @@ impl Arguments<'_> {
     unsafe fn pointer(&mut self) -> *const c_void {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_ptr(
-                    self.host.text,
-                    self.values,
-                    &mut self.index,
-                )
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_ptr(self.values, &mut self.index)
             } else {
                 self.read(8).pointer
             }
@@ -162,27 +127,18 @@ impl Arguments<'_> {
     unsafe fn float(&mut self) -> f64 {
         unsafe {
             if !self.values.is_null() {
-                crate::value::expression::text::reovim_tv_float(
-                    self.host.text,
-                    self.values,
-                    &mut self.index,
-                )
+                crate::upcalls_l4_eval::reovim_upcall_l4e_t_tv_float(self.values, &mut self.index)
             } else {
                 self.read(12).float
             }
         }
     }
 }
-unsafe fn unsigned_field(
-    h: &FormatHost,
-    start: *const u8,
-    cursor: *mut *const u8,
-    values: bool,
-) -> Option<usize> {
+unsafe fn unsigned_field(start: *const u8, cursor: *mut *const u8, values: bool) -> Option<usize> {
     unsafe {
         let mut value = 0;
         if crate::format::reovim_text_format_uint(cursor, &mut value, 1048576, values) == 0 {
-            crate::value::expression::text::reovim_format_overflow_error(h.text, start);
+            crate::upcalls_l4_eval::reovim_upcall_l4e_t_fmt_overflow(start);
             None
         } else {
             Some(value as usize)
@@ -220,21 +176,17 @@ unsafe fn remove_byte(buffer: *mut u8, length: &mut usize, index: usize) {
 /// # Safety
 /// Host services, native values and va_list context obey their C contracts.
 /// Destination can be NULL only when capacity is zero. Source strings retain C lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_vsnprintf_typval(
     buffer: *mut u8,
     capacity: usize,
     format: *const u8,
-    context: *mut c_void,
+    _context: *mut c_void,
     values: *mut Value,
-    host: *const FormatHost,
 ) -> i32 {
     unsafe {
-        let h = &*host;
         let mut types = ptr::null_mut();
         let mut positional = 0;
-        if crate::value::expression::text::reovim_parse_fmt_types(
-            h.text,
+        if crate::upcalls_l4_eval::reovim_upcall_l4e_t_parse_fmt_types(
             &mut types,
             &mut positional,
             format,
@@ -250,8 +202,6 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
             available: capacity != 0,
         };
         let mut args = Arguments {
-            host: h,
-            context,
             types,
             index: 1,
             current: 0,
@@ -295,7 +245,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                     look = look.add(1);
                 }
                 if *look == b'$' {
-                    let Some(value) = unsigned_field(h, p, &mut p, typed) else {
+                    let Some(value) = unsigned_field(p, &mut p, typed) else {
                         return false;
                     };
                     position = value as i32;
@@ -320,7 +270,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                     let start = p.add(1);
                     p = p.add(1);
                     if (*p).is_ascii_digit() {
-                        let Some(value) = unsigned_field(h, start, &mut p, typed) else {
+                        let Some(value) = unsigned_field(start, &mut p, typed) else {
                             return false;
                         };
                         args.index = value as i32;
@@ -329,9 +279,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                     let mut value = args.number(0) as i32;
                     if value > 1048576 {
                         if typed {
-                            crate::value::expression::text::reovim_format_overflow_error(
-                                h.text, start,
-                            );
+                            crate::upcalls_l4_eval::reovim_upcall_l4e_t_fmt_overflow(start);
                             return false;
                         }
                         value = 1048576;
@@ -343,7 +291,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                         left = true;
                     }
                 } else if (*p).is_ascii_digit() {
-                    let Some(value) = unsigned_field(h, p, &mut p, typed) else {
+                    let Some(value) = unsigned_field(p, &mut p, typed) else {
                         return false;
                     };
                     width = value;
@@ -352,7 +300,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                     p = p.add(1);
                     specified = true;
                     if (*p).is_ascii_digit() {
-                        let Some(value) = unsigned_field(h, p, &mut p, typed) else {
+                        let Some(value) = unsigned_field(p, &mut p, typed) else {
                             return false;
                         };
                         precision = value;
@@ -360,7 +308,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                         let start = p;
                         p = p.add(1);
                         if (*p).is_ascii_digit() {
-                            let Some(value) = unsigned_field(h, start, &mut p, typed) else {
+                            let Some(value) = unsigned_field(start, &mut p, typed) else {
                                 return false;
                             };
                             args.index = value as i32;
@@ -369,9 +317,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                         let mut value = args.number(0) as i32;
                         if value > 1048576 {
                             if typed {
-                                crate::value::expression::text::reovim_format_overflow_error(
-                                    h.text, start,
-                                );
+                                crate::upcalls_l4_eval::reovim_upcall_l4e_t_fmt_overflow(start);
                                 return false;
                             }
                             value = 1048576;
@@ -444,14 +390,14 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                                     let mut cells = 0usize;
                                     let mut cursor = text;
                                     while *cursor != 0 {
-                                        let cell = (h.cells)(cursor) as usize;
+                                        let cell = strings_retired::format_cells(cursor) as usize;
                                         if specified && cells.wrapping_add(cell) > precision {
                                             break;
                                         }
                                         cells = cells.wrapping_add(cell);
                                         cursor = cursor.add(crate::grapheme::reovim_utfc_ptr2len(
                                             cursor,
-                                            (*h.mbyte).compose,
+                                            crate::value::mbyte::retired::utf_composinglike,
                                         )
                                             as usize);
                                     }
@@ -524,7 +470,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                         }
                         if precision != 0 || sign != 0 {
                             if spec == b'p' {
-                                length += (h.pointer_format)(
+                                length += strings_retired::format_pointer(
                                     temporary.as_mut_ptr().add(length),
                                     temporary.len() - length,
                                     pointer,
@@ -637,7 +583,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                             }
                             fmt[n] = if spec == b'F' { b'f' } else { spec };
                             fmt[n + 1] = 0;
-                            length = (h.float_format)(
+                            length = strings_retired::format_float(
                                 temporary.as_mut_ptr(),
                                 temporary.len(),
                                 fmt.as_ptr(),
@@ -732,7 +678,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                 if left && width > length + zeros {
                     output.padding(b' ', width - length - zeros);
                 }
-                ((*h.values).free)(owned.cast());
+                crate::allocation::xfree(owned.cast());
             }
             true
         })();
@@ -749,38 +695,11 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                 .kind
                     != 0
             {
-                (h.error)(1, 0, format);
+                strings_retired::format_error(1, 0, format);
             }
         }
-        ((*h.values).free)(types.cast());
+        crate::allocation::xfree(types.cast());
         output.length as i32
-    }
-}
-
-/// # Safety
-/// The native va_list context, selected indexes and type pointers are initialized.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_format_select(
-    context: *mut c_void,
-    types: *mut *const u8,
-    index: *mut i32,
-    current: *mut i32,
-    format: *const u8,
-    host: *const FormatHost,
-) {
-    unsafe {
-        let mut arguments = Arguments {
-            host: &*host,
-            context,
-            types,
-            index: *index,
-            current: *current,
-            format,
-            values: ptr::null_mut(),
-        };
-        arguments.select();
-        *index = arguments.index;
-        *current = arguments.current;
     }
 }
 
@@ -790,111 +709,8 @@ pub struct Builder {
     pub capacity: usize,
     pub items: *mut u8,
 }
-/// # Safety
-/// Builder, format and native va_list context are valid and exclusively mutable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_kv_do_printf(
-    builder: *mut Builder,
-    format: *const u8,
-    context: *mut c_void,
-    host: *const FormatHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let remaining = (*builder).capacity - (*builder).size;
-        let destination = if (*builder).items.is_null() {
-            ptr::null_mut()
-        } else {
-            (*builder).items.add((*builder).size)
-        };
-        let mut printed = (h.system_format)(destination, remaining, format, context);
-        if printed < 0 {
-            return -1;
-        }
-        if printed as usize >= remaining {
-            let needed = (*builder)
-                .size
-                .wrapping_add(printed as usize)
-                .wrapping_add(1);
-            if (*builder).capacity < needed {
-                let mut capacity = needed.wrapping_sub(1);
-                for shift in [1, 2, 4, 8, 16] {
-                    capacity |= capacity >> shift;
-                }
-                capacity = capacity.wrapping_add(1);
-                (*builder).capacity = capacity;
-                (*builder).items =
-                    ((*(*h.values).array).realloc)((*builder).items.cast(), capacity).cast();
-            }
-            (h.reset)(context);
-            printed = (h.system_format)(
-                (*builder).items.add((*builder).size),
-                (*builder).capacity - (*builder).size,
-                format,
-                context,
-            );
-            if printed < 0 {
-                return -1;
-            }
-        }
-        (*builder).size += printed as usize;
-        printed
-    }
-}
-/// # Safety
-/// Arena and native argument context obey their ownership and va_list contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_arena_printf(
-    arena: *mut crate::allocation::Arena,
-    format: *const u8,
-    context: *mut c_void,
-    host: *const FormatHost,
-) -> crate::decoration::ApiString {
-    unsafe {
-        let h = &*host;
-        let mut remaining = 0;
-        let mut buffer = ptr::null_mut();
-        if !arena.is_null() {
-            if (*arena).block.is_null() {
-                crate::allocation::reovim_arena_alloc_block(arena, h.allocation);
-            }
-            remaining = (*arena).size - (*arena).position;
-            buffer = (*arena).block.add((*arena).position);
-        }
-        let mut printed = (h.system_format)(buffer, remaining, format, context);
-        if printed < 0 {
-            return crate::decoration::ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            };
-        }
-        if printed as usize >= remaining {
-            buffer = crate::allocation::reovim_arena_alloc(
-                arena,
-                printed as usize + 1,
-                false,
-                h.allocation,
-            )
-            .cast();
-            (h.reset)(context);
-            printed = (h.system_format)(buffer, printed as usize + 1, format, context);
-            if printed < 0 {
-                return crate::decoration::ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                };
-            }
-        } else {
-            (*arena).position += printed as usize + 1;
-        }
-        crate::decoration::ApiString {
-            data: buffer,
-            size: printed as usize,
-        }
-    }
-}
 
-pub(crate) unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
+pub unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
     unsafe {
         let len = bytes.len();
         let remaining = (*builder).capacity.saturating_sub((*builder).size);
@@ -921,7 +737,7 @@ pub(crate) unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
     }
 }
 
-pub(crate) unsafe fn kv_push_fmt(builder: *mut Builder, args: core::fmt::Arguments<'_>) -> i32 {
+pub unsafe fn kv_push_fmt(builder: *mut Builder, args: core::fmt::Arguments<'_>) -> i32 {
     let text = std::fmt::format(args);
     unsafe { kv_push_bytes(builder, text.as_bytes()) }
 }
@@ -930,16 +746,13 @@ pub(crate) unsafe fn arena_push_bytes(
     arena: *mut crate::allocation::Arena,
     bytes: &[u8],
 ) -> crate::decoration::ApiString {
-    unsafe extern "C" {
-        static reovim_allocation_host: crate::allocation::AllocationHost;
-    }
     unsafe {
         let len = bytes.len();
         let buffer = crate::allocation::reovim_arena_alloc(
             arena,
             len + 1,
             false,
-            &raw const reovim_allocation_host,
+            strings_retired::format_allocation_host(),
         )
         .cast::<u8>();
         if len > 0 {
@@ -953,84 +766,10 @@ pub(crate) unsafe fn arena_push_bytes(
     }
 }
 
-pub(crate) unsafe fn arena_push_fmt(
+pub unsafe fn arena_push_fmt(
     arena: *mut crate::allocation::Arena,
     args: core::fmt::Arguments<'_>,
 ) -> crate::decoration::ApiString {
     let text = std::fmt::format(args);
     unsafe { arena_push_bytes(arena, text.as_bytes()) }
 }
-/// # Safety
-/// Buffer has a terminated prefix and obeys the same formatting contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_snprintf_add(
-    buffer: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    context: *mut c_void,
-    host: *const FormatHost,
-) -> i32 {
-    unsafe {
-        let length = CStr::from_ptr(buffer.cast()).count_bytes();
-        reovim_vsnprintf_typval(
-            buffer.add(length),
-            capacity.saturating_sub(length),
-            format,
-            context,
-            ptr::null_mut(),
-            host,
-        )
-    }
-}
-/// # Safety
-/// Output has capacity bytes, and the Native va_list context is initialized.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_snprintf_safelen(
-    buffer: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    context: *mut c_void,
-    host: *const FormatHost,
-) -> usize {
-    unsafe {
-        if capacity == 0 {
-            return 0;
-        }
-        let printed =
-            reovim_vsnprintf_typval(buffer, capacity, format, context, ptr::null_mut(), host);
-        if printed < 0 {
-            *buffer = 0;
-            0
-        } else {
-            (printed as usize).min(capacity - 1)
-        }
-    }
-}
-
-crate::foundations::layout!(
-    reovim_foundations_format_output_layout,
-    Argument {
-        signed,
-        unsigned,
-        float,
-        pointer
-    },
-    FormatHost {
-        text,
-        values,
-        mbyte,
-        read,
-        reset,
-        float_format,
-        pointer_format,
-        cells,
-        error,
-        allocation,
-        system_format
-    },
-    Builder {
-        size,
-        capacity,
-        items
-    }
-);

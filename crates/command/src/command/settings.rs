@@ -1,0 +1,280 @@
+//! Ex filetype, colors, highlighting and unavailable-command controllers.
+use super::ranges::Exarg;
+use crate::{
+    allocation::{reovim_xfree, reovim_xstrdup},
+    completion::reovim_script_get,
+    message::{FormatArg, semsg_fmt, smsg_fmt},
+    text::reovim_text_skipwhite,
+};
+use core::ptr;
+#[repr(C)]
+pub struct SettingHost(pub u8);
+unsafe fn allocation(h: &SettingHost) -> *const crate::allocation::AllocationHost {
+    unsafe { (*(*(*h.range()).lookup()).arguments()).allocation() }
+}
+unsafe fn did_filetype(h: &SettingHost) -> *mut bool {
+    unsafe {
+        (*(*h.range()).buffer())
+            .cast::<u8>()
+            .add(super::ex_docmd_retired::setting_native::DID_FILETYPE_OFFSET)
+            .cast()
+    }
+}
+unsafe fn prefix(p: *const u8, bytes: &[u8]) -> bool {
+    unsafe {
+        for (i, b) in bytes.iter().enumerate() {
+            if *p.add(i) != *b {
+                return false;
+            }
+        }
+        true
+    }
+}
+unsafe fn equals(p: *const u8, bytes: &[u8]) -> bool {
+    unsafe { prefix(p, bytes) && *p.add(bytes.len()) == 0 }
+}
+unsafe fn source(h: &SettingHost, i: usize) {
+    unsafe {
+        super::ex_docmd_retired::source_runtime_vim_lua(
+            *h.files().add(i),
+            super::ex_docmd_retired::setting_native::RUNTIME_FLAGS,
+        );
+    }
+}
+/// # Safety
+/// Exarg and filetype globals remain live across runtime/autocommand callbacks.
+pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const SettingHost) {
+    unsafe {
+        let h = &*host;
+        if *(*e).arg == 0 {
+            let on = c"ON".as_ptr().cast();
+            let off = c"OFF".as_ptr().cast();
+            let dormant = c"(on)".as_ptr().cast();
+            smsg_fmt(
+                0,
+                c"filetype detection:%s  plugin:%s  indent:%s"
+                    .as_ptr()
+                    .cast(),
+                &[
+                    FormatArg::Str(if *h.detect() == 1 { on } else { off }),
+                    FormatArg::Str(if *h.plugin() == 1 {
+                        if *h.detect() == 1 { on } else { dormant }
+                    } else {
+                        off
+                    }),
+                    FormatArg::Str(if *h.indent() == 1 {
+                        if *h.detect() == 1 { on } else { dormant }
+                    } else {
+                        off
+                    }),
+                ],
+            );
+            return;
+        }
+        let mut arg = (*e).arg;
+        let mut plugin = false;
+        let mut indent = false;
+        loop {
+            if prefix(arg, b"plugin") {
+                plugin = true;
+                arg = reovim_text_skipwhite(arg.add(6));
+                continue;
+            }
+            if prefix(arg, b"indent") {
+                indent = true;
+                arg = reovim_text_skipwhite(arg.add(6));
+                continue;
+            }
+            break;
+        }
+        if equals(arg, b"on") || equals(arg, b"detect") {
+            if *arg == b'o' || *h.detect() != 1 {
+                source(h, 0);
+                *h.detect() = 1;
+                if plugin {
+                    source(h, 1);
+                    *h.plugin() = 1;
+                }
+                if indent {
+                    source(h, 2);
+                    *h.indent() = 1;
+                }
+            }
+            if *arg == b'd' {
+                super::ex_docmd_retired::do_doautocmd(
+                    c"filetypedetect BufRead".as_ptr().cast_mut().cast(),
+                    true,
+                    ptr::null_mut(),
+                );
+                crate::value::window::frame::direct::do_modelines(0);
+            }
+        } else if equals(arg, b"off") {
+            if plugin || indent {
+                if plugin {
+                    source(h, 3);
+                    *h.plugin() = 0;
+                }
+                if indent {
+                    source(h, 4);
+                    *h.indent() = 0;
+                }
+            } else {
+                source(h, 5);
+                *h.detect() = 0;
+            }
+        } else {
+            semsg_fmt(
+                c"E475: Invalid argument: %s".as_ptr().cast(),
+                &[FormatArg::Str(arg)],
+            );
+        }
+    }
+}
+/// # Safety
+/// Filetype state is mutable across runtime sourcing; writes retain original ordering.
+pub unsafe extern "C-unwind" fn reovim_filetype_maybe_enable(host: *const SettingHost) {
+    unsafe {
+        let h = &*host;
+        if *h.detect() == -1 {
+            source(h, 0);
+            *h.detect() = 1;
+        }
+    }
+}
+/// # Safety
+/// Plugin/indent state is reread after each runtime callback.
+pub unsafe extern "C-unwind" fn reovim_filetype_plugin_enable(host: *const SettingHost) {
+    unsafe {
+        let h = &*host;
+        if *h.plugin() == -1 {
+            source(h, 1);
+            *h.plugin() = 1;
+        }
+        if *h.indent() == -1 {
+            source(h, 2);
+            *h.indent() = 1;
+        }
+    }
+}
+/// # Safety
+/// Evaluation returns Native-owned strings; error suppression and message services remain live.
+pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *const SettingHost) {
+    unsafe {
+        let h = &*host;
+        if *(*e).arg == 0 {
+            let expr = reovim_xstrdup(c"g:colors_name".as_ptr().cast(), allocation(h));
+            *h.errors_off() += 1;
+            let p = super::ex_docmd_retired::eval_to_string(expr, false, false);
+            *h.errors_off() -= 1;
+            reovim_xfree(expr.cast(), allocation(h));
+            super::ex_docmd_retired::setting_native::kind(c"list_cmd".as_ptr().cast());
+            if !p.is_null() {
+                super::ex_docmd_retired::msg(p, 0);
+                reovim_xfree(p.cast(), allocation(h));
+            } else {
+                super::ex_docmd_retired::msg(c"default".as_ptr().cast(), 0);
+            }
+        } else if super::ex_docmd_retired::load_colors((*e).arg) == 0 {
+            semsg_fmt(
+                c"E185: Cannot find color scheme '%s'".as_ptr().cast(),
+                &[FormatArg::Str((*e).arg)],
+            );
+        }
+    }
+}
+/// # Safety
+/// Exarg strings and Native highlight/message services follow original contracts.
+pub unsafe extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg, host: *const SettingHost) {
+    unsafe {
+        let _h = &*host;
+        if *(*e).arg == 0 && *(*e).cmd.add(2) == b'!' {
+            super::ex_docmd_retired::msg(c"Greetings, Vim user!".as_ptr().cast(), 0);
+        }
+        super::ex_docmd_retired::do_highlight((*e).arg, (*e).forceit != 0, false);
+    }
+}
+/// # Safety
+/// Current buffer is reacquired after option callbacks; filetype flag is not retained across reentry.
+pub unsafe extern "C-unwind" fn reovim_ex_setfiletype(e: *mut Exarg, host: *const SettingHost) {
+    unsafe {
+        let h = &*host;
+        if *did_filetype(h) {
+            return;
+        }
+        let mut arg = (*e).arg;
+        if prefix(arg, b"FALLBACK ") {
+            arg = arg.add(9);
+        }
+        super::ex_docmd_retired::reovim_ex_setting_filetype(arg);
+        if arg != (*e).arg {
+            *did_filetype(h) = false;
+        }
+    }
+}
+/// # Safety
+/// Native highlighting globals and Vim variable callback remain live.
+pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool, host: *const SettingHost) {
+    unsafe {
+        let h = &*host;
+        *h.no_search() = flag;
+        crate::value::expression::evaluator::vars::set_vim_var_nr(
+            *h.ids(),
+            i64::from(!*h.no_search() && *h.search_highlight() != 0),
+        );
+    }
+}
+/// # Safety
+/// Native highlighting and redraw services follow original contracts.
+pub unsafe extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg, host: *const SettingHost) {
+    unsafe {
+        reovim_set_no_hlsearch(true, host);
+        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(*(*host).ids().add(1));
+    }
+}
+/// # Safety
+/// Exarg stores a borrowed translated error string when execution is not skipped.
+pub unsafe extern "C" fn reovim_ex_ni(e: *mut Exarg, _host: *const SettingHost) {
+    unsafe {
+        if (*e).skip == 0 {
+            (*e).errmsg = c"E319: The command is not available in this version"
+                .as_ptr()
+                .cast_mut()
+                .cast();
+        }
+    }
+}
+/// # Safety
+/// Script getter returns Native-owned storage; skipped-script cleanup preserves ownership.
+pub unsafe extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg, host: *const SettingHost) {
+    unsafe {
+        if (*e).skip == 0 {
+            reovim_ex_ni(e, host);
+        } else {
+            let mut len = 0;
+            let h = &*host;
+            reovim_xfree(
+                reovim_script_get(e.cast(), &raw mut len, h.options()).cast(),
+                allocation(h),
+            );
+        }
+    }
+}
+/// # Safety
+/// Exarg stores the Native borrowed translated invalid-command string.
+pub unsafe extern "C" fn reovim_ex_wrongmodifier(e: *mut Exarg, _host: *const SettingHost) {
+    unsafe {
+        (*e).errmsg = c"E476: Invalid command".as_ptr().cast_mut().cast();
+    }
+}
+
+pub(crate) unsafe fn filetype_maybe_enable() {
+    unsafe { reovim_filetype_maybe_enable(crate::host_tables::ex_setting()) }
+}
+
+pub(crate) unsafe fn filetype_plugin_enable() {
+    unsafe { reovim_filetype_plugin_enable(crate::host_tables::ex_setting()) }
+}
+
+pub(crate) unsafe fn set_no_hlsearch(flag: bool) {
+    unsafe { reovim_set_no_hlsearch(flag, crate::host_tables::ex_setting()) }
+}

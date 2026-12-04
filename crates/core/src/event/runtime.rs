@@ -1,128 +1,47 @@
-//! Loop/watchers borrow Native libuv layout metadata and call its primitives.
-use crate::allocation::AllocationHost;
-use core::ffi::c_void;
-#[repr(C)]
-pub struct Host {
-    pub allocation: *const AllocationHost,
-    pub loop_uv: usize,
-    pub loop_events: usize,
-    pub loop_thread_events: usize,
-    pub loop_fast_events: usize,
-    pub children_size: usize,
-    pub children_capacity: usize,
-    pub children_items: usize,
-    pub children_watcher: usize,
-    pub children_kill_timer: usize,
-    pub poll_timer: usize,
-    pub exit_delay_timer: usize,
-    pub async_handle: usize,
-    pub mutex: usize,
-    pub recursive: usize,
-    pub closing: usize,
-    pub uv_data: usize,
-    pub handle_data: usize,
-    pub handle_loop: usize,
-    pub time_uv: usize,
-    pub time_data: usize,
-    pub time_cb: usize,
-    pub time_close_cb: usize,
-    pub time_events: usize,
-    pub time_blockable: usize,
-    pub signal_uv: usize,
-    pub signal_data: usize,
-    pub signal_cb: usize,
-    pub signal_close_cb: usize,
-    pub signal_events: usize,
-    pub signal_number: usize,
-    pub report_hang: unsafe extern "C" fn(*mut c_void),
-    pub run_once: i32,
-    pub run_nowait: i32,
-    pub run_default: i32,
-    pub busy: i32,
-    pub exitfree: bool,
-}
-unsafe extern "C" {
-    static reovim_event_runtime_host: Host;
-    pub(crate) fn uv_loop_init(loop_: *mut c_void) -> i32;
-    pub(crate) fn uv_mutex_init(mutex: *mut c_void) -> i32;
-    pub(crate) fn uv_mutex_lock(mutex: *mut c_void);
-    pub(crate) fn uv_mutex_unlock(mutex: *mut c_void);
-    pub(crate) fn uv_mutex_destroy(mutex: *mut c_void);
-    pub(crate) fn uv_async_init(
-        loop_: *mut c_void,
-        handle: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void),
-    ) -> i32;
-    pub(crate) fn uv_async_send(handle: *mut c_void) -> i32;
-    pub(crate) fn uv_signal_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
-    pub(crate) fn uv_signal_start(
-        handle: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void, i32),
-        signum: i32,
-    ) -> i32;
-    pub(crate) fn uv_signal_stop(handle: *mut c_void) -> i32;
-    pub(crate) fn uv_timer_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
-    pub(crate) fn uv_timer_start(
-        handle: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void),
-        timeout: u64,
-        repeat: u64,
-    ) -> i32;
-    pub(crate) fn uv_timer_stop(handle: *mut c_void) -> i32;
-    pub(crate) fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
-    pub(crate) fn uv_stop(loop_: *mut c_void);
-    pub(crate) fn uv_close(handle: *mut c_void, cb: Option<unsafe extern "C" fn(*mut c_void)>);
-    pub(crate) fn uv_is_closing(handle: *const c_void) -> i32;
-    pub(crate) fn uv_loop_close(loop_: *mut c_void) -> i32;
-    pub(crate) fn uv_walk(
-        loop_: *mut c_void,
-        cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
-        arg: *mut c_void,
-    );
-}
-/// The Native descriptor is immutable and static; callbacks do not cache mutable state.
-pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_event_runtime_host }
-}
-crate::foundations::layout!(
-    reovim_event_runtime_layout,
-    Host {
-        allocation,
-        loop_uv,
-        loop_events,
-        loop_thread_events,
-        loop_fast_events,
-        children_size,
-        children_capacity,
-        children_items,
-        children_watcher,
-        children_kill_timer,
-        poll_timer,
-        exit_delay_timer,
-        async_handle,
-        mutex,
-        recursive,
-        closing,
-        uv_data,
-        handle_data,
-        handle_loop,
-        time_uv,
-        time_data,
-        time_cb,
-        time_close_cb,
-        time_events,
-        time_blockable,
-        signal_uv,
-        signal_data,
-        signal_cb,
-        signal_close_cb,
-        signal_events,
-        signal_number,
-        report_hang,
-        run_once,
-        run_nowait,
-        run_default,
-        busy,
-        exitfree
+//! Editor event loop and watcher metadata.
+pub type Host = u8;
+
+pub const LOOP_EVENTS: usize = 1072;
+pub(crate) const LOOP_THREAD_EVENTS: usize = 1080;
+pub const LOOP_FAST_EVENTS: usize = 1088;
+pub const CHILDREN_SIZE: usize = 1096;
+pub(crate) const CHILDREN_CAPACITY: usize = 1104;
+pub const CHILDREN_ITEMS: usize = 1112;
+pub const CHILDREN_WATCHER: usize = 1120;
+pub(crate) const CHILDREN_KILL_TIMER: usize = 1272;
+pub(crate) const POLL_TIMER: usize = 1424;
+pub(crate) const EXIT_DELAY_TIMER: usize = 1576;
+pub(crate) const ASYNC_HANDLE: usize = 1728;
+pub(crate) const MUTEX: usize = 1856;
+pub(crate) const RECURSIVE: usize = 1920;
+pub(crate) const CLOSING: usize = 1924;
+pub(crate) const TIME_UV: usize = 0;
+pub(crate) const TIME_DATA: usize = 152;
+pub(crate) const TIME_CB: usize = 160;
+pub(crate) const TIME_CLOSE_CB: usize = 168;
+pub const TIME_EVENTS: usize = 176;
+pub(crate) const TIME_BLOCKABLE: usize = 184;
+pub(crate) const SIGNAL_UV: usize = 0;
+pub(crate) const SIGNAL_DATA: usize = 152;
+pub(crate) const SIGNAL_CB: usize = 160;
+pub(crate) const SIGNAL_CLOSE_CB: usize = 168;
+pub(crate) const SIGNAL_EVENTS: usize = 176;
+pub(crate) const RUN_ONCE: i32 = 1;
+pub(crate) const RUN_NOWAIT: i32 = 2;
+pub const RUN_DEFAULT: i32 = 0;
+pub(crate) const BUSY: i32 = -16;
+pub(crate) const EXITFREE: bool = cfg!(feature = "exitfree");
+
+pub mod runtime_hf {
+    use crate::allocation::AllocationHost;
+
+    #[inline(always)]
+    pub fn allocation() -> *const AllocationHost {
+        &raw const crate::foundations::memory_retired::reovim_allocation_host
     }
-);
+}
+
+/// The Native descriptor is immutable and static; callbacks do not cache mutable state.
+pub unsafe fn native_host() -> &'static Host {
+    &super::libuv_proc::retired::reovim_event_runtime_host
+}

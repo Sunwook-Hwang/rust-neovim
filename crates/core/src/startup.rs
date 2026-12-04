@@ -7,11 +7,12 @@ mod config;
 mod diagnostics;
 mod early;
 mod entry;
-mod globals_retired;
-mod main_retired;
+pub use reovim_base::globals_retired;
+pub mod main_retired;
 mod params;
 mod remote;
 mod scan;
+pub mod shutdown;
 mod windows;
 
 pub(crate) use crate::event::lifecycle::leave::getout;
@@ -19,9 +20,7 @@ pub(crate) use crate::event::lifecycle::leave::getout;
 use core::ffi::{c_char, c_int};
 use core::slice;
 
-unsafe extern "C" {
-    fn atoi(text: *const u8) -> c_int;
-}
+use crate::ffi::libc_ext::atoi;
 
 // Preserve the C runtime's behavior for numbers outside the range of an int.
 unsafe fn get_number_arg(text: *const c_char, index: *mut c_int, default: c_int) -> c_int {
@@ -65,12 +64,12 @@ unsafe fn edit_stdin_params(parmp: *mut params::StartupParams) -> bool {
         let p = &*parmp;
         edit_stdin(
             p.had_stdin_file,
-            main_retired::headless_mode,
-            main_retired::embedded_mode,
-            main_retired::stdin_fd,
-            main_retired::exmode_active,
+            *(&raw const globals_retired::headless_mode).cast::<bool>(),
+            *(&raw const globals_retired::embedded_mode).cast::<bool>(),
+            *(&raw const globals_retired::stdin_fd).cast::<c_int>(),
+            *(&raw const globals_retired::exmode_active).cast::<bool>(),
             p.input_istext,
-            main_retired::stdin_isatty,
+            *(&raw const globals_retired::stdin_isatty).cast::<bool>(),
             p.edit_type,
             p.scriptin,
         )
@@ -79,7 +78,7 @@ unsafe fn edit_stdin_params(parmp: *mut params::StartupParams) -> bool {
 
 unsafe fn set_window_layout(diff: bool, layout: c_int) -> c_int {
     if diff && layout == 0 {
-        if unsafe { main_retired::diffopt_horizontal() } {
+        if main_retired::diffopt_horizontal() {
             1
         } else {
             2
@@ -116,9 +115,9 @@ unsafe fn init_startuptime(argc: c_int, argv: *const *const c_char) {
 
 unsafe fn check_and_set_isatty() {
     unsafe {
-        main_retired::stdin_isatty = main_retired::os_isatty(0);
-        main_retired::stdout_isatty = main_retired::os_isatty(1);
-        main_retired::stderr_isatty = main_retired::os_isatty(2);
+        *(&raw mut globals_retired::stdin_isatty).cast::<bool>() = main_retired::os_isatty(0);
+        *(&raw mut globals_retired::stdout_isatty).cast::<bool>() = main_retired::os_isatty(1);
+        *(&raw mut globals_retired::stderr_isatty).cast::<bool>() = main_retired::os_isatty(2);
         main_retired::startup_time_msg(c"window checked".as_ptr());
     }
 }

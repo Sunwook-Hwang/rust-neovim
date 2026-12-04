@@ -1,0 +1,1336 @@
+//! Compile-time signature checks for split-crate downcalls whose declarations live in
+//! `reovim-state` `upcalls_*.rs` and whose definitions live in the sibling crates.
+//!
+//! `check_upcall_same!` puts the declaration and the definition in one array: two different
+//! fn items only unify to a common fn-pointer type when their signatures are identical.
+
+macro_rules! check_upcall_same {
+    ($name:ident, $decl:path, $def:path) => {
+        const _: () = {
+            let _ = [$decl, $def];
+        };
+    };
+}
+
+check_upcall_same!(
+    reovim_upcall_feat_cmp_add_win_cmd_modifiers,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_add_win_cmd_modifiers,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_add_win_cmd_modifiers
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_addstar,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_addstar,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_addstar
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_allbuf_locked,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_allbuf_locked,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_allbuf_locked
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdcomplete_str_to_type,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdcomplete_str_to_type,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdcomplete_str_to_type
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdcomplete_type_to_str,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdcomplete_type_to_str,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdcomplete_type_to_str
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_at_end,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_at_end,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_at_end
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_compl_is_fuzzy
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_compl_pattern,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_compl_pattern,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_compl_pattern
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_fuzzy_complete,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_fuzzy_complete,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_fuzzy_complete
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_overstrike,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_overstrike,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_overstrike
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_paste_str,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_paste_str,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_paste_str
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_pum_active,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_pum_active,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_pum_active
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_pum_display,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_pum_display,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_pum_display
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_screen_cleared,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_screen_cleared,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_screen_cleared
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdline_ui_flush,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdline_ui_flush,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdline_ui_flush
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdpreview_get_bufnr,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdpreview_get_bufnr,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdpreview_get_bufnr
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_cmdpreview_get_ns,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_cmdpreview_get_ns,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_cmdpreview_get_ns
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_commands_array,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_commands_array,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_commands_array
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_compute_cmdrow,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_compute_cmdrow,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_compute_cmdrow
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_curbuf_locked,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_curbuf_locked,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_curbuf_locked
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_did_set_cedit,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_did_set_cedit,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_did_set_cedit
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_do_ucmd,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_do_ucmd,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_do_ucmd
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_ends_excmd,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_ends_excmd,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_ends_excmd
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_escape_text,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_escape_text,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_escape_text
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_expand_cleanup,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_cleanup,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_cleanup
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_expand_cmdline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_cmdline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_cmdline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_expand_generic,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_generic,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_generic
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_expand_init,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_init,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_init
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_expand_one,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_one,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_one
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_expand_user_command_name,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_expand_user_command_name,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_expand_user_command_name
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_cmdcomplete_info,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_cmdcomplete_info,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_cmdcomplete_info
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcmdcomplpat,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdcomplpat,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdcomplpat
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcmdcompltype,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdcompltype,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdcompltype
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcmdline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcmdpos,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdpos,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdpos
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcmdprompt,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdprompt,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdprompt
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcmdscreenpos,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdscreenpos,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdscreenpos
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcmdtype,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcmdtype,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcmdtype
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcompletion,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcompletion,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcompletion
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_getcompletiontype,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_getcompletiontype,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_getcompletiontype
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_setcmdline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_setcmdline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_setcmdline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_setcmdpos,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_setcmdpos,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_setcmdpos
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_f_wildtrigger,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_f_wildtrigger,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_f_wildtrigger
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_find_ucmd,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_find_ucmd,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_find_ucmd
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_free_ucmd,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_free_ucmd,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_free_ucmd
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_get_cmdline_firstc,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_cmdline_firstc,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_cmdline_firstc
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_get_cmdline_info,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_cmdline_info,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_cmdline_info
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_get_list_range,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_list_range,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_list_range
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_get_text_locked_msg,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_text_locked_msg,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_text_locked_msg
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_get_user_command_name,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_user_command_name,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_user_command_name
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_get_user_input,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_get_user_input,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_get_user_input
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_getcmdline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_getcmdline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_getcmdline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_getcmdline_prompt,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_getcmdline_prompt,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_getcmdline_prompt
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_getexline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_getexline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_getexline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_gotocmdline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_gotocmdline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_gotocmdline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_parse_addr_type_arg,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_parse_addr_type_arg,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_parse_addr_type_arg
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_parse_compl_arg,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_parse_compl_arg,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_parse_compl_arg
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_putcmdline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_putcmdline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_putcmdline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_redrawcmd,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_redrawcmd,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_redrawcmd
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_redrawcmdline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_redrawcmdline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_redrawcmdline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_script_get,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_script_get,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_script_get
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_set_cmd_context,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_set_cmd_context,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_set_cmd_context
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_set_context_in_user_cmd,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_set_context_in_user_cmd,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_set_context_in_user_cmd
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_set_context_in_user_cmdarg,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_set_context_in_user_cmdarg,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_set_context_in_user_cmdarg
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_text_locked,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_text_locked,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_text_locked
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_text_locked_msg,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_text_locked_msg,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_text_locked_msg
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_text_or_buf_locked,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_text_or_buf_locked,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_text_or_buf_locked
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_tilde_replace,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_tilde_replace,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_tilde_replace
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_uc_add_command,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_add_command,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_add_command
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_uc_mods,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_mods,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_mods
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_uc_nargs_upper_bound,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_nargs_upper_bound,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_nargs_upper_bound
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_uc_split_args_iter,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_split_args_iter,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_split_args_iter
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_uc_validate_name,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_uc_validate_name,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_uc_validate_name
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_ucmds_ptr,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_ucmds_ptr,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_ucmds_ptr
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_ui_ext_cmdline_block_append,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_ui_ext_cmdline_block_append,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_ui_ext_cmdline_block_append
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_ui_ext_cmdline_block_leave,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_ui_ext_cmdline_block_leave,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_ui_ext_cmdline_block_leave
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_unputcmdline,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_unputcmdline,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_unputcmdline
+);
+check_upcall_same!(
+    reovim_upcall_feat_cmp_vim_strsave_fnameescape,
+    reovim_state::upcalls_features::reovim_upcall_feat_cmp_vim_strsave_fnameescape,
+    reovim_features::upcall_exports::reovim_upcall_feat_cmp_vim_strsave_fnameescape
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_aborted_in_try,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_aborted_in_try,
+    reovim_features::reovim_upcall_feat_ex_aborted_in_try
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_aborting,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_aborting,
+    reovim_features::reovim_upcall_feat_ex_aborting
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_cleanup_conditionals,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_cleanup_conditionals,
+    reovim_features::reovim_upcall_feat_ex_cleanup_conditionals
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_cstack_index,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_cstack_index,
+    reovim_features::reovim_upcall_feat_ex_cstack_index
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_discard_current_exception,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_discard_current_exception,
+    reovim_features::reovim_upcall_feat_ex_discard_current_exception
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_exception_state_clear,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_exception_state_clear,
+    reovim_features::reovim_upcall_feat_ex_exception_state_clear
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_exception_state_restore,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_exception_state_restore,
+    reovim_features::reovim_upcall_feat_ex_exception_state_restore
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_exception_state_save,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_exception_state_save,
+    reovim_features::reovim_upcall_feat_ex_exception_state_save
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_finish_cstack,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_finish_cstack,
+    reovim_features::reovim_upcall_feat_ex_finish_cstack
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_report_make_pending,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_report_make_pending,
+    reovim_features::reovim_upcall_feat_ex_report_make_pending
+);
+check_upcall_same!(
+    reovim_upcall_feat_ex_update_force_abort,
+    reovim_state::upcalls_features::reovim_upcall_feat_ex_update_force_abort,
+    reovim_features::reovim_upcall_feat_ex_update_force_abort
+);
+check_upcall_same!(
+    reovim_upcall_feat_fold_find_wl_entry,
+    reovim_state::upcalls_features::reovim_upcall_feat_fold_find_wl_entry,
+    reovim_features::reovim_upcall_feat_fold_find_wl_entry
+);
+check_upcall_same!(
+    reovim_upcall_feat_fold_has_any_folding,
+    reovim_state::upcalls_features::reovim_upcall_feat_fold_has_any_folding,
+    reovim_features::reovim_upcall_feat_fold_has_any_folding
+);
+check_upcall_same!(
+    reovim_upcall_feat_fold_has_folding,
+    reovim_state::upcalls_features::reovim_upcall_feat_fold_has_folding,
+    reovim_features::reovim_upcall_feat_fold_has_folding
+);
+check_upcall_same!(
+    reovim_upcall_feat_fold_has_folding_win,
+    reovim_state::upcalls_features::reovim_upcall_feat_fold_has_folding_win,
+    reovim_features::reovim_upcall_feat_fold_has_folding_win
+);
+check_upcall_same!(
+    reovim_upcall_feat_fold_method_manual,
+    reovim_state::upcalls_features::reovim_upcall_feat_fold_method_manual,
+    reovim_features::reovim_upcall_feat_fold_method_manual
+);
+check_upcall_same!(
+    reovim_upcall_feat_fold_open_cursor,
+    reovim_state::upcalls_features::reovim_upcall_feat_fold_open_cursor,
+    reovim_features::reovim_upcall_feat_fold_open_cursor
+);
+check_upcall_same!(
+    reovim_upcall_feat_fold_update,
+    reovim_state::upcalls_features::reovim_upcall_feat_fold_update,
+    reovim_features::reovim_upcall_feat_fold_update
+);
+check_upcall_same!(
+    reovim_upcall_feat_fold_update_all,
+    reovim_state::upcalls_features::reovim_upcall_feat_fold_update_all,
+    reovim_features::reovim_upcall_feat_fold_update_all
+);
+#[cfg(unix)]
+check_upcall_same!(
+    reovim_upcall_feat_handle_pty_child_signal,
+    reovim_state::upcalls_features::reovim_upcall_feat_handle_pty_child_signal,
+    reovim_features::reovim_upcall_feat_handle_pty_child_signal
+);
+#[cfg(windows)]
+check_upcall_same!(
+    reovim_upcall_feat_handle_win_pty_connect_complete,
+    reovim_state::upcalls_features::reovim_upcall_feat_handle_win_pty_connect_complete,
+    reovim_features::reovim_upcall_feat_handle_win_pty_connect_complete
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_add,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_add,
+    reovim_features::reovim_upcall_feat_prof_add
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_child_enter,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_child_enter,
+    reovim_features::reovim_upcall_feat_prof_child_enter
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_child_exit,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_child_exit,
+    reovim_features::reovim_upcall_feat_prof_child_exit
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_end,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_end,
+    reovim_features::reovim_upcall_feat_prof_end
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_init,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_init,
+    reovim_features::reovim_upcall_feat_prof_init
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_reset,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_reset,
+    reovim_features::reovim_upcall_feat_prof_reset
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_script_line_end,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_script_line_end,
+    reovim_features::reovim_upcall_feat_prof_script_line_end
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_script_line_start,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_script_line_start,
+    reovim_features::reovim_upcall_feat_prof_script_line_start
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_self,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_self,
+    reovim_features::reovim_upcall_feat_prof_self
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_start,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_start,
+    reovim_features::reovim_upcall_feat_prof_start
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_startup_message,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_startup_message,
+    reovim_features::reovim_upcall_feat_prof_startup_message
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_sub_wait,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_sub_wait,
+    reovim_features::reovim_upcall_feat_prof_sub_wait
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_time_msg,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_time_msg,
+    reovim_features::reovim_upcall_feat_prof_time_msg
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_time_pop,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_time_pop,
+    reovim_features::reovim_upcall_feat_prof_time_pop
+);
+check_upcall_same!(
+    reovim_upcall_feat_prof_time_push,
+    reovim_state::upcalls_features::reovim_upcall_feat_prof_time_push,
+    reovim_features::reovim_upcall_feat_prof_time_push
+);
+check_upcall_same!(
+    reovim_upcall_feat_pty_proc_close,
+    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_close,
+    reovim_features::reovim_upcall_feat_pty_proc_close
+);
+check_upcall_same!(
+    reovim_upcall_feat_pty_proc_close_master,
+    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_close_master,
+    reovim_features::reovim_upcall_feat_pty_proc_close_master
+);
+check_upcall_same!(
+    reovim_upcall_feat_pty_proc_flush_master,
+    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_flush_master,
+    reovim_features::reovim_upcall_feat_pty_proc_flush_master
+);
+check_upcall_same!(
+    reovim_upcall_feat_pty_proc_resize,
+    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_resize,
+    reovim_features::reovim_upcall_feat_pty_proc_resize
+);
+check_upcall_same!(
+    reovim_upcall_feat_pty_proc_resume,
+    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_resume,
+    reovim_features::reovim_upcall_feat_pty_proc_resume
+);
+check_upcall_same!(
+    reovim_upcall_feat_pty_proc_spawn,
+    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_spawn,
+    reovim_features::reovim_upcall_feat_pty_proc_spawn
+);
+check_upcall_same!(
+    reovim_upcall_feat_pty_proc_teardown,
+    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_teardown,
+    reovim_features::reovim_upcall_feat_pty_proc_teardown
+);
+check_upcall_same!(
+    reovim_upcall_feat_pty_proc_tty_name,
+    reovim_state::upcalls_features::reovim_upcall_feat_pty_proc_tty_name,
+    reovim_features::reovim_upcall_feat_pty_proc_tty_name
+);
+check_upcall_same!(
+    reovim_upcall_l2_buf_has_signs,
+    reovim_state::upcalls_l2::reovim_upcall_l2_buf_has_signs,
+    reovim_ui::ui::upcall_exports::reovim_upcall_l2_buf_has_signs
+);
+check_upcall_same!(
+    reovim_upcall_l2_bump_decor_provider_hl_valid,
+    reovim_state::upcalls_l2::reovim_upcall_l2_bump_decor_provider_hl_valid,
+    reovim_display::upcall_exports::reovim_upcall_l2_bump_decor_provider_hl_valid
+);
+check_upcall_same!(
+    reovim_upcall_l2_clear_virttext,
+    reovim_state::upcalls_l2::reovim_upcall_l2_clear_virttext,
+    reovim_display::upcall_exports::reovim_upcall_l2_clear_virttext
+);
+check_upcall_same!(
+    reovim_upcall_l2_decor_conceal_line,
+    reovim_state::upcalls_l2::reovim_upcall_l2_decor_conceal_line,
+    reovim_display::upcall_exports::reovim_upcall_l2_decor_conceal_line
+);
+check_upcall_same!(
+    reovim_upcall_l2_diff_buf_add,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diff_buf_add,
+    reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_add
+);
+check_upcall_same!(
+    reovim_upcall_l2_diff_buf_adjust,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diff_buf_adjust,
+    reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_adjust
+);
+check_upcall_same!(
+    reovim_upcall_l2_diff_buf_delete,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diff_buf_delete,
+    reovim_display::upcall_exports::reovim_upcall_l2_diff_buf_delete
+);
+check_upcall_same!(
+    reovim_upcall_l2_diff_clear,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diff_clear,
+    reovim_display::upcall_exports::reovim_upcall_l2_diff_clear
+);
+check_upcall_same!(
+    reovim_upcall_l2_diff_mode_buf,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diff_mode_buf,
+    reovim_display::upcall_exports::reovim_upcall_l2_diff_mode_buf
+);
+check_upcall_same!(
+    reovim_upcall_l2_diff_win_options,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diff_win_options,
+    reovim_display::upcall_exports::reovim_upcall_l2_diff_win_options
+);
+check_upcall_same!(
+    reovim_upcall_l2_diffanchors_changed,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diffanchors_changed,
+    reovim_display::upcall_exports::reovim_upcall_l2_diffanchors_changed
+);
+check_upcall_same!(
+    reovim_upcall_l2_diffopt_changed,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diffopt_changed,
+    reovim_display::upcall_exports::reovim_upcall_l2_diffopt_changed
+);
+check_upcall_same!(
+    reovim_upcall_l2_diffopt_closeoff,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diffopt_closeoff,
+    reovim_display::upcall_exports::reovim_upcall_l2_diffopt_closeoff
+);
+check_upcall_same!(
+    reovim_upcall_l2_diffopt_hiddenoff,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diffopt_hiddenoff,
+    reovim_display::upcall_exports::reovim_upcall_l2_diffopt_hiddenoff
+);
+check_upcall_same!(
+    reovim_upcall_l2_diffopt_horizontal,
+    reovim_state::upcalls_l2::reovim_upcall_l2_diffopt_horizontal,
+    reovim_display::upcall_exports::reovim_upcall_l2_diffopt_horizontal
+);
+check_upcall_same!(
+    reovim_upcall_l2_dump_hl_inspect_stats,
+    reovim_state::upcalls_l2::reovim_upcall_l2_dump_hl_inspect_stats,
+    reovim_display::upcall_exports::reovim_upcall_l2_dump_hl_inspect_stats
+);
+check_upcall_same!(
+    reovim_upcall_l2_extmark_clear,
+    reovim_state::upcalls_l2::reovim_upcall_l2_extmark_clear,
+    reovim_display::upcall_exports::reovim_upcall_l2_extmark_clear
+);
+check_upcall_same!(
+    reovim_upcall_l2_extmark_free_all,
+    reovim_state::upcalls_l2::reovim_upcall_l2_extmark_free_all,
+    reovim_display::upcall_exports::reovim_upcall_l2_extmark_free_all
+);
+check_upcall_same!(
+    reovim_upcall_l2_extmark_splice_cols,
+    reovim_state::upcalls_l2::reovim_upcall_l2_extmark_splice_cols,
+    reovim_display::upcall_exports::reovim_upcall_l2_extmark_splice_cols
+);
+check_upcall_same!(
+    reovim_upcall_l2_get_buffer_signs,
+    reovim_state::upcalls_l2::reovim_upcall_l2_get_buffer_signs,
+    reovim_ui::ui::upcall_exports::reovim_upcall_l2_get_buffer_signs
+);
+check_upcall_same!(
+    reovim_upcall_l2_get_highlight_name,
+    reovim_state::upcalls_l2::reovim_upcall_l2_get_highlight_name,
+    reovim_display::upcall_exports::reovim_upcall_l2_get_highlight_name
+);
+check_upcall_same!(
+    reovim_upcall_l2_get_shada_parameter,
+    reovim_state::upcalls_l2::reovim_upcall_l2_get_shada_parameter,
+    reovim_runtime::runtime_rs::upcall_exports_l8::reovim_upcall_l2_get_shada_parameter
+);
+check_upcall_same!(
+    reovim_upcall_l2_group_syn_id2attr,
+    reovim_state::upcalls_l2::reovim_upcall_l2_group_syn_id2attr,
+    reovim_display::upcall_exports::reovim_upcall_l2_group_syn_id2attr
+);
+check_upcall_same!(
+    reovim_upcall_l2_highlight_changed,
+    reovim_state::upcalls_l2::reovim_upcall_l2_highlight_changed,
+    reovim_display::upcall_exports::reovim_upcall_l2_highlight_changed
+);
+check_upcall_same!(
+    reovim_upcall_l2_hl_combine_attr,
+    reovim_state::upcalls_l2::reovim_upcall_l2_hl_combine_attr,
+    reovim_display::upcall_exports::reovim_upcall_l2_hl_combine_attr
+);
+check_upcall_same!(
+    reovim_upcall_l2_hl_invalidate_blends,
+    reovim_state::upcalls_l2::reovim_upcall_l2_hl_invalidate_blends,
+    reovim_display::upcall_exports::reovim_upcall_l2_hl_invalidate_blends
+);
+check_upcall_same!(
+    reovim_upcall_l2_init_highlight,
+    reovim_state::upcalls_l2::reovim_upcall_l2_init_highlight,
+    reovim_display::upcall_exports::reovim_upcall_l2_init_highlight
+);
+check_upcall_same!(
+    reovim_upcall_l2_ns_hl_def,
+    reovim_state::upcalls_l2::reovim_upcall_l2_ns_hl_def,
+    reovim_display::upcall_exports::reovim_upcall_l2_ns_hl_def
+);
+check_upcall_same!(
+    reovim_upcall_l2_shada_write_file,
+    reovim_state::upcalls_l2::reovim_upcall_l2_shada_write_file,
+    reovim_runtime::runtime_rs::upcall_exports_l8::reovim_upcall_l2_shada_write_file
+);
+check_upcall_same!(
+    reovim_upcall_l2_sign_set_context_in_sign_cmd,
+    reovim_state::upcalls_l2::reovim_upcall_l2_sign_set_context_in_sign_cmd,
+    reovim_ui::ui::upcall_exports::reovim_upcall_l2_sign_set_context_in_sign_cmd
+);
+check_upcall_same!(
+    reovim_upcall_l2_syn_check_group,
+    reovim_state::upcalls_l2::reovim_upcall_l2_syn_check_group,
+    reovim_display::upcall_exports::reovim_upcall_l2_syn_check_group
+);
+check_upcall_same!(
+    reovim_upcall_l3_match_clear_matches,
+    reovim_state::upcalls_l3::reovim_upcall_l3_match_clear_matches,
+    reovim_ui::ui::upcall_exports::reovim_upcall_l3_match_clear_matches
+);
+check_upcall_same!(
+    reovim_upcall_l3_reset_expand_highlight,
+    reovim_state::upcalls_l3::reovim_upcall_l3_reset_expand_highlight,
+    reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_expand_highlight
+);
+check_upcall_same!(
+    reovim_upcall_l3_reset_synblock,
+    reovim_state::upcalls_l3::reovim_upcall_l3_reset_synblock,
+    reovim_ui::ui::upcall_exports::reovim_upcall_l3_reset_synblock
+);
+check_upcall_same!(
+    reovim_upcall_l3_syn_get_foldlevel,
+    reovim_state::upcalls_l3::reovim_upcall_l3_syn_get_foldlevel,
+    reovim_ui::ui::upcall_exports::reovim_upcall_l3_syn_get_foldlevel
+);
+check_upcall_same!(
+    reovim_upcall_l3_syntax_clear,
+    reovim_state::upcalls_l3::reovim_upcall_l3_syntax_clear,
+    reovim_ui::ui::upcall_exports::reovim_upcall_l3_syntax_clear
+);
+check_upcall_same!(
+    reovim_upcall_l4e_aborting,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_aborting,
+    reovim_features::reovim_upcall_l4e_aborting
+);
+check_upcall_same!(
+    reovim_upcall_l4e_cause_errthrow,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cause_errthrow,
+    reovim_features::reovim_upcall_l4e_cause_errthrow
+);
+check_upcall_same!(
+    reovim_upcall_l4e_check_opt_wim,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_check_opt_wim,
+    reovim_features::upcall_exports::reovim_upcall_l4e_check_opt_wim
+);
+check_upcall_same!(
+    reovim_upcall_l4e_cmdline_edit_key,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_edit_key,
+    reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_edit_key
+);
+check_upcall_same!(
+    reovim_upcall_l4e_cmdline_fuzzy_complete,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_fuzzy_complete,
+    reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_fuzzy_complete
+);
+check_upcall_same!(
+    reovim_upcall_l4e_cmdline_init,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_init,
+    reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_init
+);
+check_upcall_same!(
+    reovim_upcall_l4e_cmdline_last_prompt_id,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_cmdline_last_prompt_id,
+    reovim_features::upcall_exports::reovim_upcall_l4e_cmdline_last_prompt_id
+);
+check_upcall_same!(
+    reovim_upcall_l4e_compl_use_pum,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_compl_use_pum,
+    reovim_features::upcall_exports::reovim_upcall_l4e_compl_use_pum
+);
+check_upcall_same!(
+    reovim_upcall_l4e_compute_cmdrow,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_compute_cmdrow,
+    reovim_features::upcall_exports::reovim_upcall_l4e_compute_cmdrow
+);
+check_upcall_same!(
+    reovim_upcall_l4e_curbuf_locked,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_curbuf_locked,
+    reovim_features::upcall_exports::reovim_upcall_l4e_curbuf_locked
+);
+check_upcall_same!(
+    reovim_upcall_l4e_do_in_runtimepath,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_do_in_runtimepath,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_do_in_runtimepath
+);
+check_upcall_same!(
+    reovim_upcall_l4e_do_source,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_do_source,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_do_source
+);
+check_upcall_same!(
+    reovim_upcall_l4e_ends_excmd,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_ends_excmd,
+    reovim_features::upcall_exports::reovim_upcall_l4e_ends_excmd
+);
+check_upcall_same!(
+    reovim_upcall_l4e_enter_cleanup,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup,
+    reovim_features::reovim_upcall_l4e_enter_cleanup
+);
+check_upcall_same!(
+    reovim_upcall_l4e_estack_init,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_init,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_init
+);
+check_upcall_same!(
+    reovim_upcall_l4e_estack_pop,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_pop,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_pop
+);
+check_upcall_same!(
+    reovim_upcall_l4e_estack_push,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_push,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_push
+);
+check_upcall_same!(
+    reovim_upcall_l4e_estack_sfile,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_estack_sfile
+);
+check_upcall_same!(
+    reovim_upcall_l4e_ex_comclear,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_ex_comclear,
+    reovim_features::upcall_exports::reovim_upcall_l4e_ex_comclear
+);
+check_upcall_same!(
+    reovim_upcall_l4e_expand_cleanup,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_cleanup,
+    reovim_features::upcall_exports::reovim_upcall_l4e_expand_cleanup
+);
+check_upcall_same!(
+    reovim_upcall_l4e_expand_generic,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_generic,
+    reovim_features::upcall_exports::reovim_upcall_l4e_expand_generic
+);
+check_upcall_same!(
+    reovim_upcall_l4e_expand_init,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_init,
+    reovim_features::upcall_exports::reovim_upcall_l4e_expand_init
+);
+check_upcall_same!(
+    reovim_upcall_l4e_expand_one,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_one,
+    reovim_features::upcall_exports::reovim_upcall_l4e_expand_one
+);
+check_upcall_same!(
+    reovim_upcall_l4e_expand_packadd_dir,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_packadd_dir,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_expand_packadd_dir
+);
+check_upcall_same!(
+    reovim_upcall_l4e_expand_rt_dir,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_rt_dir,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_expand_rt_dir
+);
+check_upcall_same!(
+    reovim_upcall_l4e_expand_runtime_cmd,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_expand_runtime_cmd,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_expand_runtime_cmd
+);
+check_upcall_same!(
+    reovim_upcall_l4e_get_list_range,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_get_list_range,
+    reovim_features::upcall_exports::reovim_upcall_l4e_get_list_range
+);
+check_upcall_same!(
+    reovim_upcall_l4e_globpath,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_globpath,
+    reovim_features::upcall_exports::reovim_upcall_l4e_globpath
+);
+check_upcall_same!(
+    reovim_upcall_l4e_gotocmdline,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_gotocmdline,
+    reovim_features::upcall_exports::reovim_upcall_l4e_gotocmdline
+);
+check_upcall_same!(
+    reovim_upcall_l4e_init_incsearch,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_init_incsearch,
+    reovim_features::upcall_exports::reovim_upcall_l4e_init_incsearch
+);
+check_upcall_same!(
+    reovim_upcall_l4e_is_in_cmdwin,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_is_in_cmdwin,
+    reovim_features::upcall_exports::reovim_upcall_l4e_is_in_cmdwin
+);
+check_upcall_same!(
+    reovim_upcall_l4e_leave_cleanup,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup,
+    reovim_features::reovim_upcall_l4e_leave_cleanup
+);
+check_upcall_same!(
+    reovim_upcall_l4e_list_version,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_list_version,
+    reovim_eval::upcall_exports::reovim_upcall_l4e_list_version
+);
+check_upcall_same!(
+    reovim_upcall_l4e_load_plugins,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_load_plugins,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_load_plugins
+);
+check_upcall_same!(
+    reovim_upcall_l4e_min_vim_version,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version,
+    reovim_eval::upcall_exports::reovim_upcall_l4e_min_vim_version
+);
+check_upcall_same!(
+    reovim_upcall_l4e_prof_child_enter,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_prof_child_enter,
+    reovim_features::reovim_upcall_l4e_prof_child_enter
+);
+check_upcall_same!(
+    reovim_upcall_l4e_prof_child_exit,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_prof_child_exit,
+    reovim_features::reovim_upcall_l4e_prof_child_exit
+);
+check_upcall_same!(
+    reovim_upcall_l4e_profile_divide,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_divide,
+    reovim_features::reovim_upcall_l4e_profile_divide
+);
+check_upcall_same!(
+    reovim_upcall_l4e_profile_dump,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_dump,
+    reovim_features::reovim_upcall_l4e_profile_dump
+);
+check_upcall_same!(
+    reovim_upcall_l4e_profile_msg,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_msg,
+    reovim_features::reovim_upcall_l4e_profile_msg
+);
+check_upcall_same!(
+    reovim_upcall_l4e_profile_passed_limit,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit,
+    reovim_features::reovim_upcall_l4e_profile_passed_limit
+);
+check_upcall_same!(
+    reovim_upcall_l4e_profile_passed_limit_clk,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit_clk,
+    reovim_features::reovim_upcall_l4e_profile_passed_limit_clk
+);
+check_upcall_same!(
+    reovim_upcall_l4e_profile_setlimit,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_profile_setlimit,
+    reovim_features::reovim_upcall_l4e_profile_setlimit
+);
+check_upcall_same!(
+    reovim_upcall_l4e_runtime_init,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_runtime_init,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_runtime_init
+);
+check_upcall_same!(
+    reovim_upcall_l4e_runtimepath_default,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_runtimepath_default,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_runtimepath_default
+);
+check_upcall_same!(
+    reovim_upcall_l4e_set_ctx_runtime_cmd,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_runtime_cmd,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_set_ctx_runtime_cmd
+);
+check_upcall_same!(
+    reovim_upcall_l4e_set_ctx_wildcard,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_set_ctx_wildcard,
+    reovim_features::upcall_exports::reovim_upcall_l4e_set_ctx_wildcard
+);
+check_upcall_same!(
+    reovim_upcall_l4e_should_abort,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_should_abort,
+    reovim_features::reovim_upcall_l4e_should_abort
+);
+check_upcall_same!(
+    reovim_upcall_l4e_source_runtime_vim_lua,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua,
+    reovim_runtime::upcall_exports::reovim_upcall_l4e_source_runtime_vim_lua
+);
+check_upcall_same!(
+    reovim_upcall_l4e_text_locked,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_text_locked,
+    reovim_features::upcall_exports::reovim_upcall_l4e_text_locked
+);
+check_upcall_same!(
+    reovim_upcall_l4e_text_locked_msg,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_text_locked_msg,
+    reovim_features::upcall_exports::reovim_upcall_l4e_text_locked_msg
+);
+check_upcall_same!(
+    reovim_upcall_l4e_text_or_buf_locked,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_text_or_buf_locked,
+    reovim_features::upcall_exports::reovim_upcall_l4e_text_or_buf_locked
+);
+check_upcall_same!(
+    reovim_upcall_l4e_time_finish,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_time_finish,
+    reovim_features::reovim_upcall_l4e_time_finish
+);
+check_upcall_same!(
+    reovim_upcall_l4e_time_init,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_time_init,
+    reovim_features::reovim_upcall_l4e_time_init
+);
+check_upcall_same!(
+    reovim_upcall_l4e_time_msg,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_time_msg,
+    reovim_features::reovim_upcall_l4e_time_msg
+);
+check_upcall_same!(
+    reovim_upcall_l4e_time_start,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_time_start,
+    reovim_features::reovim_upcall_l4e_time_start
+);
+check_upcall_same!(
+    reovim_upcall_l4e_uc_clear,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_uc_clear,
+    reovim_features::upcall_exports::reovim_upcall_l4e_uc_clear
+);
+check_upcall_same!(
+    reovim_upcall_l4e_ui_ext_cmdline_hide,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_ui_ext_cmdline_hide,
+    reovim_features::upcall_exports::reovim_upcall_l4e_ui_ext_cmdline_hide
+);
+check_upcall_same!(
+    reovim_upcall_l4e_viml_destroy,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_viml_destroy,
+    reovim_eval::upcall_exports::reovim_upcall_l4e_viml_destroy
+);
+check_upcall_same!(
+    reovim_upcall_l4e_viml_free_ast,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_viml_free_ast,
+    reovim_eval::upcall_exports::reovim_upcall_l4e_viml_free_ast
+);
+check_upcall_same!(
+    reovim_upcall_l4e_viml_init_simple,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_viml_init_simple,
+    reovim_eval::upcall_exports::reovim_upcall_l4e_viml_init_simple
+);
+check_upcall_same!(
+    reovim_upcall_l4e_viml_parse,
+    reovim_state::upcalls_l4_eval::reovim_upcall_l4e_viml_parse,
+    reovim_eval::upcall_exports::reovim_upcall_l4e_viml_parse
+);
+check_upcall_same!(
+    reovim_upcall_rt_autoload_name,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_autoload_name,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_autoload_name
+);
+check_upcall_same!(
+    reovim_upcall_rt_cmd_source_buffer,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_cmd_source_buffer,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_cmd_source_buffer
+);
+check_upcall_same!(
+    reovim_upcall_rt_did_set_runtimepackpath,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_did_set_runtimepackpath,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_did_set_runtimepackpath
+);
+check_upcall_same!(
+    reovim_upcall_rt_do_finish,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_do_finish,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_do_finish
+);
+check_upcall_same!(
+    reovim_upcall_rt_do_in_path,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_do_in_path,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_do_in_path
+);
+check_upcall_same!(
+    reovim_upcall_rt_do_source,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_do_source,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_do_source
+);
+check_upcall_same!(
+    reovim_upcall_rt_do_source_str,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_do_source_str,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_do_source_str
+);
+check_upcall_same!(
+    reovim_upcall_rt_estack_pop,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_estack_pop,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_estack_pop
+);
+check_upcall_same!(
+    reovim_upcall_rt_estack_push,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_estack_push,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_estack_push
+);
+check_upcall_same!(
+    reovim_upcall_rt_estack_push_ufunc,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_estack_push_ufunc,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_estack_push_ufunc
+);
+check_upcall_same!(
+    reovim_upcall_rt_estack_sfile,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_estack_sfile,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_estack_sfile
+);
+check_upcall_same!(
+    reovim_upcall_rt_ex_finish,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_finish,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_finish
+);
+check_upcall_same!(
+    reovim_upcall_rt_ex_options,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_options,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_options
+);
+check_upcall_same!(
+    reovim_upcall_rt_ex_packadd,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_packadd,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_packadd
+);
+check_upcall_same!(
+    reovim_upcall_rt_ex_packloadall,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_packloadall,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_packloadall
+);
+check_upcall_same!(
+    reovim_upcall_rt_ex_runtime,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_runtime,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_runtime
+);
+check_upcall_same!(
+    reovim_upcall_rt_ex_scriptencoding,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_scriptencoding,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_scriptencoding
+);
+check_upcall_same!(
+    reovim_upcall_rt_ex_scriptnames,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_scriptnames,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_scriptnames
+);
+check_upcall_same!(
+    reovim_upcall_rt_ex_source,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_ex_source,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_ex_source
+);
+check_upcall_same!(
+    reovim_upcall_rt_f_getscriptinfo,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_f_getscriptinfo,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_f_getscriptinfo
+);
+check_upcall_same!(
+    reovim_upcall_rt_f_getstacktrace,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_f_getstacktrace,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_f_getstacktrace
+);
+check_upcall_same!(
+    reovim_upcall_rt_find_script_by_name,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_find_script_by_name,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_find_script_by_name
+);
+check_upcall_same!(
+    reovim_upcall_rt_free_autoload_scriptnames,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_free_autoload_scriptnames,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_free_autoload_scriptnames
+);
+check_upcall_same!(
+    reovim_upcall_rt_free_scriptnames,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_free_scriptnames,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_free_scriptnames
+);
+check_upcall_same!(
+    reovim_upcall_rt_get_lib_dir,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_get_lib_dir,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_get_lib_dir
+);
+check_upcall_same!(
+    reovim_upcall_rt_get_scriptname,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_get_scriptname,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_get_scriptname
+);
+check_upcall_same!(
+    reovim_upcall_rt_get_sourced_lnum,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_get_sourced_lnum,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_get_sourced_lnum
+);
+check_upcall_same!(
+    reovim_upcall_rt_getsourceline,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_getsourceline,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_getsourceline
+);
+check_upcall_same!(
+    reovim_upcall_rt_new_script_item,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_new_script_item,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_new_script_item
+);
+check_upcall_same!(
+    reovim_upcall_rt_rtp_generation,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_rtp_generation,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_rtp_generation
+);
+check_upcall_same!(
+    reovim_upcall_rt_runtime_get_named,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_runtime_get_named,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_runtime_get_named
+);
+check_upcall_same!(
+    reovim_upcall_rt_runtime_get_named_thread,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_runtime_get_named_thread,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_runtime_get_named_thread
+);
+check_upcall_same!(
+    reovim_upcall_rt_runtime_inspect,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_runtime_inspect,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_runtime_inspect
+);
+check_upcall_same!(
+    reovim_upcall_rt_script_autoload,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_script_autoload,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_script_autoload
+);
+check_upcall_same!(
+    reovim_upcall_rt_script_is_lua,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_script_is_lua,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_script_is_lua
+);
+check_upcall_same!(
+    reovim_upcall_rt_search_path_validate,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_search_path_validate,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_search_path_validate
+);
+check_upcall_same!(
+    reovim_upcall_rt_source_breakpoint,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_source_breakpoint,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_source_breakpoint
+);
+check_upcall_same!(
+    reovim_upcall_rt_source_dbg_tick,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_source_dbg_tick,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_source_dbg_tick
+);
+check_upcall_same!(
+    reovim_upcall_rt_source_finished,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_source_finished,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_source_finished
+);
+check_upcall_same!(
+    reovim_upcall_rt_source_level,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_source_level,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_source_level
+);
+check_upcall_same!(
+    reovim_upcall_rt_source_runtime,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_source_runtime,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_source_runtime
+);
+check_upcall_same!(
+    reovim_upcall_rt_source_runtime_vim_lua,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_source_runtime_vim_lua,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_source_runtime_vim_lua
+);
+check_upcall_same!(
+    reovim_upcall_rt_sourcing_a_script,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_sourcing_a_script,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_sourcing_a_script
+);
+check_upcall_same!(
+    reovim_upcall_rt_stacktrace_create,
+    reovim_state::upcalls_runtime::reovim_upcall_rt_stacktrace_create,
+    reovim_runtime::upcall_exports::reovim_upcall_rt_stacktrace_create
+);

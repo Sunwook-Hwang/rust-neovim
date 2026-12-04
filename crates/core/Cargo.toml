@@ -3,13 +3,38 @@ name = "reovim-core"
 version = "0.1.0"
 edition = "2024"
 publish = false
+build = false
 
 [lib]
 crate-type = ["staticlib", "rlib"]
 
 [features]
 # `free_all_mem` of the retired memory.c; CMake enables it for EXITFREE builds.
-exitfree = []
+exitfree = ["reovim-command/exitfree", "reovim-events/exitfree", "reovim-features/exitfree", "reovim-options/exitfree", "reovim-state/exitfree", "reovim-ui/exitfree", "reovim-lua/exitfree"]
 # C `main` entry point of the retired main.c; CMake enables it for nvim_bin builds
 # while keeping standalone C ABI test drivers free of duplicate `main` symbols.
-nvim-main = []
+nvim-main = ["reovim-state/nvim-main"]
+# Route `AllocationHost::{malloc,calloc,realloc,free}` through the mutable
+# `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
+alloc-hooks = ["reovim-state/alloc-hooks", "reovim-lua/alloc-hooks"]
+# Test-only `vim._rvi_selftest` hooks for the native-callback tests (tests/native_callbacks.lua). Off by default.
+selftest = ["reovim-state/selftest", "reovim-ui/selftest", "reovim-lua/selftest"]
+
+[dependencies]
+reovim-base = { path = "../base" }
+reovim-command = { path = "../command" }
+reovim-expr = { path = "../expr" }
+reovim-display = { path = "../display" }
+reovim-edit = { path = "../edit" }
+reovim-eval = { path = "../eval" }
+reovim-events = { path = "../events" }
+reovim-features = { path = "../features" }
+reovim-runtime = { path = "../runtime" }
+reovim-lua = { path = "../lua" }
+reovim-options = { path = "../options" }
+reovim-state = { path = "../state" }
+reovim-ui = { path = "../ui" }
+reovim-value = { path = "../value" }
+reovim-storage = { path = "../storage" }
+reovim-text = { path = "../text" }
+mimalloc = { version = "0.1.48", default-features = false }

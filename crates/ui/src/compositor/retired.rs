@@ -1,0 +1,166 @@
+//! Retired `ui_compositor.c` (REOVIM_RUST_CORE): its non-static C entry points, the
+//! `reovim_compositor_host` table, the file-scope state it pointed at (the `layers` vector,
+//! the compose line buffers, the message-row tracking and the redraw-debug highlight ids)
+//! and the five `static` callbacks it named now live here. Every scalar host field is the
+//! value of the original C initializer and every pointer names the same object or function
+//! (checked by `tests/render_retired_grid_compositor_verify.py`).
+#![allow(non_upper_case_globals)]
+use super::{
+    Grid, Layers, reovim_ui_comp_attach, reovim_ui_comp_compose_grid, reovim_ui_comp_detach,
+    reovim_ui_comp_free_all_mem, reovim_ui_comp_get_grid_at_coord, reovim_ui_comp_grid_cursor_goto,
+    reovim_ui_comp_grid_resize, reovim_ui_comp_grid_scroll, reovim_ui_comp_init,
+    reovim_ui_comp_layers_adjust, reovim_ui_comp_mouse_focus, reovim_ui_comp_msg_set_pos,
+    reovim_ui_comp_put_grid, reovim_ui_comp_raise_grid, reovim_ui_comp_raw_line,
+    reovim_ui_comp_remove_grid, reovim_ui_comp_set_grid, reovim_ui_comp_set_screen_valid,
+    reovim_ui_comp_should_draw, reovim_ui_comp_syn_init,
+};
+use crate::{decoration::ApiString, startup::globals_retired, ui::RemoteUi};
+use core::ptr;
+
+use crate::allocation::xrealloc;
+pub(super) use crate::ui::retired::{
+    ui_call_flush, ui_composed_call_grid_cursor_goto, ui_composed_call_grid_resize,
+    ui_composed_call_grid_scroll, ui_composed_call_raw_line,
+};
+
+// Values of the C constants named by the retired initializer.
+/// `kOptRdbFlagCompositor`, `kOptRdbFlagInvalid`.
+pub(super) const RDB_COMPOSITOR: u32 = 1;
+pub(super) const RDB_INVALID: u32 = 4;
+/// `HLF_MSGSEP`.
+const HLF_MSGSEP: usize = 61;
+/// `schar_from_ascii(' ')`.
+pub(super) const SPACE: u32 = u32::from_ne_bytes([b' ', 0, 0, 0]);
+/// U+2800 BRAILLE PATTERN BLANK as an schar (`0xe2a08000` big endian, `0x0080a0e2` little).
+pub(super) const BRAILLE_SPACE: u32 = if cfg!(target_endian = "big") {
+    0xe2a0_8000
+} else {
+    0x0080_a0e2
+};
+
+// File-scope state of the retired file.
+pub(super) static mut composed_uis: i32 = 0;
+/// `kvec_t(ScreenGrid *) layers` (non-static in C).
+#[unsafe(no_mangle)]
+pub static mut layers: Layers = Layers {
+    size: 0,
+    capacity: 0,
+    items: ptr::null_mut(),
+};
+pub(super) static mut bufsize: usize = 0;
+pub(super) static mut linebuf: *mut u32 = ptr::null_mut();
+pub(super) static mut attrbuf: *mut i32 = ptr::null_mut();
+static mut chk_width: i32 = 0;
+static mut chk_height: i32 = 0;
+pub(super) static mut curgrid: *mut Grid = ptr::null_mut();
+pub(super) static mut valid_screen: bool = true;
+pub(super) static mut msg_current_row: i32 = i32::MAX;
+pub(super) static mut msg_was_scrolled: bool = false;
+pub(super) static mut msg_sep_row: i32 = -1;
+pub(super) static mut msg_sep_char: u32 = SPACE;
+pub(super) static mut dbghl_normal: i32 = 0;
+pub(super) static mut dbghl_clear: i32 = 0;
+pub(super) static mut dbghl_composed: i32 = 0;
+pub(super) static mut dbghl_recompose: i32 = 0;
+
+// `static` C callbacks of the retired file, ported one to one. `#ifndef NDEBUG` and
+// `NVIM_LOG_DEBUG` (Debug builds) map to `debug_assertions`.
+pub(super) unsafe extern "C" fn reovim_compositor_reserve(count: usize) {
+    unsafe {
+        if count > layers.capacity {
+            // kv_resize(layers, layers.capacity ? layers.capacity * 2 : 8)
+            layers.capacity = if layers.capacity != 0 {
+                layers.capacity * 2
+            } else {
+                8
+            };
+            layers.items = xrealloc(
+                layers.items.cast(),
+                size_of::<*mut Grid>() * layers.capacity,
+            )
+            .cast();
+        }
+    }
+}
+pub(super) unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
+    // HL_ATTR(HLF_MSGSEP)
+    unsafe { *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).add(HLF_MSGSEP) }
+}
+pub(super) unsafe extern "C" fn reovim_compositor_invalid_position(
+    row: bool,
+    value: i64,
+    grid: i64,
+) {
+    if cfg!(debug_assertions) {
+        let func = c"reovim_compositor_invalid_position";
+        let kind = if row { "row" } else { "last column" };
+        unsafe {
+            crate::logging::log_fmt(
+                1, // LOGLVL_DBG
+                ptr::null(),
+                func,
+                line!(),
+                true,
+                format_args!("compositor: invalid {kind} {value} on grid {grid}"),
+            );
+        }
+    }
+}
+pub(super) unsafe extern "C" fn reovim_compositor_check_size(row: i64, endcol: i64) {
+    if cfg!(debug_assertions) {
+        unsafe {
+            assert!(endcol <= chk_width as i64);
+            assert!(row < chk_height as i64);
+        }
+    }
+}
+pub(super) unsafe extern "C" fn reovim_compositor_resized(width: i32, height: i32) {
+    if cfg!(debug_assertions) {
+        unsafe {
+            chk_width = width;
+            chk_height = height;
+        }
+    }
+}
+
+// C entry points of the retired file.
+macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+ /// # Safety
+ /// Retains the C entry point of the retired `ui_compositor.c`; same contract as the C function.
+ #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+}}
+entry!("ui_comp_init",entry_ui_comp_init,()->(),reovim_ui_comp_init());
+// `#ifdef EXITFREE` in C; exported unconditionally (unused unless the C side defines EXITFREE).
+entry!("ui_comp_free_all_mem",entry_ui_comp_free_all_mem,()->(),reovim_ui_comp_free_all_mem());
+entry!("ui_comp_syn_init",entry_ui_comp_syn_init,()->(),
+    reovim_ui_comp_syn_init(&raw const crate::highlight_group::retired::reovim_highlight_group_host));
+entry!("ui_comp_attach",entry_ui_comp_attach,(ui:*mut RemoteUi)->(),reovim_ui_comp_attach(ui));
+entry!("ui_comp_detach",entry_ui_comp_detach,(ui:*mut RemoteUi)->(),reovim_ui_comp_detach(ui));
+entry!("ui_comp_should_draw",entry_ui_comp_should_draw,()->bool,reovim_ui_comp_should_draw());
+entry!("ui_comp_layers_adjust",entry_ui_comp_layers_adjust,(layer_idx:usize,raise:bool)->(),
+    reovim_ui_comp_layers_adjust(layer_idx,raise));
+entry!("ui_comp_put_grid",entry_ui_comp_put_grid,(grid:*mut Grid,row:i32,col:i32,height:i32,width:i32,valid:bool,on_top:bool)->bool,
+    reovim_ui_comp_put_grid(grid,row,col,height,width,valid,on_top));
+entry!("ui_comp_remove_grid",entry_ui_comp_remove_grid,(grid:*mut Grid)->(),reovim_ui_comp_remove_grid(grid));
+entry!("ui_comp_set_grid",entry_ui_comp_set_grid,(handle:i32)->bool,reovim_ui_comp_set_grid(handle));
+entry!("ui_comp_raise_grid",entry_ui_comp_raise_grid,(grid:*mut Grid,new_index:usize)->(),
+    reovim_ui_comp_raise_grid(grid,new_index));
+entry!("ui_comp_grid_cursor_goto",entry_ui_comp_grid_cursor_goto,(grid_handle:i64,r:i64,c:i64)->(),
+    reovim_ui_comp_grid_cursor_goto(grid_handle,r,c));
+entry!("ui_comp_mouse_focus",entry_ui_comp_mouse_focus,(row:i32,col:i32)->*mut Grid,
+    reovim_ui_comp_mouse_focus(row,col));
+entry!("ui_comp_get_grid_at_coord",entry_ui_comp_get_grid_at_coord,(row:i32,col:i32)->*mut Grid,
+    reovim_ui_comp_get_grid_at_coord(row,col));
+entry!("ui_comp_compose_grid",entry_ui_comp_compose_grid,(grid:*mut Grid)->(),reovim_ui_comp_compose_grid(grid));
+entry!("ui_comp_raw_line",entry_ui_comp_raw_line,(grid:i64,row:i64,startcol:i64,endcol:i64,clearcol:i64,
+    clearattr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->(),
+    reovim_ui_comp_raw_line(grid,row,startcol,endcol,clearcol,clearattr,flags,chunk,attrs));
+entry!("ui_comp_set_screen_valid",entry_ui_comp_set_screen_valid,(valid:bool)->bool,
+    reovim_ui_comp_set_screen_valid(valid));
+entry!("ui_comp_msg_set_pos",entry_ui_comp_msg_set_pos,(grid:i64,row:i64,scrolled:bool,sep_char:ApiString,
+    zindex:i64,compindex:i64)->(),
+    reovim_ui_comp_msg_set_pos(grid,row,scrolled,sep_char,zindex,compindex));
+entry!("ui_comp_grid_scroll",entry_ui_comp_grid_scroll,(grid:i64,top:i64,bot:i64,left:i64,right:i64,rows:i64,cols:i64)->(),
+    reovim_ui_comp_grid_scroll(grid,top,bot,left,right,rows,cols));
+entry!("ui_comp_grid_resize",entry_ui_comp_grid_resize,(grid:i64,width:i64,height:i64)->(),
+    reovim_ui_comp_grid_resize(grid,width,height));

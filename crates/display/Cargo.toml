@@ -1,0 +1,11 @@
+[package]
+name = "reovim-display"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+reovim-features = { path = "../features" }
+reovim-base = { path = "../base" }
+reovim-state = { path = "../state" }
+reovim-storage = { path = "../storage" }

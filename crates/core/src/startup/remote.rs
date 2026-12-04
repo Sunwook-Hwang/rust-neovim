@@ -1,22 +1,19 @@
 //! Connect the startup RPC client and interpret vim._cs_remote's response.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{main_retired as host, params::StartupParams};
+use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xmalloc},
-    api::helpers::{api_free_object, borrowed},
-    decoration::{ApiArray, ApiData, ApiError, ApiObject},
     environment::access::os_getenv_noalloc,
     event::socket::socket_address_tcp_host_end,
-    lua::converter::executor::nlua_exec,
+    script::api_object::{ApiArray, ApiData, ApiError, ApiObject, borrowed},
+    upcalls::nlua_exec,
+    upcalls_l6_api::reovim_upcall_l6a_api_free_object as api_free_object,
 };
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char};
 use core::{ptr, slice};
 
-unsafe extern "C" {
-    fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
-    static mut ui_client_channel_id: u64;
-}
+use crate::ffi::libc_ext::fprintf;
 
 unsafe fn server_connect(address: *mut c_char, errmsg: *mut *const c_char) -> u64 {
     unsafe {
@@ -120,7 +117,7 @@ pub(super) unsafe fn remote_request(
                 fprintf(stderr,c"Cannot attach UI of :terminal child to its parent. (Unset $NVIM to skip this check)\n".as_ptr().cast());
                 host::os_exit(1);
             }
-            ui_client_channel_id = id;
+            *(&raw mut globals_retired::ui_client_channel_id).cast::<u64>() = id;
             return;
         }
         let mut err = ApiError {

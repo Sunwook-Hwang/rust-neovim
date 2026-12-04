@@ -1,54 +1,44 @@
 //! Write request accounting and WBuffer reference lifetime share the Stream owner.
 use super::{
     loop_state::{read, write},
+    runtime::runtime_hf,
     stream, stream_host,
 };
 use crate::allocation::{reovim_xfree, reovim_xmalloc};
+use crate::runtime_rs::uv::legacy;
 use core::{ffi::c_void, mem, ptr};
 type Finalizer = unsafe extern "C" fn(*mut c_void);
 type WriteCallback = unsafe extern "C" fn(*mut c_void, *mut c_void, i32);
 #[repr(C)]
 pub struct Buffer {
-    pub(crate) size: usize,
+    pub size: usize,
     refcount: usize,
-    pub(crate) data: *mut c_void,
+    pub data: *mut c_void,
     callback: Option<Finalizer>,
 }
-#[repr(C)]
-pub struct FileResult {
-    error: i32,
-    result: isize,
-}
-#[repr(C)]
-pub struct Host {
-    pub stream: *const stream_host::Host,
-    pub request_size: usize,
-    pub request_stream: usize,
-    pub request_buffer: usize,
-    pub request_uv: usize,
-    pub request_data: usize,
-    pub write: unsafe extern "C" fn(
-        *mut c_void,
-        *mut c_void,
-        *mut c_void,
-        usize,
-        unsafe extern "C" fn(*mut c_void, i32),
-    ) -> i32,
-    pub file_write: unsafe extern "C" fn(*mut c_void, i32, *mut c_void, usize, i64) -> FileResult,
-    pub no_memory: i32,
-    pub unknown: i32,
-}
-unsafe extern "C" {
-    static reovim_wstream_host: Host;
+const REQUEST_SIZE: usize = 208;
+const REQUEST_STREAM: usize = 0;
+const REQUEST_BUFFER: usize = 8;
+const REQUEST_UV: usize = 16;
+const NO_MEMORY: i32 = -12;
+const UNKNOWN: i32 = -4094;
+pub type Host = u8;
+pub(crate) mod wstream_hf {
+    use super::stream_host;
+
+    #[inline(always)]
+    pub fn stream() -> *const stream_host::Host {
+        &raw const super::super::libuv_proc::retired::reovim_stream_host
+    }
 }
 unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_wstream_host }
+    &super::libuv_proc::retired::reovim_wstream_host
 }
-unsafe fn init(s: *mut c_void, maxmem: usize, h: &Host) {
+unsafe fn init(s: *mut c_void, maxmem: usize, _h: &Host) {
     unsafe {
         write(
             s,
-            (*h.stream).maxmem,
+            stream_host::MAXMEM,
             if maxmem == 0 {
                 2000 * 1024 * 1024
             } else {
@@ -59,20 +49,20 @@ unsafe fn init(s: *mut c_void, maxmem: usize, h: &Host) {
 }
 unsafe fn init_fd(loop_: *mut c_void, s: *mut c_void, fd: i32, maxmem: usize, h: &Host) {
     unsafe {
-        stream::init(loop_, s, fd, ptr::null_mut(), &*h.stream);
+        stream::init(loop_, s, fd, ptr::null_mut(), &*wstream_hf::stream());
         init(s, maxmem, h);
     }
 }
 unsafe fn init_stream(s: *mut c_void, uv: *mut c_void, maxmem: usize, h: &Host) {
     unsafe {
-        stream::init(ptr::null_mut(), s, -1, uv, &*h.stream);
+        stream::init(ptr::null_mut(), s, -1, uv, &*wstream_hf::stream());
         init(s, maxmem, h);
     }
 }
-unsafe fn set_callback(s: *mut c_void, cb: WriteCallback, data: *mut c_void, h: &Host) {
+unsafe fn set_callback(s: *mut c_void, cb: WriteCallback, data: *mut c_void, _h: &Host) {
     unsafe {
-        write(s, (*h.stream).write_cb, Some(cb));
-        write(s, (*h.stream).cb_data, data);
+        write(s, stream_host::WRITE_CB, Some(cb));
+        write(s, stream_host::CB_DATA, data);
     }
 }
 unsafe fn new_buffer(
@@ -80,11 +70,10 @@ unsafe fn new_buffer(
     size: usize,
     refcount: usize,
     callback: Option<Finalizer>,
-    h: &Host,
+    _h: &Host,
 ) -> *mut Buffer {
     unsafe {
-        let p = reovim_xmalloc(mem::size_of::<Buffer>(), (*(*h.stream).runtime).allocation)
-            .cast::<Buffer>();
+        let p = reovim_xmalloc(mem::size_of::<Buffer>(), runtime_hf::allocation()).cast::<Buffer>();
         p.write(Buffer {
             size,
             refcount,
@@ -94,109 +83,150 @@ unsafe fn new_buffer(
         p
     }
 }
-unsafe fn release(buffer: *mut Buffer, h: &Host) {
+unsafe fn release(buffer: *mut Buffer, _h: &Host) {
     unsafe {
         (*buffer).refcount = (*buffer).refcount.wrapping_sub(1);
         if (*buffer).refcount == 0 {
             if let Some(cb) = (*buffer).callback {
                 cb((*buffer).data);
             }
-            reovim_xfree(buffer.cast(), (*(*h.stream).runtime).allocation);
+            reovim_xfree(buffer.cast(), runtime_hf::allocation());
         }
     }
 }
 unsafe fn write_buffer(s: *mut c_void, buffer: *mut Buffer, h: &Host) -> i32 {
+    unsafe { write_buffer_inner(s, buffer, false, h) }
+}
+/// Fast-path `wstream_write` for RPC/UI channels that never register a `write_cb` after
+/// queuing a write. Standard `wstream_write` must keep the async `uv_write` path because
+/// callers such as `os_shell::process` register `wstream_set_write_cb(write_done)` right
+/// after `wstream_write` to close child stdin on completion.
+pub unsafe fn reovim_event_wstream_wstream_write_try(
+    s: *mut c_void,
+    buffer: *mut Buffer,
+    h: *const Host,
+) -> i32 {
+    // SAFETY: Caller provides initialized stream, buffer, and host matching `wstream_write`.
+    unsafe { write_buffer_inner(s, buffer, true, &*h) }
+}
+unsafe fn write_buffer_inner(
+    s: *mut c_void,
+    buffer: *mut Buffer,
+    allow_try_write: bool,
+    h: &Host,
+) -> i32 {
     unsafe {
-        let sh = &*h.stream;
-        let r = &*sh.runtime;
-        assert!(read::<usize>(s, sh.maxmem) != 0);
-        assert!(!read::<bool>(s, sh.closed));
-        let uv = read::<*mut c_void>(s, sh.uvstream);
+        assert!(read::<usize>(s, stream_host::MAXMEM) != 0);
+        assert!(!read::<bool>(s, stream_host::CLOSED));
+        let uv = read::<*mut c_void>(s, stream_host::UVSTREAM);
         if uv.is_null() {
-            let result = (h.file_write)(
-                read(s.byte_add(sh.uv), r.handle_loop),
-                read(s, sh.fd),
+            let (error, result) = legacy::write_file(
+                legacy::handle_loop(s.byte_add(stream_host::UV)),
+                read(s, stream_host::FD),
                 (*buffer).data,
                 (*buffer).size,
-                read(s, sh.fpos),
+                read(s, stream_host::FPOS),
             );
             release(buffer, h);
-            assert!(read::<Option<WriteCallback>>(s, sh.write_cb).is_none());
+            assert!(read::<Option<WriteCallback>>(s, stream_host::WRITE_CB).is_none());
             write(
                 s,
-                sh.fpos,
-                read::<i64>(s, sh.fpos).wrapping_add(result.result.max(0) as i64),
+                stream_host::FPOS,
+                read::<i64>(s, stream_host::FPOS).wrapping_add(result.max(0) as i64),
             );
-            return if result.result > 0 {
+            return if result > 0 {
                 0
-            } else if result.error != 0 {
-                result.error
+            } else if error != 0 {
+                error
             } else {
-                h.unknown
+                UNKNOWN
             };
         }
-        if read::<usize>(s, sh.curmem) > read::<usize>(s, sh.maxmem) {
+        if read::<usize>(s, stream_host::CURMEM) > read::<usize>(s, stream_host::MAXMEM) {
             release(buffer, h);
-            return h.no_memory;
+            return NO_MEMORY;
+        }
+        let mut offset = 0usize;
+        if allow_try_write
+            && read::<usize>(s, stream_host::PENDING_REQS) == 0
+            && read::<Option<WriteCallback>>(s, stream_host::WRITE_CB).is_none()
+            && (*buffer).size > 0
+            && (*buffer).size <= i32::MAX as usize
+        {
+            let tried = legacy::try_write_stream(uv, (*buffer).data, (*buffer).size);
+            if tried == (*buffer).size as i32 {
+                release(buffer, h);
+                return 0;
+            }
+            if tried > 0 {
+                offset = tried as usize;
+            }
         }
         write(
             s,
-            sh.curmem,
-            read::<usize>(s, sh.curmem).wrapping_add((*buffer).size),
+            stream_host::CURMEM,
+            read::<usize>(s, stream_host::CURMEM).wrapping_add((*buffer).size),
         );
-        let request = reovim_xmalloc(h.request_size, r.allocation);
-        write(request, h.request_stream, s);
-        write(request, h.request_buffer, buffer);
-        let uvreq = request.byte_add(h.request_uv);
-        write(uvreq, h.request_data, request);
-        let error = (h.write)(uvreq, uv, (*buffer).data, (*buffer).size, write_native);
+        let request = reovim_xmalloc(REQUEST_SIZE, runtime_hf::allocation());
+        write(request, REQUEST_STREAM, s);
+        write(request, REQUEST_BUFFER, buffer);
+        let uvreq = request.byte_add(REQUEST_UV);
+        legacy::set_request_data(uvreq, request);
+        let error = legacy::write_stream(
+            uvreq,
+            uv,
+            (*buffer).data.byte_add(offset),
+            (*buffer).size - offset,
+            legacy::stream_write_complete,
+        );
         if error != 0 {
-            reovim_xfree(request, r.allocation);
+            reovim_xfree(request, runtime_hf::allocation());
             release(buffer, h);
             return error;
         }
         write(
             s,
-            sh.pending_reqs,
-            read::<usize>(s, sh.pending_reqs).wrapping_add(1),
+            stream_host::PENDING_REQS,
+            read::<usize>(s, stream_host::PENDING_REQS).wrapping_add(1),
         );
         0
     }
 }
 unsafe fn callback(req: *mut c_void, status: i32, h: &Host) {
     unsafe {
-        let sh = &*h.stream;
-        let request = read::<*mut c_void>(req, h.request_data);
-        let s = read::<*mut c_void>(request, h.request_stream);
-        let buffer = read::<*mut Buffer>(request, h.request_buffer);
+        let sh = &*wstream_hf::stream();
+        let request = legacy::request_data(req);
+        let s = read::<*mut c_void>(request, REQUEST_STREAM);
+        let buffer = read::<*mut Buffer>(request, REQUEST_BUFFER);
         write(
             s,
-            sh.curmem,
-            read::<usize>(s, sh.curmem).wrapping_sub((*buffer).size),
+            stream_host::CURMEM,
+            read::<usize>(s, stream_host::CURMEM).wrapping_sub((*buffer).size),
         );
         release(buffer, h);
-        if let Some(cb) = read::<Option<WriteCallback>>(s, sh.write_cb) {
-            cb(s, read(s, sh.cb_data), status);
+        if let Some(cb) = read::<Option<WriteCallback>>(s, stream_host::WRITE_CB) {
+            cb(s, read(s, stream_host::CB_DATA), status);
         }
         write(
             s,
-            sh.pending_reqs,
-            read::<usize>(s, sh.pending_reqs).wrapping_sub(1),
+            stream_host::PENDING_REQS,
+            read::<usize>(s, stream_host::PENDING_REQS).wrapping_sub(1),
         );
-        if read::<bool>(s, sh.closed) && read::<usize>(s, sh.pending_reqs) == 0 {
+        if read::<bool>(s, stream_host::CLOSED) && read::<usize>(s, stream_host::PENDING_REQS) == 0
+        {
             stream::close_handle(s, sh);
         }
-        reovim_xfree(request, (*sh.runtime).allocation);
+        reovim_xfree(request, runtime_hf::allocation());
     }
 }
-unsafe extern "C" fn write_native(req: *mut c_void, status: i32) {
+pub(crate) unsafe fn handle_stream_write_complete(req: *mut c_void, status: i32) {
     unsafe {
         callback(req, status, native_host());
     }
 }
 macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
             unsafe { $kernel($($arg,)* &*h) }
         }
         /// # Safety
@@ -222,25 +252,3 @@ export!(entry "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_w
 export!(entry "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer, (s: *mut c_void, buffer: *mut Buffer) -> i32);
 export!(entry "wstream_new_buffer", entry_wstream_new_buffer, reovim_event_wstream_wstream_new_buffer, new_buffer, (data: *mut c_void, size: usize, refcount: usize, callback: Option<Finalizer>) -> *mut Buffer);
 export!(entry "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer, release, (buffer: *mut Buffer) -> ());
-crate::foundations::layout!(
-    reovim_event_wstream_layout,
-    Host {
-        stream,
-        request_size,
-        request_stream,
-        request_buffer,
-        request_uv,
-        request_data,
-        write,
-        file_write,
-        no_memory,
-        unknown
-    },
-    Buffer {
-        size,
-        refcount,
-        data,
-        callback
-    },
-    FileResult { error, result }
-);

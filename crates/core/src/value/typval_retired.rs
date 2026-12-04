@@ -4,52 +4,25 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::control::{ControlHost, SortCallback, SortInfo};
 use super::*;
+use crate::value::abi_types::EvalFuncData as Data;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
-    static reovim_expression_host: expression::ExpressionHost;
-    static reovim_evaluator_host: expression::evaluator::EvaluatorHost;
-    static reovim_user_function_host: expression::evaluator::userfunc::UserFunctionHost;
-    static encode_bool_var_names: [*const u8; 2];
-    static encode_special_var_names: [*const u8; 1];
-    static got_int: bool;
-    static hash_removed: u8;
+use crate::ffi::libc_ext::qsort;
 
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xcalloc(count: usize, size: usize) -> *mut c_void;
-    fn xfree(ptr: *mut c_void);
-    fn partial_unref(pt: *mut c_void);
-    fn api_free_luaref(ref_id: i32);
-    // All non-variadic calls live in Rust now.
-    fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32;
-    fn eexe_mod_op(tv1: *mut Value, tv2: *const Value, op: *const u8) -> i32;
-    fn fast_breakcheck();
-    fn hash_add(ht: *mut HashTable, key: *mut u8) -> i32;
-    fn hash_remove(ht: *mut HashTable, hi: *mut HashItem);
-    fn hash_unlock(ht: *mut HashTable);
-    fn hash_clear(ht: *mut HashTable);
-    fn string_convert(vcp: *const c_void, ptr: *mut u8, lenp: *mut usize) -> *mut u8;
-    fn qsort(
-        base: *mut c_void,
-        nel: usize,
-        width: usize,
-        compar: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
-}
+use crate::foundations::garray_retired::reovim_array_host;
+use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
+use crate::foundations::hashtab_retired::entry_hash_add as hash_add;
+use crate::upcalls::api_free_luaref;
+use crate::value::abi_types::encode_bool_var_names;
+use crate::value::abi_types::encode_special_var_names;
 
 #[repr(transparent)]
 pub struct SyncPtr(*const u8);
 unsafe impl Sync for SyncPtr {}
 
-const LUA_NOREF: i32 = -2;
+pub const LUA_NOREF: i32 = -2;
 const NUMBUFLEN: usize = 65;
 
-#[unsafe(no_mangle)]
 pub static mut tv_in_free_unref_items: bool = false;
-
-#[unsafe(no_mangle)]
-pub static tv_empty_string: SyncPtr = SyncPtr(c"".as_ptr().cast());
 
 #[unsafe(no_mangle)]
 pub static mut reovim_dictionary_number_buffer: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
@@ -120,19 +93,19 @@ unsafe extern "C" fn reovim_sort_array(
     }
 }
 
-unsafe extern "C" fn reovim_value_func_ref(s: *const u8) {
-    unsafe { expression::evaluator::userfunc::retired::entry_func_ref(s.cast_mut()) }
+pub unsafe extern "C" fn reovim_value_func_ref(s: *const u8) {
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(s.cast_mut()) }
 }
 
-unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
-    unsafe { expression::evaluator::userfunc::retired::entry_func_unref(s.cast_mut()) }
+pub unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(s.cast_mut()) }
 }
 
-unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
-    unsafe { partial_unref(p) }
+pub unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_partial_unref(p.cast()) }
 }
 
-unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
+pub unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
     unsafe {
         if *ref_ptr != LUA_NOREF {
             api_free_luaref(*ref_ptr);
@@ -141,25 +114,29 @@ unsafe extern "C" fn reovim_value_clear_lua(ref_ptr: *mut i32) {
     }
 }
 
-unsafe extern "C" fn reovim_value_message(s: *const u8) {
+pub unsafe extern "C" fn reovim_value_message(s: *const u8) {
     unsafe {
         crate::message::emsg(s);
     }
 }
 
-unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
+pub unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
     unsafe {
         crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(n)]);
     }
 }
 
-unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
+pub unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
     unsafe {
         crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(s)]);
     }
 }
 
-unsafe extern "C" fn reovim_value_string(tv: *const Value, buf: *mut u8, check: bool) -> *const u8 {
+pub unsafe extern "C" fn reovim_value_string(
+    tv: *const Value,
+    buf: *mut u8,
+    check: bool,
+) -> *const u8 {
     unsafe {
         if buf.is_null() {
             if check {
@@ -175,7 +152,7 @@ unsafe extern "C" fn reovim_value_string(tv: *const Value, buf: *mut u8, check: 
     }
 }
 
-unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
+pub unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
     unsafe {
         crate::message::format_to_buf(
             buf,
@@ -187,18 +164,18 @@ unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
 }
 
 unsafe extern "C" fn reovim_value_compare_string(ic: bool, a: *const u8, b: *const u8) -> i32 {
-    unsafe { mb_strcmp_ic(ic, a, b) }
+    unsafe { crate::value::mbyte::retired::mb_strcmp_ic(ic, a, b) }
 }
 
-unsafe extern "C" fn reovim_value_lock(lock: i32, name: *const u8, len: usize) -> bool {
-    unsafe { entry_value_check_lock(lock, name, len) }
+pub unsafe extern "C" fn reovim_value_lock(lock: i32, name: *const u8, len: usize) -> bool {
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_value_check_lock(lock, name, len) }
 }
 
-unsafe extern "C" fn reovim_value_readonly(flags: u8, name: *const u8, len: usize) -> bool {
-    unsafe { expression::evaluator::vars::retired::entry_var_check_ro(i32::from(flags), name, len) }
+pub unsafe extern "C" fn reovim_value_readonly(flags: u8, name: *const u8, len: usize) -> bool {
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_v_check_ro(i32::from(flags), name, len) }
 }
 
-unsafe extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
+pub unsafe extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
     s
 }
 
@@ -207,17 +184,21 @@ unsafe extern "C" fn reovim_value_convert(
     s: *const u8,
     len: *mut usize,
 ) -> *mut u8 {
-    unsafe { string_convert(conv, s.cast_mut(), len) }
+    unsafe { crate::value::mbyte::retired::string_convert(conv.cast(), s.cast_mut(), len) }
 }
 
-unsafe extern "C" fn reovim_value_check_arg(args: *mut Value, idx: i32, kind: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_value_check_arg(
+    args: *mut Value,
+    idx: i32,
+    kind: i32,
+) -> i32 {
     unsafe {
         if kind == DICT {
-            entry_tv_check_for_dict_arg(args, idx)
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args, idx)
         } else if kind == BLOB {
-            entry_tv_check_for_blob_arg(args, idx)
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_blob(args, idx)
         } else {
-            entry_tv_check_for_list_arg(args, idx)
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_list(args, idx)
         }
     }
 }
@@ -231,84 +212,161 @@ unsafe extern "C" fn reovim_value_invalid_blob(n: i32) {
     }
 }
 
-unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *const u8) -> i32 {
+pub unsafe extern "C" fn reovim_value_hash_add(table: *mut HashTable, key: *const u8) -> i32 {
     unsafe { hash_add(table, key.cast_mut()) }
 }
 
-unsafe impl Sync for ValueHost {}
 unsafe impl Sync for ControlHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_value_host: ValueHost = ValueHost {
-    array: &raw const reovim_array_host,
-    malloc: xmalloc,
-    calloc: xcalloc,
-    free: xfree,
-    clear: entry_tv_clear,
-    func_ref: reovim_value_func_ref,
-    func_unref: reovim_value_func_unref,
-    partial_unref: reovim_value_partial_unref,
-    clear_lua: reovim_value_clear_lua,
-    message: reovim_value_message,
-    number_error: reovim_value_number_error,
-    string_error: reovim_value_string_error,
-    string: reovim_value_string,
-    format_float: reovim_value_format_float,
-    num_errors: (&raw const NUM_ERRORS).cast(),
-    str_errors: (&raw const STR_ERRORS).cast(),
-    bool_names: (&raw const encode_bool_var_names).cast(),
-    special_names: (&raw const encode_special_var_names).cast(),
-    intern_error: c"E685: Internal error: %s".as_ptr().cast(),
-    list_index_error: c"E684: List index out of range: %lld".as_ptr().cast(),
-    blob_index_error: c"E979: Blob index out of range: %lld".as_ptr().cast(),
-    compare_string: reovim_value_compare_string,
-    lock: reovim_value_lock,
-    mod_op: eexe_mod_op,
-    breakcheck: fast_breakcheck,
-    hash_add: reovim_value_hash_add,
-    hash_remove,
-    hash_unlock,
-    hash_clear,
-    notify: entry_tv_dict_watcher_notify,
-    readonly: reovim_value_readonly,
-    translate_text: reovim_value_translate,
-    convert: reovim_value_convert,
-    check_arg: reovim_value_check_arg,
-    invalid_blob: reovim_value_invalid_blob,
-    empty: c"".as_ptr().cast(),
-    gc_list: &raw mut GC_FIRST_LIST,
-    gc_dict: &raw mut GC_FIRST_DICT,
-    in_free: &raw const tv_in_free_unref_items,
-    got_int: &raw const got_int,
-    removed: &raw const hash_removed,
-    equal_count: &raw mut reovim_value_equal_count,
-    equal_limit: &raw mut tv_equal_recurse_limit,
-    watcher_offset: 32,
-    no_free_count: 1073741823,
-    lua_noref: LUA_NOREF,
-    cstring: (-2isize) as usize,
-    translate: (-1isize) as usize,
-};
+pub static reovim_value_host: ValueHost = ValueHost(0);
+
+impl ValueHost {
+    #[inline(always)]
+    pub fn array(&self) -> *const ArrayHost {
+        &raw const reovim_array_host
+    }
+    #[inline(always)]
+    pub fn num_errors(&self) -> *const *const u8 {
+        (&raw const NUM_ERRORS).cast()
+    }
+    #[inline(always)]
+    pub fn str_errors(&self) -> *const *const u8 {
+        (&raw const STR_ERRORS).cast()
+    }
+    #[inline(always)]
+    pub fn intern_error(&self) -> *const u8 {
+        c"E685: Internal error: %s".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub fn list_index_error(&self) -> *const u8 {
+        c"E684: List index out of range: %lld".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub fn empty(&self) -> *const u8 {
+        c"".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub fn gc_list(&self) -> *mut *mut List {
+        &raw mut GC_FIRST_LIST
+    }
+    #[inline(always)]
+    pub fn gc_dict(&self) -> *mut *mut Dict {
+        &raw mut GC_FIRST_DICT
+    }
+    #[inline(always)]
+    pub fn in_free(&self) -> *const bool {
+        &raw const tv_in_free_unref_items
+    }
+    #[inline(always)]
+    pub fn got_int(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::got_int).cast()
+    }
+    #[inline(always)]
+    pub fn removed(&self) -> *const u8 {
+        &raw const hash_removed
+    }
+    #[inline(always)]
+    pub(crate) fn blob_index_error(&self) -> *const u8 {
+        c"E979: Blob index out of range: %lld".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn bool_names(&self) -> *const *const u8 {
+        (&raw const encode_bool_var_names).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn compare_string(&self) -> unsafe extern "C" fn(bool, *const u8, *const u8) -> i32 {
+        reovim_value_compare_string
+    }
+    #[inline(always)]
+    pub(crate) fn convert(
+        &self,
+    ) -> unsafe extern "C" fn(*const c_void, *const u8, *mut usize) -> *mut u8 {
+        reovim_value_convert
+    }
+    #[inline(always)]
+    pub(crate) fn equal_count(&self) -> *mut i32 {
+        &raw mut reovim_value_equal_count
+    }
+    #[inline(always)]
+    pub(crate) fn equal_limit(&self) -> *mut i32 {
+        &raw mut tv_equal_recurse_limit
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_blob(&self) -> unsafe extern "C" fn(i32) {
+        reovim_value_invalid_blob
+    }
+    #[inline(always)]
+    pub(crate) fn no_free_count(&self) -> i32 {
+        1073741823
+    }
+    #[inline(always)]
+    pub(crate) fn special_names(&self) -> *const *const u8 {
+        (&raw const encode_special_var_names).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn watcher_offset(&self) -> usize {
+        32
+    }
+}
 
 #[unsafe(no_mangle)]
-pub static reovim_value_control_host: ControlHost = ControlHost {
-    values: &raw const reovim_value_host,
-    depth: &raw mut reovim_value_lock_depth,
-    max_depth: 100,
-    nested_error: c"E743: Variable nested too deep for (un)lock"
-        .as_ptr()
-        .cast(),
-    invalid_argument: c"E474: Invalid argument".as_ptr().cast(),
-    evaluator: &raw const reovim_evaluator_host,
-    user: &raw const reovim_user_function_host,
-    sort_info: &raw mut sortinfo,
-    compare_fail: 999,
-    sort_array: reovim_sort_array,
-    list_error: c"E686: Argument of %s must be a List".as_ptr().cast(),
-    empty_string: c"".as_ptr().cast(),
-    unchecked_buffer: (&raw mut reovim_value_unchecked_buffer).cast(),
-    checked_buffer: (&raw mut reovim_value_checked_buffer).cast(),
-};
+pub static reovim_value_control_host: ControlHost = ControlHost(0);
+
+impl ControlHost {
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const ValueHost {
+        &raw const reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn depth(&self) -> *mut i32 {
+        &raw mut reovim_value_lock_depth
+    }
+    #[inline(always)]
+    pub(crate) fn max_depth(&self) -> i32 {
+        100
+    }
+    #[inline(always)]
+    pub(crate) fn nested_error(&self) -> *const u8 {
+        c"E743: Variable nested too deep for (un)lock"
+            .as_ptr()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_argument(&self) -> *const u8 {
+        c"E474: Invalid argument".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn sort_info(&self) -> *mut *mut SortInfo {
+        &raw mut sortinfo
+    }
+    #[inline(always)]
+    pub(crate) fn compare_fail(&self) -> i32 {
+        999
+    }
+    #[inline(always)]
+    pub(crate) fn sort_array(
+        &self,
+    ) -> unsafe extern "C" fn(*mut c_void, usize, usize, *const c_void, SortCallback) {
+        reovim_sort_array
+    }
+    #[inline(always)]
+    pub(crate) fn list_error(&self) -> *const u8 {
+        c"E686: Argument of %s must be a List".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn empty_string(&self) -> *const u8 {
+        c"".as_ptr().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn unchecked_buffer(&self) -> *mut u8 {
+        (&raw mut reovim_value_unchecked_buffer).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn checked_buffer(&self) -> *mut u8 {
+        (&raw mut reovim_value_checked_buffer).cast()
+    }
+}
 
 macro_rules! val_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -330,18 +388,6 @@ macro_rules! ctrl_entry {
         #[unsafe(export_name = $c)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
             unsafe { $target(&raw const reovim_value_control_host $(, $arg)*) }
-        }
-    };
-}
-
-macro_rules! expr_entry {
-    ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(export_name = $c)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::expression::$target(&raw const reovim_expression_host $(, $arg)*) }
         }
     };
 }
@@ -377,50 +423,16 @@ val_entry!("tv_list_flatten", entry_tv_list_flatten, reovim_tv_list_flatten, (l:
 val_entry!("tv_list_extend", entry_tv_list_extend, reovim_tv_list_extend, (dest: *mut List, source: *const List, before: *mut ListItem) -> ());
 val_entry!("tv_list_concat", entry_tv_list_concat, reovim_tv_list_concat, (l1: *mut List, l2: *mut List, tv: *mut Value) -> i32);
 val_entry!("tv_list_slice_or_index", entry_tv_list_slice_or_index, reovim_tv_list_slice_or_index, (list: *mut List, range: bool, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value, verbose: bool) -> i32);
-expr_entry!("tv_list_join", entry_tv_list_join, reovim_tv_list_join, (gap: *mut GArray, l: *mut List, sep: *const u8) -> i32);
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_join")]
-pub unsafe extern "C" fn entry_f_join(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
-    unsafe { super::expression::reovim_f_join(&raw const reovim_expression_host, argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_list2str")]
-pub unsafe extern "C" fn entry_f_list2str(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
-    unsafe {
-        super::expression::reovim_f_list2str(&raw const reovim_expression_host, argvars, rettv)
-    }
-}
-expr_entry!("tv_list_remove", entry_tv_list_remove, reovim_tv_list_remove, (args: *mut Value, ret: *mut Value, message: *const u8) -> ());
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_sort")]
-pub unsafe extern "C" fn entry_f_sort(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_sort(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::control::reovim_value_sort(&raw const reovim_value_control_host, argvars, rettv)
     }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_uniq")]
-pub unsafe extern "C" fn entry_f_uniq(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_uniq(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::control::reovim_value_uniq(&raw const reovim_value_control_host, argvars, rettv)
     }
@@ -431,14 +443,6 @@ val_entry!("tv_list_find", entry_tv_list_find, reovim_tv_list_find, (l: *mut Lis
 val_entry!("tv_list_find_nr", entry_tv_list_find_nr, reovim_tv_list_find_nr, (l: *mut List, n: i32, error: *mut bool) -> i64);
 val_entry!("tv_list_find_str", entry_tv_list_find_str, reovim_tv_list_find_str, (l: *mut List, n: i32) -> *const u8);
 val_entry!("tv_list_idx_of_item", entry_tv_list_idx_of_item, reovim_tv_list_idx_of_item, (l: *const List, target: *const ListItem) -> i32);
-expr_entry!("tv_dict_watcher_add", entry_tv_dict_watcher_add, reovim_tv_dict_watcher_add, (d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> ());
-expr_entry!("tv_callback_equal", entry_tv_callback_equal, reovim_tv_callback_equal, (one: *const Callback, two: *const Callback) -> bool);
-expr_entry!("callback_free", entry_callback_free, reovim_callback_free, (cb: *mut Callback) -> ());
-expr_entry!("callback_put", entry_callback_put, reovim_callback_put, (cb: *mut Callback, tv: *mut Value) -> ());
-expr_entry!("callback_copy", entry_callback_copy, reovim_callback_copy, (dest: *mut Callback, src: *mut Callback) -> ());
-expr_entry!("callback_to_string", entry_callback_to_string, reovim_callback_to_string, (cb: *mut Callback, arena: *mut c_void) -> *mut u8);
-expr_entry!("tv_dict_watcher_remove", entry_tv_dict_watcher_remove, reovim_tv_dict_watcher_remove, (d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> bool);
-expr_entry!("tv_dict_watcher_notify", entry_tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (d: *mut Dict, key: *const u8, new_value: *mut Value, old_value: *mut Value) -> ());
 val_entry!("tv_dict_item_alloc_len", entry_tv_dict_item_alloc_len, reovim_tv_dict_item_alloc_len, (key: *const u8, len: usize) -> *mut DictItem);
 ctrl_entry!("tv_dict_item_alloc", entry_tv_dict_item_alloc, super::control::reovim_value_dict_item_alloc, (key:*const u8) -> *mut DictItem);
 val_entry!("tv_dict_item_free", entry_tv_dict_item_free, reovim_tv_dict_item_free, (di: *mut DictItem) -> ());
@@ -458,7 +462,6 @@ val_entry!("tv_dict_get_bool", entry_tv_dict_get_bool, reovim_tv_dict_get_bool, 
 val_entry!("tv_dict_to_env", entry_tv_dict_to_env, reovim_tv_dict_to_env, (d: *mut Dict) -> *mut *mut u8);
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "tv_dict_get_string")]
 pub unsafe extern "C" fn entry_tv_dict_get_string(
     d: *const Dict,
     key: *const u8,
@@ -490,7 +493,7 @@ val_entry!("tv_dict_add_str_len", entry_tv_dict_add_str_len, reovim_tv_dict_add_
 val_entry!("tv_dict_add_allocated_str", entry_tv_dict_add_allocated_str, reovim_tv_dict_add_allocated_str, (d: *mut Dict, key: *const u8, len: usize, string: *mut u8) -> i32);
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "tv_dict_add_func")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_tv_dict_add_func(
     d: *mut Dict,
     key: *const u8,
@@ -527,22 +530,12 @@ val_entry!("tv_blob_set_append", entry_tv_blob_set_append, reovim_tv_blob_set_ap
 val_entry!("tv_blob_remove", entry_tv_blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, arg_error: *const u8) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_blob2list")]
-pub unsafe extern "C" fn entry_f_blob2list(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_blob2list(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_f_blob2list(&raw const reovim_value_host, argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_list2blob")]
-pub unsafe extern "C" fn entry_f_list2blob(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_list2blob(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_f_list2blob(&raw const reovim_value_host, argvars, rettv) }
 }
 val_entry!("tv_list_alloc_ret", entry_tv_list_alloc_ret, reovim_tv_list_alloc_ret, (tv: *mut Value, len: isize) -> *mut List);
@@ -550,56 +543,22 @@ val_entry!("tv_dict_alloc_lock", entry_tv_dict_alloc_lock, reovim_tv_dict_alloc_
 val_entry!("tv_dict_alloc_ret", entry_tv_dict_alloc_ret, reovim_tv_dict_alloc_ret, (tv: *mut Value) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_items")]
-pub unsafe extern "C" fn entry_f_items(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
-    unsafe { super::expression::reovim_f_items(&raw const reovim_expression_host, argvars, rettv) }
-}
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_keys")]
-pub unsafe extern "C" fn entry_f_keys(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_keys(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::control::reovim_value_keys(&raw const reovim_value_control_host, argvars, rettv)
     }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_values")]
-pub unsafe extern "C" fn entry_f_values(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_values(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::control::reovim_value_values(&raw const reovim_value_control_host, argvars, rettv)
     }
 }
-/// # Safety
-/// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_has_key")]
-pub unsafe extern "C" fn entry_f_has_key(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
-    unsafe {
-        super::expression::reovim_f_has_key(&raw const reovim_expression_host, argvars, rettv)
-    }
-}
-expr_entry!("tv_dict_remove", entry_tv_dict_remove, reovim_tv_dict_remove, (args: *mut Value, ret: *mut Value, message: *const u8) -> ());
 val_entry!("tv_blob_alloc_ret", entry_tv_blob_alloc_ret, reovim_tv_blob_alloc_ret, (tv: *mut Value) -> *mut Blob);
 val_entry!("tv_blob_copy", entry_tv_blob_copy, reovim_tv_blob_copy, (from: *const Blob, tv: *mut Value) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "tv_clear")]
 pub unsafe extern "C" fn entry_tv_clear(value: *mut Value) {
     unsafe {
         super::control::clear::reovim_value_clear_full(&raw const reovim_value_control_host, value);
@@ -609,40 +568,18 @@ val_entry!("tv_free", entry_tv_free, reovim_tv_free, (tv: *mut Value) -> ());
 val_entry!("tv_copy", entry_tv_copy, reovim_tv_copy, (from: *const Value, to: *mut Value) -> ());
 ctrl_entry!("tv_item_lock", entry_tv_item_lock, super::control::reovim_value_item_lock, (value: *mut Value, deep: i32, lock: bool, check_refs: bool) -> ());
 val_entry!("tv_islocked", entry_tv_islocked, reovim_tv_islocked, (tv: *const Value) -> bool);
-expr_entry!("tv_check_lock", entry_tv_check_lock, reovim_tv_check_lock, (tv: *const Value, name: *const u8, len: usize) -> bool);
-expr_entry!("value_check_lock", entry_value_check_lock, reovim_value_check_lock, (lock: i32, name: *const u8, name_len: usize) -> bool);
 val_entry!("tv_equal", entry_tv_equal, reovim_tv_equal, (tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool);
-expr_entry!("tv_check_str_or_nr", entry_tv_check_str_or_nr, reovim_tv_check_str_or_nr, (tv: *const Value) -> bool);
-expr_entry!("tv_check_num", entry_tv_check_num, reovim_tv_check_num, (tv: *const Value) -> bool);
-expr_entry!("tv_check_str", entry_tv_check_str, reovim_tv_check_str, (tv: *const Value) -> bool);
 ctrl_entry!("tv_get_number", entry_tv_get_number, super::control::reovim_value_number, (value:*const Value) -> i64);
 val_entry!("tv_get_number_chk", entry_tv_get_number_chk, reovim_tv_get_number_chk, (tv: *const Value, error: *mut bool) -> i64);
 ctrl_entry!("tv_get_bool", entry_tv_get_bool, super::control::reovim_value_bool, (value:*const Value) -> i64);
 ctrl_entry!("tv_get_bool_chk", entry_tv_get_bool_chk, super::control::reovim_value_bool_checked, (value:*const Value, error:*mut bool) -> i64);
-expr_entry!("tv_get_lnum", entry_tv_get_lnum, reovim_tv_get_lnum, (tv: *const Value) -> i32);
-expr_entry!("tv_get_lnum_buf", entry_tv_get_lnum_buf, reovim_tv_get_lnum_buf, (tv: *const Value, buf: *const c_void) -> i32);
 val_entry!("tv_get_float", entry_tv_get_float, reovim_tv_get_float, (tv: *const Value) -> f64);
-expr_entry!("tv_check_for_string_arg", entry_tv_check_for_string_arg, reovim_tv_check_for_string_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_nonempty_string_arg", entry_tv_check_for_nonempty_string_arg, reovim_tv_check_for_nonempty_string_arg, (args: *const Value, idx: i32) -> i32);
 ctrl_entry!("tv_check_for_opt_string_arg", entry_tv_check_for_opt_string_arg, super::control::reovim_value_check_optional_string, (args:*const Value, index:i32) -> i32);
-expr_entry!("tv_check_for_number_arg", entry_tv_check_for_number_arg, reovim_tv_check_for_number_arg, (args: *const Value, idx: i32) -> i32);
 ctrl_entry!("tv_check_for_opt_number_arg", entry_tv_check_for_opt_number_arg, super::control::reovim_value_check_optional_number, (args:*const Value, index:i32) -> i32);
-expr_entry!("tv_check_for_float_or_nr_arg", entry_tv_check_for_float_or_nr_arg, reovim_tv_check_for_float_or_nr_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_bool_arg", entry_tv_check_for_bool_arg, reovim_tv_check_for_bool_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_opt_bool_arg", entry_tv_check_for_opt_bool_arg, reovim_tv_check_for_opt_bool_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_blob_arg", entry_tv_check_for_blob_arg, reovim_tv_check_for_blob_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_list_arg", entry_tv_check_for_list_arg, reovim_tv_check_for_list_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_dict_arg", entry_tv_check_for_dict_arg, reovim_tv_check_for_dict_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_nonnull_dict_arg", entry_tv_check_for_nonnull_dict_arg, reovim_tv_check_for_nonnull_dict_arg, (args: *const Value, idx: i32) -> i32);
 ctrl_entry!("tv_check_for_opt_dict_arg", entry_tv_check_for_opt_dict_arg, super::control::reovim_value_check_optional_dict, (args:*const Value, index:i32) -> i32);
-expr_entry!("tv_check_for_string_or_number_arg", entry_tv_check_for_string_or_number_arg, reovim_tv_check_for_string_or_number_arg, (args: *const Value, idx: i32) -> i32);
 ctrl_entry!("tv_check_for_buffer_arg", entry_tv_check_for_buffer_arg, super::control::reovim_value_check_buffer, (args:*const Value, index:i32) -> i32);
 ctrl_entry!("tv_check_for_lnum_arg", entry_tv_check_for_lnum_arg, super::control::reovim_value_check_lnum, (args:*const Value, index:i32) -> i32);
-expr_entry!("tv_check_for_string_or_list_arg", entry_tv_check_for_string_or_list_arg, reovim_tv_check_for_string_or_list_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_string_or_list_or_blob_arg", entry_tv_check_for_string_or_list_or_blob_arg, reovim_tv_check_for_string_or_list_or_blob_arg, (args: *const Value, idx: i32) -> i32);
 ctrl_entry!("tv_check_for_opt_string_or_list_arg", entry_tv_check_for_opt_string_or_list_arg, super::control::reovim_value_check_optional_string_list, (args:*const Value, index:i32) -> i32);
-expr_entry!("tv_check_for_string_or_func_arg", entry_tv_check_for_string_or_func_arg, reovim_tv_check_for_string_or_func_arg, (args: *const Value, idx: i32) -> i32);
-expr_entry!("tv_check_for_list_or_blob_arg", entry_tv_check_for_list_or_blob_arg, reovim_tv_check_for_list_or_blob_arg, (args: *const Value, idx: i32) -> i32);
 val_entry!("tv_get_string_buf_chk", entry_tv_get_string_buf_chk, reovim_tv_get_string_buf_chk, (tv: *const Value, buf: *mut u8) -> *const u8);
 ctrl_entry!("tv_get_string_chk", entry_tv_get_string_chk, super::control::reovim_value_string_checked, (value:*const Value) -> *const u8);
 ctrl_entry!("tv_get_string", entry_tv_get_string, super::control::reovim_value_get_string, (value:*const Value) -> *const u8);

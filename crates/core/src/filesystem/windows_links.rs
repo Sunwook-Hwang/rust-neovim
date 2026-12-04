@@ -6,9 +6,7 @@ use core::{
     ptr,
 };
 
-unsafe extern "C" {
-    fn isalpha(value: i32) -> i32;
-}
+use crate::ffi::libc_ext::isalpha;
 
 #[repr(C)]
 struct Guid {
@@ -184,7 +182,6 @@ pub(crate) unsafe fn reovim_os_resolve_shortcut(
     }
 }
 
-#[unsafe(export_name = "os_resolve_shortcut")]
 pub unsafe extern "C" fn os_resolve_shortcut(path: *const u8) -> *mut u8 {
     unsafe { reovim_os_resolve_shortcut(path, 260, &WIN_SHORTCUT) }
 }
@@ -241,7 +238,6 @@ pub(crate) unsafe fn reovim_os_is_reparse_point_include(
     }
 }
 
-#[unsafe(export_name = "os_is_reparse_point_include")]
 pub unsafe extern "C" fn os_is_reparse_point_include(path: *const u8) -> bool {
     unsafe { reovim_os_is_reparse_point_include(path, 260, u32::MAX, 0x0400) }
 }

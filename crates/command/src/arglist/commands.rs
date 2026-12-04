@@ -1,0 +1,285 @@
+//! Ex commands that select, display and edit argument-list entries.
+use super::edit::{ADD, DELETE, SET, reovim_arglist_edit};
+use super::{Host, current_list, entry, list_of, reovim_arglist_name};
+use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
+use crate::command::{
+    buffer_commands::reovim_cmd_check_changed, file_edit::reovim_do_ecmd, ranges::Exarg,
+};
+use crate::options::{field, load};
+use crate::value::window::{
+    reovim_buf_hide, reovim_check_can_set_curbuf_forceit, reovim_curbuf_reusable, reovim_maketitle,
+    reovim_otherfile_buf, reovim_win_split,
+};
+use core::ptr;
+
+pub(super) struct CommandHost;
+
+unsafe fn index(h: &Host) -> *mut i32 {
+    unsafe {
+        field(
+            *(*h.windows).current_win(),
+            crate::value::window::WIN_ARG_INDEX,
+        )
+    }
+}
+unsafe fn count(h: &Host) -> i32 {
+    unsafe { (*current_list(h)).entries.len }
+}
+
+pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &CommandHost) {
+    unsafe {
+        let h = &*c.state();
+        let w = &*h.windows;
+        let split = *(*e).cmd == b's';
+        let saved = *index(h);
+        if !(0..count(h)).contains(&arg) {
+            c.error(if count(h) <= 1 {
+                0
+            } else if arg < 0 {
+                1
+            } else {
+                2
+            });
+            return;
+        }
+        if !split
+            && (*entry(current_list(h), arg)).number
+                != load::<i32>(*w.current_buf(), crate::value::window::BUF_NUMBER)
+            && !reovim_check_can_set_curbuf_forceit((*e).forceit, w)
+        {
+            return;
+        }
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
+        if split || *w.tab_modifier() != 0 {
+            if reovim_win_split(0, 0, w) == 0 {
+                return;
+            }
+            *field::<i32>(*w.current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
+            *field::<i32>(*w.current_win(), crate::value::window::WIN_CURSORBIND) = 0;
+        } else {
+            let mut other = true;
+            if reovim_buf_hide(*w.current_buf(), w) {
+                let p = (*h.paths).fix_name(reovim_arglist_name(entry(current_list(h), arg), h));
+                other = reovim_otherfile_buf(*w.current_buf(), p, ptr::null_mut(), false, w);
+                reovim_xfree(p.cast(), h.allocation);
+            }
+            if (!reovim_buf_hide(*w.current_buf(), w) || !other)
+                && reovim_cmd_check_changed(
+                    *w.current_buf(),
+                    1 | 16 | if other { 0 } else { 2 } | if (*e).forceit != 0 { 4 } else { 0 },
+                    c.buffers(),
+                )
+            {
+                return;
+            }
+        }
+        *index(h) = arg;
+        if arg == count(h) - 1 && current_list(h) == h.global {
+            *h.had_last = true;
+        }
+        let win = *w.current_win();
+        let name = reovim_arglist_name(entry(current_list(h), *index(h)), h);
+        let flags = i32::from(reovim_buf_hide(
+            load(win, crate::value::window::WIN_BUFFER),
+            w,
+        )) | if (*e).forceit != 0 { 8 } else { 0 };
+        if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win) == 0 {
+            *index(h) = saved;
+        } else if (*e).cmdidx != c.argdo() {
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(i32::from(b'\''));
+        }
+    }
+}
+
+pub(super) unsafe fn reovim_arglist_previous(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        let h = &*c.state();
+        let target = *index(h) - (*e).line2;
+        reovim_arglist_argfile(
+            e,
+            if target >= count(h) {
+                count(h) - 1
+            } else {
+                target
+            },
+            c,
+        );
+    }
+}
+pub(super) unsafe fn reovim_arglist_rewind(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        reovim_arglist_argfile(e, 0, c);
+    }
+}
+pub(super) unsafe fn reovim_arglist_last(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        reovim_arglist_argfile(e, count(&*c.state()) - 1, c);
+    }
+}
+pub(super) unsafe fn reovim_arglist_argument(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        let target = if (*e).addr_count > 0 {
+            (*e).line2 - 1
+        } else {
+            *index(&*c.state())
+        };
+        reovim_arglist_argfile(e, target, c);
+    }
+}
+pub(super) unsafe fn reovim_arglist_next(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        let h = &*c.state();
+        let w = &*h.windows;
+        let flags = 1 | 16 | if (*e).forceit != 0 { 4 } else { 0 };
+        if !reovim_buf_hide(*w.current_buf(), w)
+            && (*e).cmdidx != c.snext()
+            && reovim_cmd_check_changed(*w.current_buf(), flags, c.buffers())
+        {
+            return;
+        }
+        let target = if *(*e).arg != 0 {
+            if reovim_arglist_edit((*e).arg, SET, 0, true, h) == 0 {
+                return;
+            }
+            0
+        } else {
+            *index(h) + (*e).line2
+        };
+        reovim_arglist_argfile(e, target, c);
+    }
+}
+
+pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        let h = &*c.state();
+        let w = &*h.windows;
+        if (*e).cmdidx != c.args() {
+            if super::reovim_arglist_check_locked(h) == 0 {
+                return;
+            }
+            super::reovim_arglist_unlink(current_list(h), h);
+            if (*e).cmdidx == c.global() {
+                *field(*w.current_win(), crate::value::window::WIN_ALIST) = h.global;
+            } else {
+                super::reovim_arglist_new(h);
+            }
+        }
+        if *(*e).arg != 0 {
+            if super::reovim_arglist_check_locked(h) != 0 {
+                reovim_arglist_next(e, c);
+            }
+            return;
+        }
+        if (*e).cmdidx == c.args() {
+            let len = count(h);
+            if len <= 0 {
+                return;
+            }
+            let items =
+                reovim_xmalloc(len as usize * size_of::<*mut u8>(), h.allocation).cast::<*mut u8>();
+            crate::completion::reovim_gotocmdline(true, h.options);
+            let mut i = 0;
+            while i < count(h) {
+                *items.add(i as usize) = reovim_arglist_name(entry(current_list(h), i), h);
+                i += 1;
+            }
+            c.columns(items, count(h), *index(h));
+            reovim_xfree(items.cast(), h.allocation);
+        } else if (*e).cmdidx == c.local() {
+            let dest = list_of(*w.current_win(), h);
+            crate::garray::grow(h.arrays, &raw mut (*dest).entries, (*h.global).entries.len);
+            for i in 0..(*h.global).entries.len {
+                let item = entry(h.global, i);
+                if !(*item).name.is_null() {
+                    let copy = entry(current_list(h), (*dest).entries.len);
+                    (*copy).name = reovim_xstrdup((*item).name, h.allocation);
+                    (*copy).number = (*item).number;
+                    (*dest).entries.len += 1;
+                }
+            }
+        }
+    }
+}
+
+unsafe fn after(e: *mut Exarg, h: &Host) -> i32 {
+    unsafe {
+        if (*e).addr_count > 0 {
+            (*e).line2
+        } else {
+            *index(h) + 1
+        }
+    }
+}
+pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        let h = &*c.state();
+        let w = &*h.windows;
+        let mut target = after(e, h);
+        let reusable = reovim_curbuf_reusable(w);
+        if reovim_arglist_edit((*e).arg, ADD, target, true, h) == 0 {
+            return;
+        }
+        reovim_maketitle(w);
+        if *index(h) == 0
+            && load::<i32>(*w.current_buf(), c.memline_flags()) & 1 != 0
+            && (load::<*mut u8>(*w.current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null()
+                || reusable)
+        {
+            target = 0;
+        }
+        if target < count(h) {
+            reovim_arglist_argfile(e, target, c);
+        }
+    }
+}
+pub(super) unsafe fn reovim_arglist_argadd(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        let h = &*c.state();
+        reovim_arglist_edit((*e).arg, ADD, after(e, h), false, h);
+        reovim_maketitle(h.windows);
+    }
+}
+pub(super) unsafe fn reovim_arglist_argdelete(e: *mut Exarg, c: &CommandHost) {
+    unsafe {
+        let h = &*c.state();
+        if super::reovim_arglist_check_locked(h) == 0 {
+            return;
+        }
+        if (*e).addr_count > 0 || *(*e).arg == 0 {
+            if (*e).addr_count == 0 {
+                if *index(h) >= count(h) {
+                    c.error(3);
+                    return;
+                }
+                (*e).line1 = *index(h) + 1;
+                (*e).line2 = (*e).line1;
+            } else if (*e).line2 > count(h) {
+                (*e).line2 = count(h);
+            }
+            let n = (*e).line2 - (*e).line1 + 1;
+            if *(*e).arg != 0 {
+                c.error(4);
+            } else if n <= 0 {
+                if (*e).line1 != 1 || (*e).line2 != 0 {
+                    c.error(5);
+                }
+            } else {
+                super::index::delete_range((*e).line1 - 1, (*e).line2, h);
+                let i = index(h);
+                if *i >= (*e).line2 {
+                    *i -= n;
+                } else if *i > (*e).line1 {
+                    *i = (*e).line1;
+                }
+                if count(h) == 0 {
+                    *i = 0;
+                } else if *i >= count(h) {
+                    *i = count(h) - 1;
+                }
+            }
+        } else {
+            reovim_arglist_edit((*e).arg, DELETE, 0, false, h);
+        }
+        reovim_maketitle(h.windows);
+    }
+}

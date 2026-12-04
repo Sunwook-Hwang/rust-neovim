@@ -13,8 +13,8 @@ pub(crate) unsafe fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u
             return 0;
         }
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let a = (*(*l.lines).memfile).allocation;
-        let cap = l.path_capacity;
+        let a = (*(*l.lines()).memfile()).allocation();
+        let cap = lifecycle::PATH_CAPACITY;
         let tmp = allocation::reovim_xmalloc(cap, a).cast::<u8>();
         crate::text::reovim_text_strlcpy(tmp, name, cap);
         let mut result = 0;
@@ -30,14 +30,14 @@ pub(crate) unsafe fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u
                     if !stop || depth == 1 {
                         break 'resolve;
                     }
-                    result = (l.full_path)(tmp, out, cap, true);
+                    result = crate::paths::retired::entry_vim_full_name(tmp, out, cap, true);
                     break 'resolve;
                 }
                 *out.add(size as usize) = 0;
                 if native::path_is_absolute(out) {
                     ptr::copy_nonoverlapping(out, tmp, string_len(out) + 1);
                 } else {
-                    let tail = (l.path_tail)(tmp);
+                    let tail = crate::paths::retired::entry_path_tail(tmp);
                     // Preserve Native's tail-length check and relative-path interpretation.
                     if string_len(tail) + string_len(out) >= cap {
                         break 'resolve;
@@ -55,8 +55,8 @@ pub(crate) unsafe fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u
 pub(crate) unsafe fn reovim_storage_make_swap(name: *mut u8, directory: *mut u8) -> *mut u8 {
     unsafe {
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let a = (*(*l.lines).memfile).allocation;
-        let temp = allocation::reovim_xmalloc(l.path_capacity, a).cast::<u8>();
+        let a = (*(*l.lines()).memfile()).allocation();
+        let temp = allocation::reovim_xmalloc(lifecycle::PATH_CAPACITY, a).cast::<u8>();
         let resolved = if cfg!(unix) && reovim_storage_resolve_symlink(name, temp) == 1 {
             temp
         } else {
@@ -94,7 +94,6 @@ pub(crate) unsafe fn reovim_storage_make_swap(name: *mut u8, directory: *mut u8)
 }
 /// # Safety
 /// Output has two pointer slots; path is terminated. Returned names belong to Native.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_recovery_names(
     names: *mut *mut u8,
     path: *mut u8,
@@ -102,7 +101,7 @@ pub unsafe extern "C" fn reovim_storage_recovery_names(
 ) -> i32 {
     unsafe {
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let a = (*(*l.lines).memfile).allocation;
+        let a = (*(*l.lines()).memfile()).allocation();
         let mut count = 0;
         if dot {
             *names = native::modname(path, c".sw?".as_ptr().cast(), true);
@@ -111,7 +110,8 @@ pub unsafe extern "C" fn reovim_storage_recovery_names(
             }
             count = 1;
         }
-        *names.add(count) = (l.concat)(path, c".sw?".as_ptr().cast(), false);
+        *names.add(count) =
+            crate::paths::retired::entry_concat_fnames(path, c".sw?".as_ptr().cast(), false);
         if count > 0 {
             let mut previous = *names.add(count - 1);
             let delta =
@@ -136,9 +136,9 @@ pub(crate) unsafe fn reovim_storage_swap_exists(buffer: *mut c_void, name: *mut 
     unsafe {
         native::set_vim_var_string(47i32, name, -1);
         native::set_vim_var_string(48i32, ptr::null(), -1);
-        native::allbuf_lock += 1;
+        *(&raw mut crate::startup::globals_retired::allbuf_lock).cast::<i32>() += 1;
         native::swap_event(*field::<*mut u8>(buffer, native::BUF_FNAME));
-        native::allbuf_lock -= 1;
+        *(&raw mut crate::startup::globals_retired::allbuf_lock).cast::<i32>() -= 1;
         native::set_vim_var_string(47i32, ptr::null(), -1);
         match *native::get_vim_var_str(48i32) {
             b'o' => 1,
@@ -165,7 +165,6 @@ unsafe fn string(d: *mut Dict, key: &[u8], text: *const u8, length: i32) {
 }
 /// # Safety
 /// Name is terminated; dictionary is live for allocation and insertion services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_storage_swap_dictionary(name: *const u8, d: *mut Dict) {
     unsafe {
         let fd = native::os_open(name, 0i32, 0);
@@ -242,9 +241,9 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
 ) -> i32 {
     unsafe {
         let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let m = &*l.lines;
-        let a = (*m.memfile).allocation;
-        let temp = allocation::reovim_xmalloc(l.path_capacity, a).cast::<u8>();
+        let m = &*l.lines();
+        let a = (*m.memfile()).allocation();
+        let temp = allocation::reovim_xmalloc(lifecycle::PATH_CAPACITY, a).cast::<u8>();
         let name = if !filename.is_null()
             && cfg!(unix)
             && reovim_storage_resolve_symlink(filename, temp) == 1
@@ -253,12 +252,13 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
         } else {
             filename
         };
-        native::msg_ext_skip_flush = true;
+        *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = true;
         if listing {
             native::recovery_start();
         }
-        let directory = allocation::reovim_xmalloc(string_len(native::p_dir) + 1, a).cast::<u8>();
-        let mut parts = native::p_dir;
+        let p_dir = *(&raw const crate::startup::globals_retired::p_dir).cast::<*mut u8>();
+        let directory = allocation::reovim_xmalloc(string_len(p_dir) + 1, a).cast::<u8>();
+        let mut parts = p_dir;
         let mut total = 0;
         while *parts != 0 {
             let length =
@@ -270,7 +270,11 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                     *slot = if local {
                         allocation::reovim_xstrdup(pattern.as_ptr().cast(), a)
                     } else {
-                        (l.concat)(directory, pattern.as_ptr().cast(), true)
+                        crate::paths::retired::entry_concat_fnames(
+                            directory,
+                            pattern.as_ptr().cast(),
+                            true,
+                        )
                     };
                 }
                 3
@@ -284,7 +288,11 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                 {
                     lifecycle::reovim_storage_percent_name(directory, end, name, l)
                 } else {
-                    (l.concat)(directory, (l.path_tail)(name), true)
+                    crate::paths::retired::entry_concat_fnames(
+                        directory,
+                        crate::paths::retired::entry_path_tail(name),
+                        true,
+                    )
                 };
                 let count = reovim_storage_recovery_names(names.as_mut_ptr(), tail, false);
                 allocation::reovim_xfree(tail.cast(), a);
@@ -306,7 +314,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
             if *parts == 0 && total + found == 0 && !filename.is_null() {
                 let swap = native::modname(name, c".swp".as_ptr().cast(), true);
                 if !swap.is_null() {
-                    if (l.exists)(swap) {
+                    if crate::filesystem::reovim_os_path_exists(swap) {
                         files = allocation::reovim_xmalloc(mem::size_of::<*mut u8>(), a).cast();
                         *files = swap;
                         found = 1;
@@ -315,7 +323,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                     }
                 }
             }
-            let current_file = (*lines(*m.current, m)).file;
+            let current_file = (*lines(*m.current(), m)).file;
             if !current_file.is_null() && !(*current_file).name.is_null() && list.is_null() {
                 let own = (*current_file).name;
                 let mut i = 0;
@@ -359,7 +367,11 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                 native::ui_flush();
             } else if !list.is_null() {
                 for i in 0..found {
-                    let name = (l.concat)(directory, *files.add(i as usize), true);
+                    let name = crate::paths::retired::entry_concat_fnames(
+                        directory,
+                        *files.add(i as usize),
+                        true,
+                    );
                     value::reovim_tv_list_append_allocated_string(
                         &raw const native::reovim_value_host,
                         list,
@@ -376,7 +388,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                 native::FreeWild(found, files);
             }
         }
-        native::msg_ext_skip_flush = false;
+        *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = false;
         allocation::reovim_xfree(directory.cast(), a);
         allocation::reovim_xfree(temp.cast(), a);
         total

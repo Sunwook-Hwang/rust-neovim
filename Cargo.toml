@@ -1,8 +1,38 @@
 [workspace]
-members = ["crates/core"]
+members = ["crates/base", "crates/command", "crates/core", "crates/display", "crates/edit", "crates/eval", "crates/events", "crates/expr", "crates/features", "crates/lpeg", "crates/lua", "crates/options", "crates/runtime", "crates/rvi", "crates/state", "crates/storage", "crates/text", "crates/ui", "crates/value", "crates/xdiff"]
+default-members = ["crates/core"]
 resolver = "3"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
+strip = "debuginfo"
 panic = "unwind"
+
+[profile.verify]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+incremental = true
+
+# Keep `reovim-core` and `reovim-lpeg` at opt-level=3 while optimizing mlua glue and xdiff for size.
+[profile.release.package.mlua]
+opt-level = "s"
+
+[profile.release.package.mlua-sys]
+opt-level = "s"
+
+[profile.release.package.parking_lot]
+opt-level = "s"
+
+[profile.release.package.parking_lot_core]
+opt-level = "s"
+
+[profile.release.package.bstr]
+opt-level = "s"
+
+[profile.release.package.smallvec]
+opt-level = "s"
+
+[profile.release.package.xdiff]
+opt-level = "s"

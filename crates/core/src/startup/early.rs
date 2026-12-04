@@ -1,47 +1,48 @@
 //! Process, option and argument-list initialization.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{main_retired as host, params::StartupParams};
+use super::{globals_retired, main_retired as host, params::StartupParams};
 use crate::{
     allocation::xfree,
-    completion::boundary::cmdline_init,
     environment::{
         access::{os_getenv, os_unsetenv},
         home::init_homedir,
+        identity::os_hint_priority,
         locale::{init_locale, set_lang_var},
     },
     filesystem::operations::os_exepath,
     garray::GArray,
-    highlight::core::abi::direct::highlight_init,
     options::lifecycle::set_init_tablocal,
     os_time::os_realtime,
-    paths::path_tail,
-    runtime::{cache::runtime_init, estack_init},
+    paths::{
+        path_tail,
+        retired::{entry_path_guess_exepath, entry_vim_full_name},
+    },
     text::xstrlcpy,
+    upcalls_features::reovim_upcall_feat_qf_init_stack as qf_init_stack,
+    upcalls_l4_display::reovim_upcall_l4d_hl_init as highlight_init,
+    upcalls_l4_eval::{
+        reovim_upcall_l4e_cmdline_init as cmdline_init,
+        reovim_upcall_l4e_e_set_vim_var_list as set_vim_var_list,
+        reovim_upcall_l4e_estack_init as estack_init,
+        reovim_upcall_l4e_runtime_init as runtime_init,
+        reovim_upcall_l4e_v_set_nr as set_vim_var_nr,
+        reovim_upcall_l4e_v_set_str as set_vim_var_string,
+    },
     value::{
-        expression::evaluator::{
-            direct::{set_vim_var_list, set_vim_var_string},
-            vars::set_vim_var_nr,
-        },
-        headers::reovim_header_list_lock,
-        tv_list_alloc, tv_list_append_string,
+        headers::reovim_header_list_lock, tv_list_alloc, tv_list_append_string,
         window::frame::direct::win_alloc_first,
     },
 };
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int};
 
-unsafe extern "C" {
-    fn os_hint_priority();
-    fn eval_init();
-    fn init_normal_cmds();
-    fn alist_init(list: *mut c_void);
-    fn set_init_1(clean: bool);
-    fn log_init();
-    fn qf_init_stack();
-    fn path_guess_exepath(name: *const c_char, dest: *mut c_char, size: usize);
-    fn alist_name(entry: *mut u8) -> *mut c_char;
-    fn vim_FullName(name: *const c_char, dest: *mut c_char, size: usize, force: bool) -> c_int;
-}
+use crate::logging::retired::log_init;
+use crate::options::option_retired::c_set_init_1 as set_init_1;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_init as eval_init;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_alist_init as alist_init, reovim_upcall_l4e_alist_name as alist_name,
+};
+use crate::upcalls_l5_input::reovim_upcall_l5i_nm_init_normal_cmds as init_normal_cmds;
 
 pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
     unsafe {
@@ -63,8 +64,8 @@ pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
         set_init_tablocal();
         win_alloc_first();
         host::startup_time_msg(c"init first window".as_ptr());
-        alist_init((&raw mut host::global_alist).cast());
-        *((&raw mut host::global_alist)
+        alist_init((&raw mut globals_retired::global_alist).cast());
+        *((&raw mut globals_retired::global_alist)
             .cast::<u8>()
             .add(host::ALIST_ID_OFFSET)
             .cast::<c_int>()) = 0;
@@ -77,9 +78,12 @@ pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
     }
 }
 
-unsafe fn init_path(exename: *const c_char) {
+pub(super) unsafe fn resolve_exepath(
+    exename: *const c_char,
+    exepath: &mut [c_char; host::MAXPATHL],
+    unset_launcher: bool,
+) {
     unsafe {
-        let mut exepath = [0 as c_char; host::MAXPATHL];
         let path = exepath.as_mut_ptr();
         let capacity = exepath.len();
         let key = c"REOVIM_PORTABLE_LAUNCHER";
@@ -87,33 +91,43 @@ unsafe fn init_path(exename: *const c_char) {
         let mut len = capacity;
         if !launcher.is_null() && *launcher != 0 {
             xstrlcpy(path.cast(), launcher, capacity);
-            os_unsetenv(key.as_ptr().cast());
+            if unset_launcher {
+                os_unsetenv(key.as_ptr().cast());
+            }
         } else if os_exepath(path.cast(), &mut len) != 0 {
-            path_guess_exepath(exename, path, capacity);
+            entry_path_guess_exepath(exename.cast(), path.cast(), capacity);
         }
         xfree(launcher.cast());
-        set_vim_var_string(host::VV_PROGPATH, path.cast(), -1);
+    }
+}
+
+unsafe fn init_path(exename: *const c_char) {
+    unsafe {
+        let mut exepath = [0 as c_char; host::MAXPATHL];
+        resolve_exepath(exename, &mut exepath, true);
+        set_vim_var_string(host::VV_PROGPATH, exepath.as_ptr().cast(), -1);
         set_vim_var_string(host::VV_PROGNAME, path_tail(exename.cast()), -1);
     }
 }
 
 pub(super) unsafe fn get_fname() -> *mut c_char {
     unsafe {
-        let args = (&raw const host::global_alist).cast::<GArray>();
-        alist_name((*args).data)
+        let args = (&raw const globals_retired::global_alist).cast::<GArray>();
+        alist_name((*args).data.cast()).cast()
     }
 }
 
 pub(super) unsafe fn set_argf_var() {
     unsafe {
-        let args = (&raw const host::global_alist).cast::<GArray>();
-        let namebuf = (&raw mut host::NameBuff).cast::<c_char>();
+        let args = (&raw const globals_retired::global_alist).cast::<GArray>();
+        let namebuf = (&raw mut globals_retired::NameBuff).cast::<c_char>();
         let list = tv_list_alloc(-3);
         let mut i = 0;
         while i < (*args).len {
-            let name = alist_name((*args).data.add(i as usize * host::AENTRY_SIZE));
+            let name = alist_name((*args).data.add(i as usize * host::AENTRY_SIZE).cast())
+                .cast::<c_char>();
             if !name.is_null() {
-                vim_FullName(name, namebuf, host::MAXPATHL, false);
+                entry_vim_full_name(name.cast(), namebuf.cast(), host::MAXPATHL, false);
                 tv_list_append_string(list, namebuf.cast(), -1);
             }
             i += 1;

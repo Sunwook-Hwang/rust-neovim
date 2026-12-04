@@ -1,0 +1,20 @@
+[package]
+name = "reovim-lua"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+exitfree = ["reovim-command/exitfree", "reovim-state/exitfree"]
+alloc-hooks = ["reovim-state/alloc-hooks"]
+selftest = ["reovim-state/selftest"]
+
+[dependencies]
+reovim-features = { path = "../features" }
+reovim-command = { path = "../command" }
+reovim-base = { path = "../base" }
+reovim-options = { path = "../options" }
+reovim-edit = { path = "../edit" }
+reovim-state = { path = "../state" }
+reovim-ui = { path = "../ui" }
+reovim-lpeg = { path = "../lpeg" }

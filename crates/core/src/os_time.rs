@@ -1,12 +1,11 @@
 //! Editor clocks, event-aware delays, and calendar conversions.
 use crate::event::{loop_state::reovim_event_loop_loop_poll_events, runtime};
-use crate::input::os::{OsHost, reovim_os_input_ready};
+use crate::runtime_rs::uv::os;
 use crate::text::{reovim_text_strlcat, reovim_text_strlcpy};
 #[cfg(unix)]
 use core::ffi::CStr;
 use core::{ffi::c_void, ptr};
 
-const UV_CLOCK_REALTIME: i32 = 1;
 const LOGLVL_ERR: i32 = 4;
 
 #[cfg(unix)]
@@ -17,36 +16,15 @@ type TimeT = i64;
 #[cfg(windows)]
 const WIN_TM_SIZE: usize = 9 * size_of::<i32>();
 
-#[repr(C)]
-struct Timespec {
-    seconds: i64,
-    nanos: i32,
+pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
+    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
 }
 
-unsafe extern "C" {
-    static mut main_loop: c_void;
-    static mut got_int: bool;
-    static reovim_os_input_host: OsHost;
-    fn uv_hrtime() -> u64;
-    fn uv_now(loop_state: *const c_void) -> u64;
-    fn uv_sleep(ms: u32);
-    fn uv_clock_gettime(id: i32, time: *mut Timespec) -> i32;
-    fn uv_err_name(status: i32) -> *const u8;
-    fn strftime(out: *mut u8, capacity: usize, format: *const u8, time: *const c_void) -> usize;
-    fn reovim_text_gettext(message: *const u8) -> *const u8;
-    #[cfg(unix)]
-    fn tzset();
-    #[cfg(unix)]
-    fn time(t: *mut TimeT) -> TimeT;
-    #[cfg(unix)]
-    fn localtime_r(clock: *const TimeT, result: *mut c_void) -> *mut c_void;
-    #[cfg(unix)]
-    fn strptime(input: *const u8, fmt: *const u8, out: *mut c_void) -> *mut u8;
-    #[cfg(windows)]
-    fn _time64(t: *mut TimeT) -> TimeT;
-    #[cfg(windows)]
-    fn _localtime64(clock: *const TimeT) -> *mut c_void;
-}
+use crate::ffi::libc_ext::strftime;
+#[cfg(windows)]
+use crate::ffi::libc_ext::{_localtime64, _time64};
+#[cfg(unix)]
+use crate::ffi::libc_ext::{localtime_r, strptime, time, tzset};
 
 unsafe fn calendar_seconds() -> i64 {
     #[cfg(unix)]
@@ -75,52 +53,49 @@ unsafe fn calendar_local(seconds: i64, output: *mut c_void) -> *mut c_void {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_hrtime() -> u64 {
-    unsafe { uv_hrtime() }
+pub unsafe extern "C" fn reovim_os_hrtime() -> u64 {
+    os::hrtime_ns()
 }
 
 unsafe extern "C" fn reovim_os_realtime() -> i64 {
-    unsafe {
-        let mut now = Timespec {
-            seconds: 0,
-            nanos: 0,
-        };
-        let status = uv_clock_gettime(UV_CLOCK_REALTIME, &mut now);
-        if status != 0 {
-            crate::logging::log_fmt(
-                LOGLVL_ERR,
-                ptr::null(),
-                c"os_realtime",
-                line!(),
-                true,
-                format_args!(
-                    "uv_clock_gettime failed: {status} {}",
-                    crate::logging::cstr_lossy(uv_err_name(status)),
-                ),
-            );
-            return 0;
+    match os::realtime_ns() {
+        Ok(now) => now,
+        Err(error) => {
+            let status = error.0;
+            // SAFETY: The editor logger takes a static caller and a libuv error name.
+            unsafe {
+                crate::logging::log_fmt(
+                    LOGLVL_ERR,
+                    ptr::null(),
+                    c"os_realtime",
+                    line!(),
+                    true,
+                    format_args!(
+                        "uv_clock_gettime failed: {status} {}",
+                        crate::logging::cstr_lossy(error.name_ptr()),
+                    ),
+                );
+            }
+            0
         }
-        now.seconds * 1_000_000_000 + i64::from(now.nanos)
     }
 }
 
 unsafe extern "C" fn reovim_os_now() -> u64 {
-    unsafe {
-        let uv_loop = (&raw mut main_loop).byte_add(runtime::native_host().loop_uv);
-        uv_now(uv_loop)
-    }
+    // SAFETY: Editor time queries run on the initialized main event loop.
+    unsafe { os::now_ms() }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
+pub unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     unsafe {
-        let event_loop = &raw mut main_loop;
+        let event_loop = (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>();
         let mut remaining = ms.min(i32::MAX as u64) as i64;
         let mut before = if remaining > 0 { reovim_os_hrtime() } else { 0 };
         loop {
             let interrupted = if ignore_input {
-                got_int
+                *(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
             } else {
-                reovim_os_input_ready(ptr::null_mut(), &raw const reovim_os_input_host)
+                crate::upcalls_l5_input::reovim_upcall_l5i_os_input_ready(ptr::null_mut())
             };
             if interrupted {
                 break;
@@ -139,8 +114,8 @@ pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_sleep(ms: u64) {
-    unsafe { uv_sleep(ms.min(u64::from(u32::MAX)) as u32) }
+pub unsafe extern "C" fn reovim_os_sleep(ms: u64) {
+    os::sleep_ms(ms.min(u64::from(u32::MAX)) as u32)
 }
 
 #[cfg(unix)]
@@ -206,6 +181,7 @@ unsafe extern "C" fn reovim_os_ctime_r(
     }
 }
 
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_ctime(
     out: *mut u8,
     capacity: usize,
@@ -243,7 +219,7 @@ unsafe extern "C" fn reovim_os_strptime(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_os_time() -> u64 {
+pub unsafe extern "C" fn reovim_os_time() -> u64 {
     unsafe { calendar_seconds() as u64 }
 }
 
@@ -263,28 +239,24 @@ pub unsafe extern "C" fn entry_os_realtime() -> i64 {
 
 /// # Safety
 /// Retains Neovim's `os_now` C entry point contract.
-#[unsafe(export_name = "os_now")]
 pub unsafe extern "C" fn entry_os_now() -> u64 {
     unsafe { reovim_os_now() }
 }
 
 /// # Safety
 /// Retains Neovim's `os_delay` C entry point contract.
-#[unsafe(export_name = "os_delay")]
 pub unsafe extern "C" fn entry_os_delay(ms: u64, ignoreinput: bool) {
     unsafe { reovim_os_delay(ms, ignoreinput) }
 }
 
 /// # Safety
 /// Retains Neovim's `os_sleep` C entry point contract.
-#[unsafe(export_name = "os_sleep")]
 pub unsafe extern "C" fn entry_os_sleep(ms: u64) {
     unsafe { reovim_os_sleep(ms) }
 }
 
 /// # Safety
 /// Retains Neovim's `os_localtime_r` C entry point contract.
-#[unsafe(export_name = "os_localtime_r")]
 pub unsafe extern "C" fn entry_os_localtime_r(
     clock: *const TimeT,
     result: *mut c_void,
@@ -297,14 +269,12 @@ pub unsafe extern "C" fn entry_os_localtime_r(
 
 /// # Safety
 /// Retains Neovim's `os_localtime` C entry point contract.
-#[unsafe(export_name = "os_localtime")]
 pub unsafe extern "C" fn entry_os_localtime(result: *mut c_void) -> *mut c_void {
     unsafe { reovim_os_localtime(result) }
 }
 
 /// # Safety
 /// Retains Neovim's `os_ctime_r` C entry point contract.
-#[unsafe(export_name = "os_ctime_r")]
 pub unsafe extern "C" fn entry_os_ctime_r(
     clock: *const TimeT,
     result: *mut u8,
@@ -328,7 +298,7 @@ pub unsafe extern "C" fn entry_os_ctime_r(
 
 /// # Safety
 /// Retains Neovim's `os_ctime` C entry point contract.
-#[unsafe(export_name = "os_ctime")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_os_ctime(
     result: *mut u8,
     result_len: usize,
@@ -349,7 +319,6 @@ pub unsafe extern "C" fn entry_os_ctime(
 
 /// # Safety
 /// Retains Neovim's `os_strptime` C entry point contract.
-#[unsafe(export_name = "os_strptime")]
 pub unsafe extern "C" fn entry_os_strptime(
     str_: *const u8,
     format: *const u8,
@@ -360,7 +329,6 @@ pub unsafe extern "C" fn entry_os_strptime(
 
 /// # Safety
 /// Retains Neovim's `os_time` C entry point contract.
-#[unsafe(export_name = "os_time")]
 pub unsafe extern "C" fn entry_os_time() -> u64 {
     unsafe { reovim_os_time() }
 }

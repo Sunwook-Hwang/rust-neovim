@@ -17,27 +17,16 @@ const LOGLVL_ERR: i32 = 4;
 
 static mut HOMEDIR_BUF: [u8; MAXPATHL] = [0; MAXPATHL];
 
-unsafe extern "C" {
-    static mut IObuff: [u8; IOSIZE];
-    static mut os_buf: [u8; MAXPATHL];
-    fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32;
-    fn uv_strerror(status: i32) -> *const u8;
-    fn modify_fname(
-        src: *const u8,
-        tilde: bool,
-        used: *mut usize,
-        name: *mut *mut u8,
-        buf: *mut *mut u8,
-        len: *mut usize,
-    ) -> i32;
-}
+use crate::runtime_rs::uv::{error::UvError, os};
+
+use crate::upcalls_l4_eval::reovim_upcall_l4e_x_modify_fname as modify_fname;
 
 unsafe fn os_uv_homedir() -> *mut u8 {
     unsafe {
         let uv_home = (&raw mut HOMEDIR_BUF).cast::<u8>();
         *uv_home = 0;
         let mut size = MAXPATHL;
-        let status = uv_os_homedir(uv_home, &mut size);
+        let status = os::homedir_into(uv_home, &mut size);
         if status == 0 && size < MAXPATHL {
             return uv_home;
         }
@@ -50,7 +39,7 @@ unsafe fn os_uv_homedir() -> *mut u8 {
             format_args!(
                 "uv_os_homedir() failed {}: {}",
                 status,
-                crate::logging::cstr_lossy(uv_strerror(status)),
+                crate::logging::cstr_lossy(UvError(status).message_ptr()),
             ),
         );
         *uv_home = 0;
@@ -61,7 +50,7 @@ unsafe fn os_uv_homedir() -> *mut u8 {
 #[cfg(windows)]
 unsafe fn windows_home(mut home: *mut u8) -> *mut u8 {
     unsafe {
-        let os = (&raw mut os_buf).cast::<u8>();
+        let os = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
         if home.is_null() {
             let drive = reovim_os_getenv(c"HOMEDRIVE".as_ptr().cast());
             let path = reovim_os_getenv(c"HOMEPATH".as_ptr().cast());
@@ -107,7 +96,6 @@ unsafe fn windows_home(mut home: *mut u8) -> *mut u8 {
     }
 }
 
-#[unsafe(export_name = "init_homedir")]
 pub(super) unsafe extern "C" fn reovim_init_homedir() {
     unsafe {
         xfree(reovim_env_homedir.cast());
@@ -117,8 +105,8 @@ pub(super) unsafe extern "C" fn reovim_init_homedir() {
         let home = windows_home(env);
         #[cfg(unix)]
         let home = {
-            let io = (&raw mut IObuff).cast::<u8>();
-            let os = (&raw mut os_buf).cast::<u8>();
+            let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
+            let os = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
             let mut home = if env.is_null() { os_uv_homedir() } else { env };
             if !home.is_null() && !os_realpath(home, io, IOSIZE).is_null() {
                 home = io;
@@ -135,7 +123,7 @@ pub(super) unsafe extern "C" fn reovim_init_homedir() {
     }
 }
 
-#[unsafe(export_name = "os_homedir")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_homedir() -> *const u8 {
     unsafe {
         if reovim_env_homedir.is_null() {
@@ -149,7 +137,7 @@ unsafe extern "C" fn reovim_os_homedir() -> *const u8 {
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_home_replace(
+pub unsafe extern "C" fn reovim_home_replace(
     help: bool,
     mut src: *const u8,
     dst: *mut u8,
@@ -178,7 +166,7 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
             let mut used = 0;
             let mut len = length(env);
             modify_fname(
-                c":p".as_ptr().cast(),
+                c":p".as_ptr().cast_mut().cast(),
                 false,
                 &mut used,
                 &mut modified,
@@ -232,7 +220,7 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const u8) -> *mut u8 {
     unsafe {
         let size = 3 + if src.is_null() { 0 } else { length(src) };
         let dst = xmalloc(size).cast();
@@ -246,12 +234,11 @@ unsafe fn buf_is_help(buf: *const c_void) -> bool {
         return false;
     }
     unsafe {
-        let off = crate::value::window::reovim_window_host.buffer_help;
+        let off = crate::value::window::BUFFER_HELP;
         *buf.cast::<u8>().add(off).cast::<bool>()
     }
 }
 
-#[unsafe(export_name = "home_replace")]
 pub unsafe extern "C" fn home_replace_c(
     buf: *const c_void,
     src: *const u8,
@@ -262,12 +249,11 @@ pub unsafe extern "C" fn home_replace_c(
     unsafe { reovim_home_replace(buf_is_help(buf), src, dst, capacity, one) }
 }
 
-#[unsafe(export_name = "home_replace_save")]
 pub unsafe extern "C" fn home_replace_save_c(buf: *const c_void, src: *const u8) -> *mut u8 {
     unsafe { reovim_home_replace_save(buf_is_help(buf), src) }
 }
 
-pub(crate) unsafe fn home_replace(
+pub unsafe fn home_replace(
     help: bool,
     src: *const u8,
     dst: *mut u8,
@@ -277,10 +263,15 @@ pub(crate) unsafe fn home_replace(
     unsafe { reovim_home_replace(help, src, dst, capacity, one) }
 }
 
-pub(crate) unsafe fn home_replace_save(help: bool, src: *const u8) -> *mut u8 {
+pub unsafe fn home_replace_save(help: bool, src: *const u8) -> *mut u8 {
     unsafe { reovim_home_replace_save(help, src) }
 }
 
 pub(crate) unsafe fn init_homedir() {
     unsafe { reovim_init_homedir() }
+}
+
+#[cfg(feature = "exitfree")]
+pub(crate) unsafe fn free_homedir() {
+    unsafe { xfree(reovim_env_homedir.cast()) }
 }

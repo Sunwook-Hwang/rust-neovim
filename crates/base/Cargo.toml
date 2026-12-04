@@ -1,0 +1,15 @@
+[package]
+name = "reovim-base"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+# Mirrors `reovim-core/alloc-hooks`: route the allocator through the `mem_*` hooks.
+alloc-hooks = []
+
+[dependencies]
+
+[dev-dependencies]
+# `allocation::mimalloc_option_tests` calls mimalloc; reovim-core links it in production.
+mimalloc = { version = "0.1.48", default-features = false }

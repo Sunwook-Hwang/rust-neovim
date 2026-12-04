@@ -1,61 +1,30 @@
 //! Native read watcher metadata and primitive IO services.
-use super::stream_host;
-use core::ffi::c_void;
-#[repr(C)]
-pub struct Host {
-    pub stream: *const stream_host::Host,
-    pub did_eof: usize,
-    pub want_read: usize,
-    pub pending_read: usize,
-    pub paused_full: usize,
-    pub buffer: usize,
-    pub read_pos: usize,
-    pub write_pos: usize,
-    pub uvbuf: usize,
-    pub read_cb: usize,
-    pub num_bytes: usize,
-    pub handle_type: usize,
-    pub block_size: usize,
-    pub fill_buf: unsafe extern "C" fn(*mut c_void, *mut u8, usize),
-    pub file_read: unsafe extern "C" fn(*mut c_void, i32, *mut c_void, i64) -> isize,
-    pub log_error: unsafe extern "C" fn(*mut c_void, i32),
-    pub no_buffers: i32,
-    pub eof: i32,
-}
-unsafe extern "C" {
-    static reovim_rstream_host: Host;
-    pub(super) fn uv_read_start(
-        stream: *mut c_void,
-        alloc_cb: unsafe extern "C" fn(*mut c_void, usize, *mut c_void),
-        read_cb: unsafe extern "C" fn(*mut c_void, isize, *const c_void),
-    ) -> i32;
-    pub(super) fn uv_read_stop(stream: *mut c_void) -> i32;
-    pub(super) fn uv_idle_start(idle: *mut c_void, cb: unsafe extern "C" fn(*mut c_void)) -> i32;
-    pub(super) fn uv_idle_stop(idle: *mut c_void) -> i32;
-}
-pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_rstream_host }
-}
-crate::foundations::layout!(
-    reovim_event_rstream_layout,
-    Host {
-        stream,
-        did_eof,
-        want_read,
-        pending_read,
-        paused_full,
-        buffer,
-        read_pos,
-        write_pos,
-        uvbuf,
-        read_cb,
-        num_bytes,
-        handle_type,
-        block_size,
-        fill_buf,
-        file_read,
-        log_error,
-        no_buffers,
-        eof
+pub(super) const WANT_READ: usize = 401;
+pub(super) const PENDING_READ: usize = 402;
+pub(super) const PAUSED_FULL: usize = 403;
+/// Padding byte before `BUFFER`: set once the read buffer has grown to `BLOCK_SIZE`.
+pub(super) const GROWN: usize = 404;
+pub(super) const BUFFER: usize = 408;
+pub(super) const WRITE_POS: usize = 424;
+pub(super) const UVBUF: usize = 432;
+pub(super) const READ_CB: usize = 448;
+pub(super) const BLOCK_SIZE: usize = 65_536;
+/// Startup read buffer, nvim's `ARENA_BLOCK_SIZE`; grows once to `BLOCK_SIZE` when it fills.
+pub(super) const INITIAL_SIZE: usize = 4096;
+pub(super) const NO_BUFFERS: i32 = -55;
+pub(super) const EOF: i32 = -4095;
+pub const DID_EOF: usize = 400;
+pub const READ_POS: usize = 416;
+pub(crate) const NUM_BYTES: usize = 456;
+pub type Host = u8;
+pub mod rstream_hf {
+    use super::super::stream_host;
+
+    #[inline(always)]
+    pub fn stream() -> *const stream_host::Host {
+        &raw const super::super::libuv_proc::retired::reovim_stream_host
     }
-);
+}
+pub unsafe fn native_host() -> &'static Host {
+    &super::libuv_proc::retired::reovim_rstream_host
+}

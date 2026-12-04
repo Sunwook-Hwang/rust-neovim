@@ -1,888 +1,17 @@
 //! Window and tab queries traverse borrowed editor objects inside Rust.
 use super::*;
 use core::ffi::CStr;
+pub(crate) const WIN_CURSOR: usize = 136;
 #[repr(C)]
-pub struct WindowHost {
-    pub values: *const ValueHost,
-    pub mouse: *const crate::cursor::mouse::Host,
-    pub current_win: *mut *mut c_void,
-    pub first_win: *mut *mut c_void,
-    pub last_win: *mut *mut c_void,
-    pub prev_win: *mut *mut c_void,
-    pub current_tab: *mut *mut c_void,
-    pub first_tab: *mut *mut c_void,
-    pub last_tab: *mut *mut c_void,
-    pub current_buf: *mut *mut c_void,
-    pub command_win: *mut *mut c_void,
-    pub visual_active: *mut bool,
-    pub win_next: usize,
-    pub win_handle: usize,
-    pub win_buffer: usize,
-    pub win_hide: usize,
-    pub win_focusable: usize,
-    pub win_floating: usize,
-    pub win_preview: usize,
-    pub win_llist: usize,
-    pub win_vars: usize,
-    pub win_cursor: usize,
-    pub win_height: usize,
-    pub win_width: usize,
-    pub win_view_height: usize,
-    pub win_view_width: usize,
-    pub win_status_height: usize,
-    pub win_bar_height: usize,
-    pub win_row: usize,
-    pub win_col: usize,
-    pub win_topline: usize,
-    pub win_botline: usize,
-    pub win_leftcol: usize,
-    pub win_skipcol: usize,
-    pub win_topfill: usize,
-    pub win_curswant: usize,
-    pub win_set_curswant: usize,
-    pub win_wcol: usize,
-    pub win_wrow: usize,
-    pub tab_next: usize,
-    pub tab_current: usize,
-    pub tab_first: usize,
-    pub tab_last: usize,
-    pub tab_prev: usize,
-    pub tab_vars: usize,
-    pub tab_frame: usize,
-    pub buf_number: usize,
-    pub buf_lines: usize,
-    pub frame_layout: usize,
-    pub frame_win: usize,
-    pub frame_child: usize,
-    pub frame_next: usize,
-    pub aucmd: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub end_visual: unsafe extern "C" fn(),
-    pub block: unsafe extern "C" fn(bool),
-    pub frame_row: i32,
-    pub acd: *const i32,
-    pub visual: *mut crate::value::mbyte::Position,
-    pub cmdwin_type: *const i32,
-    pub win_localdir: usize,
-    pub tab_localdir: usize,
-    pub buf_sfname: usize,
-    pub buf_fname: usize,
-    pub win_redr_status: usize,
-    pub exec_win: usize,
-    pub exec_pos: usize,
-    pub exec_cwd: usize,
-    pub exec_status: usize,
-    pub exec_acd: usize,
-    pub exec_sfname: usize,
-    pub exec_switch: usize,
-    pub exec_size: usize,
-    pub path_size: usize,
-    pub execute: unsafe extern "C" fn(*mut Value, *mut Value, i32),
-    pub topframe: *mut *mut c_void,
-    pub win_frame: usize,
-    pub win_prev: usize,
-    pub win_fixheight: usize,
-    pub win_fixwidth: usize,
-    pub win_fixbuf: usize,
-    pub win_vsep: usize,
-    pub win_hsep: usize,
-    pub win_fraction: usize,
-    pub frame_parent: usize,
-    pub frame_prev: usize,
-    pub frame_height: usize,
-    pub frame_width: usize,
-    pub tab_snapshot: usize,
-    pub frame_size: usize,
-    pub fraction_mult: i32,
-    pub min_height: *const i64,
-    pub wanted_height: *const i64,
-    pub min_width: *const i64,
-    pub wanted_width: *const i64,
-    pub win_pos_changed: usize,
-    pub command_height: *const i64,
-    pub show_tabline: *const i64,
-    pub last_status: *const i64,
-    pub rows: *const i32,
-    pub winbar: *const *mut u8,
-    pub min_ch: unsafe extern "C" fn() -> *mut i64,
-    pub win_relative: usize,
-    pub tab_ch_used: usize,
-    pub relative_window: i32,
-    pub columns: *const i32,
-    pub cmdline_row: *mut i32,
-    pub redraw_cmdline: *mut bool,
-    pub win_config_height: usize,
-    pub win_config_width: usize,
-    pub win_prev_height: usize,
-    pub win_localbar: usize,
-    pub win_status_click: usize,
-    pub win_status_click_size: usize,
-    pub win_bar_click: usize,
-    pub win_bar_click_size: usize,
-    pub redraw_level: unsafe extern "C" fn(*mut c_void, i32),
-    pub update_valid: i32,
-    pub update_some: i32,
-    pub update_invalid: i32,
-    pub notdone: i32,
-    pub win_saved_cursor: usize,
-    pub win_corrected_cursor: usize,
-    pub win_saved_topline: usize,
-    pub win_corrected_topline: usize,
-    pub win_valid: usize,
-    pub frame_lock: unsafe extern "C" fn() -> *mut i32,
-    pub split_below: *const i32,
-    pub split_right: *const i32,
-    pub lastused_tab: *mut *mut c_void,
-    pub tabclose_flags: *const u32,
-    pub tabclose_uselast: u32,
-    pub tabclose_left: u32,
-    pub win_outer_height: usize,
-    pub win_outer_width: usize,
-    pub win_row_offset: usize,
-    pub win_foldcolumn: usize,
-    pub win_last_topline: usize,
-    pub win_last_topfill: usize,
-    pub win_last_leftcol: usize,
-    pub win_last_skipcol: usize,
-    pub win_last_width: usize,
-    pub win_last_height: usize,
-    pub skip_scroll_fix: *const bool,
-    pub tab_move_disallowed: *const i32,
-    pub redraw_tabline: *mut bool,
-    pub event_ignored: unsafe extern "C" fn(*mut c_void, bool) -> bool,
-    pub win_scrollbind: usize,
-    pub win_prev_fraction_row: usize,
-    pub win_width_request: usize,
-    pub win_height_request: usize,
-    pub win_lines_valid: usize,
-    pub win_border_adj: usize,
-    pub win_col_offset: usize,
-    pub win_scroll: usize,
-    pub win_scroll_sid: usize,
-    pub win_scroll_lnum: usize,
-    pub buf_terminal: usize,
-    pub split_keep: *const *mut u8,
-    pub exiting: *const bool,
-    pub layout_sid: i32,
-    pub folding: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-    pub terminal_size: unsafe extern "C" fn(*mut c_void),
-    pub viewport_margins: unsafe extern "C" fn(*mut c_void),
-    pub win_fix_cursor_pending: usize,
-    pub win_prev_row: usize,
-    pub skip_cursor_fix: *const bool,
-    pub skip_update_topline: *mut bool,
-    pub valid_wcol: i32,
-    pub valid_crow: i32,
-    pub normal_modes: i32,
-    pub text_locked_msg: unsafe extern "C" fn(),
-    pub beep: unsafe extern "C" fn(),
-    pub reset_visual: unsafe extern "C" fn(),
-    pub win_conceal: usize,
-    pub msg_scrolled: *const i32,
-    pub redraw_line: unsafe extern "C" fn(*mut c_void, i32),
-    pub win_external: usize,
-    pub win_grid: usize,
-    pub tab_max: *const i64,
-    pub restart_edit: *mut i32,
-    pub mode_displayed: *const bool,
-    pub clear_cmdline: *mut bool,
-    pub stop_insert: *mut bool,
-    pub state: *const i32,
-    pub insert_mode: i32,
-    pub tab_old_rows: usize,
-    pub tab_old_columns: usize,
-    pub buf_prompt_insert: usize,
-    pub starting: *const i32,
-    pub diff_scrollbind: *mut bool,
-    pub enter_invalid: i32,
-    pub enter_autocmd: i32,
-    pub leave_autocmd: i32,
-    pub event_bufleave: i32,
-    pub event_winleave: i32,
-    pub event_tableave: i32,
-    pub event_tabenter: i32,
-    pub event_bufenter: i32,
-    pub command_frame: unsafe extern "C" fn() -> *mut bool,
-    pub win_pcmark: usize,
-    pub win_prev_pcmark: usize,
-    pub win_syntax: usize,
-    pub buf_syntax: usize,
-    pub win_alist: usize,
-    pub win_arg_index: usize,
-    pub alist_refs: usize,
-    pub tab_prevdir: usize,
-    pub info_optset: usize,
-    pub info_options: usize,
-    pub info_folds: usize,
-    pub grid_handle: usize,
-    pub grid_size: usize,
-    pub snapshot_count: i32,
-    pub cmdline_win: *mut *mut c_void,
-    pub delete_tab_handle: unsafe extern "C" fn(*mut c_void),
-    pub diff_clear: unsafe extern "C" fn(*mut c_void),
-    pub win_colorcolumn: usize,
-    pub win_colorcolumns: usize,
-    pub buf_textwidth: usize,
-    pub invalid_argument: *const u8,
-    pub window_option: *mut i64,
-    pub initial_snapshot: unsafe extern "C" fn() -> *mut bool,
-    pub grid_pending: usize,
-    pub grid_chars: usize,
-    pub hide_grid: unsafe extern "C" fn(i32),
-
-    pub equal_always: *const i32,
-    pub split_modifiers: *const i32,
-    pub split_vertical: i32,
-    pub split_above: i32,
-    pub split_top: i32,
-    pub split_bottom: i32,
-    pub split_help: i32,
-    pub split_quickfix: i32,
-    pub snapshot_help: i32,
-    pub snapshot_quickfix: i32,
-    pub buf_windows: usize,
-    pub win_llist_ref: usize,
-    pub win_prevdir: usize,
-    pub win_alt_fnum: usize,
-    pub win_tagstack: usize,
-    pub win_tagstack_len: usize,
-    pub win_tagstack_index: usize,
-    pub win_changelist_index: usize,
-    pub tag_name: usize,
-    pub tag_user_data: usize,
-    pub tag_size: usize,
-    pub split_newloc: i32,
-    pub copy_loclist: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub split_lock: unsafe extern "C" fn() -> *mut i32,
-    pub close_lock: unsafe extern "C" fn() -> *mut i32,
-    pub buffer_split_lock: usize,
-    pub command_tabnew: i32,
-    pub error_none: i32,
-    pub frame_new_height: usize,
-    pub frame_new_width: usize,
-    pub equal_direction: *const *mut u8,
-    pub first_buffer: *mut *mut c_void,
-    pub cmdwin_old_win: *mut *mut c_void,
-    pub cmdwin_result: *mut i32,
-    pub buf_listed: usize,
-    pub win_locked: usize,
-    pub buffer_changed: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub set_buffer_ref: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub has_event: unsafe extern "C" fn(i32) -> bool,
-    pub event_tabclosedpre: i32,
-    pub event_winclosed: i32,
-    pub event_winnewpre: i32,
-    pub ctrl_c: i32,
-    pub switchbuf_flags: *const u32,
-    pub switchbuf_useopen: u32,
-    pub switchbuf_usetab: u32,
-    pub tab_modifier: *mut i32,
-    pub postponed_tab: *mut i32,
-    pub event_tabnewentered: i32,
-    pub event_winenter: i32,
-    pub redrawing_disabled: *mut i32,
-    pub buffer_locked: usize,
-    pub command_size: i32,
-    pub global_dir: *mut *mut u8,
-    pub last_chdir_reason: *mut *mut u8,
-    pub path_compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub dirchanged: unsafe extern "C" fn(*mut u8, i32, bool),
-    pub shorten_names: unsafe extern "C" fn(),
-    pub cmdwin_buffer: *mut *mut c_void,
-    pub aucmd_items: *mut *mut c_void,
-    pub aucmd_count: *const usize,
-    pub aucmd_size: usize,
-    pub aucmd_window: usize,
-    pub destroy_aucmd_vec: unsafe extern "C" fn(),
-    pub config_size: usize,
-    pub config_title: usize,
-    pub config_footer: usize,
-    pub config_style: usize,
-    pub config_cmdline_offset: usize,
-    pub text_items: usize,
-    pub init_config: unsafe extern "C" fn(*mut c_void),
-    pub win_winvar: usize,
-    pub tab_winvar: usize,
-    pub tab_handle: usize,
-    pub tab_diff_invalid: usize,
-    pub grid_mouse: usize,
-    pub win_scbind_pos: usize,
-    pub win_config: usize,
-    pub win_viewport_invalid: usize,
-    pub win_viewport_topline: usize,
-    pub win_ns_hl: usize,
-    pub win_scrolloff: usize,
-    pub win_all_scrolloff: usize,
-    pub win_sidescrolloff: usize,
-    pub win_all_sidescrolloff: usize,
-    pub win_next_match_id: usize,
-    pub win_cursorbind: usize,
-    pub tab_size: usize,
-    pub win_size: usize,
-    pub global_alist: *mut c_void,
-    pub last_win_id: unsafe extern "C" fn() -> *mut i32,
-    pub register_window: unsafe extern "C" fn(*mut c_void),
-    pub register_tab: unsafe extern "C" fn(*mut c_void),
-    pub init_namespace_set: unsafe extern "C" fn(*mut c_void),
-    pub win_onebuf_options: usize,
-    pub win_allbuf_options: usize,
-    pub win_multispace: usize,
-    pub win_leadmultispace: usize,
-    pub win_lines: usize,
-    pub win_statuscol_click: usize,
-    pub win_statuscol_click_size: usize,
-    pub buffer_next: usize,
-    pub buffer_infos_size: usize,
-    pub buffer_infos_items: usize,
-    pub info_window: usize,
-    pub minimal_style: i32,
-    pub autocmd_busy: *const bool,
-    pub pending_free_win: *mut *mut c_void,
-    pub unregister_window: unsafe extern "C" fn(*mut c_void),
-    pub unlink_alist: unsafe extern "C" fn(*mut c_void),
-    pub destroy_namespace_set: unsafe extern "C" fn(*mut c_void),
-    pub clear_tag_entry: unsafe extern "C" fn(*mut c_void),
-    pub free_quickfix: unsafe extern "C" fn(*mut c_void),
-    pub enter_undo: i32,
-    pub enter_new: i32,
-    pub event_winnew: i32,
-    pub event_tabnew: i32,
-    pub win_normal_attr: usize,
-    pub win_normalnc_attr: usize,
-    pub virtual_active: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub confirm: *const i32,
-    pub write_enabled: *const i32,
-    pub command_flags: *const i32,
-    pub confirm_flag: i32,
-    pub cmdline_row_mut: *mut i32,
-    pub message_row: *mut i32,
-    pub full_screen: *const bool,
-    pub clear_command_area: unsafe extern "C" fn(),
-    pub config_width: usize,
-    pub config_height: usize,
-    pub config_focusable: usize,
-    pub config_mouse: usize,
-    pub win_viewport_botline: usize,
-    pub win_viewport_topfill: usize,
-    pub win_viewport_skipcol: usize,
-    pub win_empty_rows: usize,
-    pub win_redraw_type: usize,
-    pub send_viewport: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32, i64),
-    pub event_winresized: i32,
-    pub event_winscrolled: i32,
-    pub try_enter: unsafe extern "C" fn(*mut c_void),
-    pub try_leave: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub switch_error: unsafe extern "C" fn(*mut c_void, i32),
-    pub tab_closed_pre: usize,
-    pub win_diff: usize,
-    pub ruler: *const i32,
-    pub command_close: i32,
-    pub unload_buffer: i32,
-    pub event_tabclosed: i32,
-    pub help_buffer: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub diff_closeoff: unsafe extern "C" fn() -> bool,
-    pub config_row: usize,
-    pub config_col: usize,
-    pub config_window: usize,
-    pub config_bufpos: usize,
-    pub config_anchor: usize,
-    pub config_fixed: usize,
-    pub config_hide: usize,
-    pub config_external: usize,
-    pub config_relative: usize,
-    pub config_zindex: usize,
-    pub grid_comp_row: usize,
-    pub grid_comp_col: usize,
-    pub grid_comp_index: usize,
-    pub grid_zindex: usize,
-    pub grid_valid: usize,
-    pub win_gridview: usize,
-    pub default_grid: *mut c_void,
-    pub relative_laststatus: i32,
-    pub relative_tabline: i32,
-    pub anchor_east: i32,
-    pub anchor_south: i32,
-    pub messages_zindex: i32,
-    pub find_api_window: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub send_position: unsafe extern "C" fn(*mut c_void),
-    pub send_float_position: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, f64, f64),
-    pub send_external_position: unsafe extern "C" fn(i32, i32),
-    pub empty_option: *mut u8,
-    pub win_statusline: usize,
-    pub float_error: unsafe extern "C" fn(*mut c_void, bool),
-    pub find_window_for_float: unsafe extern "C" fn(i32, *mut c_void) -> *mut c_void,
-    pub split_room: i32,
-    pub split_below_flag: i32,
-    pub split_noenter: i32,
-    pub no_mapping: *mut i32,
-    pub allow_keys: *mut i32,
-    pub tag_preview: *mut i32,
-    pub preview_height: *const i64,
-    pub postponed_split: *mut i32,
-    pub split_horizontal: i32,
-    pub key_down: i32,
-    pub key_up: i32,
-    pub key_left: i32,
-    pub key_right: i32,
-    pub key_backspace: i32,
-    pub key_enter: i32,
-    pub grab_filename: unsafe extern "C" fn(i32, *mut i32) -> *mut u8,
-    pub langmap_key: unsafe extern "C" fn(i32) -> i32,
-    pub view_quickfix: unsafe extern "C" fn(),
-    pub screen_handle: usize,
-    pub screen_chars: usize,
-    pub screen_mouse: usize,
-    pub win_number: usize,
-    pub win_relativenumber: usize,
-    pub win_cursorline: usize,
-    pub win_cursorcolumn: usize,
-    pub win_spell: usize,
-    pub win_list: usize,
-    pub win_fill_eob: usize,
-    pub win_fillchars: usize,
-    pub win_highlights: usize,
-    pub win_signcolumn: usize,
-    pub win_statuscolumn: usize,
-    pub win_highlight_update: usize,
-    pub win_border_redraw: usize,
-    pub win_float_info: usize,
-    pub win_wrap: usize,
-    pub config_border: usize,
-    pub config_border_hl: usize,
-    pub config_border_chars: usize,
-    pub config_noautocmd: usize,
-    pub config_border_char_size: usize,
-    pub config_border_hl_size: usize,
-    pub relative_cursor: i32,
-    pub relative_mouse: i32,
-    pub relative_editor: i32,
-    pub mouse_row: *const i32,
-    pub mouse_col: *const i32,
-    pub mouse_grid: *const i32,
-    pub create_preview_buffer: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub find_preview_buffer: unsafe extern "C" fn(i32, *mut c_void) -> *mut c_void,
-    pub last_buffer: *mut *mut c_void,
-    pub buffer_prev: usize,
-    pub buffer_full_name: usize,
-    pub buffer_memfile: usize,
-    pub buffer_hidden: usize,
-    pub info_diff: usize,
-    pub info_mark: usize,
-    pub fmark_position: usize,
-    pub buffer_free_count: unsafe extern "C" fn() -> *mut i32,
-    pub lookup_buffer: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub hidden_option: *const i32,
-    pub hide_flag: i32,
-    pub replace_home: unsafe extern "C" fn(*mut c_void, *mut u8) -> *mut u8,
-    pub start_of_line: *const i32,
-    pub jump_options: *const u32,
-    pub jump_view: u32,
-    pub buffer_buftype: usize,
-    pub info_manual: usize,
-    pub info_change: usize,
-    pub window_manual: usize,
-    pub window_foldinvalid: usize,
-    pub window_folds: usize,
-    pub window_foldlevel: usize,
-    pub info_size: usize,
-    pub foldlevel_start: *const i64,
-    pub history_push: unsafe extern "C" fn(*mut c_void),
-    pub history_view: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub didset_window_options: unsafe extern "C" fn(*mut c_void, bool),
-    pub event_bufadd: i32,
-    pub event_bufdelete: i32,
-    pub quickfix_number: unsafe extern "C" fn() -> i32,
-    pub fio_flags: unsafe extern "C" fn(*const u8) -> i32,
-    pub iconv_native: unsafe extern "C" fn(
-        *mut c_void,
-        *mut *const u8,
-        *mut usize,
-        *mut *mut u8,
-        *mut usize,
-        *mut bool,
-    ) -> usize,
-    pub buffer_flags: usize,
-    pub buffer_file_id: usize,
-    pub buffer_file_id_valid: usize,
-    pub buffer_last_used: usize,
-    pub dummy_buffer_flag: i32,
-    pub buffer_saving: usize,
-    pub buffer_mlflags: usize,
-    pub buffer_eof: usize,
-    pub buffer_start_eof: usize,
-    pub buffer_eol: usize,
-    pub buffer_start_eol: usize,
-    pub buffer_bom: usize,
-    pub buffer_start_bom: usize,
-    pub updating_screen: *const bool,
-    pub empty_ml_flag: i32,
-    pub terminal_close_raw: unsafe extern "C" fn(*mut *mut c_void),
-    pub buffer_binary: usize,
-    pub buffer_fixeol: usize,
-    pub buffer_noeol_line: usize,
-    pub auto_chdir_option: *const i32,
-    pub chdir_file: unsafe extern "C" fn(*mut u8) -> i32,
-    pub fix_filename: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub resolve_shortcut: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub check_arg_index: unsafe extern "C" fn(*mut c_void),
-    pub prep_buffer: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub restore_buffer: unsafe extern "C" fn(*mut c_void),
-    pub event_filepre: i32,
-    pub event_filepost: i32,
-    pub buffer_vars: usize,
-    pub buffer_tick_value: usize,
-    pub buffer_tick_key: usize,
-    pub get_buffer_line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-    pub get_buffer_line_len: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub builder_extend: unsafe extern "C" fn(*mut c_void, usize) -> *mut u8,
-    pub cleanup_b_p_fenc: usize,
-    pub cleanup_b_p_ff: usize,
-    pub cleanup_b_p_bh: usize,
-    pub cleanup_b_p_bt: usize,
-    pub cleanup_b_p_def: usize,
-    pub cleanup_b_p_inc: usize,
-    pub cleanup_b_p_inex: usize,
-    pub cleanup_b_p_inde: usize,
-    pub cleanup_b_p_indk: usize,
-    pub cleanup_b_p_fp: usize,
-    pub cleanup_b_p_fex: usize,
-    pub cleanup_b_p_kp: usize,
-    pub cleanup_b_p_mps: usize,
-    pub cleanup_b_p_fo: usize,
-    pub cleanup_b_p_flp: usize,
-    pub cleanup_b_p_isk: usize,
-    pub cleanup_b_p_vsts: usize,
-    pub cleanup_b_p_vsts_nopaste: usize,
-    pub cleanup_b_p_vsts_array: usize,
-    pub cleanup_b_p_vts: usize,
-    pub cleanup_b_p_vts_array: usize,
-    pub cleanup_b_p_keymap: usize,
-    pub cleanup_b_kmap_ga: usize,
-    pub cleanup_b_p_com: usize,
-    pub cleanup_b_p_cms: usize,
-    pub cleanup_b_p_nf: usize,
-    pub cleanup_b_p_syn: usize,
-    pub cleanup_b_s_b_syn_isk: usize,
-    pub cleanup_b_s_b_p_spc: usize,
-    pub cleanup_b_s_b_p_spf: usize,
-    pub cleanup_b_s_b_cap_prog: usize,
-    pub cleanup_b_s_b_p_spl: usize,
-    pub cleanup_b_s_b_p_spo: usize,
-    pub cleanup_b_p_sua: usize,
-    pub cleanup_b_p_ft: usize,
-    pub cleanup_b_p_cink: usize,
-    pub cleanup_b_p_cino: usize,
-    pub cleanup_b_p_lop: usize,
-    pub cleanup_b_p_cinsd: usize,
-    pub cleanup_b_p_cinw: usize,
-    pub cleanup_b_p_cot: usize,
-    pub cleanup_b_p_cpt: usize,
-    pub cleanup_b_p_cfu: usize,
-    pub cleanup_b_cfu_cb: usize,
-    pub cleanup_b_p_ofu: usize,
-    pub cleanup_b_ofu_cb: usize,
-    pub cleanup_b_p_tsrfu: usize,
-    pub cleanup_b_tsrfu_cb: usize,
-    pub cleanup_b_p_cpt_cb: usize,
-    pub cleanup_b_p_cpt_count: usize,
-    pub cleanup_b_p_gefm: usize,
-    pub cleanup_b_p_gp: usize,
-    pub cleanup_b_p_mp: usize,
-    pub cleanup_b_p_efm: usize,
-    pub cleanup_b_p_ep: usize,
-    pub cleanup_b_p_path: usize,
-    pub cleanup_b_p_tags: usize,
-    pub cleanup_b_p_tc: usize,
-    pub cleanup_b_p_tfu: usize,
-    pub cleanup_b_tfu_cb: usize,
-    pub cleanup_b_p_ffu: usize,
-    pub cleanup_b_ffu_cb: usize,
-    pub cleanup_b_p_dict: usize,
-    pub cleanup_b_p_dia: usize,
-    pub cleanup_b_p_tsr: usize,
-    pub cleanup_b_p_qe: usize,
-    pub cleanup_b_p_ac: usize,
-    pub cleanup_b_p_ar: usize,
-    pub cleanup_b_p_fs: usize,
-    pub cleanup_b_p_ul: usize,
-    pub cleanup_b_p_lw: usize,
-    pub cleanup_b_p_bkc: usize,
-    pub cleanup_b_p_menc: usize,
-    pub no_local_undo: i64,
-    pub buffer_languages: usize,
-    pub buffer_user_commands: usize,
-    pub buffer_start_encoding: usize,
-    pub buffer_channel: usize,
-    pub wipe_action: i32,
-    pub buffer_modeline: usize,
-    pub modeline_lines: *const i64,
-    pub readonly_mode: *const bool,
-    pub read_buffer_file:
-        unsafe extern "C" fn(*mut u8, *mut u8, i32, *mut c_void, i32, bool) -> i32,
-    pub text_host: *const crate::value::expression::text::TextHost,
-    pub modeline_secure: *mut i32,
-    pub modeline_context: *mut crate::value::expression::evaluator::parser::ScriptContext,
-    pub context_id: usize,
-    pub context_sequence: usize,
-    pub context_line: usize,
-    pub modeline_sid: i32,
-    pub modeline_set_flags: i32,
-    pub node_other: i32,
-    pub node_writable: i32,
-    pub read_mtime: usize,
-    pub read_mtime_ns: usize,
-    pub message_scroll: *mut i32,
-    pub message_silent: *mut i32,
-    pub file_time_differs: unsafe extern "C" fn(*mut c_void, i64, i64) -> bool,
-    pub io_buffer: *mut u8,
-    pub modify_filename: unsafe extern "C" fn(*const u8, *const u8, bool) -> *mut u8,
-    pub match_program: usize,
-    pub match_ignore_case: usize,
-    pub file_ignore_case: *const i32,
-    pub file_pattern: unsafe extern "C" fn(*const u8, *const u8) -> *mut u8,
-    pub getfile_alt: i32,
-    pub getfile_switch: i32,
-    pub getfile_setmark: i32,
-    pub switchbuf_split: u32,
-    pub switchbuf_vsplit: u32,
-    pub switchbuf_newtab: u32,
-    pub apply_buffer_event: unsafe extern "C" fn(i32, *mut u8, *mut c_void) -> bool,
-    pub event_bufunload: i32,
-    pub event_bufwipeout: i32,
-    pub read_error_flag: i32,
-    pub buffer_additional: usize,
-    pub buffer_prompt_text: usize,
-    pub buffer_prompt_callback: usize,
-    pub buffer_prompt_interrupt: usize,
-    pub buffer_last_cursor: usize,
-    pub buffer_last_insert: usize,
-    pub buffer_last_change: usize,
-    pub buffer_prompt_start: usize,
-    pub buffer_named_marks: usize,
-    pub buffer_change_marks: usize,
-    pub buffer_change_count: usize,
-    pub buffer_infos_capacity: usize,
-    pub fmark_size: usize,
-    pub fmark_additional: usize,
-    pub named_marks_count: usize,
-    pub change_marks_bytes: usize,
-    pub pending_free_buffer: *mut *mut c_void,
-    pub dict_keep_threshold: i32,
-    pub unregister_buffer: unsafe extern "C" fn(i32),
-    pub remove_local_autocommands: unsafe extern "C" fn(*mut c_void),
-    pub keep_alt_flag: i32,
-    pub need_fileinfo: *mut bool,
-    pub argument_count: usize,
-    pub argument_invalid: usize,
-    pub fix_filename_case: unsafe extern "C" fn(*mut u8),
-    pub buffer_help: usize,
-    pub buffer_filetype: usize,
-    pub buffer_did_filetype: usize,
-    pub buffer_keymap_state: usize,
-    pub window_topline_was_set: usize,
-    pub syntax_spell_language: usize,
-    pub may_end_visual: unsafe extern "C" fn() -> bool,
-    pub check_buffer_timestamp: unsafe extern "C" fn(*mut c_void),
-    pub event_bufwinenter: i32,
-
-    pub keymap_init: unsafe extern "C" fn(),
-    pub parse_spell_language: unsafe extern "C" fn(*mut c_void),
-    pub current_time: unsafe extern "C" fn() -> i64,
-    pub keymap_init_flag: i16,
-    pub visual_reselect: *mut i32,
-    pub delete_buffer_action: i32,
-    pub goto_buffer_action: i32,
-    pub swap_action: *mut i32,
-    pub swap_did_quit: *mut bool,
-    pub swap_none: i32,
-    pub swap_quit: i32,
-    pub swap_recover: i32,
-    pub swap_dialog: i32,
-    pub recover_buffer: unsafe extern "C" fn(),
-    pub message_puts: unsafe extern "C" fn(*const u8),
-    pub current_listed_flags: i32,
-    pub ex_command_id: usize,
-    pub ex_command_name: usize,
-    pub ex_command_force: usize,
-    pub skip_help_commands: *const i32,
-    pub split_buffer_action: i32,
-    pub force_buffer_flag: i32,
-    pub skip_help_flag: i32,
-    pub dummy_creation_flags: i32,
-    pub prepare_read_arguments: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub open_memline: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub buffer_interrupt: *const bool,
-    pub buffer_report: *const i64,
-    pub buffer_current_start: i32,
-    pub buffer_first_start: i32,
-    pub buffer_forward: i32,
-    pub unload_buffer_action: i32,
-    pub buffer_readonly: usize,
-    pub buffer_modified_set: usize,
-    pub buffer_last_tick: usize,
-    pub buffer_last_insert_tick: usize,
-    pub buffer_last_popup_tick: usize,
-    pub memfile_dirty: usize,
-    pub buffer_neverloaded_flag: i32,
-    pub buffer_check_readonly_flag: i32,
-    pub memfile_dirty_yes: i32,
-    pub memfile_dirty_nosync: i32,
-    pub buffer_valid_topline: i32,
-    pub buffer_read_nofile: i32,
-    pub buffer_read_new: i32,
-    pub buffer_read_fifo: i32,
-    pub buffer_read_stdin: i32,
-    pub buffer_read_nowinenter: i32,
-    pub buffer_cpoptions: *mut *mut u8,
-    pub buffer_allocation_error: unsafe extern "C" fn(bool),
-    pub buffer_local_help: unsafe extern "C" fn(),
-    pub no_wait_return: *mut i32,
-    pub lock_marks_flag: i32,
-    pub buffer_new_flag: i32,
-    pub buffer_write_mask: i32,
-    pub buffer_operation_start: usize,
-    pub buffer_operation_end: usize,
-    pub buffer_changed_flag: usize,
-    pub event_fileappendcmd: i32,
-    pub event_fileappendpre: i32,
-    pub event_filterwritepre: i32,
-    pub event_bufwritecmd: i32,
-    pub event_bufwritepre: i32,
-    pub event_filewritecmd: i32,
-    pub event_filewritepre: i32,
-    pub event_fileappendpost: i32,
-    pub event_filterwritepost: i32,
-    pub event_bufwritepost: i32,
-    pub event_filewritepost: i32,
-    pub buffer_scope_variable: usize,
-    pub buffer_options_initialized: usize,
-    pub buffer_undo_synced: usize,
-    pub buffer_keywords: usize,
-    pub buffer_keywords_ignore_case: usize,
-    pub buffer_prompt_append: usize,
-    pub buffer_update_channels_items: usize,
-    pub buffer_update_channels_size: usize,
-    pub buffer_update_channels_capacity: usize,
-    pub buffer_update_callbacks_items: usize,
-    pub buffer_update_callbacks_size: usize,
-    pub buffer_update_callbacks_capacity: usize,
-    pub buffer_object_size: usize,
-    pub new_buffer_flag: i32,
-    pub dummy_buffer_creation_flag: i32,
-    pub current_buffer_creation_flag: i32,
-    pub listed_buffer_creation_flag: i32,
-    pub no_options_creation_flag: i32,
-    pub no_window_creation_flag: i32,
-    pub copy_options_enter_flag: i32,
-    pub copy_options_always_flag: i32,
-    pub event_bufnew: i32,
-    pub buffer_next_number: unsafe extern "C" fn() -> *mut i32,
-    pub register_buffer: unsafe extern "C" fn(*mut c_void, i32),
-    pub callback_none_kind: i32,
-    pub event_bufwinleave: i32,
-    pub event_bufhidden: i32,
-    pub buffer_check_current: unsafe extern "C" fn(),
-    pub diff_hiddenoff: unsafe extern "C" fn() -> bool,
-    pub marks_host: *const crate::value::marks::MarkHost,
-    pub title_enabled: *const i32,
-    pub icon_enabled: *const i32,
-    pub title_length: *const i64,
-    pub title_format: *mut *mut u8,
-    pub icon_format: *mut *mut u8,
-    pub statusline_syntax: *const i32,
-    pub statusline_in_title: i32,
-    pub statusline_in_icon: i32,
-    pub need_title: *mut bool,
-    pub last_title_value: unsafe extern "C" fn(bool) -> *mut *mut u8,
-    pub ex_address_count: usize,
-    pub ex_last_line: usize,
-    pub unhide_command: i32,
-    pub split_unhide_command: i32,
-    pub buffer_no_enter: *mut i32,
-    pub buffer_no_leave: *mut i32,
-    pub jump_clean_flag: u32,
-    pub buffer_autowrite: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub buffer_notedited_flag: i32,
-    pub window_virtual_column: usize,
-    pub message_wait_return: *const bool,
-
-    pub start_message: unsafe extern "C" fn(),
-    pub ex_argument: usize,
-    pub buffer_modifiable: usize,
-    pub list_name_buffer: *mut u8,
-    pub list_name_capacity: usize,
-    pub message_column: *const i32,
-    pub messages_ui: unsafe extern "C" fn() -> bool,
-    pub terminal_running: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub list_format_time: unsafe extern "C" fn(*mut u8, usize, i64),
-    pub buffer_last_start: i32,
-    pub buffer_modified_start: i32,
-    pub autocommand_new_buffer: *mut c_void,
-    pub extended_mark_size: usize,
-    pub extended_mark_number: usize,
-    pub completion_diff_filter: i32,
-    pub completion_home_replace: i32,
-    pub completion_last_used: i32,
-    pub completion_ignore_case: *const i32,
-    pub completion_fuzzy_none: i32,
-    pub backupcopy_yes: u32,
-    pub backupcopy_auto: u32,
-    pub backupcopy_break_symlink: u32,
-    pub backupcopy_break_hardlink: u32,
-    pub backup_extension: *mut *mut u8,
-    pub backup_directories: *mut *mut u8,
-    pub keep_backup: *const i32,
-    pub rename_file: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub has_file_xattr: bool,
-    pub backup_probe_open_flags: i32,
-    pub file_info_uid: usize,
-    pub file_info_gid: usize,
-    pub file_info_mode: usize,
-    pub file_info_access_seconds: usize,
-    pub file_info_modified_seconds: usize,
-    pub write_ex_force_encoding: usize,
-    pub write_ex_force_binary: usize,
-    pub buffer_undofile: usize,
-    pub buffer_modified_seconds: usize,
-    pub buffer_modified_nanoseconds: usize,
-    pub write_buffer_size: i32,
-    pub write_force_binary: i32,
-    pub write_iconv_multiplier: usize,
-    pub write_eol_unix: i32,
-    pub write_eol_dos: i32,
-    pub write_eol_mac: i32,
-    pub write_open_base: i32,
-    pub write_open_append: i32,
-    pub write_open_create: i32,
-    pub write_open_truncate: i32,
-    pub write_patch_open_flags: i32,
-    pub write_sync_unsupported: i32,
-    pub ex_no_reprint: *mut bool,
-    pub write_backup_enabled: *const i32,
-    pub write_patch_mode: *mut *mut u8,
-    pub write_backup_skip: *mut *mut u8,
-    pub write_charconvert: *mut *mut u8,
-    pub write_fsync_enabled: *const i32,
-    pub shortmess_overwrite_flag: i32,
-    pub shortmess_write_flag: i32,
-    pub shortmess_abbreviation_flag: i32,
-    pub write_set_filename: unsafe extern "C" fn(*mut u8, *mut u8) -> i32,
-    pub write_busy_message: unsafe extern "C" fn(*mut c_void, *mut u8),
-    pub write_need_conversion: unsafe extern "C" fn(*mut u8) -> bool,
-    pub write_temporary_name: unsafe extern "C" fn() -> *mut u8,
-    pub write_iconv_close: unsafe extern "C" fn(*mut c_void),
-    pub write_quoted_name: unsafe extern "C" fn(usize, *mut c_void, *mut u8),
-    pub write_message_file_format: unsafe extern "C" fn(i32) -> bool,
-    pub write_message_counts: unsafe extern "C" fn(bool, i32, i32),
-    pub write_store_file_info: unsafe extern "C" fn(*mut c_void, *mut c_void),
+pub struct WindowHost(pub u8);
+#[repr(C)]
+pub struct BufferRef {
+    pub buffer: *mut c_void,
+    pub number: i32,
+    pub free_count: i32,
 }
 #[repr(C)]
-pub(crate) struct BufferRef {
-    pub(crate) buffer: *mut c_void,
-    pub(crate) number: i32,
-    pub(crate) free_count: i32,
-}
-#[repr(C)]
-pub(crate) struct ApiError {
+pub struct ApiError {
     kind: i32,
     message: *mut u8,
 }
@@ -898,7 +27,7 @@ macro_rules! export {
     (internal $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
             unsafe { $kernel(&*host, $($arg),*) }
         }
     };
@@ -907,14 +36,14 @@ macro_rules! export {
         /// Retains Neovim's C window entry point contract.
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&reovim_window_host, $($arg),*) }
+            unsafe { $kernel(&eval_retired::REOVIM_WINDOW_HOST, $($arg),*) }
         }
     };
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
         #[allow(clippy::too_many_arguments)]
-        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
+        pub unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
             unsafe { $kernel(&*host, $($arg),*) }
         }
         /// # Safety
@@ -922,7 +51,7 @@ macro_rules! export {
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&reovim_window_host, $($arg),*) }
+            unsafe { $kernel(&eval_retired::REOVIM_WINDOW_HOST, $($arg),*) }
         }
     };
     (entry_custom $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
@@ -943,50 +72,51 @@ unsafe fn load<T: Copy>(p: *mut c_void, o: usize) -> T {
 unsafe fn number(h: &WindowHost, v: *mut Value) -> i64 {
     unsafe {
         let mut error = false;
-        reovim_tv_get_number_chk(h.values, v, &mut error)
+        reovim_tv_get_number_chk(h.values(), v, &mut error)
     }
 }
 unsafe fn checked(h: &WindowHost, v: *mut Value) -> i64 {
-    unsafe { reovim_tv_get_number_chk(h.values, v, ptr::null_mut()) }
+    unsafe { reovim_tv_get_number_chk(h.values(), v, ptr::null_mut()) }
 }
 unsafe fn first(h: &WindowHost, tp: *mut c_void) -> *mut c_void {
     unsafe {
-        if tp == *h.current_tab {
-            *h.first_win
+        if tp == *h.current_tab() {
+            *h.first_win()
         } else {
-            load(tp, h.tab_first)
+            load(tp, crate::value::window::TAB_FIRST)
         }
     }
 }
 unsafe fn win_has_winnr(h: &WindowHost, wp: *mut c_void, tp: *mut c_void) -> bool {
     unsafe {
-        wp == if tp == *h.current_tab {
-            *h.current_win
+        wp == if tp == *h.current_tab() {
+            *h.current_win()
         } else {
-            load(tp, h.tab_current)
-        } || (!load::<bool>(wp, h.win_hide) && load::<bool>(wp, h.win_focusable))
+            load(tp, crate::value::window::TAB_CURRENT)
+        } || (!load::<bool>(wp, crate::value::window::WIN_HIDE)
+            && load::<bool>(wp, crate::value::window::WIN_FOCUSABLE))
     }
 }
 export!(reovim_win_has_winnr,win_has_winnr,(wp:*mut c_void,tp:*mut c_void)->bool);
 unsafe fn win_getid(h: &WindowHost, args: *mut Value) -> i32 {
     unsafe {
         if (*args).kind == UNKNOWN {
-            return load(*h.current_win, h.win_handle);
+            return load(*h.current_win(), crate::value::window::WIN_HANDLE);
         }
         let mut n = number(h, args) as i32;
         if n <= 0 {
             return 0;
         }
-        let mut tp = *h.current_tab;
+        let mut tp = *h.current_tab();
         if (*args.add(1)).kind != UNKNOWN {
             let mut tabnr = number(h, args.add(1)) as i32;
-            tp = *h.first_tab;
+            tp = *h.first_tab();
             while !tp.is_null() {
                 tabnr -= 1;
                 if tabnr == 0 {
                     break;
                 }
-                tp = load(tp, h.tab_next)
+                tp = load(tp, crate::value::window::TAB_NEXT)
             }
             if tp.is_null() {
                 return -1;
@@ -996,9 +126,9 @@ unsafe fn win_getid(h: &WindowHost, args: *mut Value) -> i32 {
         while !wp.is_null() {
             n -= i32::from(win_has_winnr(h, wp, tp));
             if n == 0 {
-                return load(wp, h.win_handle);
+                return load(wp, crate::value::window::WIN_HANDLE);
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         0
     }
@@ -1006,19 +136,19 @@ unsafe fn win_getid(h: &WindowHost, args: *mut Value) -> i32 {
 export!(reovim_win_getid,win_getid,(args:*mut Value)->i32);
 unsafe fn win_id2wp_tp(h: &WindowHost, id: i32, tpp: *mut *mut c_void) -> *mut c_void {
     unsafe {
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         while !tp.is_null() {
             let mut wp = first(h, tp);
             while !wp.is_null() {
-                if load::<i32>(wp, h.win_handle) == id {
+                if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
                     if !tpp.is_null() {
                         *tpp = tp
                     }
                     return wp;
                 }
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         ptr::null_mut()
     }
@@ -1032,15 +162,15 @@ unsafe fn win_id2win(h: &WindowHost, args: *mut Value) -> i32 {
     unsafe {
         let id = number(h, args) as i32;
         let mut n = 1;
-        let tp = *h.current_tab;
+        let tp = *h.current_tab();
         let mut wp = first(h, tp);
         while !wp.is_null() {
             let visible = win_has_winnr(h, wp, tp);
-            if load::<i32>(wp, h.win_handle) == id {
+            if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
                 return if visible { n } else { 0 };
             }
             n += i32::from(visible);
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         0
     }
@@ -1051,30 +181,30 @@ unsafe fn win_id2tabwin(h: &WindowHost, args: *mut Value, ret: *mut Value) {
         let id = number(h, args) as i32;
         let (mut tab, mut win) = (1, 1);
         win_get_tabwin(h, id, &mut tab, &mut win);
-        let l = reovim_tv_list_alloc_ret(h.values, ret, 2);
-        reovim_tv_list_append_number(h.values, l, i64::from(tab));
-        reovim_tv_list_append_number(h.values, l, i64::from(win));
+        let l = reovim_tv_list_alloc_ret(h.values(), ret, 2);
+        reovim_tv_list_append_number(h.values(), l, i64::from(tab));
+        reovim_tv_list_append_number(h.values(), l, i64::from(win));
     }
 }
 export!(reovim_win_id2tabwin,win_id2tabwin,(args:*mut Value,ret:*mut Value)->());
 unsafe fn win_findbuf(h: &WindowHost, args: *mut Value, list: *mut List) {
     unsafe {
         let n = number(h, args) as i32;
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         while !tp.is_null() {
             let mut wp = first(h, tp);
             while !wp.is_null() {
-                let buf = load(wp, h.win_buffer);
-                if load::<i32>(buf, h.buf_number) == n {
+                let buf = load(wp, crate::value::window::WIN_BUFFER);
+                if load::<i32>(buf, crate::value::window::BUF_NUMBER) == n {
                     reovim_tv_list_append_number(
-                        h.values,
+                        h.values(),
                         list,
-                        i64::from(load::<i32>(wp, h.win_handle)),
+                        i64::from(load::<i32>(wp, crate::value::window::WIN_HANDLE)),
                     );
                 }
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
     }
 }
@@ -1086,15 +216,15 @@ unsafe fn find_win_by_nr(h: &WindowHost, arg: *mut Value, mut tp: *mut c_void) -
             return ptr::null_mut();
         }
         if nr == 0 {
-            return *h.current_win;
+            return *h.current_win();
         }
         if tp.is_null() {
-            tp = *h.current_tab
+            tp = *h.current_tab()
         }
         let mut wp = first(h, tp);
         while !wp.is_null() {
             if nr >= 1000 {
-                if load::<i32>(wp, h.win_handle) == nr {
+                if load::<i32>(wp, crate::value::window::WIN_HANDLE) == nr {
                     return wp;
                 }
             } else {
@@ -1103,7 +233,7 @@ unsafe fn find_win_by_nr(h: &WindowHost, arg: *mut Value, mut tp: *mut c_void) -
                     return wp;
                 }
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         ptr::null_mut()
     }
@@ -1122,10 +252,10 @@ export!(reovim_find_win_by_nr_or_id,find_win_by_nr_or_id,(arg:*mut Value)->*mut 
 unsafe fn find_tabwin(h: &WindowHost, w: *mut Value, t: *mut Value) -> *mut c_void {
     unsafe {
         if (*w).kind == UNKNOWN {
-            return *h.current_win;
+            return *h.current_win();
         }
         let tp = if (*t).kind == UNKNOWN {
-            *h.current_tab
+            *h.current_tab()
         } else {
             let n = number(h, t) as i32;
             if n < 0 {
@@ -1150,115 +280,75 @@ unsafe fn get_framelayout(h: &WindowHost, fr: *mut c_void, l: *mut List, outer: 
         let target = if outer {
             l
         } else {
-            let inner = reovim_tv_list_alloc(h.values, 2);
-            reovim_tv_list_append_list(h.values, l, inner);
+            let inner = reovim_tv_list_alloc(h.values(), 2);
+            reovim_tv_list_append_list(h.values(), l, inner);
             inner
         };
-        let layout = load::<u8>(fr, h.frame_layout);
+        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
             if !wp.is_null() {
-                reovim_tv_list_append_string(h.values, target, c"leaf".as_ptr().cast(), 4);
+                reovim_tv_list_append_string(h.values(), target, c"leaf".as_ptr().cast(), 4);
                 reovim_tv_list_append_number(
-                    h.values,
+                    h.values(),
                     target,
-                    i64::from(load::<i32>(wp, h.win_handle)),
+                    i64::from(load::<i32>(wp, crate::value::window::WIN_HANDLE)),
                 );
             }
         } else {
-            let label = if i32::from(layout) == h.frame_row {
+            let label = if i32::from(layout) == FRAME_ROW {
                 c"row"
             } else {
                 c"col"
             };
-            reovim_tv_list_append_string(h.values, target, label.as_ptr().cast(), 3);
-            let children = reovim_tv_list_alloc(h.values, -1);
-            reovim_tv_list_append_list(h.values, target, children);
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            reovim_tv_list_append_string(h.values(), target, label.as_ptr().cast(), 3);
+            let children = reovim_tv_list_alloc(h.values(), -1);
+            reovim_tv_list_append_list(h.values(), target, children);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
                 get_framelayout(h, child, children, false);
-                child = load(child, h.frame_next)
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         }
     }
 }
 export!(reovim_get_framelayout,get_framelayout,(fr:*mut c_void,l:*mut List,outer:bool)->());
-unsafe extern "C" {
-    fn strtol(p: *const u8, end: *mut *mut u8, base: i32) -> core::ffi::c_long;
-    pub(super) fn uv_strerror(status: i32) -> *const u8;
-    pub(crate) static reovim_window_host: WindowHost;
-    pub(super) static reovim_option_host: crate::options::OptionHost;
-    pub(super) static reovim_option_string_host: crate::options::strings::StringHost;
-    pub(super) static reovim_message_core_host: crate::message::Host;
-    pub(super) static reovim_ui_host: crate::ui::UiHost;
-    pub(super) static reovim_normal_mode_host: crate::value::normal_mode::NormalHost;
-    pub(super) static reovim_fold_host: crate::fold::Host;
-    pub(super) static reovim_fold_query_host: crate::fold::QueryHost;
-    pub(super) static reovim_fold_mutation_host: crate::fold::MutationHost;
-    pub(super) static reovim_storage_buffer_host: crate::storage::buffer::Host;
-    pub(super) static reovim_storage_change_host: crate::storage::change::ChangeHost;
-    pub(super) static reovim_storage_notify_host: crate::storage::change::notify::NotifyHost;
-    pub(super) static reovim_storage_lifecycle_host:
-        crate::storage::memline::lifecycle::LifecycleHost;
-    pub(super) static reovim_storage_undo_host: crate::storage::undo::UndoHost;
-    pub(super) static reovim_storage_update_host: crate::storage::updates::UpdateHost;
-    pub(super) static reovim_memline_host: crate::storage::memline::Host;
-    pub(super) static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
-    pub(super) static mut need_diff_redraw: bool;
-    pub(super) static reovim_allocation_host: crate::allocation::AllocationHost;
-    pub(super) static reovim_input_buffer_host: crate::input::buffer::BufferHost;
-    pub(super) static reovim_os_input_host: crate::input::os::OsHost;
-    pub(super) static reovim_insert_motion_host: crate::input::edit::motion::MotionHost;
-    pub(super) static reovim_regex_host: crate::regex::RegexHost;
-    pub(super) static reovim_extmark_host: crate::extmark::Host;
-    pub(super) static reovim_ex_service_host: crate::command::services::ServiceHost;
-    pub(super) static reovim_ex_cleanup_host: crate::ex_eval::cleanup::CleanupHost;
-    pub(super) static reovim_decoration_host: crate::decoration::DecorationHost;
-    pub(super) static reovim_ex_navigation_host: crate::command::navigation::NavigationHost;
-    pub(super) static reovim_buffer_command_host:
-        crate::command::buffer_commands::BufferCommandHost;
-    pub(super) static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
-    pub(super) static reovim_complete_host: crate::input::complete::CompleteHost;
-    pub(super) static reovim_mapping_host: crate::input::mapping::MappingHost;
-    pub(super) static reovim_write_host: crate::command::write_commands::WriteHost;
-    pub(super) static reovim_file_pattern_host: crate::fileio::patterns::PatternHost;
-    #[cfg(unix)]
-    fn getuid() -> u32;
-    #[cfg(unix)]
-    fn getgid() -> u32;
-    fn qsort(
-        base: *mut c_void,
-        nel: usize,
-        width: usize,
-        compar: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
-}
+pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
+#[cfg(unix)]
+use crate::ffi::libc_ext::{getgid, getuid};
+use crate::ffi::libc_ext::{qsort, strtol};
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::message::retired::reovim_message_core_host;
+pub(super) use crate::startup::globals_retired::need_diff_redraw;
+pub const BUFFER_FULL_NAME: usize = 160;
+pub use eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
     unsafe {
         let mut nr = 1;
-        let mut twin = if tp == *h.current_tab {
-            *h.current_win
+        let mut twin = if tp == *h.current_tab() {
+            *h.current_win()
         } else {
-            load(tp, h.tab_current)
+            load(tp, crate::value::window::TAB_CURRENT)
         };
         if (*arg).kind != UNKNOWN {
             let mut buffer = [0u8; 65];
-            let text = ((*h.values).string)(arg, buffer.as_mut_ptr(), true);
+            let text =
+                crate::value::typval_retired::reovim_value_string(arg, buffer.as_mut_ptr(), true);
             if text.is_null() {
                 nr = 0
             } else {
                 let s = CStr::from_ptr(text.cast()).to_bytes();
                 if s == b"$" {
-                    twin = if tp == *h.current_tab {
-                        *h.last_win
+                    twin = if tp == *h.current_tab() {
+                        *h.last_win()
                     } else {
-                        load(tp, h.tab_last)
+                        load(tp, TAB_LAST)
                     }
                 } else if s == b"#" {
-                    twin = if tp == *h.current_tab {
-                        *h.prev_win
+                    twin = if tp == *h.current_tab() {
+                        *h.prev_win()
                     } else {
-                        load(tp, h.tab_prev)
+                        load(tp, crate::value::window::TAB_PREV)
                     };
                     if twin.is_null() {
                         nr = 0
@@ -1308,7 +398,7 @@ unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
             if wp == twin {
                 return nr;
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         0
     }
@@ -1317,7 +407,7 @@ export!(reovim_get_winnr,get_winnr,(tp:*mut c_void,arg:*mut Value)->i32);
 unsafe fn dict_nr(h: &WindowHost, d: *mut Dict, key: &CStr, value: i64) {
     unsafe {
         reovim_tv_dict_add_nr(
-            h.values,
+            h.values(),
             d,
             key.as_ptr().cast(),
             key.to_bytes().len(),
@@ -1327,35 +417,37 @@ unsafe fn dict_nr(h: &WindowHost, d: *mut Dict, key: &CStr, value: i64) {
 }
 unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *mut Dict {
     unsafe {
-        let d = reovim_tv_dict_alloc(h.values);
-        crate::cursor::viewport::reovim_validate_botline_win(wp, (*h.mouse).viewport);
+        let d = reovim_tv_dict_alloc(h.values());
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(wp);
         dict_nr(h, d, c"tabnr", i64::from(tab));
         dict_nr(h, d, c"winnr", i64::from(win));
         for (key, off, add) in [
-            (c"winid", h.win_handle, 0),
-            (c"height", h.win_view_height, 0),
-            (c"status_height", h.win_status_height, 0),
-            (c"winrow", h.win_row, 1),
-            (c"topline", h.win_topline, 0),
-            (c"botline", h.win_botline, -1),
-            (c"leftcol", h.win_leftcol, 0),
-            (c"winbar", h.win_bar_height, 0),
-            (c"width", h.win_view_width, 0),
-            (c"wincol", h.win_col, 1),
+            (c"winid", crate::value::window::WIN_HANDLE, 0),
+            (c"height", crate::value::window::WIN_VIEW_HEIGHT, 0),
+            (c"status_height", crate::value::window::WIN_STATUS_HEIGHT, 0),
+            (c"winrow", crate::value::window::WIN_ROW, 1),
+            (c"topline", crate::value::window::WIN_TOPLINE, 0),
+            (c"botline", crate::value::window::WIN_BOTLINE, -1),
+            (c"leftcol", crate::value::window::WIN_LEFTCOL, 0),
+            (c"winbar", crate::value::window::WIN_BAR_HEIGHT, 0),
+            (c"width", crate::value::window::WIN_VIEW_WIDTH, 0),
+            (c"wincol", crate::value::window::WIN_COL, 1),
         ] {
             dict_nr(h, d, key, i64::from(load::<i32>(wp, off) + add));
         }
-        let buf = load(wp, h.win_buffer);
+        let buf = load(wp, crate::value::window::WIN_BUFFER);
         let quick = h.buffer_type(buf, false);
-        dict_nr(h, d, c"bufnr", i64::from(load::<i32>(buf, h.buf_number)));
+        dict_nr(
+            h,
+            d,
+            c"bufnr",
+            i64::from(load::<i32>(buf, crate::value::window::BUF_NUMBER)),
+        );
         dict_nr(
             h,
             d,
             c"textoff",
-            i64::from(crate::cursor::viewport::reovim_win_col_off(
-                wp,
-                (*h.mouse).viewport,
-            )),
+            i64::from(crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp)),
         );
         dict_nr(h, d, c"terminal", i64::from(h.buffer_type(buf, true)));
         dict_nr(h, d, c"quickfix", i64::from(quick));
@@ -1363,14 +455,14 @@ unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *
             h,
             d,
             c"loclist",
-            i64::from(quick && !load::<*mut c_void>(wp, h.win_llist).is_null()),
+            i64::from(quick && !load::<*mut c_void>(wp, crate::value::window::WIN_LLIST).is_null()),
         );
         reovim_tv_dict_add_dict(
-            h.values,
+            h.values(),
             d,
             c"variables".as_ptr().cast(),
             9,
-            load(wp, h.win_vars),
+            load(wp, crate::value::window::WIN_VARS),
         );
         d
     }
@@ -1378,21 +470,25 @@ unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *
 export!(reovim_get_win_info,get_win_info,(wp:*mut c_void,tab:i16,win:i16)->*mut Dict);
 unsafe fn get_tabpage_info(h: &WindowHost, tp: *mut c_void, index: i32) -> *mut Dict {
     unsafe {
-        let d = reovim_tv_dict_alloc(h.values);
+        let d = reovim_tv_dict_alloc(h.values());
         dict_nr(h, d, c"tabnr", i64::from(index));
-        let l = reovim_tv_list_alloc(h.values, -2);
+        let l = reovim_tv_list_alloc(h.values(), -2);
         let mut wp = first(h, tp);
         while !wp.is_null() {
-            reovim_tv_list_append_number(h.values, l, i64::from(load::<i32>(wp, h.win_handle)));
-            wp = load(wp, h.win_next)
+            reovim_tv_list_append_number(
+                h.values(),
+                l,
+                i64::from(load::<i32>(wp, crate::value::window::WIN_HANDLE)),
+            );
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
-        reovim_tv_dict_add_list(h.values, d, c"windows".as_ptr().cast(), 7, l);
+        reovim_tv_dict_add_list(h.values(), d, c"windows".as_ptr().cast(), 7, l);
         reovim_tv_dict_add_dict(
-            h.values,
+            h.values(),
             d,
             c"variables".as_ptr().cast(),
             9,
-            load(tp, h.tab_vars),
+            load(tp, crate::value::window::TAB_VARS),
         );
         d
     }
@@ -1400,7 +496,8 @@ unsafe fn get_tabpage_info(h: &WindowHost, tp: *mut c_void, index: i32) -> *mut 
 export!(reovim_get_tabpage_info,get_tabpage_info,(tp:*mut c_void,index:i32)->*mut Dict);
 unsafe fn f_gettabinfo(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        let list = reovim_tv_list_alloc_ret(h.values, r, if (*a).kind == UNKNOWN { 1 } else { -2 });
+        let list =
+            reovim_tv_list_alloc_ret(h.values(), r, if (*a).kind == UNKNOWN { 1 } else { -2 });
         let target = if (*a).kind == UNKNOWN {
             ptr::null_mut()
         } else {
@@ -1410,31 +507,31 @@ unsafe fn f_gettabinfo(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_
             }
             t
         };
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         let mut nr = 0;
         while !tp.is_null() {
             nr += 1;
             if target.is_null() || target == tp {
                 let d = get_tabpage_info(h, tp, nr);
-                reovim_tv_list_append_dict(h.values, list, d);
+                reovim_tv_list_append_dict(h.values(), list, d);
                 if !target.is_null() {
                     return;
                 }
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
     }
 }
 export!(reovim_f_gettabinfo,f_gettabinfo,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_getwininfo(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        let list = reovim_tv_list_alloc_ret(h.values, r, -2);
+        let list = reovim_tv_list_alloc_ret(h.values(), r, -2);
         let target = if (*a).kind == UNKNOWN {
             None
         } else {
             Some(number(h, a) as i32)
         };
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         let mut tab = 0i16;
         while !tp.is_null() {
             tab = tab.wrapping_add(1);
@@ -1443,16 +540,16 @@ unsafe fn f_getwininfo(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_
             while !wp.is_null() {
                 let visible = win_has_winnr(h, wp, tp);
                 win = win.wrapping_add(i16::from(visible));
-                if target.is_none_or(|id| load::<i32>(wp, h.win_handle) == id) {
+                if target.is_none_or(|id| load::<i32>(wp, crate::value::window::WIN_HANDLE) == id) {
                     let d = get_win_info(h, wp, tab, if visible { win } else { 0 });
-                    reovim_tv_list_append_dict(h.values, list, d);
+                    reovim_tv_list_append_dict(h.values(), list, d);
                     if target.is_some() {
                         return;
                     }
                 }
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
     }
 }
@@ -1460,18 +557,19 @@ export!(reovim_f_getwininfo,f_getwininfo,(a:*mut Value,r:*mut Value,d:*mut c_voi
 unsafe fn f_tabpagenr(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
         let n = if (*a).kind == UNKNOWN {
-            tabpage_index(h, *h.current_tab)
+            tabpage_index(h, *h.current_tab())
         } else {
             let mut buffer = [0u8; 65];
-            let text = ((*h.values).string)(a, buffer.as_mut_ptr(), true);
+            let text =
+                crate::value::typval_retired::reovim_value_string(a, buffer.as_mut_ptr(), true);
             if text.is_null() {
                 0
             } else {
                 match CStr::from_ptr(text.cast()).to_bytes() {
                     b"$" => tabpage_index(h, ptr::null_mut()) - 1,
                     b"#" => {
-                        if frame::valid_tabpage(h, *h.last_tab) {
-                            tabpage_index(h, *h.last_tab)
+                        if frame::valid_tabpage(h, *LAST_TAB) {
+                            tabpage_index(h, *LAST_TAB)
                         } else {
                             0
                         }
@@ -1500,7 +598,7 @@ unsafe fn f_tabpagewinnr(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut 
 export!(reovim_f_tabpagewinnr,f_tabpagewinnr,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_findbuf(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        let list = reovim_tv_list_alloc_ret(h.values, r, -2);
+        let list = reovim_tv_list_alloc_ret(h.values(), r, -2);
         win_findbuf(h, a, list)
     }
 }
@@ -1520,7 +618,7 @@ export!(reovim_f_win_id2tabwin,f_win_id2tabwin,(a:*mut Value,r:*mut Value,d:*mut
 unsafe fn f_win_gotoid(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
         let id = number(h, a) as i32;
-        if load::<i32>(*h.current_win, h.win_handle) == id {
+        if load::<i32>(*h.current_win(), crate::value::window::WIN_HANDLE) == id {
             (*r).data.number = 1;
             return;
         }
@@ -1530,8 +628,10 @@ unsafe fn f_win_gotoid(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_
         let mut tp = ptr::null_mut();
         let wp = win_id2wp_tp(h, id, &mut tp);
         if !wp.is_null() {
-            if *h.visual_active && load::<*mut c_void>(wp, h.win_buffer) != *h.current_buf {
-                (h.end_visual)()
+            if *h.visual_active()
+                && load::<*mut c_void>(wp, crate::value::window::WIN_BUFFER) != *h.current_buf()
+            {
+                crate::value::window::eval_retired::end_visual_mode()
             }
             crate::value::window::frame::reovim_goto_tabpage_win(tp, wp, h);
             (*r).data.number = 1;
@@ -1543,10 +643,10 @@ unsafe fn drag(h: &WindowHost, a: *mut Value, r: *mut Value, status: bool) {
     unsafe {
         (*r).data.number = 0;
         let wp = find_win_by_nr_or_id(h, a);
-        if wp.is_null() || load::<bool>(wp, h.win_floating) {
+        if wp.is_null() || load::<bool>(wp, crate::value::window::WIN_FLOATING) {
             return;
         }
-        if !tabpage_win_valid(h, *h.current_tab, wp) {
+        if !tabpage_win_valid(h, *h.current_tab(), wp) {
             h.error(1, ptr::null());
             return;
         }
@@ -1569,11 +669,11 @@ unsafe fn f_win_move_statusline(h: &WindowHost, a: *mut Value, r: *mut Value, _d
 export!(reovim_f_win_move_statusline,f_win_move_statusline,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_win_screenpos(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        let list = reovim_tv_list_alloc_ret(h.values, r, 2);
+        let list = reovim_tv_list_alloc_ret(h.values(), r, 2);
         let wp = find_win_by_nr_or_id(h, a);
-        for offset in [h.win_row, h.win_col] {
+        for offset in [crate::value::window::WIN_ROW, crate::value::window::WIN_COL] {
             reovim_tv_list_append_number(
-                h.values,
+                h.values(),
                 list,
                 if wp.is_null() {
                     0
@@ -1590,31 +690,33 @@ unsafe fn f_win_gettype(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c
         (*r).kind = STRING;
         (*r).data.string = ptr::null_mut();
         let wp = if (*a).kind == UNKNOWN {
-            *h.current_win
+            *h.current_win()
         } else {
             find_win_by_nr_or_id(h, a)
         };
         let label = if wp.is_null() {
             Some(c"unknown")
-        } else if (h.aucmd)(wp) {
+        } else if crate::value::window::eval_retired::reovim_window_aucmd(wp) {
             Some(c"autocmd")
-        } else if load::<i32>(wp, h.win_preview) != 0 {
+        } else if load::<i32>(wp, crate::value::window::WIN_PREVIEW) != 0 {
             Some(c"preview")
-        } else if load::<bool>(wp, h.win_floating) {
+        } else if load::<bool>(wp, crate::value::window::WIN_FLOATING) {
             Some(c"popup")
-        } else if wp == *h.command_win {
+        } else if wp == *h.command_win() {
             Some(c"command")
-        } else if h.buffer_type(load(wp, h.win_buffer), false) {
-            Some(if load::<*mut c_void>(wp, h.win_llist).is_null() {
-                c"quickfix"
-            } else {
-                c"loclist"
-            })
+        } else if h.buffer_type(load(wp, crate::value::window::WIN_BUFFER), false) {
+            Some(
+                if load::<*mut c_void>(wp, crate::value::window::WIN_LLIST).is_null() {
+                    c"quickfix"
+                } else {
+                    c"loclist"
+                },
+            )
         } else {
             None
         };
         if let Some(s) = label {
-            (*r).data.string = duplicate(&*h.values, s.as_ptr().cast(), s.to_bytes().len())
+            (*r).data.string = duplicate(&*h.values(), s.as_ptr().cast(), s.to_bytes().len())
         }
     }
 }
@@ -1625,51 +727,57 @@ unsafe fn window_number(h: &WindowHost, a: *mut Value, r: *mut Value, offset: us
         (*r).data.number = if wp.is_null() {
             -1
         } else {
-            let object = if buffer { load(wp, h.win_buffer) } else { wp };
+            let object = if buffer {
+                load(wp, crate::value::window::WIN_BUFFER)
+            } else {
+                wp
+            };
             i64::from(load::<i32>(object, offset))
         }
     }
 }
 unsafe fn f_winbufnr(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    unsafe { window_number(h, a, r, h.buf_number, true) }
+    unsafe { window_number(h, a, r, crate::value::window::BUF_NUMBER, true) }
 }
 export!(reovim_f_winbufnr,f_winbufnr,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winheight(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    unsafe { window_number(h, a, r, h.win_view_height, false) }
+    unsafe { window_number(h, a, r, crate::value::window::WIN_VIEW_HEIGHT, false) }
 }
 export!(reovim_f_winheight,f_winheight,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winwidth(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    unsafe { window_number(h, a, r, h.win_view_width, false) }
+    unsafe { window_number(h, a, r, crate::value::window::WIN_VIEW_WIDTH, false) }
 }
 export!(reovim_f_winwidth,f_winwidth,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_wincol(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
-        (*r).data.number = i64::from(load::<i32>(*h.current_win, h.win_wcol) + 1)
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*h.current_win());
+        (*r).data.number =
+            i64::from(load::<i32>(*h.current_win(), crate::value::window::WIN_WCOL) + 1)
     }
 }
 export!(reovim_f_wincol,f_wincol,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winline(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
-        (*r).data.number = i64::from(load::<i32>(*h.current_win, h.win_wrow) + 1)
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*h.current_win());
+        (*r).data.number =
+            i64::from(load::<i32>(*h.current_win(), crate::value::window::WIN_WROW) + 1)
     }
 }
 export!(reovim_f_winline,f_winline,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winnr(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    unsafe { (*r).data.number = i64::from(get_winnr(h, *h.current_tab, a)) }
+    unsafe { (*r).data.number = i64::from(get_winnr(h, *h.current_tab(), a)) }
 }
 export!(reovim_f_winnr,f_winnr,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winlayout(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        let l = reovim_tv_list_alloc_ret(h.values, r, 2);
+        let l = reovim_tv_list_alloc_ret(h.values(), r, 2);
         let tp = if (*a).kind == UNKNOWN {
-            *h.current_tab
+            *h.current_tab()
         } else {
             find_tabpage(h, number(h, a) as i32)
         };
         if !tp.is_null() {
-            get_framelayout(h, load(tp, h.tab_frame), l, true)
+            get_framelayout(h, load(tp, crate::value::window::TAB_FRAME), l, true)
         }
     }
 }
@@ -1697,44 +805,44 @@ unsafe fn f_winrestcmd(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c
     unsafe {
         let mut text = String::new();
         let mut n = 1;
-        let mut wp = *h.first_win;
+        let mut wp = *h.first_win();
         while !wp.is_null() {
-            if win_has_winnr(h, wp, *h.current_tab) {
+            if win_has_winnr(h, wp, *h.current_tab()) {
                 append_window_number(&mut text, n);
                 text.push_str("resize ");
-                append_window_number(&mut text, load::<i32>(wp, h.win_height));
+                append_window_number(&mut text, load::<i32>(wp, crate::value::window::WIN_HEIGHT));
                 text.push_str("|vert ");
                 append_window_number(&mut text, n);
                 text.push_str("resize ");
-                append_window_number(&mut text, load::<i32>(wp, h.win_width));
+                append_window_number(&mut text, load::<i32>(wp, crate::value::window::WIN_WIDTH));
                 text.push('|');
                 n += 1;
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         text.extend_from_within(..);
         (*r).kind = STRING;
-        (*r).data.string = duplicate(&*h.values, text.as_ptr(), text.len());
+        (*r).data.string = duplicate(&*h.values(), text.as_ptr(), text.len());
     }
 }
 export!(reovim_f_winrestcmd,f_winrestcmd,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_winsaveview(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        reovim_tv_dict_alloc_ret(h.values, r);
+        reovim_tv_dict_alloc_ret(h.values(), r);
         let d = (*r).data.dict;
-        let p = load::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor);
+        let p = load::<crate::value::mbyte::Position>(*h.current_win(), h.win_cursor());
         dict_nr(h, d, c"lnum", i64::from(p.line));
         dict_nr(h, d, c"col", i64::from(p.col));
         dict_nr(h, d, c"coladd", i64::from(p.extra));
-        crate::cursor::viewport::reovim_update_curswant((*h.mouse).viewport);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant();
         for (key, o) in [
-            (c"curswant", h.win_curswant),
-            (c"topline", h.win_topline),
-            (c"topfill", h.win_topfill),
-            (c"leftcol", h.win_leftcol),
-            (c"skipcol", h.win_skipcol),
+            (c"curswant", crate::value::window::WIN_CURSWANT),
+            (c"topline", crate::value::window::WIN_TOPLINE),
+            (c"topfill", crate::value::window::WIN_TOPFILL),
+            (c"leftcol", crate::value::window::WIN_LEFTCOL),
+            (c"skipcol", crate::value::window::WIN_SKIPCOL),
         ] {
-            dict_nr(h, d, key, i64::from(load::<i32>(*h.current_win, o)))
+            dict_nr(h, d, key, i64::from(load::<i32>(*h.current_win(), o)))
         }
     }
 }
@@ -1745,25 +853,25 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
             return;
         }
         let d = (*a).data.dict;
-        let w = *h.current_win;
+        let w = *h.current_win();
         for (key, o) in [
-            (c"lnum", h.win_cursor),
+            (c"lnum", h.win_cursor()),
             (
                 c"col",
-                h.win_cursor + core::mem::offset_of!(crate::value::mbyte::Position, col),
+                h.win_cursor() + core::mem::offset_of!(crate::value::mbyte::Position, col),
             ),
             (
                 c"coladd",
-                h.win_cursor + core::mem::offset_of!(crate::value::mbyte::Position, extra),
+                h.win_cursor() + core::mem::offset_of!(crate::value::mbyte::Position, extra),
             ),
-            (c"curswant", h.win_curswant),
-            (c"topline", h.win_topline),
-            (c"topfill", h.win_topfill),
-            (c"leftcol", h.win_leftcol),
-            (c"skipcol", h.win_skipcol),
+            (c"curswant", crate::value::window::WIN_CURSWANT),
+            (c"topline", crate::value::window::WIN_TOPLINE),
+            (c"topfill", crate::value::window::WIN_TOPFILL),
+            (c"leftcol", crate::value::window::WIN_LEFTCOL),
+            (c"skipcol", crate::value::window::WIN_SKIPCOL),
         ] {
             let item = reovim_tv_dict_find(
-                h.values,
+                h.values(),
                 d,
                 key.as_ptr().cast(),
                 key.to_bytes().len() as isize,
@@ -1771,28 +879,36 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
             if !item.is_null() {
                 let n = number(h, ptr::addr_of_mut!((*item).value)) as i32;
                 if key == c"topline" {
-                    crate::cursor::viewport::reovim_set_topline(w, n, (*h.mouse).viewport)
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_set_topline(w, n)
                 } else {
                     *field::<i32>(w, o) = n;
                     if key == c"curswant" {
-                        *field::<i32>(w, h.win_set_curswant) = 0
+                        *field::<i32>(w, crate::value::window::WIN_SET_CURSWANT) = 0
                     }
                 }
             }
         }
-        crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
-        win_new_height(h, *h.current_win, load(*h.current_win, h.win_height));
-        win_new_width(h, *h.current_win, load(*h.current_win, h.win_width));
-        crate::cursor::viewport::reovim_changed_window_setting(*h.current_win, (*h.mouse).viewport);
-        let max = load::<i32>(*h.current_buf, h.buf_lines);
-        let top = field::<i32>(*h.current_win, h.win_topline);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*h.current_win());
+        win_new_height(
+            h,
+            *h.current_win(),
+            load(*h.current_win(), crate::value::window::WIN_HEIGHT),
+        );
+        win_new_width(
+            h,
+            *h.current_win(),
+            load(*h.current_win(), crate::value::window::WIN_WIDTH),
+        );
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(*h.current_win());
+        let max = load::<i32>(*h.current_buf(), crate::value::window::BUF_LINES);
+        let top = field::<i32>(*h.current_win(), crate::value::window::WIN_TOPLINE);
         if *top <= 0 {
             *top = 1
         }
         if *top > max {
             *top = max
         }
-        crate::cursor::viewport::reovim_check_topfill(*h.current_win, true, (*h.mouse).viewport);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(*h.current_win(), true);
     }
 }
 export!(reovim_f_winrestview,f_winrestview,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
@@ -1823,27 +939,27 @@ unsafe fn switch_win_noblock(
 ) -> i32 {
     unsafe {
         ptr::write_bytes(s, 0, 1);
-        (*s).window = *h.current_win;
-        if w == *h.current_win {
+        (*s).window = *h.current_win();
+        if w == *h.current_win() {
             (*s).same = true
         } else {
-            (*s).visual = *h.visual_active;
-            *h.visual_active = false
+            (*s).visual = *h.visual_active();
+            *h.visual_active() = false
         }
         if !t.is_null() {
-            (*s).tab = *h.current_tab;
+            (*s).tab = *h.current_tab();
             if no_display {
-                unuse_tabpage(h, *h.current_tab);
+                unuse_tabpage(h, *h.current_tab());
                 use_tabpage(h, t)
             } else {
                 crate::value::window::frame::reovim_goto_tabpage_tp(t, false, false, h)
             }
         }
-        if !tabpage_win_valid(h, *h.current_tab, w) {
+        if !tabpage_win_valid(h, *h.current_tab(), w) {
             return 0;
         }
-        *h.current_win = w;
-        *h.current_buf = load(w, h.win_buffer);
+        *h.current_win() = w;
+        *h.current_buf() = load(w, crate::value::window::WIN_BUFFER);
         1
     }
 }
@@ -1856,7 +972,7 @@ unsafe fn switch_win(
     no_display: bool,
 ) -> i32 {
     unsafe {
-        (h.block)(true);
+        crate::value::window::eval_retired::reovim_window_block(true);
         switch_win_noblock(h, s, w, t, no_display)
     }
 }
@@ -1865,20 +981,21 @@ unsafe fn restore_win_noblock(h: &WindowHost, s: *mut SwitchWin, no_display: boo
     unsafe {
         if !(*s).tab.is_null() && frame::valid_tabpage(h, (*s).tab) {
             if no_display {
-                let saved = load::<*mut c_void>(*h.current_tab, h.tab_current);
-                unuse_tabpage(h, *h.current_tab);
-                *field::<*mut c_void>(*h.current_tab, h.tab_current) = saved;
+                let saved =
+                    load::<*mut c_void>(*h.current_tab(), crate::value::window::TAB_CURRENT);
+                unuse_tabpage(h, *h.current_tab());
+                *field::<*mut c_void>(*h.current_tab(), crate::value::window::TAB_CURRENT) = saved;
                 use_tabpage(h, (*s).tab)
             } else {
                 crate::value::window::frame::reovim_goto_tabpage_tp((*s).tab, false, false, h)
             }
         }
         if !(*s).same {
-            *h.visual_active = (*s).visual
+            *h.visual_active() = (*s).visual
         }
-        if tabpage_win_valid(h, *h.current_tab, (*s).window) {
-            *h.current_win = (*s).window;
-            *h.current_buf = load(*h.current_win, h.win_buffer)
+        if tabpage_win_valid(h, *h.current_tab(), (*s).window) {
+            *h.current_win() = (*s).window;
+            *h.current_buf() = load(*h.current_win(), crate::value::window::WIN_BUFFER)
         }
     }
 }
@@ -1886,7 +1003,7 @@ export!(reovim_restore_win_noblock,restore_win_noblock,(s:*mut SwitchWin,no_disp
 unsafe fn restore_win(h: &WindowHost, s: *mut SwitchWin, no_display: bool) {
     unsafe {
         restore_win_noblock(h, s, no_display);
-        (h.block)(false)
+        crate::value::window::eval_retired::reovim_window_block(false)
     }
 }
 export!(reovim_restore_win,restore_win,(s:*mut SwitchWin,no_display:bool)->());
@@ -1898,40 +1015,43 @@ unsafe fn win_execute_before(
 ) -> bool {
     use crate::value::mbyte::Position;
     unsafe {
-        *field::<*mut c_void>(args, h.exec_win) = wp;
-        *field::<Position>(args, h.exec_pos) = load(wp, h.win_cursor);
-        *field::<i32>(args, h.exec_status) = 0;
-        *field::<bool>(args, h.exec_acd) = false;
-        *field::<*mut u8>(args, h.exec_sfname) = ptr::null_mut();
-        let cwd = field::<u8>(args, h.exec_cwd);
-        if *h.current_win != wp
-            && (!load::<*mut u8>(*h.current_win, h.win_localdir).is_null()
-                || !load::<*mut u8>(wp, h.win_localdir).is_null()
-                || (*h.current_tab != tp
-                    && (!load::<*mut u8>(*h.current_tab, h.tab_localdir).is_null()
-                        || !load::<*mut u8>(tp, h.tab_localdir).is_null()))
-                || *h.acd != 0)
+        *field::<*mut c_void>(args, EXEC_WIN) = wp;
+        *field::<Position>(args, EXEC_POS) = load(wp, h.win_cursor());
+        *field::<i32>(args, EXEC_STATUS) = 0;
+        *field::<bool>(args, EXEC_ACD) = false;
+        *field::<*mut u8>(args, EXEC_SFNAME) = ptr::null_mut();
+        let cwd = field::<u8>(args, EXEC_CWD);
+        if *h.current_win() != wp
+            && (!load::<*mut u8>(*h.current_win(), crate::value::window::WIN_LOCALDIR).is_null()
+                || !load::<*mut u8>(wp, crate::value::window::WIN_LOCALDIR).is_null()
+                || (*h.current_tab() != tp
+                    && (!load::<*mut u8>(*h.current_tab(), crate::value::window::TAB_LOCALDIR)
+                        .is_null()
+                        || !load::<*mut u8>(tp, crate::value::window::TAB_LOCALDIR).is_null()))
+                || *h.acd() != 0)
         {
-            *field::<i32>(args, h.exec_status) = h.dirname(cwd, h.path_size);
+            *field::<i32>(args, EXEC_STATUS) = h.dirname(cwd, crate::value::window::PATH_SIZE);
         }
-        if load::<i32>(args, h.exec_status) == 1 && *h.acd != 0 {
-            let short = load::<*mut u8>(*h.current_buf, h.buf_sfname);
-            if !short.is_null() && load::<*mut u8>(*h.current_buf, h.buf_fname) == short {
-                *field::<*mut u8>(args, h.exec_sfname) = duplicate(
-                    &*h.values,
+        if load::<i32>(args, EXEC_STATUS) == 1 && *h.acd() != 0 {
+            let short = load::<*mut u8>(*h.current_buf(), crate::value::window::BUF_SFNAME);
+            if !short.is_null()
+                && load::<*mut u8>(*h.current_buf(), crate::value::window::BUF_FNAME) == short
+            {
+                *field::<*mut u8>(args, EXEC_SFNAME) = duplicate(
+                    &*h.values(),
                     short,
                     CStr::from_ptr(short.cast()).to_bytes().len(),
                 );
             }
             h.autochdir();
-            let mut autocwd = vec![0u8; h.path_size];
-            if h.dirname(autocwd.as_mut_ptr(), h.path_size) == 1 {
-                *field::<bool>(args, h.exec_acd) =
+            let mut autocwd = vec![0u8; crate::value::window::PATH_SIZE];
+            if h.dirname(autocwd.as_mut_ptr(), crate::value::window::PATH_SIZE) == 1 {
+                *field::<bool>(args, EXEC_ACD) =
                     CStr::from_ptr(cwd.cast()) == CStr::from_ptr(autocwd.as_ptr().cast());
             }
         }
-        if switch_win_noblock(h, field(args, h.exec_switch), wp, tp, true) == 1 {
-            crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
+        if switch_win_noblock(h, field(args, EXEC_SWITCH), wp, tp, true) == 1 {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*h.current_win());
             true
         } else {
             false
@@ -1942,30 +1062,32 @@ export!(reovim_win_execute_before,win_execute_before,(args:*mut c_void,wp:*mut c
 unsafe fn win_execute_after(h: &WindowHost, args: *mut c_void) {
     use crate::value::mbyte::Position;
     unsafe {
-        restore_win_noblock(h, field(args, h.exec_switch), true);
-        let saved = load::<*mut u8>(args, h.exec_sfname);
-        if load::<bool>(args, h.exec_acd) {
-            ((*h.values).free)(saved.cast());
+        restore_win_noblock(h, field(args, EXEC_SWITCH), true);
+        let saved = load::<*mut u8>(args, EXEC_SFNAME);
+        if load::<bool>(args, EXEC_ACD) {
+            crate::allocation::xfree(saved.cast());
             h.autochdir();
-        } else if load::<i32>(args, h.exec_status) == 1 {
-            h.chdir(field(args, h.exec_cwd));
+        } else if load::<i32>(args, EXEC_STATUS) == 1 {
+            h.chdir(field(args, EXEC_CWD));
             if !saved.is_null() {
-                ((*h.values).free)(load::<*mut u8>(*h.current_buf, h.buf_sfname).cast());
-                *field::<*mut u8>(*h.current_buf, h.buf_sfname) = saved;
-                *field::<*mut u8>(*h.current_buf, h.buf_fname) = saved;
+                crate::allocation::xfree(
+                    load::<*mut u8>(*h.current_buf(), crate::value::window::BUF_SFNAME).cast(),
+                );
+                *field::<*mut u8>(*h.current_buf(), crate::value::window::BUF_SFNAME) = saved;
+                *field::<*mut u8>(*h.current_buf(), crate::value::window::BUF_FNAME) = saved;
             }
         }
-        let wp = load::<*mut c_void>(args, h.exec_win);
-        if tabpage_win_valid(h, *h.current_tab, wp) {
-            let old = load::<Position>(args, h.exec_pos);
-            let now = load::<Position>(wp, h.win_cursor);
+        let wp = load::<*mut c_void>(args, EXEC_WIN);
+        if tabpage_win_valid(h, *h.current_tab(), wp) {
+            let old = load::<Position>(args, EXEC_POS);
+            let now = load::<Position>(wp, h.win_cursor());
             if (old.line, old.col, old.extra) != (now.line, now.col, now.extra) {
-                *field::<bool>(wp, h.win_redr_status) = true;
+                *field::<bool>(wp, crate::value::window::WIN_REDR_STATUS) = true;
             }
         }
-        crate::cursor::reovim_check_cursor(*h.current_win, (*(*h.mouse).viewport).cursor);
-        if *h.visual_active {
-            crate::cursor::reovim_check_pos(*h.current_buf, h.visual, (*(*h.mouse).viewport).cursor)
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*h.current_win());
+        if *h.visual_active() {
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_check_pos(*h.current_buf(), h.visual())
         }
     }
 }
@@ -1982,14 +1104,16 @@ unsafe fn f_win_execute(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c
         }
         let mut local = core::mem::MaybeUninit::<ExecuteContext>::uninit();
         let mut storage = Vec::new();
-        let args = if h.path_size == 4096 && h.exec_size == core::mem::size_of::<ExecuteContext>() {
+        let args = if crate::value::window::PATH_SIZE == 4096
+            && EXEC_SIZE == core::mem::size_of::<ExecuteContext>()
+        {
             local.as_mut_ptr().cast()
         } else {
-            storage.resize(h.exec_size.div_ceil(core::mem::size_of::<usize>()), 0usize);
+            storage.resize(EXEC_SIZE.div_ceil(core::mem::size_of::<usize>()), 0usize);
             storage.as_mut_ptr().cast()
         };
         if win_execute_before(h, args, wp, tp) {
-            (h.execute)(a, r, 1)
+            eval_retired::execute_common(a, r, 1)
         }
         win_execute_after(h, args);
     }
@@ -1999,14 +1123,14 @@ unsafe fn f_win_splitmove(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut
     unsafe {
         let wp = find_win_by_nr_or_id(h, a);
         let target = find_win_by_nr_or_id(h, a.add(1));
-        let old = *h.current_win;
+        let old = *h.current_win();
         (*r).data.number = -1;
         if wp.is_null()
             || target.is_null()
             || wp == target
-            || !tabpage_win_valid(h, *h.current_tab, wp)
-            || !tabpage_win_valid(h, *h.current_tab, target)
-            || load::<bool>(target, h.win_floating)
+            || !tabpage_win_valid(h, *h.current_tab(), wp)
+            || !tabpage_win_valid(h, *h.current_tab(), target)
+            || load::<bool>(target, crate::value::window::WIN_FLOATING)
         {
             h.error(2, ptr::null());
             return;
@@ -2018,10 +1142,10 @@ unsafe fn f_win_splitmove(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut
                 return;
             }
             let d = (*a.add(2)).data.dict;
-            if reovim_tv_dict_get_number_def(h.values, d, c"vertical".as_ptr().cast(), 0) != 0 {
+            if reovim_tv_dict_get_number_def(h.values(), d, c"vertical".as_ptr().cast(), 0) != 0 {
                 flags |= 2
             }
-            let item = reovim_tv_dict_find(h.values, d, c"rightbelow".as_ptr().cast(), -1);
+            let item = reovim_tv_dict_find(h.values(), d, c"rightbelow".as_ptr().cast(), -1);
             if !item.is_null() {
                 flags |= if number(h, ptr::addr_of_mut!((*item).value)) != 0 {
                     0x40
@@ -2029,25 +1153,25 @@ unsafe fn f_win_splitmove(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut
                     0x80
                 }
             }
-            size = reovim_tv_dict_get_number_def(h.values, d, c"size".as_ptr().cast(), 0) as i32;
+            size = reovim_tv_dict_get_number_def(h.values(), d, c"size".as_ptr().cast(), 0) as i32;
         }
-        if (h.aucmd)(wp)
+        if crate::value::window::eval_retired::reovim_window_aucmd(wp)
             || h.locked()
             || crate::value::window::frame::reovim_check_split_disallowed(wp, h) == 0
         {
             return;
         }
-        if *h.current_win != target {
+        if *h.current_win() != target {
             crate::value::window::frame::reovim_win_goto(target, h)
         }
-        if *h.current_win == target && tabpage_win_valid(h, *h.current_tab, wp) {
+        if *h.current_win() == target && tabpage_win_valid(h, *h.current_tab(), wp) {
             if crate::value::window::frame::reovim_win_splitmove(wp, size, flags, h) == 1 {
                 (*r).data.number = 0
             }
         } else {
             h.error(3, ptr::null())
         }
-        if old != *h.current_win && tabpage_win_valid(h, *h.current_tab, old) {
+        if old != *h.current_win() && tabpage_win_valid(h, *h.current_tab(), old) {
             crate::value::window::frame::reovim_win_goto(old, h)
         }
     }
@@ -2056,16 +1180,16 @@ export!(reovim_f_win_splitmove,f_win_splitmove,(a:*mut Value,r:*mut Value,d:*mut
 unsafe fn f_getcmdwintype(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
         (*r).kind = STRING;
-        let bytes = [*h.cmdwin_type as u8];
-        (*r).data.string = duplicate(&*h.values, bytes.as_ptr(), 1)
+        let bytes = [*h.cmdwin_type() as u8];
+        (*r).data.string = duplicate(&*h.values(), bytes.as_ptr(), 1)
     }
 }
 export!(reovim_f_getcmdwintype,f_getcmdwintype,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
 unsafe fn f_getwinpos(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
     unsafe {
-        let l = reovim_tv_list_alloc_ret(h.values, r, 2);
-        reovim_tv_list_append_number(h.values, l, -1);
-        reovim_tv_list_append_number(h.values, l, -1);
+        let l = reovim_tv_list_alloc_ret(h.values(), r, 2);
+        reovim_tv_list_append_number(h.values(), l, -1);
+        reovim_tv_list_append_number(h.values(), l, -1);
     }
 }
 export!(reovim_f_getwinpos,f_getwinpos,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
@@ -2087,7 +1211,7 @@ unsafe fn tabpage_win_valid(h: &WindowHost, tp: *mut c_void, win: *mut c_void) -
             if wp == win {
                 return true;
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         false
     }
@@ -2095,12 +1219,12 @@ unsafe fn tabpage_win_valid(h: &WindowHost, tp: *mut c_void, win: *mut c_void) -
 export!(reovim_tabpage_win_valid,tabpage_win_valid,(tp:*mut c_void,win:*mut c_void)->bool);
 unsafe fn win_find_by_handle(h: &WindowHost, id: i32) -> *mut c_void {
     unsafe {
-        let mut wp = *h.first_win;
+        let mut wp = *h.first_win();
         while !wp.is_null() {
-            if load::<i32>(wp, h.win_handle) == id {
+            if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
                 return wp;
             }
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         ptr::null_mut()
     }
@@ -2109,10 +1233,10 @@ export!(reovim_win_find_by_handle,win_find_by_handle,(id:i32)->*mut c_void);
 unsafe fn win_count(h: &WindowHost) -> i32 {
     unsafe {
         let mut n = 0;
-        let mut wp = *h.first_win;
+        let mut wp = *h.first_win();
         while !wp.is_null() {
             n += 1;
-            wp = load(wp, h.win_next)
+            wp = load(wp, crate::value::window::WIN_NEXT)
         }
         n
     }
@@ -2121,53 +1245,56 @@ export!(reovim_win_count,win_count,()->i32);
 unsafe fn one_window(h: &WindowHost, win: *mut c_void, tp: *mut c_void) -> bool {
     unsafe {
         let first = if tp.is_null() {
-            *h.first_win
+            *h.first_win()
         } else {
-            load(tp, h.tab_first)
+            load(tp, crate::value::window::TAB_FIRST)
         };
-        let next = load::<*mut c_void>(win, h.win_next);
-        first == win && (next.is_null() || load::<bool>(next, h.win_floating))
+        let next = load::<*mut c_void>(win, crate::value::window::WIN_NEXT);
+        first == win && (next.is_null() || load::<bool>(next, crate::value::window::WIN_FLOATING))
     }
 }
 export!(reovim_one_window,one_window,(win:*mut c_void,tp:*mut c_void)->bool);
-unsafe fn frame2win(h: &WindowHost, mut fr: *mut c_void) -> *mut c_void {
+unsafe fn frame2win(_h: &WindowHost, mut fr: *mut c_void) -> *mut c_void {
     unsafe {
         loop {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
             if !wp.is_null() {
                 return wp;
             }
-            fr = load(fr, h.frame_child)
+            fr = load(fr, crate::value::window::FRAME_CHILD)
         }
     }
 }
 export!(reovim_frame2win,frame2win,(fr:*mut c_void)->*mut c_void);
-unsafe fn frame_has_win(h: &WindowHost, fr: *mut c_void, wp: *mut c_void) -> bool {
+unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
     unsafe {
-        if load::<u8>(fr, h.frame_layout) == 0 {
-            return load::<*mut c_void>(fr, h.frame_win) == wp;
+        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0 {
+            return load::<*mut c_void>(fr, crate::value::window::FRAME_WIN) == wp;
         }
-        let mut child = load::<*mut c_void>(fr, h.frame_child);
+        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
         while !child.is_null() {
-            if frame_has_win(h, child, wp) {
+            if frame_has_win(child, wp) {
                 return true;
             }
-            child = load(child, h.frame_next)
+            child = load(child, crate::value::window::FRAME_NEXT)
         }
         false
     }
 }
-export!(reovim_frame_has_win,frame_has_win,(fr:*mut c_void,wp:*mut c_void)->bool);
-unsafe fn is_bottom_win(h: &WindowHost, wp: *mut c_void) -> bool {
+unsafe fn frame_has_win_host(_h: &WindowHost, fr: *mut c_void, wp: *mut c_void) -> bool {
+    unsafe { frame_has_win(fr, wp) }
+}
+export!(reovim_frame_has_win,frame_has_win_host,(fr:*mut c_void,wp:*mut c_void)->bool);
+unsafe fn is_bottom_win(_h: &WindowHost, wp: *mut c_void) -> bool {
     unsafe {
-        let mut fr = load::<*mut c_void>(wp, h.win_frame);
+        let mut fr = load::<*mut c_void>(wp, crate::value::window::WIN_FRAME);
         loop {
-            let parent = load::<*mut c_void>(fr, h.frame_parent);
+            let parent = load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT);
             if parent.is_null() {
                 return true;
             }
-            if load::<u8>(parent, h.frame_layout) == 2
-                && !load::<*mut c_void>(fr, h.frame_next).is_null()
+            if load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 2
+                && !load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT).is_null()
             {
                 return false;
             }
@@ -2176,62 +1303,68 @@ unsafe fn is_bottom_win(h: &WindowHost, wp: *mut c_void) -> bool {
     }
 }
 export!(reovim_is_bottom_win,is_bottom_win,(wp:*mut c_void)->bool);
-unsafe fn fixed_frame<const HEIGHT: bool>(h: &WindowHost, fr: *mut c_void) -> bool {
+unsafe fn fixed_frame<const HEIGHT: bool>(fr: *mut c_void) -> bool {
     let height = HEIGHT;
     unsafe {
-        let wp = load::<*mut c_void>(fr, h.frame_win);
+        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
             return load::<i32>(
                 wp,
                 if height {
-                    h.win_fixheight
+                    crate::value::window::WIN_FIXHEIGHT
                 } else {
-                    h.win_fixwidth
+                    WIN_FIXWIDTH
                 },
             ) != 0;
         }
-        let any = load::<u8>(fr, h.frame_layout) == if height { 1 } else { 2 };
-        let mut child = load::<*mut c_void>(fr, h.frame_child);
+        let any = load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 };
+        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
         while !child.is_null() {
-            let fixed = fixed_frame::<HEIGHT>(h, child);
+            let fixed = fixed_frame::<HEIGHT>(child);
             if fixed == any {
                 return any;
             }
-            child = load(child, h.frame_next)
+            child = load(child, crate::value::window::FRAME_NEXT)
         }
         !any
     }
 }
-unsafe fn frame_fixed_height(h: &WindowHost, fr: *mut c_void) -> bool {
-    unsafe { fixed_frame::<true>(h, fr) }
+unsafe fn frame_fixed_height(_h: &WindowHost, fr: *mut c_void) -> bool {
+    unsafe { fixed_frame::<true>(fr) }
 }
 export!(reovim_frame_fixed_height,frame_fixed_height,(fr:*mut c_void)->bool);
-unsafe fn frame_fixed_width(h: &WindowHost, fr: *mut c_void) -> bool {
-    unsafe { fixed_frame::<false>(h, fr) }
+unsafe fn frame_fixed_width(_h: &WindowHost, fr: *mut c_void) -> bool {
+    unsafe { fixed_frame::<false>(fr) }
 }
 export!(reovim_frame_fixed_width,frame_fixed_width,(fr:*mut c_void)->bool);
-unsafe fn frame_fix_width(h: &WindowHost, wp: *mut c_void) {
+unsafe fn frame_fix_width(_h: &WindowHost, wp: *mut c_void) {
     unsafe {
-        *field::<i32>(load(wp, h.win_frame), h.frame_width) =
-            load::<i32>(wp, h.win_width) + load::<i32>(wp, h.win_vsep)
+        *field::<i32>(
+            load(wp, crate::value::window::WIN_FRAME),
+            crate::value::window::FRAME_WIDTH,
+        ) = load::<i32>(wp, crate::value::window::WIN_WIDTH)
+            + load::<i32>(wp, crate::value::window::WIN_VSEP)
     }
 }
 export!(reovim_frame_fix_width,frame_fix_width,(wp:*mut c_void)->());
-unsafe fn frame_fix_height(h: &WindowHost, wp: *mut c_void) {
+unsafe fn frame_fix_height(_h: &WindowHost, wp: *mut c_void) {
     unsafe {
-        *field::<i32>(load(wp, h.win_frame), h.frame_height) = load::<i32>(wp, h.win_height)
-            + load::<i32>(wp, h.win_hsep)
-            + load::<i32>(wp, h.win_status_height)
+        *field::<i32>(
+            load(wp, crate::value::window::WIN_FRAME),
+            crate::value::window::FRAME_HEIGHT,
+        ) = load::<i32>(wp, crate::value::window::WIN_HEIGHT)
+            + load::<i32>(wp, crate::value::window::WIN_HSEP)
+            + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT)
     }
 }
 export!(reovim_frame_fix_height,frame_fix_height,(wp:*mut c_void)->());
 unsafe fn unuse_tabpage(h: &WindowHost, tp: *mut c_void) {
     unsafe {
         for (offset, value) in [
-            (h.tab_frame, *h.topframe),
-            (h.tab_first, *h.first_win),
-            (h.tab_last, *h.last_win),
-            (h.tab_current, *h.current_win),
+            (crate::value::window::TAB_FRAME, *h.topframe()),
+            (crate::value::window::TAB_FIRST, *h.first_win()),
+            (TAB_LAST, *h.last_win()),
+            (crate::value::window::TAB_CURRENT, *h.current_win()),
         ] {
             *field::<*mut c_void>(tp, offset) = value
         }
@@ -2240,24 +1373,24 @@ unsafe fn unuse_tabpage(h: &WindowHost, tp: *mut c_void) {
 export!(reovim_unuse_tabpage,unuse_tabpage,(tp:*mut c_void)->());
 unsafe fn use_tabpage(h: &WindowHost, tp: *mut c_void) {
     unsafe {
-        *h.current_tab = tp;
-        *h.topframe = load(tp, h.tab_frame);
-        *h.first_win = load(tp, h.tab_first);
-        *h.last_win = load(tp, h.tab_last);
-        *h.current_win = load(tp, h.tab_current)
+        *h.current_tab() = tp;
+        *h.topframe() = load(tp, crate::value::window::TAB_FRAME);
+        *h.first_win() = load(tp, crate::value::window::TAB_FIRST);
+        *h.last_win() = load(tp, TAB_LAST);
+        *h.current_win() = load(tp, crate::value::window::TAB_CURRENT)
     }
 }
 export!(reovim_use_tabpage,use_tabpage,(tp:*mut c_void)->());
 unsafe fn find_tabpage(h: &WindowHost, n: i32) -> *mut c_void {
     unsafe {
         if n == 0 {
-            return *h.current_tab;
+            return *h.current_tab();
         }
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         let mut i = 1;
         while !tp.is_null() && i != n {
             i += 1;
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         tp
     }
@@ -2265,11 +1398,11 @@ unsafe fn find_tabpage(h: &WindowHost, n: i32) -> *mut c_void {
 export!(reovim_find_tabpage,find_tabpage,(n:i32)->*mut c_void);
 unsafe fn tabpage_index(h: &WindowHost, target: *mut c_void) -> i32 {
     unsafe {
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         let mut i = 1;
         while !tp.is_null() && tp != target {
             i += 1;
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         i
     }
@@ -2277,68 +1410,76 @@ unsafe fn tabpage_index(h: &WindowHost, target: *mut c_void) -> i32 {
 export!(reovim_tabpage_index,tabpage_index,(target:*mut c_void)->i32);
 unsafe fn win_find_tabpage(h: &WindowHost, target: *mut c_void) -> *mut c_void {
     unsafe {
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         while !tp.is_null() {
             let mut wp = first(h, tp);
             while !wp.is_null() {
                 if wp == target {
                     return tp;
                 }
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         ptr::null_mut()
     }
 }
 export!(reovim_win_find_tabpage,win_find_tabpage,(target:*mut c_void)->*mut c_void);
-unsafe fn frame_append(h: &WindowHost, after: *mut c_void, fr: *mut c_void) {
+unsafe fn frame_append(_h: &WindowHost, after: *mut c_void, fr: *mut c_void) {
     unsafe {
-        let next = load::<*mut c_void>(after, h.frame_next);
-        *field::<*mut c_void>(fr, h.frame_next) = next;
-        *field::<*mut c_void>(after, h.frame_next) = fr;
+        let next = load::<*mut c_void>(after, crate::value::window::FRAME_NEXT);
+        *field::<*mut c_void>(fr, crate::value::window::FRAME_NEXT) = next;
+        *field::<*mut c_void>(after, crate::value::window::FRAME_NEXT) = fr;
         if !next.is_null() {
-            *field::<*mut c_void>(next, h.frame_prev) = fr
+            *field::<*mut c_void>(next, FRAME_PREV) = fr
         }
-        *field::<*mut c_void>(fr, h.frame_prev) = after
+        *field::<*mut c_void>(fr, FRAME_PREV) = after
     }
 }
 export!(reovim_frame_append,frame_append,(after:*mut c_void,fr:*mut c_void)->());
-unsafe fn frame_insert(h: &WindowHost, before: *mut c_void, fr: *mut c_void) {
+unsafe fn frame_insert(_h: &WindowHost, before: *mut c_void, fr: *mut c_void) {
     unsafe {
-        let prev = load::<*mut c_void>(before, h.frame_prev);
-        *field::<*mut c_void>(fr, h.frame_next) = before;
-        *field::<*mut c_void>(fr, h.frame_prev) = prev;
-        *field::<*mut c_void>(before, h.frame_prev) = fr;
+        let prev = load::<*mut c_void>(before, FRAME_PREV);
+        *field::<*mut c_void>(fr, crate::value::window::FRAME_NEXT) = before;
+        *field::<*mut c_void>(fr, FRAME_PREV) = prev;
+        *field::<*mut c_void>(before, FRAME_PREV) = fr;
         if !prev.is_null() {
-            *field::<*mut c_void>(prev, h.frame_next) = fr
+            *field::<*mut c_void>(prev, crate::value::window::FRAME_NEXT) = fr
         } else {
-            *field::<*mut c_void>(load(fr, h.frame_parent), h.frame_child) = fr
+            *field::<*mut c_void>(
+                load(fr, crate::value::window::FRAME_PARENT),
+                crate::value::window::FRAME_CHILD,
+            ) = fr
         }
     }
 }
 export!(reovim_frame_insert,frame_insert,(before:*mut c_void,fr:*mut c_void)->());
-unsafe fn frame_remove(h: &WindowHost, fr: *mut c_void) {
+unsafe fn frame_remove(_h: &WindowHost, fr: *mut c_void) {
     unsafe {
-        let prev = load::<*mut c_void>(fr, h.frame_prev);
-        let next = load::<*mut c_void>(fr, h.frame_next);
+        let prev = load::<*mut c_void>(fr, FRAME_PREV);
+        let next = load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT);
         if !prev.is_null() {
-            *field::<*mut c_void>(prev, h.frame_next) = next
+            *field::<*mut c_void>(prev, crate::value::window::FRAME_NEXT) = next
         } else {
-            *field::<*mut c_void>(load(fr, h.frame_parent), h.frame_child) = next
+            *field::<*mut c_void>(
+                load(fr, crate::value::window::FRAME_PARENT),
+                crate::value::window::FRAME_CHILD,
+            ) = next
         }
         if !next.is_null() {
-            *field::<*mut c_void>(next, h.frame_prev) = prev
+            *field::<*mut c_void>(next, FRAME_PREV) = prev
         }
     }
 }
 export!(reovim_frame_remove,frame_remove,(fr:*mut c_void)->());
-unsafe fn set_fraction(h: &WindowHost, wp: *mut c_void) {
+unsafe fn set_fraction(_h: &WindowHost, wp: *mut c_void) {
     unsafe {
-        let height = load::<i32>(wp, h.win_view_height);
+        let height = load::<i32>(wp, crate::value::window::WIN_VIEW_HEIGHT);
         if height > 1 {
-            *field::<i32>(wp, h.win_fraction) =
-                (load::<i32>(wp, h.win_wrow) * h.fraction_mult + h.fraction_mult / 2) / height
+            *field::<i32>(wp, WIN_FRACTION) = (load::<i32>(wp, crate::value::window::WIN_WROW)
+                * FRACTION_MULT
+                + FRACTION_MULT / 2)
+                / height
         }
     }
 }
@@ -2346,12 +1487,12 @@ export!(reovim_set_fraction,set_fraction,(wp:*mut c_void)->());
 unsafe fn lastwin_nofloating(h: &WindowHost, tp: *mut c_void) -> *mut c_void {
     unsafe {
         let mut wp = if tp.is_null() {
-            *h.last_win
+            *h.last_win()
         } else {
-            load(tp, h.tab_last)
+            load(tp, TAB_LAST)
         };
-        while load::<bool>(wp, h.win_floating) {
-            wp = load(wp, h.win_prev)
+        while load::<bool>(wp, crate::value::window::WIN_FLOATING) {
+            wp = load(wp, crate::value::window::WIN_PREV)
         }
         wp
     }
@@ -2361,14 +1502,14 @@ unsafe fn win_get_tabwin(h: &WindowHost, id: i32, tab: *mut i32, win: *mut i32) 
     unsafe {
         *tab = 0;
         *win = 0;
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         let mut t = 1;
         while !tp.is_null() {
             let mut wp = first(h, tp);
             let mut w = 1;
             while !wp.is_null() {
                 let visible = win_has_winnr(h, wp, tp);
-                if load::<i32>(wp, h.win_handle) == id {
+                if load::<i32>(wp, crate::value::window::WIN_HANDLE) == id {
                     if visible {
                         *tab = t;
                         *win = w
@@ -2376,9 +1517,9 @@ unsafe fn win_get_tabwin(h: &WindowHost, id: i32, tab: *mut i32, win: *mut i32) 
                     return;
                 }
                 w += i32::from(visible);
-                wp = load(wp, h.win_next)
+                wp = load(wp, crate::value::window::WIN_NEXT)
             }
-            tp = load(tp, h.tab_next);
+            tp = load(tp, crate::value::window::TAB_NEXT);
             t += 1
         }
     }
@@ -2386,7 +1527,7 @@ unsafe fn win_get_tabwin(h: &WindowHost, id: i32, tab: *mut i32, win: *mut i32) 
 export!(reovim_win_get_tabwin,win_get_tabwin,(id:i32,tab:*mut i32,win:*mut i32)->());
 unsafe fn check_can_set_curbuf_forceit(h: &WindowHost, force: i32) -> bool {
     unsafe {
-        if force == 0 && load::<i32>(*h.current_win, h.win_fixbuf) != 0 {
+        if force == 0 && load::<i32>(*h.current_win(), crate::value::window::WIN_FIXBUF) != 0 {
             h.error(4, ptr::null());
             false
         } else {
@@ -2401,97 +1542,117 @@ unsafe fn check_can_set_curbuf_disabled(h: &WindowHost) -> bool {
 export!(reovim_check_can_set_curbuf_disabled,check_can_set_curbuf_disabled,()->bool);
 unsafe fn make_snapshot_rec(h: &WindowHost, fr: *mut c_void, out: *mut *mut c_void) {
     unsafe {
-        let copy = ((*h.values).calloc)(1, h.frame_size);
+        let copy = crate::allocation::xcalloc(1, FRAME_SIZE);
         *out = copy;
-        *field::<u8>(copy, h.frame_layout) = load(fr, h.frame_layout);
-        *field::<i32>(copy, h.frame_width) = load(fr, h.frame_width);
-        *field::<i32>(copy, h.frame_height) = load(fr, h.frame_height);
-        let next = load::<*mut c_void>(fr, h.frame_next);
+        *field::<u8>(copy, crate::value::window::FRAME_LAYOUT) =
+            load(fr, crate::value::window::FRAME_LAYOUT);
+        *field::<i32>(copy, crate::value::window::FRAME_WIDTH) =
+            load(fr, crate::value::window::FRAME_WIDTH);
+        *field::<i32>(copy, crate::value::window::FRAME_HEIGHT) =
+            load(fr, crate::value::window::FRAME_HEIGHT);
+        let next = load::<*mut c_void>(fr, crate::value::window::FRAME_NEXT);
         if !next.is_null() {
-            make_snapshot_rec(h, next, field(copy, h.frame_next))
+            make_snapshot_rec(h, next, field(copy, crate::value::window::FRAME_NEXT))
         }
-        let child = load::<*mut c_void>(fr, h.frame_child);
+        let child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
         if !child.is_null() {
-            make_snapshot_rec(h, child, field(copy, h.frame_child))
+            make_snapshot_rec(h, child, field(copy, crate::value::window::FRAME_CHILD))
         }
-        if load::<u8>(fr, h.frame_layout) == 0
-            && load::<*mut c_void>(fr, h.frame_win) == *h.current_win
+        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0
+            && load::<*mut c_void>(fr, crate::value::window::FRAME_WIN) == *h.current_win()
         {
-            *field::<*mut c_void>(copy, h.frame_win) = *h.current_win
+            *field::<*mut c_void>(copy, crate::value::window::FRAME_WIN) = *h.current_win()
         }
     }
 }
 export!(reovim_make_snapshot_rec,make_snapshot_rec,(fr:*mut c_void,out:*mut *mut c_void)->());
+#[allow(clippy::only_used_in_recursion)]
 unsafe fn clear_snapshot_rec(h: &WindowHost, fr: *mut c_void) {
     unsafe {
         if !fr.is_null() {
-            clear_snapshot_rec(h, load(fr, h.frame_next));
-            clear_snapshot_rec(h, load(fr, h.frame_child));
-            ((*h.values).free)(fr)
+            clear_snapshot_rec(h, load(fr, crate::value::window::FRAME_NEXT));
+            clear_snapshot_rec(h, load(fr, crate::value::window::FRAME_CHILD));
+            crate::allocation::xfree(fr)
         }
     }
 }
 export!(reovim_clear_snapshot_rec,clear_snapshot_rec,(fr:*mut c_void)->());
-unsafe fn get_snapshot_curwin_rec(h: &WindowHost, fr: *mut c_void) -> *mut c_void {
+unsafe fn get_snapshot_curwin_rec(fr: *mut c_void) -> *mut c_void {
     unsafe {
-        for off in [h.frame_next, h.frame_child] {
+        for off in [
+            crate::value::window::FRAME_NEXT,
+            crate::value::window::FRAME_CHILD,
+        ] {
             let child = load::<*mut c_void>(fr, off);
             if !child.is_null() {
-                let wp = get_snapshot_curwin_rec(h, child);
+                let wp = get_snapshot_curwin_rec(child);
                 if !wp.is_null() {
                     return wp;
                 }
             }
         }
-        load(fr, h.frame_win)
+        load(fr, crate::value::window::FRAME_WIN)
     }
 }
-export!(reovim_get_snapshot_curwin_rec,get_snapshot_curwin_rec,(fr:*mut c_void)->*mut c_void);
+unsafe fn get_snapshot_curwin_rec_host(_h: &WindowHost, fr: *mut c_void) -> *mut c_void {
+    unsafe { get_snapshot_curwin_rec(fr) }
+}
+export!(reovim_get_snapshot_curwin_rec,get_snapshot_curwin_rec_host,(fr:*mut c_void)->*mut c_void);
 unsafe fn get_snapshot_curwin(h: &WindowHost, index: i32) -> *mut c_void {
     unsafe {
-        let fr = *field::<*mut c_void>(*h.current_tab, h.tab_snapshot).offset(index as isize);
+        let fr = *field::<*mut c_void>(*h.current_tab(), TAB_SNAPSHOT).offset(index as isize);
         if fr.is_null() {
             ptr::null_mut()
         } else {
-            get_snapshot_curwin_rec(h, fr)
+            get_snapshot_curwin_rec(fr)
         }
     }
 }
 export!(reovim_get_snapshot_curwin,get_snapshot_curwin,(index:i32)->*mut c_void);
 unsafe fn check_snapshot_rec(h: &WindowHost, sn: *mut c_void, fr: *mut c_void) -> i32 {
     unsafe {
-        if load::<u8>(sn, h.frame_layout) != load::<u8>(fr, h.frame_layout) {
+        if load::<u8>(sn, crate::value::window::FRAME_LAYOUT)
+            != load::<u8>(fr, crate::value::window::FRAME_LAYOUT)
+        {
             return 0;
         }
-        for off in [h.frame_next, h.frame_child] {
+        for off in [
+            crate::value::window::FRAME_NEXT,
+            crate::value::window::FRAME_CHILD,
+        ] {
             let a = load::<*mut c_void>(sn, off);
             let b = load::<*mut c_void>(fr, off);
             if a.is_null() != b.is_null() || (!a.is_null() && check_snapshot_rec(h, a, b) == 0) {
                 return 0;
             }
         }
-        let wp = load::<*mut c_void>(sn, h.frame_win);
-        i32::from(wp.is_null() || tabpage_win_valid(h, *h.current_tab, wp))
+        let wp = load::<*mut c_void>(sn, crate::value::window::FRAME_WIN);
+        i32::from(wp.is_null() || tabpage_win_valid(h, *h.current_tab(), wp))
     }
 }
 export!(reovim_check_snapshot_rec,check_snapshot_rec,(sn:*mut c_void,fr:*mut c_void)->i32);
-unsafe fn frame_check_dimension(h: &WindowHost, fr: *mut c_void, value: i32, height: bool) -> bool {
+unsafe fn frame_check_dimension(
+    _h: &WindowHost,
+    fr: *mut c_void,
+    value: i32,
+    height: bool,
+) -> bool {
     unsafe {
         let off = if height {
-            h.frame_height
+            crate::value::window::FRAME_HEIGHT
         } else {
-            h.frame_width
+            crate::value::window::FRAME_WIDTH
         };
         if load::<i32>(fr, off) != value {
             return false;
         }
-        if load::<u8>(fr, h.frame_layout) == if height { 1 } else { 2 } {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 } {
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
                 if load::<i32>(child, off) != value {
                     return false;
                 }
-                child = load(child, h.frame_next)
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         }
         true
@@ -2512,34 +1673,35 @@ unsafe fn frame_minimum<const HEIGHT: bool>(
 ) -> i32 {
     let height = HEIGHT;
     unsafe {
-        let wp = load::<*mut c_void>(fr, h.frame_win);
+        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
-            let min = if height { *h.min_height } else { *h.min_width };
+            let min = if height { *h.min_height() } else { *MIN_WIDTH };
             let wanted = if height {
-                *h.wanted_height
+                *WANTED_HEIGHT
             } else {
-                *h.wanted_width
+                *WANTED_WIDTH
             };
             let extra = if height {
-                load::<i32>(wp, h.win_bar_height)
-                    + load::<i32>(wp, h.win_hsep)
-                    + load::<i32>(wp, h.win_status_height)
+                load::<i32>(wp, crate::value::window::WIN_BAR_HEIGHT)
+                    + load::<i32>(wp, crate::value::window::WIN_HSEP)
+                    + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT)
             } else {
-                load::<i32>(wp, h.win_vsep)
+                load::<i32>(wp, crate::value::window::WIN_VSEP)
             };
             let mut value = (if wp == next { wanted } else { min }) as i32 + extra;
-            if wp != next && wp == *h.current_win && next.is_null() && min == 0 {
+            if wp != next && wp == *h.current_win() && next.is_null() && min == 0 {
                 value += 1
             }
             return value;
         }
-        let maximum = load::<u8>(fr, h.frame_layout) == if height { 1 } else { 2 };
+        let maximum =
+            load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == if height { 1 } else { 2 };
         let mut value = 0;
-        let mut child = load::<*mut c_void>(fr, h.frame_child);
+        let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
         while !child.is_null() {
             let n = frame_minimum::<HEIGHT>(h, child, next);
             value = if maximum { value.max(n) } else { value + n };
-            child = load(child, h.frame_next)
+            child = load(child, crate::value::window::FRAME_NEXT)
         }
         value
     }
@@ -2555,19 +1717,19 @@ export!(reovim_frame_minwidth,frame_minwidth,(fr:*mut c_void,next:*mut c_void)->
 unsafe fn win_new_height(h: &WindowHost, wp: *mut c_void, height: i32) {
     unsafe {
         let height = height.max(0);
-        if load::<i32>(wp, h.win_height) == height {
+        if load::<i32>(wp, crate::value::window::WIN_HEIGHT) == height {
             return;
         }
-        *field::<i32>(wp, h.win_height) = height;
-        *field::<bool>(wp, h.win_pos_changed) = true;
+        *field::<i32>(wp, crate::value::window::WIN_HEIGHT) = height;
+        *field::<bool>(wp, WIN_POS_CHANGED) = true;
         crate::value::window::frame::reovim_win_set_inner_size(wp, true, h)
     }
 }
 export!(reovim_win_new_height,win_new_height,(wp:*mut c_void,height:i32)->());
 unsafe fn win_new_width(h: &WindowHost, wp: *mut c_void, width: i32) {
     unsafe {
-        *field::<i32>(wp, h.win_width) = width.max(0);
-        *field::<bool>(wp, h.win_pos_changed) = true;
+        *field::<i32>(wp, crate::value::window::WIN_WIDTH) = width.max(0);
+        *field::<bool>(wp, WIN_POS_CHANGED) = true;
         crate::value::window::frame::reovim_win_set_inner_size(wp, true, h)
     }
 }
@@ -2580,65 +1742,69 @@ unsafe fn frame_new_width(
     fixed: bool,
 ) {
     unsafe {
-        let layout = load::<u8>(fr, h.frame_layout);
+        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
             let mut current = fr;
             loop {
-                let parent = load::<*mut c_void>(current, h.frame_parent);
+                let parent = load::<*mut c_void>(current, crate::value::window::FRAME_PARENT);
                 if parent.is_null() {
-                    *field::<i32>(wp, h.win_vsep) = 0;
+                    *field::<i32>(wp, crate::value::window::WIN_VSEP) = 0;
                     break;
                 }
-                if load::<u8>(parent, h.frame_layout) == 1
-                    && !load::<*mut c_void>(current, h.frame_next).is_null()
+                if load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 1
+                    && !load::<*mut c_void>(current, crate::value::window::FRAME_NEXT).is_null()
                 {
                     break;
                 }
                 current = parent
             }
-            win_new_width(h, wp, width - load::<i32>(wp, h.win_vsep));
+            win_new_width(
+                h,
+                wp,
+                width - load::<i32>(wp, crate::value::window::WIN_VSEP),
+            );
         } else if layout == 2 {
             loop {
-                let mut child = load::<*mut c_void>(fr, h.frame_child);
+                let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
                 while !child.is_null() {
                     frame_new_width(h, child, width, leftfirst, fixed);
-                    let actual = load::<i32>(child, h.frame_width);
+                    let actual = load::<i32>(child, crate::value::window::FRAME_WIDTH);
                     if actual > width {
                         width = actual;
                         break;
                     }
-                    child = load(child, h.frame_next)
+                    child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if child.is_null() {
                     break;
                 }
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             if fixed {
                 while frame_fixed_width(h, child) {
-                    child = load(child, h.frame_next);
+                    child = load(child, crate::value::window::FRAME_NEXT);
                     if child.is_null() {
                         return;
                     }
                 }
             }
             if !leftfirst {
-                while !load::<*mut c_void>(child, h.frame_next).is_null() {
-                    child = load(child, h.frame_next)
+                while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
+                    child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if fixed {
                     while frame_fixed_width(h, child) {
-                        child = load(child, h.frame_prev)
+                        child = load(child, FRAME_PREV)
                     }
                 }
             }
-            let mut extra = width - load::<i32>(fr, h.frame_width);
+            let mut extra = width - load::<i32>(fr, crate::value::window::FRAME_WIDTH);
             if extra < 0 {
                 while !child.is_null() {
                     let minimum = frame_minwidth(h, child, ptr::null_mut());
-                    let old = load::<i32>(child, h.frame_width);
+                    let old = load::<i32>(child, crate::value::window::FRAME_WIDTH);
                     if old + extra < minimum {
                         extra += old - minimum;
                         frame_new_width(h, child, minimum, leftfirst, fixed)
@@ -2650,9 +1816,9 @@ unsafe fn frame_new_width(
                         child = load(
                             child,
                             if leftfirst {
-                                h.frame_next
+                                crate::value::window::FRAME_NEXT
                             } else {
-                                h.frame_prev
+                                FRAME_PREV
                             },
                         );
                         if !fixed || child.is_null() || !frame_fixed_width(h, child) {
@@ -2667,78 +1833,78 @@ unsafe fn frame_new_width(
                 frame_new_width(
                     h,
                     child,
-                    load::<i32>(child, h.frame_width) + extra,
+                    load::<i32>(child, crate::value::window::FRAME_WIDTH) + extra,
                     leftfirst,
                     fixed,
                 )
             }
         }
-        *field::<i32>(fr, h.frame_width) = width;
+        *field::<i32>(fr, crate::value::window::FRAME_WIDTH) = width;
     }
 }
 export!(reovim_frame_new_width,frame_new_width,(fr:*mut c_void,width:i32,leftfirst:bool,fixed:bool)->());
-unsafe fn frame_add_edge(h: &WindowHost, fr: *mut c_void, status: bool) {
+unsafe fn frame_add_edge(fr: *mut c_void, status: bool) {
     unsafe {
-        let layout = load::<u8>(fr, h.frame_layout);
+        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
             *field::<i32>(
                 wp,
                 if status {
-                    h.win_status_height
+                    crate::value::window::WIN_STATUS_HEIGHT
                 } else {
-                    h.win_hsep
+                    crate::value::window::WIN_HSEP
                 },
             ) = 1
         } else if layout == 1 {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
-                frame_add_edge(h, child, status);
-                child = load(child, h.frame_next)
+                frame_add_edge(child, status);
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
-            while !load::<*mut c_void>(child, h.frame_next).is_null() {
-                child = load(child, h.frame_next)
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
+            while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
-            frame_add_edge(h, child, status)
+            frame_add_edge(child, status)
         }
     }
 }
-unsafe fn frame_add_statusline(h: &WindowHost, fr: *mut c_void) {
-    unsafe { frame_add_edge(h, fr, true) }
+unsafe fn frame_add_statusline(_h: &WindowHost, fr: *mut c_void) {
+    unsafe { frame_add_edge(fr, true) }
 }
 export!(reovim_frame_add_statusline,frame_add_statusline,(fr:*mut c_void)->());
-unsafe fn frame_add_hsep(h: &WindowHost, fr: *mut c_void) {
-    unsafe { frame_add_edge(h, fr, false) }
+unsafe fn frame_add_hsep(_h: &WindowHost, fr: *mut c_void) {
+    unsafe { frame_add_edge(fr, false) }
 }
 export!(reovim_frame_add_hsep,frame_add_hsep,(fr:*mut c_void)->());
 unsafe fn frame_set_vsep(h: &WindowHost, fr: *mut c_void, add: bool) {
     unsafe {
-        let layout = load::<u8>(fr, h.frame_layout);
+        let layout = load::<u8>(fr, crate::value::window::FRAME_LAYOUT);
         if layout == 0 {
-            let wp = load::<*mut c_void>(fr, h.frame_win);
-            let width = load::<i32>(wp, h.win_width);
-            let separator = load::<i32>(wp, h.win_vsep);
+            let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
+            let width = load::<i32>(wp, crate::value::window::WIN_WIDTH);
+            let separator = load::<i32>(wp, crate::value::window::WIN_VSEP);
             if add && separator == 0 {
                 if width > 0 {
                     win_new_width(h, wp, width - 1)
                 }
-                *field::<i32>(wp, h.win_vsep) = 1
+                *field::<i32>(wp, crate::value::window::WIN_VSEP) = 1
             } else if !add && separator == 1 {
                 win_new_width(h, wp, width + 1);
-                *field::<i32>(wp, h.win_vsep) = 0
+                *field::<i32>(wp, crate::value::window::WIN_VSEP) = 0
             }
         } else if layout == 2 {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
                 frame_set_vsep(h, child, add);
-                child = load(child, h.frame_next)
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
-            while !load::<*mut c_void>(child, h.frame_next).is_null() {
-                child = load(child, h.frame_next)
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
+            while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
             frame_set_vsep(h, child, add)
         }
@@ -2747,7 +1913,7 @@ unsafe fn frame_set_vsep(h: &WindowHost, fr: *mut c_void, add: bool) {
 export!(reovim_frame_set_vsep,frame_set_vsep,(fr:*mut c_void,add:bool)->());
 unsafe fn clear_snapshot(h: &WindowHost, tp: *mut c_void, index: i32) {
     unsafe {
-        let slot = field::<*mut c_void>(tp, h.tab_snapshot).offset(index as isize);
+        let slot = field::<*mut c_void>(tp, TAB_SNAPSHOT).offset(index as isize);
         clear_snapshot_rec(h, *slot);
         *slot = ptr::null_mut();
     }
@@ -2755,11 +1921,11 @@ unsafe fn clear_snapshot(h: &WindowHost, tp: *mut c_void, index: i32) {
 export!(reovim_clear_snapshot,clear_snapshot,(tp:*mut c_void,index:i32)->());
 unsafe fn make_snapshot(h: &WindowHost, index: i32) {
     unsafe {
-        clear_snapshot(h, *h.current_tab, index);
+        clear_snapshot(h, *h.current_tab(), index);
         make_snapshot_rec(
             h,
-            *h.topframe,
-            field::<*mut c_void>(*h.current_tab, h.tab_snapshot).offset(index as isize),
+            *h.topframe(),
+            field::<*mut c_void>(*h.current_tab(), TAB_SNAPSHOT).offset(index as isize),
         );
     }
 }
@@ -2769,27 +1935,30 @@ unsafe fn tabline_height(h: &WindowHost) -> i32 {
         if h.ui_tabline() {
             return 0;
         }
-        match *h.show_tabline {
+        match *SHOW_TABLINE {
             0 => 0,
-            1 => i32::from(!load::<*mut c_void>(*h.first_tab, h.tab_next).is_null()),
+            1 => i32::from(
+                !load::<*mut c_void>(*h.first_tab(), crate::value::window::TAB_NEXT).is_null(),
+            ),
             _ => 1,
         }
     }
 }
 export!(reovim_tabline_height,tabline_height,()->i32);
 unsafe fn global_winbar_height(h: &WindowHost) -> i32 {
-    unsafe { i32::from(**h.winbar != 0) }
+    unsafe { i32::from(**h.winbar() != 0) }
 }
 export!(reovim_global_winbar_height,global_winbar_height,()->i32);
 unsafe fn global_stl_height(h: &WindowHost) -> i32 {
-    unsafe { i32::from(*h.last_status == 3) }
+    unsafe { i32::from(*h.last_status() == 3) }
 }
 export!(reovim_global_stl_height,global_stl_height,()->i32);
 unsafe fn last_stl_height(h: &WindowHost, more: bool) -> i32 {
     unsafe {
         i32::from(
-            *h.last_status > 1
-                || (*h.last_status == 1 && (more || !one_window(h, *h.first_win, ptr::null_mut()))),
+            *h.last_status() > 1
+                || (*h.last_status() == 1
+                    && (more || !one_window(h, *h.first_win(), ptr::null_mut()))),
         )
     }
 }
@@ -2803,72 +1972,76 @@ unsafe fn frame_new_height(
     set_ch: bool,
 ) {
     unsafe {
-        if load::<*mut c_void>(fr, h.frame_parent).is_null() && set_ch {
-            let min = (h.min_ch)();
+        if load::<*mut c_void>(fr, crate::value::window::FRAME_PARENT).is_null() && set_ch {
+            let min = retired::reovim_window_min_ch();
             let new = (*min).max(
-                *h.command_height + i64::from(load::<i32>(fr, h.frame_height)) - i64::from(height),
+                *h.command_height()
+                    + i64::from(load::<i32>(fr, crate::value::window::FRAME_HEIGHT))
+                    - i64::from(height),
             );
-            if new != *h.command_height {
+            if new != *h.command_height() {
                 let saved = *min;
                 h.set_ch(new);
                 *min = saved;
             }
-            let available = i64::from(*h.rows)
-                - *h.command_height
+            let available = i64::from(*h.rows())
+                - *h.command_height()
                 - i64::from(tabline_height(h) + global_stl_height(h));
             height = available.min(i64::from(height)) as i32;
         }
-        let wp = load::<*mut c_void>(fr, h.frame_win);
+        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
             if is_bottom_win(h, wp) {
-                *field::<i32>(wp, h.win_hsep) = 0
+                *field::<i32>(wp, crate::value::window::WIN_HSEP) = 0
             }
             win_new_height(
                 h,
                 wp,
-                height - load::<i32>(wp, h.win_hsep) - load::<i32>(wp, h.win_status_height),
+                height
+                    - load::<i32>(wp, crate::value::window::WIN_HSEP)
+                    - load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT),
             );
-        } else if load::<u8>(fr, h.frame_layout) == 1 {
+        } else if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 1 {
             loop {
-                let mut child = load::<*mut c_void>(fr, h.frame_child);
+                let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
                 while !child.is_null() {
                     frame_new_height(h, child, height, topfirst, fixed, set_ch);
-                    let actual = load::<i32>(child, h.frame_height);
+                    let actual = load::<i32>(child, crate::value::window::FRAME_HEIGHT);
                     if actual > height {
                         height = actual;
                         break;
                     }
-                    child = load(child, h.frame_next)
+                    child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if child.is_null() {
                     break;
                 }
             }
         } else {
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             if fixed {
                 while frame_fixed_height(h, child) {
-                    child = load(child, h.frame_next);
+                    child = load(child, crate::value::window::FRAME_NEXT);
                     if child.is_null() {
                         return;
                     }
                 }
             }
             if !topfirst {
-                while !load::<*mut c_void>(child, h.frame_next).is_null() {
-                    child = load(child, h.frame_next)
+                while !load::<*mut c_void>(child, crate::value::window::FRAME_NEXT).is_null() {
+                    child = load(child, crate::value::window::FRAME_NEXT)
                 }
                 if fixed {
                     while frame_fixed_height(h, child) {
-                        child = load(child, h.frame_prev)
+                        child = load(child, FRAME_PREV)
                     }
                 }
             }
-            let mut extra = height - load::<i32>(fr, h.frame_height);
+            let mut extra = height - load::<i32>(fr, crate::value::window::FRAME_HEIGHT);
             if extra < 0 {
                 while !child.is_null() {
                     let minimum = frame_minheight(h, child, ptr::null_mut());
-                    let old = load::<i32>(child, h.frame_height);
+                    let old = load::<i32>(child, crate::value::window::FRAME_HEIGHT);
                     if old + extra < minimum {
                         extra += old - minimum;
                         frame_new_height(h, child, minimum, topfirst, fixed, set_ch)
@@ -2877,7 +2050,14 @@ unsafe fn frame_new_height(
                         break;
                     }
                     loop {
-                        child = load(child, if topfirst { h.frame_next } else { h.frame_prev });
+                        child = load(
+                            child,
+                            if topfirst {
+                                crate::value::window::FRAME_NEXT
+                            } else {
+                                FRAME_PREV
+                            },
+                        );
                         if !fixed || child.is_null() || !frame_fixed_height(h, child) {
                             break;
                         }
@@ -2890,14 +2070,14 @@ unsafe fn frame_new_height(
                 frame_new_height(
                     h,
                     child,
-                    load::<i32>(child, h.frame_height) + extra,
+                    load::<i32>(child, crate::value::window::FRAME_HEIGHT) + extra,
                     topfirst,
                     fixed,
                     set_ch,
                 )
             }
         }
-        *field::<i32>(fr, h.frame_height) = height;
+        *field::<i32>(fr, crate::value::window::FRAME_HEIGHT) = height;
     }
 }
 export!(reovim_frame_new_height,frame_new_height,(fr:*mut c_void,height:i32,topfirst:bool,fixed:bool,set_ch:bool)->());
@@ -2906,48 +2086,51 @@ unsafe fn frame_add_height(h: &WindowHost, mut fr: *mut c_void, n: i32) {
         frame_new_height(
             h,
             fr,
-            load::<i32>(fr, h.frame_height) + n,
+            load::<i32>(fr, crate::value::window::FRAME_HEIGHT) + n,
             false,
             false,
             false,
         );
         loop {
-            fr = load(fr, h.frame_parent);
+            fr = load(fr, crate::value::window::FRAME_PARENT);
             if fr.is_null() {
                 break;
             }
-            *field::<i32>(fr, h.frame_height) += n
+            *field::<i32>(fr, crate::value::window::FRAME_HEIGHT) += n
         }
     }
 }
 export!(reovim_frame_add_height,frame_add_height,(fr:*mut c_void,n:i32)->());
 unsafe fn frame_comp_pos(h: &WindowHost, fr: *mut c_void, row: *mut i32, col: *mut i32) {
     unsafe {
-        let wp = load::<*mut c_void>(fr, h.frame_win);
+        let wp = load::<*mut c_void>(fr, crate::value::window::FRAME_WIN);
         if !wp.is_null() {
-            if load::<i32>(wp, h.win_row) != *row || load::<i32>(wp, h.win_col) != *col {
-                *field::<i32>(wp, h.win_row) = *row;
-                *field::<i32>(wp, h.win_col) = *col;
+            if load::<i32>(wp, crate::value::window::WIN_ROW) != *row
+                || load::<i32>(wp, crate::value::window::WIN_COL) != *col
+            {
+                *field::<i32>(wp, crate::value::window::WIN_ROW) = *row;
+                *field::<i32>(wp, crate::value::window::WIN_COL) = *col;
                 h.redraw(wp);
-                *field::<bool>(wp, h.win_redr_status) = true;
-                *field::<bool>(wp, h.win_pos_changed) = true
+                *field::<bool>(wp, crate::value::window::WIN_REDR_STATUS) = true;
+                *field::<bool>(wp, WIN_POS_CHANGED) = true
             }
-            let height = load::<i32>(wp, h.win_height)
-                + load::<i32>(wp, h.win_hsep)
-                + load::<i32>(wp, h.win_status_height);
-            *row += height.min(load(fr, h.frame_height));
-            *col += load::<i32>(wp, h.win_width) + load::<i32>(wp, h.win_vsep)
+            let height = load::<i32>(wp, crate::value::window::WIN_HEIGHT)
+                + load::<i32>(wp, crate::value::window::WIN_HSEP)
+                + load::<i32>(wp, crate::value::window::WIN_STATUS_HEIGHT);
+            *row += height.min(load(fr, crate::value::window::FRAME_HEIGHT));
+            *col += load::<i32>(wp, crate::value::window::WIN_WIDTH)
+                + load::<i32>(wp, crate::value::window::WIN_VSEP)
         } else {
             let (startrow, startcol) = (*row, *col);
-            let mut child = load::<*mut c_void>(fr, h.frame_child);
+            let mut child = load::<*mut c_void>(fr, crate::value::window::FRAME_CHILD);
             while !child.is_null() {
-                if load::<u8>(fr, h.frame_layout) == 1 {
+                if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 1 {
                     *row = startrow
                 } else {
                     *col = startcol
                 }
                 frame_comp_pos(h, child, row, col);
-                child = load(child, h.frame_next)
+                child = load(child, crate::value::window::FRAME_NEXT)
             }
         }
     }
@@ -2957,13 +2140,13 @@ unsafe fn win_comp_pos(h: &WindowHost) -> i32 {
     unsafe {
         let mut row = tabline_height(h);
         let mut col = 0;
-        frame_comp_pos(h, *h.topframe, &mut row, &mut col);
-        let mut wp = *h.last_win;
-        while !wp.is_null() && load::<bool>(wp, h.win_floating) {
-            if load::<i32>(wp, h.win_relative) == h.relative_window {
-                *field::<bool>(wp, h.win_pos_changed) = true
+        frame_comp_pos(h, *h.topframe(), &mut row, &mut col);
+        let mut wp = *h.last_win();
+        while !wp.is_null() && load::<bool>(wp, crate::value::window::WIN_FLOATING) {
+            if load::<i32>(wp, WIN_RELATIVE) == RELATIVE_WINDOW {
+                *field::<bool>(wp, WIN_POS_CHANGED) = true
             }
-            wp = load(wp, h.win_prev)
+            wp = load(wp, crate::value::window::WIN_PREV)
         }
         row + global_stl_height(h)
     }
@@ -2971,23 +2154,27 @@ unsafe fn win_comp_pos(h: &WindowHost) -> i32 {
 export!(reovim_win_comp_pos,win_comp_pos,()->i32);
 pub(crate) unsafe fn min_rows_for_all_tabpages(h: &WindowHost) -> i32 {
     unsafe {
-        if (*h.first_win).is_null() {
+        if (*h.first_win()).is_null() {
             return 2;
         }
         let mut total = 0;
-        let mut tp = *h.first_tab;
+        let mut tp = *h.first_tab();
         while !tp.is_null() {
-            let mut n = frame_minheight(h, load(tp, h.tab_frame), ptr::null_mut());
-            let ch = if tp == *h.current_tab {
-                *h.command_height
+            let mut n = frame_minheight(
+                h,
+                load(tp, crate::value::window::TAB_FRAME),
+                ptr::null_mut(),
+            );
+            let ch = if tp == *h.current_tab() {
+                *h.command_height()
             } else {
-                load::<i64>(tp, h.tab_ch_used)
+                load::<i64>(tp, TAB_CH_USED)
             };
             if ch > 0 {
                 n += 1
             }
             total = total.max(n);
-            tp = load(tp, h.tab_next)
+            tp = load(tp, crate::value::window::TAB_NEXT)
         }
         total + tabline_height(h) + global_stl_height(h)
     }
@@ -2996,16 +2183,19 @@ export!(reovim_min_rows_for_all_tabpages,min_rows_for_all_tabpages,()->i32);
 unsafe fn restore_snapshot_rec(h: &WindowHost, sn: *mut c_void, fr: *mut c_void) -> *mut c_void {
     unsafe {
         let mut wp = ptr::null_mut();
-        let height = load::<i32>(sn, h.frame_height);
-        let width = load::<i32>(sn, h.frame_width);
-        *field::<i32>(fr, h.frame_height) = height;
-        *field::<i32>(fr, h.frame_width) = width;
-        if load::<u8>(fr, h.frame_layout) == 0 {
+        let height = load::<i32>(sn, crate::value::window::FRAME_HEIGHT);
+        let width = load::<i32>(sn, crate::value::window::FRAME_WIDTH);
+        *field::<i32>(fr, crate::value::window::FRAME_HEIGHT) = height;
+        *field::<i32>(fr, crate::value::window::FRAME_WIDTH) = width;
+        if load::<u8>(fr, crate::value::window::FRAME_LAYOUT) == 0 {
             frame_new_height(h, fr, height, false, false, false);
             frame_new_width(h, fr, width, false, false);
-            wp = load(sn, h.frame_win)
+            wp = load(sn, crate::value::window::FRAME_WIN)
         }
-        for off in [h.frame_next, h.frame_child] {
+        for off in [
+            crate::value::window::FRAME_NEXT,
+            crate::value::window::FRAME_CHILD,
+        ] {
             let child = load::<*mut c_void>(sn, off);
             if !child.is_null() {
                 let found = restore_snapshot_rec(h, child, load(fr, off));
@@ -3020,11 +2210,13 @@ unsafe fn restore_snapshot_rec(h: &WindowHost, sn: *mut c_void, fr: *mut c_void)
 export!(reovim_restore_snapshot_rec,restore_snapshot_rec,(sn:*mut c_void,fr:*mut c_void)->*mut c_void);
 unsafe fn restore_snapshot(h: &WindowHost, index: i32, close: i32) {
     unsafe {
-        let sn = *field::<*mut c_void>(*h.current_tab, h.tab_snapshot).offset(index as isize);
-        let fr = *h.topframe;
+        let sn = *field::<*mut c_void>(*h.current_tab(), TAB_SNAPSHOT).offset(index as isize);
+        let fr = *h.topframe();
         if !sn.is_null()
-            && load::<i32>(sn, h.frame_width) == load::<i32>(fr, h.frame_width)
-            && load::<i32>(sn, h.frame_height) == load::<i32>(fr, h.frame_height)
+            && load::<i32>(sn, crate::value::window::FRAME_WIDTH)
+                == load::<i32>(fr, crate::value::window::FRAME_WIDTH)
+            && load::<i32>(sn, crate::value::window::FRAME_HEIGHT)
+                == load::<i32>(fr, crate::value::window::FRAME_HEIGHT)
             && check_snapshot_rec(h, sn, fr) == 1
         {
             let wp = restore_snapshot_rec(h, sn, fr);
@@ -3034,965 +2226,69 @@ unsafe fn restore_snapshot(h: &WindowHost, index: i32, close: i32) {
             }
             h.redraw(ptr::null_mut())
         }
-        clear_snapshot(h, *h.current_tab, index)
+        clear_snapshot(h, *h.current_tab(), index)
     }
 }
 export!(reovim_restore_snapshot,restore_snapshot,(index:i32,close:i32)->());
 
-/// # Safety
-/// `out` has room for `capacity` usize values; it may be null only at capacity zero.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<BufferRef>(),
-        core::mem::align_of::<BufferRef>(),
-        core::mem::offset_of!(BufferRef, buffer),
-        core::mem::offset_of!(BufferRef, number),
-        core::mem::offset_of!(BufferRef, free_count),
-        core::mem::size_of::<ApiError>(),
-        core::mem::align_of::<ApiError>(),
-        core::mem::offset_of!(ApiError, kind),
-        core::mem::offset_of!(ApiError, message),
-        core::mem::size_of::<ExecuteContext>(),
-        core::mem::align_of::<ExecuteContext>(),
-        core::mem::offset_of!(ExecuteContext, window),
-        core::mem::offset_of!(ExecuteContext, position),
-        core::mem::offset_of!(ExecuteContext, cwd),
-        core::mem::offset_of!(ExecuteContext, status),
-        core::mem::offset_of!(ExecuteContext, acd),
-        core::mem::offset_of!(ExecuteContext, short_name),
-        core::mem::offset_of!(ExecuteContext, switch),
-        core::mem::size_of::<WindowHost>(),
-        core::mem::align_of::<WindowHost>(),
-        core::mem::offset_of!(WindowHost, values),
-        core::mem::offset_of!(WindowHost, mouse),
-        core::mem::offset_of!(WindowHost, current_win),
-        core::mem::offset_of!(WindowHost, first_win),
-        core::mem::offset_of!(WindowHost, last_win),
-        core::mem::offset_of!(WindowHost, prev_win),
-        core::mem::offset_of!(WindowHost, current_tab),
-        core::mem::offset_of!(WindowHost, first_tab),
-        core::mem::offset_of!(WindowHost, last_tab),
-        core::mem::offset_of!(WindowHost, current_buf),
-        core::mem::offset_of!(WindowHost, command_win),
-        core::mem::offset_of!(WindowHost, visual_active),
-        core::mem::offset_of!(WindowHost, win_next),
-        core::mem::offset_of!(WindowHost, win_handle),
-        core::mem::offset_of!(WindowHost, win_buffer),
-        core::mem::offset_of!(WindowHost, win_hide),
-        core::mem::offset_of!(WindowHost, win_focusable),
-        core::mem::offset_of!(WindowHost, win_floating),
-        core::mem::offset_of!(WindowHost, win_preview),
-        core::mem::offset_of!(WindowHost, win_llist),
-        core::mem::offset_of!(WindowHost, win_vars),
-        core::mem::offset_of!(WindowHost, win_cursor),
-        core::mem::offset_of!(WindowHost, win_height),
-        core::mem::offset_of!(WindowHost, win_width),
-        core::mem::offset_of!(WindowHost, win_view_height),
-        core::mem::offset_of!(WindowHost, win_view_width),
-        core::mem::offset_of!(WindowHost, win_status_height),
-        core::mem::offset_of!(WindowHost, win_bar_height),
-        core::mem::offset_of!(WindowHost, win_row),
-        core::mem::offset_of!(WindowHost, win_col),
-        core::mem::offset_of!(WindowHost, win_topline),
-        core::mem::offset_of!(WindowHost, win_botline),
-        core::mem::offset_of!(WindowHost, win_leftcol),
-        core::mem::offset_of!(WindowHost, win_skipcol),
-        core::mem::offset_of!(WindowHost, win_topfill),
-        core::mem::offset_of!(WindowHost, win_curswant),
-        core::mem::offset_of!(WindowHost, win_set_curswant),
-        core::mem::offset_of!(WindowHost, win_wcol),
-        core::mem::offset_of!(WindowHost, win_wrow),
-        core::mem::offset_of!(WindowHost, tab_next),
-        core::mem::offset_of!(WindowHost, tab_current),
-        core::mem::offset_of!(WindowHost, tab_first),
-        core::mem::offset_of!(WindowHost, tab_last),
-        core::mem::offset_of!(WindowHost, tab_prev),
-        core::mem::offset_of!(WindowHost, tab_vars),
-        core::mem::offset_of!(WindowHost, tab_frame),
-        core::mem::offset_of!(WindowHost, buf_number),
-        core::mem::offset_of!(WindowHost, buf_lines),
-        core::mem::offset_of!(WindowHost, frame_layout),
-        core::mem::offset_of!(WindowHost, frame_win),
-        core::mem::offset_of!(WindowHost, frame_child),
-        core::mem::offset_of!(WindowHost, frame_next),
-        core::mem::offset_of!(WindowHost, aucmd),
-        core::mem::offset_of!(WindowHost, end_visual),
-        core::mem::offset_of!(WindowHost, block),
-        core::mem::offset_of!(WindowHost, frame_row),
-        core::mem::offset_of!(WindowHost, acd),
-        core::mem::offset_of!(WindowHost, visual),
-        core::mem::offset_of!(WindowHost, cmdwin_type),
-        core::mem::offset_of!(WindowHost, win_localdir),
-        core::mem::offset_of!(WindowHost, tab_localdir),
-        core::mem::offset_of!(WindowHost, buf_sfname),
-        core::mem::offset_of!(WindowHost, buf_fname),
-        core::mem::offset_of!(WindowHost, win_redr_status),
-        core::mem::offset_of!(WindowHost, exec_win),
-        core::mem::offset_of!(WindowHost, exec_pos),
-        core::mem::offset_of!(WindowHost, exec_cwd),
-        core::mem::offset_of!(WindowHost, exec_status),
-        core::mem::offset_of!(WindowHost, exec_acd),
-        core::mem::offset_of!(WindowHost, exec_sfname),
-        core::mem::offset_of!(WindowHost, exec_switch),
-        core::mem::offset_of!(WindowHost, exec_size),
-        core::mem::offset_of!(WindowHost, path_size),
-        core::mem::offset_of!(WindowHost, execute),
-        core::mem::offset_of!(WindowHost, topframe),
-        core::mem::offset_of!(WindowHost, win_frame),
-        core::mem::offset_of!(WindowHost, win_prev),
-        core::mem::offset_of!(WindowHost, win_fixheight),
-        core::mem::offset_of!(WindowHost, win_fixwidth),
-        core::mem::offset_of!(WindowHost, win_fixbuf),
-        core::mem::offset_of!(WindowHost, win_vsep),
-        core::mem::offset_of!(WindowHost, win_hsep),
-        core::mem::offset_of!(WindowHost, win_fraction),
-        core::mem::offset_of!(WindowHost, frame_parent),
-        core::mem::offset_of!(WindowHost, frame_prev),
-        core::mem::offset_of!(WindowHost, frame_height),
-        core::mem::offset_of!(WindowHost, frame_width),
-        core::mem::offset_of!(WindowHost, tab_snapshot),
-        core::mem::offset_of!(WindowHost, frame_size),
-        core::mem::offset_of!(WindowHost, fraction_mult),
-        core::mem::offset_of!(WindowHost, min_height),
-        core::mem::offset_of!(WindowHost, wanted_height),
-        core::mem::offset_of!(WindowHost, min_width),
-        core::mem::offset_of!(WindowHost, wanted_width),
-        core::mem::offset_of!(WindowHost, win_pos_changed),
-        core::mem::offset_of!(WindowHost, command_height),
-        core::mem::offset_of!(WindowHost, show_tabline),
-        core::mem::offset_of!(WindowHost, last_status),
-        core::mem::offset_of!(WindowHost, rows),
-        core::mem::offset_of!(WindowHost, winbar),
-        core::mem::offset_of!(WindowHost, min_ch),
-        core::mem::offset_of!(WindowHost, win_relative),
-        core::mem::offset_of!(WindowHost, tab_ch_used),
-        core::mem::offset_of!(WindowHost, relative_window),
-        core::mem::offset_of!(WindowHost, columns),
-        core::mem::offset_of!(WindowHost, cmdline_row),
-        core::mem::offset_of!(WindowHost, redraw_cmdline),
-        core::mem::offset_of!(WindowHost, win_config_height),
-        core::mem::offset_of!(WindowHost, win_config_width),
-        core::mem::offset_of!(WindowHost, win_prev_height),
-        core::mem::offset_of!(WindowHost, win_localbar),
-        core::mem::offset_of!(WindowHost, win_status_click),
-        core::mem::offset_of!(WindowHost, win_status_click_size),
-        core::mem::offset_of!(WindowHost, win_bar_click),
-        core::mem::offset_of!(WindowHost, win_bar_click_size),
-        core::mem::offset_of!(WindowHost, redraw_level),
-        core::mem::offset_of!(WindowHost, update_valid),
-        core::mem::offset_of!(WindowHost, update_some),
-        core::mem::offset_of!(WindowHost, update_invalid),
-        core::mem::offset_of!(WindowHost, notdone),
-        core::mem::offset_of!(WindowHost, win_saved_cursor),
-        core::mem::offset_of!(WindowHost, win_corrected_cursor),
-        core::mem::offset_of!(WindowHost, win_saved_topline),
-        core::mem::offset_of!(WindowHost, win_corrected_topline),
-        core::mem::offset_of!(WindowHost, win_valid),
-        core::mem::offset_of!(WindowHost, frame_lock),
-        core::mem::offset_of!(WindowHost, split_below),
-        core::mem::offset_of!(WindowHost, split_right),
-        core::mem::offset_of!(WindowHost, lastused_tab),
-        core::mem::offset_of!(WindowHost, tabclose_flags),
-        core::mem::offset_of!(WindowHost, tabclose_uselast),
-        core::mem::offset_of!(WindowHost, tabclose_left),
-        core::mem::offset_of!(WindowHost, win_outer_height),
-        core::mem::offset_of!(WindowHost, win_outer_width),
-        core::mem::offset_of!(WindowHost, win_row_offset),
-        core::mem::offset_of!(WindowHost, win_foldcolumn),
-        core::mem::offset_of!(WindowHost, win_last_topline),
-        core::mem::offset_of!(WindowHost, win_last_topfill),
-        core::mem::offset_of!(WindowHost, win_last_leftcol),
-        core::mem::offset_of!(WindowHost, win_last_skipcol),
-        core::mem::offset_of!(WindowHost, win_last_width),
-        core::mem::offset_of!(WindowHost, win_last_height),
-        core::mem::offset_of!(WindowHost, skip_scroll_fix),
-        core::mem::offset_of!(WindowHost, tab_move_disallowed),
-        core::mem::offset_of!(WindowHost, redraw_tabline),
-        core::mem::offset_of!(WindowHost, event_ignored),
-        core::mem::offset_of!(WindowHost, win_scrollbind),
-        core::mem::offset_of!(WindowHost, win_prev_fraction_row),
-        core::mem::offset_of!(WindowHost, win_width_request),
-        core::mem::offset_of!(WindowHost, win_height_request),
-        core::mem::offset_of!(WindowHost, win_lines_valid),
-        core::mem::offset_of!(WindowHost, win_border_adj),
-        core::mem::offset_of!(WindowHost, win_col_offset),
-        core::mem::offset_of!(WindowHost, win_scroll),
-        core::mem::offset_of!(WindowHost, win_scroll_sid),
-        core::mem::offset_of!(WindowHost, win_scroll_lnum),
-        core::mem::offset_of!(WindowHost, buf_terminal),
-        core::mem::offset_of!(WindowHost, split_keep),
-        core::mem::offset_of!(WindowHost, exiting),
-        core::mem::offset_of!(WindowHost, layout_sid),
-        core::mem::offset_of!(WindowHost, folding),
-        core::mem::offset_of!(WindowHost, terminal_size),
-        core::mem::offset_of!(WindowHost, viewport_margins),
-        core::mem::offset_of!(WindowHost, win_fix_cursor_pending),
-        core::mem::offset_of!(WindowHost, win_prev_row),
-        core::mem::offset_of!(WindowHost, skip_cursor_fix),
-        core::mem::offset_of!(WindowHost, skip_update_topline),
-        core::mem::offset_of!(WindowHost, valid_wcol),
-        core::mem::offset_of!(WindowHost, valid_crow),
-        core::mem::offset_of!(WindowHost, normal_modes),
-        core::mem::offset_of!(WindowHost, text_locked_msg),
-        core::mem::offset_of!(WindowHost, beep),
-        core::mem::offset_of!(WindowHost, reset_visual),
-        core::mem::offset_of!(WindowHost, win_conceal),
-        core::mem::offset_of!(WindowHost, msg_scrolled),
-        core::mem::offset_of!(WindowHost, redraw_line),
-        core::mem::offset_of!(WindowHost, win_external),
-        core::mem::offset_of!(WindowHost, win_grid),
-        core::mem::offset_of!(WindowHost, tab_max),
-        core::mem::offset_of!(WindowHost, restart_edit),
-        core::mem::offset_of!(WindowHost, mode_displayed),
-        core::mem::offset_of!(WindowHost, clear_cmdline),
-        core::mem::offset_of!(WindowHost, stop_insert),
-        core::mem::offset_of!(WindowHost, state),
-        core::mem::offset_of!(WindowHost, insert_mode),
-        core::mem::offset_of!(WindowHost, tab_old_rows),
-        core::mem::offset_of!(WindowHost, tab_old_columns),
-        core::mem::offset_of!(WindowHost, buf_prompt_insert),
-        core::mem::offset_of!(WindowHost, starting),
-        core::mem::offset_of!(WindowHost, diff_scrollbind),
-        core::mem::offset_of!(WindowHost, enter_invalid),
-        core::mem::offset_of!(WindowHost, enter_autocmd),
-        core::mem::offset_of!(WindowHost, leave_autocmd),
-        core::mem::offset_of!(WindowHost, event_bufleave),
-        core::mem::offset_of!(WindowHost, event_winleave),
-        core::mem::offset_of!(WindowHost, event_tableave),
-        core::mem::offset_of!(WindowHost, event_tabenter),
-        core::mem::offset_of!(WindowHost, event_bufenter),
-        core::mem::offset_of!(WindowHost, command_frame),
-        core::mem::offset_of!(WindowHost, win_pcmark),
-        core::mem::offset_of!(WindowHost, win_prev_pcmark),
-        core::mem::offset_of!(WindowHost, win_syntax),
-        core::mem::offset_of!(WindowHost, buf_syntax),
-        core::mem::offset_of!(WindowHost, win_alist),
-        core::mem::offset_of!(WindowHost, win_arg_index),
-        core::mem::offset_of!(WindowHost, alist_refs),
-        core::mem::offset_of!(WindowHost, tab_prevdir),
-        core::mem::offset_of!(WindowHost, info_optset),
-        core::mem::offset_of!(WindowHost, info_options),
-        core::mem::offset_of!(WindowHost, info_folds),
-        core::mem::offset_of!(WindowHost, grid_handle),
-        core::mem::offset_of!(WindowHost, grid_size),
-        core::mem::offset_of!(WindowHost, snapshot_count),
-        core::mem::offset_of!(WindowHost, cmdline_win),
-        core::mem::offset_of!(WindowHost, delete_tab_handle),
-        core::mem::offset_of!(WindowHost, diff_clear),
-        core::mem::offset_of!(WindowHost, win_colorcolumn),
-        core::mem::offset_of!(WindowHost, win_colorcolumns),
-        core::mem::offset_of!(WindowHost, buf_textwidth),
-        core::mem::offset_of!(WindowHost, invalid_argument),
-        core::mem::offset_of!(WindowHost, window_option),
-        core::mem::offset_of!(WindowHost, initial_snapshot),
-        core::mem::offset_of!(WindowHost, grid_pending),
-        core::mem::offset_of!(WindowHost, grid_chars),
-        core::mem::offset_of!(WindowHost, hide_grid),
-        core::mem::offset_of!(WindowHost, equal_always),
-        core::mem::offset_of!(WindowHost, split_modifiers),
-        core::mem::offset_of!(WindowHost, split_vertical),
-        core::mem::offset_of!(WindowHost, split_above),
-        core::mem::offset_of!(WindowHost, split_top),
-        core::mem::offset_of!(WindowHost, split_bottom),
-        core::mem::offset_of!(WindowHost, split_help),
-        core::mem::offset_of!(WindowHost, split_quickfix),
-        core::mem::offset_of!(WindowHost, snapshot_help),
-        core::mem::offset_of!(WindowHost, snapshot_quickfix),
-        core::mem::offset_of!(WindowHost, buf_windows),
-        core::mem::offset_of!(WindowHost, win_llist_ref),
-        core::mem::offset_of!(WindowHost, win_prevdir),
-        core::mem::offset_of!(WindowHost, win_alt_fnum),
-        core::mem::offset_of!(WindowHost, win_tagstack),
-        core::mem::offset_of!(WindowHost, win_tagstack_len),
-        core::mem::offset_of!(WindowHost, win_tagstack_index),
-        core::mem::offset_of!(WindowHost, win_changelist_index),
-        core::mem::offset_of!(WindowHost, tag_name),
-        core::mem::offset_of!(WindowHost, tag_user_data),
-        core::mem::offset_of!(WindowHost, tag_size),
-        core::mem::offset_of!(WindowHost, split_newloc),
-        core::mem::offset_of!(WindowHost, copy_loclist),
-        core::mem::offset_of!(WindowHost, split_lock),
-        core::mem::offset_of!(WindowHost, close_lock),
-        core::mem::offset_of!(WindowHost, buffer_split_lock),
-        core::mem::offset_of!(WindowHost, command_tabnew),
-        core::mem::offset_of!(WindowHost, error_none),
-        core::mem::offset_of!(WindowHost, frame_new_height),
-        core::mem::offset_of!(WindowHost, frame_new_width),
-        core::mem::offset_of!(WindowHost, equal_direction),
-        core::mem::offset_of!(WindowHost, first_buffer),
-        core::mem::offset_of!(WindowHost, cmdwin_old_win),
-        core::mem::offset_of!(WindowHost, cmdwin_result),
-        core::mem::offset_of!(WindowHost, buf_listed),
-        core::mem::offset_of!(WindowHost, win_locked),
-        core::mem::offset_of!(WindowHost, buffer_changed),
-        core::mem::offset_of!(WindowHost, set_buffer_ref),
-        core::mem::offset_of!(WindowHost, has_event),
-        core::mem::offset_of!(WindowHost, event_tabclosedpre),
-        core::mem::offset_of!(WindowHost, event_winclosed),
-        core::mem::offset_of!(WindowHost, event_winnewpre),
-        core::mem::offset_of!(WindowHost, ctrl_c),
-        core::mem::offset_of!(WindowHost, switchbuf_flags),
-        core::mem::offset_of!(WindowHost, switchbuf_useopen),
-        core::mem::offset_of!(WindowHost, switchbuf_usetab),
-        core::mem::offset_of!(WindowHost, tab_modifier),
-        core::mem::offset_of!(WindowHost, postponed_tab),
-        core::mem::offset_of!(WindowHost, event_tabnewentered),
-        core::mem::offset_of!(WindowHost, event_winenter),
-        core::mem::offset_of!(WindowHost, redrawing_disabled),
-        core::mem::offset_of!(WindowHost, buffer_locked),
-        core::mem::offset_of!(WindowHost, command_size),
-        core::mem::offset_of!(WindowHost, global_dir),
-        core::mem::offset_of!(WindowHost, last_chdir_reason),
-        core::mem::offset_of!(WindowHost, path_compare),
-        core::mem::offset_of!(WindowHost, dirchanged),
-        core::mem::offset_of!(WindowHost, shorten_names),
-        core::mem::offset_of!(WindowHost, cmdwin_buffer),
-        core::mem::offset_of!(WindowHost, aucmd_items),
-        core::mem::offset_of!(WindowHost, aucmd_count),
-        core::mem::offset_of!(WindowHost, aucmd_size),
-        core::mem::offset_of!(WindowHost, aucmd_window),
-        core::mem::offset_of!(WindowHost, destroy_aucmd_vec),
-        core::mem::offset_of!(WindowHost, config_size),
-        core::mem::offset_of!(WindowHost, config_title),
-        core::mem::offset_of!(WindowHost, config_footer),
-        core::mem::offset_of!(WindowHost, config_style),
-        core::mem::offset_of!(WindowHost, config_cmdline_offset),
-        core::mem::offset_of!(WindowHost, text_items),
-        core::mem::offset_of!(WindowHost, init_config),
-        core::mem::offset_of!(WindowHost, win_winvar),
-        core::mem::offset_of!(WindowHost, tab_winvar),
-        core::mem::offset_of!(WindowHost, tab_handle),
-        core::mem::offset_of!(WindowHost, tab_diff_invalid),
-        core::mem::offset_of!(WindowHost, grid_mouse),
-        core::mem::offset_of!(WindowHost, win_scbind_pos),
-        core::mem::offset_of!(WindowHost, win_config),
-        core::mem::offset_of!(WindowHost, win_viewport_invalid),
-        core::mem::offset_of!(WindowHost, win_viewport_topline),
-        core::mem::offset_of!(WindowHost, win_ns_hl),
-        core::mem::offset_of!(WindowHost, win_scrolloff),
-        core::mem::offset_of!(WindowHost, win_all_scrolloff),
-        core::mem::offset_of!(WindowHost, win_sidescrolloff),
-        core::mem::offset_of!(WindowHost, win_all_sidescrolloff),
-        core::mem::offset_of!(WindowHost, win_next_match_id),
-        core::mem::offset_of!(WindowHost, win_cursorbind),
-        core::mem::offset_of!(WindowHost, tab_size),
-        core::mem::offset_of!(WindowHost, win_size),
-        core::mem::offset_of!(WindowHost, global_alist),
-        core::mem::offset_of!(WindowHost, last_win_id),
-        core::mem::offset_of!(WindowHost, register_window),
-        core::mem::offset_of!(WindowHost, register_tab),
-        core::mem::offset_of!(WindowHost, init_namespace_set),
-        core::mem::offset_of!(WindowHost, win_onebuf_options),
-        core::mem::offset_of!(WindowHost, win_allbuf_options),
-        core::mem::offset_of!(WindowHost, win_multispace),
-        core::mem::offset_of!(WindowHost, win_leadmultispace),
-        core::mem::offset_of!(WindowHost, win_lines),
-        core::mem::offset_of!(WindowHost, win_statuscol_click),
-        core::mem::offset_of!(WindowHost, win_statuscol_click_size),
-        core::mem::offset_of!(WindowHost, buffer_next),
-        core::mem::offset_of!(WindowHost, buffer_infos_size),
-        core::mem::offset_of!(WindowHost, buffer_infos_items),
-        core::mem::offset_of!(WindowHost, info_window),
-        core::mem::offset_of!(WindowHost, minimal_style),
-        core::mem::offset_of!(WindowHost, autocmd_busy),
-        core::mem::offset_of!(WindowHost, pending_free_win),
-        core::mem::offset_of!(WindowHost, unregister_window),
-        core::mem::offset_of!(WindowHost, unlink_alist),
-        core::mem::offset_of!(WindowHost, destroy_namespace_set),
-        core::mem::offset_of!(WindowHost, clear_tag_entry),
-        core::mem::offset_of!(WindowHost, free_quickfix),
-        core::mem::offset_of!(WindowHost, enter_undo),
-        core::mem::offset_of!(WindowHost, enter_new),
-        core::mem::offset_of!(WindowHost, event_winnew),
-        core::mem::offset_of!(WindowHost, event_tabnew),
-        core::mem::offset_of!(WindowHost, win_normal_attr),
-        core::mem::offset_of!(WindowHost, win_normalnc_attr),
-        core::mem::offset_of!(WindowHost, virtual_active),
-        core::mem::offset_of!(WindowHost, confirm),
-        core::mem::offset_of!(WindowHost, write_enabled),
-        core::mem::offset_of!(WindowHost, command_flags),
-        core::mem::offset_of!(WindowHost, confirm_flag),
-        core::mem::offset_of!(WindowHost, cmdline_row_mut),
-        core::mem::offset_of!(WindowHost, message_row),
-        core::mem::offset_of!(WindowHost, full_screen),
-        core::mem::offset_of!(WindowHost, clear_command_area),
-        core::mem::offset_of!(WindowHost, config_width),
-        core::mem::offset_of!(WindowHost, config_height),
-        core::mem::offset_of!(WindowHost, config_focusable),
-        core::mem::offset_of!(WindowHost, config_mouse),
-        core::mem::offset_of!(WindowHost, win_viewport_botline),
-        core::mem::offset_of!(WindowHost, win_viewport_topfill),
-        core::mem::offset_of!(WindowHost, win_viewport_skipcol),
-        core::mem::offset_of!(WindowHost, win_empty_rows),
-        core::mem::offset_of!(WindowHost, win_redraw_type),
-        core::mem::offset_of!(WindowHost, send_viewport),
-        core::mem::offset_of!(WindowHost, event_winresized),
-        core::mem::offset_of!(WindowHost, event_winscrolled),
-        core::mem::offset_of!(WindowHost, try_enter),
-        core::mem::offset_of!(WindowHost, try_leave),
-        core::mem::offset_of!(WindowHost, switch_error),
-        core::mem::offset_of!(WindowHost, tab_closed_pre),
-        core::mem::offset_of!(WindowHost, win_diff),
-        core::mem::offset_of!(WindowHost, ruler),
-        core::mem::offset_of!(WindowHost, command_close),
-        core::mem::offset_of!(WindowHost, unload_buffer),
-        core::mem::offset_of!(WindowHost, event_tabclosed),
-        core::mem::offset_of!(WindowHost, help_buffer),
-        core::mem::offset_of!(WindowHost, diff_closeoff),
-        core::mem::offset_of!(WindowHost, config_row),
-        core::mem::offset_of!(WindowHost, config_col),
-        core::mem::offset_of!(WindowHost, config_window),
-        core::mem::offset_of!(WindowHost, config_bufpos),
-        core::mem::offset_of!(WindowHost, config_anchor),
-        core::mem::offset_of!(WindowHost, config_fixed),
-        core::mem::offset_of!(WindowHost, config_hide),
-        core::mem::offset_of!(WindowHost, config_external),
-        core::mem::offset_of!(WindowHost, config_relative),
-        core::mem::offset_of!(WindowHost, config_zindex),
-        core::mem::offset_of!(WindowHost, grid_comp_row),
-        core::mem::offset_of!(WindowHost, grid_comp_col),
-        core::mem::offset_of!(WindowHost, grid_comp_index),
-        core::mem::offset_of!(WindowHost, grid_zindex),
-        core::mem::offset_of!(WindowHost, grid_valid),
-        core::mem::offset_of!(WindowHost, win_gridview),
-        core::mem::offset_of!(WindowHost, default_grid),
-        core::mem::offset_of!(WindowHost, relative_laststatus),
-        core::mem::offset_of!(WindowHost, relative_tabline),
-        core::mem::offset_of!(WindowHost, anchor_east),
-        core::mem::offset_of!(WindowHost, anchor_south),
-        core::mem::offset_of!(WindowHost, messages_zindex),
-        core::mem::offset_of!(WindowHost, find_api_window),
-        core::mem::offset_of!(WindowHost, send_position),
-        core::mem::offset_of!(WindowHost, send_float_position),
-        core::mem::offset_of!(WindowHost, send_external_position),
-        core::mem::offset_of!(WindowHost, empty_option),
-        core::mem::offset_of!(WindowHost, win_statusline),
-        core::mem::offset_of!(WindowHost, float_error),
-        core::mem::offset_of!(WindowHost, find_window_for_float),
-        core::mem::offset_of!(WindowHost, split_room),
-        core::mem::offset_of!(WindowHost, split_below_flag),
-        core::mem::offset_of!(WindowHost, split_noenter),
-        core::mem::offset_of!(WindowHost, no_mapping),
-        core::mem::offset_of!(WindowHost, allow_keys),
-        core::mem::offset_of!(WindowHost, tag_preview),
-        core::mem::offset_of!(WindowHost, preview_height),
-        core::mem::offset_of!(WindowHost, postponed_split),
-        core::mem::offset_of!(WindowHost, split_horizontal),
-        core::mem::offset_of!(WindowHost, key_down),
-        core::mem::offset_of!(WindowHost, key_up),
-        core::mem::offset_of!(WindowHost, key_left),
-        core::mem::offset_of!(WindowHost, key_right),
-        core::mem::offset_of!(WindowHost, key_backspace),
-        core::mem::offset_of!(WindowHost, key_enter),
-        core::mem::offset_of!(WindowHost, grab_filename),
-        core::mem::offset_of!(WindowHost, langmap_key),
-        core::mem::offset_of!(WindowHost, view_quickfix),
-        core::mem::offset_of!(WindowHost, screen_handle),
-        core::mem::offset_of!(WindowHost, screen_chars),
-        core::mem::offset_of!(WindowHost, screen_mouse),
-        core::mem::offset_of!(WindowHost, win_number),
-        core::mem::offset_of!(WindowHost, win_relativenumber),
-        core::mem::offset_of!(WindowHost, win_cursorline),
-        core::mem::offset_of!(WindowHost, win_cursorcolumn),
-        core::mem::offset_of!(WindowHost, win_spell),
-        core::mem::offset_of!(WindowHost, win_list),
-        core::mem::offset_of!(WindowHost, win_fill_eob),
-        core::mem::offset_of!(WindowHost, win_fillchars),
-        core::mem::offset_of!(WindowHost, win_highlights),
-        core::mem::offset_of!(WindowHost, win_signcolumn),
-        core::mem::offset_of!(WindowHost, win_statuscolumn),
-        core::mem::offset_of!(WindowHost, win_highlight_update),
-        core::mem::offset_of!(WindowHost, win_border_redraw),
-        core::mem::offset_of!(WindowHost, win_float_info),
-        core::mem::offset_of!(WindowHost, win_wrap),
-        core::mem::offset_of!(WindowHost, config_border),
-        core::mem::offset_of!(WindowHost, config_border_hl),
-        core::mem::offset_of!(WindowHost, config_border_chars),
-        core::mem::offset_of!(WindowHost, config_noautocmd),
-        core::mem::offset_of!(WindowHost, config_border_char_size),
-        core::mem::offset_of!(WindowHost, config_border_hl_size),
-        core::mem::offset_of!(WindowHost, relative_cursor),
-        core::mem::offset_of!(WindowHost, relative_mouse),
-        core::mem::offset_of!(WindowHost, relative_editor),
-        core::mem::offset_of!(WindowHost, mouse_row),
-        core::mem::offset_of!(WindowHost, mouse_col),
-        core::mem::offset_of!(WindowHost, mouse_grid),
-        core::mem::offset_of!(WindowHost, create_preview_buffer),
-        core::mem::offset_of!(WindowHost, find_preview_buffer),
-        core::mem::offset_of!(WindowHost, last_buffer),
-        core::mem::offset_of!(WindowHost, buffer_prev),
-        core::mem::offset_of!(WindowHost, buffer_full_name),
-        core::mem::offset_of!(WindowHost, buffer_memfile),
-        core::mem::offset_of!(WindowHost, buffer_hidden),
-        core::mem::offset_of!(WindowHost, info_diff),
-        core::mem::offset_of!(WindowHost, info_mark),
-        core::mem::offset_of!(WindowHost, fmark_position),
-        core::mem::offset_of!(WindowHost, buffer_free_count),
-        core::mem::offset_of!(WindowHost, lookup_buffer),
-        core::mem::offset_of!(WindowHost, hidden_option),
-        core::mem::offset_of!(WindowHost, hide_flag),
-        core::mem::offset_of!(WindowHost, replace_home),
-        core::mem::offset_of!(WindowHost, start_of_line),
-        core::mem::offset_of!(WindowHost, jump_options),
-        core::mem::offset_of!(WindowHost, jump_view),
-        core::mem::offset_of!(WindowHost, buffer_buftype),
-        core::mem::offset_of!(WindowHost, info_manual),
-        core::mem::offset_of!(WindowHost, info_change),
-        core::mem::offset_of!(WindowHost, window_manual),
-        core::mem::offset_of!(WindowHost, window_foldinvalid),
-        core::mem::offset_of!(WindowHost, window_folds),
-        core::mem::offset_of!(WindowHost, window_foldlevel),
-        core::mem::offset_of!(WindowHost, info_size),
-        core::mem::offset_of!(WindowHost, foldlevel_start),
-        core::mem::offset_of!(WindowHost, history_push),
-        core::mem::offset_of!(WindowHost, history_view),
-        core::mem::offset_of!(WindowHost, didset_window_options),
-        core::mem::offset_of!(WindowHost, event_bufadd),
-        core::mem::offset_of!(WindowHost, event_bufdelete),
-        core::mem::offset_of!(WindowHost, quickfix_number),
-        core::mem::offset_of!(WindowHost, fio_flags),
-        core::mem::offset_of!(WindowHost, iconv_native),
-        core::mem::offset_of!(WindowHost, buffer_flags),
-        core::mem::offset_of!(WindowHost, buffer_file_id),
-        core::mem::offset_of!(WindowHost, buffer_file_id_valid),
-        core::mem::offset_of!(WindowHost, buffer_last_used),
-        core::mem::offset_of!(WindowHost, dummy_buffer_flag),
-        core::mem::offset_of!(WindowHost, buffer_saving),
-        core::mem::offset_of!(WindowHost, buffer_mlflags),
-        core::mem::offset_of!(WindowHost, buffer_eof),
-        core::mem::offset_of!(WindowHost, buffer_start_eof),
-        core::mem::offset_of!(WindowHost, buffer_eol),
-        core::mem::offset_of!(WindowHost, buffer_start_eol),
-        core::mem::offset_of!(WindowHost, buffer_bom),
-        core::mem::offset_of!(WindowHost, buffer_start_bom),
-        core::mem::offset_of!(WindowHost, updating_screen),
-        core::mem::offset_of!(WindowHost, empty_ml_flag),
-        core::mem::offset_of!(WindowHost, terminal_close_raw),
-        core::mem::offset_of!(WindowHost, buffer_binary),
-        core::mem::offset_of!(WindowHost, buffer_fixeol),
-        core::mem::offset_of!(WindowHost, buffer_noeol_line),
-        core::mem::offset_of!(WindowHost, auto_chdir_option),
-        core::mem::offset_of!(WindowHost, chdir_file),
-        core::mem::offset_of!(WindowHost, fix_filename),
-        core::mem::offset_of!(WindowHost, resolve_shortcut),
-        core::mem::offset_of!(WindowHost, check_arg_index),
-        core::mem::offset_of!(WindowHost, prep_buffer),
-        core::mem::offset_of!(WindowHost, restore_buffer),
-        core::mem::offset_of!(WindowHost, event_filepre),
-        core::mem::offset_of!(WindowHost, event_filepost),
-        core::mem::offset_of!(WindowHost, buffer_vars),
-        core::mem::offset_of!(WindowHost, buffer_tick_value),
-        core::mem::offset_of!(WindowHost, buffer_tick_key),
-        core::mem::offset_of!(WindowHost, get_buffer_line),
-        core::mem::offset_of!(WindowHost, get_buffer_line_len),
-        core::mem::offset_of!(WindowHost, builder_extend),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_fenc),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_ff),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_bh),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_bt),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_def),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_inc),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_inex),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_inde),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_indk),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_fp),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_fex),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_kp),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_mps),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_fo),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_flp),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_isk),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_vsts),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_vsts_nopaste),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_vsts_array),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_vts),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_vts_array),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_keymap),
-        core::mem::offset_of!(WindowHost, cleanup_b_kmap_ga),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_com),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cms),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_nf),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_syn),
-        core::mem::offset_of!(WindowHost, cleanup_b_s_b_syn_isk),
-        core::mem::offset_of!(WindowHost, cleanup_b_s_b_p_spc),
-        core::mem::offset_of!(WindowHost, cleanup_b_s_b_p_spf),
-        core::mem::offset_of!(WindowHost, cleanup_b_s_b_cap_prog),
-        core::mem::offset_of!(WindowHost, cleanup_b_s_b_p_spl),
-        core::mem::offset_of!(WindowHost, cleanup_b_s_b_p_spo),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_sua),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_ft),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cink),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cino),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_lop),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cinsd),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cinw),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cot),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cpt),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cfu),
-        core::mem::offset_of!(WindowHost, cleanup_b_cfu_cb),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_ofu),
-        core::mem::offset_of!(WindowHost, cleanup_b_ofu_cb),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_tsrfu),
-        core::mem::offset_of!(WindowHost, cleanup_b_tsrfu_cb),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cpt_cb),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_cpt_count),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_gefm),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_gp),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_mp),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_efm),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_ep),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_path),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_tags),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_tc),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_tfu),
-        core::mem::offset_of!(WindowHost, cleanup_b_tfu_cb),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_ffu),
-        core::mem::offset_of!(WindowHost, cleanup_b_ffu_cb),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_dict),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_dia),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_tsr),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_qe),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_ac),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_ar),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_fs),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_ul),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_lw),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_bkc),
-        core::mem::offset_of!(WindowHost, cleanup_b_p_menc),
-        core::mem::offset_of!(WindowHost, no_local_undo),
-        core::mem::offset_of!(WindowHost, buffer_languages),
-        core::mem::offset_of!(WindowHost, buffer_user_commands),
-        core::mem::offset_of!(WindowHost, buffer_start_encoding),
-        core::mem::offset_of!(WindowHost, buffer_channel),
-        core::mem::offset_of!(WindowHost, wipe_action),
-        core::mem::offset_of!(WindowHost, buffer_modeline),
-        core::mem::offset_of!(WindowHost, modeline_lines),
-        core::mem::offset_of!(WindowHost, readonly_mode),
-        core::mem::offset_of!(WindowHost, read_buffer_file),
-        core::mem::offset_of!(WindowHost, text_host),
-        core::mem::offset_of!(WindowHost, modeline_secure),
-        core::mem::offset_of!(WindowHost, modeline_context),
-        core::mem::offset_of!(WindowHost, context_id),
-        core::mem::offset_of!(WindowHost, context_sequence),
-        core::mem::offset_of!(WindowHost, context_line),
-        core::mem::offset_of!(WindowHost, modeline_sid),
-        core::mem::offset_of!(WindowHost, modeline_set_flags),
-        core::mem::offset_of!(WindowHost, node_other),
-        core::mem::offset_of!(WindowHost, node_writable),
-        core::mem::offset_of!(WindowHost, read_mtime),
-        core::mem::offset_of!(WindowHost, read_mtime_ns),
-        core::mem::offset_of!(WindowHost, message_scroll),
-        core::mem::offset_of!(WindowHost, message_silent),
-        core::mem::offset_of!(WindowHost, file_time_differs),
-        core::mem::offset_of!(WindowHost, io_buffer),
-        core::mem::offset_of!(WindowHost, modify_filename),
-        core::mem::offset_of!(WindowHost, match_program),
-        core::mem::offset_of!(WindowHost, match_ignore_case),
-        core::mem::offset_of!(WindowHost, file_ignore_case),
-        core::mem::offset_of!(WindowHost, file_pattern),
-        core::mem::offset_of!(WindowHost, getfile_alt),
-        core::mem::offset_of!(WindowHost, getfile_switch),
-        core::mem::offset_of!(WindowHost, getfile_setmark),
-        core::mem::offset_of!(WindowHost, switchbuf_split),
-        core::mem::offset_of!(WindowHost, switchbuf_vsplit),
-        core::mem::offset_of!(WindowHost, switchbuf_newtab),
-        core::mem::offset_of!(WindowHost, apply_buffer_event),
-        core::mem::offset_of!(WindowHost, event_bufunload),
-        core::mem::offset_of!(WindowHost, event_bufwipeout),
-        core::mem::offset_of!(WindowHost, read_error_flag),
-        core::mem::offset_of!(WindowHost, buffer_additional),
-        core::mem::offset_of!(WindowHost, buffer_prompt_text),
-        core::mem::offset_of!(WindowHost, buffer_prompt_callback),
-        core::mem::offset_of!(WindowHost, buffer_prompt_interrupt),
-        core::mem::offset_of!(WindowHost, buffer_last_cursor),
-        core::mem::offset_of!(WindowHost, buffer_last_insert),
-        core::mem::offset_of!(WindowHost, buffer_last_change),
-        core::mem::offset_of!(WindowHost, buffer_prompt_start),
-        core::mem::offset_of!(WindowHost, buffer_named_marks),
-        core::mem::offset_of!(WindowHost, buffer_change_marks),
-        core::mem::offset_of!(WindowHost, buffer_change_count),
-        core::mem::offset_of!(WindowHost, buffer_infos_capacity),
-        core::mem::offset_of!(WindowHost, fmark_size),
-        core::mem::offset_of!(WindowHost, fmark_additional),
-        core::mem::offset_of!(WindowHost, named_marks_count),
-        core::mem::offset_of!(WindowHost, change_marks_bytes),
-        core::mem::offset_of!(WindowHost, pending_free_buffer),
-        core::mem::offset_of!(WindowHost, dict_keep_threshold),
-        core::mem::offset_of!(WindowHost, unregister_buffer),
-        core::mem::offset_of!(WindowHost, remove_local_autocommands),
-        core::mem::offset_of!(WindowHost, keep_alt_flag),
-        core::mem::offset_of!(WindowHost, need_fileinfo),
-        core::mem::offset_of!(WindowHost, argument_count),
-        core::mem::offset_of!(WindowHost, argument_invalid),
-        core::mem::offset_of!(WindowHost, fix_filename_case),
-        core::mem::offset_of!(WindowHost, buffer_help),
-        core::mem::offset_of!(WindowHost, buffer_filetype),
-        core::mem::offset_of!(WindowHost, buffer_did_filetype),
-        core::mem::offset_of!(WindowHost, buffer_keymap_state),
-        core::mem::offset_of!(WindowHost, window_topline_was_set),
-        core::mem::offset_of!(WindowHost, syntax_spell_language),
-        core::mem::offset_of!(WindowHost, may_end_visual),
-        core::mem::offset_of!(WindowHost, check_buffer_timestamp),
-        core::mem::offset_of!(WindowHost, event_bufwinenter),
-        core::mem::offset_of!(WindowHost, keymap_init),
-        core::mem::offset_of!(WindowHost, parse_spell_language),
-        core::mem::offset_of!(WindowHost, current_time),
-        core::mem::offset_of!(WindowHost, keymap_init_flag),
-        core::mem::offset_of!(WindowHost, visual_reselect),
-        core::mem::offset_of!(WindowHost, delete_buffer_action),
-        core::mem::offset_of!(WindowHost, goto_buffer_action),
-        core::mem::offset_of!(WindowHost, swap_action),
-        core::mem::offset_of!(WindowHost, swap_did_quit),
-        core::mem::offset_of!(WindowHost, swap_none),
-        core::mem::offset_of!(WindowHost, swap_quit),
-        core::mem::offset_of!(WindowHost, swap_recover),
-        core::mem::offset_of!(WindowHost, swap_dialog),
-        core::mem::offset_of!(WindowHost, recover_buffer),
-        core::mem::offset_of!(WindowHost, message_puts),
-        core::mem::offset_of!(WindowHost, current_listed_flags),
-        core::mem::offset_of!(WindowHost, ex_command_id),
-        core::mem::offset_of!(WindowHost, ex_command_name),
-        core::mem::offset_of!(WindowHost, ex_command_force),
-        core::mem::offset_of!(WindowHost, skip_help_commands),
-        core::mem::offset_of!(WindowHost, split_buffer_action),
-        core::mem::offset_of!(WindowHost, force_buffer_flag),
-        core::mem::offset_of!(WindowHost, skip_help_flag),
-        core::mem::offset_of!(WindowHost, dummy_creation_flags),
-        core::mem::offset_of!(WindowHost, prepare_read_arguments),
-        core::mem::offset_of!(WindowHost, open_memline),
-        core::mem::offset_of!(WindowHost, buffer_interrupt),
-        core::mem::offset_of!(WindowHost, buffer_report),
-        core::mem::offset_of!(WindowHost, buffer_current_start),
-        core::mem::offset_of!(WindowHost, buffer_first_start),
-        core::mem::offset_of!(WindowHost, buffer_forward),
-        core::mem::offset_of!(WindowHost, unload_buffer_action),
-        core::mem::offset_of!(WindowHost, buffer_readonly),
-        core::mem::offset_of!(WindowHost, buffer_modified_set),
-        core::mem::offset_of!(WindowHost, buffer_last_tick),
-        core::mem::offset_of!(WindowHost, buffer_last_insert_tick),
-        core::mem::offset_of!(WindowHost, buffer_last_popup_tick),
-        core::mem::offset_of!(WindowHost, memfile_dirty),
-        core::mem::offset_of!(WindowHost, buffer_neverloaded_flag),
-        core::mem::offset_of!(WindowHost, buffer_check_readonly_flag),
-        core::mem::offset_of!(WindowHost, memfile_dirty_yes),
-        core::mem::offset_of!(WindowHost, memfile_dirty_nosync),
-        core::mem::offset_of!(WindowHost, buffer_valid_topline),
-        core::mem::offset_of!(WindowHost, buffer_read_nofile),
-        core::mem::offset_of!(WindowHost, buffer_read_new),
-        core::mem::offset_of!(WindowHost, buffer_read_fifo),
-        core::mem::offset_of!(WindowHost, buffer_read_stdin),
-        core::mem::offset_of!(WindowHost, buffer_read_nowinenter),
-        core::mem::offset_of!(WindowHost, buffer_cpoptions),
-        core::mem::offset_of!(WindowHost, buffer_allocation_error),
-        core::mem::offset_of!(WindowHost, buffer_local_help),
-        core::mem::offset_of!(WindowHost, no_wait_return),
-        core::mem::offset_of!(WindowHost, lock_marks_flag),
-        core::mem::offset_of!(WindowHost, buffer_new_flag),
-        core::mem::offset_of!(WindowHost, buffer_write_mask),
-        core::mem::offset_of!(WindowHost, buffer_operation_start),
-        core::mem::offset_of!(WindowHost, buffer_operation_end),
-        core::mem::offset_of!(WindowHost, buffer_changed_flag),
-        core::mem::offset_of!(WindowHost, event_fileappendcmd),
-        core::mem::offset_of!(WindowHost, event_fileappendpre),
-        core::mem::offset_of!(WindowHost, event_filterwritepre),
-        core::mem::offset_of!(WindowHost, event_bufwritecmd),
-        core::mem::offset_of!(WindowHost, event_bufwritepre),
-        core::mem::offset_of!(WindowHost, event_filewritecmd),
-        core::mem::offset_of!(WindowHost, event_filewritepre),
-        core::mem::offset_of!(WindowHost, event_fileappendpost),
-        core::mem::offset_of!(WindowHost, event_filterwritepost),
-        core::mem::offset_of!(WindowHost, event_bufwritepost),
-        core::mem::offset_of!(WindowHost, event_filewritepost),
-        core::mem::offset_of!(WindowHost, buffer_scope_variable),
-        core::mem::offset_of!(WindowHost, buffer_options_initialized),
-        core::mem::offset_of!(WindowHost, buffer_undo_synced),
-        core::mem::offset_of!(WindowHost, buffer_keywords),
-        core::mem::offset_of!(WindowHost, buffer_keywords_ignore_case),
-        core::mem::offset_of!(WindowHost, buffer_prompt_append),
-        core::mem::offset_of!(WindowHost, buffer_update_channels_items),
-        core::mem::offset_of!(WindowHost, buffer_update_channels_size),
-        core::mem::offset_of!(WindowHost, buffer_update_channels_capacity),
-        core::mem::offset_of!(WindowHost, buffer_update_callbacks_items),
-        core::mem::offset_of!(WindowHost, buffer_update_callbacks_size),
-        core::mem::offset_of!(WindowHost, buffer_update_callbacks_capacity),
-        core::mem::offset_of!(WindowHost, buffer_object_size),
-        core::mem::offset_of!(WindowHost, new_buffer_flag),
-        core::mem::offset_of!(WindowHost, dummy_buffer_creation_flag),
-        core::mem::offset_of!(WindowHost, current_buffer_creation_flag),
-        core::mem::offset_of!(WindowHost, listed_buffer_creation_flag),
-        core::mem::offset_of!(WindowHost, no_options_creation_flag),
-        core::mem::offset_of!(WindowHost, no_window_creation_flag),
-        core::mem::offset_of!(WindowHost, copy_options_enter_flag),
-        core::mem::offset_of!(WindowHost, copy_options_always_flag),
-        core::mem::offset_of!(WindowHost, event_bufnew),
-        core::mem::offset_of!(WindowHost, buffer_next_number),
-        core::mem::offset_of!(WindowHost, register_buffer),
-        core::mem::offset_of!(WindowHost, callback_none_kind),
-        core::mem::offset_of!(WindowHost, event_bufwinleave),
-        core::mem::offset_of!(WindowHost, event_bufhidden),
-        core::mem::offset_of!(WindowHost, buffer_check_current),
-        core::mem::offset_of!(WindowHost, diff_hiddenoff),
-        core::mem::offset_of!(WindowHost, marks_host),
-        core::mem::offset_of!(WindowHost, title_enabled),
-        core::mem::offset_of!(WindowHost, icon_enabled),
-        core::mem::offset_of!(WindowHost, title_length),
-        core::mem::offset_of!(WindowHost, title_format),
-        core::mem::offset_of!(WindowHost, icon_format),
-        core::mem::offset_of!(WindowHost, statusline_syntax),
-        core::mem::offset_of!(WindowHost, statusline_in_title),
-        core::mem::offset_of!(WindowHost, statusline_in_icon),
-        core::mem::offset_of!(WindowHost, need_title),
-        core::mem::offset_of!(WindowHost, last_title_value),
-        core::mem::offset_of!(WindowHost, ex_address_count),
-        core::mem::offset_of!(WindowHost, ex_last_line),
-        core::mem::offset_of!(WindowHost, unhide_command),
-        core::mem::offset_of!(WindowHost, split_unhide_command),
-        core::mem::offset_of!(WindowHost, buffer_no_enter),
-        core::mem::offset_of!(WindowHost, buffer_no_leave),
-        core::mem::offset_of!(WindowHost, jump_clean_flag),
-        core::mem::offset_of!(WindowHost, buffer_autowrite),
-        core::mem::offset_of!(WindowHost, buffer_notedited_flag),
-        core::mem::offset_of!(WindowHost, window_virtual_column),
-        core::mem::offset_of!(WindowHost, message_wait_return),
-        core::mem::offset_of!(WindowHost, start_message),
-        core::mem::offset_of!(WindowHost, ex_argument),
-        core::mem::offset_of!(WindowHost, buffer_modifiable),
-        core::mem::offset_of!(WindowHost, list_name_buffer),
-        core::mem::offset_of!(WindowHost, list_name_capacity),
-        core::mem::offset_of!(WindowHost, message_column),
-        core::mem::offset_of!(WindowHost, messages_ui),
-        core::mem::offset_of!(WindowHost, terminal_running),
-        core::mem::offset_of!(WindowHost, list_format_time),
-        core::mem::offset_of!(WindowHost, buffer_last_start),
-        core::mem::offset_of!(WindowHost, buffer_modified_start),
-        core::mem::offset_of!(WindowHost, autocommand_new_buffer),
-        core::mem::offset_of!(WindowHost, extended_mark_size),
-        core::mem::offset_of!(WindowHost, extended_mark_number),
-        core::mem::offset_of!(WindowHost, completion_diff_filter),
-        core::mem::offset_of!(WindowHost, completion_home_replace),
-        core::mem::offset_of!(WindowHost, completion_last_used),
-        core::mem::offset_of!(WindowHost, completion_ignore_case),
-        core::mem::offset_of!(WindowHost, completion_fuzzy_none),
-        core::mem::offset_of!(WindowHost, backupcopy_yes),
-        core::mem::offset_of!(WindowHost, backupcopy_auto),
-        core::mem::offset_of!(WindowHost, backupcopy_break_symlink),
-        core::mem::offset_of!(WindowHost, backupcopy_break_hardlink),
-        core::mem::offset_of!(WindowHost, backup_extension),
-        core::mem::offset_of!(WindowHost, backup_directories),
-        core::mem::offset_of!(WindowHost, keep_backup),
-        core::mem::offset_of!(WindowHost, rename_file),
-        core::mem::offset_of!(WindowHost, has_file_xattr),
-        core::mem::offset_of!(WindowHost, backup_probe_open_flags),
-        core::mem::offset_of!(WindowHost, file_info_uid),
-        core::mem::offset_of!(WindowHost, file_info_gid),
-        core::mem::offset_of!(WindowHost, file_info_mode),
-        core::mem::offset_of!(WindowHost, file_info_access_seconds),
-        core::mem::offset_of!(WindowHost, file_info_modified_seconds),
-        core::mem::offset_of!(WindowHost, write_ex_force_encoding),
-        core::mem::offset_of!(WindowHost, write_ex_force_binary),
-        core::mem::offset_of!(WindowHost, buffer_undofile),
-        core::mem::offset_of!(WindowHost, buffer_modified_seconds),
-        core::mem::offset_of!(WindowHost, buffer_modified_nanoseconds),
-        core::mem::offset_of!(WindowHost, write_buffer_size),
-        core::mem::offset_of!(WindowHost, write_force_binary),
-        core::mem::offset_of!(WindowHost, write_iconv_multiplier),
-        core::mem::offset_of!(WindowHost, write_eol_unix),
-        core::mem::offset_of!(WindowHost, write_eol_dos),
-        core::mem::offset_of!(WindowHost, write_eol_mac),
-        core::mem::offset_of!(WindowHost, write_open_base),
-        core::mem::offset_of!(WindowHost, write_open_append),
-        core::mem::offset_of!(WindowHost, write_open_create),
-        core::mem::offset_of!(WindowHost, write_open_truncate),
-        core::mem::offset_of!(WindowHost, write_patch_open_flags),
-        core::mem::offset_of!(WindowHost, write_sync_unsupported),
-        core::mem::offset_of!(WindowHost, ex_no_reprint),
-        core::mem::offset_of!(WindowHost, write_backup_enabled),
-        core::mem::offset_of!(WindowHost, write_patch_mode),
-        core::mem::offset_of!(WindowHost, write_backup_skip),
-        core::mem::offset_of!(WindowHost, write_charconvert),
-        core::mem::offset_of!(WindowHost, write_fsync_enabled),
-        core::mem::offset_of!(WindowHost, shortmess_overwrite_flag),
-        core::mem::offset_of!(WindowHost, shortmess_write_flag),
-        core::mem::offset_of!(WindowHost, shortmess_abbreviation_flag),
-        core::mem::offset_of!(WindowHost, write_set_filename),
-        core::mem::offset_of!(WindowHost, write_busy_message),
-        core::mem::offset_of!(WindowHost, write_need_conversion),
-        core::mem::offset_of!(WindowHost, write_temporary_name),
-        core::mem::offset_of!(WindowHost, write_iconv_close),
-        core::mem::offset_of!(WindowHost, write_quoted_name),
-        core::mem::offset_of!(WindowHost, write_message_file_format),
-        core::mem::offset_of!(WindowHost, write_message_counts),
-        core::mem::offset_of!(WindowHost, write_store_file_info),
-        core::mem::size_of::<SwitchWin>(),
-        core::mem::align_of::<SwitchWin>(),
-        core::mem::offset_of!(SwitchWin, window),
-        core::mem::offset_of!(SwitchWin, tab),
-        core::mem::offset_of!(SwitchWin, same),
-        core::mem::offset_of!(SwitchWin, visual),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}
-
+mod consts;
 mod direct;
-pub(crate) mod eval_retired;
-pub(crate) mod frame;
-pub(crate) mod retired;
-pub(crate) use frame::{
+pub mod eval_retired;
+pub mod frame;
+pub mod retired;
+pub use consts::*;
+mod refs;
+pub use frame::{
     reovim_buf_write, reovim_do_modelines, reovim_fileinfo, reovim_goto_tabpage_lastused,
     reovim_may_make_initial_scroll_size_snapshot, reovim_scroll_to_fraction,
 };
+pub use refs::*;
 pub mod control;
-pub(crate) use frame::reovim_win_comp_scroll;
+pub use frame::reovim_win_comp_scroll;
 
 pub use frame::reovim_win_fdccol_count;
 
-pub(crate) use frame::{configure_float_copy, reovim_win_set_inner_size};
+pub use frame::{configure_float_copy, reovim_win_set_inner_size};
 
-pub(crate) use frame::{reovim_append_arg_number, reovim_calc_percentage};
+pub use frame::{reovim_append_arg_number, reovim_calc_percentage};
 
-pub(crate) use frame::{reovim_last_status, reovim_set_winbar_win};
+pub use frame::{reovim_last_status, reovim_set_winbar_win};
 
-pub(crate) use frame::reovim_ExpandBufnames;
+pub use frame::reovim_ExpandBufnames;
 
-pub(crate) use frame::reovim_free_buf_options;
+pub use frame::reovim_free_buf_options;
 
-pub(crate) use frame::reovim_buf_valid;
+pub use frame::reovim_buf_valid;
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_buf_clear, reovim_buf_set_name, reovim_buflist_add, reovim_buflist_findnr,
     reovim_buflist_findpat, reovim_buflist_name_nr, reovim_do_buffer_ext, reovim_getaltfname,
 };
-pub(crate) use frame::{
+pub use frame::{
     reovim_close_windows, reovim_tabpage_move, reovim_win_drag_status_line,
     reovim_win_drag_vsep_line, reovim_win_enter_ext, reovim_win_split,
 };
 
-pub(crate) use frame::reovim_buf_set_changedtick;
-pub(crate) use frame::{reovim_win_size_restore, reovim_win_size_save};
+pub use frame::reovim_buf_set_changedtick;
+pub use frame::{reovim_win_size_restore, reovim_win_size_save};
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_buf_contents_changed, reovim_buf_open_scratch, reovim_bufref_valid, reovim_close_buffer,
 };
-pub(crate) use frame::{reovim_win_close, reovim_win_goto, reovim_win_move_after};
+pub use frame::{reovim_win_close, reovim_win_goto, reovim_win_move_after};
 
-pub(crate) use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfile_buf};
+pub use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfile_buf};
 
-pub(crate) use frame::{bt_nofilename, reovim_bt_dontwrite};
+pub use frame::{bt_nofilename, reovim_bt_dontwrite};
 
-pub(crate) use frame::reovim_buf_jump_open_win;
+pub use frame::reovim_buf_jump_open_win;
 
-pub(crate) unsafe fn one_window_native(win: *mut c_void, tp: *mut c_void) -> bool {
+pub unsafe fn one_window_native(win: *mut c_void, tp: *mut c_void) -> bool {
     unsafe {
         reovim_one_window(
             win,
             tp,
-            (*crate::api::helpers::reovim_api_helpers_host.evaluator).window_owner,
+            &raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST,
         )
     }
 }
@@ -4001,7 +2297,7 @@ pub(crate) unsafe fn buf_valid_native(buf: *mut c_void) -> bool {
     unsafe {
         reovim_buf_valid(
             buf,
-            (*crate::api::helpers::reovim_api_helpers_host.evaluator).window_owner,
+            &raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST,
         )
     }
 }
@@ -4011,39 +2307,39 @@ pub(crate) unsafe fn buf_set_changedtick_native(buf: *mut c_void, tick: i64) {
         reovim_buf_set_changedtick(
             buf,
             tick,
-            (*crate::api::helpers::reovim_api_helpers_host.evaluator).window_owner,
+            &raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST,
         );
     }
 }
 
-pub(crate) use frame::reovim_buflist_findname_exp;
+pub use frame::reovim_buflist_findname_exp;
 
-pub(crate) use frame::reovim_win_config_float;
+pub use frame::reovim_win_config_float;
 
-pub(crate) use frame::{reovim_win_float_create_preview, reovim_win_float_find_preview};
+pub use frame::{reovim_win_float_create_preview, reovim_win_float_find_preview};
 
-pub(crate) use frame::reovim_buflist_nr2name;
-pub(crate) use frame::reovim_goto_tabpage_win;
-pub(crate) use frame::{reovim_buf_close_terminal, reovim_buflist_new, reovim_read_buffer_into};
-pub(crate) use frame::{reovim_goto_tabpage_tp, reovim_valid_tabpage, reovim_win_setheight_win};
+pub use frame::reovim_buflist_nr2name;
+pub use frame::reovim_goto_tabpage_win;
+pub use frame::{reovim_buf_close_terminal, reovim_buflist_new, reovim_read_buffer_into};
+pub use frame::{reovim_goto_tabpage_tp, reovim_valid_tabpage, reovim_win_setheight_win};
 
-pub(crate) use frame::reovim_win_ui_flush;
+pub use frame::reovim_win_ui_flush;
 
-pub(crate) use frame::reovim_buf_spname;
+pub use frame::reovim_buf_spname;
 
-pub(crate) use frame::{reovim_col_print, reovim_get_rel_pos};
+pub use frame::{reovim_col_print, reovim_get_rel_pos};
 
-pub(crate) use frame::reovim_win_new_screensize;
+pub use frame::reovim_win_new_screensize;
 
-pub(crate) use frame::{reovim_buf_hide, reovim_curbuf_reusable, reovim_maketitle};
+pub use frame::{reovim_buf_hide, reovim_curbuf_reusable, reovim_maketitle};
 
-pub(crate) use frame::{reovim_goto_tabpage, reovim_may_trigger_win_scrolled_resized};
+pub use frame::{reovim_goto_tabpage, reovim_may_trigger_win_scrolled_resized};
 
-pub(crate) use frame::reovim_win_check_anchored_floats;
+pub use frame::reovim_win_check_anchored_floats;
 
-pub(crate) use frame::reovim_win_float_update_statusline;
+pub use frame::reovim_win_float_update_statusline;
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_command_height, reovim_set_winbar, reovim_win_equal, reovim_win_new_screen_rows,
     reovim_win_setwidth_win,
 };
@@ -4054,44 +2350,37 @@ impl WindowHost {
         unsafe { frame::reovim_may_open_tabpage(self) }
     }
     #[inline]
-    pub(crate) unsafe fn check_cursor_col(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::reovim_check_cursor_col(a0, (*(*self.mouse).viewport).cursor) }
+    pub unsafe fn check_cursor_col(&self, a0: *mut c_void) {
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_col(a0) }
     }
     #[inline]
-    pub(crate) unsafe fn get_window_fill(&self, a0: *mut c_void, a1: i32) -> i32 {
-        unsafe {
-            crate::cursor::plines::reovim_win_get_fill(a0, a1, (*(*self.mouse).viewport).text)
-        }
+    pub unsafe fn get_window_fill(&self, a0: *mut c_void, a1: i32) -> i32 {
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_get_fill(a0, a1) }
     }
     #[inline]
     pub(crate) unsafe fn scroll_halfway(&self, a0: *mut c_void) {
         unsafe {
-            crate::cursor::viewport::scroll::reovim_scroll_cursor_halfway(
-                a0,
-                false,
-                false,
-                (*(*self.mouse).viewport).scroll,
-            )
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_scroll_cursor_halfway(a0, false, false)
         }
     }
     #[inline]
-    pub(crate) unsafe fn validate_virtual_column(&self, a0: *mut c_void) {
-        unsafe { crate::cursor::viewport::reovim_validate_virtcol(a0, (*self.mouse).viewport) }
+    pub unsafe fn validate_virtual_column(&self, a0: *mut c_void) {
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol(a0) }
     }
 }
 
-pub(crate) use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
+pub use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
 
 pub(crate) use frame::reovim_win_free_all;
 
-pub(crate) use frame::reovim_buf_ensure_loaded;
+pub use frame::reovim_buf_ensure_loaded;
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_can_close_in_cmdwin, reovim_win_close_othertab, reovim_win_new_tabpage,
     reovim_win_set_buf,
 };
 
-pub(crate) use frame::{
+pub use frame::{
     reovim_check_split_disallowed_err, reovim_clear_float_config, reovim_merge_win_config,
     reovim_win_append, reovim_win_float_find_altwin, reovim_win_new_float, reovim_win_remove,
     reovim_win_set_minimal_style, reovim_win_split_ins, reovim_win_valid_any_tab,
@@ -4099,10 +2388,91 @@ pub(crate) use frame::{
     reovim_winframe_restore,
 };
 
-pub(crate) use frame::reovim_wipe_buffer;
+pub use frame::reovim_wipe_buffer;
 
-pub(crate) use frame::reovim_swbuf_goto_win_with_buf;
+pub use frame::reovim_swbuf_goto_win_with_buf;
 
-pub(crate) use frame::reovim_buflist_getfile;
+pub use frame::reovim_buflist_getfile;
 
-pub(crate) use frame::reovim_setfname;
+pub use frame::reovim_setfname;
+
+/// Retired `tests/window_layout.c`: the Rust mirrors keep the pinned native layouts
+/// (`bufref_T`, `Error`, `win_execute_T`, `switchwin_T`).
+#[cfg(test)]
+mod window_layout_tests {
+    use super::*;
+    use core::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn native_window_layouts() {
+        assert_eq!([size_of::<BufferRef>(), align_of::<BufferRef>()], [16, 8]);
+        assert_eq!(
+            [
+                offset_of!(BufferRef, buffer),
+                offset_of!(BufferRef, number),
+                offset_of!(BufferRef, free_count)
+            ],
+            [0, 8, 12]
+        );
+        assert_eq!(
+            [
+                size_of::<ApiError>(),
+                align_of::<ApiError>(),
+                offset_of!(ApiError, kind),
+                offset_of!(ApiError, message)
+            ],
+            [16, 8, 0, 8]
+        );
+        assert_eq!(
+            [
+                size_of::<SwitchWin>(),
+                align_of::<SwitchWin>(),
+                offset_of!(SwitchWin, window),
+                offset_of!(SwitchWin, tab),
+                offset_of!(SwitchWin, same),
+                offset_of!(SwitchWin, visual)
+            ],
+            [24, 8, 0, 8, 16, 17]
+        );
+    }
+
+    #[test]
+    fn execute_context_matches_offset_consts() {
+        assert_eq!(align_of::<ExecuteContext>(), 8);
+        assert_eq!(
+            [
+                size_of::<ExecuteContext>(),
+                offset_of!(ExecuteContext, window),
+                offset_of!(ExecuteContext, position),
+                offset_of!(ExecuteContext, cwd),
+                offset_of!(ExecuteContext, status),
+                offset_of!(ExecuteContext, acd),
+                offset_of!(ExecuteContext, short_name),
+                offset_of!(ExecuteContext, switch)
+            ],
+            [
+                EXEC_SIZE,
+                EXEC_WIN,
+                EXEC_POS,
+                EXEC_CWD,
+                EXEC_STATUS,
+                EXEC_ACD,
+                EXEC_SFNAME,
+                EXEC_SWITCH
+            ]
+        );
+        assert_eq!(
+            [
+                EXEC_SIZE,
+                EXEC_WIN,
+                EXEC_POS,
+                EXEC_CWD,
+                EXEC_STATUS,
+                EXEC_ACD,
+                EXEC_SFNAME,
+                EXEC_SWITCH
+            ],
+            [4160, 0, 8, 20, 4116, 4120, 4128, 4136]
+        );
+    }
+}

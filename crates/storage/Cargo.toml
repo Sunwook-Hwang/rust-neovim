@@ -1,0 +1,13 @@
+[package]
+name = "reovim-storage"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+memchr = "2.8"
+reovim-base = { path = "../base" }
+xdiff = { path = "../xdiff" }

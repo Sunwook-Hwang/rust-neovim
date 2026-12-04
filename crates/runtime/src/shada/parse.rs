@@ -1,0 +1,472 @@
+//! Decode one framed ShaDa record, preserving unrecognized fields and entries for later writes.
+use super::{history::*, *};
+use crate::{
+    allocation::{xcalloc, xmalloc, xmemdup},
+    event::unpacker::{
+        push_additional_data, unpack_array, unpack_integer, unpack_keydict, unpack_skip,
+        unpack_string,
+    },
+    filesystem::buffered::file_try_read_buffered,
+    upcalls_l6_api::reovim_upcall_l6a_copy_string as copy_string,
+    value::decode::{decode_string, msgpack::unpack_typval},
+};
+use core::mem;
+#[repr(C)]
+struct Vector<T> {
+    pub size: usize,
+    capacity: usize,
+    pub items: *mut T,
+}
+#[repr(C)]
+struct MarkDict {
+    fields: u64,
+    name: i64,
+    line: i64,
+    col: i64,
+    file: ApiString,
+}
+#[repr(C)]
+struct RegDict {
+    fields: u64,
+    lines: Vector<ApiString>,
+    unnamed: bool,
+    kind: i64,
+    name: i64,
+    width: i64,
+}
+#[repr(C)]
+struct BufDict {
+    fields: u64,
+    line: i64,
+    col: i64,
+    file: ApiString,
+}
+#[repr(i32)]
+#[derive(Copy, Clone)]
+enum Error {
+    ExtraMsgpack,
+    IncompleteMsgpack,
+    Parser,
+    TooLong,
+    Missing,
+    SearchDict,
+    SearchPattern,
+    MarkDict,
+    MarkName,
+    MarkFile,
+    MarkLine,
+    MarkCol,
+    RegDict,
+    RegLines,
+    HistoryArray,
+    HistoryType,
+    HistoryString,
+    HistoryZero,
+    SearchSeparator,
+    SeparatorType,
+    VariableArray,
+    VariableName,
+    VariableType,
+    VariableValue,
+    SubArray,
+    SubType,
+    BufferArray,
+    BufferDict,
+    BufferLine,
+    BufferCol,
+    BufferFile,
+    ExtraBytes,
+}
+unsafe fn deallocate<T>(p: *mut T) {
+    unsafe { xfree(p.cast()) }
+}
+unsafe fn dupz(s: ApiString) -> *mut u8 {
+    unsafe { xmemdupz(s.data.cast(), s.size).cast() }
+}
+fn has(fields: u64, index: u32) -> bool {
+    fields & (1u64 << index) != 0
+}
+unsafe fn error(id: Error, pos: u64, detail: *const u8) {
+    unsafe {
+        let fmt = retired::parser_message(id as i32).cast();
+        if matches!(
+            id,
+            Error::SearchDict | Error::MarkDict | Error::RegDict | Error::BufferDict
+        ) {
+            semsg_fmt(fmt, &[FormatArg::Unsigned(pos), FormatArg::Str(detail)]);
+        } else {
+            semsg_fmt(fmt, &[FormatArg::Unsigned(pos)]);
+        }
+    }
+}
+unsafe extern "C" fn reovim_shada_check_status(pos: u64, status: i32, remaining: usize) -> Status {
+    unsafe {
+        let id = match (status, remaining) {
+            (0, 0) => return Status::Success,
+            (0, _) => Error::ExtraMsgpack,
+            (1, _) => Error::IncompleteMsgpack,
+            _ => Error::Parser,
+        };
+        error(id, pos, ptr::null());
+        Status::NotShaDa
+    }
+}
+struct Reader {
+    pos: *const u8,
+    len: usize,
+    extra: Vector<u8>,
+    detail: *mut u8,
+}
+impl Reader {
+    unsafe fn dict<T>(&mut self, value: *mut T, kind: usize, extra: *mut Vector<u8>) -> bool {
+        unsafe {
+            unpack_keydict(
+                value.cast(),
+                retired::parser_hash(kind),
+                extra.cast(),
+                &raw mut self.pos,
+                &raw mut self.len,
+                &raw mut self.detail,
+            )
+        }
+    }
+    unsafe fn array(&mut self) -> isize {
+        unsafe { unpack_array(&raw mut self.pos, &raw mut self.len) }
+    }
+    unsafe fn string(&mut self) -> ApiString {
+        unsafe { unpack_string(&raw mut self.pos, &raw mut self.len) }
+    }
+    unsafe fn integer(&mut self) -> Option<i64> {
+        unsafe {
+            let mut n = 0;
+            unpack_integer(&raw mut self.pos, &raw mut self.len, &raw mut n).then_some(n)
+        }
+    }
+    unsafe fn skip(&mut self) -> i32 {
+        unsafe { unpack_skip(&raw mut self.pos, &raw mut self.len) }
+    }
+    unsafe fn payload(&mut self, e: &mut Entry, kind: i32) -> Result<usize, Error> {
+        unsafe {
+            let ad = &raw mut self.extra;
+            match kind {
+                1 => {}
+                2 => {
+                    let s = &mut e.data.search;
+                    if !self.dict(s, 0, ad) {
+                        s.pattern = mem::zeroed();
+                        return Err(Error::SearchDict);
+                    }
+                    if !has(s.fields, 8) {
+                        return Err(Error::SearchPattern);
+                    }
+                    s.pattern = copy_string(s.pattern, ptr::null_mut());
+                }
+                7 | 8 | 10 | 11 => {
+                    let mut dict: MarkDict = mem::zeroed();
+                    if !self.dict(&raw mut dict, 1, ad) {
+                        return Err(Error::MarkDict);
+                    }
+                    let m = &mut e.data.mark;
+                    if has(dict.fields, 4) {
+                        if kind == 8 || kind == 11 {
+                            return Err(Error::MarkName);
+                        }
+                        m.name = dict.name as u8;
+                    }
+                    if has(dict.fields, 3) {
+                        m.position[0] = dict.line as i32;
+                    }
+                    if has(dict.fields, 1) {
+                        m.position[1] = dict.col as i32;
+                    }
+                    if has(dict.fields, 2) {
+                        m.filename = dupz(dict.file);
+                    }
+                    if m.filename.is_null() {
+                        return Err(Error::MarkFile);
+                    }
+                    if m.position[0] <= 0 {
+                        return Err(Error::MarkLine);
+                    }
+                    if m.position[1] < 0 {
+                        return Err(Error::MarkCol);
+                    }
+                }
+                5 => {
+                    let mut d: RegDict = mem::zeroed();
+                    if !self.dict(&raw mut d, 2, ad) {
+                        deallocate(d.lines.items);
+                        return Err(Error::RegDict);
+                    }
+                    if d.lines.size == 0 {
+                        return Err(Error::RegLines);
+                    }
+                    let r = &mut e.data.reg;
+                    r.count = d.lines.size;
+                    r.contents = xmalloc(r.count * size_of::<ApiString>()).cast();
+                    for i in 0..r.count {
+                        r.contents
+                            .add(i)
+                            .write(copy_string(*d.lines.items.add(i), ptr::null_mut()));
+                    }
+                    deallocate(d.lines.items);
+                    if has(d.fields, 4) {
+                        r.unnamed = d.unnamed;
+                    }
+                    if has(d.fields, 3) {
+                        r.kind = i32::from(d.kind as u8);
+                    }
+                    if has(d.fields, 1) {
+                        r.name = d.name as u8;
+                    }
+                    if has(d.fields, 5) {
+                        r.width = d.width as usize;
+                    }
+                }
+                4 => {
+                    let n = self.array();
+                    if n < 2 {
+                        return Err(Error::HistoryArray);
+                    }
+                    let kind = self.integer().ok_or(Error::HistoryType)? as u8;
+                    let s = self.string();
+                    if s.data.is_null() {
+                        return Err(Error::HistoryString);
+                    }
+                    if core::slice::from_raw_parts(s.data, s.size).contains(&0) {
+                        return Err(Error::HistoryZero);
+                    }
+                    let search = kind == 1;
+                    let separator = if search {
+                        if n < 3 {
+                            return Err(Error::SearchSeparator);
+                        }
+                        self.integer().ok_or(Error::SeparatorType)? as u8
+                    } else {
+                        0
+                    };
+                    let text = xmalloc(s.size + 2).cast::<u8>();
+                    ptr::copy_nonoverlapping(s.data, text, s.size);
+                    *text.add(s.size) = 0;
+                    *text.add(s.size + 1) = separator;
+                    e.data.history = History {
+                        kind,
+                        text,
+                        separator,
+                    };
+                    return Ok(n as usize - 2 - usize::from(search));
+                }
+                6 => {
+                    let n = self.array();
+                    if n < 2 {
+                        return Err(Error::VariableArray);
+                    }
+                    let name = self.string();
+                    if name.data.is_null() {
+                        return Err(Error::VariableName);
+                    }
+                    let v = &mut e.data.variable;
+                    v.name = dupz(name);
+                    let s = self.string();
+                    let blob = !s.data.is_null() && n > 2;
+                    if !s.data.is_null() {
+                        if blob && self.integer() != Some(10) {
+                            return Err(Error::VariableType);
+                        }
+                        v.value = decode_string(s.data, s.size, blob, false);
+                    } else if unpack_typval(&raw mut self.pos, &raw mut self.len, &raw mut v.value)
+                        != 0
+                    {
+                        return Err(Error::VariableValue);
+                    }
+                    return Ok(n as usize - 2 - usize::from(blob));
+                }
+                3 => {
+                    let n = self.array();
+                    if n < 1 {
+                        return Err(Error::SubArray);
+                    }
+                    let s = self.string();
+                    if s.data.is_null() {
+                        return Err(Error::SubType);
+                    }
+                    e.data.substitution = dupz(s);
+                    return Ok(n as usize - 1);
+                }
+                9 => {
+                    let n = self.array();
+                    if n < 0 {
+                        return Err(Error::BufferArray);
+                    }
+                    if n == 0 {
+                        return Ok(0);
+                    }
+                    let buffers = &mut e.data.buffers;
+                    buffers.items = xcalloc(n as usize, size_of::<Buffer>()).cast();
+                    for i in 0..n as usize {
+                        buffers.count += 1;
+                        let mut d: BufDict = mem::zeroed();
+                        let mut ext = mem::zeroed();
+                        if !self.dict(&raw mut d, 3, &raw mut ext) {
+                            deallocate(ext.items);
+                            return Err(Error::BufferDict);
+                        }
+                        let b = &mut *buffers.items.add(i);
+                        b.extra = ext.items.cast();
+                        b.pos = [
+                            if has(d.fields, 3) { d.line as i32 } else { 1 },
+                            if has(d.fields, 1) { d.col as i32 } else { 0 },
+                            0,
+                        ];
+                        if has(d.fields, 2) {
+                            b.filename = dupz(d.file);
+                        }
+                        if b.pos[0] <= 0 {
+                            return Err(Error::BufferLine);
+                        }
+                        if b.pos[1] < 0 {
+                            return Err(Error::BufferCol);
+                        }
+                        if b.filename.is_null() {
+                            return Err(Error::BufferFile);
+                        }
+                    }
+                }
+                _ => std::process::abort(),
+            }
+            Ok(0)
+        }
+    }
+    unsafe fn body(&mut self, e: &mut Entry, kind: i32, pos: u64) -> bool {
+        unsafe {
+            let additional = match self.payload(e, kind) {
+                Ok(n) => n,
+                Err(id) => {
+                    error(id, pos, self.detail);
+                    return false;
+                }
+            };
+            for _ in 0..additional {
+                let start = self.pos;
+                if self.skip() != 0 {
+                    return false;
+                }
+                push_additional_data(
+                    (&raw mut self.extra).cast(),
+                    start,
+                    self.pos.offset_from(start) as usize,
+                );
+            }
+            if self.len != 0 {
+                error(Error::ExtraBytes, pos, ptr::null());
+                return false;
+            }
+            true
+        }
+    }
+}
+pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
+    fp: *mut File,
+    out: *mut Entry,
+    flags: u32,
+    limit: usize,
+) -> Status {
+    unsafe {
+        loop {
+            out.write(mem::zeroed());
+            if eof(fp) {
+                return Status::Finished;
+            }
+            let pos = (*fp).bytes_read;
+            let mut kind = 0;
+            let mut stamp = 0;
+            let mut len = 0;
+            for (allow_eof, field) in [(true, &mut kind), (false, &mut stamp), (false, &mut len)] {
+                let status = reovim_shada_msgpack_read_uint64(fp, allow_eof, field);
+                if status != Status::Success {
+                    return status;
+                }
+            }
+            if len > isize::MAX as u64 {
+                error(Error::TooLong, pos, ptr::null());
+                return Status::NotShaDa;
+            }
+            (*out).timestamp = stamp;
+            (*out).owned = true;
+            if kind == 0 {
+                error(Error::Missing, pos, ptr::null());
+                return Status::NotShaDa;
+            }
+            let len = len as usize;
+            let unknown = kind > 11;
+            let ignored = flags & (1 << if unknown { 12 } else { kind as u32 }) == 0
+                || limit != 0 && len > limit.wrapping_mul(1024);
+            let verify = ignored && pos == 0 && (kind == 10 || unknown);
+            if ignored && !verify {
+                let result = reovim_shada_sd_reader_skip(fp, len);
+                if result != Status::Success {
+                    return result;
+                }
+                continue;
+            }
+            let parse_pos = (*fp).bytes_read;
+            let mut buf = file_try_read_buffered(fp.cast(), len);
+            let allocated = buf.is_null();
+            if allocated {
+                buf = xmalloc(len).cast();
+                let result = reovim_shada_fread_len(fp, buf, len);
+                if result != Status::Success {
+                    deallocate(buf);
+                    return result;
+                }
+            }
+            let mut reader = Reader {
+                pos: buf,
+                len,
+                extra: mem::zeroed(),
+                detail: ptr::null_mut(),
+            };
+            if verify || unknown && pos == 0 {
+                let state = reader.skip();
+                let status = reovim_shada_check_status(parse_pos, state, reader.len);
+                if verify || status != Status::Success {
+                    if allocated {
+                        deallocate(buf)
+                    }
+                    if status != Status::Success {
+                        return status;
+                    }
+                    continue;
+                }
+            }
+            if unknown {
+                (*out).kind = -1;
+                (*out).data.unknown = Unknown {
+                    kind,
+                    len,
+                    bytes: if allocated {
+                        buf
+                    } else {
+                        xmemdup(buf.cast(), len).cast()
+                    },
+                };
+                return Status::Success;
+            }
+            (*out).data = retired::DEFAULT_VALUES[kind as usize].data;
+            (*out).kind = kind as i32;
+            let success = reader.body(&mut *out, kind as i32, pos);
+            if allocated {
+                deallocate(buf)
+            }
+            if success {
+                (*out).extra = reader.extra.items.cast();
+                return Status::Success;
+            }
+            reovim_shada_free_shada_entry(out);
+            (*out).kind = 0;
+            deallocate(reader.detail);
+            deallocate(reader.extra.items);
+            return Status::Malformed;
+        }
+    }
+}

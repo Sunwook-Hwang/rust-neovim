@@ -1,0 +1,38 @@
+//! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_evaluator_input_host`, the
+//! `inputsave()` stack and `inputsecret()` flag, and the input builtin table wrappers.
+#![allow(non_upper_case_globals)]
+pub(super) use super::*;
+
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
+
+/// `ga_userinput`: the `inputsave()` stack of `tasave_T` items.
+pub static mut ga_userinput: GArray = GArray {
+    len: 0,
+    maxlen: 0,
+    itemsize: TASAVE_SIZE,
+    growsize: 4,
+    data: ptr::null_mut(),
+};
+/// `inputsecret_flag`: set while `inputsecret()` reads.
+pub static mut inputsecret_flag: bool = false;
+
+/// `kUIMessages`.
+pub(crate) const K_UI_MESSAGES: i32 = 4;
+/// `sizeof(tasave_T)`.
+pub(crate) const TASAVE_SIZE: i32 = 192;
+
+/// `ui_has(kUIMessages)`.
+pub unsafe extern "C" fn reovim_evaluator_input_messages() -> bool {
+    unsafe { ui_has(K_UI_MESSAGES) }
+}
+
+funcs_retired::builtin_wrappers!(@nohost;
+    f_feedkeys => super::reovim_f_feedkeys,
+    f_fnameescape => super::reovim_f_fnameescape,
+    f_input => super::reovim_f_input,
+    f_inputdialog => super::reovim_f_inputdialog,
+    f_inputlist => super::reovim_f_inputlist,
+    f_inputrestore => super::reovim_f_inputrestore,
+    f_inputsave => super::reovim_f_inputsave,
+    f_inputsecret => super::reovim_f_inputsecret,
+);

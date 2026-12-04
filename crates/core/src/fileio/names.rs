@@ -4,9 +4,9 @@ use crate::{
     allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
     options::field,
     paths::reovim_path_with_url,
-    screen::reovim_status_redraw_all,
     storage::memfile::{MemFile, reovim_mf_fullname},
     text::length,
+    upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all,
     value::{mbyte::reovim_utf_head_off, window::bt_nofilename},
 };
 use core::{
@@ -26,7 +26,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool
             })
     }
 }
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub(crate) unsafe extern "C" fn reovim_fileio_forward_slash(mut name: *mut u8) {
     unsafe {
         if reovim_path_with_url(name) != 0 {
@@ -46,8 +46,8 @@ pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, f
         let w = retired::windows();
         let paths = retired::paths();
         let alloc = retired::allocation();
-        let name = field::<*mut u8>(buf, w.buf_fname);
-        let short = field::<*mut u8>(buf, w.buf_sfname);
+        let name = field::<*mut u8>(buf, crate::value::window::BUF_FNAME);
+        let short = field::<*mut u8>(buf, crate::value::window::BUF_SFNAME);
         if (*name).is_null()
             || bt_nofilename(w, buf)
             || reovim_path_with_url(*name) != 0
@@ -55,7 +55,7 @@ pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, f
         {
             return;
         }
-        let full = *field::<*mut u8>(buf, w.buffer_full_name);
+        let full = *field::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME);
         if *short != full {
             reovim_xfree((*short).cast(), alloc);
             *short = ptr::null_mut();
@@ -74,17 +74,17 @@ pub(super) unsafe extern "C-unwind" fn shorten_all(force: i32, dir: *mut u8) {
     unsafe {
         let w = retired::windows();
         retired::paths().cwd(dir, retired::MAXPATHL);
-        let mut buf = *w.first_buffer;
+        let mut buf = *w.first_buffer();
         while !buf.is_null() {
             shorten(buf, dir, force);
             reovim_mf_fullname(
-                *field::<*mut MemFile>(buf, w.buffer_memfile),
+                *field::<*mut MemFile>(buf, crate::value::window::BUFFER_MEMFILE),
                 retired::memfile(),
             );
-            buf = *field::<*mut c_void>(buf, w.buffer_next);
+            buf = *field::<*mut c_void>(buf, crate::value::window::BUFFER_NEXT);
         }
-        reovim_status_redraw_all(retired::screen());
-        *w.redraw_tabline = true;
+        reovim_upcall_l6s_status_redraw_all();
+        *w.redraw_tabline() = true;
     }
 }
 

@@ -1,5 +1,6 @@
 //! Direct Rust implementations of collapsed `WindowHost` callbacks.
 use super::*;
+use crate::runtime_rs::uv::error::UvError;
 use core::ffi::c_void;
 
 const K_UI_TABLINE: i32 = 2;
@@ -12,13 +13,10 @@ const BCO_ENTER: i32 = 1;
 const BCO_NOHELP: i32 = 4;
 const OPT_LOCAL: i32 = 2;
 const K_OPT_SCOPE_BUF: i32 = 2;
-const K_OPT_CMDHEIGHT: i32 = 44;
-const K_OPT_WINDOW: i32 = 358;
-const K_OPT_BUFHIDDEN: i32 = 27;
-const K_OPT_BUFTYPE: i32 = 29;
-const K_OPT_SWAPFILE: i32 = 297;
-const K_OPT_ICONSTRING: i32 = 138;
-const K_OPT_TITLESTRING: i32 = 327;
+use crate::options::ids::{
+    K_OPT_BUFHIDDEN, K_OPT_BUFTYPE, K_OPT_CMDHEIGHT, K_OPT_ICONSTRING, K_OPT_SWAPFILE,
+    K_OPT_TITLESTRING, K_OPT_WINDOW,
+};
 const FIND_IDENT: i32 = 1;
 const FIND_ANY: i32 = 1;
 const FIND_DEFINE: i32 = 2;
@@ -30,32 +28,12 @@ const RE_MAGIC: i32 = 1;
 
 #[inline]
 unsafe fn opt_host() -> *const crate::options::OptionHost {
-    &raw const super::reovim_option_host
+    crate::host_tables::option()
 }
 
 #[inline]
 unsafe fn msg_host() -> *const crate::message::Host {
     &raw const super::reovim_message_core_host
-}
-
-#[inline]
-unsafe fn ui_host() -> *const crate::ui::UiHost {
-    &raw const super::reovim_ui_host
-}
-
-#[inline]
-unsafe fn screen_host() -> *const crate::screen::ScreenHost {
-    unsafe { (*opt_host()).screen }
-}
-
-#[inline]
-unsafe fn normal_host() -> *const crate::value::normal_mode::NormalHost {
-    &raw const super::reovim_normal_mode_host
-}
-
-#[inline]
-unsafe fn fold_host() -> *const crate::fold::Host {
-    &raw const super::reovim_fold_host
 }
 
 #[inline]
@@ -104,22 +82,15 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn buffer_type(&self, b: *mut c_void, terminal: bool) -> bool {
         unsafe {
-            crate::storage::buffer::reovim_buffer_type(
+            crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(
                 b,
                 if terminal { 3 } else { 2 },
-                &raw const super::reovim_storage_buffer_host,
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn prompt(&self, b: *mut c_void) -> bool {
-        unsafe {
-            crate::storage::buffer::reovim_buffer_type(
-                b,
-                4,
-                &raw const super::reovim_storage_buffer_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(b, 4) }
     }
     #[inline]
     pub(crate) unsafe fn autochdir(&self) {
@@ -136,7 +107,7 @@ impl WindowHost {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 1,
-                self.listed_buffer_creation_flag,
+                super::LISTED_BUFFER_CREATION_FLAG,
                 self,
             )
         }
@@ -145,9 +116,9 @@ impl WindowHost {
     pub(crate) unsafe fn goto_buffer(&self, number: i32) {
         unsafe {
             super::frame::reovim_do_buffer_ext(
-                self.goto_buffer_action,
-                self.buffer_first_start,
-                self.buffer_forward,
+                super::GOTO_BUFFER_ACTION,
+                super::BUFFER_FIRST_START,
+                super::BUFFER_FORWARD,
                 number,
                 0,
                 self,
@@ -161,7 +132,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn edit_alternate(&self, number: i32) {
         unsafe {
-            super::frame::reovim_buflist_getfile(number, 0, self.getfile_alt, 0, self);
+            super::frame::reovim_buflist_getfile(number, 0, super::GETFILE_ALT, 0, self);
         }
     }
     #[inline]
@@ -174,20 +145,11 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn init_changedtick(&self, b: *mut c_void) {
-        unsafe {
-            crate::storage::buffer::reovim_storage_buffer_init_tick(
-                b,
-                &raw const super::reovim_storage_buffer_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick(b) }
     }
     #[inline]
     pub(crate) unsafe fn reset_title(&self) {
-        unsafe {
-            crate::storage::buffer::reovim_buffer_reset_title(
-                &raw const super::reovim_storage_buffer_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title() }
     }
 
     // --- Pure Rust / Filesystem / Paths / SHA256 / Environment / Time / Allocation ---
@@ -238,8 +200,9 @@ impl WindowHost {
         output: *mut u8,
         size: usize,
     ) {
+        // SAFETY: Caller passes a valid buffer pointer (or null) and writable `output` of `size` bytes.
         unsafe {
-            crate::environment::reovim_home_replace(!buffer.is_null(), name, output, size, true);
+            crate::environment::home::home_replace_c(buffer.cast_const(), name, output, size, true);
         }
     }
     #[inline]
@@ -369,7 +332,8 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn vim_version(&self) -> i32 {
-        crate::version::reovim_min_vim_version()
+        // SAFETY: pure constant version query via L4 link-time upcall.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version() }
     }
     #[inline]
     pub(crate) unsafe fn list_text_width(&self, text: *mut u8) -> i32 {
@@ -377,9 +341,8 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn digits_int(&self, s: *mut *const u8) -> i32 {
-        unsafe {
-            crate::value::expression::text::reovim_getdigits_int(self.text_host, s.cast(), true, 0)
-        }
+        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(s.cast(), true, 0) }
     }
     #[inline]
     pub(crate) unsafe fn no_name(&self) -> *mut u8 {
@@ -498,14 +461,14 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn write_message_conversion_line(&self, line: i32) {
-        let existing = unsafe { CStr::from_ptr(self.io_buffer.cast()) }
+        let existing = unsafe { CStr::from_ptr(super::IO_BUFFER.cast()) }
             .to_bytes()
             .len();
         let added = format!(" in line {line};");
         if existing < 1024 {
             unsafe {
                 cstr_copy(
-                    self.io_buffer.add(existing),
+                    super::IO_BUFFER.add(existing),
                     1024 - existing,
                     added.as_bytes(),
                 );
@@ -750,22 +713,22 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn buffer_delete_error(&self, action: i32) {
-        let msg: &[u8] = if action == self.unload_buffer_action {
+        let msg: &[u8] = if action == super::UNLOAD_BUFFER_ACTION {
             b"E515: No buffers were unloaded"
-        } else if action == self.delete_buffer_action {
+        } else if action == super::DELETE_BUFFER_ACTION {
             b"E516: No buffers were deleted"
         } else {
             b"E517: No buffers were wiped out"
         };
         unsafe {
-            cstr_copy(self.io_buffer, 1024, msg);
+            cstr_copy(super::IO_BUFFER, 1024, msg);
         }
     }
     #[inline]
     pub(crate) unsafe fn buffer_delete_report(&self, action: i32, count: i32) {
-        let verb = if action == self.unload_buffer_action {
+        let verb = if action == super::UNLOAD_BUFFER_ACTION {
             "unloaded"
-        } else if action == self.delete_buffer_action {
+        } else if action == super::DELETE_BUFFER_ACTION {
             "deleted"
         } else {
             "wiped out"
@@ -831,7 +794,7 @@ impl WindowHost {
                     crate::message::emsg(c"E88: Cannot go before first buffer".as_ptr().cast());
                 }
                 5 => {
-                    let fnum = load::<i32>(buffer, self.buf_number);
+                    let fnum = load::<i32>(buffer, crate::value::window::BUF_NUMBER);
                     emit_fmt_msg(
                         &format!(
                             "E89: No write since last change for buffer {fnum} (add ! to override)"
@@ -840,7 +803,7 @@ impl WindowHost {
                     );
                 }
                 6 => {
-                    let fname = load::<*const u8>(buffer, self.buf_fname);
+                    let fname = load::<*const u8>(buffer, crate::value::window::BUF_FNAME);
                     let s = if fname.is_null() {
                         ""
                     } else {
@@ -874,14 +837,14 @@ impl WindowHost {
     pub(crate) unsafe fn write_interrupt_message(&self) {
         unsafe {
             crate::message::reovim_msg(c"Interrupted".as_ptr().cast(), 0, msg_host());
-            crate::ui::reovim_ui_flush(ui_host());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
         }
     }
     #[inline]
     pub(crate) unsafe fn write_message_success(&self) -> *mut u8 {
         unsafe {
             crate::message::reovim_msg_progress(
-                self.io_buffer,
+                super::IO_BUFFER,
                 c"bufwrite".as_ptr().cast(),
                 c"success".as_ptr().cast(),
                 0,
@@ -915,9 +878,8 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn confirm_changed_write(&self) -> i32 {
         unsafe {
-            crate::input::prompt::reovim_ask_yesno(
+            crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno(
                 c"Do you really want to write to it".as_ptr().cast(),
-                (*msg_host()).prompt_input,
             )
         }
     }
@@ -931,7 +893,7 @@ impl WindowHost {
                 ptr::null(),
                 ptr::null(),
                 false,
-                *self.current_buf,
+                *self.current_buf(),
             );
         }
     }
@@ -955,7 +917,7 @@ impl WindowHost {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                *self.current_buf,
+                *self.current_buf(),
                 status,
                 &raw const super::reovim_autocmd_dispatch_host,
             );
@@ -1005,49 +967,50 @@ impl WindowHost {
     // --- UI / Screen / Compositor / Grid ---
     #[inline]
     pub(crate) unsafe fn ui_tabline(&self) -> bool {
-        unsafe { crate::ui::reovim_ui_has(K_UI_TABLINE, ui_host()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(K_UI_TABLINE) }
     }
     #[inline]
     pub(crate) unsafe fn multigrid(&self) -> bool {
-        unsafe { crate::ui::reovim_ui_has(K_UI_MULTIGRID, ui_host()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(K_UI_MULTIGRID) }
     }
     #[inline]
     pub(crate) unsafe fn check_cursor_grid(&self, grid: i32) {
-        unsafe { crate::ui::reovim_ui_check_cursor_grid(grid, ui_host()) }
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_check_cursor_grid(grid) }
     }
     #[inline]
     pub(crate) unsafe fn redraw(&self, w: *mut c_void) {
         unsafe {
             if !w.is_null() {
-                crate::screen::reovim_redraw_later(w, self.update_invalid, screen_host());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
+                    w,
+                    crate::value::window::UPDATE_INVALID,
+                );
             } else {
-                crate::screen::reovim_redraw_all_later(self.update_invalid, screen_host());
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
+                    crate::value::window::UPDATE_INVALID,
+                );
             }
         }
     }
     #[inline]
     pub(crate) unsafe fn comp_col(&self) {
-        unsafe { crate::screen::reovim_comp_col(screen_host()) }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col() }
     }
     #[inline]
     pub(crate) unsafe fn showmode(&self) -> i32 {
-        unsafe { crate::screen::reovim_showmode(screen_host()) }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_showmode() }
     }
     #[inline]
     pub(crate) unsafe fn must_redraw(&self, kind: i32) {
-        unsafe { crate::screen::reovim_set_must_redraw(kind, screen_host()) }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(kind) }
     }
     #[inline]
     pub(crate) unsafe fn remove_grid(&self, grid: *mut c_void) {
-        unsafe {
-            crate::compositor::reovim_ui_comp_remove_grid(grid.cast(), (*msg_host()).compositor)
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid(grid.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn adjust_layers(&self, index: usize, raise: bool) {
-        unsafe {
-            crate::compositor::reovim_ui_comp_layers_adjust(index, raise, (*msg_host()).compositor)
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_layers_adjust(index, raise) }
     }
     #[inline]
     pub(crate) unsafe fn put_grid(
@@ -1060,7 +1023,7 @@ impl WindowHost {
         valid: bool,
     ) {
         unsafe {
-            crate::compositor::reovim_ui_comp_put_grid(
+            crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid(
                 g.cast(),
                 row,
                 col,
@@ -1068,7 +1031,6 @@ impl WindowHost {
                 width,
                 valid,
                 false,
-                (*msg_host()).compositor,
             );
         }
     }
@@ -1079,7 +1041,7 @@ impl WindowHost {
         r: *mut i32,
         c: *mut i32,
     ) -> *mut c_void {
-        unsafe { crate::grid::controller::grid_adjust(g.cast(), r, c).cast() }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(g.cast(), r, c).cast() }
     }
 
     // --- Options ---
@@ -1175,17 +1137,15 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn copy_win_options(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::options::lifecycle::reovim_win_copy_options(old, new, (*opt_host()).table) }
+        unsafe { crate::options::lifecycle::reovim_win_copy_options(old, new) }
     }
     #[inline]
     pub(crate) unsafe fn window_was_set(&self) -> bool {
-        unsafe {
-            crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW, (*opt_host()).table)
-        }
+        unsafe { crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW) }
     }
     #[inline]
     pub(crate) unsafe fn write_get_backup_options(&self, buffer: *mut c_void) -> u32 {
-        unsafe { crate::options::lifecycle::reovim_get_bkc_flags(buffer, (*opt_host()).table) }
+        unsafe { crate::options::lifecycle::reovim_get_bkc_flags(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn copy_buffer_options(&self, b: *mut c_void) {
@@ -1242,193 +1202,131 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn set_jumpmark(&self) {
         unsafe {
-            crate::value::marks::reovim_setmark(b'\'' as i32, self.marks_host);
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
         }
     }
     #[inline]
     pub(crate) unsafe fn copy_jumps(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::value::marks::reovim_copy_jumplist(old, new, self.marks_host) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_copy_jumplist(old, new) }
     }
     #[inline]
     pub(crate) unsafe fn free_jumps(&self, w: *mut c_void) {
-        unsafe { crate::value::marks::reovim_free_jumplist(w, self.marks_host) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_jumplist(w) }
     }
     #[inline]
     pub(crate) unsafe fn restore_mark_view(&self, m: *mut c_void) {
-        unsafe { crate::value::marks::reovim_mark_view_restore(m.cast(), self.marks_host) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(m.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn check_mark_names(&self, b: *mut c_void) {
-        unsafe { crate::value::marks::reovim_fmarks_check_names(b, self.marks_host) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_fmarks_check_names(b) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_mark(&self, m: *mut c_void) {
-        unsafe { crate::value::marks::reovim_clear_fmark(m.cast(), 0, self.marks_host) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clear_fmark(m.cast(), 0) }
     }
     #[inline]
     pub(crate) unsafe fn clear_all_buffer_marks(&self, b: *mut c_void) {
-        unsafe { crate::value::marks::reovim_clrallmarks(b, 0, self.marks_host) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clrallmarks(b, 0) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_set_last_cursor(&self, w: *mut c_void) {
-        unsafe { crate::value::marks::reovim_set_last_cursor(w, self.marks_host) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor(w) }
     }
 
     // --- Diff ---
     #[inline]
     pub(crate) unsafe fn buffer_diffmode(&self, buffer: *mut c_void) -> bool {
-        unsafe { crate::diff::reovim_diff_mode_buf(buffer, crate::diff::diff_tabs()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_diff_mode_buf(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn add_buffer_diff(&self, buffer: *mut c_void) {
         unsafe {
-            crate::diff::reovim_diff_buf_add(buffer, crate::diff::diff_tabs());
+            crate::upcalls_l2::reovim_upcall_l2_diff_buf_add(buffer);
         }
     }
 
     // --- Fold ---
     #[inline]
     pub(crate) unsafe fn deepest_nesting(&self, w: *mut c_void) -> i32 {
-        unsafe { crate::fold::reovim_fold_deepest_window(w, super::reovim_fold_query_host.control) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_deepest_window(w) }
     }
     #[inline]
     pub(crate) unsafe fn delete_folds(&self, b: *mut c_void, folds: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_delete_tree(b, folds.cast(), fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_delete_tree(b, folds.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn copy_folding(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_copy_state(old, new, fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_copy_state(old, new) }
     }
     #[inline]
     pub(crate) unsafe fn init_folds(&self, w: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_init(w, fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_init(w) }
     }
     #[inline]
     pub(crate) unsafe fn clear_folds(&self, w: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_clear(w, fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_clear(w) }
     }
     #[inline]
     pub(crate) unsafe fn clone_folds(&self, source: *mut c_void, target: *mut c_void) {
-        unsafe { crate::fold::reovim_fold_clone(source.cast(), target.cast(), fold_host()) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_clone(source.cast(), target.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn update_all_folds(&self, w: *mut c_void) {
-        unsafe {
-            crate::fold::reovim_fold_update_all(w, &raw const super::reovim_fold_mutation_host)
-        }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_update_all(w) }
     }
 
     // --- Storage: Memline, Change, Undo, Updates ---
     #[inline]
     pub(crate) unsafe fn delete_first_line(&self) {
         unsafe {
-            crate::storage::memline::reovim_ml_delete_current(
-                1,
-                0,
-                &raw const super::reovim_memline_host,
-            );
+            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(1, 0);
         }
     }
     #[inline]
     pub(crate) unsafe fn delete_buffer_line(&self, line: i32) {
         unsafe {
-            crate::storage::memline::reovim_ml_delete_current(
-                line,
-                0,
-                &raw const super::reovim_memline_host,
-            );
+            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(line, 0);
         }
     }
     #[inline]
     pub(crate) unsafe fn deleted_lines(&self, count: i32) {
-        unsafe {
-            crate::storage::change::reovim_change_line_marks(
-                1,
-                count,
-                true,
-                &raw const super::reovim_storage_change_host,
-            )
-        }
+        // SAFETY: caller upholds current-buffer state preconditions of `change_line_marks`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_line_marks(1, count, true) }
     }
     #[inline]
     pub(crate) unsafe fn unchanged_buffer(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::change::reovim_change_unchanged(
-                buffer,
-                true,
-                true,
-                &raw const super::reovim_storage_change_host,
-            )
-        }
+        // SAFETY: caller upholds non-null buffer pointer preconditions of `change_unchanged`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_unchanged(buffer, true, true) }
     }
     #[inline]
     pub(crate) unsafe fn unchanged_buffer_full(&self, buffer: *mut c_void, ff: bool, always: bool) {
-        unsafe {
-            crate::storage::change::reovim_change_unchanged(
-                buffer,
-                ff,
-                always,
-                &raw const super::reovim_storage_change_host,
-            )
-        }
+        // SAFETY: caller upholds non-null buffer pointer preconditions of `change_unchanged`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_unchanged(buffer, ff, always) }
     }
     #[inline]
     pub(crate) unsafe fn mark_buffer_changed(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::change::notify::reovim_change_modified(
-                buffer,
-                &raw const super::reovim_storage_notify_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_modified(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_save_ff(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::change::reovim_change_save_format(
-                buffer,
-                &raw const super::reovim_storage_change_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn memline_setname(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_set_name(
-                buffer,
-                &raw const super::reovim_storage_lifecycle_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_name(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn close_memline(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_close(
-                buffer,
-                1,
-                &raw const super::reovim_storage_lifecycle_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_close(buffer, 1) }
     }
     #[inline]
     pub(crate) unsafe fn memline_timestamp(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_update_header(
-                buffer,
-                0,
-                &raw const super::reovim_storage_lifecycle_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_update_header(buffer, 0) }
     }
     #[inline]
     pub(crate) unsafe fn write_preserve(&self, buffer: *mut c_void, sync: bool) {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_preserve(
-                buffer,
-                false,
-                sync,
-                &raw const super::reovim_storage_lifecycle_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_preserve(buffer, sync) }
     }
     #[inline]
     pub(crate) unsafe fn percent_swap_name(
@@ -1437,210 +1335,152 @@ impl WindowHost {
         end: *mut u8,
         name: *const u8,
     ) -> *mut u8 {
-        unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_percent_name(
-                dir,
-                end,
-                name,
-                &raw const super::reovim_storage_lifecycle_host,
-            )
-        }
+        // SAFETY: caller upholds valid C buffer and path pointer preconditions of `storage_percent_name`.
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_percent_name(dir, end, name) }
     }
     #[inline]
     pub(crate) unsafe fn file_in_directory(&self, fname: *mut u8, dname: *mut u8) -> *mut u8 {
         unsafe {
-            crate::storage::memline::lifecycle::reovim_storage_file_in_directory(
-                fname,
-                dname,
-                &raw const super::reovim_storage_lifecycle_host,
-            )
+            crate::upcalls_l2_storage::reovim_upcall_l2s_storage_file_in_directory(fname, dname)
         }
     }
     #[inline]
     pub(crate) unsafe fn sync_undo(&self) {
-        unsafe {
-            crate::storage::undo::reovim_undo_sync(
-                false,
-                &raw const super::reovim_storage_undo_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(false) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_undo(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::undo::reovim_undo_clear_and_free(
-                buffer,
-                &raw const super::reovim_storage_undo_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear_and_free(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn write_undo_unchanged(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::undo::reovim_undo_unchanged(
-                buffer,
-                &raw const super::reovim_storage_undo_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_unchanged(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn write_undo_save_number(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::undo::reovim_undo_save_number(
-                buffer,
-                &raw const super::reovim_storage_undo_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_save_number(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn write_undo(&self, buffer: *mut c_void, hash: *mut u8) {
         unsafe {
-            crate::storage::undo::file::reovim_undo_write_file(ptr::null(), false, buffer, hash)
+            crate::upcalls_l2_storage::reovim_upcall_l2s_undo_write_file(
+                ptr::null(),
+                false,
+                buffer,
+                hash,
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn notify_buffer_unload(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::updates::reovim_update_unload(
-                buffer,
-                false,
-                &raw const super::reovim_storage_update_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_update_unload(buffer, false) }
     }
     #[inline]
     pub(crate) unsafe fn free_buffer_callbacks(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::storage::updates::reovim_update_free(
-                buffer,
-                &raw const super::reovim_storage_update_host,
-            )
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_update_free(buffer) }
     }
 
     // --- Completion / Input / Normal mode / Motion ---
     #[inline]
     pub(crate) unsafe fn locked(&self) -> bool {
-        unsafe { crate::completion::reovim_text_or_buf_locked(opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_text_or_buf_locked() }
     }
     #[inline]
-    pub(crate) unsafe fn text_locked(&self) -> bool {
-        unsafe { crate::completion::reovim_text_locked(opt_host()) }
+    pub unsafe fn text_locked(&self) -> bool {
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked() }
     }
     #[inline]
     pub(crate) unsafe fn compute_cmdrow(&self) {
-        unsafe { crate::completion::reovim_compute_cmdrow(opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_compute_cmdrow() }
     }
     #[inline]
     pub(crate) unsafe fn current_buffer_locked(&self) -> bool {
-        unsafe { crate::completion::reovim_curbuf_locked(opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_curbuf_locked() }
     }
     #[inline]
     pub(crate) unsafe fn completion_fuzzy(&self, pattern: *mut u8) -> bool {
-        unsafe { crate::completion::reovim_cmdline_fuzzy_complete(pattern, opt_host()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_fuzzy_complete(pattern) }
     }
     #[inline]
     pub(crate) unsafe fn text_or_buffer_locked(&self) -> bool {
         unsafe {
-            crate::value::normal_mode::state::reovim_check_text_or_curbuf_locked(
+            crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_text_or_curbuf_locked(
                 ptr::null_mut(),
-                normal_host(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn identify(&self, first: i32, second: i32) {
-        unsafe {
-            crate::value::normal_mode::ident::reovim_do_nv_ident(first, second, normal_host())
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_nv_ident(first, second) }
     }
     #[inline]
     pub(crate) unsafe fn find_identifier(&self, text: *mut *mut u8) -> usize {
         unsafe {
-            crate::value::normal_mode::ident::reovim_find_ident_under_cursor(
-                text,
+            crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor(
+                text.cast(),
                 FIND_IDENT,
                 ptr::null_mut(),
-                normal_host(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn show_command_key(&self, key: i32) {
         unsafe {
-            crate::value::normal_mode::showcmd::reovim_add_to_showcmd(key, normal_host());
+            crate::upcalls_l5_input::reovim_upcall_l5i_nm_add_to_showcmd(key);
         }
     }
     #[inline]
     pub(crate) unsafe fn real_state(&self) -> i32 {
-        unsafe { crate::input::state::reovim_get_real_state((*normal_host()).input_state) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state() }
     }
     #[inline]
     pub(crate) unsafe fn read_key(&self) -> i32 {
-        unsafe { crate::input::buffer::plain_vgetc() }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc() }
     }
     #[inline]
     pub(crate) unsafe fn buffer_read_key(&self) {
         unsafe {
-            crate::input::buffer::reovim_vgetc(&raw const super::reovim_input_buffer_host);
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc();
         }
     }
     #[inline]
     pub(crate) unsafe fn list_poll(&self) {
-        unsafe { crate::input::os::reovim_line_breakcheck(&raw const super::reovim_os_input_host) }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
     }
     #[inline]
     pub(crate) unsafe fn cursor_down(&self, w: *mut c_void, n: i32) {
-        unsafe {
-            crate::input::edit::motion::reovim_cursor_down_inner(
-                w,
-                n,
-                false,
-                &raw const super::reovim_insert_motion_host,
-            )
-        }
+        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_cursor_down_inner(w, n, false) }
     }
     #[inline]
     pub(crate) unsafe fn cursor_up(&self, w: *mut c_void, n: i32) {
-        unsafe {
-            crate::input::edit::motion::reovim_cursor_up_inner(
-                w,
-                n,
-                false,
-                &raw const super::reovim_insert_motion_host,
-            )
-        }
+        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_cursor_up_inner(w, n, false) }
     }
     #[inline]
     pub(crate) unsafe fn begin_start_line(&self) {
-        unsafe {
-            crate::input::edit::motion::reovim_beginline(
-                1 | 2, // BL_SOL | BL_FIX
-                &raw const super::reovim_insert_motion_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1 | 2) }
     }
 
     // --- Syntax, Regex, Extmark, Statusline, Command, ExEval, Runtime, Event, Search ---
     #[inline]
     pub(crate) unsafe fn reset_syntax(&self, w: *mut c_void) {
-        unsafe { crate::syntax::reovim_reset_synblock(w, (*opt_host()).completion_syntax) }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_reset_synblock(w) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_syntax(&self, buffer: *mut c_void) {
         unsafe {
-            let syn = field::<crate::syntax::SynBlock>(buffer, self.buf_syntax);
-            crate::syntax::reovim_syntax_clear(syn, (*opt_host()).completion_syntax)
+            let syn = field::<c_void>(buffer, super::BUF_SYNTAX);
+            crate::upcalls_l3::reovim_upcall_l3_syntax_clear(syn)
         }
     }
     #[inline]
     pub(crate) unsafe fn regex_compile(&self, pattern: *mut u8) -> *mut c_void {
         unsafe {
             let magic = crate::options::reovim_magic_isset(opt_host());
-            crate::regex::reovim_vim_regcomp(
+            crate::upcalls_l3::reovim_upcall_l3_vim_regcomp(
                 pattern,
                 if magic { RE_MAGIC } else { 0 },
-                &raw const super::reovim_regex_host,
             )
             .cast()
         }
@@ -1648,28 +1488,16 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn regex_execute(&self, matched: *mut c_void, name: *mut u8) -> bool {
         unsafe {
-            crate::regex::reovim_vim_regexec_string(
-                matched.cast(),
-                name,
-                0,
-                false,
-                &raw const super::reovim_regex_host,
-            )
+            crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(matched.cast(), name, 0, false)
         }
     }
     #[inline]
     pub(crate) unsafe fn free_extmarks(&self, buffer: *mut c_void) {
-        unsafe { crate::extmark::extmark_free_all(buffer, &super::reovim_extmark_host) }
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_extmark_free_all(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn clear_click(&self, p: *mut c_void, n: usize) {
-        unsafe {
-            crate::statusline::reovim_stl_clear_click_defs(
-                p.cast(),
-                n,
-                (*opt_host()).completion_status,
-            )
-        }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_stl_clear_click_defs(p.cast(), n) }
     }
     #[inline]
     pub(crate) unsafe fn build_title(
@@ -1682,7 +1510,7 @@ impl WindowHost {
         width: i32,
     ) {
         unsafe {
-            crate::statusline::reovim_build_stl_str_hl(
+            crate::upcalls_l6_grid::reovim_upcall_l6g_stl_build_stl_str_hl(
                 window,
                 output,
                 size,
@@ -1699,51 +1527,36 @@ impl WindowHost {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                (*opt_host()).completion_status,
             );
         }
     }
     #[inline]
     pub(crate) unsafe fn command(&self, cmd: *const u8) {
         unsafe {
-            crate::command::services::reovim_do_cmdline_cmd(
-                cmd,
-                &raw const super::reovim_ex_service_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd);
         }
     }
     #[inline]
     pub(crate) unsafe fn buffer_trailing_error(&self, argument: *mut u8) -> *mut u8 {
         unsafe {
-            crate::command::services::reovim_ex_errmsg(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
                 c"E488: Trailing characters: %s".as_ptr().cast(),
                 argument,
-                &raw const super::reovim_ex_service_host,
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn cleanup_enter(&self, context: *mut c_void) {
-        unsafe {
-            crate::ex_eval::cleanup::reovim_enter_cleanup(
-                context.cast(),
-                &raw const super::reovim_ex_cleanup_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup(context) }
     }
     #[inline]
     pub(crate) unsafe fn cleanup_leave(&self, context: *mut c_void) {
-        unsafe {
-            crate::ex_eval::cleanup::reovim_leave_cleanup(
-                context.cast(),
-                &raw const super::reovim_ex_cleanup_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup(context) }
     }
     #[inline]
     pub(crate) unsafe fn modeline_push(&self, line: i32) -> i32 {
         unsafe {
-            crate::runtime::reovim_estack_push(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push(
                 ETYPE_MODELINE,
                 c"modelines".as_ptr().cast_mut().cast(),
                 line,
@@ -1753,14 +1566,14 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn modeline_pop(&self, _length: i32) {
-        unsafe { crate::runtime::reovim_estack_pop() }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_estack_pop() }
     }
     #[inline]
     pub(crate) unsafe fn exit_editor(&self) {
         unsafe { crate::event::lifecycle::leave::getout(0) }
     }
     #[inline]
-    pub(crate) unsafe fn job_running(&self, id: u64) -> bool {
+    pub unsafe fn job_running(&self, id: u64) -> bool {
         unsafe { crate::event::channel::reovim_channel_job_running_native(id) }
     }
     #[inline]
@@ -1773,7 +1586,7 @@ impl WindowHost {
         count: i32,
     ) {
         unsafe {
-            crate::search::patterns::path::reovim_find_pattern_in_path(
+            crate::upcalls_l3::reovim_upcall_l3_find_pattern_in_path(
                 text,
                 0,
                 len,
@@ -1786,7 +1599,6 @@ impl WindowHost {
                 MAXLNUM,
                 false,
                 false,
-                (*normal_host()).path_search,
             )
         }
     }
@@ -1816,12 +1628,7 @@ impl WindowHost {
     // --- Wave 3 additions ---
     #[inline]
     pub(crate) unsafe fn free_string_option(&self, value: *mut u8) {
-        unsafe {
-            crate::options::strings::reovim_free_string_option(
-                value,
-                &raw const super::reovim_option_string_host,
-            )
-        }
+        unsafe { crate::options::strings::reovim_free_string_option(value) }
     }
     #[inline]
     pub(crate) unsafe fn write_bytes_native(&self, fd: i32, buf: *mut u8, len: usize) -> i32 {
@@ -1830,11 +1637,10 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn delete_buffer_diff(&self, buffer: *mut c_void) {
         unsafe {
-            crate::diff::reovim_diff_buf_delete(
+            crate::upcalls_l2::reovim_upcall_l2_diff_buf_delete(
                 buffer,
-                crate::diff::diff_tabs(),
-                &raw mut super::need_diff_redraw,
-                self.update_valid,
+                (&raw mut super::need_diff_redraw).cast(),
+                super::UPDATE_VALID,
             )
         }
     }
@@ -1844,10 +1650,10 @@ impl WindowHost {
             let e = p.cast::<ApiError>();
             if !(*e).message.is_null() {
                 crate::message::emsg((*e).message);
-                ((*self.values).free)((*e).message.cast());
+                crate::allocation::xfree((*e).message.cast());
                 (*e).message = ptr::null_mut();
             }
-            (*e).kind = self.error_none;
+            (*e).kind = super::ERROR_NONE;
         }
     }
     #[inline]
@@ -1874,7 +1680,10 @@ impl WindowHost {
         unsafe {
             match kind {
                 0 => {
-                    let bt = load::<*const u8>(*self.current_buf, self.cleanup_b_p_bt);
+                    let bt = load::<*const u8>(
+                        *self.current_buf(),
+                        crate::value::window::CLEANUP_B_P_BT,
+                    );
                     let s = if bt.is_null() {
                         ""
                     } else {
@@ -1937,56 +1746,40 @@ impl WindowHost {
     // --- Pass-2 collapsed callbacks ---
     #[inline]
     pub(crate) unsafe fn check_dict(&self, args: *const Value, idx: i32) -> i32 {
-        unsafe { (crate::fuzzy::retired::reovim_fuzzy_host.dictionary_argument)(args, idx) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, idx) }
     }
     #[inline]
     pub(crate) unsafe fn conceal_line(&self, w: *mut c_void, line: i32) -> bool {
-        unsafe {
-            crate::decoration::reovim_decor_conceal_line(
-                w,
-                line,
-                false,
-                &raw const super::reovim_decoration_host,
-            )
-        }
+        // SAFETY: caller upholds window pointer and line index preconditions of `decor_conceal_line`.
+        unsafe { crate::upcalls_l2::reovim_upcall_l2_decor_conceal_line(w, line, false) }
     }
     #[inline]
     pub(crate) unsafe fn vars_clear(&self, ht: *mut HashTable) {
         unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_clear(
-                ht,
-                crate::host_tables::var_runtime(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear(ht);
         }
     }
     #[inline]
     pub(crate) unsafe fn unref_var_dict(&self, dict: *mut Dict) {
         unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_unref_dict(
-                dict,
-                crate::host_tables::var_runtime(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_unref_dict(dict);
         }
     }
     #[inline]
     pub(crate) unsafe fn destroy_grid(&self, handle: i32) {
         unsafe {
-            let popup = (*crate::host_tables::api_vim()).popup;
-            ((*popup).destroy_grid)(handle.into());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());
         }
     }
     #[inline]
     pub(crate) unsafe fn free_grid(&self, g: *mut c_void) {
         unsafe {
-            crate::grid::controller::abi::reovim_grid_grid_free(
-                g.cast(),
-                crate::host_tables::grid(),
-            );
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free(g.cast());
         }
     }
     #[inline]
     pub(crate) unsafe fn popup_flush(&self) {
-        unsafe { crate::popupmenu::reovim_pum_ui_flush((*crate::host_tables::api_vim()).popup) }
+        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_ui_flush() }
     }
     #[inline]
     pub(crate) unsafe fn layout_error(&self, err: *mut c_void, kind: i32) {
@@ -2007,114 +1800,77 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn close_current_tab(&self) {
         unsafe {
-            crate::command::navigation::reovim_ex_close_tab(
-                1,
-                &raw const super::reovim_ex_navigation_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
         }
     }
     #[inline]
     pub(crate) unsafe fn clear_virttext(&self, p: *mut c_void) {
         unsafe {
-            crate::decoration::reovim_clear_virttext(
-                p.cast(),
-                &raw const super::reovim_decoration_host,
-            );
+            crate::upcalls_l2::reovim_upcall_l2_clear_virttext(p);
         }
     }
     #[inline]
     pub(crate) unsafe fn assign_grid(&self, g: *mut c_void) {
         unsafe {
-            crate::grid::controller::abi::reovim_grid_grid_assign_handle(
-                g.cast(),
-                crate::host_tables::grid(),
-            );
+            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g.cast());
         }
     }
     #[inline]
     pub(crate) unsafe fn init_vars(&self, d: *mut Dict, v: *mut c_void) {
         unsafe {
-            crate::value::expression::evaluator::reovim_init_var_dict(
-                crate::host_tables::evaluator(),
-                d,
-                v.cast(),
-                1,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(d, v.cast(), 1);
         }
     }
     #[inline]
     pub(crate) unsafe fn clear_matches(&self, p: *mut c_void) {
         unsafe {
-            crate::matches::abi::reovim_match_clear_matches(
-                p,
-                (*(*crate::host_tables::api_vim()).screen).matches,
-            );
+            crate::upcalls_l3::reovim_upcall_l3_match_clear_matches(p);
         }
     }
     #[inline]
     pub(crate) unsafe fn script_aborting(&self) -> bool {
-        unsafe { crate::ex_eval::reovim_aborting(crate::host_tables::ex_exception()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() }
     }
     #[inline]
     pub(crate) unsafe fn can_abandon(&self, b: *mut c_void, force: bool) -> bool {
-        unsafe {
-            crate::command::buffer_commands::reovim_cmd_can_abandon(
-                b,
-                force,
-                &raw const super::reovim_buffer_command_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(b, force) }
     }
     #[inline]
     pub(crate) unsafe fn dialog_changed(&self, b: *mut c_void) {
         unsafe {
-            crate::command::buffer_commands::reovim_cmd_dialog_changed(
-                b,
-                false,
-                &raw const super::reovim_buffer_command_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_dialog_changed(b, false);
         }
     }
     #[inline]
     pub(crate) unsafe fn get_event(&self, s: *mut c_void) -> *mut Dict {
-        unsafe {
-            crate::value::expression::evaluator::parser::reovim_get_v_event(
-                crate::host_tables::evaluator(),
-                s.cast(),
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(s.cast()) }
     }
     #[inline]
     pub(crate) unsafe fn restore_event(&self, event: *mut Dict, s: *mut c_void) {
         unsafe {
-            crate::value::expression::evaluator::parser::reovim_restore_v_event(
-                crate::host_tables::evaluator(),
-                event,
-                s.cast(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(event, s.cast());
         }
     }
     #[inline]
     pub(crate) unsafe fn close_grid(&self, grid: i32) {
         unsafe {
-            let popup = (*crate::host_tables::api_vim()).popup;
-            ((*popup).close_grid)(grid.into());
+            crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_close(grid.into());
         }
     }
     #[inline]
     pub(crate) unsafe fn alloc_window_grid(&self, w: *mut c_void) {
         unsafe {
-            crate::grid::controller::abi::reovim_grid_win_grid_alloc(w, crate::host_tables::grid());
+            crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc(w);
         }
     }
     #[inline]
-    pub(crate) unsafe fn status_redraw_all(&self) {
-        unsafe { crate::screen::reovim_status_redraw_all(screen_host()) }
+    pub unsafe fn status_redraw_all(&self) {
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all() }
     }
     #[inline]
     pub(crate) unsafe fn edit_filename(&self, name: *const u8) -> i32 {
         unsafe {
-            crate::command::file_edit::do_ecmd(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
                 0,
                 name.cast_mut(),
                 ptr::null_mut(),
@@ -2126,10 +1882,8 @@ impl WindowHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_empty(&self, b: *mut c_void) -> bool {
-        unsafe {
-            crate::storage::buffer::reovim_buffer_empty(b, crate::host_tables::storage_buffer())
-        }
+    pub unsafe fn buffer_empty(&self, b: *mut c_void) -> bool {
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_empty(b) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_in_use_error(&self, name: *mut u8) {
@@ -2148,7 +1902,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn edit_scratch(&self, number: i32) -> i32 {
         unsafe {
-            crate::command::file_edit::do_ecmd(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
                 number,
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -2162,95 +1916,68 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn clear_keymap(&self, ga: *mut c_void) {
         unsafe {
-            crate::input::digraph::reovim_keymap_ga_clear(ga.cast());
+            crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_ga_clear(ga.cast());
         }
     }
     #[inline]
     pub(crate) unsafe fn free_regex(&self, regex: *mut c_void) {
         unsafe {
-            crate::regex::boundaries::reovim_regex_free_program(
-                regex.cast(),
-                &raw const super::reovim_regex_boundary_host,
-            );
+            crate::upcalls_l3::reovim_upcall_l3_regex_free_program(regex.cast());
         }
     }
     #[inline]
     pub(crate) unsafe fn free_callback(&self, cb: *mut c_void) {
         unsafe {
-            crate::value::expression::reovim_callback_free(
-                (*opt_host()).completion_expression,
-                cb.cast(),
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb.cast());
         }
     }
     #[inline]
     pub(crate) unsafe fn clear_complete_callbacks(&self, cb: *mut c_void, count: i32) {
         unsafe {
-            crate::input::complete::reovim_clear_cpt_callbacks(
-                cb.cast(),
-                count,
-                &raw const super::reovim_complete_host,
-            );
+            crate::upcalls_l5_input::reovim_upcall_l5i_compl_clear_cpt(cb, count);
         }
     }
     #[inline]
     pub(crate) unsafe fn clear_user_commands(&self, commands: *mut c_void) {
-        unsafe { crate::completion::user_context::usercmd_retired::uc_clear(commands.cast()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear(commands) }
     }
     #[inline]
     pub(crate) unsafe fn clear_buffer_mappings(&self, buffer: *mut c_void, abbrev: bool) {
         unsafe {
-            crate::input::mapping::reovim_map_clear_mode(
-                buffer,
-                0xff,
-                true,
-                abbrev,
-                &raw const super::reovim_mapping_host,
-            );
+            crate::upcalls_l5_input::reovim_upcall_l5i_map_clear_mode(buffer, 0xff, true, abbrev);
         }
     }
     #[inline]
     pub(crate) unsafe fn new_tab_command(&self) {
         unsafe {
-            crate::command::navigation::reovim_ex_new_tab(
-                &raw const super::reovim_ex_navigation_host,
-            );
+            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_new_tab();
         }
     }
     #[inline]
     pub(crate) unsafe fn get_file(&self, number: i32, mark: i32, line: i32, force: i32) -> i32 {
         unsafe {
-            crate::command::write_commands::reovim_write_getfile(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
                 number,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 mark != 0,
                 line,
                 force != 0,
-                &raw const super::reovim_write_host,
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn adjust_cleared_marks(&self, buffer: *mut c_void, count: i32) {
         unsafe {
-            crate::value::marks::reovim_mark_adjust_buf(
-                buffer,
-                1,
-                count,
-                MAXLNUM,
-                -count,
-                false,
-                0,
-                2,
-                crate::host_tables::mark(),
+            crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_buf(
+                buffer, 1, count, MAXLNUM, -count, false, 0, 2,
             );
         }
     }
     #[inline]
     pub(crate) unsafe fn empty_edit(&self, force: i32, window: *mut c_void) -> i32 {
         unsafe {
-            crate::command::file_edit::do_ecmd(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
                 0,
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -2263,12 +1990,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn in_indent(&self, extra: i32) -> bool {
-        unsafe {
-            crate::value::indent::reovim_inindent(
-                extra,
-                &raw const crate::value::indent::retired::reovim_indent_edit_host,
-            )
-        }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_inindent(extra) }
     }
     #[inline]
     pub(crate) unsafe fn read_comparison_file(
@@ -2278,7 +2000,7 @@ impl WindowHost {
         args: *mut c_void,
     ) -> i32 {
         unsafe {
-            crate::fileio::read::readfile(
+            crate::upcalls_l2::reovim_upcall_l2_readfile(
                 full,
                 shortname,
                 0,
@@ -2291,8 +2013,8 @@ impl WindowHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_poll(&self) {
-        unsafe { crate::input::os::reovim_os_breakcheck(crate::host_tables::os_input()) }
+    pub unsafe fn buffer_poll(&self) {
+        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck() }
     }
     #[inline]
     pub(crate) unsafe fn read_open_file(
@@ -2304,22 +2026,28 @@ impl WindowHost {
         silent: bool,
     ) -> i32 {
         unsafe {
-            crate::fileio::read::readfile(full, name, 0, 0, MAXLNUM, args.cast(), flags, silent)
+            crate::upcalls_l2::reovim_upcall_l2_readfile(
+                full,
+                name,
+                0,
+                0,
+                MAXLNUM,
+                args.cast(),
+                flags,
+                silent,
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn buffer_parse_cino(&self, buffer: *mut c_void) {
-        unsafe { crate::value::cindent::retired::native_parse_cino(buffer) }
+        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn title_redrawing(&self) -> bool {
-        unsafe {
-            let scr = screen_host();
-            crate::screen::reovim_redrawing((*scr).lazyredraw, (*scr).do_redraw, scr)
-        }
+        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing() }
     }
     #[inline]
-    pub(crate) unsafe fn list_message_filtered(&self, name: *mut u8) -> bool {
+    pub unsafe fn list_message_filtered(&self, name: *mut u8) -> bool {
         unsafe { crate::message::reovim_message_filtered(name, msg_host()) }
     }
     #[inline]
@@ -2329,32 +2057,28 @@ impl WindowHost {
         }
         unsafe {
             let slice = core::slice::from_raw_parts_mut(buffers, count);
-            let off = self.buffer_last_used;
-            slice.sort_by(|a, b| {
-                let la = load::<i64>(*a, off);
-                let lb = load::<i64>(*b, off);
-                lb.cmp(&la)
-            });
+            let off = crate::value::window::BUFFER_LAST_USED;
+            // Stable descending insertion sort over the buffer list; avoids monomorphizing
+            // `alloc::slice::sort_by` for this small cold list.
+            for i in 1..slice.len() {
+                let item = slice[i];
+                let key = load::<i64>(item, off);
+                let mut j = i;
+                while j > 0 && load::<i64>(slice[j - 1], off) < key {
+                    slice[j] = slice[j - 1];
+                    j -= 1;
+                }
+                slice[j] = item;
+            }
         }
     }
     #[inline]
     pub(crate) unsafe fn close_terminal_dialog(&self, buffer: *mut c_void) -> bool {
-        unsafe {
-            crate::command::buffer_commands::reovim_cmd_close_terminal(
-                buffer,
-                &raw const super::reovim_buffer_command_host,
-            )
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn completion_fuzzy_match(&self, name: *mut u8, pattern: *mut u8) -> i32 {
-        unsafe {
-            crate::fuzzy::reovim_fuzzy_match_str(
-                name,
-                pattern,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
-            )
-        }
+        unsafe { crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str(name, pattern) }
     }
     #[inline]
     pub(crate) unsafe fn completion_fuzzy_strings(
@@ -2364,12 +2088,11 @@ impl WindowHost {
         count: i32,
     ) {
         unsafe {
-            crate::fuzzy::reovim_fuzzymatches_to_strmatches(
+            crate::upcalls_l3::reovim_upcall_l3_fuzzymatches_to_strmatches(
                 matches.cast(),
                 strings,
                 count,
                 false,
-                &raw const crate::fuzzy::retired::reovim_fuzzy_host,
             );
         }
     }
@@ -2385,12 +2108,22 @@ impl WindowHost {
         }
         unsafe {
             let slice = core::slice::from_raw_parts_mut(matches.cast::<Entry>(), count);
-            let off = self.buffer_last_used;
-            slice.sort_by(|a, b| {
-                let la = load::<i64>(a.buffer, off);
-                let lb = load::<i64>(b.buffer, off);
-                lb.cmp(&la)
-            });
+            let off = crate::value::window::BUFFER_LAST_USED;
+            // Stable descending insertion sort over buffer completions.
+            for i in 1..slice.len() {
+                let item = Entry {
+                    buffer: slice[i].buffer,
+                    name: slice[i].name,
+                };
+                let key = load::<i64>(item.buffer, off);
+                let mut j = i;
+                while j > 0 && load::<i64>(slice[j - 1].buffer, off) < key {
+                    slice[j].buffer = slice[j - 1].buffer;
+                    slice[j].name = slice[j - 1].name;
+                    j -= 1;
+                }
+                slice[j] = item;
+            }
         }
     }
     #[inline]
@@ -2406,9 +2139,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn write_check_secure(&self) -> bool {
-        unsafe {
-            crate::command::write_commands::reovim_write_secure(&raw const super::reovim_write_host)
-        }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() }
     }
     #[inline]
     pub(crate) unsafe fn write_skip_file(
@@ -2419,7 +2150,7 @@ impl WindowHost {
     ) -> bool {
         let mut buf = [0u8; 4096];
         unsafe {
-            super::reovim_file_pattern_host.matches_list(
+            crate::upcalls_l2::reovim_upcall_l2_match_file_pat_list(
                 list,
                 sfname,
                 ffname,
@@ -2440,35 +2171,34 @@ impl WindowHost {
         name: *mut u8,
     ) -> i32 {
         unsafe {
-            crate::value::expression::evaluator::vars::reovim_vars_charconvert(
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
                 c"utf-8".as_ptr().cast(),
                 encoding,
                 temp,
                 name,
-                crate::host_tables::var_runtime(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn write_should_abort(&self, retcode: i32) -> bool {
-        unsafe { crate::ex_eval::reovim_should_abort(retcode, crate::host_tables::ex_exception()) }
+        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort(retcode) }
     }
     #[inline]
     pub(crate) unsafe fn split_clear_message(&self) {
         unsafe {
             let m = msg_host();
-            let rows = *self.rows;
-            *(*m).message_row = rows - 1;
-            *(*m).column = *(*m).ruler_column;
+            let rows = *self.rows();
+            *(*m).message_row() = rows - 1;
+            *(*m).column() = *(*m).ruler_column();
             crate::message::reovim_msg_clr_eos_force(m);
-            crate::screen::reovim_comp_col(screen_host());
-            *(*m).message_row = rows - 1;
-            *(*m).column = 0;
+            crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
+            *(*m).message_row() = rows - 1;
+            *(*m).column() = 0;
         }
     }
     #[inline]
     pub(crate) unsafe fn default_fmark(&self) -> *mut c_void {
-        static mut DEFAULT_FMARK: crate::value::marks::Mark = crate::value::marks::Mark {
+        static mut DEFAULT_FMARK: crate::value::abi_types::Mark = crate::value::abi_types::Mark {
             position: crate::value::mbyte::Position {
                 line: 1,
                 col: 0,
@@ -2476,7 +2206,7 @@ impl WindowHost {
             },
             number: 0,
             timestamp: 0,
-            view: crate::value::marks::View {
+            view: crate::value::abi_types::MarkView {
                 top_offset: 0,
                 skipcol: 0,
             },
@@ -2503,12 +2233,14 @@ impl WindowHost {
             } else {
                 CStr::from_ptr(num.cast()).to_str().unwrap_or("")
             };
-            let io_s = if self.io_buffer.is_null() {
+            let io_s = if super::IO_BUFFER.is_null() {
                 ""
             } else {
-                CStr::from_ptr(self.io_buffer.cast()).to_str().unwrap_or("")
+                CStr::from_ptr(super::IO_BUFFER.cast())
+                    .to_str()
+                    .unwrap_or("")
             };
-            let err_ptr = super::uv_strerror(error);
+            let err_ptr = UvError(error).message_ptr();
             let err_s = if err_ptr.is_null() {
                 ""
             } else {
@@ -2535,7 +2267,7 @@ impl WindowHost {
             } else {
                 CStr::from_ptr(failed.cast()).to_str().unwrap_or("")
             };
-            let err_ptr = super::uv_strerror(error);
+            let err_ptr = UvError(error).message_ptr();
             let err_s = if err_ptr.is_null() {
                 ""
             } else {
@@ -2582,7 +2314,7 @@ impl WindowHost {
         unsafe {
             let m = msg_host();
             crate::message::emsg(c"W14: Warning: List of file names overflow".as_ptr().cast());
-            if *(*m).error_silent == 0 && !*(*m).assert_fails {
+            if *(*m).error_silent() == 0 && !*(*m).assert_fails() {
                 crate::message::reovim_msg_delay(3001, true, m);
             }
         }

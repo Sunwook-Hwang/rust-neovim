@@ -3,13 +3,14 @@ use super::{access, expand};
 #[cfg(not(windows))]
 use crate::allocation::xstrdup;
 use crate::allocation::{xfree, xmemdupz, xrealloc};
-use crate::fileio::temp_host;
+use crate::filesystem::tempdir;
 use crate::paths::native_paths;
 use crate::text::{length, reovim_text_memsub, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr, slice};
 
 const CONFIG: usize = 0;
 const DATA: usize = 1;
+#[allow(dead_code)]
 const CACHE: usize = 2;
 const STATE: usize = 3;
 const RUNTIME: usize = 4;
@@ -72,12 +73,8 @@ const XDG_DEFAULTS: [Option<&CStr>; 7] = [
     Some(c"/usr/local/share/:/usr/share/"),
 ];
 
-unsafe extern "C" {
-    static mut NameBuff: [u8; NAME_BUFF_SIZE];
-    static mut IObuff: [u8; IO_BUFF_SIZE];
-    #[cfg(windows)]
-    static mut p_ssl: i32;
-}
+#[cfg(windows)]
+use crate::autocmd::retired::p_ssl;
 
 unsafe fn concat_fnames_realloc(first: *mut u8, second: *const u8) -> *mut u8 {
     unsafe {
@@ -118,21 +115,21 @@ unsafe fn slash_adjust(path: *mut u8) {
     }
 }
 
-pub(crate) unsafe fn store_display_name(name: &[u8]) {
+pub unsafe fn store_display_name(name: &[u8]) {
     unsafe {
         if name.len() < IO_BUFF_SIZE {
-            let io = (&raw mut IObuff).cast::<u8>();
+            let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
             ptr::copy_nonoverlapping(name.as_ptr(), io, name.len());
             *io.add(name.len()) = 0;
         }
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
+pub unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
     unsafe {
-        let name = (&raw mut NameBuff).cast::<u8>();
+        let name = (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>();
         if access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast()).is_null() {
-            reovim_text_strlcpy(name, c"nvim".as_ptr().cast(), NAME_BUFF_SIZE);
+            reovim_text_strlcpy(name, c"rvim".as_ptr().cast(), NAME_BUFF_SIZE);
         }
         if namelike {
             for &sep in b"/\\" {
@@ -190,7 +187,7 @@ unsafe extern "C" fn reovim_xdg_remove_duplicate(list: *mut u8, sep: *const u8) 
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
+pub unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
     unsafe {
         let env = XDG_ENV_VARS[index].as_ptr().cast::<u8>();
         let mut value = access::reovim_os_getenv(env);
@@ -209,7 +206,7 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mu
                 value =
                     expand::reovim_expand_env_save(fallback.as_ptr().cast(), NAME_BUFF_SIZE as i32);
             } else if index == RUNTIME {
-                let mut temp = (*temp_host()).get();
+                let mut temp = tempdir::get();
                 if temp.is_null() {
                     temp = c"/tmp/".as_ptr().cast_mut().cast();
                 }
@@ -224,7 +221,7 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mu
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
+pub unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
     unsafe {
         let dir = reovim_stdpaths_get_xdg_var(index);
         let app = reovim_get_appname(false);
@@ -240,7 +237,7 @@ pub(crate) unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
         let total = app_size + suffix.len();
         let mut spill = Vec::new();
         let buf = if total < IO_BUFF_SIZE {
-            (&raw mut IObuff).cast::<u8>()
+            (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>()
         } else {
             spill.resize(total + 1, 0);
             spill.as_mut_ptr()
@@ -259,6 +256,7 @@ unsafe fn user_subpath(index: usize, name: *const u8) -> *mut u8 {
     unsafe { concat_fnames_realloc(reovim_get_xdg_home(index), name) }
 }
 
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_stdpaths_user_cache_subpath(name: *const u8) -> *mut u8 {
     unsafe { user_subpath(CACHE, name) }
 }
@@ -267,11 +265,12 @@ unsafe extern "C" fn reovim_stdpaths_user_conf_subpath(name: *const u8) -> *mut 
     unsafe { user_subpath(CONFIG, name) }
 }
 
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_stdpaths_user_data_subpath(name: *const u8) -> *mut u8 {
     unsafe { user_subpath(DATA, name) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
+pub unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
     name: *const u8,
     trailing: usize,
     escape_commas: bool,
@@ -314,11 +313,11 @@ pub(crate) unsafe fn get_appname(namelike: bool) -> *const u8 {
     unsafe { reovim_get_appname(namelike) }
 }
 
-pub(crate) unsafe fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
+pub unsafe fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_conf_subpath(name) }
 }
 
-pub(crate) unsafe fn stdpaths_user_state_subpath(
+pub unsafe fn stdpaths_user_state_subpath(
     name: *const u8,
     trailing: usize,
     escape_commas: bool,
@@ -328,56 +327,52 @@ pub(crate) unsafe fn stdpaths_user_state_subpath(
 
 /// # Safety
 /// Retains Neovim's `get_appname` C entry point contract.
-#[unsafe(export_name = "get_appname")]
 pub unsafe extern "C" fn entry_get_appname(namelike: bool) -> *const u8 {
     unsafe { reovim_get_appname(namelike) }
 }
 
 /// # Safety
 /// Retains Neovim's `appname_is_valid` C entry point contract.
-#[unsafe(export_name = "appname_is_valid")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_appname_is_valid() -> bool {
     unsafe { reovim_appname_is_valid() }
 }
 
 /// # Safety
 /// Retains Neovim's `stdpaths_get_xdg_var` C entry point contract.
-#[unsafe(export_name = "stdpaths_get_xdg_var")]
 pub unsafe extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
     unsafe { reovim_stdpaths_get_xdg_var(idx as usize) }
 }
 
 /// # Safety
 /// Retains Neovim's `get_xdg_home` C entry point contract.
-#[unsafe(export_name = "get_xdg_home")]
 pub unsafe extern "C" fn entry_get_xdg_home(idx: i32) -> *mut u8 {
     unsafe { reovim_get_xdg_home(idx as usize) }
 }
 
 /// # Safety
 /// Retains Neovim's `stdpaths_user_cache_subpath` C entry point contract.
-#[unsafe(export_name = "stdpaths_user_cache_subpath")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_stdpaths_user_cache_subpath(fname: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_cache_subpath(fname) }
 }
 
 /// # Safety
 /// Retains Neovim's `stdpaths_user_conf_subpath` C entry point contract.
-#[unsafe(export_name = "stdpaths_user_conf_subpath")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_stdpaths_user_conf_subpath(fname: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_conf_subpath(fname) }
 }
 
 /// # Safety
 /// Retains Neovim's `stdpaths_user_data_subpath` C entry point contract.
-#[unsafe(export_name = "stdpaths_user_data_subpath")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_stdpaths_user_data_subpath(fname: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_data_subpath(fname) }
 }
 
 /// # Safety
 /// Retains Neovim's `stdpaths_user_state_subpath` C entry point contract.
-#[unsafe(export_name = "stdpaths_user_state_subpath")]
 pub unsafe extern "C" fn entry_stdpaths_user_state_subpath(
     fname: *const u8,
     trailing_pathseps: usize,

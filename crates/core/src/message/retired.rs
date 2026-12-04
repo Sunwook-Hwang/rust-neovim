@@ -2,75 +2,83 @@
 //! and `msg_hist_last` global.
 
 use super::{Highlighted, History, Host, MessageData, Scroll};
-use crate::allocation::AllocationHost;
-use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::garray::GArray;
-use core::ffi::{c_int, c_void};
+use crate::script::api_object::{ApiArray, ApiData, ApiObject, ApiString};
+use core::ffi::c_void;
 use core::ptr;
 
 // Exact compile-time constants verified against Neovim C headers.
 const K_OPT_DY_FLAG_UHEX: u32 = 4;
 const HLF_8: i32 = 1;
 const HLF_T: i32 = 23;
-const HLF_MSG: i32 = 63;
-const HLF_AT: i32 = 4;
-const HLF_M: i32 = 10;
-const HLF_R: i32 = 18;
-const HLF_N: i32 = 12;
+pub(super) const HLF_MSG: i32 = 63;
+pub(super) const HLF_AT: i32 = 4;
+pub(super) const HLF_M: i32 = 10;
+pub(super) const HLF_R: i32 = 18;
+pub(super) const HLF_N: i32 = 12;
 const HLF_E: i32 = 6;
 const HLF_W: i32 = 26;
-const HLF_0: i32 = 59;
-const MODE_ASKMORE: i32 = 12288;
-const MODE_HITRETURN: i32 = 8193;
+pub(super) const HLF_0: i32 = 59;
+pub(super) const MODE_ASKMORE: i32 = 12288;
+pub(super) const MODE_HITRETURN: i32 = 8193;
 const MODE_CMDLINE: i32 = 8;
-const MODE_SETWSIZE: i32 = 16384;
-const MODE_EXTERNCMD: i32 = 20480;
-const K_ZINDEX_MESSAGES: i32 = 200;
-const OFF_WIN_MSGSEP: usize = 344;
-const OFF_WIN_LIST: usize = 948;
-const OFF_WIN_LCS_CHARS: usize = 200;
-const OFF_BUF_TS: usize = 10696;
-const OFF_BUF_VTS_ARRAY: usize = 10784;
+pub(super) const MODE_SETWSIZE: i32 = 16384;
+pub(super) const MODE_EXTERNCMD: i32 = 20480;
+pub(super) const K_ZINDEX_MESSAGES: i32 = 200;
+pub(super) const OFF_WIN_MSGSEP: usize = 344;
+pub(super) const OFF_WIN_LIST: usize = 948;
+pub(super) const OFF_WIN_LCS_CHARS: usize = 200;
+pub(super) const OFF_BUF_TS: usize = 10696;
+pub(super) const OFF_BUF_VTS_ARRAY: usize = 10784;
 const OFF_CMDMOD_FILTER_REGMATCH: usize = 24;
 const OFF_CMDMOD_FILTER_FORCE: usize = 200;
-const K_OPT_RDB_FLAG_NOTHROTTLE: u32 = 2;
+pub(super) const K_OPT_RDB_FLAG_NOTHROTTLE: u32 = 2;
 const K_OPT_BO_FLAG_SHELL: u32 = 65536;
-const K_OPT_BO_FLAG_MESS: u32 = 4096;
-const PAGER_KEYS: [i32; 7] = [-25195, -30059, -25707, -20587, -20075, -11517, -26365];
+pub(super) const K_OPT_BO_FLAG_MESS: u32 = 4096;
+pub(super) const PAGER_KEYS: [i32; 7] = [-25195, -30059, -25707, -20587, -20075, -11517, -26365];
 const IGNORED_KEYS: [i32; 12] = [
     -13821, -11773, -12029, -12541, -12797, -13309, -13565, -19965, -20221, -19453, -19709, -25853,
 ];
-const CLICK_KEYS: [i32; 5] = [-11517, -12285, -13053, -23037, -23805];
-const SHM_TRUNCALL: i32 = 84;
-const SHM_TRUNC: i32 = 116;
-const VV_STATUSMSG: i32 = 5;
-const VV_ERRMSG: i32 = 3;
-const VV_SCROLLSTART: i32 = 46;
+pub(super) const CLICK_KEYS: [i32; 5] = [-11517, -12285, -13053, -23037, -23805];
+pub(super) const SHM_TRUNCALL: i32 = 84;
+pub(super) const SHM_TRUNC: i32 = 116;
+pub(super) const VV_STATUSMSG: i32 = 5;
+pub(super) const VV_ERRMSG: i32 = 3;
+pub(super) const VV_SCROLLSTART: i32 = 46;
 const VV_WARNINGMSG: i32 = 4;
-const UPD_VALID: i32 = 10;
-const UPD_NOT_VALID: i32 = 40;
-const K_OPT_MOPT_FLAG_HIT_ENTER: i32 = 1;
-const K_OPT_MOPT_FLAG_WAIT: i32 = 2;
-const K_OPT_MOPT_FLAG_HISTORY: i32 = 4;
-const K_OPT_MOPT_FLAG_PROGRESS: i32 = 8;
-const FLUSH_MINIMAL: i32 = 0;
-const MB_MAXBYTES: i32 = 21;
-const DIALOG_RESULTS: [i32; 5] = [2, 3, 4, 5, 6];
+pub(super) const UPD_VALID: i32 = 10;
+pub(super) const UPD_NOT_VALID: i32 = 40;
+pub(super) const K_OPT_MOPT_FLAG_HIT_ENTER: i32 = 1;
+pub(super) const K_OPT_MOPT_FLAG_WAIT: i32 = 2;
+pub(super) const K_OPT_MOPT_FLAG_HISTORY: i32 = 4;
+pub(super) const K_OPT_MOPT_FLAG_PROGRESS: i32 = 8;
+pub(super) const FLUSH_MINIMAL: i32 = 0;
+pub(super) const MB_MAXBYTES: i32 = 21;
+pub(super) const DIALOG_RESULTS: [i32; 5] = [2, 3, 4, 5, 6];
+pub(super) const TRUNCATE_FLAGS: [i32; 2] = [SHM_TRUNCALL, SHM_TRUNC];
+pub(super) const REDRAW_KINDS: [i32; 2] = [UPD_VALID, UPD_NOT_VALID];
+pub(super) const POLICY_FLAGS: [i32; 4] = [
+    K_OPT_MOPT_FLAG_HIT_ENTER,
+    K_OPT_MOPT_FLAG_WAIT,
+    K_OPT_MOPT_FLAG_HISTORY,
+    K_OPT_MOPT_FLAG_PROGRESS,
+];
+pub(super) const LIST_OFFSETS: [usize; 4] = [
+    OFF_WIN_LIST,
+    OFF_WIN_LCS_CHARS,
+    OFF_BUF_TS,
+    OFF_BUF_VTS_ARRAY,
+];
+pub(super) const ABORT_INTERNAL: bool = false;
 const IOSIZE: usize = 1025;
-const MSG_BUF_LEN: usize = 480;
+pub(super) const MSG_BUF_LEN: usize = 480;
 const EVENT_PROGRESS: i32 = 88;
 const AUGROUP_ALL: i32 = -3;
 const K_OBJECT_TYPE_INTEGER: i32 = 2;
 const PROGRESS_TARGET_CMD: i32 = 0x01;
 
-#[repr(C)]
-struct Event {
-    handler: unsafe extern "C-unwind" fn(*mut *mut c_void),
-    argv: [*mut c_void; 10],
-}
-
 // Exported global previously defined in `message.c`.
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static mut msg_hist_last: *mut History = ptr::null_mut();
 
 // File-static state previously defined in `message.c`.
@@ -125,200 +133,100 @@ static mut MESSAGE_SOURCE_RECURSIVE: bool = false;
 static mut MESSAGE_ERROR_BUFFER: [u8; IOSIZE] = [0; IOSIZE];
 static mut MESSAGE_MULTILINE_BUFFER: [u8; 8192] = [0; 8192];
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_mouse_jump_host: crate::cursor::mouse::jump::Host;
-    static reovim_allocation_host: AllocationHost;
-    static reovim_key_host: crate::keycodes::KeyHost;
-    static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_text_host: crate::value::expression::text::TextHost;
-    static reovim_option_host: crate::options::OptionHost;
-    static reovim_ui_host: crate::ui::UiHost;
-    static reovim_register_host: crate::input::register::RegisterHost;
-    static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
-    static reovim_value_control_host: crate::value::control::ControlHost;
-    static reovim_grid_host: crate::grid::controller::Host;
-    static reovim_compositor_host: crate::compositor::CompositorHost;
-    static reovim_highlight_group_boundary_host: crate::highlight_group::boundary::BoundaryHost;
-    static reovim_prompt_input_host: crate::input::prompt::PromptHost;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    static reovim_screen_host: crate::screen::ScreenHost;
-    static reovim_quit_host: crate::command::lifecycle::LifecycleHost;
-    static reovim_ex_pending_host: crate::ex_eval::pending::PendingHost;
-    static reovim_var_runtime_host: crate::value::expression::evaluator::vars::VarRuntimeHost;
-    static reovim_format_host: crate::format::output::FormatHost;
+use crate::autocmd::dispatch::direct::has_event;
+use crate::autocmd::retired::apply_autocmds_group;
+use crate::environment::home::home_replace_save_c;
+use crate::event::loop_state::entry_loop_schedule_deferred;
+use crate::event::multiqueue::{Event, entry_multiqueue_process_events};
+pub(super) use crate::ffi::libc_ext::{fclose, fputs};
+pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
+use crate::foundations::garray_retired::reovim_array_host;
+#[cfg(not(test))]
+use crate::foundations::memory_retired::reovim_allocation_host;
+#[cfg(not(test))]
+use crate::grapheme::utf8proc_grapheme_break_stateful;
+use crate::keycodes::retired::reovim_key_host;
+use crate::options::retired::REOVIM_OPTION_HOST;
+pub(super) use crate::os_time::entry_os_delay as os_delay;
+use crate::startup::globals_retired::{
+    Columns, IObuff, Rows, State, called_emsg, capture_ga, clear_cmdline, cmd_silent, cmdline_row,
+    cmdline_was_last_drawn, cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, do_redraw,
+    dy_flags, e_invarg, embedded_mode, emsg_assert_fails_context, emsg_assert_fails_lnum,
+    emsg_assert_fails_msg, emsg_noredir, emsg_off, emsg_on_display, emsg_severe, emsg_silent,
+    emsg_skip, ex_exitval, exiting, exmode_active, global_busy, got_int, headless_mode,
+    in_assert_fails, info_message, keep_msg, keep_msg_hl_id, lines_left, main_loop, mode_displayed,
+    msg_buf, msg_col, msg_did_scroll, msg_didany, msg_didout, msg_ext_overwrite,
+    msg_ext_skip_flush, msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos, msg_grid_scroll_discount,
+    msg_hist_off, msg_no_more, msg_nowait, msg_row, msg_scroll, msg_scrolled,
+    msg_scrolled_at_flush, msg_scrolled_ign, msg_silent, need_check_timestamps, need_clr_eos,
+    need_fileinfo, need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb,
+    p_mopt, p_more, p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off,
+    redir_reg, redir_vname, redraw_cmdline, redrawing_cmdline, resize_events, sc_col, silent_mode,
+    skip_redraw,
+};
+pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
+pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
+pub(super) use crate::upcalls_l6_ui::{
+    reovim_upcall_l6u_c_grid_destroy as ui_call_grid_destroy,
+    reovim_upcall_l6u_c_msg_history_show as ui_call_msg_history_show,
+    reovim_upcall_l6u_c_msg_set_pos as ui_call_msg_set_pos,
+    reovim_upcall_l6u_c_msg_show as ui_call_msg_show,
+    reovim_upcall_l6u_c_msg_showmode as ui_call_msg_showmode,
+};
+use crate::value::abi_types::exestack;
+use crate::value::mbyte::retired::{reovim_mb_unescape_buffer, reovim_mbyte_host};
+use crate::value::typval_retired::reovim_value_control_host;
 
-    static mut reovim_mb_unescape_buffer: [u8; 6];
-    static mut msg_hist_off: bool;
-    static mut msg_silent: i32;
-    static p_vfile: *const u8;
-    static mut msg_ext_skip_verbose: bool;
-    static mut msg_scroll: i32;
-    static mut cmdline_row: i32;
-    static mut msg_row: i32;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-    static dy_flags: u32;
-    static mut got_int: bool;
-    static mut msg_col: i32;
-    static Columns: i32;
-    static mut clear_cmdline: bool;
-    static mut mode_displayed: bool;
-    static mut msg_ext_skip_flush: bool;
-    static mut msg_ext_overwrite: bool;
-    static mut msg_scrolled: i32;
-    static p_ch: i64;
-    static mut msg_scrolled_ign: bool;
-    static mut need_wait_return: bool;
-    static mut msg_didany: bool;
-    static embedded_mode: bool;
-    static headless_mode: bool;
-    static default_grid: crate::compositor::Grid;
-    static mut cmdline_was_last_drawn: bool;
-    static mut need_fileinfo: bool;
-    static mut redir_off: bool;
-    static redir_fd: *mut c_void;
-    static redir_reg: i32;
-    static redir_vname: bool;
-    static capture_ga: *mut GArray;
-    static mut on_print: crate::value::Callback;
-    static silent_mode: bool;
-    static p_verbose: i64;
-    static info_message: bool;
-    #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
-    static stdout: *mut c_void;
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    static stderr: *mut c_void;
-    static mut msg_didout: bool;
-    static mut msg_grid_adj: crate::grid::controller::View;
-    static mut msg_grid_pos: i32;
-    static mut msg_scrolled_at_flush: i32;
-    static mut msg_grid_scroll_discount: i32;
-    static Rows: i32;
-    static mut State: i32;
-    static mut redraw_cmdline: bool;
-    static cmdmsg_rl: bool;
-    static mut msg_did_scroll: bool;
-    static rdb_flags: u32;
-    static mut did_wait_return: bool;
-    static redrawing_cmdline: bool;
-    static mut p_more: i32;
-    static msg_no_more: bool;
-    static mut lines_left: i32;
-    static exmode_active: bool;
-    static mut quit_more: bool;
-    static sc_col: i32;
-    static mut keep_msg: *mut u8;
-    static mut keep_msg_hl_id: i32;
-    static mut skip_redraw: bool;
-    static resize_events: *mut c_void;
-    static mut need_clr_eos: bool;
-    static exiting: bool;
-    static mut emsg_on_display: bool;
-    static emsg_silent: i32;
-    static in_assert_fails: bool;
-    static nvim_testing: bool;
-    static mut global_busy: i32;
-    static need_check_timestamps: bool;
-    static mut do_redraw: bool;
-    static exestack: GArray;
-    static emsg_off: i32;
-    static emsg_skip: i32;
-    static p_debug: *const u8;
-    static mut called_emsg: i32;
-    static mut emsg_severe: bool;
-    static mut did_emsg: i32;
-    static mut emsg_assert_fails_msg: *mut u8;
-    static mut emsg_assert_fails_lnum: i64;
-    static mut emsg_assert_fails_context: *mut u8;
-    static emsg_noredir: bool;
-    static mut ex_exitval: i32;
-    static mut cmd_silent: bool;
-    static p_eb: i32;
-    static mut msg_nowait: bool;
-    static mut cmdmod: [u8; 248];
-    static p_mopt: *mut u8;
-    static mut IObuff: [u8; IOSIZE];
-    static mut msg_buf: [u8; MSG_BUF_LEN];
-    static p_report: i64;
-    static mut main_loop: c_void;
-    static e_notopen: u8;
-    static e_invarg: u8;
-    static e_intern2: u8;
+pub use crate::ffi::libc_ext::fputc;
+use crate::ffi::libc_ext::{stderr, stdout};
 
-    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    fn reovim_api_direct_api_free_array(array: ApiArray);
-    fn os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
-    fn fclose(stream: *mut c_void) -> c_int;
-    fn fputs(s: *const u8, stream: *mut c_void) -> c_int;
-    fn fputc(c: c_int, stream: *mut c_void) -> c_int;
-    fn loop_schedule_deferred(loop_: *mut c_void, event: Event);
-    fn has_event(event: i32) -> bool;
+pub(super) unsafe fn reovim_api_direct_api_free_array(array: ApiArray) {
+    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(array) }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn ui_call_msg_show(
-        kind: ApiString,
-        content: ApiArray,
-        replace_last: bool,
-        history: bool,
-        append: bool,
-        id: ApiObject,
-        trigger: ApiString,
-    );
-    fn ui_call_msg_showmode(content: ApiArray);
-    fn ui_call_msg_set_pos(
-        grid: i64,
-        row: i64,
-        scrolled: bool,
-        sep_char: ApiString,
-        zindex: i64,
-        compindex: i64,
-    );
-    fn ui_call_grid_destroy(grid: i64);
-    fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool);
-    fn multiqueue_process_events(queue: *mut c_void);
-    fn os_delay(ms: u64, ignoreinput: bool);
-    fn check_timestamps(focus: i32) -> i32;
-    fn estack_sfile(which: i32) -> *mut u8;
-    fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8;
-    fn apply_autocmds_group(
-        event: i32,
-        fname: *const u8,
-        fname_io: *const u8,
-        force: bool,
-        group: i32,
-        buf: *mut c_void,
-        eap: *mut c_void,
-        data: *mut ApiObject,
-    ) -> bool;
-    fn reovim_api_indirect_reovim_message_echo(chunks: ApiArray, id: *const u8, status: *const u8);
+pub(super) unsafe fn reovim_api_indirect_reovim_message_echo(
+    chunks: ApiArray,
+    id: *const u8,
+    status: *const u8,
+) {
+    unsafe {
+        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(
+            chunks, id, status,
+        )
+    }
 }
 
-unsafe extern "C-unwind" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
+pub(super) unsafe fn multiqueue_process_events(queue: *mut c_void) {
+    unsafe { entry_multiqueue_process_events(queue.cast()) }
+}
+
+pub(super) unsafe fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8 {
+    unsafe { home_replace_save_c(buf.cast(), src) }
+}
+
+unsafe extern "C" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
     unsafe { super::reovim_msg_semsg_event(argv, &raw const reovim_message_core_host) }
 }
 
-unsafe extern "C-unwind" fn msg_semsg_multiline_event_handler(argv: *mut *mut c_void) {
+unsafe extern "C" fn msg_semsg_multiline_event_handler(argv: *mut *mut c_void) {
     unsafe { super::reovim_msg_semsg_multiline_event(argv, &raw const reovim_message_core_host) }
 }
 
-unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, multiline: bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_message_schedule(text: *mut u8, multiline: bool) {
     let mut argv = [ptr::null_mut(); 10];
     argv[0] = text.cast();
     let event = Event {
-        handler: if multiline {
+        handler: Some(if multiline {
             msg_semsg_multiline_event_handler
         } else {
             msg_semsg_event_handler
-        },
+        }),
         argv,
     };
-    unsafe { loop_schedule_deferred(&raw mut main_loop, event) }
+    unsafe { entry_loop_schedule_deferred((&raw mut main_loop).cast(), event) }
 }
 
-unsafe extern "C" fn reovim_message_plural(
+pub(super) unsafe extern "C" fn reovim_message_plural(
     one: *const u8,
     many: *const u8,
     count: i32,
@@ -326,16 +234,19 @@ unsafe extern "C" fn reovim_message_plural(
     if count == 1 { one } else { many }
 }
 
-unsafe extern "C" fn reovim_message_has_progress() -> bool {
+pub(super) unsafe extern "C" fn reovim_message_has_progress() -> bool {
     unsafe { has_event(EVENT_PROGRESS) }
 }
 
-unsafe extern "C-unwind" fn reovim_message_progress_event(source: *const u8, data: *mut ApiObject) {
+pub(super) unsafe extern "C-unwind" fn reovim_message_progress_event(
+    source: *const u8,
+    data: *mut ApiObject,
+) {
     unsafe {
         let _ = apply_autocmds_group(
             EVENT_PROGRESS,
-            source,
-            ptr::null(),
+            source.cast_mut(),
+            ptr::null_mut(),
             true,
             AUGROUP_ALL,
             ptr::null_mut(),
@@ -345,7 +256,7 @@ unsafe extern "C-unwind" fn reovim_message_progress_event(source: *const u8, dat
     }
 }
 
-unsafe extern "C-unwind" fn reovim_message_error_log(
+pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
     silent: bool,
     text: *const u8,
     name: *const u8,
@@ -378,10 +289,10 @@ unsafe extern "C-unwind" fn reovim_message_error_log(
     }
 }
 
-unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
+pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
     if cfg!(debug_assertions) {
         unsafe {
-            let suffix = if nvim_testing {
+            let suffix = if *((&raw const nvim_testing).cast::<bool>()) {
                 " (skipped by NVIM_TEST)"
             } else {
                 ""
@@ -398,252 +309,679 @@ unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
     }
 }
 
-unsafe impl Sync for Host {}
+impl Host {
+    #[cfg(not(test))]
+    #[inline(always)]
+    pub fn allocation(&self) -> *const crate::allocation::AllocationHost {
+        &raw const reovim_allocation_host
+    }
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const crate::allocation::AllocationHost {
+        static TEST_ALLOC: crate::allocation::AllocationHost = crate::allocation::AllocationHost(0);
+        &raw const TEST_ALLOC
+    }
+    #[inline(always)]
+    pub(crate) fn first(&self) -> *mut *mut History {
+        &raw mut MSG_HIST_FIRST
+    }
+    #[inline(always)]
+    pub(crate) fn last(&self) -> *mut *mut History {
+        &raw mut msg_hist_last
+    }
+    #[inline(always)]
+    pub(crate) fn temporary(&self) -> *mut *mut History {
+        &raw mut MSG_HIST_TEMP
+    }
+    #[inline(always)]
+    pub(crate) fn length(&self) -> *mut i32 {
+        &raw mut MSG_HIST_LEN
+    }
+    #[inline(always)]
+    pub(crate) fn maximum(&self) -> *mut i32 {
+        &raw mut MSG_HIST_MAX
+    }
+    #[inline(always)]
+    pub(crate) fn clear_temporary(&self) -> *mut bool {
+        &raw mut DO_CLEAR_HIST_TEMP
+    }
+    #[inline(always)]
+    pub fn history_off(&self) -> *mut bool {
+        (&raw mut msg_hist_off).cast()
+    }
+    #[inline(always)]
+    pub fn silent(&self) -> *mut i32 {
+        (&raw mut msg_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn kind(&self) -> *mut *const u8 {
+        &raw mut MSG_EXT_KIND
+    }
+    #[inline(always)]
+    pub(crate) fn append(&self) -> *mut bool {
+        &raw mut MSG_EXT_APPEND
+    }
+    #[inline(always)]
+    pub(crate) fn history_added(&self) -> *mut bool {
+        &raw mut MSG_EXT_HISTORY
+    }
+    #[inline(always)]
+    pub(crate) fn scroll_last(&self) -> *mut *mut Scroll {
+        &raw mut LAST_MSGCHUNK
+    }
+    #[inline(always)]
+    pub(crate) fn scroll_clear(&self) -> *mut i32 {
+        &raw mut DO_CLEAR_SB_TEXT
+    }
+    #[inline(always)]
+    pub fn keys(&self) -> *const crate::keycodes::KeyHost {
+        &raw const reovim_key_host
+    }
+    #[inline(always)]
+    pub fn arrays(&self) -> *const crate::garray::ArrayHost {
+        &raw const reovim_array_host
+    }
+    #[inline(always)]
+    pub(crate) fn special_buffer(&self) -> *mut u8 {
+        (&raw mut MESSAGE_SPECIAL_BUFFER).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn unescape_buffer(&self) -> *mut u8 {
+        (&raw mut reovim_mb_unescape_buffer).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn trigger(&self) -> *mut *const u8 {
+        &raw mut MSG_EXT_TRIGGER
+    }
+    #[inline(always)]
+    pub(crate) fn redirection_column(&self) -> *mut i32 {
+        &raw mut REDIR_COL
+    }
+    #[inline(always)]
+    pub(crate) fn verbose_file(&self) -> *const *const u8 {
+        // SAFETY: returns `&p_vfile`, a process-lifetime static in reovim-options.
+        unsafe { crate::upcalls_options::reovim_upcall_opt_p_vfile_ptr() }
+            .cast_const()
+            .cast()
+    }
+    #[inline(always)]
+    pub(crate) fn previous_verbose_kind(&self) -> *mut *const u8 {
+        &raw mut PRE_VERBOSE_KIND
+    }
+    #[inline(always)]
+    pub(crate) fn verbose_kind(&self) -> *const *const u8 {
+        &raw const VERBOSE_KIND_PTR
+    }
+    #[inline(always)]
+    pub(crate) fn skip_verbose(&self) -> *mut bool {
+        (&raw mut msg_ext_skip_verbose).cast()
+    }
+    #[inline(always)]
+    pub fn scroll(&self) -> *mut i32 {
+        (&raw mut msg_scroll).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_row(&self) -> *mut i32 {
+        (&raw mut cmdline_row).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_row(&self) -> *mut i32 {
+        (&raw mut msg_row).cast()
+    }
+    #[inline(always)]
+    pub fn options(&self) -> *const crate::options::OptionHost {
+        (&raw const REOVIM_OPTION_HOST).cast()
+    }
+    #[cfg(not(test))]
+    #[inline(always)]
+    pub fn breaks(&self) -> crate::grapheme::Break {
+        utf8proc_grapheme_break_stateful
+    }
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) fn breaks(&self) -> crate::grapheme::Break {
+        unsafe extern "C" fn test_breaks(_a: i32, _b: i32, _state: *mut i32) -> bool {
+            true
+        }
+        test_breaks
+    }
+    #[inline(always)]
+    pub fn arabic(&self) -> *const i32 {
+        (&raw const p_arshape).cast()
+    }
+    #[inline(always)]
+    pub fn bidi(&self) -> *const i32 {
+        (&raw const p_tbidi).cast()
+    }
+    #[inline(always)]
+    pub fn display_flags(&self) -> *const u32 {
+        (&raw const dy_flags).cast()
+    }
+    #[inline(always)]
+    pub fn uhex_mask(&self) -> u32 {
+        K_OPT_DY_FLAG_UHEX
+    }
+    #[inline(always)]
+    pub fn interrupt(&self) -> *mut bool {
+        (&raw mut got_int).cast()
+    }
+    #[inline(always)]
+    pub fn column(&self) -> *mut i32 {
+        (&raw mut msg_col).cast()
+    }
+    #[inline(always)]
+    pub fn columns(&self) -> *const i32 {
+        (&raw const Columns).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn clear_command(&self) -> *mut bool {
+        (&raw mut clear_cmdline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mode_displayed(&self) -> *mut bool {
+        (&raw mut mode_displayed).cast()
+    }
+    #[inline(always)]
+    pub fn ui_ext(&self) -> *mut bool {
+        // SAFETY: Link-time L6 ui downcall returning singleton ui_ext flag pointer.
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_ext() }
+    }
+    #[inline(always)]
+    pub(crate) fn ui_count(&self) -> *mut usize {
+        // SAFETY: Link-time L6 ui downcall returning singleton ui_count pointer.
+        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_count() }
+    }
+    #[inline(always)]
+    pub(crate) fn highlights(&self) -> [i32; 2] {
+        [HLF_8, HLF_T]
+    }
+    #[inline(always)]
+    pub(crate) fn chunks(&self) -> *mut *mut crate::script::api_object::ApiArray {
+        &raw mut MSG_EXT_CHUNKS
+    }
+    #[inline(always)]
+    pub(crate) fn last_chunk(&self) -> *mut crate::garray::GArray {
+        &raw mut MSG_EXT_LAST_CHUNK
+    }
+    #[inline(always)]
+    pub(crate) fn last_attribute(&self) -> *mut i32 {
+        &raw mut MSG_EXT_LAST_ATTR
+    }
+    #[inline(always)]
+    pub(crate) fn last_highlight(&self) -> *mut i32 {
+        &raw mut MSG_EXT_LAST_HL_ID
+    }
+    #[inline(always)]
+    pub(crate) fn skip_flush(&self) -> *mut bool {
+        (&raw mut msg_ext_skip_flush).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn overwrite(&self) -> *mut bool {
+        (&raw mut msg_ext_overwrite).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_id(&self) -> *mut crate::script::api_object::ApiObject {
+        &raw mut MSG_EXT_ID
+    }
+    #[inline(always)]
+    pub(crate) fn next_id(&self) -> *mut i64 {
+        &raw mut MSG_ID_NEXT
+    }
+    #[inline(always)]
+    pub(crate) fn showmode_clear(&self) -> *mut bool {
+        &raw mut MESSAGE_SHOWMODE_CLEAR
+    }
+    #[inline(always)]
+    pub fn scrolled(&self) -> *mut i32 {
+        (&raw mut msg_scrolled).cast()
+    }
+    #[inline(always)]
+    pub fn command_height(&self) -> *const i64 {
+        (&raw const p_ch).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn scrolled_ignore(&self) -> *mut bool {
+        (&raw mut msg_scrolled_ign).cast()
+    }
+    #[inline(always)]
+    pub fn wait_return(&self) -> *mut bool {
+        (&raw mut need_wait_return).cast()
+    }
+    #[inline(always)]
+    pub fn did_any(&self) -> *mut bool {
+        (&raw mut msg_didany).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn embedded(&self) -> *const bool {
+        (&raw const embedded_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn headless(&self) -> *const bool {
+        (&raw const headless_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn default_grid(&self) -> *const crate::value::abi_types::ScreenGrid {
+        (&raw const default_grid).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_drawn(&self) -> *mut bool {
+        (&raw mut cmdline_was_last_drawn).cast()
+    }
+    #[inline(always)]
+    pub fn file_info(&self) -> *mut bool {
+        (&raw mut need_fileinfo).cast()
+    }
+    #[inline(always)]
+    pub fn redirect_off(&self) -> *mut bool {
+        (&raw mut redir_off).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redirect_file(&self) -> *const *mut c_void {
+        (&raw const redir_fd).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redirect_register(&self) -> *const i32 {
+        (&raw const redir_reg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redirect_variable(&self) -> *const bool {
+        (&raw const redir_vname).cast()
+    }
+    #[inline(always)]
+    pub fn capture(&self) -> *const *mut crate::garray::GArray {
+        (&raw const capture_ga).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn verbose_stream(&self) -> *mut *mut c_void {
+        &raw mut VERBOSE_FD
+    }
+    #[inline(always)]
+    pub(crate) fn verbose_opened(&self) -> *mut bool {
+        &raw mut VERBOSE_DID_OPEN
+    }
+    #[inline(always)]
+    pub fn value_control(&self) -> *const crate::value::control::ControlHost {
+        &raw const reovim_value_control_host
+    }
+    #[inline(always)]
+    pub(crate) fn print_callback(&self) -> *mut crate::value::Callback {
+        (&raw mut on_print).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn silent_mode(&self) -> *const bool {
+        (&raw const silent_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn verbose_level(&self) -> *const i64 {
+        (&raw const p_verbose).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn information(&self) -> *const bool {
+        (&raw const info_message).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn standard_out(&self) -> *const *mut c_void {
+        &raw const stdout
+    }
+    #[inline(always)]
+    pub(crate) fn standard_error(&self) -> *const *mut c_void {
+        &raw const stderr
+    }
+    #[inline(always)]
+    pub fn did_out(&self) -> *mut bool {
+        (&raw mut msg_didout).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_grid(&self) -> *mut crate::value::abi_types::ScreenGrid {
+        (&raw mut crate::startup::globals_retired::msg_grid).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn default_hl(&self) -> *mut *mut i32 {
+        (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn full_screen(&self) -> *const bool {
+        (&raw const crate::startup::globals_retired::full_screen).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn windows(&self) -> *const crate::value::window::WindowHost {
+        (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
+    }
+    #[inline(always)]
+    pub fn view(&self) -> *mut crate::value::abi_types::GridView {
+        (&raw mut msg_grid_adj).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn position(&self) -> *mut i32 {
+        (&raw mut msg_grid_pos).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn position_flushed(&self) -> *mut i32 {
+        &raw mut MSG_GRID_POS_AT_FLUSH
+    }
+    #[inline(always)]
+    pub(crate) fn scrolled_flushed(&self) -> *mut i32 {
+        (&raw mut msg_scrolled_at_flush).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn scroll_discount(&self) -> *mut i32 {
+        (&raw mut msg_grid_scroll_discount).cast()
+    }
+    #[inline(always)]
+    pub fn rows(&self) -> *const i32 {
+        (&raw const Rows).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn state(&self) -> *mut i32 {
+        (&raw mut State).cast()
+    }
+    #[inline(always)]
+    pub fn redraw_command(&self) -> *mut bool {
+        (&raw mut redraw_cmdline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_rightleft(&self) -> *const bool {
+        (&raw const cmdmsg_rl).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_scroll(&self) -> *mut bool {
+        (&raw mut msg_did_scroll).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_flags(&self) -> *const u32 {
+        (&raw const rdb_flags).cast()
+    }
+
+    #[inline(always)]
+    pub fn did_wait(&self) -> *mut bool {
+        (&raw mut did_wait_return).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redrawing_command(&self) -> *const bool {
+        (&raw const redrawing_cmdline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn more(&self) -> *mut i32 {
+        (&raw mut p_more).cast()
+    }
+    #[inline(always)]
+    pub fn no_more(&self) -> *const bool {
+        (&raw const msg_no_more).cast()
+    }
+    #[inline(always)]
+    pub fn lines_left(&self) -> *mut i32 {
+        (&raw mut lines_left).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn exmode(&self) -> *const bool {
+        (&raw const exmode_active).cast()
+    }
+    #[inline(always)]
+    pub fn quit_more(&self) -> *mut bool {
+        (&raw mut quit_more).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn confirm_buttons(&self) -> *mut *mut u8 {
+        &raw mut CONFIRM_BUTTONS
+    }
+    #[inline(always)]
+    pub fn ruler_column(&self) -> *const i32 {
+        (&raw const sc_col).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn shell_bell(&self) -> u32 {
+        K_OPT_BO_FLAG_SHELL
+    }
+    #[inline(always)]
+    pub fn kept(&self) -> *mut *mut u8 {
+        (&raw mut keep_msg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn kept_more(&self) -> *mut bool {
+        &raw mut KEEP_MSG_MORE
+    }
+    #[inline(always)]
+    pub fn kept_highlight(&self) -> *mut i32 {
+        (&raw mut keep_msg_hl_id).cast()
+    }
+    #[inline(always)]
+    pub(crate) unsafe fn set_mouse(&self) {
+        // SAFETY: L6 UI cursor shape and mouse state update via link-time upcalls.
+        unsafe {
+            crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+            crate::upcalls_l6_ui::reovim_upcall_l6u_check_mouse();
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn pager_entered(&self) -> *mut bool {
+        &raw mut MESSAGE_MORE_ENTERED
+    }
+    #[inline(always)]
+    pub(crate) fn confirm_used(&self) -> *mut i32 {
+        &raw mut CONFIRM_MSG_USED
+    }
+    #[inline(always)]
+    pub fn skip_redraw(&self) -> *mut bool {
+        (&raw mut skip_redraw).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn resize_events(&self) -> *const *mut c_void {
+        (&raw const resize_events).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn need_clear(&self) -> *mut bool {
+        (&raw mut need_clr_eos).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn exiting(&self) -> *const bool {
+        (&raw const exiting).cast()
+    }
+    #[inline(always)]
+    pub fn error_displayed(&self) -> *mut bool {
+        (&raw mut emsg_on_display).cast()
+    }
+    #[inline(always)]
+    pub fn error_silent(&self) -> *const i32 {
+        (&raw const emsg_silent).cast()
+    }
+    #[inline(always)]
+    pub fn assert_fails(&self) -> *const bool {
+        (&raw const in_assert_fails).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn testing(&self) -> *const bool {
+        (&raw const nvim_testing).cast()
+    }
+    #[inline(always)]
+    pub fn command_mode(&self) -> i32 {
+        MODE_CMDLINE
+    }
+    #[inline(always)]
+    pub fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
+        &raw const reovim_mbyte_host
+    }
+    #[inline(always)]
+    pub(crate) fn multihl(&self) -> *mut i32 {
+        &raw mut IS_MULTIHL
+    }
+    #[inline(always)]
+    pub(crate) fn message_entered(&self) -> *mut i32 {
+        &raw mut MESSAGE_KEEP_ENTERED
+    }
+    #[inline(always)]
+    pub(crate) fn message_flags(&self) -> *mut i32 {
+        &raw mut MSG_FLAGS
+    }
+    #[inline(always)]
+    pub(crate) fn message_wait(&self) -> *mut i32 {
+        &raw mut MSG_WAIT
+    }
+    #[inline(always)]
+    pub fn global_busy(&self) -> *mut i32 {
+        (&raw mut global_busy).cast()
+    }
+    #[inline(always)]
+    pub fn need_timestamps(&self) -> *const bool {
+        (&raw const need_check_timestamps).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ignored_keys(&self) -> [i32; 12] {
+        IGNORED_KEYS
+    }
+    #[inline(always)]
+    pub fn do_redraw(&self) -> *mut bool {
+        (&raw mut do_redraw).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn last_source(&self) -> *mut *mut u8 {
+        &raw mut LAST_SOURCING_NAME
+    }
+    #[inline(always)]
+    pub(crate) fn last_source_line(&self) -> *mut i32 {
+        &raw mut LAST_SOURCING_LNUM
+    }
+    #[inline(always)]
+    pub(crate) fn source_stack(&self) -> *const crate::garray::GArray {
+        &raw const exestack
+    }
+    #[inline(always)]
+    pub(crate) fn source_recursive(&self) -> *mut bool {
+        &raw mut MESSAGE_SOURCE_RECURSIVE
+    }
+    #[inline(always)]
+    pub(crate) fn error_off(&self) -> *const i32 {
+        (&raw const emsg_off).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn error_skip(&self) -> *const i32 {
+        (&raw const emsg_skip).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn debug_option(&self) -> *const *const u8 {
+        (&raw const p_debug).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn called_error(&self) -> *mut i32 {
+        (&raw mut called_emsg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn severe_error(&self) -> *mut bool {
+        (&raw mut emsg_severe).cast()
+    }
+    #[inline(always)]
+    pub fn did_error(&self) -> *mut i32 {
+        (&raw mut did_emsg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn assert_message(&self) -> *mut *mut u8 {
+        (&raw mut emsg_assert_fails_msg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn assert_line(&self) -> *mut i64 {
+        (&raw mut emsg_assert_fails_lnum).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn assert_context(&self) -> *mut *mut u8 {
+        (&raw mut emsg_assert_fails_context).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn error_no_redirect(&self) -> *const bool {
+        (&raw const emsg_noredir).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn exit_value(&self) -> *mut i32 {
+        (&raw mut ex_exitval).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_silent(&self) -> *mut bool {
+        (&raw mut cmd_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn error_bell(&self) -> *const i32 {
+        (&raw const p_eb).cast()
+    }
+    #[inline(always)]
+    pub fn nowait(&self) -> *mut bool {
+        (&raw mut msg_nowait).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn error_highlight(&self) -> i32 {
+        HLF_E
+    }
+    #[inline(always)]
+    pub(crate) fn filter_match(&self) -> *mut crate::value::abi_types::Match {
+        unsafe {
+            (&raw mut cmdmod)
+                .cast::<u8>()
+                .add(OFF_CMDMOD_FILTER_REGMATCH)
+                .cast()
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn filter_force(&self) -> *const bool {
+        unsafe {
+            (&raw const cmdmod)
+                .cast::<u8>()
+                .add(OFF_CMDMOD_FILTER_FORCE)
+                .cast()
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn progress_target(&self) -> *mut i32 {
+        &raw mut PROGRESS_MSG_TARGET
+    }
+    #[inline(always)]
+    pub(crate) fn messages_option(&self) -> *const *mut u8 {
+        (&raw const p_mopt).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_argument(&self) -> *const u8 {
+        (&raw const e_invarg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn confirm_text(&self) -> *mut *mut u8 {
+        &raw mut CONFIRM_MSG
+    }
+    #[inline(always)]
+    pub(crate) fn warning_index(&self) -> i32 {
+        VV_WARNINGMSG
+    }
+    #[inline(always)]
+    pub fn warning_highlight(&self) -> i32 {
+        HLF_W
+    }
+    #[inline(always)]
+    pub fn io_buffer(&self) -> *mut u8 {
+        (&raw mut IObuff).cast()
+    }
+    #[inline(always)]
+    pub fn io_capacity(&self) -> usize {
+        IOSIZE
+    }
+    #[inline(always)]
+    pub fn error_buffer(&self) -> *mut u8 {
+        (&raw mut MESSAGE_ERROR_BUFFER).cast()
+    }
+    #[inline(always)]
+    pub fn multiline_buffer(&self) -> *mut u8 {
+        (&raw mut MESSAGE_MULTILINE_BUFFER).cast()
+    }
+    #[inline(always)]
+    pub fn multiline_capacity(&self) -> usize {
+        8192
+    }
+    #[inline(always)]
+    pub(crate) fn line_buffer(&self) -> *mut u8 {
+        (&raw mut msg_buf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn report(&self) -> *const i64 {
+        (&raw const p_report).cast()
+    }
+}
 
 #[unsafe(no_mangle)]
-pub static reovim_message_core_host: Host = Host {
-    jump_owner: &raw const reovim_mouse_jump_host,
-    allocation: &raw const reovim_allocation_host,
-    first: &raw mut MSG_HIST_FIRST,
-    last: &raw mut msg_hist_last,
-    temporary: &raw mut MSG_HIST_TEMP,
-    length: &raw mut MSG_HIST_LEN,
-    maximum: &raw mut MSG_HIST_MAX,
-    clear_temporary: &raw mut DO_CLEAR_HIST_TEMP,
-    history_off: &raw mut msg_hist_off,
-    silent: &raw mut msg_silent,
-    kind: &raw mut MSG_EXT_KIND,
-    append: &raw mut MSG_EXT_APPEND,
-    history_added: &raw mut MSG_EXT_HISTORY,
-    scroll_last: &raw mut LAST_MSGCHUNK,
-    scroll_clear: &raw mut DO_CLEAR_SB_TEXT,
-    keys: &raw const reovim_key_host,
-    arrays: &raw const reovim_array_host,
-    special_buffer: (&raw mut MESSAGE_SPECIAL_BUFFER).cast(),
-    unescape_buffer: (&raw mut reovim_mb_unescape_buffer).cast(),
-    trigger: &raw mut MSG_EXT_TRIGGER,
-    redirection_column: &raw mut REDIR_COL,
-    verbose_file: &raw const p_vfile,
-    previous_verbose_kind: &raw mut PRE_VERBOSE_KIND,
-    verbose_kind: &raw const VERBOSE_KIND_PTR,
-    verbose_label: c"verbose".as_ptr().cast(),
-    skip_verbose: &raw mut msg_ext_skip_verbose,
-    scroll: &raw mut msg_scroll,
-    command_row: &raw mut cmdline_row,
-    message_row: &raw mut msg_row,
-    text: &raw const reovim_text_host,
-    options: &raw const reovim_option_host,
-    breaks: utf8proc_grapheme_break_stateful,
-    arabic: &raw const p_arshape,
-    bidi: &raw const p_tbidi,
-    display_flags: &raw const dy_flags,
-    uhex_mask: K_OPT_DY_FLAG_UHEX,
-    interrupt: &raw mut got_int,
-    column: &raw mut msg_col,
-    columns: &raw const Columns,
-    clear_command: &raw mut clear_cmdline,
-    mode_displayed: &raw mut mode_displayed,
-    ui: &raw const reovim_ui_host,
-    highlights: [HLF_8, HLF_T],
-    chunks: &raw mut MSG_EXT_CHUNKS,
-    last_chunk: &raw mut MSG_EXT_LAST_CHUNK,
-    last_attribute: &raw mut MSG_EXT_LAST_ATTR,
-    last_highlight: &raw mut MSG_EXT_LAST_HL_ID,
-    skip_flush: &raw mut msg_ext_skip_flush,
-    overwrite: &raw mut msg_ext_overwrite,
-    message_id: &raw mut MSG_EXT_ID,
-    next_id: &raw mut MSG_ID_NEXT,
-    showmode_clear: &raw mut MESSAGE_SHOWMODE_CLEAR,
-    show: ui_call_msg_show,
-    showmode: ui_call_msg_showmode,
-    free_array: reovim_api_direct_api_free_array,
-    scrolled: &raw mut msg_scrolled,
-    command_height: &raw const p_ch,
-    scrolled_ignore: &raw mut msg_scrolled_ign,
-    wait_return: &raw mut need_wait_return,
-    did_any: &raw mut msg_didany,
-    embedded: &raw const embedded_mode,
-    headless: &raw const headless_mode,
-    default_grid: &raw const default_grid,
-    command_drawn: &raw mut cmdline_was_last_drawn,
-    file_info: &raw mut need_fileinfo,
-    redirect_off: &raw mut redir_off,
-    redirect_file: &raw const redir_fd,
-    redirect_register: &raw const redir_reg,
-    redirect_variable: &raw const redir_vname,
-    capture: &raw const capture_ga,
-    verbose_stream: &raw mut VERBOSE_FD,
-    verbose_opened: &raw mut VERBOSE_DID_OPEN,
-    file_open: os_fopen,
-    file_close: fclose,
-    file_text: fputs,
-    file_byte: fputc,
-    file_error_format: &raw const e_notopen,
-    registers: &raw const reovim_register_host,
-    evaluator: &raw const reovim_evaluator_host,
-    value_control: &raw const reovim_value_control_host,
-    print_callback: &raw mut on_print,
-    silent_mode: &raw const silent_mode,
-    verbose_level: &raw const p_verbose,
-    information: &raw const info_message,
-    standard_out: &raw const stdout,
-    standard_error: &raw const stderr,
-    did_out: &raw mut msg_didout,
-    grids: &raw const reovim_grid_host,
-    compositor: &raw const reovim_compositor_host,
-    view: &raw mut msg_grid_adj,
-    position: &raw mut msg_grid_pos,
-    position_flushed: &raw mut MSG_GRID_POS_AT_FLUSH,
-    scrolled_flushed: &raw mut msg_scrolled_at_flush,
-    scroll_discount: &raw mut msg_grid_scroll_discount,
-    rows: &raw const Rows,
-    state: &raw mut State,
-    askmore: MODE_ASKMORE,
-    message_zindex: K_ZINDEX_MESSAGES,
-    separator_offset: OFF_WIN_MSGSEP,
-    message_highlight: HLF_MSG,
-    redraw_command: &raw mut redraw_cmdline,
-    command_rightleft: &raw const cmdmsg_rl,
-    did_scroll: &raw mut msg_did_scroll,
-    redraw_flags: &raw const rdb_flags,
-    no_throttle: K_OPT_RDB_FLAG_NOTHROTTLE,
-    position_event: ui_call_msg_set_pos,
-    destroy_grid: ui_call_grid_destroy,
-    groups: &raw const reovim_highlight_group_boundary_host,
-    did_wait: &raw mut did_wait_return,
-    redrawing_command: &raw const redrawing_cmdline,
-    more: &raw mut p_more,
-    no_more: &raw const msg_no_more,
-    lines_left: &raw mut lines_left,
-    exmode: &raw const exmode_active,
-    hit_return: MODE_HITRETURN,
-    quit_more: &raw mut quit_more,
-    confirm_buttons: &raw mut CONFIRM_BUTTONS,
-    ruler_column: &raw const sc_col,
-    overflow_highlight: HLF_AT,
-    shell_bell: K_OPT_BO_FLAG_SHELL,
-    kept: &raw mut keep_msg,
-    kept_more: &raw mut KEEP_MSG_MORE,
-    kept_highlight: &raw mut keep_msg_hl_id,
-    prompt_input: &raw const reovim_prompt_input_host,
-    pager_entered: &raw mut MESSAGE_MORE_ENTERED,
-    confirm_used: &raw mut CONFIRM_MSG_USED,
-    skip_redraw: &raw mut skip_redraw,
-    resize_events: &raw const resize_events,
-    process_events: multiqueue_process_events,
-    pager_keys: PAGER_KEYS,
-    prompt_highlight: HLF_M,
-    need_clear: &raw mut need_clr_eos,
-    exiting: &raw const exiting,
-    error_displayed: &raw mut emsg_on_display,
-    error_silent: &raw const emsg_silent,
-    assert_fails: &raw const in_assert_fails,
-    testing: &raw const nvim_testing,
-    command_mode: MODE_CMDLINE,
-    delay_log: reovim_message_delay_log,
-    sleep: os_delay,
-    mbyte: &raw const reovim_mbyte_host,
-    truncate_flags: [SHM_TRUNCALL, SHM_TRUNC],
-    multihl: &raw mut IS_MULTIHL,
-    message_entered: &raw mut MESSAGE_KEEP_ENTERED,
-    status_index: VV_STATUSMSG,
-    screen: &raw const reovim_screen_host,
-    redraw_kinds: [UPD_VALID, UPD_NOT_VALID],
-    resize_mode: MODE_SETWSIZE,
-    message_flags: &raw mut MSG_FLAGS,
-    hit_enter_flag: K_OPT_MOPT_FLAG_HIT_ENTER,
-    message_wait: &raw mut MSG_WAIT,
-    global_busy: &raw mut global_busy,
-    need_timestamps: &raw const need_check_timestamps,
-    check_timestamps,
-    ignored_keys: IGNORED_KEYS,
-    click_keys: CLICK_KEYS,
-    sleep_host: &raw const reovim_quit_host,
-    do_redraw: &raw mut do_redraw,
-    last_source: &raw mut LAST_SOURCING_NAME,
-    last_source_line: &raw mut LAST_SOURCING_LNUM,
-    return_highlight: HLF_R,
-    source_stack: &raw const exestack,
-    source_file: estack_sfile,
-    source_recursive: &raw mut MESSAGE_SOURCE_RECURSIVE,
-    source_line_format: c"line %4d:".as_ptr().cast(),
-    source_highlight: HLF_N,
-    pending: &raw const reovim_ex_pending_host,
-    error_off: &raw const emsg_off,
-    error_skip: &raw const emsg_skip,
-    debug_option: &raw const p_debug,
-    called_error: &raw mut called_emsg,
-    severe_error: &raw mut emsg_severe,
-    did_error: &raw mut did_emsg,
-    assert_message: &raw mut emsg_assert_fails_msg,
-    assert_line: &raw mut emsg_assert_fails_lnum,
-    assert_context: &raw mut emsg_assert_fails_context,
-    error_index: VV_ERRMSG,
-    error_no_redirect: &raw const emsg_noredir,
-    error_log: reovim_message_error_log,
-    exit_value: &raw mut ex_exitval,
-    command_silent: &raw mut cmd_silent,
-    error_bell: &raw const p_eb,
-    minimal_flush: FLUSH_MINIMAL,
-    nowait: &raw mut msg_nowait,
-    error_highlight: HLF_E,
-    abort_internal: false,
-    filter_match: unsafe {
-        (&raw mut cmdmod)
-            .cast::<u8>()
-            .add(OFF_CMDMOD_FILTER_REGMATCH)
-            .cast()
-    },
-    filter_force: unsafe {
-        (&raw const cmdmod)
-            .cast::<u8>()
-            .add(OFF_CMDMOD_FILTER_FORCE)
-            .cast()
-    },
-    vars: &raw const reovim_var_runtime_host,
-    scrollstart_index: VV_SCROLLSTART,
-    formatter: &raw const reovim_format_host,
-    scroll_format: c"%s line %lld".as_ptr().cast(),
-    progress_target: &raw mut PROGRESS_MSG_TARGET,
-    messages_option: &raw const p_mopt,
-    policy_flags: [
-        K_OPT_MOPT_FLAG_HIT_ENTER,
-        K_OPT_MOPT_FLAG_WAIT,
-        K_OPT_MOPT_FLAG_HISTORY,
-        K_OPT_MOPT_FLAG_PROGRESS,
-    ],
-    invalid_argument: &raw const e_invarg,
-    history_show: ui_call_msg_history_show,
-    confirm_text: &raw mut CONFIRM_MSG,
-    external_command: MODE_EXTERNCMD,
-    message_bell: K_OPT_BO_FLAG_MESS,
-    warning_index: VV_WARNINGMSG,
-    warning_highlight: HLF_W,
-    hotkey_bytes: MB_MAXBYTES,
-    dialog_results: DIALOG_RESULTS,
-    list_offsets: [
-        OFF_WIN_LIST,
-        OFF_WIN_LCS_CHARS,
-        OFF_BUF_TS,
-        OFF_BUF_VTS_ARRAY,
-    ],
-    list_highlight: HLF_0,
-    home_save: home_replace_save,
-    io_buffer: (&raw mut IObuff).cast(),
-    io_capacity: IOSIZE,
-    error_buffer: (&raw mut MESSAGE_ERROR_BUFFER).cast(),
-    multiline_buffer: (&raw mut MESSAGE_MULTILINE_BUFFER).cast(),
-    multiline_capacity: 8192,
-    schedule: reovim_message_schedule,
-    internal_format: &raw const e_intern2,
-    line_buffer: (&raw mut msg_buf).cast(),
-    line_capacity: MSG_BUF_LEN,
-    report: &raw const p_report,
-    plural: reovim_message_plural,
-    has_progress: reovim_message_has_progress,
-    progress_event: reovim_message_progress_event,
-    echo: reovim_api_indirect_reovim_message_echo,
-};
+pub static reovim_message_core_host: Host = Host(0);
 
 // --- All 97 non-variadic `src/nvim/message.c` exports ----------------------------------
 
@@ -664,7 +1002,7 @@ msg_wrap!(do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *cons
 msg_wrap!(emsg, reovim_emsg, (text: *const u8) -> bool);
 msg_wrap!(emsg_invreg, reovim_emsg_invreg, (name: i32) -> ());
 msg_wrap!(emsg_multiline, reovim_emsg_multiline, (text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool);
-msg_wrap!(ex_messages, reovim_ex_messages, (command: *mut crate::value::expression::evaluator::userfunc::ExCommand) -> ());
+msg_wrap!(ex_messages, reovim_ex_messages, (command: *mut crate::value::abi_types::ExCommand) -> ());
 msg_wrap!(give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ());
 msg_wrap!(hl_msg_free, reovim_hl_msg_free, (message: Highlighted) -> ());
 msg_wrap!(iemsg, reovim_iemsg, (text: *const u8) -> ());
@@ -755,3 +1093,50 @@ msg_wrap!(vim_dialog_yesno, reovim_vim_dialog_yesno, (kind: i32, title: *mut u8,
 msg_wrap!(vim_dialog_yesnoallcancel, reovim_vim_dialog_yesnoallcancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
 msg_wrap!(vim_dialog_yesnocancel, reovim_vim_dialog_yesnocancel, (kind: i32, title: *mut u8, text: *mut u8, default: i32) -> i32);
 msg_wrap!(wait_return, reovim_wait_return, (redraw: i32) -> ());
+
+pub mod msg {
+    use crate::message as m;
+    macro_rules! wrap {
+        ($($c:ident, $k:ident, ($($a:ident: $t:ty),*) -> $r:ty;)*) => {$(
+            /// # Safety
+            /// Arguments obey the original `src/nvim/message.c` ABI contract.
+            pub unsafe extern "C-unwind" fn $c($($a: $t),*) -> $r {
+                unsafe { m::$k($($a,)* (&raw const super::reovim_message_core_host).cast()) }
+            }
+        )*};
+    }
+    wrap! {
+        do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *const u8, buttons: *const u8, default: i32, field: *const u8, ex_command: i32) -> i32;
+        emsg_multiline, reovim_emsg_multiline, (text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool;
+        give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ();
+        internal_error, reovim_internal_error, (where_: *const u8) -> ();
+        msg, reovim_msg, (text: *const u8, highlight: i32) -> bool;
+        msg_advance, reovim_msg_advance, (column: i32) -> ();
+        msg_clr_eos, reovim_msg_clr_eos, () -> ();
+        msg_end, reovim_msg_end, () -> bool;
+        msg_ext_set_append, reovim_msg_ext_set_append, (append: bool) -> ();
+        msg_ext_set_kind, reovim_msg_ext_set_kind, (kind: *const u8) -> ();
+        msg_outnum, reovim_msg_outnum, (number: i32) -> ();
+        msg_outtrans, reovim_msg_outtrans, (text: *const u8, highlight: i32, history: bool) -> i32;
+        msg_puts, reovim_msg_puts, (text: *const u8) -> ();
+        msg_puts_hl, reovim_msg_puts_hl, (text: *const u8, highlight: i32, history: bool) -> ();
+        msg_puts_len, reovim_msg_puts_len, (text: *const u8, length: isize, highlight: i32, history: bool) -> ();
+        msg_puts_title, reovim_msg_puts_title, (text: *const u8) -> ();
+        msg_sb_eol, reovim_msg_sb_eol, () -> ();
+        msg_scroll_flush, reovim_msg_scroll_flush, () -> ();
+        msg_start, reovim_msg_start, () -> ();
+        str2special_save, reovim_str2special_save, (text: *const u8, spaces: bool, less: bool) -> *mut u8;
+        verb_msg, reovim_verb_msg, (text: *const u8) -> i32;
+        verbose_enter, reovim_verbose_enter, () -> ();
+        verbose_enter_scroll, reovim_verbose_enter_scroll, () -> ();
+        verbose_leave, reovim_verbose_leave, () -> ();
+        verbose_leave_scroll, reovim_verbose_leave_scroll, () -> ();
+        emsg, reovim_emsg, (text: *const u8) -> bool;
+        msg_keep, reovim_msg_keep, (text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool;
+        msg_progress, reovim_msg_progress, (text: *mut u8, id: *const u8, status: *const u8, highlight: i32, history: bool, trunc: bool) -> *mut u8;
+        msg_reset_scroll, reovim_msg_reset_scroll, () -> ();
+        msg_starthere, reovim_msg_starthere, () -> ();
+        msgmore, reovim_msgmore, (n: i32) -> ();
+        trunc_string, reovim_trunc_string, (text: *const u8, output: *mut u8, room: i32, capacity: i32) -> ();
+    }
+}

@@ -1,0 +1,538 @@
+//! Direct C entry points, private `Terminal` layout, and host structs for retired `terminal.c`.
+#![allow(dead_code)]
+use super::{
+    MAIN_LOOP, REOVIM_OPTION_HOST, Terminal, Transport,
+    cells::{self, Cells},
+    emulator::Emulator,
+    keys::Mouse,
+    mode::Layout as ModeLayout,
+    owner::{self, Owner},
+    refresh::{self, Refresh},
+    requests::{Properties, Requests},
+    shape_table,
+};
+use crate::{
+    event::{multiqueue::Queue, runtime as event_runtime},
+    format::output::Builder,
+    garray::array_host,
+    maps::{self, Set},
+    options::option_variable,
+    value::window::reovim_window_host,
+};
+use core::{
+    ffi::c_void,
+    mem::{MaybeUninit, offset_of, size_of},
+    ptr,
+};
+use std::sync::OnceLock;
+
+const TEXTBUF_SIZE: usize = 0x1fff;
+const POINTER_KIND: u32 = (size_of::<*mut c_void>() == 8) as u32;
+
+const UPD_NOT_VALID: i32 = 40;
+const UPD_VALID: i32 = 10;
+const UPD_SOME_VALID: i32 = 35;
+const MSCR_UP: i32 = 1;
+const MSCR_DOWN: i32 = 0;
+const MSCR_LEFT: i32 = -1;
+const MSCR_RIGHT: i32 = -2;
+const K_OPT_BO_FLAG_TERM: u32 = 262_144;
+use crate::options::ids::{K_OPT_BUFTYPE, K_OPT_SCROLLBACK};
+const OPT_LOCAL: i32 = 2;
+const K_OPT_VAL_TYPE_STRING: i32 = 2;
+const K_OPT_CULOPT_FLAG_NUMBER: u8 = 4;
+const SB_MAX: i64 = 1_000_000;
+const TERM_ATTRS_MAX: i32 = 1024;
+const K_MARK_ADJUST_TERM: i32 = 2;
+const K_EXTMARK_UNDO: i32 = 1;
+const EVENT_TERMREQUEST: i32 = 122;
+const EVENT_TERMOPEN: i32 = 121;
+const EVENT_TERMCLOSE: i32 = 118;
+const EVENT_TERMENTER: i32 = 119;
+const EVENT_TERMLEAVE: i32 = 120;
+const EVENT_TEXTCHANGEDT: i32 = 127;
+const VV_TERMREQUEST: i32 = 10;
+const AUGROUP_ALL: i32 = -3;
+const VTERM_SELECTION_PRIMARY: i32 = 2;
+const SHAPE_IDX_TERM: usize = 17;
+const SHAPE_BLOCK: i32 = 0;
+const SHAPE_HOR: i32 = 1;
+const SHAPE_VER: i32 = 2;
+const SHAPE_CURSOR: i32 = 2;
+const DOBUF_WIPE: i32 = 4;
+const DOBUF_FIRST: i32 = 1;
+const FORWARD: i32 = 1;
+const ML_EMPTY: i32 = 1;
+const K_PASTE_START: i32 = -21328;
+const K_EVENT: i32 = -26365;
+const K_COMMAND: i32 = -26877;
+const K_LUA: i32 = -26621;
+const K_IGNORE: i32 = -13821;
+const K_NOP: i32 = -25085;
+
+const WI_WIN_OFF: usize = 0;
+const WI_MARK_LNUM_OFF: usize = 8;
+const WI_OPTSET_OFF: usize = 48;
+const WI_OPT_OFF: usize = 56;
+const WO_CUC_OFF: usize = 232;
+const WO_CUL_OFF: usize = 236;
+const WO_CULOPT_OFF: usize = 240;
+const WO_SISO_OFF: usize = 344;
+const WO_SO_OFF: usize = 352;
+
+pub use crate::value::abi_types::TerminalOptions;
+
+#[repr(C)]
+struct TermCursor {
+    row: i32,
+    col: i32,
+    shape: i32,
+    visible: bool,
+    blink: bool,
+}
+
+#[repr(C)]
+struct TermPending {
+    resize: bool,
+    cursor: bool,
+    send: *mut Builder,
+    events: *mut Queue,
+}
+
+#[repr(C)]
+struct TermData {
+    opts: TerminalOptions,
+    vt: *mut Emulator,
+    textbuf: [u8; TEXTBUF_SIZE],
+    sb_buffer: *mut *mut c_void,
+    sb_current: usize,
+    sb_size: usize,
+    sb_head: usize,
+    sb_pending: i32,
+    sb_deleted: usize,
+    old_sb_deleted: usize,
+    old_height: i32,
+    title: *mut u8,
+    title_len: usize,
+    title_size: usize,
+    buf_handle: i32,
+    in_altscreen: bool,
+    suspended: bool,
+    closed: bool,
+    destroy: bool,
+    forward_mouse: bool,
+    invalid_start: i32,
+    invalid_end: i32,
+    cursor: TermCursor,
+    pending: TermPending,
+    streamed_paste: bool,
+    theme_updates: bool,
+    synchronized_output: bool,
+    sync_flush_pending: bool,
+    color_set: [bool; 16],
+    selection: Builder,
+    termrequest_buffer: Builder,
+    termrequest_terminator: i32,
+    refcount: usize,
+}
+
+unsafe extern "C-unwind" fn getcmdkeycmd_wrap(
+    c: i32,
+    cookie: *mut c_void,
+    indent: i32,
+    do_concat: bool,
+) -> *mut u8 {
+    unsafe { super::getcmdkeycmd(c, cookie, indent, do_concat) }
+}
+
+static mut INVALIDATED_TERMINALS: MaybeUninit<Set> = MaybeUninit::zeroed();
+static mut REFRESH_TIMER: [u64; 32] = [0; 32];
+static mut REFRESH_PENDING: bool = false;
+
+unsafe extern "C" fn run_command_key() {
+    unsafe {
+        crate::command::commandline::do_cmdline(
+            ptr::null_mut(),
+            Some(getcmdkeycmd_wrap),
+            ptr::null_mut(),
+            0,
+        );
+    }
+}
+
+unsafe extern "C" fn set_put_ptr(
+    set: *mut c_void,
+    key: Terminal,
+    slot: *mut *mut Terminal,
+) -> bool {
+    unsafe {
+        maps::reovim_set_put(
+            set.cast(),
+            (&raw const key).cast(),
+            size_of::<Terminal>(),
+            POINTER_KIND,
+            slot.cast(),
+            array_host(),
+        )
+    }
+}
+
+unsafe impl Send for Transport {}
+unsafe impl Sync for Transport {}
+unsafe impl Send for Mouse {}
+unsafe impl Sync for Mouse {}
+unsafe impl Send for Cells {}
+unsafe impl Sync for Cells {}
+unsafe impl Send for Requests {}
+unsafe impl Sync for Requests {}
+unsafe impl Send for Properties {}
+unsafe impl Sync for Properties {}
+unsafe impl Send for Refresh {}
+unsafe impl Sync for Refresh {}
+unsafe impl Send for Owner {}
+unsafe impl Sync for Owner {}
+unsafe impl Send for ModeLayout {}
+unsafe impl Sync for ModeLayout {}
+
+static TRANSPORT: OnceLock<Transport> = OnceLock::new();
+static MOUSE: OnceLock<Mouse> = OnceLock::new();
+static CELLS: OnceLock<Cells> = OnceLock::new();
+static REQUESTS: Requests = Requests {
+    buffer: offset_of!(TermData, termrequest_buffer),
+    terminator: offset_of!(TermData, termrequest_terminator),
+    pending: offset_of!(TermData, sb_pending),
+    events: offset_of!(TermData, pending) + offset_of!(TermPending, events),
+    cursor_row: offset_of!(TermData, cursor) + offset_of!(TermCursor, row),
+    cursor_col: offset_of!(TermData, cursor) + offset_of!(TermCursor, col),
+    deleted: offset_of!(TermData, sb_deleted),
+    refcount: offset_of!(TermData, refcount),
+    destroy: offset_of!(TermData, destroy),
+    close: offset_of!(TermData, opts) + offset_of!(TerminalOptions, close_cb),
+    selection: offset_of!(TermData, selection),
+    event: EVENT_TERMREQUEST,
+    vvar: VV_TERMREQUEST,
+    group: AUGROUP_ALL,
+    primary: VTERM_SELECTION_PRIMARY,
+};
+static PROPERTIES: OnceLock<Properties> = OnceLock::new();
+static REFRESH: OnceLock<Refresh> = OnceLock::new();
+static OWNER: OnceLock<Owner> = OnceLock::new();
+static MODE: OnceLock<ModeLayout> = OnceLock::new();
+
+pub(super) fn transport() -> &'static Transport {
+    TRANSPORT.get_or_init(|| unsafe {
+        Transport {
+            vt: offset_of!(TermData, vt),
+            closed: offset_of!(TermData, closed),
+            suspended: offset_of!(TermData, suspended),
+            buf_handle: offset_of!(TermData, buf_handle),
+            pending_send: offset_of!(TermData, pending) + offset_of!(TermPending, send),
+            stream: offset_of!(TermData, streamed_paste),
+            theme: offset_of!(TermData, theme_updates),
+            crlf: offset_of!(TermData, opts) + offset_of!(TerminalOptions, force_crlf),
+            sync_pending: offset_of!(TermData, sync_flush_pending),
+            start: offset_of!(TermData, invalid_start),
+            end: offset_of!(TermData, invalid_end),
+            write_cb: offset_of!(TermData, opts) + offset_of!(TerminalOptions, write_cb),
+            data: offset_of!(TermData, opts) + offset_of!(TerminalOptions, data),
+            buf_term: crate::value::window::BUF_TERMINAL,
+            events: MAIN_LOOP.byte_add(event_runtime::LOOP_EVENTS).cast(),
+            refresh: refresh::reovim_terminal_refresh_terminal,
+            bell: K_OPT_BO_FLAG_TERM,
+        }
+    })
+}
+
+pub(super) fn mouse() -> &'static Mouse {
+    MOUSE.get_or_init(|| Mouse {
+        buffer: crate::value::window::WIN_BUFFER,
+        height: crate::value::window::WIN_HEIGHT,
+        width: crate::value::window::WIN_WIDTH,
+        winbar: crate::value::window::WIN_BAR_HEIGHT,
+        redraw: crate::value::window::WIN_REDR_STATUS,
+        forward: offset_of!(TermData, forward_mouse),
+        invalid: UPD_NOT_VALID,
+        scroll_up: MSCR_UP,
+        scroll_down: MSCR_DOWN,
+        scroll_left: MSCR_LEFT,
+        scroll_right: MSCR_RIGHT,
+        invalidate: refresh::reovim_terminal_invalidate_terminal,
+    })
+}
+
+pub(super) fn cells() -> &'static Cells {
+    CELLS.get_or_init(|| unsafe {
+        let cur = *reovim_window_host.current_buf();
+        let scbk_ptr = option_variable(&REOVIM_OPTION_HOST.0, K_OPT_SCROLLBACK, OPT_LOCAL);
+        let opt = (scbk_ptr as usize).wrapping_sub(cur as usize);
+        Cells {
+            rows: offset_of!(TermData, sb_buffer),
+            current: offset_of!(TermData, sb_current),
+            capacity: offset_of!(TermData, sb_size),
+            head: offset_of!(TermData, sb_head),
+            pending: offset_of!(TermData, sb_pending),
+            deleted: offset_of!(TermData, sb_deleted),
+            old_deleted: offset_of!(TermData, old_sb_deleted),
+            old_height: offset_of!(TermData, old_height),
+            altscreen: offset_of!(TermData, in_altscreen),
+            sync: offset_of!(TermData, synchronized_output),
+            text: offset_of!(TermData, textbuf),
+            colors: offset_of!(TermData, color_set),
+            opt,
+            lines: crate::value::window::BUF_LINES,
+            pause: offset_of!(TermData, opts) + offset_of!(TerminalOptions, read_pause_cb),
+            invalid_set: (&raw mut INVALIDATED_TERMINALS).cast(),
+            insert: set_put_ptr,
+            invalidate: refresh::reovim_terminal_invalidate_terminal,
+            max_scrollback: SB_MAX,
+            max_attrs: TERM_ATTRS_MAX,
+            mark_term: K_MARK_ADJUST_TERM,
+            ext_undo: K_EXTMARK_UNDO,
+            highlight: [
+                2, 512, 32768, 65536, 131072, 4, 1, 128, 8, 24, 16, 4096, 2048,
+            ],
+        }
+    })
+}
+
+pub(super) fn requests() -> &'static Requests {
+    &REQUESTS
+}
+
+pub(super) fn properties() -> &'static Properties {
+    PROPERTIES.get_or_init(|| Properties {
+        alt: offset_of!(TermData, in_altscreen),
+        visible: offset_of!(TermData, cursor) + offset_of!(TermCursor, visible),
+        forward: offset_of!(TermData, forward_mouse),
+        blink: offset_of!(TermData, cursor) + offset_of!(TermCursor, blink),
+        shape: offset_of!(TermData, cursor) + offset_of!(TermCursor, shape),
+        pending: offset_of!(TermData, pending) + offset_of!(TermPending, cursor),
+        theme: offset_of!(TermData, theme_updates),
+        sync: offset_of!(TermData, synchronized_output),
+        title: offset_of!(TermData, title),
+        len: offset_of!(TermData, title_len),
+        capacity: offset_of!(TermData, title_size),
+        locked: crate::value::window::BUFFER_LOCKED,
+        vars: crate::value::window::BUFFER_VARS,
+        invalidate: refresh::reovim_terminal_invalidate_terminal,
+    })
+}
+
+pub(super) fn refresh_host() -> &'static Refresh {
+    REFRESH.get_or_init(|| unsafe {
+        let timer_ptr: Terminal = (&raw mut REFRESH_TIMER).cast();
+        Refresh {
+            row: offset_of!(TermData, cursor) + offset_of!(TermCursor, row),
+            col: offset_of!(TermData, cursor) + offset_of!(TermCursor, col),
+            visible: offset_of!(TermData, cursor) + offset_of!(TermCursor, visible),
+            blink: offset_of!(TermData, cursor) + offset_of!(TermCursor, blink),
+            shape: offset_of!(TermData, cursor) + offset_of!(TermCursor, shape),
+            want_cursor: offset_of!(TermData, pending) + offset_of!(TermPending, cursor),
+            resize: offset_of!(TermData, pending) + offset_of!(TermPending, resize),
+            resize_cb: offset_of!(TermData, opts) + offset_of!(TerminalOptions, resize_cb),
+            sync: offset_of!(TermData, synchronized_output),
+            events: offset_of!(TermData, pending) + offset_of!(TermPending, events),
+            buf_lines: crate::value::window::BUF_LINES,
+            buf_last: crate::value::window::BUFFER_LAST_CURSOR,
+            buf_win_count: crate::value::window::BUFFER_INFOS_SIZE,
+            buf_win_items: crate::value::window::BUFFER_INFOS_ITEMS,
+            info_line: WI_MARK_LNUM_OFF,
+            tp_first: crate::value::window::TAB_FIRST,
+            tp_next: crate::value::window::TAB_NEXT,
+            win_next: crate::value::window::WIN_NEXT,
+            win_buf: crate::value::window::WIN_BUFFER,
+            view_height: crate::value::window::WIN_VIEW_HEIGHT,
+            view_width: crate::value::window::WIN_VIEW_WIDTH,
+            leftcol: crate::value::window::WIN_LEFTCOL,
+            topline: crate::value::window::WIN_TOPLINE,
+            cursor: reovim_window_host.win_cursor(),
+            win_rl: crate::options::RIGHTLEFT_WINDOW,
+            timer: timer_ptr,
+            timer_events: timer_ptr.byte_add(event_runtime::TIME_EVENTS).cast(),
+            main_loop: MAIN_LOOP.cast(),
+            waiting: &raw mut REFRESH_PENDING,
+            dirty: (&raw mut INVALIDATED_TERMINALS).cast(),
+            shape_entry: (&raw mut shape_table)
+                .cast::<crate::cursor::shape::Entry>()
+                .add(SHAPE_IDX_TERM),
+            block: SHAPE_BLOCK,
+            hor: SHAPE_HOR,
+            ver: SHAPE_VER,
+        }
+    })
+}
+
+pub(super) fn owner() -> &'static Owner {
+    OWNER.get_or_init(|| unsafe {
+        Owner {
+            size: size_of::<TermData>(),
+            opts: offset_of!(TermData, opts),
+            opts_size: size_of::<TerminalOptions>(),
+            handle: crate::value::window::BUF_NUMBER,
+            buf_vars: crate::value::window::BUFFER_VARS,
+            buf_flags: crate::value::window::BUFFER_MLFLAGS,
+            buf_lines: crate::value::window::BUF_LINES,
+            locked: crate::value::window::BUFFER_LOCKED,
+            ffname: crate::value::window::BUFFER_FULL_NAME,
+            old_height: offset_of!(TermData, old_height),
+            sb: offset_of!(TermData, sb_buffer),
+            current_rows: offset_of!(TermData, sb_current),
+            sb_head: offset_of!(TermData, sb_head),
+            sb_capacity: offset_of!(TermData, sb_size),
+            title: offset_of!(TermData, title),
+            selection: offset_of!(TermData, selection),
+            request: offset_of!(TermData, termrequest_buffer),
+            pending: offset_of!(TermData, pending) + offset_of!(TermPending, events),
+            refcount: offset_of!(TermData, refcount),
+            destroy: offset_of!(TermData, destroy),
+            close: offset_of!(TermData, opts) + offset_of!(TerminalOptions, close_cb),
+            cursor_row: offset_of!(TermData, cursor) + offset_of!(TermCursor, row),
+            colors: offset_of!(TermData, color_set),
+            win_buf: crate::value::window::WIN_BUFFER,
+            win_next: crate::value::window::WIN_NEXT,
+            status: crate::value::window::WIN_REDR_STATUS,
+            cursor: reovim_window_host.win_cursor(),
+            scb: crate::value::window::WIN_SCROLLBIND,
+            crb: crate::value::window::WIN_CURSORBIND,
+            shape: (&raw mut shape_table)
+                .cast::<crate::cursor::shape::Entry>()
+                .add(SHAPE_IDX_TERM),
+            dirty: (&raw mut INVALIDATED_TERMINALS).cast(),
+            kind: POINTER_KIND,
+            opt_idx: K_OPT_BUFTYPE,
+            local: OPT_LOCAL,
+            string_kind: K_OPT_VAL_TYPE_STRING,
+            empty: ML_EMPTY,
+            block: SHAPE_BLOCK,
+            hor: SHAPE_HOR,
+            ver: SHAPE_VER,
+            open: EVENT_TERMOPEN,
+            close_event: EVENT_TERMCLOSE,
+            group: AUGROUP_ALL,
+        }
+    })
+}
+
+pub(super) fn mode_host() -> &'static ModeLayout {
+    MODE.get_or_init(|| ModeLayout {
+        win_handle: crate::value::window::WIN_HANDLE,
+        win_buf: crate::value::window::WIN_BUFFER,
+        onebuf: crate::value::window::WIN_ONEBUF_OPTIONS,
+        win_flags: crate::options::WINDOW_CURSORLINE_FLAGS,
+        cul: WO_CUL_OFF,
+        culopt: WO_CULOPT_OFF,
+        cuc: WO_CUC_OFF,
+        so: WO_SO_OFF,
+        siso: WO_SISO_OFF,
+        buf_handle: crate::value::window::BUF_NUMBER,
+        info_count: crate::value::window::BUFFER_INFOS_SIZE,
+        info_items: crate::value::window::BUFFER_INFOS_ITEMS,
+        info_win: WI_WIN_OFF,
+        info_valid: WI_OPTSET_OFF,
+        info_opt: WI_OPT_OFF,
+        tick: crate::value::window::BUFFER_TICK_VALUE,
+        last_i: crate::value::window::BUFFER_LAST_INSERT_TICK,
+        last: crate::value::window::BUFFER_LAST_TICK,
+        refcount: offset_of!(TermData, refcount),
+        destroy: offset_of!(TermData, destroy),
+        close: offset_of!(TermData, opts) + offset_of!(TerminalOptions, close_cb),
+        resume: offset_of!(TermData, opts) + offset_of!(TerminalOptions, resume_cb),
+        want_cursor: offset_of!(TermData, pending) + offset_of!(TermPending, cursor),
+        number: K_OPT_CULOPT_FLAG_NUMBER,
+        valid: UPD_VALID,
+        some_valid: UPD_SOME_VALID,
+        shape: SHAPE_CURSOR,
+        enter: EVENT_TERMENTER,
+        leave: EVENT_TERMLEAVE,
+        text: EVENT_TEXTCHANGEDT,
+        wipe: DOBUF_WIPE,
+        first: DOBUF_FIRST,
+        forward: FORWARD,
+        paste: K_PASTE_START,
+        event: K_EVENT,
+        command: K_COMMAND,
+        lua: K_LUA,
+        ignore: K_IGNORE,
+        nop: K_NOP,
+        run_cmd: run_command_key,
+    })
+}
+
+pub unsafe extern "C" fn c_on_scrollback_option_changed(term: Terminal) {
+    unsafe { cells::reovim_terminal_on_scrollback_option_changed(term) }
+}
+
+pub unsafe extern "C" fn c_terminal_alloc(buf: Terminal, opts: TerminalOptions) -> Terminal {
+    unsafe {
+        owner::reovim_terminal_alloc(
+            buf,
+            (&raw const opts).cast_mut().cast(),
+            opts.width,
+            opts.height,
+        )
+    }
+}
+
+pub unsafe extern "C" fn c_terminal_buf(term: Terminal) -> i32 {
+    unsafe { super::reovim_terminal_buf(term) }
+}
+
+pub unsafe extern "C" fn c_terminal_check_refresh() {
+    unsafe { refresh::reovim_terminal_check_refresh() }
+}
+
+pub unsafe extern "C" fn c_terminal_check_size(term: Terminal) {
+    unsafe { refresh::reovim_terminal_check_size(term) }
+}
+
+pub unsafe extern "C" fn c_terminal_close(termpp: *mut Terminal, status: i32) {
+    unsafe {
+        let mut save = [0u64; 48];
+        #[cfg(feature = "exitfree")]
+        let free_all = super::entered_free_all_mem;
+        #[cfg(not(feature = "exitfree"))]
+        let free_all = false;
+        owner::reovim_terminal_close(termpp, status, save.as_mut_ptr().cast(), free_all);
+    }
+}
+
+pub unsafe extern "C" fn c_terminal_destroy(termpp: *mut Terminal) {
+    unsafe { owner::reovim_terminal_destroy(termpp) }
+}
+
+pub unsafe extern "C" fn c_terminal_get_line_attributes(
+    term: Terminal,
+    wp: Terminal,
+    linenr: i32,
+    term_attrs: *mut i32,
+) {
+    unsafe { cells::reovim_terminal_get_line_attributes(term, wp, linenr, term_attrs) }
+}
+
+pub unsafe extern "C" fn c_terminal_notify_theme(term: Terminal, dark: bool) {
+    unsafe { super::reovim_terminal_notify_theme(term, dark) }
+}
+
+#[unsafe(export_name = "terminal_open")]
+pub unsafe extern "C" fn c_terminal_open(termpp: *mut Terminal, buf: Terminal) {
+    unsafe {
+        let mut aco = [0u64; 16];
+        owner::reovim_terminal_open(termpp, buf, aco.as_mut_ptr().cast());
+    }
+}
+
+pub unsafe extern "C" fn c_terminal_receive(term: Terminal, data: *const u8, len: usize) {
+    unsafe { super::reovim_terminal_receive(term, data, len) }
+}
+
+pub unsafe extern "C" fn c_terminal_running(term: Terminal) -> bool {
+    unsafe { super::reovim_terminal_running(term) }
+}
+
+pub unsafe extern "C" fn c_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
+    unsafe { super::reovim_terminal_set_streamed_paste(term, streamed) }
+}
+
+pub unsafe extern "C" fn c_terminal_suspended(term: Terminal) -> bool {
+    unsafe { super::reovim_terminal_suspended(term) }
+}

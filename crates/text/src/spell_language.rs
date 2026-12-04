@@ -1,0 +1,589 @@
+//! Language loading/options preserve SpellFileMissing and live buffer/window boundaries.
+#[cfg(not(unix))]
+use crate::upcalls::reovim_upcall_l3_same_file_nonunix as same_file_nonunix;
+use crate::{
+    regex_types::Prog,
+    spell_characters::{self as characters, OFF_B_CJK, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
+    spell_dictionary::{self as dictionary, OFF_W_NEXT, first_lang, int_wordlist},
+    spell_file_read,
+    spell_models::{Language, Slang},
+    upcalls::{
+        reovim_upcall_l3_autocmd_spellfilemissing as autocmd_spellfilemissing,
+        reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
+        reovim_upcall_l3_bufref_init as bufref_init,
+        reovim_upcall_l3_copy_option_part as copy_option_part,
+        reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
+        reovim_upcall_l3_do_cmdline_cmd as do_cmdline_cmd,
+        reovim_upcall_l3_do_in_runtimepath as do_in_runtimepath,
+        reovim_upcall_l3_expand_env as expand_env, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
+        reovim_upcall_l3_fnamecmp as fnamecmp, reovim_upcall_l3_path_tail as path_tail,
+        reovim_upcall_l3_redraw_later as redraw_later,
+        reovim_upcall_l3_regex_free_program as regex_free_program,
+        reovim_upcall_l3_smsg_s as smsg_s, reovim_upcall_l3_smsg_sss as smsg_sss,
+        reovim_upcall_l3_starting_val as starting_val, reovim_upcall_l3_vim_regcomp as vim_regcomp,
+    },
+};
+use core::{ffi::c_void, mem, ptr};
+use reovim_base::{
+    allocation::{self, xfree, xmalloc},
+    garray::{self, GArray},
+    garray_retired::reovim_array_host,
+    libc_ext::{strcmp, strncmp},
+    memory_retired::reovim_allocation_host,
+    text,
+    text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
+};
+
+const UPD_NOT_VALID: i32 = 40;
+const UTF8PROC_CASEFOLD: i32 = 1 << 10;
+
+#[allow(non_upper_case_globals)]
+static mut reovim_spell_language_recursive: bool = false;
+
+pub const OFF_W_BUFFER: usize = 8;
+const OFF_B_LOCKED: usize = 144;
+const OFF_B_FNAME: usize = 176;
+pub const OFF_B_P_SPF: usize = 1096;
+const OFF_B_P_SPC: usize = 1080;
+const OFF_B_CAP_PROG: usize = 1088;
+
+#[repr(C)]
+struct BufRefRaw {
+    buffer: *mut c_void,
+    number: i32,
+    free_count: i32,
+}
+
+#[repr(C)]
+pub struct LoadState {
+    pub sl_lang: [u8; 255],
+    pub sl_slang: *mut Slang,
+    pub sl_nobreak: i32,
+}
+
+unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
+    unsafe { p.cast::<u8>().add(n).cast() }
+}
+unsafe fn current_buffer() -> *mut c_void {
+    unsafe { *curbuf_ptr() }
+}
+unsafe fn syntax(w: *mut c_void) -> *mut c_void {
+    unsafe { characters::syntax(w) }
+}
+unsafe fn case_equal(a: *const u8, b: *const u8) -> bool {
+    unsafe {
+        text_unicode::reovim_text_utf_compare(
+            a,
+            b,
+            i32::MAX as usize,
+            i32::MAX as usize,
+            UTF8PROC_CASEFOLD,
+            utf8proc_decompose_char,
+        ) == 0
+    }
+}
+unsafe fn equal(a: *const u8, b: *const u8) -> bool {
+    unsafe { strcmp(a, b) == 0 }
+}
+/// Equivalent to `path_full_compare(a, b, false, true) == kEqualFiles`.
+///
+/// # Safety
+/// Caller guarantees `a` and `b` are either null or NUL-terminated paths.
+pub unsafe fn same_file(a: *const u8, b: *const u8) -> bool {
+    // SAFETY: caller guarantees valid NUL-terminated path strings when non-null.
+    unsafe {
+        if a.is_null() || b.is_null() {
+            return false;
+        }
+        let mut expanded = [0u8; 4096];
+        expand_env(a, expanded.as_mut_ptr(), 4096);
+        #[cfg(unix)]
+        {
+            use core::ffi::CStr;
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::fs::MetadataExt;
+            let pa = OsStr::from_bytes(CStr::from_ptr(expanded.as_ptr().cast()).to_bytes());
+            let pb = OsStr::from_bytes(CStr::from_ptr(b.cast()).to_bytes());
+            match (std::fs::metadata(pa), std::fs::metadata(pb)) {
+                (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
+                _ => false,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            same_file_nonunix(expanded.as_ptr(), b)
+        }
+    }
+}
+// snprintf's fixed literal/%s output, preserving raw bytes and capacity-1 truncation.
+/// # Safety
+/// Caller guarantees `out` has `capacity >= 1` bytes and each entry in `parts` is NUL-terminated.
+pub unsafe fn join(out: *mut u8, capacity: usize, parts: &[*const u8]) {
+    unsafe {
+        let mut used = 0;
+        for p in parts {
+            let n = text::length(*p).min(capacity - 1 - used);
+            ptr::copy_nonoverlapping(*p, out.add(used), n);
+            used += n;
+        }
+        *out.add(used) = 0;
+    }
+}
+unsafe fn callback(count: i32, names: *mut *mut u8, all: bool, state: *mut LoadState) -> bool {
+    unsafe {
+        for i in 0..count {
+            let lang = spell_file_read::reovim_spell_file_load(
+                *names.add(i as usize),
+                (*state).sl_lang.as_mut_ptr(),
+                ptr::null_mut(),
+                false,
+            );
+            if lang.is_null() {
+                continue;
+            }
+            if (*state).sl_nobreak != 0 && (*lang).sl_add {
+                (*lang).sl_nobreak = true;
+            } else if (*lang).sl_nobreak {
+                (*state).sl_nobreak = 1;
+            }
+            (*state).sl_slang = lang;
+            if !all {
+                break;
+            }
+        }
+        count > 0
+    }
+}
+unsafe extern "C" fn runtime_callback(
+    count: i32,
+    names: *mut *mut u8,
+    all: bool,
+    cookie: *mut c_void,
+) -> bool {
+    unsafe { callback(count, names, all, cookie.cast::<LoadState>()) }
+}
+unsafe fn load(lang: *mut u8) {
+    unsafe {
+        let mut filename = [0u8; 85];
+        let file = filename.as_mut_ptr();
+        let mut state: LoadState = mem::zeroed();
+        ptr::copy_nonoverlapping(lang, state.sl_lang.as_mut_ptr(), text::length(lang) + 1);
+        *field::<i32>(current_buffer(), OFF_B_LOCKED) += 1;
+        let mut result = 0;
+        for round in 1..=2 {
+            join(
+                file,
+                80,
+                &[
+                    c"spell/".as_ptr().cast(),
+                    lang,
+                    c".".as_ptr().cast(),
+                    characters::encoding(),
+                    c".spl".as_ptr().cast(),
+                ],
+            );
+            result = do_in_runtimepath(
+                file,
+                0,
+                runtime_callback,
+                (&mut state as *mut LoadState).cast(),
+            );
+            if result == 0 && state.sl_lang[0] != 0 {
+                join(
+                    file,
+                    80,
+                    &[
+                        c"spell/".as_ptr().cast(),
+                        lang,
+                        c".ascii.spl".as_ptr().cast(),
+                    ],
+                );
+                result = do_in_runtimepath(
+                    file,
+                    0,
+                    runtime_callback,
+                    (&mut state as *mut LoadState).cast(),
+                );
+                if result == 0
+                    && state.sl_lang[0] != 0
+                    && round == 1
+                    && autocmd_spellfilemissing(
+                        lang,
+                        *field(current_buffer(), OFF_B_FNAME),
+                        current_buffer(),
+                    )
+                {
+                    continue;
+                }
+                break;
+            }
+            break;
+        }
+        if result == 0 {
+            if starting_val() != 0 {
+                let mut command = [0u8; 512];
+                join(
+                    command.as_mut_ptr(),
+                    512,
+                    &[
+                        c"autocmd VimEnter * call v:lua.require'nvim.spellfile'.get('"
+                            .as_ptr()
+                            .cast(),
+                        lang,
+                        c"')|set spell".as_ptr().cast(),
+                    ],
+                );
+                do_cmdline_cmd(command.as_ptr());
+            } else {
+                let enc = characters::encoding();
+                smsg_sss(
+                    c"Warning: Cannot find word list \"%s.%s.spl\" or \"%s.ascii.spl\""
+                        .as_ptr()
+                        .cast(),
+                    lang,
+                    enc,
+                    lang,
+                );
+            }
+        } else if !state.sl_slang.is_null() {
+            let end = text::length(file);
+            ptr::copy_nonoverlapping(c"add.spl".as_ptr().cast::<u8>(), file.add(end - 3), 8);
+            do_in_runtimepath(
+                file,
+                1,
+                runtime_callback,
+                (&mut state as *mut LoadState).cast(),
+            );
+        }
+        *field::<i32>(current_buffer(), OFF_B_LOCKED) -= 1;
+    }
+}
+unsafe fn part(input: *mut *mut u8, out: *mut u8, capacity: usize) -> usize {
+    // SAFETY: caller guarantees valid `input`, writable `out[..capacity]`.
+    unsafe { copy_option_part(input, out, capacity, c",".as_ptr().cast_mut().cast()) }
+}
+unsafe fn append(array: *mut GArray, lang: *mut Slang, region: i32, explicit: bool) {
+    // SAFETY: caller guarantees `array` is a valid `GArray` of `Language`.
+    unsafe {
+        garray::reovim_ga_grow(&raw const reovim_array_host, array, 1);
+        let p = (*array).data.cast::<Language>().add((*array).len as usize);
+        (*array).len += 1;
+        (*p).lp_slang = lang;
+        (*p).lp_region = region;
+        if explicit {
+            (*p).lp_sallang = ptr::null_mut();
+            (*p).lp_replang = ptr::null_mut();
+        }
+    }
+}
+unsafe fn parse(w: *mut c_void) -> *mut u8 {
+    // SAFETY: caller guarantees `w` is a live window pointer.
+    unsafe {
+        let mut reference: BufRefRaw = mem::zeroed();
+        bufref_init((&raw mut reference).cast(), *field(w, OFF_W_BUFFER));
+        if reovim_spell_language_recursive {
+            return ptr::null_mut();
+        }
+        reovim_spell_language_recursive = true;
+        let mut array: GArray = mem::zeroed();
+        garray::reovim_ga_init(
+            &raw const reovim_array_host,
+            &mut array,
+            mem::size_of::<Language>() as i32,
+            2,
+        );
+        dictionary::reovim_spell_dictionary_midword_clear(w);
+        let copy = allocation::reovim_xstrdup(
+            *field(syntax(w), OFF_B_P_SPL),
+            &raw const reovim_allocation_host,
+        );
+        *field::<i32>(syntax(w), OFF_B_CJK) = 0;
+        let mut names = [0u8; 255];
+        let name = names.as_mut_ptr();
+        let mut region_bytes = [0u8; 3];
+        let region_copy = region_bytes.as_mut_ptr();
+        let mut filename = [0u8; 4096];
+        let file = filename.as_mut_ptr();
+        let mut use_region: *mut u8 = ptr::null_mut();
+        let mut dont_use_region = false;
+        let mut nobreak = false;
+        let result = 'parse: {
+            let mut source = copy;
+            while *source != 0 {
+                let len = part(&mut source, name, 254);
+                let mut region: *mut u8 = ptr::null_mut();
+                if !characters::reovim_spell_valid_language(name) {
+                    continue;
+                }
+                if equal(name, c"cjk".as_ptr().cast()) {
+                    *field::<i32>(syntax(w), OFF_B_CJK) = 1;
+                    continue;
+                }
+                let filename = len > 4 && fnamecmp(name.add(len - 4), c".spl".as_ptr().cast()) == 0;
+                if filename {
+                    let p = text_unicode::reovim_text_strchr(path_tail(name), 95);
+                    if !p.is_null()
+                        && (*p.add(1)).is_ascii_alphabetic()
+                        && (*p.add(2)).is_ascii_alphabetic()
+                        && !(*p.add(3)).is_ascii_alphabetic()
+                    {
+                        ptr::copy_nonoverlapping(p.add(1), region_copy, 2);
+                        *region_copy.add(2) = 0;
+                        ptr::copy(p.add(3), p, len - p.offset_from(name) as usize - 2);
+                        region = region_copy;
+                    } else {
+                        dont_use_region = true;
+                    }
+                } else if len > 3 && *name.add(len - 3) == 95 {
+                    region = name.add(len - 2);
+                    *name.add(len - 3) = 0;
+                } else {
+                    dont_use_region = true;
+                }
+                let mut language = first_lang;
+                while !language.is_null() {
+                    let matched = if filename {
+                        same_file(name, (*language).sl_fname)
+                    } else {
+                        case_equal(name, (*language).sl_name)
+                    };
+                    if matched {
+                        break;
+                    }
+                    language = (*language).sl_next;
+                }
+                if !region.is_null() {
+                    if !use_region.is_null() && !equal(region, use_region) {
+                        dont_use_region = true;
+                    }
+                    use_region = region;
+                }
+                if language.is_null() {
+                    if filename {
+                        spell_file_read::reovim_spell_file_load(name, name, ptr::null_mut(), false);
+                    } else {
+                        load(name);
+                        if !bufref_and_win_valid((&raw mut reference).cast(), w) {
+                            break 'parse c"E797: SpellFileMissing autocommand deleted buffer"
+                                .as_ptr()
+                                .cast_mut()
+                                .cast();
+                        }
+                    }
+                }
+                language = first_lang;
+                while !language.is_null() {
+                    let matched = if filename {
+                        same_file(name, (*language).sl_fname)
+                    } else {
+                        case_equal(name, (*language).sl_name)
+                    };
+                    if matched {
+                        let mut mask = 255;
+                        if !filename && !region.is_null() {
+                            let found = dictionary::reovim_spell_dictionary_region(
+                                (*language).sl_regions.as_ptr(),
+                                region,
+                            );
+                            if found == 255 {
+                                if (*language).sl_add {
+                                    if (*language).sl_regions[0] != 0 {
+                                        mask = 0;
+                                    }
+                                } else {
+                                    smsg_s(
+                                        c"Warning: region %s not supported".as_ptr().cast(),
+                                        region,
+                                    );
+                                }
+                            } else {
+                                mask = 1 << found;
+                            }
+                        }
+                        if mask != 0 {
+                            append(&mut array, language, mask, false);
+                            dictionary::reovim_spell_dictionary_midword(language, w);
+                            if (*language).sl_nobreak {
+                                nobreak = true;
+                            }
+                        }
+                    }
+                    language = (*language).sl_next;
+                }
+            }
+            // The source is *curwin_ptr()'s spellfile, deliberately distinct from wp in Native.
+            let mut spellfile = *field::<*mut u8>(syntax(*curwin_ptr()), OFF_B_P_SPF);
+            let mut round = 0;
+            while round == 0 || *spellfile != 0 {
+                let current_round = round;
+                round += 1;
+                if current_round == 0 {
+                    if int_wordlist.is_null() {
+                        continue;
+                    }
+                    dictionary::reovim_spell_dictionary_wordlist_name(file);
+                } else {
+                    let len = part(&mut spellfile, file, 4092);
+                    ptr::copy_nonoverlapping(c".spl".as_ptr().cast::<u8>(), file.add(len), 5);
+                    let mut i = 0;
+                    while i < array.len {
+                        let old =
+                            (*(*array.data.cast::<Language>().add(i as usize)).lp_slang).sl_fname;
+                        if !old.is_null() && same_file(file, old) {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    if i < array.len {
+                        continue;
+                    }
+                }
+                let mut language = first_lang;
+                while !language.is_null() {
+                    if same_file(file, (*language).sl_fname) {
+                        break;
+                    }
+                    language = (*language).sl_next;
+                }
+                if language.is_null() {
+                    if current_round == 0 {
+                        ptr::copy_nonoverlapping(
+                            c"internal wordlist".as_ptr().cast::<u8>(),
+                            name,
+                            18,
+                        );
+                    } else {
+                        text::reovim_text_strlcpy(name, path_tail(file), 255);
+                        let dot = text_unicode::reovim_text_strchr(name, 46);
+                        if !dot.is_null() {
+                            *dot = 0;
+                        }
+                    }
+                    language =
+                        spell_file_read::reovim_spell_file_load(file, name, ptr::null_mut(), true);
+                    if !language.is_null() && nobreak {
+                        (*language).sl_nobreak = true;
+                    }
+                }
+                if !language.is_null() {
+                    let mut mask = 255;
+                    if !use_region.is_null() && !dont_use_region {
+                        let found = dictionary::reovim_spell_dictionary_region(
+                            (*language).sl_regions.as_ptr(),
+                            use_region,
+                        );
+                        if found != 255 {
+                            mask = 1 << found;
+                        } else if (*language).sl_regions[0] != 0 {
+                            mask = 0;
+                        }
+                    }
+                    if mask != 0 {
+                        append(&mut array, language, mask, true);
+                        dictionary::reovim_spell_dictionary_midword(language, w);
+                    }
+                }
+            }
+            let target = field::<GArray>(syntax(w), OFF_B_LANGP);
+            garray::reovim_ga_clear(&raw const reovim_array_host, target);
+            // Native transfers ownership while retaining a local metadata view.
+            ptr::copy_nonoverlapping(&array, field::<GArray>(syntax(w), OFF_B_LANGP), 1);
+            let mut i = 0;
+            while i < array.len {
+                let p = array.data.cast::<Language>().add(i as usize);
+                let lang = (*p).lp_slang;
+                if (*lang).sl_sal.len > 0 {
+                    (*p).lp_sallang = lang;
+                } else {
+                    let mut j = 0;
+                    while j < array.len {
+                        let other = (*array.data.cast::<Language>().add(j as usize)).lp_slang;
+                        if (*other).sl_sal.len > 0
+                            && strncmp((*lang).sl_name.cast(), (*other).sl_name.cast(), 2) == 0
+                        {
+                            (*p).lp_sallang = other;
+                            break;
+                        }
+                        j += 1;
+                    }
+                }
+                if (*lang).sl_rep.len > 0 {
+                    (*p).lp_replang = lang;
+                } else {
+                    let mut j = 0;
+                    while j < array.len {
+                        let other = (*array.data.cast::<Language>().add(j as usize)).lp_slang;
+                        if (*other).sl_rep.len > 0
+                            && strncmp((*lang).sl_name.cast(), (*other).sl_name.cast(), 2) == 0
+                        {
+                            (*p).lp_replang = other;
+                            break;
+                        }
+                        j += 1;
+                    }
+                }
+                i += 1;
+            }
+            redraw_later(w, UPD_NOT_VALID);
+            ptr::null_mut()
+        };
+        xfree(copy.cast());
+        reovim_spell_language_recursive = false;
+        result
+    }
+}
+unsafe fn option() -> *const u8 {
+    // SAFETY: walks global window list starting at `*firstwin_ptr()`.
+    unsafe {
+        let mut w = *firstwin_ptr();
+        while !w.is_null() {
+            if *field::<*mut c_void>(w, OFF_W_BUFFER) == current_buffer()
+                && *field::<i32>(w, OFF_W_P_SPELL) != 0
+            {
+                return parse(w);
+            }
+            w = *field(w, OFF_W_NEXT);
+        }
+        ptr::null()
+    }
+}
+unsafe fn compile(syn: *mut c_void) -> *const u8 {
+    // SAFETY: caller guarantees `syn` is a valid syntax/buffer struct with `OFF_B_CAP_PROG`/`OFF_B_P_SPC`.
+    unsafe {
+        let slot = field::<*mut Prog>(syn, OFF_B_CAP_PROG);
+        let old = *slot;
+        let pattern = *field::<*mut u8>(syn, OFF_B_P_SPC);
+        if pattern.is_null() || *pattern == 0 {
+            *slot = ptr::null_mut();
+        } else {
+            let pat_len = text::length(pattern);
+            let joined = xmalloc(pat_len + 2).cast::<u8>();
+            *joined = b'^';
+            ptr::copy_nonoverlapping(pattern, joined.add(1), pat_len + 1);
+            *slot = vim_regcomp(joined, 1).cast::<Prog>();
+            xfree(joined.cast());
+            if (*slot).is_null() {
+                *slot = old;
+                return c"E474: Invalid argument".as_ptr().cast();
+            }
+        }
+        regex_free_program(old);
+        ptr::null()
+    }
+}
+macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
+/// # Safety
+/// Native supplies live language/window records and the original callback ownership contracts.
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
+};}
+export!(reovim_spell_language_load,load,(p:*mut u8)->());
+export!(reovim_spell_language_callback,callback,(n:i32,p:*mut *mut u8,a:bool,s:*mut LoadState)->bool);
+export!(reovim_spell_language_parse,parse,(w:*mut c_void)->*mut u8);
+export!(reovim_spell_language_option,option,()->*const u8);
+export!(reovim_spell_language_compile,compile,(s:*mut c_void)->*const u8);
+/// # Safety
+/// Native's immutable production language host and live window follow the parse contract.
+pub unsafe extern "C-unwind" fn reovim_spell_language_parse_direct(w: *mut c_void) -> *mut u8 {
+    unsafe { parse(w) }
+}

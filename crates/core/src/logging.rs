@@ -11,15 +11,12 @@ use crate::{
 };
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
-mod records;
-mod retired;
+use reovim_base::logging_records as records;
+pub mod retired;
 mod retired_prep;
-mod trace;
+use reovim_base::logging_trace as trace;
 
-unsafe extern "C" {
-    fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    fn fclose(stream: *mut c_void) -> c_int;
-}
+use crate::ffi::libc_ext::{fclose, fopen};
 
 struct StackLogWriter {
     buf: [u8; 1024],
@@ -77,7 +74,7 @@ impl core::fmt::Write for StackLogWriter {
     }
 }
 
-pub(crate) unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str> {
+pub unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str> {
     if ptr.is_null() {
         std::borrow::Cow::Borrowed("(null)")
     } else {
@@ -85,7 +82,7 @@ pub(crate) unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str>
     }
 }
 
-pub(crate) unsafe fn log_cstr(
+pub unsafe fn log_cstr(
     level: i32,
     context: *const u8,
     function: &CStr,
@@ -105,7 +102,7 @@ pub(crate) unsafe fn log_cstr(
     }
 }
 
-pub(crate) unsafe fn log_fmt(
+pub unsafe fn log_fmt(
     level: i32,
     context: *const u8,
     function: &CStr,
@@ -125,7 +122,7 @@ pub(crate) unsafe fn log_fmt(
     }
 }
 
-pub(crate) unsafe fn log_fmt_raw(
+pub unsafe fn log_fmt_raw(
     level: i32,
     context: *const u8,
     function: *const u8,
@@ -147,7 +144,6 @@ fn pathsep() -> u8 {
 
 /// # Safety
 /// A non-null `path` points to a NUL-terminated path.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_try_create(path: *const c_char) -> bool {
     if path.is_null() || unsafe { *path } == 0 {
         return false;
@@ -163,7 +159,6 @@ pub unsafe extern "C" fn reovim_log_try_create(path: *const c_char) -> bool {
 /// # Safety
 /// `path` holds `capacity` writable bytes, and the warning callback accepts the
 /// live failed-directory allocation and libuv error code for this call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_path_init(
     path: *mut c_char,
     capacity: usize,
@@ -217,7 +212,6 @@ pub unsafe extern "C" fn reovim_log_path_init(
 
 /// # Safety
 /// The callback reports the native `errno` on the process's standard error stream.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_open_log_file(
     path: *const c_char,
     stderr: *mut c_void,
@@ -236,7 +230,6 @@ pub unsafe extern "C" fn reovim_open_log_file(
 /// # Safety
 /// All streams and the libuv loop belong to this editor. The supplied operations
 /// are Neovim's recursive log lock, stream opener and libuv's handle printer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_uv_handles(
     event_loop: *mut c_void,
     stdout: *mut c_void,

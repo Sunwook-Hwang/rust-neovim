@@ -5,6 +5,7 @@ use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 
 const MAXPATHL: usize = 4096;
+#[allow(dead_code)]
 const IOSIZE: usize = 1025;
 const K_XDG_STATE_HOME: i32 = 3;
 const VV_SEND_SERVER: i32 = 28;
@@ -13,38 +14,20 @@ const OFF_G_STATS_LOG_SKIP: usize = 16;
 
 static mut LOG_FILE_PATH: [c_char; MAXPATHL + 1] = [0; MAXPATHL + 1];
 
-#[repr(C)]
-struct UvTimeval64 {
-    tv_sec: i64,
-    tv_usec: i32,
-}
+use crate::ffi::libc_ext::fputs;
+use crate::os_time::entry_os_localtime as os_localtime;
+use crate::paths::path_tail;
+use crate::runtime_rs::uv::{error::UvError, legacy, os};
+use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channel_id};
+#[cfg(feature = "exitfree")]
+use crate::startup::shutdown::exitfree::entered_free_all_mem;
+use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str as get_vim_var_str;
 
-unsafe extern "C" {
-    #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
-    static stdout: *mut c_void;
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    static stderr: *mut c_void;
-    static mut g_stats: [u8; 24];
-    static g_min_log_level: i32;
-    static ui_client_channel_id: u64;
-    #[cfg(feature = "exitfree")]
-    static entered_free_all_mem: bool;
-
-    fn fputs(s: *const u8, stream: *mut c_void) -> c_int;
-    fn strftime(out: *mut u8, max: usize, fmt: *const u8, tm: *const c_void) -> usize;
-    fn strerror(errnum: c_int) -> *mut u8;
-    fn uv_gettimeofday(tv: *mut UvTimeval64) -> c_int;
-    fn uv_print_all_handles(loop_: *mut c_void, stream: *mut c_void);
-    fn uv_strerror(err: c_int) -> *const u8;
-    fn os_localtime(result: *mut c_void) -> *mut c_void;
-    fn os_getenv_buf(name: *const u8, buf: *mut u8, bufsize: usize) -> *const u8;
-    fn get_vim_var_str(index: i32) -> *mut u8;
-    #[cfg(unix)]
-    fn backtrace(array: *mut *mut c_void, size: c_int) -> c_int;
-}
-
-unsafe extern "C-unwind" {
-    fn path_tail(fname: *const u8) -> *mut u8;
+#[cfg(unix)]
+use crate::ffi::libc_ext::backtrace;
+use crate::ffi::libc_ext::{stderr, stdout, strerror, strftime};
+unsafe fn os_getenv_buf(name: *const u8, buf: *mut u8, bufsize: usize) -> *const u8 {
+    unsafe { crate::environment::access::reovim_os_getenv_buf(name, buf, bufsize) }
 }
 
 unsafe extern "C" fn reovim_log_payload_str(
@@ -77,15 +60,7 @@ unsafe extern "C" fn reovim_log_timestamp(out: *mut u8, size: usize, millis: *mu
         {
             return false;
         }
-        let mut t = UvTimeval64 {
-            tv_sec: 0,
-            tv_usec: 0,
-        };
-        *millis = if uv_gettimeofday(&mut t) == 0 {
-            t.tv_usec / 1000
-        } else {
-            0
-        };
+        *millis = os::wall_clock_millis().unwrap_or(0);
         true
     }
 }
@@ -104,7 +79,7 @@ unsafe extern "C" fn reovim_log_identity(
 
 unsafe fn log_output(scratch: *mut u8, size: usize) -> records::Output {
     records::Output {
-        ui: unsafe { ui_client_channel_id != 0 },
+        ui: unsafe { *((&raw const ui_client_channel_id).cast::<u64>()) != 0 },
         scratch,
         capacity: size,
         time: reovim_log_timestamp,
@@ -126,7 +101,11 @@ unsafe extern "C" fn reovim_log_emit_str(
 unsafe extern "C" fn reovim_warn_log_dir(dir: *const c_char, error: c_int) {
     let mut buf = [0u8; 512];
     unsafe {
-        let n = retired_prep::format_log_dir_warning(&mut buf, dir.cast(), uv_strerror(error));
+        let n = retired_prep::format_log_dir_warning(
+            &mut buf,
+            dir.cast(),
+            UvError(error).message_ptr(),
+        );
         let _ = log_text(
             LOGLVL_WRN,
             ptr::null(),
@@ -189,13 +168,18 @@ pub(super) unsafe fn log_text(
             .cast::<u8>()
             .add(OFF_G_STATS_LOG_SKIP)
             .cast::<i16>();
-        records::reovim_logmsg(&record, &streams, skipped, g_min_log_level, cleanup)
+        records::reovim_logmsg(
+            &record,
+            &streams,
+            skipped,
+            *((&raw const g_min_log_level).cast::<i32>()),
+            cleanup,
+        )
     }
 }
 
 /// # Safety
 /// Called once during editor startup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn log_init() {
     unsafe {
         records::reovim_log_init(
@@ -207,19 +191,16 @@ pub unsafe extern "C" fn log_init() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn log_lock() {
     records::reovim_log_lock();
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn log_unlock() {
     records::reovim_log_unlock();
 }
 
 /// # Safety
 /// `loop_` points to a live `uv_loop_t`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn log_uv_handles(loop_: *mut c_void) {
     unsafe {
         super::reovim_log_uv_handles(
@@ -229,14 +210,13 @@ pub unsafe extern "C" fn log_uv_handles(loop_: *mut c_void) {
             log_lock,
             log_unlock,
             open_log_file,
-            uv_print_all_handles,
+            legacy::print_all_handles,
         );
     }
 }
 
 /// # Safety
 /// Returns an open `FILE *` or `stderr`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn open_log_file() -> *mut c_void {
     unsafe {
         super::reovim_open_log_file(
@@ -248,6 +228,7 @@ pub unsafe extern "C" fn open_log_file() -> *mut c_void {
 }
 
 #[cfg(unix)]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_log_trace_header(
     file: *mut c_void,
     function: *const c_char,
@@ -270,7 +251,7 @@ unsafe extern "C" fn reovim_log_trace_header(
 /// # Safety
 /// `log_file` is a valid `FILE *` and `func_name` is a NUL-terminated string.
 #[cfg(unix)]
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn log_callstack_to_file(
     log_file: *mut c_void,
     func_name: *const c_char,
@@ -299,7 +280,7 @@ pub unsafe extern "C" fn log_callstack_to_file(
 /// # Safety
 /// `func_name` is a NUL-terminated string.
 #[cfg(unix)]
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn log_callstack(func_name: *const c_char, line_num: i32) {
     unsafe {
         trace::reovim_log_callstack(func_name, line_num, open_log_file, log_callstack_to_file);

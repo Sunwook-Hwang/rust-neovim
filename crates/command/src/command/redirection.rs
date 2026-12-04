@@ -1,0 +1,194 @@
+//! Ex output redirection and file creation preserve Native resource ownership.
+use super::{ranges::Exarg, services::format_single_string};
+use crate::runtime_rs::uv::error::UvError;
+use crate::{
+    environment::expand::expand_env_save,
+    filesystem::{descriptors::reovim_os_fopen, os_isdir, os_path_exists},
+    message::{FormatArg, semsg_fmt},
+    text::case_compare::strcasecmp,
+};
+use core::{ffi::c_void, ptr};
+// Redirection state lives in Native globals; these accessors keep the former Host field casts.
+fn file() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::redir_fd).cast::<*mut c_void>()
+}
+fn register() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::redir_reg).cast::<i32>()
+}
+fn variable() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::redir_vname).cast::<bool>()
+}
+fn off() -> *mut bool {
+    (&raw mut crate::startup::globals_retired::redir_off).cast::<bool>()
+}
+/// # Safety
+/// Terminated file/mode strings are borrowed; returned stream is owned by the caller.
+pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
+    name: *mut u8,
+    force: i32,
+    mode: *mut u8,
+) -> *mut c_void {
+    unsafe {
+        if cfg!(unix) && os_isdir(name) {
+            semsg_fmt(
+                c"E17: \"%s\" is a directory".as_ptr().cast(),
+                &[FormatArg::Str(name)],
+            );
+            return ptr::null_mut();
+        }
+        if force == 0 && *mode != b'a' && os_path_exists(name) {
+            semsg_fmt(
+                c"E189: \"%s\" exists (add ! to override)".as_ptr().cast(),
+                &[FormatArg::Str(name)],
+            );
+            return ptr::null_mut();
+        }
+        let stream = reovim_os_fopen(name, mode);
+        if stream.is_null() {
+            semsg_fmt(
+                c"E190: Cannot open \"%s\" for writing".as_ptr().cast(),
+                &[FormatArg::Str(name)],
+            );
+        }
+        stream
+    }
+}
+/// # Safety
+/// Redirection stream/variable services retain Native close and callback ordering.
+pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection() {
+    unsafe {
+        if !(*file()).is_null() {
+            super::ex_docmd_retired::fclose(*file());
+            *file() = ptr::null_mut();
+        }
+        *register() = 0;
+        if *variable() {
+            super::ex_docmd_retired::var_redir_stop();
+            *variable() = false;
+        }
+    }
+}
+/// # Safety
+/// Ex argument remains borrowed; globals are reread after resource and variable callbacks.
+pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
+    unsafe {
+        let mut arg = (*e).arg;
+        if strcasecmp(arg, c"END".as_ptr().cast()) == 0 {
+            reovim_cmd_close_redirection();
+        } else {
+            if *arg == b'>' {
+                arg = arg.add(1);
+                let mode = if *arg == b'>' {
+                    arg = arg.add(1);
+                    c"a".as_ptr().cast_mut().cast()
+                } else {
+                    c"w".as_ptr().cast_mut().cast()
+                };
+                arg = crate::text::reovim_text_skipwhite(arg);
+                reovim_cmd_close_redirection();
+                let name = expand_env_save(arg);
+                if name.is_null() {
+                    return;
+                }
+                *file() = reovim_cmd_open_output(name, (*e).forceit, mode);
+                crate::allocation::reovim_xfree(
+                    name.cast(),
+                    &raw const crate::foundations::memory_retired::reovim_allocation_host,
+                );
+            } else if *arg == b'@' {
+                reovim_cmd_close_redirection();
+                arg = arg.add(1);
+                if super::ex_docmd_retired::valid_yank_reg(i32::from(*arg as i8), true)
+                    && *arg != b'_'
+                {
+                    *register() = i32::from(*arg);
+                    arg = arg.add(1);
+                    if *arg == b'>' && *arg.add(1) == b'>' {
+                        arg = arg.add(2);
+                    } else {
+                        if *arg == b'>' {
+                            arg = arg.add(1);
+                        }
+                        use crate::ffi::libc_ext::isupper;
+                        if *arg == 0 && isupper(*register()) == 0 {
+                            super::ex_docmd_retired::write_reg_contents(
+                                *register(),
+                                c"".as_ptr().cast(),
+                                0,
+                                0,
+                            );
+                        }
+                    }
+                }
+                if *arg != 0 {
+                    *register() = 0;
+                    semsg_fmt(
+                        c"E475: Invalid argument: %s".as_ptr().cast(),
+                        &[FormatArg::Str((*e).arg)],
+                    );
+                }
+            } else if *arg == b'=' && *arg.add(1) == b'>' {
+                reovim_cmd_close_redirection();
+                arg = arg.add(2);
+                let append = *arg == b'>';
+                if append {
+                    arg = arg.add(1);
+                }
+                if super::ex_docmd_retired::var_redir_start(
+                    crate::text::reovim_text_skipwhite(arg),
+                    append,
+                ) == 1
+                {
+                    *variable() = true;
+                }
+            } else {
+                semsg_fmt(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    &[FormatArg::Str((*e).arg)],
+                );
+            }
+        }
+        if !(*file()).is_null() || *register() != 0 || *variable() {
+            *off() = false;
+        }
+    }
+}
+/// # Safety
+/// Name is terminated; Native mkdir status and strerror are preserved verbatim.
+pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(name: *const u8, mode: i32) -> i32 {
+    unsafe {
+        let result = super::ex_docmd_retired::os_mkdir(name, mode);
+        if result != 0 {
+            semsg_fmt(
+                c"E739: Cannot create directory %s: %s".as_ptr().cast(),
+                &[
+                    FormatArg::Str(name),
+                    FormatArg::Str(UvError(result).message_ptr()),
+                ],
+            );
+            0
+        } else {
+            1
+        }
+    }
+}
+/// # Safety
+/// Output has DIALOG_MSG_SIZE bytes; format/name are Native terminated strings.
+pub unsafe extern "C" fn reovim_cmd_dialog_message(
+    output: *mut u8,
+    format: *const u8,
+    name: *const u8,
+) {
+    unsafe {
+        format_single_string(
+            output,
+            1000,
+            format,
+            if name.is_null() {
+                c"Untitled".as_ptr().cast()
+            } else {
+                name
+            },
+        );
+    }
+}

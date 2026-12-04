@@ -7,13 +7,7 @@ use crate::paths::{path_tail, path_tail_with_sep};
 use crate::text::{
     reovim_text_skiptowhite, reovim_text_skipwhite, reovim_text_strlcat, reovim_text_strlcpy,
 };
-use crate::value::{
-    expression::evaluator::{
-        EvaluatorHost, reovim_set_vim_var_string,
-        vars::{VarRuntimeHost, reovim_vars_get_string},
-    },
-    window::{WindowHost, reovim_maketitle},
-};
+use crate::value::window::reovim_maketitle;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -106,20 +100,18 @@ const MAXPATHL: usize = 4096;
 #[cfg(target_vendor = "apple")]
 const LOCALE_PRIMARY_MASK: u32 = 51;
 
-unsafe extern "C" {
-    static mut time_fd: *mut c_void;
-    static reovim_evaluator_host: EvaluatorHost;
-    static reovim_var_runtime_host: VarRuntimeHost;
-    static reovim_window_host: WindowHost;
-    fn setlocale(category: i32, locale: *const u8) -> *mut u8;
-    fn set_helplang_default(name: *const u8);
-    fn time_msg(mesg: *const u8, start: *const c_void);
-    #[cfg(target_vendor = "apple")]
-    fn LocaleRefGetPartString(locale: *const c_void, mask: u32, max_len: u32, out: *mut u8) -> i32;
+#[cfg(target_vendor = "apple")]
+use crate::ffi::libc_ext::LocaleRefGetPartString;
+use crate::ffi::libc_ext::setlocale;
+
+use crate::options::option_retired::c_set_helplang_default as set_helplang_default;
+
+unsafe fn time_msg(mesg: *const u8, start: *const c_void) {
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_time_msg(mesg, start.cast()) }
 }
 
 unsafe fn get_locale_val(category: i32) -> *mut u8 {
-    unsafe { setlocale(category, ptr::null()) }
+    unsafe { setlocale(category, ptr::null()).cast_mut() }
 }
 
 unsafe fn is_valid_mess_lang(name: *const u8) -> bool {
@@ -130,7 +122,6 @@ unsafe fn is_valid_mess_lang(name: *const u8) -> bool {
 
 /// # Safety
 /// Returns a static/C-library locale string pointer or NULL per Neovim's `get_mess_lang`.
-#[unsafe(export_name = "get_mess_lang")]
 pub unsafe extern "C" fn get_mess_lang() -> *mut u8 {
     unsafe {
         let name = get_locale_val(if LC_MESSAGES >= 0 {
@@ -168,14 +159,20 @@ unsafe fn get_mess_env() -> *mut u8 {
 
 /// # Safety
 /// Updates `v:ctype`, `v:lang`, `v:lc_time`, and `v:collate` per Neovim's `set_lang_var`.
-#[unsafe(export_name = "set_lang_var")]
 pub unsafe extern "C" fn set_lang_var() {
     unsafe {
-        let eval = &raw const reovim_evaluator_host;
-        reovim_set_vim_var_string(eval, VV_CTYPE, get_locale_val(LC_CTYPE), -1);
-        reovim_set_vim_var_string(eval, VV_LANG, get_mess_env(), -1);
-        reovim_set_vim_var_string(eval, VV_LC_TIME, get_locale_val(LC_TIME), -1);
-        reovim_set_vim_var_string(eval, VV_COLLATE, get_locale_val(LC_COLLATE), -1);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_CTYPE, get_locale_val(LC_CTYPE), -1);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(VV_LANG, get_mess_env(), -1);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+            VV_LC_TIME,
+            get_locale_val(LC_TIME),
+            -1,
+        );
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
+            VV_COLLATE,
+            get_locale_val(LC_COLLATE),
+            -1,
+        );
     }
 }
 
@@ -189,7 +186,6 @@ unsafe fn numeric_c() {
 
 /// # Safety
 /// Initializes process locale per Neovim's `init_locale`.
-#[unsafe(export_name = "init_locale")]
 pub unsafe extern "C" fn init_locale() {
     unsafe {
         setlocale(LC_ALL, c"".as_ptr().cast());
@@ -198,7 +194,7 @@ pub unsafe extern "C" fn init_locale() {
         let start = path.as_mut_ptr();
         reovim_text_strlcpy(
             start,
-            reovim_vars_get_string(VV_PROGPATH, &raw const reovim_var_runtime_host),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
             MAXPATHL,
         );
         *path_tail_with_sep(start) = 0;
@@ -208,7 +204,8 @@ pub unsafe extern "C" fn init_locale() {
             c"share/locale".as_ptr().cast(),
             MAXPATHL - tail.offset_from(start) as usize,
         );
-        if !time_fd.is_null() {
+        if !(*(&raw const crate::startup::globals_retired::time_fd).cast::<*mut c_void>()).is_null()
+        {
             time_msg(c"locale set".as_ptr().cast(), ptr::null());
         }
     }
@@ -239,7 +236,6 @@ unsafe fn prefix_eq_ignore_ascii(left: *const u8, right: *const u8, len: usize) 
 
 /// # Safety
 /// `eap` points to a valid `exarg_T` whose first field is `char *arg`.
-#[unsafe(export_name = "ex_language")]
 pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
     unsafe {
         let arg = *eap;
@@ -305,7 +301,9 @@ pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
             }
         }
         set_lang_var();
-        reovim_maketitle(&raw const reovim_window_host);
+        reovim_maketitle(
+            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
+        );
     }
 }
 
@@ -354,6 +352,7 @@ unsafe fn init_locales() {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) unsafe fn reovim_free_locales() {
     unsafe {
         if AVAILABLE.is_null() {
@@ -370,14 +369,13 @@ pub(crate) unsafe fn reovim_free_locales() {
 
 /// # Safety
 /// Frees cached locale strings during editor shutdown per Neovim's `free_locales`.
-#[unsafe(export_name = "free_locales")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn free_locales() {
     unsafe { reovim_free_locales() }
 }
 
 /// # Safety
 /// Callback for `ExpandGeneric()` per Neovim's `get_locales`.
-#[unsafe(export_name = "get_locales")]
 pub unsafe extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
         init_locales();
@@ -391,7 +389,6 @@ pub unsafe extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
 
 /// # Safety
 /// Callback for `ExpandGeneric()` per Neovim's `get_lang_arg`.
-#[unsafe(export_name = "get_lang_arg")]
 pub unsafe extern "C" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
     if let Some((name, _)) = CATEGORIES.get(index as usize) {
         name.as_ptr().cast_mut().cast()
@@ -404,7 +401,6 @@ pub unsafe extern "C" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
 
 /// # Safety
 /// Initializes `$LANG` from macOS primary language when unset per Neovim's `lang_init`.
-#[unsafe(export_name = "lang_init")]
 pub unsafe extern "C" fn lang_init() {
     #[cfg(target_vendor = "apple")]
     unsafe {

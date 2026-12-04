@@ -1,0 +1,2359 @@
+//! Mark lookup, jump-list maintenance, and cursor context share host-owned slots.
+use super::*;
+use crate::autocmd::retired::{reovim_autocmd_context_host, reovim_autocmd_dispatch_host};
+use crate::decoration_provider::reovim_message_core_host;
+use crate::fold::retired::{reovim_fold_host, reovim_fold_query_host};
+use crate::input::edit::retired::reovim_insert_motion_host;
+use crate::input::os::retired::reovim_os_input_host;
+use crate::storage::buffer_retired::reovim_storage_buffer_host;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
+use crate::value::mbyte::Position;
+use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
+use core::ffi::c_char;
+#[inline]
+unsafe fn is_prompt_buf(b: *mut c_void) -> bool {
+    unsafe {
+        crate::storage::buffer::reovim_buffer_type(
+            b,
+            4,
+            (&raw const reovim_storage_buffer_host).cast(),
+        )
+    }
+}
+#[inline]
+fn is_pathsep_nocolon(c: i32) -> bool {
+    #[cfg(windows)]
+    {
+        c == b'/' as i32 || c == b'\\' as i32
+    }
+    #[cfg(not(windows))]
+    {
+        c == b'/' as i32
+    }
+}
+pub use crate::value::abi_types::{ExtendedMark, Mark, MarkView as View};
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ApiString {
+    data: *mut u8,
+    size: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ApiDict {
+    size: usize,
+    capacity: usize,
+    items: *mut Pair,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union ObjectData {
+    integer: i64,
+    string: ApiString,
+    dict: ApiDict,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Object {
+    kind: i32,
+    data: ObjectData,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Pair {
+    key: ApiString,
+    value: Object,
+}
+const MARKHOST_WIN_PCMARK: usize = 4160;
+const MARKHOST_WIN_PREVMARK: usize = 4172;
+const MARKHOST_WIN_TAG: usize = 9016;
+const MARKHOST_WIN_TAG_LEN: usize = 10300;
+const MARKHOST_WIN_TAG_IDX: usize = 10296;
+const MARKHOST_BUF_NAMED: usize = 384;
+const MARKHOST_BUF_LAST_CURSOR: usize = 1464;
+const MARKHOST_BUF_LAST_INSERT: usize = 1504;
+const MARKHOST_BUF_PROMPT: usize = 11224;
+const MARKHOST_BUF_OP_START: usize = 7704;
+const MARKHOST_BUF_VISUAL_START: usize = 1424;
+const MARKHOST_BUF_VISUAL_END: usize = 1436;
+const MARKHOST_BUF_VISUAL_MODE: usize = 1448;
+const MARKHOST_TAB_FIRSTWIN: usize = 40;
+const MARKHOST_TAG_FNUM: usize = 20;
+const MARKHOST_TAG_SIZE: usize = 64;
+const MARKHOST_WIN_OLD_CURSOR: usize = 168;
+const MARKHOST_WIN_OLD_VISUAL: usize = 180;
+const MARKHOST_BUF_QF: usize = 10168;
+const MARKHOST_BUF_WININFO_LEN: usize = 288;
+const MARKHOST_BUF_WININFO_DATA: usize = 304;
+const MARKHOST_INFO_MARK: usize = 8;
+const MARKHOST_TAG_POS: usize = 8;
+const MARKHOST_EX_ARG: usize = 0;
+const MARKHOST_EX_FORCE: usize = 76;
+pub(crate) const WIN_JUMP: usize = 4184;
+pub(crate) const WIN_JUMP_LEN: usize = 8984;
+pub(crate) const WIN_JUMP_IDX: usize = 8988;
+#[repr(transparent)]
+pub struct MarkHost(pub u8);
+const MAXCOL: i32 = 0x7fffffff;
+#[path = "marks_retired.rs"]
+pub mod retired;
+#[path = "edit_upcall_exports.rs"]
+pub mod upcall_exports;
+
+macro_rules! export {
+    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
+        pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const MarkHost) -> $ret {
+            unsafe { $kernel(&*host,$($arg),*) }
+        }
+    };
+}
+unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
+    unsafe { p.cast::<u8>().add(offset).cast() }
+}
+unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
+    unsafe { ptr::read(field(p, offset)) }
+}
+fn less(a: Position, b: Position) -> bool {
+    (a.line, a.col, a.extra) < (b.line, b.col, b.extra)
+}
+fn same(a: Position, b: Position) -> bool {
+    (a.line, a.col, a.extra) == (b.line, b.col, b.extra)
+}
+fn empty_mark(timestamp: u64) -> Mark {
+    Mark {
+        position: Position {
+            line: 0,
+            col: 0,
+            extra: 0,
+        },
+        number: 0,
+        timestamp,
+        view: View {
+            top_offset: MAXCOL,
+            skipcol: 0,
+        },
+        additional: ptr::null_mut(),
+    }
+}
+unsafe fn free_mark(_h: &MarkHost, m: Mark) {
+    unsafe {
+        crate::allocation::xfree(m.additional);
+    }
+}
+unsafe fn free_extended(h: &MarkHost, m: ExtendedMark) {
+    unsafe {
+        crate::allocation::xfree(m.name.cast());
+        free_mark(h, m.mark);
+    }
+}
+unsafe fn clear_mark(h: &MarkHost, m: *mut Mark, time: u64) {
+    unsafe {
+        free_mark(h, ptr::read(m));
+        ptr::write(m, empty_mark(time));
+    }
+}
+unsafe fn set_mark(_h: &MarkHost, m: *mut Mark, p: Position, num: i32, view: View) {
+    unsafe {
+        ptr::write(
+            m,
+            Mark {
+                position: p,
+                number: num,
+                timestamp: crate::os_time::reovim_os_time(),
+                view,
+                additional: ptr::null_mut(),
+            },
+        );
+    }
+}
+unsafe fn pos_to_mark(h: &MarkHost, b: *mut c_void, m: *mut Mark, p: Position) -> *mut Mark {
+    unsafe {
+        let target = if m.is_null() { h.scratch_mark() } else { m };
+        (*target).number = load(b, 0_usize);
+        (*target).position = p;
+        target
+    }
+}
+export!(reovim_pos_to_mark,pos_to_mark,(b:*mut c_void,m:*mut Mark,p:Position) -> *mut Mark);
+unsafe fn api_string(s: &[u8]) -> ApiString {
+    ApiString {
+        data: s.as_ptr().cast_mut(),
+        size: s.len(),
+    }
+}
+unsafe fn do_markset_autocmd(_h: &MarkHost, c: i8, pos: *mut Position, b: *mut c_void) {
+    unsafe {
+        if !crate::autocmd::dispatch::reovim_autocmd_has_event(
+            82,
+            &raw const reovim_autocmd_dispatch_host,
+        ) {
+            return;
+        }
+        let mut name = [c as u8, 0];
+        let mut data = [
+            Pair {
+                key: api_string(b"name"),
+                value: Object {
+                    kind: 4,
+                    data: ObjectData {
+                        string: ApiString {
+                            data: name.as_mut_ptr(),
+                            size: 1,
+                        },
+                    },
+                },
+            },
+            Pair {
+                key: api_string(b"line"),
+                value: Object {
+                    kind: 2,
+                    data: ObjectData {
+                        integer: i64::from((*pos).line),
+                    },
+                },
+            },
+            Pair {
+                key: api_string(b"col"),
+                value: Object {
+                    kind: 2,
+                    data: ObjectData {
+                        integer: i64::from((*pos).col),
+                    },
+                },
+            },
+        ];
+        let mut obj = Object {
+            kind: 6,
+            data: ObjectData {
+                dict: ApiDict {
+                    size: 3,
+                    capacity: 3,
+                    items: data.as_mut_ptr(),
+                },
+            },
+        };
+        crate::autocmd::context::reovim_autocmd_defer(
+            82,
+            name.as_mut_ptr(),
+            ptr::null_mut(),
+            -3,
+            b,
+            ptr::null_mut(),
+            (&raw mut obj).cast(),
+            &raw const reovim_autocmd_context_host,
+        );
+    }
+}
+export!(reovim_do_markset_autocmd,do_markset_autocmd,(c:i8,pos:*mut Position,b:*mut c_void) -> ());
+unsafe fn setmark_pos(h: &MarkHost, c: i32, p: *mut Position, num: i32, view: *mut View) -> i32 {
+    unsafe {
+        let view = if view.is_null() {
+            View {
+                top_offset: MAXCOL,
+                skipcol: 0,
+            }
+        } else {
+            *view
+        };
+        if c < 0 {
+            return 0;
+        }
+        let w = *h.current_win();
+        if c == i32::from(b'\'') || c == i32::from(b'`') {
+            if p == field::<Position>(w, 136_usize) {
+                setpcmark(h);
+                *field::<Position>(w, MARKHOST_WIN_PREVMARK) = load(w, MARKHOST_WIN_PCMARK);
+            } else {
+                *field::<Position>(w, MARKHOST_WIN_PCMARK) = *p;
+            }
+            return 1;
+        }
+        let b = crate::value::window::reovim_buflist_findnr(num, &raw const reovim_window_host);
+        if b.is_null() {
+            return 0;
+        }
+        match c {
+            34 => {
+                let m = field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR);
+                free_mark(h, *m);
+                set_mark(h, m, *p, load(b, 0_usize), view);
+            }
+            91 => *field::<Position>(b, MARKHOST_BUF_OP_START) = *p,
+            93 => *field::<Position>(b, 7728_usize) = *p,
+            60 | 62 => {
+                *field::<Position>(
+                    b,
+                    if c == 60 {
+                        MARKHOST_BUF_VISUAL_START
+                    } else {
+                        MARKHOST_BUF_VISUAL_END
+                    },
+                ) = *p;
+                if load::<i32>(b, MARKHOST_BUF_VISUAL_MODE) == 0 {
+                    *field::<i32>(b, MARKHOST_BUF_VISUAL_MODE) = i32::from(b'v');
+                }
+            }
+            58 if is_prompt_buf(b) => {
+                let m = field::<Mark>(b, MARKHOST_BUF_PROMPT);
+                free_mark(h, *m);
+                set_mark(h, m, *p, load(b, 0_usize), view);
+                return 1;
+            }
+            97..=122 => {
+                let m = field::<Mark>(b, MARKHOST_BUF_NAMED).add((c - 97) as usize);
+                free_mark(h, *m);
+                set_mark(h, m, *p, num, view);
+            }
+            65..=90 | 48..=57 => {
+                let index = if c <= 57 { c - 48 + 26 } else { c - 65 };
+                let m = h.global_marks().add(index as usize);
+                free_extended(h, *m);
+                (*m).name = ptr::null_mut();
+                set_mark(h, &raw mut (*m).mark, *p, num, view);
+            }
+            _ => return 0,
+        }
+        do_markset_autocmd(h, c as i8, p, b);
+        1
+    }
+}
+export!(reovim_setmark_pos,setmark_pos,(c:i32,p:*mut Position,num:i32,view:*mut View) -> i32);
+unsafe fn mark_jumplist_forget_file(h: &MarkHost, w: *mut c_void, num: i32) {
+    unsafe {
+        let items = field::<ExtendedMark>(w, WIN_JUMP);
+        let len = field::<i32>(w, WIN_JUMP_LEN);
+        let idx = field::<i32>(w, WIN_JUMP_IDX);
+        for i in (0..*len).rev() {
+            if (*items.add(i as usize)).mark.number == num {
+                free_extended(h, *items.add(i as usize));
+                if *idx > i {
+                    *idx -= 1;
+                }
+                *len -= 1;
+                ptr::copy(
+                    items.add(i as usize + 1),
+                    items.add(i as usize),
+                    (*len - i) as usize,
+                );
+            }
+        }
+    }
+}
+export!(reovim_mark_jumplist_forget_file,mark_jumplist_forget_file,(w:*mut c_void,num:i32) -> ());
+unsafe fn mark_forget_file(h: &MarkHost, w: *mut c_void, num: i32) {
+    unsafe {
+        mark_jumplist_forget_file(h, w, num);
+        let items = field::<u8>(w, MARKHOST_WIN_TAG);
+        let len = field::<i32>(w, MARKHOST_WIN_TAG_LEN);
+        let idx = field::<i32>(w, MARKHOST_WIN_TAG_IDX);
+        for i in (0..*len).rev() {
+            let item = items.add(i as usize * MARKHOST_TAG_SIZE).cast::<c_void>();
+            if load::<i32>(item, MARKHOST_TAG_FNUM) == num {
+                self::retired::reovim_mark_tag_clear(item);
+                if *idx > i {
+                    *idx -= 1;
+                }
+                *len -= 1;
+                ptr::copy(
+                    items.add((i as usize + 1) * MARKHOST_TAG_SIZE),
+                    items.add(i as usize * MARKHOST_TAG_SIZE),
+                    (*len - i) as usize * MARKHOST_TAG_SIZE,
+                );
+            }
+        }
+    }
+}
+export!(reovim_mark_forget_file,mark_forget_file,(w:*mut c_void,num:i32) -> ());
+unsafe fn setpcmark(h: &MarkHost) {
+    unsafe {
+        if *h.global_busy() != 0 || *h.listcmd_busy() || *h.command_flags() & 0x400 != 0 {
+            return;
+        }
+        let w = *h.current_win();
+        *field::<Position>(w, MARKHOST_WIN_PREVMARK) = load(w, MARKHOST_WIN_PCMARK);
+        *field::<Position>(w, MARKHOST_WIN_PCMARK) = load(w, 136_usize);
+        let p = field::<Position>(w, MARKHOST_WIN_PCMARK);
+        if (*p).line == 0 {
+            (*p).line = 1;
+        }
+        let len = field::<i32>(w, WIN_JUMP_LEN);
+        let idx = field::<i32>(w, WIN_JUMP_IDX);
+        if *h.jump_flags() & 1 != 0 && *idx < *len - 1 {
+            *len = *idx + 1;
+        }
+        let items = field::<ExtendedMark>(w, WIN_JUMP);
+        *len += 1;
+        if *len > 100 {
+            *len = 100;
+            free_extended(h, *items);
+            ptr::copy(items.add(1), items, 99);
+        }
+        *idx = *len;
+        let m = items.add((*len - 1) as usize);
+        let view = View {
+            top_offset: (*p).line - load::<i32>(w, 364_usize),
+            skipcol: load(w, 388_usize),
+        };
+        (*m).name = ptr::null_mut();
+        set_mark(
+            h,
+            &raw mut (*m).mark,
+            *p,
+            load(*h.current_buf(), 0_usize),
+            view,
+        );
+    }
+}
+export!(reovim_setpcmark,setpcmark,() -> ());
+unsafe fn checkpcmark(h: &MarkHost) {
+    unsafe {
+        let w = *h.current_win();
+        let prev = field::<Position>(w, MARKHOST_WIN_PREVMARK);
+        let p = field::<Position>(w, MARKHOST_WIN_PCMARK);
+        if (*prev).line != 0 && (same(*p, load(w, 136_usize)) || (*p).line == 0) {
+            *p = *prev;
+        }
+        (*prev).line = 0;
+    }
+}
+export!(reovim_checkpcmark,checkpcmark,() -> ());
+unsafe fn get_changelist(h: &MarkHost, b: *mut c_void, w: *mut c_void, count: i32) -> *mut Mark {
+    unsafe {
+        let len = load::<i32>(b, 5584_usize);
+        if len == 0 {
+            return ptr::null_mut();
+        }
+        let idx = field::<i32>(w, 8992_usize);
+        let n = *idx;
+        let new = if n.wrapping_add(count) < 0 {
+            if n == 0 {
+                return ptr::null_mut();
+            }
+            0
+        } else if n.wrapping_add(count) >= len {
+            if n == len - 1 {
+                return ptr::null_mut();
+            }
+            len - 1
+        } else {
+            n + count
+        };
+        *idx = new;
+        let m = field::<Mark>(b, 1584_usize).add(new as usize);
+        (*m).number = load(*h.current_buf(), 0_usize);
+        m
+    }
+}
+export!(reovim_get_changelist,get_changelist,(b:*mut c_void,w:*mut c_void,count:i32) -> *mut Mark);
+unsafe fn cleanup_jumplist(h: &MarkHost, w: *mut c_void, loadfiles: bool) {
+    unsafe {
+        let items = field::<ExtendedMark>(w, WIN_JUMP);
+        let len = field::<i32>(w, WIN_JUMP_LEN);
+        let idx = field::<i32>(w, WIN_JUMP_IDX);
+        if loadfiles {
+            for i in 0..*len {
+                let m = items.add(i as usize);
+                if (*m).mark.number == 0 && (*m).mark.position.line != 0 {
+                    fname2fnum(h, m);
+                }
+            }
+        }
+        let mut to = 0;
+        for from in 0..*len {
+            if *idx == from {
+                *idx = to;
+            }
+            let m = items.add(from as usize);
+            let mut i = from + 1;
+            while i < *len {
+                let next = items.add(i as usize);
+                if (*next).mark.number == (*m).mark.number
+                    && (*m).mark.number != 0
+                    && (*next).mark.position.line == (*m).mark.position.line
+                {
+                    break;
+                }
+                i += 1;
+            }
+            let mustfree = i < *len && (i == from + 1 || *h.jump_flags() & 1 == 0);
+            if mustfree {
+                crate::allocation::xfree((*m).name.cast());
+            } else {
+                if to != from {
+                    ptr::copy_nonoverlapping(m, items.add(to as usize), 1);
+                }
+                to += 1;
+            }
+        }
+        if *idx == *len {
+            *idx = to;
+        }
+        *len = to;
+        if loadfiles && *len != 0 && *idx == *len {
+            let m = items.add((*len - 1) as usize);
+            if (*m).mark.number == load::<i32>(*h.current_buf(), 0_usize)
+                && (*m).mark.position.line == load::<Position>(w, 136_usize).line
+            {
+                crate::allocation::xfree((*m).name.cast());
+                *len -= 1;
+                *idx -= 1;
+            }
+        }
+    }
+}
+export!(reovim_cleanup_jumplist,cleanup_jumplist,(w:*mut c_void,loadfiles:bool) -> ());
+unsafe fn get_jumplist(h: &MarkHost, w: *mut c_void, mut count: i32) -> *mut Mark {
+    unsafe {
+        cleanup_jumplist(h, w, true);
+        let len = field::<i32>(w, WIN_JUMP_LEN);
+        let idx = field::<i32>(w, WIN_JUMP_IDX);
+        if *len == 0 {
+            return ptr::null_mut();
+        }
+        loop {
+            if (*idx).wrapping_add(count) < 0 || (*idx).wrapping_add(count) >= *len {
+                return ptr::null_mut();
+            }
+            if *idx == *len {
+                setpcmark(h);
+                *idx -= 1;
+                if (*idx).wrapping_add(count) < 0 {
+                    return ptr::null_mut();
+                }
+            }
+            *idx += count;
+            let m = field::<ExtendedMark>(w, WIN_JUMP).add(*idx as usize);
+            if (*m).mark.number == 0 {
+                fname2fnum(h, m);
+            }
+            if (*m).mark.number != load::<i32>(*h.current_buf(), 0_usize)
+                && crate::value::window::reovim_buflist_findnr(
+                    (*m).mark.number,
+                    &raw const reovim_window_host,
+                )
+                .is_null()
+            {
+                count += if count < 0 { -1 } else { 1 };
+                continue;
+            }
+            return &raw mut (*m).mark;
+        }
+    }
+}
+export!(reovim_get_jumplist,get_jumplist,(w:*mut c_void,count:i32) -> *mut Mark);
+unsafe fn mark_get_global(h: &MarkHost, resolve: bool, name: i32) -> *mut ExtendedMark {
+    unsafe {
+        let index = if (48..=57).contains(&name) {
+            name - 48 + 26
+        } else {
+            name - 65
+        };
+        let m = h.global_marks().add(index as usize);
+        if resolve && (*m).mark.number == 0 {
+            fname2fnum(h, m);
+        }
+        m
+    }
+}
+export!(reovim_mark_get_global,mark_get_global,(resolve:bool,name:i32) -> *mut ExtendedMark);
+unsafe fn mark_get_visual(h: &MarkHost, b: *mut c_void, name: i32) -> *mut Mark {
+    unsafe {
+        if name != 60 && name != 62 {
+            return ptr::null_mut();
+        }
+        let start = load::<Position>(b, MARKHOST_BUF_VISUAL_START);
+        let end = load::<Position>(b, MARKHOST_BUF_VISUAL_END);
+        let p = if ((name == 60) == less(start, end) || end.line == 0) && start.line != 0 {
+            start
+        } else {
+            end
+        };
+        let m = pos_to_mark(h, b, ptr::null_mut(), p);
+        if load::<i32>(b, MARKHOST_BUF_VISUAL_MODE) == i32::from(b'V') {
+            (*m).position.col = if name == 60 { 0 } else { MAXCOL };
+            (*m).position.extra = 0;
+        }
+        m
+    }
+}
+export!(reovim_mark_get_visual,mark_get_visual,(b:*mut c_void,name:i32) -> *mut Mark);
+unsafe fn mark_get_motion(h: &MarkHost, b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mark {
+    unsafe {
+        let current = *h.current_win();
+        let saved = load::<Position>(current, 136_usize);
+        let busy = *h.listcmd_busy();
+        *h.listcmd_busy() = true;
+        let found = match name {
+            123 | 125 => self::retired::reovim_mark_paragraph(if name == 125 { 1 } else { -1 }),
+            40 | 41 => self::retired::reovim_mark_sentence(if name == 41 { 1 } else { -1 }),
+            _ => false,
+        };
+        let m = if found {
+            pos_to_mark(h, b, ptr::null_mut(), load(w, 136_usize))
+        } else {
+            ptr::null_mut()
+        };
+        *field::<Position>(*h.current_win(), 136_usize) = saved;
+        *h.listcmd_busy() = busy;
+        m
+    }
+}
+export!(reovim_mark_get_motion,mark_get_motion,(b:*mut c_void,w:*mut c_void,name:i32) -> *mut Mark);
+unsafe fn mark_get_local(h: &MarkHost, b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mark {
+    unsafe {
+        let m = match name {
+            97..=122 => field::<Mark>(b, MARKHOST_BUF_NAMED).add((name - 97) as usize),
+            91 | 93 => pos_to_mark(
+                h,
+                b,
+                ptr::null_mut(),
+                load(
+                    b,
+                    if name == 91 {
+                        MARKHOST_BUF_OP_START
+                    } else {
+                        7728_usize
+                    },
+                ),
+            ),
+            60 | 62 => mark_get_visual(h, b, name),
+            39 | 96 => pos_to_mark(
+                h,
+                *h.current_buf(),
+                ptr::null_mut(),
+                load(w, MARKHOST_WIN_PCMARK),
+            ),
+            34 => field(b, MARKHOST_BUF_LAST_CURSOR),
+            94 => field(b, MARKHOST_BUF_LAST_INSERT),
+            46 => field(b, 1544_usize),
+            58 if is_prompt_buf(b) => field(b, MARKHOST_BUF_PROMPT),
+            _ => mark_get_motion(h, b, w, name),
+        };
+        if !m.is_null() {
+            (*m).number = load(b, 0_usize);
+        }
+        m
+    }
+}
+export!(reovim_mark_get_local,mark_get_local,(b:*mut c_void,w:*mut c_void,name:i32) -> *mut Mark);
+unsafe fn mark_get(
+    h: &MarkHost,
+    b: *mut c_void,
+    w: *mut c_void,
+    out: *mut Mark,
+    flags: i32,
+    name: i32,
+) -> *mut Mark {
+    unsafe {
+        let m = if (65..=90).contains(&name) || (48..=57).contains(&name) {
+            let x = mark_get_global(h, flags != 2, name);
+            if flags == 0 && (*x).mark.number != load::<i32>(b, 0_usize) {
+                return pos_to_mark(
+                    h,
+                    b,
+                    ptr::null_mut(),
+                    Position {
+                        line: 0,
+                        col: 0,
+                        extra: 0,
+                    },
+                );
+            }
+            &raw mut (*x).mark
+        } else if name > 0 && name < 126 {
+            mark_get_local(h, b, w, name)
+        } else {
+            ptr::null_mut()
+        };
+        if !out.is_null() && !m.is_null() {
+            ptr::copy(m, out, 1);
+            out
+        } else {
+            m
+        }
+    }
+}
+export!(reovim_mark_get,mark_get,(b:*mut c_void,w:*mut c_void,out:*mut Mark,flags:i32,name:i32) -> *mut Mark);
+unsafe fn check_bounds(_h: &MarkHost, b: *mut c_void, m: *mut Mark, error: *mut *const u8) -> bool {
+    unsafe {
+        if !b.is_null() && (*m).position.line > load::<i32>(b, 8_usize) {
+            *error = crate::value::marks::retired::reovim_mark_error(2);
+            return false;
+        }
+        true
+    }
+}
+unsafe fn mark_check(h: &MarkHost, m: *mut Mark, error: *mut *const u8) -> bool {
+    unsafe {
+        if m.is_null() {
+            *error = crate::value::marks::retired::reovim_mark_error(0);
+            return false;
+        }
+        if (*m).position.line <= 0 {
+            if (*m).position.line == 0 {
+                *error = crate::value::marks::retired::reovim_mark_error(1);
+            }
+            return false;
+        }
+        (*m).number != load::<i32>(*h.current_buf(), 0_usize)
+            || check_bounds(h, *h.current_buf(), m, error)
+    }
+}
+export!(reovim_mark_check,mark_check,(m:*mut Mark,error:*mut *const u8) -> bool);
+unsafe fn switch_to_mark_buf(h: &MarkHost, m: *mut Mark, pcmark: bool) -> i32 {
+    unsafe {
+        if (*m).number != load::<i32>(*h.current_buf(), 0_usize) {
+            if crate::value::window::reovim_buflist_getfile(
+                (*m).number,
+                (*m).position.line,
+                i32::from(pcmark),
+                0,
+                &raw const reovim_window_host,
+            ) == 1
+            {
+                4
+            } else {
+                2
+            }
+        } else {
+            0
+        }
+    }
+}
+export!(reovim_switch_to_mark_buf,switch_to_mark_buf,(m:*mut Mark,pcmark:bool) -> i32);
+unsafe fn mark_view_restore(h: &MarkHost, m: *mut Mark) {
+    unsafe {
+        if !m.is_null() && (*m).view.top_offset >= 0 {
+            let top = (*m).position.line - (*m).view.top_offset;
+            if top >= 1 {
+                h.topline(*h.current_win(), top);
+                let skip = if (*m).view.skipcol > 0
+                    && !crate::fold::reovim_fold_has(
+                        *h.current_win(),
+                        top,
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                        &raw const reovim_fold_query_host,
+                    )
+                    && (*m).view.skipcol < h.tabsize(*h.current_win(), top)
+                {
+                    (*m).view.skipcol
+                } else {
+                    0
+                };
+                *field::<i32>(*h.current_win(), 388_usize) = skip;
+            }
+        }
+    }
+}
+export!(reovim_mark_view_restore,mark_view_restore,(m:*mut Mark) -> ());
+unsafe fn mark_move_to(h: &MarkHost, mut m: *mut Mark, flags: i32) -> i32 {
+    unsafe {
+        let mut error = ptr::null();
+        if !mark_check(h, m, &mut error) {
+            if !error.is_null() {
+                (crate::value::typval_retired::reovim_value_message)(error);
+            }
+            return 2;
+        }
+        let mut result = 1;
+        if (*m).number != load::<i32>(*h.current_buf(), 0_usize) {
+            ptr::copy_nonoverlapping(m, h.move_copy(), 1);
+            m = h.move_copy();
+            result |= switch_to_mark_buf(h, m, flags & 16 == 0);
+            if result & 2 != 0 {
+                return result;
+            }
+            if !check_bounds(h, *h.current_buf(), m, &mut error) {
+                if !error.is_null() {
+                    (crate::value::typval_retired::reovim_value_message)(error);
+                }
+                return result | 2;
+            }
+        } else if flags & 2 != 0 {
+            setpcmark(h);
+        }
+        let prev = load::<Position>(*h.current_win(), 136_usize);
+        let pos = (*m).position;
+        *field::<Position>(*h.current_win(), 136_usize) = pos;
+        if flags & 1 != 0 {
+            crate::input::edit::motion::reovim_beginline(5, &raw const reovim_insert_motion_host);
+        }
+        if prev.line != pos.line {
+            result |= 16 | 32;
+        }
+        if prev.col != pos.col {
+            result |= 8 | 32;
+        }
+        if flags & 8 != 0 {
+            mark_view_restore(h, m);
+        }
+        if result & (4 | 32) != 0 {
+            crate::cursor::reovim_check_cursor_lnum(*h.current_win(), h.cursor());
+            crate::cursor::reovim_check_cursor_col(*h.current_win(), h.cursor());
+        }
+        result
+    }
+}
+export!(reovim_mark_move_to,mark_move_to,(m:*mut Mark,flags:i32) -> i32);
+unsafe fn getnextmark(h: &MarkHost, start: *mut Position, dir: i32, begin: i32) -> *mut Mark {
+    unsafe {
+        let mut pos = *start;
+        if begin != 0 {
+            pos.col = if dir == -1 {
+                0
+            } else if dir == 1 {
+                MAXCOL
+            } else {
+                pos.col
+            };
+        }
+        let mut result: *mut Mark = ptr::null_mut();
+        let marks = field::<Mark>(*h.current_buf(), MARKHOST_BUF_NAMED);
+        for i in 0..26 {
+            let m = marks.add(i);
+            if (*m).position.line > 0 {
+                let take = if dir == 1 {
+                    (result.is_null() || less((*m).position, (*result).position))
+                        && less(pos, (*m).position)
+                } else {
+                    (result.is_null() || less((*result).position, (*m).position))
+                        && less((*m).position, pos)
+                };
+                if take {
+                    result = m;
+                }
+            }
+        }
+        result
+    }
+}
+export!(reovim_getnextmark,getnextmark,(start:*mut Position,dir:i32,begin:i32) -> *mut Mark);
+unsafe fn fmarks_check_one(_h: &MarkHost, m: *mut ExtendedMark, name: *mut u8, b: *mut c_void) {
+    unsafe {
+        if (*m).mark.number == 0
+            && !(*m).name.is_null()
+            && crate::paths::retired::entry_path_fnamecmp(name, (*m).name) == 0
+        {
+            (*m).mark.number = load(b, 0_usize);
+            crate::allocation::xfree((*m).name.cast());
+            (*m).name = ptr::null_mut();
+        }
+    }
+}
+export!(reovim_fmarks_check_one,fmarks_check_one,(m:*mut ExtendedMark,name:*mut u8,b:*mut c_void) -> ());
+unsafe fn fmarks_check_names(h: &MarkHost, b: *mut c_void) {
+    unsafe {
+        let name = load::<*mut u8>(b, 160_usize);
+        if name.is_null() {
+            return;
+        }
+        for i in 0..36 {
+            fmarks_check_one(h, h.global_marks().add(i), name, b);
+        }
+        let mut w = *h.first_win();
+        while !w.is_null() {
+            let items = field::<ExtendedMark>(w, WIN_JUMP);
+            for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
+                fmarks_check_one(h, items.add(i as usize), name, b);
+            }
+            w = load(w, 112_usize);
+        }
+    }
+}
+export!(reovim_fmarks_check_names,fmarks_check_names,(b:*mut c_void) -> ());
+unsafe fn clrallmarks(h: &MarkHost, b: *mut c_void, time: u64) {
+    unsafe {
+        for i in 0..26 {
+            clear_mark(h, field::<Mark>(b, MARKHOST_BUF_NAMED).add(i), time);
+        }
+        clear_mark(h, field(b, MARKHOST_BUF_LAST_CURSOR), time);
+        (*field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR)).position.line = 1;
+        clear_mark(h, field(b, MARKHOST_BUF_LAST_INSERT), time);
+        clear_mark(h, field(b, 1544_usize), time);
+        (*field::<Position>(b, MARKHOST_BUF_OP_START)).line = 0;
+        (*field::<Position>(b, 7728_usize)).line = 0;
+        for i in 0..load::<i32>(b, 5584_usize) {
+            clear_mark(h, field::<Mark>(b, 1584_usize).add(i as usize), time);
+        }
+        *field::<i32>(b, 5584_usize) = 0;
+    }
+}
+export!(reovim_clrallmarks,clrallmarks,(b:*mut c_void,time:u64) -> ());
+unsafe fn copy_jumplist(h: &MarkHost, from: *mut c_void, to: *mut c_void) {
+    unsafe {
+        let source = field::<ExtendedMark>(from, WIN_JUMP);
+        let target = field::<ExtendedMark>(to, WIN_JUMP);
+        for i in 0..load::<i32>(from, WIN_JUMP_LEN) {
+            let src = source.add(i as usize);
+            let dest = target.add(i as usize);
+            ptr::copy_nonoverlapping(src, dest, 1);
+            if !(*src).name.is_null() {
+                (*dest).name =
+                    duplicate(&*h.values(), (*src).name, garray::string_len((*src).name));
+            }
+        }
+        *field::<i32>(to, WIN_JUMP_LEN) = load(from, WIN_JUMP_LEN);
+        *field::<i32>(to, WIN_JUMP_IDX) = load(from, WIN_JUMP_IDX);
+    }
+}
+export!(reovim_copy_jumplist,copy_jumplist,(from:*mut c_void,to:*mut c_void) -> ());
+unsafe fn mark_jumplist_iter(
+    _h: &MarkHost,
+    iter: *const c_void,
+    w: *mut c_void,
+    out: *mut ExtendedMark,
+) -> *const c_void {
+    unsafe {
+        let len = load::<i32>(w, WIN_JUMP_LEN);
+        if iter.is_null() && len == 0 {
+            *out = ExtendedMark {
+                mark: empty_mark(0),
+                name: ptr::null_mut(),
+            };
+            return ptr::null();
+        }
+        let items = field::<ExtendedMark>(w, WIN_JUMP);
+        let m = if iter.is_null() {
+            items.cast_const()
+        } else {
+            iter.cast::<ExtendedMark>()
+        };
+        ptr::copy_nonoverlapping(m, out, 1);
+        if m == items.add((len - 1) as usize) {
+            ptr::null()
+        } else {
+            m.add(1).cast()
+        }
+    }
+}
+export!(reovim_mark_jumplist_iter,mark_jumplist_iter,(iter:*const c_void,w:*mut c_void,out:*mut ExtendedMark) -> *const c_void);
+unsafe fn mark_global_iter(
+    h: &MarkHost,
+    iter: *const c_void,
+    name: *mut c_char,
+    out: *mut ExtendedMark,
+) -> *const c_void {
+    unsafe {
+        *name = 0;
+        let mut index = if iter.is_null() {
+            0
+        } else {
+            iter.cast::<ExtendedMark>().offset_from(h.global_marks()) as usize
+        };
+        while index < 36 && (*h.global_marks().add(index)).mark.position.line == 0 {
+            index += 1;
+        }
+        if index == 36 {
+            return ptr::null();
+        }
+        *name = if index < 26 {
+            (b'A' + index as u8) as c_char
+        } else {
+            (b'0' + (index - 26) as u8) as c_char
+        };
+        ptr::copy_nonoverlapping(h.global_marks().add(index), out, 1);
+        index += 1;
+        while index < 36 {
+            if (*h.global_marks().add(index)).mark.position.line != 0 {
+                return h.global_marks().add(index).cast();
+            }
+            index += 1;
+        }
+        ptr::null()
+    }
+}
+export!(reovim_mark_global_iter,mark_global_iter,(iter:*const c_void,name:*mut c_char,out:*mut ExtendedMark) -> *const c_void);
+unsafe fn next_buffer_mark(_h: &MarkHost, b: *mut c_void, name: *mut c_char) -> *const Mark {
+    unsafe {
+        let offset = match *name as u8 {
+            0 => {
+                *name = b'"' as c_char;
+                MARKHOST_BUF_LAST_CURSOR
+            }
+            b'"' => {
+                *name = b'^' as c_char;
+                MARKHOST_BUF_LAST_INSERT
+            }
+            b'^' => {
+                *name = b'.' as c_char;
+                1544_usize
+            }
+            b'.' => {
+                *name = b'a' as c_char;
+                return field::<Mark>(b, MARKHOST_BUF_NAMED);
+            }
+            b'z' => return ptr::null(),
+            _ => {
+                *name += 1;
+                return field::<Mark>(b, MARKHOST_BUF_NAMED).add((*name as u8 - b'a') as usize);
+            }
+        };
+        field(b, offset)
+    }
+}
+export!(reovim_next_buffer_mark,next_buffer_mark,(b:*mut c_void,name:*mut c_char) -> *const Mark);
+unsafe fn mark_buffer_iter(
+    h: &MarkHost,
+    iter: *const c_void,
+    b: *mut c_void,
+    name: *mut c_char,
+    out: *mut Mark,
+) -> *const c_void {
+    unsafe {
+        *name = 0;
+        let mut current = if iter.is_null() {
+            0
+        } else if iter
+            == field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR)
+                .cast_const()
+                .cast()
+        {
+            b'"' as c_char
+        } else if iter
+            == field::<Mark>(b, MARKHOST_BUF_LAST_INSERT)
+                .cast_const()
+                .cast()
+        {
+            b'^' as c_char
+        } else if iter == field::<Mark>(b, 1544_usize).cast_const().cast() {
+            b'.' as c_char
+        } else {
+            (i32::from(b'a')
+                + iter
+                    .cast::<Mark>()
+                    .offset_from(field::<Mark>(b, MARKHOST_BUF_NAMED)) as i32) as c_char
+        };
+        let mut m = next_buffer_mark(h, b, &mut current);
+        while !m.is_null() && (*m).position.line == 0 {
+            m = next_buffer_mark(h, b, &mut current);
+        }
+        if m.is_null() {
+            return ptr::null();
+        }
+        *name = current;
+        ptr::copy_nonoverlapping(m, out, 1);
+        m.cast()
+    }
+}
+export!(reovim_mark_buffer_iter,mark_buffer_iter,(iter:*const c_void,b:*mut c_void,name:*mut c_char,out:*mut Mark) -> *const c_void);
+unsafe fn mark_set_global(h: &MarkHost, name: c_char, m: ExtendedMark, update: bool) -> bool {
+    unsafe {
+        let index = match name as u8 {
+            b'A'..=b'Z' => name as u8 - b'A',
+            b'0'..=b'9' => name as u8 - b'0' + 26,
+            _ => return false,
+        };
+        let target = h.global_marks().add(index as usize);
+        if update && m.mark.timestamp <= (*target).mark.timestamp {
+            return false;
+        }
+        if (*target).mark.position.line != 0 {
+            free_extended(h, *target);
+        }
+        *target = m;
+        true
+    }
+}
+export!(reovim_mark_set_global,mark_set_global,(name:c_char,m:ExtendedMark,update:bool) -> bool);
+unsafe fn mark_set_local(
+    h: &MarkHost,
+    name: c_char,
+    b: *mut c_void,
+    m: Mark,
+    update: bool,
+) -> bool {
+    unsafe {
+        let target = match name as u8 {
+            b'a'..=b'z' => field::<Mark>(b, MARKHOST_BUF_NAMED).add((name as u8 - b'a') as usize),
+            b'"' => field(b, MARKHOST_BUF_LAST_CURSOR),
+            b'^' => field(b, MARKHOST_BUF_LAST_INSERT),
+            b':' => field(b, MARKHOST_BUF_PROMPT),
+            b'.' => field(b, 1544_usize),
+            _ => return false,
+        };
+        if update && m.timestamp <= (*target).timestamp {
+            return false;
+        }
+        if (*target).position.line != 0 {
+            free_mark(h, *target);
+        }
+        *target = m;
+        true
+    }
+}
+export!(reovim_mark_set_local,mark_set_local,(name:c_char,b:*mut c_void,m:Mark,update:bool) -> bool);
+unsafe fn free_all_marks(h: &MarkHost) {
+    unsafe {
+        for i in 0..36 {
+            let m = h.global_marks().add(i);
+            if (*m).mark.position.line != 0 {
+                free_extended(h, *m);
+            }
+        }
+        ptr::write_bytes(h.global_marks(), 0, 36);
+    }
+}
+export!(reovim_free_all_marks,free_all_marks,() -> ());
+unsafe fn mark_mb_adjustpos(h: &MarkHost, b: *mut c_void, p: *mut Position) {
+    unsafe {
+        if (*p).col > 0 || (*p).extra > 1 {
+            let s = crate::storage::memline::reovim_ml_get_buf(
+                b,
+                (*p).line,
+                &raw const reovim_memline_host.0,
+            );
+            if *s == 0
+                || crate::storage::memline::reovim_ml_get_length(
+                    b,
+                    (*p).line,
+                    &raw const reovim_memline_host.0,
+                ) < (*p).col
+            {
+                (*p).col = 0;
+            } else {
+                (*p).col -= crate::value::mbyte::reovim_utf_head_off(
+                    s,
+                    s.add((*p).col as usize),
+                    h.mbyte(),
+                );
+            }
+            let text = s.add((*p).col as usize);
+            if (*p).extra == 1
+                && *text != b'\t'
+                && crate::value::mbyte::isprintc_direct(crate::utf8::reovim_utf_ptr2char(text))
+                && crate::value::mbyte::ptr2cells_direct(text) > 1
+            {
+                (*p).extra = 0;
+            }
+        }
+    }
+}
+/// # Safety
+/// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
+pub unsafe extern "C" fn reovim_mark_mb_adjustpos(
+    b: *mut c_void,
+    p: *mut Position,
+    host: *const MarkHost,
+) {
+    unsafe { mark_mb_adjustpos(&*host, b, p) }
+}
+unsafe fn add_mark(
+    h: &MarkHost,
+    l: *mut List,
+    name: *const u8,
+    p: *const Position,
+    num: i32,
+    fname: *const u8,
+) -> i32 {
+    unsafe {
+        if (*p).line <= 0 {
+            return 1;
+        }
+        let v = &*h.values();
+        let d = dict_alloc(v);
+        list_append_dict(v, l, d);
+        let pos = list_alloc(v, -3);
+        for n in [
+            i64::from(num),
+            i64::from((*p).line),
+            i64::from(if (*p).col < MAXCOL {
+                (*p).col + 1
+            } else {
+                MAXCOL
+            }),
+            i64::from((*p).extra),
+        ] {
+            list_append_number(v, pos, n);
+        }
+        if dict_add_str_len(v, d, b"mark".as_ptr(), 4, name, -1) == 0
+            || dict_add_list(v, d, b"pos".as_ptr(), 3, pos) == 0
+            || !fname.is_null() && dict_add_str_len(v, d, b"file".as_ptr(), 4, fname, -1) == 0
+        {
+            return 0;
+        }
+        1
+    }
+}
+export!(reovim_add_mark,add_mark,(l:*mut List,name:*const u8,p:*const Position,num:i32,fname:*const u8) -> i32);
+unsafe fn get_buf_local_marks(h: &MarkHost, b: *mut c_void, l: *mut List) {
+    unsafe {
+        let num = load::<i32>(b, 0_usize);
+        let mut name = [b'\'', b' ', 0];
+        for i in 0..26 {
+            name[1] = b'a' + i as u8;
+            add_mark(
+                h,
+                l,
+                name.as_ptr(),
+                &raw const (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position,
+                num,
+                ptr::null(),
+            );
+        }
+        add_mark(
+            h,
+            l,
+            c"''".as_ptr().cast(),
+            field(*h.current_win(), MARKHOST_WIN_PCMARK),
+            load(*h.current_buf(), 0_usize),
+            ptr::null(),
+        );
+        for (key, offset) in [
+            (b'"', MARKHOST_BUF_LAST_CURSOR),
+            (b'[', MARKHOST_BUF_OP_START),
+            (b']', 7728_usize),
+            (b'^', MARKHOST_BUF_LAST_INSERT),
+            (b'.', 1544_usize),
+            (b'<', MARKHOST_BUF_VISUAL_START),
+            (b'>', MARKHOST_BUF_VISUAL_END),
+        ] {
+            name[1] = key;
+            add_mark(h, l, name.as_ptr(), field(b, offset), num, ptr::null());
+        }
+    }
+}
+export!(reovim_get_buf_local_marks,get_buf_local_marks,(b:*mut c_void,l:*mut List) -> ());
+unsafe fn get_global_marks(h: &MarkHost, l: *mut List) {
+    unsafe {
+        let mut name = [b'\'', b' ', 0];
+        for i in 0..36 {
+            let m = h.global_marks().add(i);
+            let fname = if (*m).mark.number != 0 {
+                crate::value::window::reovim_buflist_nr2name(
+                    (*m).mark.number,
+                    1,
+                    1,
+                    &raw const reovim_window_host,
+                )
+            } else {
+                (*m).name
+            };
+            if !fname.is_null() {
+                name[1] = if i >= 26 {
+                    b'0' + (i - 26) as u8
+                } else {
+                    b'A' + i as u8
+                };
+                add_mark(
+                    h,
+                    l,
+                    name.as_ptr(),
+                    &raw const (*m).mark.position,
+                    (*m).mark.number,
+                    fname,
+                );
+                if (*m).mark.number != 0 {
+                    crate::allocation::xfree(fname.cast());
+                }
+            }
+        }
+    }
+}
+export!(reovim_get_global_marks,get_global_marks,(l:*mut List) -> ());
+unsafe fn bounded_copy(dest: *mut u8, source: *const u8, size: usize) {
+    unsafe {
+        let mut len = 0;
+        while len + 1 < size && *source.add(len) != 0 {
+            len += 1;
+        }
+        ptr::copy_nonoverlapping(source, dest, len);
+        *dest.add(len) = 0;
+    }
+}
+unsafe fn fname2fnum(h: &MarkHost, m: *mut ExtendedMark) {
+    unsafe {
+        let name = (*m).name;
+        if name.is_null() {
+            return;
+        }
+        if *name == b'~' && is_pathsep_nocolon(i32::from(*name.add(1))) {
+            let len = crate::environment::reovim_expand_env(
+                c"~/".as_ptr().cast(),
+                h.name_buffer(),
+                crate::value::marks::retired::MAXPATHL as i32,
+            );
+            bounded_copy(
+                h.name_buffer().add(len),
+                name.add(2),
+                crate::value::marks::retired::MAXPATHL - len,
+            );
+        } else {
+            bounded_copy(
+                h.name_buffer(),
+                name,
+                crate::value::marks::retired::MAXPATHL,
+            );
+        }
+        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
+        crate::value::marks::retired::reovim_mark_directory(
+            io,
+            crate::value::mbyte::retired::IOSIZE,
+        );
+        let short = self::retired::reovim_mark_shorten(h.name_buffer(), io);
+        let _ = crate::value::window::reovim_buflist_new(
+            h.name_buffer(),
+            short,
+            1,
+            0,
+            &raw const reovim_window_host,
+        );
+    }
+}
+export!(reovim_fname2fnum,fname2fnum,(m:*mut ExtendedMark) -> ());
+unsafe fn mark_line(h: &MarkHost, p: *mut Position, lead: i32) -> *mut u8 {
+    unsafe {
+        let v = &*h.values();
+        if (*p).line == 0 || (*p).line > load::<i32>(*h.current_buf(), 8_usize) {
+            return duplicate(v, c"-invalid-".as_ptr().cast(), 9);
+        }
+        let mut text = crate::storage::memline::reovim_ml_get_buf(
+            *h.current_buf(),
+            (*p).line,
+            &raw const reovim_memline_host.0,
+        );
+        while matches!(*text, b' ' | b'\t') {
+            text = text.add(1);
+        }
+        let cap = *h.columns() as usize * 5;
+        let mut n = 0;
+        while n < cap && *text.add(n) != 0 {
+            n += 1;
+        }
+        let s = duplicate(v, text, n);
+        let mut p = s;
+        let mut width = 0;
+        while *p != 0 {
+            width += crate::value::mbyte::ptr2cells_direct(p);
+            if width >= *h.columns() - lead {
+                break;
+            }
+            p = p.add(crate::grapheme::reovim_utfc_ptr2len(
+                p,
+                crate::value::mbyte::retired::utf_composinglike,
+            ) as usize);
+        }
+        *p = 0;
+        s
+    }
+}
+export!(reovim_mark_line,mark_line,(p:*mut Position,lead:i32) -> *mut u8);
+unsafe fn contains(mut s: *const u8, c: i32) -> bool {
+    unsafe {
+        while *s != 0 {
+            if i32::from(*s) == c {
+                return true;
+            }
+            s = s.add(1);
+        }
+        false
+    }
+}
+unsafe fn show_one_mark(
+    h: &MarkHost,
+    c: i32,
+    arg: *mut u8,
+    p: *mut Position,
+    name_arg: *mut u8,
+    current: i32,
+) {
+    unsafe {
+        if c == -1 {
+            if *h.did_title() {
+                *h.did_title() = false;
+            } else {
+                self::retired::reovim_mark_ui_error(if arg.is_null() { 0 } else { 1 }, arg);
+            }
+            return;
+        }
+        if *(*h.values()).got_int() || (!arg.is_null() && !contains(arg, c)) || (*p).line == 0 {
+            return;
+        }
+        let mustfree = name_arg.is_null() && current != 0;
+        let name = if mustfree {
+            mark_line(h, p, 15)
+        } else {
+            name_arg
+        };
+        if !crate::message::reovim_message_filtered(name, &raw const reovim_message_core_host) {
+            if !*h.did_title() {
+                crate::message::reovim_msg_puts_title(
+                    c"\nmark line  col file/text".as_ptr().cast(),
+                    &raw const reovim_message_core_host,
+                );
+                *h.did_title() = true;
+            }
+            crate::message::reovim_msg_putchar(10, &raw const reovim_message_core_host);
+            if !*(*h.values()).got_int() {
+                crate::value::marks::retired::reovim_mark_row(0, c, 0, p);
+                if !name.is_null() {
+                    crate::message::reovim_msg_outtrans(
+                        name,
+                        if current != 0 { 4 } else { 0 },
+                        false,
+                        &raw const reovim_message_core_host,
+                    );
+                }
+            }
+        }
+        if mustfree {
+            crate::allocation::xfree(name.cast());
+        }
+    }
+}
+export!(reovim_show_one_mark,show_one_mark,(c:i32,arg:*mut u8,p:*mut Position,name_arg:*mut u8,current:i32) -> ());
+unsafe fn ex_marks(h: &MarkHost, eap: *mut c_void) {
+    unsafe {
+        let mut arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
+        if !arg.is_null() && *arg == 0 {
+            arg = ptr::null_mut();
+        }
+        crate::message::reovim_msg_ext_set_kind(
+            c"list_cmd".as_ptr().cast(),
+            &raw const reovim_message_core_host,
+        );
+        show_one_mark(
+            h,
+            39,
+            arg,
+            field(*h.current_win(), MARKHOST_WIN_PCMARK),
+            ptr::null_mut(),
+            1,
+        );
+        for i in 0..26 {
+            show_one_mark(
+                h,
+                i as i32 + 97,
+                arg,
+                &raw mut (*field::<Mark>(*h.current_buf(), MARKHOST_BUF_NAMED).add(i)).position,
+                ptr::null_mut(),
+                1,
+            );
+        }
+        for i in 0..36 {
+            let m = h.global_marks().add(i);
+            let name = if (*m).mark.number != 0 {
+                fm_getname(h, &raw mut (*m).mark, 15)
+            } else {
+                (*m).name
+            };
+            if !name.is_null() {
+                show_one_mark(
+                    h,
+                    if i >= 26 {
+                        i as i32 - 26 + 48
+                    } else {
+                        i as i32 + 65
+                    },
+                    arg,
+                    &raw mut (*m).mark.position,
+                    name,
+                    i32::from((*m).mark.number == load::<i32>(*h.current_buf(), 0_usize)),
+                );
+                if (*m).mark.number != 0 {
+                    crate::allocation::xfree(name.cast());
+                }
+            }
+        }
+        for (key, off) in [
+            (34, MARKHOST_BUF_LAST_CURSOR),
+            (91, MARKHOST_BUF_OP_START),
+            (93, 7728_usize),
+            (94, MARKHOST_BUF_LAST_INSERT),
+            (46, 1544_usize),
+        ] {
+            show_one_mark(
+                h,
+                key,
+                arg,
+                field(*h.current_buf(), off),
+                ptr::null_mut(),
+                1,
+            );
+        }
+        if is_prompt_buf(*h.current_buf()) {
+            show_one_mark(
+                h,
+                58,
+                arg,
+                field(*h.current_buf(), MARKHOST_BUF_PROMPT),
+                ptr::null_mut(),
+                1,
+            );
+        }
+        let start = field::<Position>(*h.current_buf(), MARKHOST_BUF_VISUAL_START);
+        let end = field::<Position>(*h.current_buf(), MARKHOST_BUF_VISUAL_END);
+        let pos = if (less(*start, *end) || (*end).line == 0) && (*start).line != 0 {
+            start
+        } else {
+            end
+        };
+        show_one_mark(h, 60, arg, pos, ptr::null_mut(), 1);
+        show_one_mark(
+            h,
+            62,
+            arg,
+            if pos == start { end } else { start },
+            ptr::null_mut(),
+            1,
+        );
+        show_one_mark(h, -1, arg, ptr::null_mut(), ptr::null_mut(), 0);
+    }
+}
+export!(reovim_ex_marks,ex_marks,(eap:*mut c_void) -> ());
+unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
+    unsafe {
+        let arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
+        let force = load::<i32>(eap, MARKHOST_EX_FORCE) != 0;
+        let mut pos = Position {
+            line: 0,
+            col: 0,
+            extra: 0,
+        };
+        if *arg == 0 && force {
+            for i in 0..26 {
+                if (*field::<Mark>(*h.current_buf(), MARKHOST_BUF_NAMED).add(i))
+                    .position
+                    .line
+                    != 0
+                {
+                    do_markset_autocmd(h, (i as u8 + b'a') as i8, &mut pos, *h.current_buf());
+                }
+            }
+            for (key, off) in [
+                (b'"', MARKHOST_BUF_LAST_CURSOR),
+                (b'^', MARKHOST_BUF_LAST_INSERT),
+                (b'.', 1544_usize),
+                (b'[', MARKHOST_BUF_OP_START),
+                (b']', 7728_usize),
+            ] {
+                if (*field::<Position>(*h.current_buf(), off)).line != 0 {
+                    do_markset_autocmd(h, key as i8, &mut pos, *h.current_buf());
+                }
+            }
+            clrallmarks(h, *h.current_buf(), crate::os_time::reovim_os_time());
+            return;
+        }
+        if force {
+            self::retired::reovim_mark_ui_error(2, ptr::null());
+            return;
+        }
+        if *arg == 0 {
+            self::retired::reovim_mark_ui_error(3, ptr::null());
+            return;
+        }
+        let time = crate::os_time::reovim_os_time();
+        let mut p = arg;
+        while *p != 0 {
+            let c = *p;
+            let lower = c.is_ascii_lowercase();
+            let digit = c.is_ascii_digit();
+            if lower || digit || c.is_ascii_uppercase() {
+                let from = c;
+                let to;
+                if *p.add(1) == b'-' {
+                    to = *p.add(2);
+                    if !(if lower {
+                        to.is_ascii_lowercase()
+                    } else if digit {
+                        to.is_ascii_digit()
+                    } else {
+                        to.is_ascii_uppercase()
+                    }) || to < from
+                    {
+                        self::retired::reovim_mark_ui_error(4, p);
+                        return;
+                    }
+                    p = p.add(2);
+                } else {
+                    to = from;
+                }
+                for key in from..=to {
+                    if lower {
+                        let m = field::<Mark>(*h.current_buf(), MARKHOST_BUF_NAMED)
+                            .add((key - b'a') as usize);
+                        if (*m).position.line != 0 {
+                            do_markset_autocmd(h, key as i8, &mut pos, *h.current_buf());
+                        }
+                        (*m).position.line = 0;
+                        (*m).timestamp = time;
+                    } else {
+                        let index = if digit { key - b'0' + 26 } else { key - b'A' };
+                        let m = h.global_marks().add(index as usize);
+                        if (*m).mark.position.line != 0 {
+                            let b = crate::value::window::reovim_buflist_findnr(
+                                (*m).mark.number,
+                                &raw const reovim_window_host,
+                            );
+                            do_markset_autocmd(
+                                h,
+                                key as i8,
+                                &mut pos,
+                                if b.is_null() { *h.current_buf() } else { b },
+                            );
+                        }
+                        (*m).mark.position.line = 0;
+                        (*m).mark.number = 0;
+                        (*m).mark.timestamp = time;
+                        crate::allocation::xfree((*m).name.cast());
+                        (*m).name = ptr::null_mut();
+                    }
+                }
+            } else {
+                let (off, full) = match c {
+                    b'"' => (MARKHOST_BUF_LAST_CURSOR, true),
+                    b'^' => (MARKHOST_BUF_LAST_INSERT, true),
+                    b'.' => (1544_usize, true),
+                    b'[' => (MARKHOST_BUF_OP_START, false),
+                    b']' => (7728_usize, false),
+                    b'<' => (MARKHOST_BUF_VISUAL_START, false),
+                    b'>' => (MARKHOST_BUF_VISUAL_END, false),
+                    b':' | b' ' => {
+                        p = p.add(1);
+                        continue;
+                    }
+                    _ => {
+                        self::retired::reovim_mark_ui_error(4, p);
+                        return;
+                    }
+                };
+                let target = field::<Position>(*h.current_buf(), off);
+                if (*target).line != 0 {
+                    do_markset_autocmd(h, c as i8, &mut pos, *h.current_buf());
+                }
+                if full {
+                    clear_mark(h, target.cast(), time);
+                } else {
+                    (*target).line = 0;
+                }
+            }
+            p = p.add(1);
+        }
+    }
+}
+export!(reovim_ex_delmarks,ex_delmarks,(eap:*mut c_void) -> ());
+unsafe fn ex_jumps(h: &MarkHost, _eap: *mut c_void) {
+    unsafe {
+        cleanup_jumplist(h, *h.current_win(), true);
+        crate::message::reovim_msg_ext_set_kind(
+            c"list_cmd".as_ptr().cast(),
+            &raw const reovim_message_core_host,
+        );
+        crate::message::reovim_msg_puts_title(
+            c"\n jump line  col file/text".as_ptr().cast(),
+            &raw const reovim_message_core_host,
+        );
+        let mut i = 0;
+        while i < load::<i32>(*h.current_win(), WIN_JUMP_LEN) && !*(*h.values()).got_int() {
+            let m = field::<ExtendedMark>(*h.current_win(), WIN_JUMP).add(i as usize);
+            if (*m).mark.position.line != 0 {
+                let mut name = fm_getname(h, &raw mut (*m).mark, 16);
+                if name.is_null() && i == load::<i32>(*h.current_win(), WIN_JUMP_IDX) {
+                    name = duplicate(&*h.values(), c"-invalid-".as_ptr().cast(), 9);
+                }
+                if name.is_null()
+                    || crate::message::reovim_message_filtered(
+                        name,
+                        &raw const reovim_message_core_host,
+                    )
+                {
+                    crate::allocation::xfree(name.cast());
+                    i += 1;
+                    continue;
+                }
+                crate::message::reovim_msg_putchar(10, &raw const reovim_message_core_host);
+                if *(*h.values()).got_int() {
+                    crate::allocation::xfree(name.cast());
+                    break;
+                }
+                let idx = load::<i32>(*h.current_win(), WIN_JUMP_IDX);
+                crate::value::marks::retired::reovim_mark_row(
+                    1,
+                    if i == idx { 62 } else { 32 },
+                    (i - idx).abs(),
+                    &raw mut (*m).mark.position,
+                );
+                crate::message::reovim_msg_outtrans(
+                    name,
+                    if (*m).mark.number == load::<i32>(*h.current_buf(), 0_usize) {
+                        4
+                    } else {
+                        0
+                    },
+                    false,
+                    &raw const reovim_message_core_host,
+                );
+                crate::allocation::xfree(name.cast());
+                crate::input::os::reovim_os_breakcheck(&raw const reovim_os_input_host);
+            }
+            i += 1;
+        }
+        if load::<i32>(*h.current_win(), WIN_JUMP_IDX)
+            == load::<i32>(*h.current_win(), WIN_JUMP_LEN)
+        {
+            crate::message::reovim_msg_puts(
+                c"\n>".as_ptr().cast(),
+                &raw const reovim_message_core_host,
+            );
+        }
+    }
+}
+export!(reovim_ex_jumps,ex_jumps,(eap:*mut c_void) -> ());
+unsafe fn ex_changes(h: &MarkHost, _eap: *mut c_void) {
+    unsafe {
+        crate::message::reovim_msg_ext_set_kind(
+            c"list_cmd".as_ptr().cast(),
+            &raw const reovim_message_core_host,
+        );
+        crate::message::reovim_msg_puts_title(
+            c"\nchange line  col text".as_ptr().cast(),
+            &raw const reovim_message_core_host,
+        );
+        let mut i = 0;
+        while i < load::<i32>(*h.current_buf(), 5584_usize) && !*(*h.values()).got_int() {
+            let p =
+                &raw mut (*field::<Mark>(*h.current_buf(), 1584_usize).add(i as usize)).position;
+            if (*p).line != 0 {
+                crate::message::reovim_msg_putchar(10, &raw const reovim_message_core_host);
+                if *(*h.values()).got_int() {
+                    break;
+                }
+                let idx = load::<i32>(*h.current_win(), 8992_usize);
+                crate::value::marks::retired::reovim_mark_row(
+                    2,
+                    if i == idx { 62 } else { 32 },
+                    (i - idx).abs(),
+                    p,
+                );
+                let name = mark_line(h, p, 17);
+                crate::message::reovim_msg_outtrans(
+                    name,
+                    4,
+                    false,
+                    &raw const reovim_message_core_host,
+                );
+                crate::allocation::xfree(name.cast());
+                crate::input::os::reovim_os_breakcheck(&raw const reovim_os_input_host);
+            }
+            i += 1;
+        }
+        if load::<i32>(*h.current_win(), 8992_usize) == load::<i32>(*h.current_buf(), 5584_usize) {
+            crate::message::reovim_msg_puts(
+                c"\n>".as_ptr().cast(),
+                &raw const reovim_message_core_host,
+            );
+        }
+    }
+}
+export!(reovim_ex_changes,ex_changes,(eap:*mut c_void) -> ());
+#[derive(Clone, Copy)]
+struct LineShift {
+    first: i32,
+    last: i32,
+    amount: i32,
+    after: i32,
+}
+impl LineShift {
+    unsafe fn line<const NODEL: bool>(self, p: *mut i32) {
+        unsafe {
+            if *p >= self.first && *p <= self.last {
+                *p = if self.amount == MAXCOL {
+                    if NODEL { self.first } else { 0 }
+                } else {
+                    (*p).wrapping_add(self.amount)
+                };
+            } else if self.after != 0 && *p > self.last {
+                *p = (*p).wrapping_add(self.after);
+            }
+        }
+    }
+    unsafe fn cursor(self, p: *mut Position) {
+        unsafe {
+            if (*p).line >= self.first && (*p).line <= self.last {
+                if self.amount == MAXCOL {
+                    (*p).line = (self.first - 1).max(1);
+                    (*p).col = 0;
+                } else {
+                    (*p).line = (*p).line.wrapping_add(self.amount);
+                }
+            } else if self.after != 0 && (*p).line > self.last {
+                (*p).line = (*p).line.wrapping_add(self.after);
+            }
+        }
+    }
+}
+unsafe fn all_windows(h: &MarkHost, mut visit: impl FnMut(*mut c_void)) {
+    unsafe {
+        let mut tab = *h.first_tab();
+        while !tab.is_null() {
+            let mut win = if tab == *h.current_tab() {
+                *h.first_win()
+            } else {
+                load::<*mut c_void>(tab, MARKHOST_TAB_FIRSTWIN)
+            };
+            while !win.is_null() {
+                visit(win);
+                win = load(win, 112_usize);
+            }
+            tab = load(tab, 8_usize);
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+unsafe fn mark_adjust_buf(
+    h: &MarkHost,
+    b: *mut c_void,
+    first: i32,
+    last: i32,
+    amount: i32,
+    after: i32,
+    adjust_folds: bool,
+    mode: i32,
+    op: i32,
+) {
+    unsafe {
+        let num = load::<i32>(b, 0_usize);
+        if last < first && after == 0 {
+            return;
+        }
+        let shift = LineShift {
+            first,
+            last,
+            amount,
+            after,
+        };
+        let api = mode == 1;
+        let term = mode == 2;
+        if *h.command_flags() & 0x800 == 0 {
+            for i in 0..26 {
+                shift.line::<false>(
+                    &raw mut (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position.line,
+                );
+                let m = h.global_marks().add(i);
+                if (*m).mark.number == num {
+                    shift.line::<true>(&raw mut (*m).mark.position.line);
+                }
+            }
+            for i in 26..36 {
+                let m = h.global_marks().add(i);
+                if (*m).mark.number == num {
+                    shift.line::<true>(&raw mut (*m).mark.position.line);
+                }
+            }
+            shift.line::<false>(
+                &raw mut (*field::<Mark>(b, MARKHOST_BUF_LAST_INSERT)).position.line,
+            );
+            shift.line::<false>(&raw mut (*field::<Mark>(b, 1544_usize)).position.line);
+            let p = &raw mut (*field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR)).position;
+            if !same(
+                *p,
+                Position {
+                    line: 1,
+                    col: 0,
+                    extra: 0,
+                },
+            ) && (!term || (*p).line < load::<i32>(b, 8_usize))
+            {
+                shift.line::<false>(&raw mut (*p).line);
+            }
+            if is_prompt_buf(b) {
+                shift.line::<true>(&raw mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position.line);
+            }
+            for i in 0..load::<i32>(b, 5584_usize) {
+                shift.line::<true>(
+                    &raw mut (*field::<Mark>(b, 1584_usize).add(i as usize))
+                        .position
+                        .line,
+                );
+            }
+            for off in [MARKHOST_BUF_VISUAL_START, MARKHOST_BUF_VISUAL_END] {
+                shift.line::<true>(&raw mut (*field::<Position>(b, off)).line);
+            }
+            if !self::retired::reovim_mark_qf(b, ptr::null_mut(), first, last, amount, after) {
+                *field::<i32>(b, MARKHOST_BUF_QF) &= !1;
+            }
+            let mut found = false;
+            all_windows(h, |w| {
+                found |= self::retired::reovim_mark_qf(b, w, first, last, amount, after);
+            });
+            if !found {
+                *field::<i32>(b, MARKHOST_BUF_QF) &= !2;
+            }
+        }
+        if op != 0 {
+            crate::upcalls_l4_display::reovim_upcall_l4d_em_adjust(
+                b, first, last, amount, after, op,
+            );
+        }
+        if load::<*mut c_void>(*h.current_win(), 8_usize) == b {
+            for off in [MARKHOST_WIN_PCMARK, MARKHOST_WIN_PREVMARK] {
+                shift.line::<false>(&raw mut (*field::<Position>(*h.current_win(), off)).line);
+            }
+            if (*h.saved_cursor()).line != 0 {
+                shift.line::<true>(&raw mut (*h.saved_cursor()).line);
+            }
+        }
+        all_windows(h, |w| {
+            if *h.command_flags() & 0x800 == 0 {
+                for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
+                    let m = field::<ExtendedMark>(w, WIN_JUMP).add(i as usize);
+                    if (*m).mark.number == num {
+                        shift.line::<true>(&raw mut (*m).mark.position.line);
+                    }
+                }
+            }
+            if load::<*mut c_void>(w, 8_usize) == b {
+                if *h.command_flags() & 0x800 == 0 {
+                    let tags = field::<u8>(w, MARKHOST_WIN_TAG);
+                    for i in 0..load::<i32>(w, MARKHOST_WIN_TAG_LEN) {
+                        let t = tags.add(i as usize * MARKHOST_TAG_SIZE).cast();
+                        if load::<i32>(t, MARKHOST_TAG_FNUM) == num {
+                            shift.line::<true>(
+                                &raw mut (*field::<Position>(t, MARKHOST_TAG_POS)).line,
+                            );
+                        }
+                    }
+                }
+                if load::<i32>(w, MARKHOST_WIN_OLD_CURSOR) != 0 {
+                    shift.line::<true>(field(w, MARKHOST_WIN_OLD_CURSOR));
+                    shift.line::<true>(field(w, MARKHOST_WIN_OLD_VISUAL));
+                }
+                let cursor = field::<Position>(w, 136_usize);
+                if api
+                    || (if term {
+                        (*cursor).line < load::<i32>(b, 8_usize)
+                    } else {
+                        w != *h.current_win()
+                    })
+                {
+                    let top = field::<i32>(w, 364_usize);
+                    if *top >= first && *top <= last {
+                        if amount == MAXCOL {
+                            if !(api && after > first - last - 1) {
+                                *top = (first - 1).max(1);
+                            }
+                        } else if *top > first {
+                            *top = (*top).wrapping_add(amount);
+                        }
+                        *field::<i32>(w, 372_usize) = 0;
+                    } else if after != 0 && *top > last + i32::from(api && last < first) {
+                        *top = (*top).wrapping_add(after);
+                        *field::<i32>(w, 372_usize) = 0;
+                    }
+                }
+                if !api
+                    && (if term {
+                        (*cursor).line < load::<i32>(b, 8_usize)
+                    } else {
+                        w != *h.current_win()
+                    })
+                {
+                    shift.cursor(cursor);
+                }
+                if adjust_folds {
+                    crate::fold::reovim_fold_adjust(
+                        w,
+                        first,
+                        last,
+                        amount,
+                        after,
+                        &raw const reovim_fold_host,
+                    );
+                }
+            }
+        });
+        crate::upcalls_l4_display::reovim_upcall_l4d_diff_mark_adjust(
+            b, first, last, amount, after,
+        );
+        let items = load::<*mut *mut c_void>(b, MARKHOST_BUF_WININFO_DATA);
+        for i in 0..load::<usize>(b, MARKHOST_BUF_WININFO_LEN) {
+            let p = field::<Position>(*items.add(i), MARKHOST_INFO_MARK);
+            if !term || (*p).line < load::<i32>(b, 8_usize) {
+                shift.cursor(p);
+            }
+        }
+    }
+}
+export!(reovim_mark_adjust_buf,mark_adjust_buf,(b:*mut c_void,first:i32,last:i32,amount:i32,after:i32,adjust_folds:bool,mode:i32,op:i32) -> ());
+#[derive(Clone, Copy)]
+struct ColumnShift {
+    line: i32,
+    mincol: i32,
+    line_amount: i32,
+    col_amount: i32,
+    spaces: i32,
+}
+impl ColumnShift {
+    unsafe fn adjust(self, p: *mut Position) {
+        unsafe {
+            if (*p).line == self.line && (*p).col >= self.mincol {
+                (*p).line = (*p).line.wrapping_add(self.line_amount);
+                (*p).col = if self.col_amount < 0 && (*p).col <= -self.col_amount {
+                    0
+                } else if (*p).col < self.spaces {
+                    self.col_amount + self.spaces
+                } else {
+                    (*p).col.wrapping_add(self.col_amount)
+                };
+            }
+        }
+    }
+}
+unsafe fn mark_col_adjust(
+    h: &MarkHost,
+    line: i32,
+    mincol: i32,
+    line_amount: i32,
+    col_amount: i32,
+    spaces: i32,
+) {
+    unsafe {
+        if col_amount == 0 && line_amount == 0 || *h.command_flags() & 0x800 != 0 {
+            return;
+        }
+        let shift = ColumnShift {
+            line,
+            mincol,
+            line_amount,
+            col_amount,
+            spaces,
+        };
+        for_each_col_mark(h, |p| shift.adjust(p));
+    }
+}
+export!(reovim_mark_col_adjust,mark_col_adjust,(line:i32,mincol:i32,line_amount:i32,col_amount:i32,spaces:i32) -> ());
+/// One join of `shifts.len()` lines starting at `first`: moves the marks of line `first + k`
+/// to `first` with `shifts[k] = (col_amount, spaces_removed)`, in one walk of the mark tables.
+/// Same result as `mark_col_adjust(first + k, 0, -k, ..)` for every k, because each mark is
+/// matched on its original line only.
+///
+/// # Safety
+/// The current buffer and window list are live, as for `mark_col_adjust`.
+pub(crate) unsafe fn mark_join_adjust(h: &MarkHost, first: i32, shifts: &[(i32, i32)]) {
+    // SAFETY: the caller guarantees live editor state; `p` comes from `for_each_col_mark`.
+    unsafe {
+        if *h.command_flags() & 0x800 != 0 {
+            return;
+        }
+        for_each_col_mark(h, |p| {
+            let k = (*p).line.wrapping_sub(first);
+            if k < 0 || k as usize >= shifts.len() {
+                return;
+            }
+            let (col_amount, spaces) = shifts[k as usize];
+            if col_amount == 0 && k == 0 {
+                return;
+            }
+            ColumnShift {
+                line: (*p).line,
+                mincol: 0,
+                line_amount: -k,
+                col_amount,
+                spaces,
+            }
+            .adjust(p);
+        });
+    }
+}
+/// Every column-sensitive mark position of the current buffer, in `mark_col_adjust` order.
+///
+/// # Safety
+/// The current buffer and window list are live; `f` gets valid `Position` pointers into them.
+unsafe fn for_each_col_mark(h: &MarkHost, mut f: impl FnMut(*mut Position)) {
+    // SAFETY: field offsets are the pinned buffer/window layouts used by `mark_col_adjust`.
+    unsafe {
+        let b = *h.current_buf();
+        let num = load::<i32>(b, 0_usize);
+        for i in 0..26 {
+            f(&raw mut (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position);
+            let m = h.global_marks().add(i);
+            if (*m).mark.number == num {
+                f(&raw mut (*m).mark.position);
+            }
+        }
+        for i in 26..36 {
+            let m = h.global_marks().add(i);
+            if (*m).mark.number == num {
+                f(&raw mut (*m).mark.position);
+            }
+        }
+        for off in [MARKHOST_BUF_LAST_INSERT, 1544_usize] {
+            f(&raw mut (*field::<Mark>(b, off)).position);
+        }
+        if is_prompt_buf(b) {
+            f(&raw mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position);
+        }
+        for i in 0..load::<i32>(b, 5584_usize) {
+            f(&raw mut (*field::<Mark>(b, 1584_usize).add(i as usize)).position);
+        }
+        for off in [MARKHOST_BUF_VISUAL_START, MARKHOST_BUF_VISUAL_END] {
+            f(field(b, off));
+        }
+        for off in [MARKHOST_WIN_PCMARK, MARKHOST_WIN_PREVMARK] {
+            f(field(*h.current_win(), off));
+        }
+        f(h.saved_cursor());
+        let mut w = *h.first_win();
+        while !w.is_null() {
+            for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
+                let m = field::<ExtendedMark>(w, WIN_JUMP).add(i as usize);
+                if (*m).mark.number == num {
+                    f(&raw mut (*m).mark.position);
+                }
+            }
+            if load::<*mut c_void>(w, 8_usize) == *h.current_buf() {
+                let tags = field::<u8>(w, MARKHOST_WIN_TAG);
+                for i in 0..load::<i32>(w, MARKHOST_WIN_TAG_LEN) {
+                    let t = tags.add(i as usize * MARKHOST_TAG_SIZE).cast();
+                    if load::<i32>(t, MARKHOST_TAG_FNUM) == num {
+                        f(field(t, MARKHOST_TAG_POS));
+                    }
+                }
+                if w != *h.current_win() {
+                    f(field(w, 136_usize));
+                }
+            }
+            w = load(w, 112_usize);
+        }
+    }
+}
+unsafe fn mark_view_make(_h: &MarkHost, w: *const c_void, p: Position) -> View {
+    unsafe {
+        let w = w.cast_mut();
+        View {
+            top_offset: p.line.wrapping_sub(load::<i32>(w, 364_usize)),
+            skipcol: load(w, 388_usize),
+        }
+    }
+}
+export!(reovim_mark_view_make,mark_view_make,(w:*const c_void,p:Position) -> View);
+unsafe fn setmark(h: &MarkHost, c: i32) -> i32 {
+    unsafe {
+        let w = *h.current_win();
+        let cursor = field::<Position>(w, 136_usize);
+        let mut view = mark_view_make(h, w, *cursor);
+        setmark_pos(h, c, cursor, load(*h.current_buf(), 0_usize), &raw mut view)
+    }
+}
+export!(reovim_setmark,setmark,(c:i32) -> i32);
+export!(reovim_free_fmark,free_mark,(m:Mark) -> ());
+export!(reovim_free_xfmark,free_extended,(m:ExtendedMark) -> ());
+export!(reovim_clear_fmark,clear_mark,(m:*mut Mark,time:u64) -> ());
+export!(reovim_mark_check_line_bounds,check_bounds,(b:*mut c_void,m:*mut Mark,error:*mut *const u8) -> bool);
+/// Name of the file a mark is in: the line text for the current buffer,
+/// otherwise the host's buffer-list name.
+unsafe fn fm_getname(h: &MarkHost, m: *mut Mark, lead: i32) -> *mut u8 {
+    unsafe {
+        if (*m).number == load::<i32>(*h.current_buf(), 0_usize) {
+            return mark_line(h, &raw mut (*m).position, lead);
+        }
+        crate::value::window::reovim_buflist_nr2name(
+            (*m).number,
+            0,
+            1,
+            &raw const reovim_window_host,
+        )
+    }
+}
+export!(reovim_fm_getname,fm_getname,(m:*mut Mark,lead:i32) -> *mut u8);
+unsafe fn free_jumplist(h: &MarkHost, w: *mut c_void) {
+    unsafe {
+        for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
+            free_extended(
+                h,
+                ptr::read(field::<ExtendedMark>(w, WIN_JUMP).add(i as usize)),
+            );
+        }
+        *field::<i32>(w, WIN_JUMP_LEN) = 0;
+    }
+}
+export!(reovim_free_jumplist,free_jumplist,(w:*mut c_void) -> ());
+unsafe fn ex_clearjumps(h: &MarkHost, _eap: *mut c_void) {
+    unsafe {
+        let w = *h.current_win();
+        free_jumplist(h, w);
+        *field::<i32>(w, WIN_JUMP_LEN) = 0;
+        *field::<i32>(w, WIN_JUMP_IDX) = 0;
+    }
+}
+export!(reovim_ex_clearjumps,ex_clearjumps,(eap:*mut c_void) -> ());
+unsafe fn mark_adjust(h: &MarkHost, first: i32, last: i32, amount: i32, after: i32, op: i32) {
+    unsafe { mark_adjust_buf(h, *h.current_buf(), first, last, amount, after, true, 0, op) }
+}
+export!(reovim_mark_adjust,mark_adjust,(first:i32,last:i32,amount:i32,after:i32,op:i32) -> ());
+unsafe fn mark_adjust_nofold(
+    h: &MarkHost,
+    first: i32,
+    last: i32,
+    amount: i32,
+    after: i32,
+    op: i32,
+) {
+    unsafe {
+        mark_adjust_buf(
+            h,
+            *h.current_buf(),
+            first,
+            last,
+            amount,
+            after,
+            false,
+            0,
+            op,
+        )
+    }
+}
+export!(reovim_mark_adjust_nofold,mark_adjust_nofold,(first:i32,last:i32,amount:i32,after:i32,op:i32) -> ());
+unsafe fn set_last_cursor(h: &MarkHost, w: *mut c_void) {
+    unsafe {
+        let b = load::<*mut c_void>(w, 8_usize);
+        if !b.is_null() {
+            let m = field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR);
+            free_mark(h, ptr::read(m));
+            set_mark(
+                h,
+                m,
+                load(w, 136_usize),
+                0,
+                View {
+                    top_offset: MAXCOL,
+                    skipcol: 0,
+                },
+            );
+        }
+    }
+}
+export!(reovim_set_last_cursor,set_last_cursor,(w:*mut c_void) -> ());
+unsafe fn get_raw_global_mark(h: &MarkHost, name: c_char) -> ExtendedMark {
+    unsafe { ptr::read(mark_get_global(h, false, i32::from(name))) }
+}
+export!(reovim_get_raw_global_mark,get_raw_global_mark,(name:c_char) -> ExtendedMark);
+
+impl MarkHost {
+    #[inline]
+    pub(crate) unsafe fn topline(&self, a0: *mut c_void, a1: i32) {
+        unsafe {
+            crate::cursor::viewport::reovim_set_topline(
+                a0,
+                a1,
+                (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn tabsize(&self, a0: *mut c_void, a1: i32) -> i32 {
+        unsafe {
+            crate::cursor::plines::reovim_linetabsize_eol(a0, a1, crate::cursor::hosts::plines())
+        }
+    }
+}
+
+pub mod direct {
+    use super::*;
+
+    pub(crate) unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
+        unsafe { reovim_cleanup_jumplist(w, loadfiles, &raw const retired::reovim_mark_host) }
+    }
+
+    pub(crate) unsafe fn free_fmark(m: Mark) {
+        unsafe { reovim_free_fmark(m, &raw const retired::reovim_mark_host) }
+    }
+
+    pub(crate) unsafe fn free_xfmark(m: ExtendedMark) {
+        unsafe { reovim_free_xfmark(m, &raw const retired::reovim_mark_host) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn mark_adjust_buf(
+        b: *mut c_void,
+        first: i32,
+        last: i32,
+        amount: i32,
+        after: i32,
+        adjust_folds: bool,
+        mode: i32,
+        op: i32,
+    ) {
+        unsafe {
+            reovim_mark_adjust_buf(
+                b,
+                first,
+                last,
+                amount,
+                after,
+                adjust_folds,
+                mode,
+                op,
+                &raw const retired::reovim_mark_host,
+            )
+        }
+    }
+
+    pub(crate) unsafe fn mark_buffer_iter(
+        iter: *const c_void,
+        b: *mut c_void,
+        name: *mut c_char,
+        out: *mut Mark,
+    ) -> *const c_void {
+        unsafe { reovim_mark_buffer_iter(iter, b, name, out, &raw const retired::reovim_mark_host) }
+    }
+
+    pub(crate) unsafe fn mark_get(
+        b: *mut c_void,
+        w: *mut c_void,
+        out: *mut Mark,
+        flags: i32,
+        name: i32,
+    ) -> *mut Mark {
+        unsafe { reovim_mark_get(b, w, out, flags, name, &raw const retired::reovim_mark_host) }
+    }
+
+    pub(crate) unsafe fn mark_global_iter(
+        iter: *const c_void,
+        name: *mut c_char,
+        out: *mut ExtendedMark,
+    ) -> *const c_void {
+        unsafe { reovim_mark_global_iter(iter, name, out, &raw const retired::reovim_mark_host) }
+    }
+
+    pub(crate) unsafe fn mark_jumplist_iter(
+        iter: *const c_void,
+        w: *mut c_void,
+        out: *mut ExtendedMark,
+    ) -> *const c_void {
+        unsafe { reovim_mark_jumplist_iter(iter, w, out, &raw const retired::reovim_mark_host) }
+    }
+
+    pub(crate) unsafe fn mark_set_global(name: i8, m: ExtendedMark, update: bool) -> bool {
+        unsafe {
+            reovim_mark_set_global(
+                name as c_char,
+                m,
+                update,
+                &raw const retired::reovim_mark_host,
+            )
+        }
+    }
+
+    pub(crate) unsafe fn mark_set_local(name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
+        unsafe {
+            reovim_mark_set_local(
+                name as c_char,
+                b,
+                m,
+                update,
+                &raw const retired::reovim_mark_host,
+            )
+        }
+    }
+
+    pub(crate) unsafe fn set_last_cursor(w: *mut c_void) {
+        unsafe { reovim_set_last_cursor(w, &raw const retired::reovim_mark_host) }
+    }
+
+    pub(crate) unsafe fn setpcmark() {
+        unsafe { reovim_setpcmark(&raw const retired::reovim_mark_host) }
+    }
+}

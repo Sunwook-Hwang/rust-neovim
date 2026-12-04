@@ -1,19 +1,27 @@
-//! Embeds Neovim's generated metadata, builtin Lua modules, Ex command definitions,
-//! API keysets/dispatch wrappers, and Lua API C bindings into the Rust core library.
+//! Embeds Neovim's metadata, builtin Lua modules, Ex command definitions,
+//! options table, API keysets/dispatch wrappers, and Lua API C bindings into
+//! the Rust core library.
 //!
-//! CMake passes:
-//! - `REOVIM_API_METADATA` (`api/private/api_metadata.generated.h`)
-//! - `REOVIM_LUA_MODULES` (`lua/vim_module.generated.h`)
-//! - `REOVIM_EX_CMDS_DEFS` (`ex_cmds_defs.generated.h`)
-//! - `REOVIM_KEYSETS_DEFS` (`src/nvim/api/keysets_defs.h`)
-//! - `REOVIM_API_DISPATCH_WRAPPERS` (`api/private/dispatch_wrappers.generated.h`)
-//! - `REOVIM_LUA_API_BINDINGS` (`lua_api_c_bindings.generated.h`)
-//! - `REOVIM_OPTIONS` (`options.generated.h`: the `options[]` table, formerly compiled into
-//!   `option.c`; `options_enum.generated.h` is read from the same directory)
-//! - `REOVIM_EVAL_FUNCS` (`funcs.generated.h`: the builtin Vimscript function table,
-//!   formerly compiled into `eval/funcs.c`)
+//! Pure-Rust codegen (no Lua build-time generator required when `upstream/neovim`
+//! is present):
+//! - `lua_modules.rs` + `lua_module_*.bin` <- `runtime/lua/vim/` (vendored, third_party/neovim/UPSTREAM.toml)
+//!   (replaces `gen_char_blob.lua` / `REOVIM_LUA_MODULES`)
+//! - `ex_cmds_defs.rs` <- `upstream/neovim/src/nvim/ex_cmds.lua`
+//!   (replaces `gen_ex_cmds.lua` / `REOVIM_EX_CMDS_DEFS`)
+//! - `options_table.rs` <- `upstream/neovim/src/nvim/options.lua` + native headers
+//!   (replaces `gen_options.lua` / `REOVIM_OPTIONS` + `options_enum.generated.h`)
+//! - `api_keysets.rs` <- `upstream/neovim/src/nvim/api/keysets_defs.h`
+//! - `api_dispatch_wrappers.rs` + `lua_api_bindings.rs` <- `upstream/neovim/src/nvim/api/*`
+//!   (replaces `gen_api_dispatch.lua` / `REOVIM_API_DISPATCH_WRAPPERS` + `REOVIM_LUA_API_BINDINGS`)
+//! - `eval_funcs.rs` <- `upstream/neovim/src/nvim/eval.lua` + API metadata
+//!   (replaces `gen_eval.lua` / `REOVIM_EVAL_FUNCS`)
+//! - `api_metadata.bin` <- `upstream/neovim/src/nvim/api/*` + `CMakeLists.txt`
+//!   (replaces `gen_api_metadata.lua` / `REOVIM_API_METADATA`)
 //!
-//! Plain `cargo` runs without them emit empty stubs so `cargo test` and `cargo clippy` pass.
+//! When `upstream/neovim` is absent, falls back to `REOVIM_*` env vars; plain `cargo`
+//! runs without either emit empty stubs for the generated tables.
+mod build_codegen;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -22,11 +30,82 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn upstream_neovim_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream/neovim")
+}
+
+/// rvi version for the intro screen: `RELEASE_TAG` (release workflow), else `git describe`,
+/// else `dev`. Display only; `v:version`, `has('nvim')` and the API version stay Neovim's.
+fn emit_rvi_version() {
+    println!("cargo:rerun-if-env-changed=RELEASE_TAG");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
+        println!("cargo:rerun-if-changed={dir}/HEAD");
+        println!("cargo:rerun-if-changed={dir}/refs/tags");
+    }
+    let version = env::var("RELEASE_TAG")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .or_else(|| git(&["describe", "--tags", "--match", "v[0-9]*", "--always"]))
+        .unwrap_or_else(|| "dev".to_owned());
+    println!("cargo:rustc-env=RVI_VERSION={version}");
+}
+
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    let manifest_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let core_prefix = if manifest_dir.join("src/state.rs").is_file()
+        || manifest_dir.join("src/lib.rs").is_file()
+    {
+        ""
+    } else {
+        "../core/"
+    };
+    let core_dir = if core_prefix.is_empty() {
+        manifest_dir
+    } else {
+        manifest_dir.join("../core")
+    };
+    println!("cargo:rerun-if-changed={core_prefix}build.rs");
+    // The symbol resolver scans `src/` to decide whether a generated table
+    // `use`s a callback or declares it `extern "C"`. Rerun on any source change
+    // so a dropped `no_mangle` never meets a stale table (#506 -> #510).
+    println!("cargo:rerun-if-changed={core_prefix}src");
+    emit_rvi_version();
+    for sub in [
+        "build_codegen/mod.rs",
+        "build_codegen/api_dispatch.rs",
+        "build_codegen/api_metadata.rs",
+        "build_codegen/c_grammar.rs",
+        "build_codegen/eval_funcs.rs",
+        "build_codegen/ex_cmds.rs",
+        "build_codegen/hashy.rs",
+        "build_codegen/lua_modules.rs",
+        "build_codegen/lua_value.rs",
+        "build_codegen/options.rs",
+        "build_codegen/symbol_resolver.rs",
+        "../base/src/globals_retired.rs",
+    ] {
+        println!("cargo:rerun-if-changed={core_prefix}{sub}");
+    }
     for var in [
         "REOVIM_API_METADATA",
         "REOVIM_LUA_MODULES",
+        "REOVIM_COMPILE_LUA",
+        "REOVIM_LUAJIT",
+        "DEPS_PREFIX",
+        "PREFIX_PATH",
+        "HOMEBREW_PREFIX",
         "REOVIM_EX_CMDS_DEFS",
         "REOVIM_KEYSETS_DEFS",
         "REOVIM_API_DISPATCH_WRAPPERS",
@@ -36,15 +115,54 @@ fn main() {
     ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
+    native_test_link_search();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    api_metadata(&out_dir);
+    let src_dir = core_dir.join("src");
+    let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&src_dir);
+    let api_dir = upstream_neovim_dir().join("src/nvim/api");
+    let api_model = if api_dir.is_dir() {
+        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir);
+        for path in &model.watched_files {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        Some(model)
+    } else {
+        None
+    };
+
+    api_metadata(&out_dir, api_model.as_ref());
     lua_modules(&out_dir);
-    options_table(&out_dir);
-    ex_cmds_defs(&out_dir);
-    api_keysets(&out_dir);
-    api_dispatch_wrappers(&out_dir);
-    lua_api_bindings(&out_dir);
-    eval_funcs(&out_dir);
+    options_table(&out_dir, &resolver);
+    ex_cmds_defs(&out_dir, &resolver);
+    api_keysets(&out_dir, api_model.as_ref());
+    api_dispatch_wrappers(&out_dir, api_model.as_ref(), &resolver);
+    lua_api_bindings(&out_dir, api_model.as_ref(), &resolver);
+    eval_funcs(&out_dir, api_model.as_ref(), &resolver);
+}
+
+fn native_test_link_search() {
+    // Match the standalone linker's configured prefix order. Cargo runs core
+    // unit tests without rvi's build script or CMake's executable linker.
+    for prefix in ["PREFIX_PATH", "DEPS_PREFIX", "HOMEBREW_PREFIX"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(PathBuf::from)
+    {
+        for dir in [prefix.join("lib"), prefix] {
+            if dir.is_dir() {
+                println!("cargo:rustc-link-search=native={}", dir.display());
+            }
+        }
+    }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        for dir in ["/opt/homebrew/lib", "/usr/local/lib"] {
+            if Path::new(dir).is_dir() {
+                println!("cargo:rustc-link-search=native={dir}");
+            }
+        }
+        #[cfg(target_os = "macos")]
+        println!("cargo:rustc-link-lib=iconv");
+    }
 }
 
 fn read_env_file(var: &str) -> Option<String> {
@@ -64,27 +182,49 @@ fn parse_bytes(body: &str) -> Vec<u8> {
         .collect()
 }
 
-fn api_metadata(out_dir: &Path) {
-    let bytes = match read_env_file("REOVIM_API_METADATA") {
-        Some(text) => {
-            let start = text
-                .find("packed_api_metadata[] = {")
-                .expect("packed_api_metadata");
-            let body = &text[start..];
-            let body = &body[body.find('{').unwrap() + 1..body.find('}').expect("array end")];
-            parse_bytes(body)
+fn api_metadata(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {
+    let bytes = if let Some(model) = api_model {
+        let (bytes, watched) = build_codegen::api_metadata::generate_api_metadata_from_upstream(
+            &upstream_neovim_dir(),
+            &model.exported_functions,
+        );
+        for path in watched {
+            println!("cargo:rerun-if-changed={}", path.display());
         }
-        None => Vec::new(),
+        bytes
+    } else {
+        match read_env_file("REOVIM_API_METADATA") {
+            Some(text) => {
+                let start = text
+                    .find("packed_api_metadata[] = {")
+                    .expect("packed_api_metadata");
+                let body = &text[start..];
+                let body = &body[body.find('{').unwrap() + 1..body.find('}').expect("array end")];
+                parse_bytes(body)
+            }
+            None => Vec::new(),
+        }
     };
     fs::write(out_dir.join("api_metadata.bin"), bytes).expect("write api_metadata.bin");
 }
 
-/// Writes `lua_modules.rs`: one blob per `builtin_modules[]` entry, in table order (each keeps
-/// the trailing NUL the generator appends, which `sizeof` counted), and `BUILTIN_MODULES`, the
-/// `{name, data, size}` table.
+/// Writes `lua_modules.rs`: one blob per builtin `vim.*` Lua module, in table order (each keeps
+/// the trailing NUL byte counted by `sizeof`), and `BUILTIN_MODULES`, the `{name, data, size}`
+/// table.
+///
+/// Generates directly from the vendored `runtime/lua/vim/` in pure Rust (replacing
+/// `gen_char_blob.lua`), with fallback to `REOVIM_LUA_MODULES` when that directory is absent.
 fn lua_modules(out_dir: &Path) {
-    let mut entries = Vec::new();
-    if let Some(text) = read_env_file("REOVIM_LUA_MODULES") {
+    let runtime_lua_vim = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/lua/vim");
+    let entries = if runtime_lua_vim.is_dir() {
+        let (entries, watched) =
+            build_codegen::lua_modules::load_builtin_lua_modules(&runtime_lua_vim);
+        for path in watched {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        entries
+    } else if let Some(text) = read_env_file("REOVIM_LUA_MODULES") {
+        let mut entries = Vec::new();
         let table = text
             .find("static ModuleDef builtin_modules[] = {")
             .expect("builtin_modules");
@@ -105,64 +245,29 @@ fn lua_modules(out_dir: &Path) {
             let body = &text[start..start + text[start..].find('}').expect("blob end")];
             entries.push((name, parse_bytes(body)));
         }
-    }
-    let mut code = String::new();
-    for (i, (_, bytes)) in entries.iter().enumerate() {
-        let file = out_dir.join(format!("lua_module_{i}.bin"));
-        fs::write(&file, bytes).expect("write Lua module blob");
-        writeln!(
-            code,
-            "static MODULE_{i}: [u8; {}] = *include_bytes!({:?});",
-            bytes.len(),
-            file.display().to_string()
-        )
-        .unwrap();
-    }
-    writeln!(
-        code,
-        "static BUILTIN_MODULES: Modules<{}> = Modules([",
-        entries.len()
-    )
-    .unwrap();
-    for (i, (name, bytes)) in entries.iter().enumerate() {
-        assert!(
-            name.bytes()
-                .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
-        );
-        writeln!(
-            code,
-            "    Module {{ name: c\"{name}\".as_ptr().cast(), data: MODULE_{i}.as_ptr(), size: {} }},",
-            bytes.len()
-        )
-        .unwrap();
-    }
-    code.push_str("]);\n");
-    fs::write(out_dir.join("lua_modules.rs"), code).expect("write lua_modules.rs");
+        entries
+    } else {
+        Vec::new()
+    };
+    build_codegen::lua_modules::write_lua_modules_rs(out_dir, &entries);
 }
 
 // ---------------------------------------------------------------------------
-// 1. Ex command definitions (`ex_cmds_defs.generated.h` -> `ex_cmds_defs.rs`)
+// 1. Ex command definitions (`ex_cmds.lua` -> `ex_cmds_defs.rs`)
 // ---------------------------------------------------------------------------
 
-fn addr_type_value(name: &str) -> i32 {
-    match name {
-        "ADDR_LINES" => 0,
-        "ADDR_WINDOWS" => 1,
-        "ADDR_ARGUMENTS" => 2,
-        "ADDR_LOADED_BUFFERS" => 3,
-        "ADDR_BUFFERS" => 4,
-        "ADDR_TABS" => 5,
-        "ADDR_TABS_RELATIVE" => 6,
-        "ADDR_QUICKFIX_VALID" => 7,
-        "ADDR_QUICKFIX" => 8,
-        "ADDR_UNSIGNED" => 9,
-        "ADDR_OTHER" => 10,
-        "ADDR_NONE" => 11,
-        other => panic!("unknown cmd_addr_T: {other}"),
+fn ex_cmds_defs(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
+    let ex_cmds_lua = upstream_neovim_dir().join("src/nvim/ex_cmds.lua");
+    if ex_cmds_lua.is_file() {
+        println!("cargo:rerun-if-changed={}", ex_cmds_lua.display());
+        let src = fs::read_to_string(&ex_cmds_lua)
+            .unwrap_or_else(|e| panic!("read {}: {e}", ex_cmds_lua.display()));
+        let table = build_codegen::ex_cmds::parse_ex_cmds_lua(&src);
+        let code = build_codegen::ex_cmds::render_ex_cmds_rs_with_resolver(&table, resolver);
+        fs::write(out_dir.join("ex_cmds_defs.rs"), code).expect("write ex_cmds_defs.rs");
+        return;
     }
-}
 
-fn ex_cmds_defs(out_dir: &Path) {
     let Some(text) = read_env_file("REOVIM_EX_CMDS_DEFS") else {
         let stub = "\
 pub const COMMAND_COUNT: i32 = 0;\n\
@@ -173,13 +278,12 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
         return;
     };
 
-    // Parse command_count
+    // Fallback: parse `ex_cmds_defs.generated.h` when `upstream/neovim` is absent.
     let count_marker = "static const int command_count = ";
     let count_start = text.find(count_marker).expect("command_count") + count_marker.len();
     let count_end = count_start + text[count_start..].find(';').unwrap();
     let command_count: usize = text[count_start..count_end].trim().parse().unwrap();
 
-    // Parse cmdnames[] entries
     let table_start = text
         .find("static CommandDefinition cmdnames[")
         .expect("cmdnames");
@@ -187,18 +291,7 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
     let table_end = table_brace + text[table_brace..].find("\n};").expect("cmdnames end");
     let table_body = &text[table_brace..table_end];
 
-    struct CmdEntry {
-        name: String,
-        func: String,
-        preview: Option<String>,
-        argt: u32,
-        addr: i32,
-    }
     let mut entries = Vec::with_capacity(command_count);
-    let mut funcs = BTreeSet::new();
-    let mut pfuncs = BTreeSet::new();
-
-    // Each entry starts with `[CMD_...] = {` and ends with `},`
     let mut rest = table_body;
     while let Some(pos) = rest.find("[CMD_") {
         let entry_start = pos + rest[pos..].find('{').unwrap() + 1;
@@ -221,7 +314,6 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
                     .trim_start_matches("(ex_func_T)&")
                     .trim_start_matches('&')
                     .trim();
-                // Map the 3 spell commands redirected via #define in ex_docmd.c
                 let mapped = match f {
                     "ex_spellrepall" => "reovim_spell_repall_direct",
                     "ex_spellinfo" => "reovim_spell_info_direct",
@@ -229,26 +321,24 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
                     other => other,
                 };
                 func = mapped.to_owned();
-                funcs.insert(func.clone());
             } else if let Some(v) = line.strip_prefix(".cmd_preview_func = ") {
                 let p = v.trim_end_matches(',').trim();
                 if p != "NULL" {
-                    let pf = p
-                        .trim_start_matches("(ex_preview_func_T)&")
-                        .trim_start_matches('&')
-                        .trim()
-                        .to_owned();
-                    pfuncs.insert(pf.clone());
-                    preview = Some(pf);
+                    preview = Some(
+                        p.trim_start_matches("(ex_preview_func_T)&")
+                            .trim_start_matches('&')
+                            .trim()
+                            .to_owned(),
+                    );
                 }
             } else if let Some(v) = line.strip_prefix(".cmd_argt = ") {
                 let n = v.trim_end_matches(',').trim().trim_end_matches(['L', 'U']);
                 argt = n.parse().unwrap_or_else(|e| panic!("cmd_argt {n}: {e}"));
             } else if let Some(v) = line.strip_prefix(".cmd_addr_type = ") {
-                addr = addr_type_value(v.trim_end_matches(',').trim());
+                addr = build_codegen::ex_cmds::addr_type_value(v.trim_end_matches(',').trim());
             }
         }
-        entries.push(CmdEntry {
+        entries.push(build_codegen::ex_cmds::ExCmdEntry {
             name,
             func,
             preview,
@@ -258,29 +348,28 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
     }
     assert_eq!(entries.len(), command_count, "cmdnames count mismatch");
 
-    // Parse cmdidxs1[26]
     let idx1_start = text
         .find("static const uint16_t cmdidxs1[26] = {")
         .expect("cmdidxs1");
     let idx1_brace = idx1_start + text[idx1_start..].find('{').unwrap() + 1;
     let idx1_end = idx1_brace + text[idx1_brace..].find("};").unwrap();
-    let idx1: Vec<u16> = strip_c_comments(&text[idx1_brace..idx1_end])
+    let idx1_vec: Vec<u16> = strip_c_comments(&text[idx1_brace..idx1_end])
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.parse::<u16>().expect("cmdidxs1 item"))
         .collect();
-    assert_eq!(idx1.len(), 26);
+    let cmdidxs1: [u16; 26] = idx1_vec.try_into().expect("cmdidxs1 len 26");
 
-    // Parse cmdidxs2[26][26]
     let idx2_start = text
         .find("static const uint8_t cmdidxs2[26][26] = {")
         .expect("cmdidxs2");
     let idx2_brace = idx2_start + text[idx2_start..].find('{').unwrap() + 1;
     let idx2_end = idx2_brace + text[idx2_brace..].find("\n};").unwrap();
     let idx2_clean = strip_c_comments(&text[idx2_brace..idx2_end]);
-    let mut idx2 = Vec::with_capacity(26);
+    let mut cmdidxs2 = [[0u8; 26]; 26];
     let mut r2 = idx2_clean.as_str();
+    let mut row_i = 0;
     while let Some(b) = r2.find('{') {
         let e = b + r2[b..].find('}').unwrap();
         let row: Vec<u8> = r2[b + 1..e]
@@ -289,60 +378,18 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
             .filter(|s| !s.is_empty())
             .map(|s| s.parse::<u8>().expect("cmdidxs2 item"))
             .collect();
-        assert_eq!(row.len(), 26);
-        idx2.push(row);
+        cmdidxs2[row_i] = row.try_into().expect("cmdidxs2 row len 26");
+        row_i += 1;
         r2 = &r2[e + 1..];
     }
-    assert_eq!(idx2.len(), 26);
+    assert_eq!(row_i, 26);
 
-    let mut code = String::new();
-    code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C-unwind\" {\n");
-    for f in &funcs {
-        writeln!(code, "    fn {f}(eap: *mut core::ffi::c_void);").unwrap();
-    }
-    for pf in &pfuncs {
-        writeln!(
-            code,
-            "    fn {pf}(eap: *mut core::ffi::c_void, ns: i32, bufnr: i32) -> i32;"
-        )
-        .unwrap();
-    }
-    code.push_str("}\n");
-    writeln!(code, "pub const COMMAND_COUNT: i32 = {command_count};").unwrap();
-    writeln!(
-        code,
-        "pub static CMDNAMES: SyncCmdDefs<{command_count}> = SyncCmdDefs(["
-    )
-    .unwrap();
-    for e in &entries {
-        let escaped = escape_rust_cstr(&e.name);
-        let prev = match &e.preview {
-            Some(pf) => format!("{pf} as *const core::ffi::c_void"),
-            None => "core::ptr::null()".to_owned(),
-        };
-        writeln!(
-            code,
-            "    crate::command::lookup::Definition {{ name: c\"{escaped}\".as_ptr().cast::<u8>().cast_mut(), function: {} as *const core::ffi::c_void, preview: {prev}, flags: {}u32, address: {} }},",
-            e.func, e.argt, e.addr
-        )
-        .unwrap();
-    }
-    code.push_str("]);\n");
-    write!(code, "pub static CMDIDXS1: [u16; 26] = [").unwrap();
-    for v in &idx1 {
-        write!(code, "{v}, ").unwrap();
-    }
-    code.push_str("];\n");
-    code.push_str("pub static CMDIDXS2: [[u8; 26]; 26] = [\n");
-    for row in &idx2 {
-        code.push_str("    [");
-        for v in row {
-            write!(code, "{v}, ").unwrap();
-        }
-        code.push_str("],\n");
-    }
-    code.push_str("];\n");
-
+    let table = build_codegen::ex_cmds::ExCmdsTable {
+        entries,
+        cmdidxs1,
+        cmdidxs2,
+    };
+    let code = build_codegen::ex_cmds::render_ex_cmds_rs_with_resolver(&table, resolver);
     fs::write(out_dir.join("ex_cmds_defs.rs"), code).expect("write ex_cmds_defs.rs");
 }
 
@@ -429,7 +476,16 @@ fn c_api_type_to_rust(c_ty: &str) -> String {
 // 2. API KeyDict structs (`keysets_defs.h` -> `api_keysets.rs`)
 // ---------------------------------------------------------------------------
 
-fn api_keysets(out_dir: &Path) {
+fn api_keysets(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {
+    if let Some(model) = api_model {
+        let code = build_codegen::api_dispatch::render_api_keysets_rs(&model.keysets);
+        fs::write(out_dir.join("api_keysets.rs"), code).expect("write api_keysets.rs");
+        let masks = build_codegen::api_dispatch::render_keydict_masks_rs(&model.keysets);
+        fs::write(out_dir.join("keydict_masks.rs"), masks).expect("write keydict_masks.rs");
+        return;
+    }
+
+    fs::write(out_dir.join("keydict_masks.rs"), "").expect("write keydict_masks.rs");
     let Some(text) = read_env_file("REOVIM_KEYSETS_DEFS") else {
         fs::write(out_dir.join("api_keysets.rs"), "").expect("write api_keysets.rs");
         return;
@@ -508,22 +564,28 @@ fn object_type_const(name: &str) -> i32 {
     }
 }
 
-fn api_dispatch_wrappers(out_dir: &Path) {
+fn api_dispatch_wrappers(
+    out_dir: &Path,
+    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
+) {
+    if let Some(model) = api_model {
+        let code = build_codegen::api_dispatch::render_api_dispatch_wrappers_rs_with_resolver(
+            model, resolver,
+        );
+        fs::write(out_dir.join("api_dispatch_wrappers.rs"), code)
+            .expect("write api_dispatch_wrappers.rs");
+        return;
+    }
+
     let Some(text) = read_env_file("REOVIM_API_DISPATCH_WRAPPERS") else {
         let stub = "\
 #[unsafe(no_mangle)]\n\
 pub static method_handlers: SyncHandlers<0> = SyncHandlers([]);\n\
-static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\n\
-static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n\
+pub(super) static REOVIM_API_METHOD_POSITIONS: [u8; 1] = [0];\n\
+pub(super) static REOVIM_API_METHOD_RANGES: [[[u16; 2]; 128]; 1] = [[[0; 2]; 128]; 1];\n\
 #[unsafe(no_mangle)]\n\
-pub static reovim_api_dispatch_host: Host = Host {\n\
-    helpers: &raw const reovim_api_helpers_host,\n\
-    methods: method_handlers.0.as_ptr(),\n\
-    method_count: 0,\n\
-    positions: REOVIM_API_METHOD_POSITIONS.as_ptr(),\n\
-    ranges: REOVIM_API_METHOD_RANGES.as_ptr(),\n\
-    lengths: 1,\n\
-};\n";
+pub static reovim_api_dispatch_host: Host = 0;\n";
         fs::write(out_dir.join("api_dispatch_wrappers.rs"), stub)
             .expect("write api_dispatch_wrappers.rs");
         return;
@@ -763,14 +825,7 @@ pub static reovim_api_dispatch_host: Host = Host {\n\
     writeln!(
         code,
         "#[unsafe(no_mangle)]\n\
-         pub static reovim_api_dispatch_host: Host = Host {{\n\
-         \x20   helpers: &raw const reovim_api_helpers_host,\n\
-         \x20   methods: method_handlers.0.as_ptr(),\n\
-         \x20   method_count: {mh_len},\n\
-         \x20   positions: REOVIM_API_METHOD_POSITIONS.as_ptr(),\n\
-         \x20   ranges: REOVIM_API_METHOD_RANGES.as_ptr(),\n\
-         \x20   lengths: {pos_len},\n\
-         }};"
+         pub static reovim_api_dispatch_host: Host = 0;"
     )
     .unwrap();
 
@@ -1013,7 +1068,7 @@ fn emit_handle_fn(
         );
     } else if has_textlock_cmdwin {
         code.push_str(
-            "        if textlock != 0 || expr_map_locked() {\n\
+            "        if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {\n\
              \x20           api_set_error(error, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
              \x20           return nil_object();\n\
              \x20       }\n",
@@ -1066,7 +1121,18 @@ fn emit_handle_fn(
 // 4. Lua API bindings (`lua_api_c_bindings.generated.h` -> `lua_api_bindings.rs`)
 // ---------------------------------------------------------------------------
 
-fn lua_api_bindings(out_dir: &Path) {
+fn lua_api_bindings(
+    out_dir: &Path,
+    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
+) {
+    if let Some(model) = api_model {
+        let code =
+            build_codegen::api_dispatch::render_lua_api_bindings_rs_with_resolver(model, resolver);
+        fs::write(out_dir.join("lua_api_bindings.rs"), code).expect("write lua_api_bindings.rs");
+        return;
+    }
+
     let Some(text) = read_env_file("REOVIM_LUA_API_BINDINGS") else {
         let stub = "\
 #[unsafe(no_mangle)]\n\
@@ -1357,7 +1423,7 @@ fn emit_lua_api_fn(
         );
     } else if has_textlock_cmdwin {
         code.push_str(
-            "            if textlock != 0 || expr_map_locked() {\n\
+            "            if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {\n\
              \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
              \x20               break 'exit_0;\n\
              \x20           }\n",
@@ -1561,323 +1627,48 @@ fn extract_between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     Some(&s[i..j])
 }
 
-/// `#if` state: `Some(active)` for conditions the target decides, `None` when the condition
-/// is not one of the platform macros below (definitions under it must not be used).
-type Cond = Option<bool>;
-
-fn cond_and(a: Cond, b: Cond) -> Cond {
-    match (a, b) {
-        (Some(false), _) | (_, Some(false)) => Some(false),
-        (Some(true), Some(true)) => Some(true),
-        _ => None,
-    }
-}
-
-/// The platform macros the option headers test, as the C build defines them.
-fn platform(name: &str) -> Cond {
-    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let unix = env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|f| f.split(',').any(|f| f == "unix"));
-    let windows = os == "windows";
-    Some(match name {
-        "MSWIN" | "BACKSLASH_IN_FILENAME" | "USE_CRNL" => windows,
-        "UNIX" => unix,
-        "__APPLE__" => os == "macos",
-        "__linux__" => os == "linux",
-        "CASE_INSENSITIVE_FILENAME" => windows || os == "macos",
-        _ => return None,
-    })
-}
-
-/// Preprocessor conditional stack: `(parent, taken, current)` per open `#if`.
-#[derive(Default)]
-struct Conditionals(Vec<(Cond, Cond, Cond)>);
-
-impl Conditionals {
-    fn active(&self) -> Cond {
-        self.0.last().map_or(Some(true), |frame| frame.2)
-    }
-
-    /// Applies a directive line; returns false for lines that are not conditionals.
-    fn directive(&mut self, line: &str, defined: impl Fn(&str) -> Cond) -> bool {
-        let line = line.trim_start_matches('#').trim();
-        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        let rest = rest.trim();
-        let test = |rest: &str| -> Cond {
-            if let Some(name) = rest
-                .strip_prefix("defined(")
-                .and_then(|r| r.strip_suffix(')'))
-            {
-                defined(name)
-            } else if let Some(name) = rest
-                .strip_prefix("!defined(")
-                .and_then(|r| r.strip_suffix(')'))
-            {
-                defined(name).map(|d| !d)
-            } else {
-                None
-            }
-        };
-        match word {
-            "if" | "ifdef" | "ifndef" => {
-                let value = match word {
-                    "ifdef" => defined(rest),
-                    "ifndef" => defined(rest).map(|d| !d),
-                    _ => test(rest),
-                };
-                let parent = self.active();
-                self.0.push((parent, value, cond_and(parent, value)));
-            }
-            "elif" => {
-                let (parent, taken, _) = self.0.pop().expect("#elif without #if");
-                let value = test(rest);
-                let current = cond_and(parent, cond_and(taken.map(|t| !t), value));
-                let taken = match (taken, value) {
-                    (Some(true), _) | (_, Some(true)) => Some(true),
-                    (Some(false), Some(false)) => Some(false),
-                    _ => None,
-                };
-                self.0.push((parent, taken, current));
-            }
-            "else" => {
-                let (parent, taken, _) = self.0.pop().expect("#else without #if");
-                self.0
-                    .push((parent, Some(true), cond_and(parent, taken.map(|t| !t))));
-            }
-            "endif" => {
-                self.0.pop().expect("#endif without #if");
-            }
-            _ => return false,
-        }
-        true
-    }
-}
-
-/// Object-like `#define`s of the Native headers (continuations joined); `None` marks a
-/// definition under a condition the target does not decide.
-fn native_macros(headers: &[PathBuf]) -> std::collections::HashMap<String, Option<String>> {
-    let mut macros = std::collections::HashMap::new();
-    for path in headers {
-        println!("cargo:rerun-if-changed={}", path.display());
-        let text = fs::read_to_string(path)
-            .expect("read Native header")
-            .replace("\\\n", " ");
-        let mut conditionals = Conditionals::default();
-        for line in text.lines().map(str::trim) {
-            if !line.starts_with('#') {
-                continue;
-            }
-            let known = |name: &str| platform(name).or(Some(macros.contains_key(name)));
-            if conditionals.directive(line, known) {
-                continue;
-            }
-            let Some(rest) = line.trim_start_matches('#').trim().strip_prefix("define ") else {
-                continue;
-            };
-            let rest = rest.trim_start();
-            let end = rest
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .unwrap_or(rest.len());
-            let (name, value) = rest.split_at(end);
-            if value.starts_with('(') || conditionals.active() == Some(false) {
-                continue;
-            }
-            let value = (conditionals.active() == Some(true))
-                .then(|| strip_comment(value).trim().to_owned());
-            macros.entry(name.to_owned()).or_insert(value);
-        }
-    }
-    macros
-}
-
-/// Drops a trailing `//` comment outside string and character literals.
-fn strip_comment(text: &str) -> &str {
-    let bytes = text.as_bytes();
-    let (mut i, mut quote) = (0, None);
-    while i < bytes.len() {
-        match (quote, bytes[i]) {
-            (Some(_), b'\\') => i += 1,
-            (Some(q), c) if c == q => quote = None,
-            (None, c @ (b'"' | b'\'')) => quote = Some(c),
-            (None, b'/') if bytes.get(i + 1) == Some(&b'/') => return &text[..i],
-            _ => {}
-        }
-        i += 1;
-    }
-    text
-}
-
-/// Decodes the C string literal at the start of `text`; returns its bytes and the rest.
-fn c_literal(text: &str) -> (Vec<u8>, &str) {
-    let (quote, body) = text.split_at(1);
-    let quote = quote.as_bytes()[0];
-    assert!(quote == b'"' || quote == b'\'', "C literal: {text}");
-    let bytes = body.as_bytes();
-    let (mut out, mut i) = (Vec::new(), 0);
-    while bytes[i] != quote {
-        if bytes[i] != b'\\' {
-            out.push(bytes[i]);
-            i += 1;
-            continue;
-        }
-        i += 1;
-        let c = bytes[i];
-        i += 1;
-        out.push(match c {
-            b'n' => b'\n',
-            b't' => b'\t',
-            b'r' => b'\r',
-            b'\\' | b'"' | b'\'' | b'?' => c,
-            b'0'..=b'7' => {
-                let mut value = u32::from(c - b'0');
-                for _ in 0..2 {
-                    match bytes.get(i) {
-                        Some(d @ b'0'..=b'7') => {
-                            value = value * 8 + u32::from(d - b'0');
-                            i += 1;
-                        }
-                        _ => break,
-                    }
-                }
-                u8::try_from(value).expect("octal escape")
-            }
-            b'x' => {
-                let end = i + body[i..]
-                    .find(|c: char| !c.is_ascii_hexdigit())
-                    .expect("hex escape");
-                let value = u8::from_str_radix(&body[i..end], 16).expect("hex escape");
-                i = end;
-                value
-            }
-            _ => panic!("unsupported C escape \\{}", c as char),
-        });
-    }
-    (out, &body[i + 1..])
-}
-
-/// Option-table evaluation context: enum constants and the Native object-like macros.
-struct OptionNames {
-    constants: std::collections::HashMap<String, i64>,
-    macros: std::collections::HashMap<String, Option<String>>,
-}
-
-impl OptionNames {
-    fn macro_text(&self, name: &str) -> &str {
-        match self.macros.get(name) {
-            Some(Some(value)) => value,
-            Some(None) => panic!("macro {name} is defined under an undecided condition"),
-            None => panic!("unknown macro {name}"),
-        }
-    }
-
-    /// A string expression: adjacent literals and macros naming string literals.
-    fn string(&self, text: &str) -> (Vec<u8>, String) {
-        let mut out = Vec::new();
-        let mut rest = text.trim_start();
-        loop {
-            if rest.starts_with('"') {
-                let (bytes, tail) = c_literal(rest);
-                out.extend(bytes);
-                rest = tail.trim_start();
-            } else if rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
-                let end = rest
-                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                    .unwrap_or(rest.len());
-                let (bytes, tail) = self.string(self.macro_text(&rest[..end]));
-                assert!(tail.is_empty(), "string macro {}", &rest[..end]);
-                out.extend(bytes);
-                rest = rest[end..].trim_start();
-            } else {
-                return (out, rest.to_owned());
-            }
-        }
-    }
-
-    /// An integer expression: literals, character literals, constants, macros, `-`, `|`, `<<`.
-    fn number(&self, text: &str) -> i64 {
-        let text = text.trim();
-        let mut depth = 0;
-        for (i, c) in text.char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                '|' if depth == 0 => return self.number(&text[..i]) | self.number(&text[i + 1..]),
-                _ => {}
-            }
-        }
-        if let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-            return self.number(inner);
-        }
-        if let Some((a, b)) = text.split_once("<<") {
-            return self.number(a) << self.number(b);
-        }
-        if let Some(rest) = text.strip_prefix('-') {
-            return -self.number(rest);
-        }
-        if text.starts_with('\'') {
-            let (bytes, tail) = c_literal(text);
-            assert!(
-                bytes.len() == 1 && tail.is_empty(),
-                "character literal {text}"
-            );
-            return i64::from(bytes[0]);
-        }
-        if let Ok(value) = text.trim_end_matches('L').parse() {
-            return value;
-        }
-        if let Some(value) = self.constants.get(text) {
-            return *value;
-        }
-        self.number(self.macro_text(text))
-    }
-
-    /// Adds the members of `typedef enum { ... } Name;` in `text`.
-    fn enumeration(&mut self, text: &str, name: &str) {
-        let end = text.find(&format!("}} {name};")).expect("enum");
-        let start =
-            text[..end].rfind("typedef enum {").expect("enum start") + "typedef enum {".len();
-        let mut next = 0;
-        for item in text[start..end]
-            .lines()
-            .map(|l| strip_comment(l).trim())
-            .filter(|l| !l.is_empty())
-        {
-            let item = item.trim_end_matches(',');
-            let (member, value) = match item.split_once('=') {
-                Some((member, value)) => (member.trim(), self.number(value)),
-                None => (item, next),
-            };
-            self.constants.insert(member.to_owned(), value);
-            next = value + 1;
-        }
-    }
-}
-
-/// Rust bytes literal expression for a NUL-terminated C string.
-fn rust_cstr(bytes: &[u8]) -> String {
-    let mut out = String::from("b\"");
-    for &b in bytes {
-        match b {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            0x20..=0x7e => out.push(b as char),
-            _ => write!(out, "\\x{b:02x}").unwrap(),
-        }
-    }
-    out.push_str("\\0\".as_ptr().cast_mut()");
-    out
-}
-
 /// Writes `options_table.rs`: extern declarations of the C symbols `options[]` names and
-/// `OPTIONS`, the table, with the generated `#if defined(...)` branches resolved for the target
-/// and macro-valued defaults resolved from the Native headers that define them.
-fn options_table(out_dir: &Path) {
+/// `OPTIONS`, the table, with `#if defined(...)` branches resolved for the target and
+/// macro-valued defaults resolved from the Native headers that define them.
+///
+/// Generates directly from `upstream/neovim/src/nvim/options.lua` in pure Rust (replacing
+/// `gen_options.lua`), with fallback to `REOVIM_OPTIONS` when `upstream/neovim` is absent.
+fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
+    use build_codegen::options::{
+        Conditionals, OptionNames, TargetPlatform, generate_options_from_lua_with_resolver,
+        render_options_rs_with_resolver, rust_cstr,
+    };
+
     let target = out_dir.join("options_table.rs");
+    let ids_target = out_dir.join("option_ids.rs");
+    let plat = TargetPlatform::from_env_or_host();
+    let native = upstream_neovim_dir().join("src/nvim");
+    let options_lua = native.join("options.lua");
+    if options_lua.is_file() {
+        println!("cargo:rerun-if-changed={}", options_lua.display());
+        let src = fs::read_to_string(&options_lua)
+            .unwrap_or_else(|e| panic!("read {}: {e}", options_lua.display()));
+        let (code, ids_code, watched) =
+            generate_options_from_lua_with_resolver(&src, &native, plat, resolver);
+        for file in watched {
+            println!("cargo:rerun-if-changed={}", file.display());
+        }
+        fs::write(target, code).expect("write options_table.rs");
+        fs::write(ids_target, ids_code).expect("write option_ids.rs");
+        return;
+    }
+
     let Some(path) = env::var_os("REOVIM_OPTIONS") else {
         fs::write(
             target,
             "pub(super) static mut OPTIONS: [VimOption; 0] = [];\n",
         )
         .expect("write options_table.rs");
+        fs::write(
+            ids_target,
+            "pub(crate) const K_OPT_INVALID: i32 = -1;\npub(crate) const K_OPT_COUNT: usize = 0;\n",
+        )
+        .expect("write option_ids.rs");
         return;
     };
     let path = PathBuf::from(path);
@@ -1885,51 +1676,48 @@ fn options_table(out_dir: &Path) {
     for file in [&path, &enum_path] {
         println!("cargo:rerun-if-changed={}", file.display());
     }
-    let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream/neovim/src/nvim");
-    let headers: Vec<PathBuf> = [
-        "option_vars.h",
-        "globals.h",
-        "ascii_defs.h",
-        "buffer_defs.h",
-    ]
-    .iter()
-    .map(|name| native.join(name))
-    .collect();
-    let mut names = OptionNames {
-        constants: Default::default(),
-        macros: native_macros(&headers),
-    };
+    let (mut names, watched) = OptionNames::load_native(&native, plat);
+    for file in watched {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    let mut enum_ids = String::from("pub(crate) const K_OPT_INVALID: i32 = -1;\n");
+    let mut enum_count: usize = 0;
     for line in fs::read_to_string(&enum_path)
         .expect("read options_enum.generated.h")
         .lines()
     {
         if let Some((member, value)) = line.trim().trim_end_matches(',').split_once(" = ")
-            && let Ok(value) = value.parse()
+            && let Ok(value) = value.parse::<i64>()
         {
             names.constants.insert(member.to_owned(), value);
+            if let Some(opt) = member.strip_prefix("kOpt")
+                && opt != "Invalid"
+                && value >= 0
+            {
+                let upper = opt.to_ascii_uppercase();
+                writeln!(enum_ids, "pub(crate) const K_OPT_{upper}: i32 = {value};").unwrap();
+                enum_count = enum_count.max(value as usize + 1);
+            }
         }
     }
-    let defs_path = native.join("option_defs.h");
-    println!("cargo:rerun-if-changed={}", defs_path.display());
-    let defs = fs::read_to_string(&defs_path).expect("read option_defs.h");
-    for name in ["OptFlags", "OptValType", "OptScope"] {
-        names.enumeration(&defs, name);
-    }
+    writeln!(
+        enum_ids,
+        "pub(crate) const K_OPT_COUNT: usize = {enum_count};"
+    )
+    .unwrap();
+    fs::write(ids_target, enum_ids).expect("write option_ids.rs");
     let text = fs::read_to_string(&path).expect("read REOVIM_OPTIONS");
     let start = text
         .find("static vimoption_T options[] = {")
         .expect("options[]");
     let mut conditionals = Conditionals::default();
-    let mut entries: Vec<std::collections::BTreeMap<String, String>> = Vec::new();
-    let (mut variables, mut functions) = (
-        std::collections::BTreeSet::new(),
-        std::collections::BTreeMap::new(),
-    );
+    let mut entries: Vec<BTreeMap<String, String>> = Vec::new();
+    let (mut variables, mut functions) = (BTreeSet::new(), BTreeMap::new());
     let mut scope = None;
     for line in text[start..].lines().skip(1).map(str::trim) {
         if line.starts_with('#') {
             assert!(
-                conditionals.directive(line, platform),
+                conditionals.directive(line, |n| plat.eval(n)),
                 "options[] directive {line}"
             );
             continue;
@@ -2040,54 +1828,7 @@ fn options_table(out_dir: &Path) {
             "duplicate options[] field {field}"
         );
     }
-    let mut code = String::from("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
-    for name in &variables {
-        writeln!(code, "    static mut {name}: u8;").unwrap();
-    }
-    for (name, did_set) in &functions {
-        if *did_set {
-            writeln!(code, "    fn {name}(args: *mut OptionSet) -> *const u8;").unwrap();
-        } else {
-            writeln!(code, "    fn {name}(args: *mut c_void, count: *mut i32, matches: *mut *mut *mut u8) -> i32;").unwrap();
-        }
-    }
-    code.push_str("}\n");
-    writeln!(
-        code,
-        "pub(super) static mut OPTIONS: [VimOption; {}] = [",
-        entries.len()
-    )
-    .unwrap();
-    let defaults = [
-        ("fullname", "ptr::null_mut()"),
-        ("shortname", "ptr::null_mut()"),
-        ("flags", "0"),
-        ("type", "0"),
-        ("scope_flags", "0"),
-        ("var", "ptr::null_mut()"),
-        ("flags_var", "ptr::null_mut()"),
-        ("scope_idx", "[0, 0, 0]"),
-        ("immutable", "false"),
-        ("values", "ptr::null_mut()"),
-        ("values_len", "0"),
-        ("opt_did_set_cb", "None"),
-        ("opt_expand_cb", "None"),
-        (
-            "def_val",
-            "OptionValue { kind: 0, data: OptionData { number: 0 } }",
-        ),
-    ];
-    for mut entry in entries {
-        code.push_str("    VimOption {\n");
-        for (field, default) in defaults {
-            let value = entry.remove(field).unwrap_or_else(|| default.to_owned());
-            let field = if field == "type" { "kind" } else { field };
-            writeln!(code, "        {field}: {value},").unwrap();
-        }
-        assert!(entry.is_empty(), "unhandled options[] fields {entry:?}");
-        code.push_str("        script_ctx: OptionContext { id: 0, sequence: 0, line: 0, channel: 0 },\n    },\n");
-    }
-    code.push_str("];\n");
+    let code = render_options_rs_with_resolver(entries, &variables, &functions, resolver);
     fs::write(target, code).expect("write options_table.rs");
 }
 
@@ -2095,7 +1836,24 @@ fn options_table(out_dir: &Path) {
 /// generated (hash) order ending with the NULL sentinel, the extern declarations of every
 /// function and `float_func` it names, and the `REOVIM_RUST_CORE` lookup data
 /// `POSITIONS` (`reovim_builtin_positions[]`) and `RANGES` (`reovim_builtin_ranges[][256][2]`).
-fn eval_funcs(out_dir: &Path) {
+fn eval_funcs(
+    out_dir: &Path,
+    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
+) {
+    let eval_lua = upstream_neovim_dir().join("src/nvim/eval.lua");
+    if eval_lua.is_file()
+        && let Some(model) = api_model
+    {
+        println!("cargo:rerun-if-changed={}", eval_lua.display());
+        let src = fs::read_to_string(&eval_lua)
+            .unwrap_or_else(|e| panic!("read {}: {e}", eval_lua.display()));
+        let table = build_codegen::eval_funcs::build_eval_funcs_table(&src, &model.functions);
+        let code = build_codegen::eval_funcs::render_eval_funcs_rs_with_resolver(&table, resolver);
+        fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
+        return;
+    }
+
     let mut entries = Vec::new();
     let mut positions = vec![255u8];
     let mut ranges = Vec::new();

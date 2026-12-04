@@ -1,0 +1,16 @@
+[package]
+name = "reovim-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+
+[dependencies]
+reovim-features = { path = "../features" }
+reovim-command = { path = "../command" }
+reovim-base = { path = "../base" }
+reovim-display = { path = "../display" }
+reovim-edit = { path = "../edit" }
+reovim-state = { path = "../state" }
+reovim-ui = { path = "../ui" }

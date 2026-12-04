@@ -3,28 +3,26 @@
 pub mod retired;
 
 use super::*;
-use crate::{grapheme, unicode, utf8};
-unsafe extern "C" {
-    fn utf8proc_category(c: i32) -> i32;
-    static reovim_text_host: crate::value::expression::text::TextHost;
-}
+use crate::{grapheme, unicode, utf8, utf8proc};
 #[inline]
-pub(crate) unsafe fn isprintc_direct(c: i32) -> bool {
+pub unsafe fn isprintc_direct(c: i32) -> bool {
     unsafe {
         if c < 0x100 {
-            c > 0 && (*reovim_text_host.chartab.add(c as usize) & 0x10) != 0
+            c > 0
+                && (*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(c as usize) & 0x10)
+                    != 0
         } else {
-            unicode::reovim_isprint(c, reovim_text_host.chartab)
+            unicode::reovim_isprint(c, crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab())
         }
     }
 }
 #[inline]
-pub(crate) unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
-    unsafe { crate::value::expression::text::reovim_ptr2cells(&raw const reovim_text_host, p) }
+pub unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
+    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) }
 }
 #[inline]
-pub(crate) unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
-    unsafe { grapheme::reovim_utf_iscomposing_legacy(utf8proc_category(c)) }
+pub unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
+    grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
 }
 #[repr(C)]
 pub struct Encoding {
@@ -42,34 +40,24 @@ pub struct Interval {
     first: i32,
     last: i32,
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Position {
-    pub line: i32,
-    pub col: i32,
-    pub extra: i32,
-}
+pub use reovim_text::regex_types::Position;
 #[repr(C)]
 pub struct Conversion {
-    pub(crate) kind: i32,
-    pub(crate) factor: i32,
+    pub kind: i32,
+    pub factor: i32,
     fd: *mut c_void,
     fail: bool,
 }
 #[repr(C)]
-pub struct MbyteHost {
-    pub viewport: *const crate::cursor::viewport::Host,
-    pub cmp_flags: *const u32,
-    pub compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
-    pub boundclass: unsafe extern "C" fn(i32) -> i32,
-    pub arabic: *const i32,
-    pub bidi: *const i32,
-    pub io: *mut u8,
-    pub io_size: usize,
-    pub utf8_lengths_zero: *const u8,
-    pub iscomposing: unsafe extern "C" fn(i32) -> bool,
-    pub current_buf: *const *mut c_void,
-    pub internal_encoding: *const *mut u8,
+pub struct MbyteHost(pub u8);
+impl MbyteHost {
+    #[inline(always)]
+    pub fn arabic_shaping() -> bool {
+        unsafe {
+            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
+                && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0
+        }
+    }
 }
 macro_rules! export {
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -97,10 +85,10 @@ unsafe fn bytes_eq(mut a: *const u8, mut b: *const u8) -> bool {
 unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
     unsafe { s.iter().enumerate().all(|(i, c)| *p.add(i) == *c) }
 }
-unsafe fn duplicate(h: &MbyteHost, s: *const u8) -> *mut u8 {
+unsafe fn duplicate(_h: &MbyteHost, s: *const u8) -> *mut u8 {
     unsafe {
         let n = garray::string_len(s);
-        let p = ((*h.values()).malloc)(n + 1).cast::<u8>();
+        let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
         ptr::copy_nonoverlapping(s, p, n + 1);
         p
     }
@@ -158,7 +146,7 @@ unsafe fn enc_canonize(h: &MbyteHost, name: *mut u8) -> *mut u8 {
             return duplicate(h, *h.default_encoding());
         }
         let n = garray::string_len(name);
-        let mut out = ((*h.values()).malloc)(n + 3).cast::<u8>();
+        let mut out = crate::allocation::xmalloc(n + 3).cast::<u8>();
         for i in 0..n {
             let c = *name.add(i);
             *out.add(i) = if c == b'_' {
@@ -190,7 +178,7 @@ unsafe fn enc_canonize(h: &MbyteHost, name: *mut u8) -> *mut u8 {
         } else {
             let i = enc_alias_search(h, p);
             if i >= 0 {
-                ((*h.values()).free)(out.cast());
+                crate::allocation::xfree(out.cast());
                 out = duplicate(h, (*h.encodings().add(i as usize)).name);
             }
         }
@@ -265,10 +253,11 @@ unsafe fn prefix_case(p: *const u8, s: &[u8]) -> bool {
 }
 unsafe fn mb_toupper(h: &MbyteHost, c: i32) -> i32 {
     unsafe {
-        if c < 128 && *h.cmp_flags & 2 != 0 {
+        let cmp_flags = *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>();
+        if c < 128 && cmp_flags & 2 != 0 {
             return if (97..=122).contains(&c) { c - 32 } else { c };
         }
-        if *h.cmp_flags & 1 == 0 {
+        if cmp_flags & 1 == 0 {
             h.wide_upper(c)
         } else if c < 128 {
             h.ascii_upper(c)
@@ -279,10 +268,11 @@ unsafe fn mb_toupper(h: &MbyteHost, c: i32) -> i32 {
 }
 unsafe fn mb_tolower(h: &MbyteHost, c: i32) -> i32 {
     unsafe {
-        if c < 128 && *h.cmp_flags & 2 != 0 {
+        let cmp_flags = *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>();
+        if c < 128 && cmp_flags & 2 != 0 {
             return if (65..=90).contains(&c) { c + 32 } else { c };
         }
-        if *h.cmp_flags & 1 == 0 {
+        if cmp_flags & 1 == 0 {
             h.wide_lower(c)
         } else if c < 128 {
             h.ascii_lower(c)
@@ -325,7 +315,7 @@ unsafe fn intable(_h: &MbyteHost, table: *const Interval, len: usize, c: i32) ->
         false
     }
 }
-unsafe fn utf_head_off(h: &MbyteHost, base: *const u8, p: *const u8) -> i32 {
+unsafe fn utf_head_off(_h: &MbyteHost, base: *const u8, p: *const u8) -> i32 {
     unsafe {
         if *p < 128 {
             return 0;
@@ -340,7 +330,7 @@ unsafe fn utf_head_off(h: &MbyteHost, base: *const u8, p: *const u8) -> i32 {
             return 0;
         }
         let end = start.add(last_len);
-        let mut bc = (h.boundclass)(current);
+        let mut bc = retired::reovim_mbyte_boundclass(current);
         if bc == 4 || start == base {
             return p.offset_from(start) as i32;
         }
@@ -363,12 +353,12 @@ unsafe fn utf_head_off(h: &MbyteHost, base: *const u8, p: *const u8) -> i32 {
                 start = current_pos;
                 break;
             }
-            let prev_bc = (h.boundclass)(previous);
+            let prev_bc = retired::reovim_mbyte_boundclass(previous);
             let always_break = (prev_bc != 13 && bc == 1)
                 || (2..=4).contains(&prev_bc)
                 || (bc == 19 && matches!(prev_bc, 1 | 19));
             let arabic =
-                grapheme::reovim_arabic_combine(previous, current, *h.arabic != 0 && *h.bidi == 0);
+                grapheme::reovim_arabic_combine(previous, current, MbyteHost::arabic_shaping());
             if always_break && !arabic {
                 start = current_pos;
                 break;
@@ -385,8 +375,11 @@ unsafe fn utf_head_off(h: &MbyteHost, base: *const u8, p: *const u8) -> i32 {
         }
         let mut q = start;
         while q < p {
-            let len =
-                grapheme::reovim_utfc_ptr2len_len(q, end.offset_from(q) as i32, h.compose) as usize;
+            let len = grapheme::reovim_utfc_ptr2len_len(
+                q,
+                end.offset_from(q) as i32,
+                retired::utf_composinglike,
+            ) as usize;
             if q.add(len) > p {
                 return p.offset_from(q) as i32;
             }
@@ -401,42 +394,44 @@ unsafe fn mb_off_next(h: &MbyteHost, base: *const u8, p: *const u8) -> i32 {
         if off == 0 {
             0
         } else {
-            grapheme::reovim_utfc_ptr2len(p.offset(-(off as isize)), h.compose) - off
+            grapheme::reovim_utfc_ptr2len(p.offset(-(off as isize)), retired::utf_composinglike)
+                - off
         }
     }
 }
 unsafe fn show_utf8(h: &MbyteHost) {
     unsafe {
         let line = h.cursor_text();
-        let len = grapheme::reovim_utfc_ptr2len(line, h.compose);
+        let len = grapheme::reovim_utfc_ptr2len(line, retired::utf_composinglike);
         if len == 0 {
             h.show(c"NUL".as_ptr().cast());
             return;
         }
+        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
         let mut n = 0usize;
         let mut remaining = 0;
         let hex = b"0123456789abcdef";
         for i in 0..len as usize {
             if remaining == 0 {
                 if i > 0 {
-                    *h.io.add(n) = b'+';
-                    *h.io.add(n + 1) = b' ';
+                    *io.add(n) = b'+';
+                    *io.add(n + 1) = b' ';
                     n += 2;
                 }
                 remaining = utf8::reovim_utf_ptr2len(line.add(i));
             }
             let c = if *line.add(i) == 10 { 0 } else { *line.add(i) };
-            *h.io.add(n) = hex[(c >> 4) as usize];
-            *h.io.add(n + 1) = hex[(c & 15) as usize];
-            *h.io.add(n + 2) = b' ';
-            *h.io.add(n + 3) = 0;
+            *io.add(n) = hex[(c >> 4) as usize];
+            *io.add(n + 1) = hex[(c & 15) as usize];
+            *io.add(n + 2) = b' ';
+            *io.add(n + 3) = 0;
             n += 3;
             remaining -= 1;
-            if n > h.io_size - 20 {
+            if n > crate::value::mbyte::retired::IOSIZE - 20 {
                 break;
             }
         }
-        h.show(h.io);
+        h.show(io);
     }
 }
 unsafe fn mb_check_adjust_col(h: &MbyteHost, window: *mut c_void) {
@@ -575,7 +570,7 @@ unsafe fn iconv_string(
     converted: *mut usize,
 ) -> *mut u8 {
     unsafe {
-        let values = &*h.values();
+        let _values = &*h.values();
         let mut from = text;
         let mut left = len;
         let mut capacity = 0;
@@ -585,11 +580,11 @@ unsafe fn iconv_string(
         loop {
             if capacity == 0 || h.get_errno() == *h.errnos() {
                 capacity += left * 2 + 40;
-                let new = (values.malloc)(capacity).cast::<u8>();
+                let new = crate::allocation::xmalloc(capacity).cast::<u8>();
                 if done > 0 {
                     ptr::copy_nonoverlapping(result, new, done);
                 }
-                (values.free)(result.cast());
+                crate::allocation::xfree(result.cast());
                 result = new;
             }
             out = result.add(done);
@@ -607,15 +602,19 @@ unsafe fn iconv_string(
             } else if !(*conv).fail && (invalid || error == *h.errnos().add(2)) {
                 *out = b'?';
                 out = out.add(1);
-                if h.cells(from) > 1 {
+                if retired::utf_ptr2cells(from) > 1 {
                     *out = b'?';
                     out = out.add(1);
                 }
-                let n = grapheme::reovim_utfc_ptr2len_len(from, left as i32, h.compose) as usize;
+                let n = grapheme::reovim_utfc_ptr2len_len(
+                    from,
+                    left as i32,
+                    retired::utf_composinglike,
+                ) as usize;
                 from = from.add(n);
                 left -= n;
             } else if error != *h.errnos() {
-                (values.free)(result.cast());
+                crate::allocation::xfree(result.cast());
                 result = ptr::null_mut();
                 break;
             }
@@ -653,8 +652,8 @@ unsafe fn string_convert_ext(
             3 | 4 => 1,
             _ => return ptr::null_mut(),
         };
-        let values = &*h.values();
-        let result = (values.malloc)(len * factor + 1).cast::<u8>();
+        let _values = &*h.values();
+        let result = crate::allocation::xmalloc(len * factor + 1).cast::<u8>();
         let mut dst = result;
         if kind <= 2 {
             let prefix = crate::text_unicode::ascii_run(text, len);
@@ -687,9 +686,9 @@ unsafe fn string_convert_ext(
                     *dst = 0;
                     dst = dst.add(1);
                 } else if n == 1 {
-                    let expected = *h.utf8_lengths_zero.add(*text.add(i) as usize) as usize;
+                    let expected = retired::utf8len_tab_zero[*text.add(i) as usize] as usize;
                     if expected == 0 {
-                        (values.free)(result.cast());
+                        crate::allocation::xfree(result.cast());
                         return ptr::null_mut();
                     }
                     if !unconverted.is_null() && expected > len - i {
@@ -714,12 +713,12 @@ unsafe fn string_convert_ext(
                             _ => c,
                         };
                     }
-                    if !(h.iscomposing)(c) {
+                    if !retired::utf_iscomposing_legacy(c) {
                         if c < 256 {
                             *dst = c as u8;
                             dst = dst.add(1);
                         } else if (*conv).fail {
-                            (values.free)(result.cast());
+                            crate::allocation::xfree(result.cast());
                             return ptr::null_mut();
                         } else {
                             *dst = 0xbf;
@@ -745,7 +744,11 @@ unsafe fn string_convert_ext(
 unsafe fn as_string(h: &MbyteHost, value: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
         let s = value_string(&*h.values(), value, buf);
-        if s.is_null() { (*h.values()).empty } else { s }
+        if s.is_null() {
+            (*h.values()).empty()
+        } else {
+            s
+        }
     }
 }
 unsafe fn f_iconv(h: &MbyteHost, args: *mut Value, ret: *mut Value, _data: *mut c_void) {
@@ -777,8 +780,8 @@ unsafe fn f_iconv(h: &MbyteHost, args: *mut Value, ret: *mut Value, _data: *mut 
             string_convert_ext(h, &conv, text.cast_mut(), ptr::null_mut(), ptr::null_mut())
         };
         convert_setup_ext(h, &mut conv, ptr::null_mut(), true, ptr::null_mut(), true);
-        ((*h.values()).free)(from.cast());
-        ((*h.values()).free)(to.cast());
+        crate::allocation::xfree(from.cast());
+        crate::allocation::xfree(to.cast());
     }
 }
 unsafe fn cursor(h: &MbyteHost) -> *mut Position {
@@ -798,13 +801,15 @@ unsafe fn utf_find_illegal(h: &MbyteHost) {
             fd: ptr::null_mut(),
             fail: false,
         };
-        let buffer = *h.current_buf;
+        let curbuf = (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
+        let buffer = *curbuf;
         let encoding = *buffer
             .cast::<u8>()
             .add(h.buffer_encoding())
             .cast::<*mut u8>();
         if enc_canon_props(h, encoding) & 1 != 0 {
-            convert_setup_ext(h, &mut conv, *h.internal_encoding, true, encoding, true);
+            let p_enc = *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>();
+            convert_setup_ext(h, &mut conv, p_enc, true, encoding, true);
         }
         let mut allocated: *mut u8 = ptr::null_mut();
         (*cursor(h)).extra = 0;
@@ -812,7 +817,7 @@ unsafe fn utf_find_illegal(h: &MbyteHost) {
             loop {
                 let mut text = h.cursor_text();
                 if conv.kind != 0 {
-                    ((*h.values()).free)(allocated.cast());
+                    crate::allocation::xfree(allocated.cast());
                     allocated =
                         string_convert_ext(h, &conv, text, ptr::null_mut(), ptr::null_mut());
                     if allocated.is_null() {
@@ -840,11 +845,7 @@ unsafe fn utf_find_illegal(h: &MbyteHost) {
                     }
                     text = text.add(n);
                 }
-                if (*cursor(h)).line
-                    == *(*h.current_buf)
-                        .cast::<u8>()
-                        .add(h.buffer_lines())
-                        .cast::<i32>()
+                if (*cursor(h)).line == *(*curbuf).cast::<u8>().add(h.buffer_lines()).cast::<i32>()
                 {
                     break;
                 }
@@ -854,7 +855,7 @@ unsafe fn utf_find_illegal(h: &MbyteHost) {
             ptr::write(cursor(h), saved);
             h.beep();
         }
-        ((*h.values()).free)(allocated.cast());
+        crate::allocation::xfree(allocated.cast());
         convert_setup_ext(h, &mut conv, ptr::null_mut(), true, ptr::null_mut(), true);
     }
 }
@@ -929,12 +930,25 @@ unsafe fn f_setcellwidths(h: &MbyteHost, args: *mut Value, _ret: *mut Value, _da
             index += 1;
             item = (*item).next;
         }
-        rows.sort_unstable_by_key(|row| (*(*(*row)).first).value.data.number);
-        let v = &*h.values();
+        fn cmp_cellwidth_row(a: &*mut u8, b: &*mut u8) -> core::cmp::Ordering {
+            // SAFETY: Both pointers are valid `*mut List` entries with initialized `first` items.
+            unsafe {
+                let ka = (*(*a.cast::<List>()).first).value.data.number;
+                let kb = (*(*b.cast::<List>()).first).value.data.number;
+                ka.cmp(&kb)
+            }
+        }
+        // SAFETY: `*mut List` and `*mut u8` have identical pointer layout; sharing the
+        // `fn(&*mut u8, &*mut u8)` comparator avoids a dedicated `core::slice::sort` instantiation.
+        let raw_rows =
+            core::slice::from_raw_parts_mut(rows.as_mut_ptr().cast::<*mut u8>(), rows.len());
+        let cmp: fn(&*mut u8, &*mut u8) -> core::cmp::Ordering = cmp_cellwidth_row;
+        raw_rows.sort_unstable_by(cmp);
+        let _v = &*h.values();
         let table = if len == 0 {
             ptr::null_mut()
         } else {
-            (v.malloc)(len * core::mem::size_of::<unicode::CellInterval>())
+            crate::allocation::xmalloc(len * core::mem::size_of::<unicode::CellInterval>())
                 .cast::<unicode::CellInterval>()
         };
         for (i, row) in rows.iter().enumerate() {
@@ -942,7 +956,7 @@ unsafe fn f_setcellwidths(h: &MbyteHost, args: *mut Value, _ret: *mut Value, _da
             let n = (*first).value.data.number;
             if i > 0 && n <= (*table.add(i - 1)).last {
                 h.width_error(6, n);
-                (v.free)(table.cast());
+                crate::allocation::xfree(table.cast());
                 return;
             }
             (*table.add(i)).first = n;
@@ -957,71 +971,19 @@ unsafe fn f_setcellwidths(h: &MbyteHost, args: *mut Value, _ret: *mut Value, _da
         *h.widths_len() = len;
         let error = h.check_options();
         if !error.is_null() {
-            (v.message)(error);
+            (crate::value::typval_retired::reovim_value_message)(error);
             *h.widths() = old;
             *h.widths_len() = old_len;
-            (v.free)(table.cast());
+            crate::allocation::xfree(table.cast());
             return;
         }
-        (v.free)(old.cast());
+        crate::allocation::xfree(old.cast());
         h.changed_windows();
         h.redraw();
     }
 }
 export!(reovim_f_getcellwidths, f_getcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
 export!(reovim_f_setcellwidths, f_setcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
-
-/// # Safety
-/// out has capacity writable size_t entries when capacity covers the returned count.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_mbyte_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<Encoding>(),
-        core::mem::align_of::<Encoding>(),
-        core::mem::offset_of!(Encoding, name),
-        core::mem::offset_of!(Encoding, props),
-        core::mem::offset_of!(Encoding, codepage),
-        core::mem::size_of::<Alias>(),
-        core::mem::align_of::<Alias>(),
-        core::mem::offset_of!(Alias, name),
-        core::mem::offset_of!(Alias, canonical),
-        core::mem::size_of::<Interval>(),
-        core::mem::align_of::<Interval>(),
-        core::mem::offset_of!(Interval, first),
-        core::mem::offset_of!(Interval, last),
-        core::mem::size_of::<Position>(),
-        core::mem::align_of::<Position>(),
-        core::mem::offset_of!(Position, line),
-        core::mem::offset_of!(Position, col),
-        core::mem::offset_of!(Position, extra),
-        core::mem::size_of::<Conversion>(),
-        core::mem::align_of::<Conversion>(),
-        core::mem::offset_of!(Conversion, kind),
-        core::mem::offset_of!(Conversion, factor),
-        core::mem::offset_of!(Conversion, fd),
-        core::mem::offset_of!(Conversion, fail),
-        core::mem::size_of::<MbyteHost>(),
-        core::mem::align_of::<MbyteHost>(),
-        core::mem::offset_of!(MbyteHost, viewport),
-        core::mem::offset_of!(MbyteHost, cmp_flags),
-        core::mem::offset_of!(MbyteHost, compose),
-        core::mem::offset_of!(MbyteHost, boundclass),
-        core::mem::offset_of!(MbyteHost, arabic),
-        core::mem::offset_of!(MbyteHost, bidi),
-        core::mem::offset_of!(MbyteHost, io),
-        core::mem::offset_of!(MbyteHost, io_size),
-        core::mem::offset_of!(MbyteHost, utf8_lengths_zero),
-        core::mem::offset_of!(MbyteHost, iscomposing),
-        core::mem::offset_of!(MbyteHost, current_buf),
-        core::mem::offset_of!(MbyteHost, internal_encoding),
-    ];
-    if capacity >= DATA.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-        }
-    }
-    DATA.len()
-}
 
 unsafe fn encoding_name(h: &MbyteHost, index: i32) -> *mut u8 {
     unsafe {
@@ -1076,7 +1038,6 @@ pub type BytesToWide = unsafe extern "C" fn(*const u8, i32, *mut u16, i32) -> i3
 pub type ConversionError = unsafe extern "C" fn() -> i32;
 /// # Safety
 /// Native UTF-16 input, OS conversion service and allocation ownership are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf16_to_utf8(
     input: *const u16,
     length: i32,
@@ -1104,7 +1065,6 @@ pub unsafe extern "C" fn reovim_utf16_to_utf8(
 }
 /// # Safety
 /// Native byte input, Windows conversion service and allocation ownership are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf8_to_utf16(
     input: *const u8,
     length: i32,
@@ -1254,23 +1214,19 @@ pub unsafe extern "C" fn reovim_mb_strcmp_ic(
 impl MbyteHost {
     #[inline]
     pub(crate) unsafe fn cursor_text(&self) -> *mut u8 {
-        unsafe { crate::cursor::reovim_get_cursor_pos_ptr((*self.viewport).cursor) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr() }
     }
     #[inline]
     pub(crate) unsafe fn changed_windows(&self) {
-        unsafe { crate::cursor::viewport::reovim_changed_window_setting_all(self.viewport) }
+        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all() }
     }
 }
 
-pub(crate) unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
+pub unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
     unsafe { reovim_convert_setup_ext(conv, from, true, to, true, crate::host_tables::mbyte()) }
 }
 
-pub(crate) unsafe fn string_convert(
-    conv: *const Conversion,
-    text: *mut u8,
-    len: *mut usize,
-) -> *mut u8 {
+pub unsafe fn string_convert(conv: *const Conversion, text: *mut u8, len: *mut usize) -> *mut u8 {
     unsafe {
         reovim_string_convert_ext(
             conv,
@@ -1282,10 +1238,10 @@ pub(crate) unsafe fn string_convert(
     }
 }
 
-pub(crate) mod direct {
+pub mod direct {
     use super::{c_void, reovim_mb_check_adjust_col};
 
-    pub(crate) unsafe fn mb_check_adjust_col(window: *mut c_void) {
+    pub unsafe fn mb_check_adjust_col(window: *mut c_void) {
         unsafe { reovim_mb_check_adjust_col(window, crate::host_tables::mbyte()) }
     }
 }

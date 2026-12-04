@@ -2,7 +2,7 @@
 use core::ffi::{c_char, c_int};
 
 #[repr(C)]
-pub(crate) struct StartupParams {
+pub struct StartupParams {
     pub argc: c_int,
     pub argv: *mut *mut c_char,
     pub use_vimrc: *mut c_char,

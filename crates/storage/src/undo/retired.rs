@@ -1,0 +1,136 @@
+//! L2 bridge for `reovim-storage::undo` submodules (delegates to L2/Track C upcalls).
+#![allow(non_upper_case_globals, non_snake_case, dead_code, unused_imports)]
+use super::UndoHost;
+use super::save::SaveHost;
+use core::ffi::c_void;
+
+pub(super) const reovim_storage_undo_host: UndoHost = UndoHost(0);
+pub(super) const reovim_storage_undo_save_host: SaveHost = SaveHost(0);
+
+pub(super) static mut u_newcount: i32 = 0;
+pub(super) static mut u_oldcount: i32 = 0;
+pub(super) static mut undo_undoes: bool = false;
+pub(super) static mut lastmark: i32 = 0;
+
+pub(super) fn undo_undoes_ptr() -> *mut bool {
+    &raw mut undo_undoes
+}
+
+pub(super) const FDO_FLAG_UNDO: u32 = 512;
+pub(super) const IOSIZE: usize = 1025;
+pub(super) const READ_FLAGS: i32 = 0;
+#[cfg(target_os = "macos")]
+pub(super) const WRITE_FLAGS: i32 = 0x200 | 0x1 | 0x800 | 0x100;
+#[cfg(target_os = "linux")]
+pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o100000;
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "linux")))]
+pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
+#[cfg(windows)]
+pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
+
+pub(super) const B_FFNAME: usize = 160;
+pub(super) const B_OP_START: usize = 7704;
+pub(super) const B_OP_END: usize = 7728;
+pub(super) const B_U_SEQ_LAST: usize = 7784;
+pub(super) const B_U_SEQ_CUR: usize = 7792;
+pub(super) const B_U_TIME_CUR: usize = 7800;
+pub(super) const B_P_FS: usize = 10532;
+
+pub(super) use crate::fileio_stdio::{
+    reovim_fileio_put_bytes as put_bytes, reovim_fileio_put_time as put_time,
+};
+#[inline]
+pub(super) unsafe fn get2c(fp: *mut c_void) -> i32 {
+    unsafe { crate::fileio_stdio::reovim_fileio_read_number(fp, 2) as i32 }
+}
+#[inline]
+pub(super) unsafe fn get4c(fp: *mut c_void) -> i32 {
+    unsafe { crate::fileio_stdio::reovim_fileio_read_number(fp, 4) as i32 }
+}
+#[inline]
+pub(super) unsafe fn get8ctime(fp: *mut c_void) -> i64 {
+    unsafe { crate::fileio_stdio::reovim_fileio_read_number(fp, 8) }
+}
+pub(super) use crate::filesystem_descriptors::{
+    reovim_os_fopen as os_fopen, reovim_os_open as os_open,
+};
+pub(super) use crate::upcalls::{
+    reovim_upcall_l2_fileio_os_remove as os_remove, reovim_upcall_l2_pat_copy_option_part,
+    reovim_upcall_l2_path_os_isdir as os_isdir,
+    reovim_upcall_l2_undo_block_autocmds as block_autocmds,
+    reovim_upcall_l2_undo_change_warning as change_warning,
+    reovim_upcall_l2_undo_changed as changed,
+    reovim_upcall_l2_undo_fold_open_cursor as foldOpenCursor,
+    reovim_upcall_l2_undo_messaging as messaging, reovim_upcall_l2_undo_msg_end as msg_end,
+    reovim_upcall_l2_undo_msg_ext_set_kind as msg_ext_set_kind,
+    reovim_upcall_l2_undo_msg_putchar as msg_putchar, reovim_upcall_l2_undo_msg_puts as msg_puts,
+    reovim_upcall_l2_undo_msg_start as msg_start,
+    reovim_upcall_l2_undo_native_apply_error as reovim_undo_native_apply_error,
+    reovim_upcall_l2_undo_native_calendar as reovim_undo_native_calendar,
+    reovim_upcall_l2_undo_native_corruption as reovim_undo_native_corruption,
+    reovim_upcall_l2_undo_native_descriptor_read as reovim_undo_native_descriptor_read,
+    reovim_upcall_l2_undo_native_error as reovim_undo_native_error,
+    reovim_upcall_l2_undo_native_extmark as reovim_undo_native_extmark,
+    reovim_upcall_l2_undo_native_file_acl as reovim_undo_native_file_acl,
+    reovim_upcall_l2_undo_native_file_group as reovim_undo_native_file_group,
+    reovim_upcall_l2_undo_native_file_message as reovim_undo_native_file_message,
+    reovim_upcall_l2_undo_native_leaf_prefix as reovim_undo_native_leaf_prefix,
+    reovim_upcall_l2_undo_native_leaf_saved as reovim_undo_native_leaf_saved,
+    reovim_upcall_l2_undo_native_list_message as reovim_undo_native_list_message,
+    reovim_upcall_l2_undo_native_make_directory as reovim_undo_native_make_directory,
+    reovim_upcall_l2_undo_native_metadata_string as reovim_undo_native_metadata_string,
+    reovim_upcall_l2_undo_native_owner_matches as reovim_undo_native_owner_matches,
+    reovim_upcall_l2_undo_native_replay_message as reovim_undo_native_replay_message,
+    reovim_upcall_l2_undo_native_resolve as reovim_undo_native_resolve,
+    reovim_upcall_l2_undo_native_seconds as reovim_undo_native_seconds,
+    reovim_upcall_l2_undo_native_summary as reovim_undo_native_summary,
+    reovim_upcall_l2_undo_native_time_error as reovim_undo_native_time_error,
+    reovim_upcall_l2_undo_os_fsync as os_fsync, reovim_upcall_l2_undo_os_getperm as os_getperm,
+    reovim_upcall_l2_undo_os_localtime_r as os_localtime_r,
+    reovim_upcall_l2_undo_os_setperm as os_setperm, reovim_upcall_l2_undo_os_time as os_time,
+    reovim_upcall_l2_undo_unblock_autocmds as unblock_autocmds,
+    reovim_upcall_l2_undo_verbose_enter as verbose_enter,
+    reovim_upcall_l2_undo_verbose_leave as verbose_leave,
+    reovim_upcall_l4e_e_get_buf_arg as get_buf_arg, reovim_upcall_l4e_text_locked as text_locked,
+    reovim_upcall_l4e_text_locked_msg as text_locked_msg,
+    reovim_upcall_l5c_check_cursor_lnum as check_cursor_lnum,
+    reovim_upcall_l5c_check_pos as check_pos, reovim_upcall_l5i_edit_beginline as beginline,
+    reovim_upcall_l5i_os_fast_breakcheck as fast_breakcheck,
+    reovim_upcall_l6s_redraw_winline as redrawWinline,
+};
+pub(super) use reovim_base::libc_ext::{close, fclose, fdopen, fflush, fread, fwrite, getc, putc};
+
+#[inline]
+pub(super) unsafe extern "C-unwind" fn reovim_undo_native_check(_may_be_null: bool) {}
+
+#[inline]
+pub(super) unsafe fn copy_option_part(
+    option: *mut *mut u8,
+    buf: *mut u8,
+    maxlen: usize,
+    sep_chars: *const u8,
+) -> usize {
+    // SAFETY: Caller passes valid option cursor, buffer, and separator string.
+    unsafe { reovim_upcall_l2_pat_copy_option_part(option, buf, maxlen, sep_chars.cast_mut()) }
+}
+
+#[inline]
+pub(super) unsafe fn FullName_save(name: *const u8, force: bool) -> *mut u8 {
+    // SAFETY: Caller passes valid NUL-terminated path pointer.
+    unsafe {
+        crate::paths::resolve::reovim_path_save_full_name(
+            name,
+            force,
+            crate::paths::retired::PLATFORM,
+        )
+    }
+}
+
+/// Global pointers:
+/// 0=p_ul, 1=no_u_sync, 2=sandbox, 3=textlock, 4=p_verbose, 5=p_udir,
+/// 6=p_fs, 7=p_cpo, 8=KeyTyped, 9=IObuff, 10=global_busy, 11=fdo_flags
+#[inline]
+pub(super) unsafe fn global_ptr<T>(which: i32) -> *mut T {
+    // SAFETY: `reovim_upcall_l2_undo_global_ptr` returns a valid static global pointer.
+    unsafe { crate::upcalls::reovim_upcall_l2_undo_global_ptr(which).cast() }
+}

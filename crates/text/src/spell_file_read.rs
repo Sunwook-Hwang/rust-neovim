@@ -1,0 +1,1180 @@
+//! Binary spell sections and tries keep the Native stream and dictionary ownership contracts.
+use crate::{
+    regex_types::Prog,
+    spell_characters::{self as characters, Table, did_set_spelltab, spelltab},
+    spell_dictionary::{self as dictionary, first_lang},
+    spell_models::{FromTo, SalItem, Slang},
+    upcalls::{
+        reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_estack_pop as estack_pop,
+        reovim_upcall_l3_estack_push as estack_push, reovim_upcall_l3_os_fopen as os_fopen,
+        reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
+        reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
+        reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr, reovim_upcall_l3_path_tail as path_tail,
+        reovim_upcall_l3_semsg_bytes as semsg_bytes_raw, reovim_upcall_l3_semsg_ss as semsg_ss,
+        reovim_upcall_l3_semsg_str as semsg_str,
+        reovim_upcall_l3_spell_file_reading as reovim_spell_file_reading,
+        reovim_upcall_l3_vim_regcomp as vim_regcomp,
+    },
+};
+use core::{ffi::c_void, mem, ptr};
+use reovim_base::{
+    allocation,
+    garray::{self, GArray},
+    grapheme::utf8proc_grapheme_break_stateful,
+    hash::reovim_hash_hash,
+    hashtab::{self, HashHost},
+    hashtab_retired::REOVIM_HASH_HOST,
+    libc_ext::{fclose, ferror, fread, strerror, strstr},
+    memory_retired::reovim_allocation_host,
+    text, text_unicode, unicode,
+};
+
+#[inline]
+fn hash_host() -> &'static HashHost {
+    &REOVIM_HASH_HOST
+}
+const TRUNC: i32 = -1;
+const FORM: i32 = -2;
+const OTHER: i32 = -3;
+/// A whole spell or suggestion file read with one buffered pass; the section readers parse it
+/// from this slice instead of one locked `getc` per byte.
+pub struct Reader {
+    data: Vec<u8>,
+    pos: usize,
+    /// `ferror` after the read: a short section is then a read error, not a truncated file.
+    error: i32,
+}
+impl Reader {
+    pub unsafe fn read_all(fd: *mut c_void) -> Self {
+        let mut data = Vec::<u8>::new();
+        loop {
+            data.reserve(1 << 16);
+            let spare = data.capacity() - data.len();
+            // SAFETY: `fd` is an open stream from `reovim_os_fopen`; the write target is the
+            // `spare` bytes of reserved, unused capacity right after `data.len()`.
+            let n = unsafe { fread(data.as_mut_ptr().add(data.len()).cast(), 1, spare, fd) };
+            // SAFETY: `fread` initialized exactly `n <= spare` of those reserved bytes.
+            unsafe { data.set_len(data.len() + n) };
+            if n < spare {
+                break;
+            }
+        }
+        Self {
+            data,
+            pos: 0,
+            // SAFETY: `fd` is the same open stream the loop above read from.
+            error: unsafe { ferror(fd) },
+        }
+    }
+    fn short(&self) -> i32 {
+        if self.error != 0 { OTHER } else { TRUNC }
+    }
+    /// The next byte, or -1 past the end.
+    pub fn byte(&mut self) -> i32 {
+        match self.data.get(self.pos) {
+            Some(&b) => {
+                self.pos += 1;
+                i32::from(b)
+            }
+            None => -1,
+        }
+    }
+    /// The next `n` bytes; a short file consumes the rest and gives the TRUNC or OTHER code.
+    fn take(&mut self, n: usize) -> Result<&[u8], i32> {
+        match self.data.get(self.pos..self.pos.saturating_add(n)) {
+            Some(b) => {
+                self.pos += n;
+                Ok(b)
+            }
+            None => {
+                self.pos = self.data.len();
+                Err(self.short())
+            }
+        }
+    }
+    /// A big-endian number of `width` bytes, or -1 when the file ends first.
+    fn number(&mut self, width: usize) -> i64 {
+        self.take(width).map_or(-1, |b| {
+            b.iter().fold(0u64, |v, &x| (v << 8) | u64::from(x)) as i64
+        })
+    }
+    pub fn get2c(&mut self) -> i32 {
+        self.number(2) as i32
+    }
+    pub fn get3c(&mut self) -> i32 {
+        self.number(3) as i32
+    }
+    pub fn get4c(&mut self) -> i32 {
+        self.number(4) as i32
+    }
+    pub fn get8ctime(&mut self) -> i64 {
+        self.number(8)
+    }
+    /// The bytes up to and including the next NUL, or `None` when the file ends first.
+    pub fn nul_terminated(&mut self) -> Option<&[u8]> {
+        let rest = &self.data[self.pos..];
+        let Some(n) = rest.iter().position(|&b| b == 0) else {
+            self.pos = self.data.len();
+            return None;
+        };
+        self.pos += n + 1;
+        Some(&rest[..=n])
+    }
+}
+unsafe fn read_string(r: &mut Reader, len: usize) -> *mut u8 {
+    let Ok(b) = r.take(len) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `xmallocz` returns `len + 1` writable bytes (it aborts on failure); `b` holds
+    // exactly `len` bytes of the file buffer.
+    unsafe {
+        let buf = allocation::reovim_xmallocz(len, &raw const reovim_allocation_host).cast::<u8>();
+        ptr::copy_nonoverlapping(b.as_ptr(), buf, len);
+        buf
+    }
+}
+unsafe fn alloc(n: usize) -> *mut u8 {
+    unsafe { allocation::reovim_xmalloc(n, &raw const reovim_allocation_host).cast() }
+}
+unsafe fn free<T>(p: *mut T) {
+    unsafe { allocation::reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
+}
+unsafe fn cluster(p: &mut *const u8) -> i32 {
+    unsafe {
+        text_unicode::reovim_text_cluster_adv(
+            p,
+            utf8proc_grapheme_break_stateful,
+            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+        )
+    }
+}
+unsafe fn count(p: *const u8) -> i32 {
+    unsafe {
+        text_unicode::reovim_text_clusters(
+            p,
+            0,
+            false,
+            utf8proc_grapheme_break_stateful,
+            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
+        )
+    }
+}
+unsafe fn bytes(r: &mut Reader, out: *mut u8, n: usize, nonnul: bool) -> i32 {
+    match r.take(n) {
+        Err(e) => e,
+        Ok(b) => {
+            // SAFETY: callers pass `out` with room for `n` bytes; `b` is a separate `n`-byte
+            // slice of the file buffer, so the ranges cannot overlap.
+            unsafe { ptr::copy_nonoverlapping(b.as_ptr(), out, n) };
+            if nonnul && b.contains(&0) { FORM } else { 0 }
+        }
+    }
+}
+unsafe fn magic(r: &mut Reader) -> i32 {
+    unsafe {
+        let mut b = [0; 8];
+        let res = bytes(r, b.as_mut_ptr(), 8, false);
+        if res != 0 {
+            res
+        } else if &b != b"VIMspell" {
+            FORM
+        } else {
+            0
+        }
+    }
+}
+unsafe fn cnt_string(r: &mut Reader, n: i32, cnt: *mut i32) -> *mut u8 {
+    unsafe {
+        let value = r.number(n as usize);
+        if value < 0 {
+            *cnt = TRUNC;
+            return ptr::null_mut();
+        }
+        let value = value as u32;
+        *cnt = value as i32;
+        if value == 0 {
+            return ptr::null_mut();
+        }
+        let s = read_string(r, value as i32 as usize);
+        if s.is_null() {
+            *cnt = OTHER;
+        }
+        s
+    }
+}
+unsafe fn region(r: &mut Reader, p: *mut Slang, n: i32) -> i32 {
+    unsafe {
+        if n > 16 {
+            return FORM;
+        }
+        let res = bytes(r, (*p).sl_regions.as_mut_ptr(), n as usize, true);
+        if res != 0 {
+            return res;
+        }
+        (*p).sl_regions[n as usize] = 0;
+        0
+    }
+}
+unsafe fn finish(t: *mut Table) -> i32 {
+    unsafe {
+        if did_set_spelltab {
+            for i in 0..256 {
+                if spelltab.word[i] != (*t).word[i]
+                    || spelltab.upper[i] != (*t).upper[i]
+                    || spelltab.fold[i] != (*t).fold[i]
+                    || spelltab.capitals[i] != (*t).capitals[i]
+                {
+                    emsg(
+                        c"E763: Word characters differ between spell files"
+                            .as_ptr()
+                            .cast(),
+                    );
+                    return 0;
+                }
+            }
+        } else {
+            ptr::copy_nonoverlapping(t, &raw mut spelltab, 1);
+            did_set_spelltab = true;
+        }
+        1
+    }
+}
+unsafe fn charflags(f: *const u8, n: i32, fol: *const u8) {
+    unsafe {
+        let mut t: Table = mem::zeroed();
+        characters::reovim_spell_table_clear(&mut t);
+        let mut p = fol;
+        for i in 0..128 {
+            if (i as i32) < n {
+                t.word[i + 128] = *f.add(i) & 1 != 0;
+                t.upper[i + 128] = *f.add(i) & 2 != 0;
+            }
+            if *p != 0 {
+                let c = cluster(&mut p);
+                t.fold[i + 128] = c as u8;
+                if i as i32 + 128 != c && t.upper[i + 128] && c < 256 {
+                    t.capitals[c as usize] = (i + 128) as u8;
+                }
+            }
+        }
+        finish(&mut t);
+    }
+}
+unsafe fn read_charflags(r: &mut Reader) -> i32 {
+    unsafe {
+        let (mut nf, mut nt) = (0, 0);
+        let f = cnt_string(r, 1, &mut nf);
+        if nf < 0 {
+            return nf;
+        }
+        let t = cnt_string(r, 2, &mut nt);
+        if nt < 0 {
+            free(f);
+            return nt;
+        }
+        if !f.is_null() && !t.is_null() {
+            charflags(f, nf, t);
+        }
+        let mismatch = f.is_null() != t.is_null();
+        free(f);
+        free(t);
+        if mismatch { FORM } else { 0 }
+    }
+}
+unsafe fn prefcond(r: &mut Reader, p: *mut Slang) -> i32 {
+    unsafe {
+        let n = r.get2c();
+        if n <= 0 {
+            return FORM;
+        }
+        (*p).sl_prefprog = allocation::reovim_xcalloc(
+            n as usize,
+            mem::size_of::<*mut Prog>(),
+            &raw const reovim_allocation_host,
+        )
+        .cast();
+        (*p).sl_prefixcnt = n;
+        for i in 0..n {
+            let z = r.byte();
+            if !(0..254).contains(&z) {
+                return FORM;
+            }
+            if z > 0 {
+                let mut b = [0u8; 255];
+                b[0] = b'^';
+                let res = bytes(r, b.as_mut_ptr().add(1), z as usize, true);
+                if res != 0 {
+                    return res;
+                }
+                b[z as usize + 1] = 0;
+                *(*p).sl_prefprog.add(i as usize) = vim_regcomp(b.as_ptr(), 3).cast();
+            }
+        }
+        0
+    }
+}
+unsafe fn rep(r: &mut Reader, g: *mut GArray, first: *mut i16) -> i32 {
+    unsafe {
+        let n = r.get2c();
+        if n < 0 {
+            return TRUNC;
+        }
+        garray::ga_grow(g, n);
+        while (*g).len < n {
+            let item = (*g).data.cast::<FromTo>().add((*g).len as usize);
+            let mut c = 0;
+            (*item).ft_from = cnt_string(r, 1, &mut c);
+            if c < 0 {
+                return c;
+            }
+            if c == 0 {
+                return FORM;
+            }
+            (*item).ft_to = cnt_string(r, 1, &mut c);
+            if c <= 0 {
+                free((*item).ft_from);
+                return if c < 0 { c } else { FORM };
+            }
+            (*g).len += 1;
+        }
+        for i in 0..256 {
+            *first.add(i) = -1;
+        }
+        for i in 0..(*g).len {
+            let item = (*g).data.cast::<FromTo>().add(i as usize);
+            let slot = first.add(*(*item).ft_from as usize);
+            if *slot == -1 {
+                *slot = i as i16;
+            }
+        }
+        0
+    }
+}
+unsafe fn wide(s: *const u8) -> *mut i32 {
+    unsafe {
+        let out = alloc((count(s) as usize + 1) * mem::size_of::<i32>()).cast::<i32>();
+        let mut p = s;
+        let mut i = 0;
+        while *p != 0 {
+            *out.add(i) = cluster(&mut p);
+            i += 1;
+        }
+        *out.add(i) = 0;
+        out
+    }
+}
+unsafe fn sal_first(p: *mut Slang) {
+    unsafe {
+        (*p).sl_sal_first.fill(-1);
+        let g = &mut (*p).sl_sal;
+        let a = g.data.cast::<SalItem>();
+        let mut i = 0;
+        while i < g.len {
+            let c = (*(*a.add(i as usize)).sm_lead_w & 255) as usize;
+            if (*p).sl_sal_first[c] == -1 {
+                (*p).sl_sal_first[c] = i;
+                while i + 1 < g.len && *(*a.add((i + 1) as usize)).sm_lead_w & 255 == c as i32 {
+                    i += 1;
+                }
+                let mut n = 1;
+                while i + n < g.len {
+                    if *(*a.add((i + n) as usize)).sm_lead_w & 255 == c as i32 {
+                        i += 1;
+                        n -= 1;
+                        let saved = ptr::read(a.add((i + n) as usize));
+                        ptr::copy(a.add(i as usize), a.add(i as usize + 1), n as usize);
+                        ptr::write(a.add(i as usize), saved);
+                    }
+                    n += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+}
+unsafe fn sal(r: &mut Reader, slang: *mut Slang) -> i32 {
+    unsafe {
+        (*slang).sl_sofo = false;
+        let flags = r.byte();
+        if flags & 1 != 0 {
+            (*slang).sl_followup = true;
+        }
+        if flags & 2 != 0 {
+            (*slang).sl_collapse = true;
+        }
+        if flags & 4 != 0 {
+            (*slang).sl_rem_accents = true;
+        }
+        let cnt = r.get2c();
+        if cnt < 0 {
+            return TRUNC;
+        }
+        let g = &mut (*slang).sl_sal;
+        garray::ga_init(g, mem::size_of::<SalItem>() as i32, 10);
+        garray::ga_grow(g, cnt + 1);
+        while g.len < cnt {
+            let item = g.data.cast::<SalItem>().add(g.len as usize);
+            let mut ccnt = r.byte();
+            if ccnt < 0 {
+                return TRUNC;
+            }
+            let mut p = alloc(ccnt as usize + 2);
+            (*item).sm_lead = p;
+            let mut c = 0;
+            let mut i = 0;
+            while i < ccnt {
+                c = r.byte();
+                if !text_unicode::reovim_text_strchr(c"0123456789(-<^$".as_ptr().cast(), c)
+                    .is_null()
+                {
+                    break;
+                }
+                *p = c as u8;
+                p = p.add(1);
+                i += 1;
+            }
+            (*item).sm_leadlen = p.offset_from((*item).sm_lead) as i32;
+            *p = 0;
+            p = p.add(1);
+            if c == i32::from(b'(') {
+                (*item).sm_oneof = p;
+                i += 1;
+                while i < ccnt {
+                    c = r.byte();
+                    if c == i32::from(b')') {
+                        break;
+                    }
+                    *p = c as u8;
+                    p = p.add(1);
+                    i += 1;
+                }
+                *p = 0;
+                p = p.add(1);
+                i += 1;
+                if i < ccnt {
+                    c = r.byte();
+                }
+            } else {
+                (*item).sm_oneof = ptr::null_mut();
+            }
+            (*item).sm_rules = p;
+            if i < ccnt {
+                *p = c as u8;
+                p = p.add(1);
+            }
+            i += 1;
+            if i < ccnt {
+                let res = bytes(r, p, (ccnt - i) as usize, true);
+                if res != 0 {
+                    free((*item).sm_lead);
+                    return res;
+                }
+                p = p.add((ccnt - i) as usize);
+            }
+            *p = 0;
+            (*item).sm_to = cnt_string(r, 1, &mut ccnt);
+            if ccnt < 0 {
+                free((*item).sm_lead);
+                return ccnt;
+            }
+            (*item).sm_lead_w = wide((*item).sm_lead);
+            (*item).sm_leadlen = count((*item).sm_lead);
+            (*item).sm_oneof_w = if (*item).sm_oneof.is_null() {
+                ptr::null_mut()
+            } else {
+                wide((*item).sm_oneof)
+            };
+            (*item).sm_to_w = if (*item).sm_to.is_null() {
+                ptr::null_mut()
+            } else {
+                wide((*item).sm_to)
+            };
+            g.len += 1;
+        }
+        if g.len != 0 {
+            let item = g.data.cast::<SalItem>().add(g.len as usize);
+            let p = alloc(1);
+            *p = 0;
+            (*item).sm_lead = p;
+            (*item).sm_lead_w = wide(p);
+            (*item).sm_leadlen = 0;
+            (*item).sm_oneof = ptr::null_mut();
+            (*item).sm_oneof_w = ptr::null_mut();
+            (*item).sm_rules = p;
+            (*item).sm_to = ptr::null_mut();
+            (*item).sm_to_w = ptr::null_mut();
+            g.len += 1;
+        }
+        sal_first(slang);
+        0
+    }
+}
+unsafe fn words(r: &mut Reader, p: *mut Slang, n: i32) -> i32 {
+    unsafe {
+        let mut done = 0;
+        let mut word = [0u8; 254];
+        while done < n {
+            let mut i = 0;
+            loop {
+                let c = r.byte();
+                if c == -1 {
+                    return TRUNC;
+                }
+                word[i] = c as u8;
+                if c == 0 {
+                    break;
+                }
+                if i == 253 {
+                    return FORM;
+                }
+                i += 1;
+            }
+            dictionary::reovim_spell_dictionary_count_word(p, word.as_mut_ptr(), -1, 10);
+            done += i as i32 + 1;
+        }
+        0
+    }
+}
+unsafe fn sofo(p: *mut Slang, from: *const u8, to: *const u8) -> i32 {
+    unsafe {
+        let g = &mut (*p).sl_sal;
+        garray::ga_init(g, mem::size_of::<*mut i32>() as i32, 1);
+        garray::ga_grow(g, 256);
+        ptr::write_bytes(g.data, 0, mem::size_of::<*mut i32>() * 256);
+        g.len = 256;
+        let (mut f, mut t) = (from, to);
+        while *f != 0 && *t != 0 {
+            let c = text_unicode::reovim_text_char_adv(&mut f);
+            text_unicode::reovim_text_char_adv(&mut t);
+            if c >= 256 {
+                (*p).sl_sal_first[(c & 255) as usize] += 1;
+            }
+        }
+        if *f != 0 || *t != 0 {
+            return FORM;
+        }
+        let mut tails = [ptr::null_mut(); 256];
+        for (i, tail) in tails.iter_mut().enumerate() {
+            if (*p).sl_sal_first[i] > 0 {
+                let list = alloc(mem::size_of::<i32>() * ((*p).sl_sal_first[i] * 2 + 1) as usize)
+                    .cast::<i32>();
+                *g.data.cast::<*mut i32>().add(i) = list;
+                *list = 0;
+                *tail = list;
+            }
+        }
+        (*p).sl_sal_first.fill(0);
+        f = from;
+        t = to;
+        while *f != 0 && *t != 0 {
+            let c = text_unicode::reovim_text_char_adv(&mut f);
+            let v = text_unicode::reovim_text_char_adv(&mut t);
+            if c >= 256 {
+                let index = (c & 255) as usize;
+                let list = tails[index];
+                *list = c;
+                *list.add(1) = v;
+                *list.add(2) = 0;
+                // Preserve Native's first-zero append position even for a decoded zero mapping.
+                tails[index] = list.add(if v == 0 { 1 } else { 2 });
+            } else {
+                (*p).sl_sal_first[c as usize] = v;
+            }
+        }
+        0
+    }
+}
+unsafe fn read_sofo(r: &mut Reader, p: *mut Slang) -> i32 {
+    unsafe {
+        (*p).sl_sofo = true;
+        let mut n = 0;
+        let f = cnt_string(r, 2, &mut n);
+        if n < 0 {
+            return n;
+        }
+        let t = cnt_string(r, 2, &mut n);
+        if n < 0 {
+            free(f);
+            return n;
+        }
+        let res = if !f.is_null() && !t.is_null() {
+            sofo(p, f, t)
+        } else if f.is_null() != t.is_null() {
+            FORM
+        } else {
+            0
+        };
+        free(f);
+        free(t);
+        res
+    }
+}
+unsafe fn compound(r: &mut Reader, p: *mut Slang, len: i32) -> i32 {
+    unsafe {
+        let mut todo = len;
+        if todo < 2 {
+            return FORM;
+        }
+        todo -= 1;
+        let mut c = r.byte();
+        if c < 2 {
+            c = 254;
+        }
+        (*p).sl_compmax = c;
+        todo -= 1;
+        c = r.byte();
+        if c < 1 {
+            c = 0;
+        }
+        (*p).sl_compminlen = c;
+        todo -= 1;
+        c = r.byte();
+        if c < 1 {
+            c = 254;
+        }
+        (*p).sl_compsylmax = c;
+        // The optional compound-options part starts with a NUL; anything else is the pattern.
+        if r.data.get(r.pos) == Some(&0) {
+            r.pos += 1;
+            todo -= 1;
+            c = r.byte();
+            todo -= 1;
+            (*p).sl_compoptions = c;
+            let g = &mut (*p).sl_comppat;
+            c = r.get2c();
+            if c < 0 {
+                return TRUNC;
+            }
+            todo -= 2;
+            garray::ga_init(g, mem::size_of::<*mut u8>() as i32, c);
+            garray::ga_grow(g, c);
+            loop {
+                c -= 1;
+                if c < 0 {
+                    break;
+                }
+                let mut n = 0;
+                let slot = g.data.cast::<*mut u8>().add(g.len as usize);
+                g.len += 1;
+                *slot = cnt_string(r, 1, &mut n);
+                if n < 0 {
+                    return n;
+                }
+                todo -= n + 1;
+            }
+        }
+        if !(0..=100000).contains(&todo) {
+            return FORM;
+        }
+        let pat = alloc(todo as usize * 4 + 7);
+        let mut cp = alloc(todo as usize + 1);
+        (*p).sl_compstartflags = cp;
+        *cp = 0;
+        let mut ap = alloc(todo as usize + 1);
+        (*p).sl_compallflags = ap;
+        *ap = 0;
+        let mut cr = alloc(todo as usize + 1);
+        (*p).sl_comprules = cr;
+        let mut pp = pat;
+        ptr::copy_nonoverlapping(b"^\\(".as_ptr(), pp, 3);
+        pp = pp.add(3);
+        let mut start = 1;
+        while todo > 0 {
+            todo -= 1;
+            c = r.byte();
+            if c == -1 {
+                free(pat);
+                return TRUNC;
+            }
+            if text_unicode::reovim_text_strchr(c"?*+[]/".as_ptr().cast(), c).is_null()
+                && !characters::reovim_spell_byte_in((*p).sl_compallflags, c)
+            {
+                *ap = c as u8;
+                ap = ap.add(1);
+                *ap = 0;
+            }
+            if start != 0 {
+                if c == i32::from(b'[') {
+                    start = 2;
+                } else if c == i32::from(b']') {
+                    start = 0;
+                } else {
+                    if !characters::reovim_spell_byte_in((*p).sl_compstartflags, c) {
+                        *cp = c as u8;
+                        cp = cp.add(1);
+                        *cp = 0;
+                    }
+                    if start == 1 {
+                        start = 0;
+                    }
+                }
+            }
+            if !cr.is_null() {
+                if c == i32::from(b'?') || c == i32::from(b'+') || c == i32::from(b'*') {
+                    free((*p).sl_comprules);
+                    (*p).sl_comprules = ptr::null_mut();
+                    cr = ptr::null_mut();
+                } else {
+                    *cr = c as u8;
+                    cr = cr.add(1);
+                }
+            }
+            if c == i32::from(b'/') {
+                *pp = b'\\';
+                *pp.add(1) = b'|';
+                pp = pp.add(2);
+                start = 1;
+            } else {
+                if c == i32::from(b'?') || c == i32::from(b'+') || c == i32::from(b'~') {
+                    *pp = b'\\';
+                    pp = pp.add(1);
+                }
+                pp = pp.add(unicode::reovim_utf_char2bytes(c, pp) as usize);
+            }
+        }
+        ptr::copy_nonoverlapping(c"\\)$".as_ptr().cast(), pp, 4);
+        if !cr.is_null() {
+            *cr = 0;
+        }
+        (*p).sl_compprog = vim_regcomp(pat, 7).cast();
+        free(pat);
+        if (*p).sl_compprog.is_null() { FORM } else { 0 }
+    }
+}
+unsafe fn map(p: *mut Slang, input: *const u8) {
+    unsafe {
+        if *input == 0 {
+            (*p).sl_has_map = false;
+            return;
+        }
+        (*p).sl_has_map = true;
+        (*p).sl_map_array.fill(0);
+        hashtab::reovim_hash_init(&mut (*p).sl_map_hash);
+        let mut head = 0;
+        let mut s = input;
+        while *s != 0 {
+            let c = text_unicode::reovim_text_char_adv(&mut s);
+            if c == i32::from(b'/') {
+                head = 0;
+                continue;
+            }
+            if head == 0 {
+                head = c;
+            }
+            if c < 256 {
+                (*p).sl_map_array[c as usize] = head;
+            } else {
+                let n = text_unicode::reovim_text_charlen(c) as usize;
+                let z = text_unicode::reovim_text_charlen(head) as usize;
+                let b = alloc(n + z + 2);
+                unicode::reovim_utf_char2bytes(c, b);
+                *b.add(n) = 0;
+                unicode::reovim_utf_char2bytes(head, b.add(n + 1));
+                *b.add(n + z + 1) = 0;
+                let table = &mut (*p).sl_map_hash;
+                let hash = reovim_hash_hash(b);
+                let item = hashtab::reovim_hash_lookup_host(
+                    table.array,
+                    table.mask,
+                    b,
+                    text::length(b),
+                    hash,
+                    hash_host() as *const _,
+                );
+                if (*item).key.is_null() || (*item).key == hash_host().removed() {
+                    hashtab::reovim_hash_add_item_full(
+                        table,
+                        item,
+                        b,
+                        hash,
+                        hash_host() as *const _,
+                    );
+                } else {
+                    emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
+                    free(b);
+                }
+            }
+        }
+    }
+}
+const SHARED: i32 = 0x08000000;
+/// Reads the sibling list of one tree node at `start`; returns the index after it, or an error.
+#[allow(clippy::too_many_arguments)]
+unsafe fn entries(
+    r: &mut Reader,
+    byts: *mut u8,
+    idxs: *mut i32,
+    max: i32,
+    start: i32,
+    prefix: bool,
+    conditions: i32,
+    depth: usize,
+) -> i32 {
+    unsafe {
+        if depth > 254 {
+            return FORM;
+        }
+        let n = r.byte();
+        if n <= 0 {
+            return TRUNC;
+        }
+        if start + n >= max {
+            return FORM;
+        }
+        let mut idx = start;
+        *byts.add(idx as usize) = n as u8;
+        idx += 1;
+        for _ in 1..=n {
+            let mut c = r.byte();
+            if c < 0 {
+                return TRUNC;
+            }
+            if c <= 3 {
+                if c == 0 && !prefix {
+                    *idxs.add(idx as usize) = 0;
+                } else if c != 1 {
+                    if prefix {
+                        c = if c == 2 { r.byte().wrapping_shl(24) } else { 0 };
+                        c |= r.byte();
+                        let z = r.get2c();
+                        if z >= conditions {
+                            return FORM;
+                        }
+                        c |= z.wrapping_shl(8);
+                    } else {
+                        let old = c;
+                        c = r.byte();
+                        if old == 3 {
+                            c = r.byte().wrapping_shl(8).wrapping_add(c);
+                        }
+                        if c & 1 != 0 {
+                            c = r.byte().wrapping_shl(16).wrapping_add(c);
+                        }
+                        if c & 0x20 != 0 {
+                            c = r.byte().wrapping_shl(24).wrapping_add(c);
+                        }
+                    }
+                    *idxs.add(idx as usize) = c;
+                    c = 0;
+                } else {
+                    let z = r.get3c();
+                    if z < 0 || z >= max {
+                        return FORM;
+                    }
+                    *idxs.add(idx as usize) = z + SHARED;
+                    c = r.byte();
+                }
+            }
+            *byts.add(idx as usize) = c as u8;
+            idx += 1;
+        }
+        idx
+    }
+}
+/// Reads a whole word tree depth first: each child's sibling list follows its parent's.
+unsafe fn node(
+    r: &mut Reader,
+    byts: *mut u8,
+    idxs: *mut i32,
+    max: i32,
+    prefix: bool,
+    conditions: i32,
+) -> i32 {
+    // SAFETY: `tree` passes `byts`/`idxs` arrays of `max` entries; `entries` bounds every write
+    // by `max` and each visited `start + i` slot was written by an earlier `entries` call.
+    unsafe {
+        let mut idx = entries(r, byts, idxs, max, 0, prefix, conditions, 0);
+        // (start of a node whose children are being read, next child to visit)
+        let mut stack = vec![(0, 1)];
+        while idx >= 0 {
+            let Some(top) = stack.last_mut() else { break };
+            let (start, i) = *top;
+            if i > i32::from(*byts.add(start as usize)) {
+                stack.pop();
+                continue;
+            }
+            top.1 += 1;
+            let slot = (start + i) as usize;
+            if *byts.add(slot) == 0 {
+                continue;
+            }
+            if *idxs.add(slot) & SHARED != 0 {
+                *idxs.add(slot) &= !SHARED;
+                continue;
+            }
+            *idxs.add(slot) = idx;
+            let child = idx;
+            idx = entries(r, byts, idxs, max, child, prefix, conditions, stack.len());
+            stack.push((child, 1));
+        }
+        idx
+    }
+}
+pub unsafe fn tree(
+    r: &mut Reader,
+    byts: *mut *mut u8,
+    len_out: *mut i32,
+    idxs: *mut *mut i32,
+    prefix: bool,
+    conditions: i32,
+) -> i32 {
+    unsafe {
+        let n = r.get4c();
+        if n < 0 {
+            return TRUNC;
+        }
+        if n as usize > usize::MAX / mem::size_of::<i32>() {
+            return FORM;
+        }
+        if n <= 0 {
+            return 0;
+        }
+        let b = allocation::reovim_xcalloc(1, n as usize, &raw const reovim_allocation_host)
+            .cast::<u8>();
+        *byts = b;
+        if !len_out.is_null() {
+            *len_out = n;
+        }
+        let a = allocation::reovim_xcalloc(
+            n as usize,
+            mem::size_of::<i32>(),
+            &raw const reovim_allocation_host,
+        )
+        .cast::<i32>();
+        *idxs = a;
+        let end = node(r, b, a, n, prefix, conditions);
+        if end < 0 {
+            end
+        } else if end != n {
+            FORM
+        } else {
+            0
+        }
+    }
+}
+unsafe fn error_result(r: i32) -> bool {
+    unsafe {
+        if r == FORM {
+            emsg(c"E759: Format error in spell file".as_ptr().cast());
+        } else if r == TRUNC {
+            emsg(c"E758: Truncated spell file".as_ptr().cast());
+        }
+        r != 0
+    }
+}
+unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
+    unsafe {
+        match magic(r) {
+            FORM | TRUNC => {
+                {
+                    let b: &[u8] = b"E757: This does not look like a spell file";
+                    semsg_bytes_raw(b.as_ptr(), b.len());
+                };
+                return false;
+            }
+            OTHER => {
+                semsg_ss(
+                    c"E5042: Failed to read spell file %s: %s".as_ptr().cast(),
+                    name,
+                    strerror(r.error),
+                );
+                return false;
+            }
+            _ => {}
+        }
+        let version = r.byte();
+        if version < 50 {
+            emsg(c"E771: Old spell file, needs to be updated".as_ptr().cast());
+            return false;
+        }
+        if version > 50 {
+            emsg(
+                c"E772: Spell file is for newer version of Vim"
+                    .as_ptr()
+                    .cast(),
+            );
+            return false;
+        }
+        loop {
+            let kind = r.byte();
+            if kind == 255 {
+                break;
+            }
+            let flags = r.byte();
+            let n = r.get4c();
+            if n < 0 {
+                error_result(TRUNC);
+                return false;
+            }
+            let res = match kind {
+                15 => {
+                    free((*p).sl_info);
+                    (*p).sl_info = ptr::null_mut();
+                    (*p).sl_info = read_string(r, n as usize);
+                    if (*p).sl_info.is_null() {
+                        return false;
+                    }
+                    0
+                }
+                0 => region(r, p, n),
+                1 => read_charflags(r),
+                2 => {
+                    (*p).sl_midword = read_string(r, n as usize);
+                    if (*p).sl_midword.is_null() {
+                        return false;
+                    }
+                    0
+                }
+                3 => prefcond(r, p),
+                4 => rep(r, &mut (*p).sl_rep, (*p).sl_rep_first.as_mut_ptr()),
+                12 => rep(r, &mut (*p).sl_repsal, (*p).sl_repsal_first.as_mut_ptr()),
+                5 => sal(r, p),
+                6 => read_sofo(r, p),
+                7 => {
+                    let s = read_string(r, n as usize);
+                    if s.is_null() {
+                        return false;
+                    }
+                    map(p, s);
+                    free(s);
+                    0
+                }
+                13 => words(r, p, n),
+                11 => {
+                    (*p).sl_sugtime = r.get8ctime();
+                    0
+                }
+                14 => {
+                    (*p).sl_nosplitsugs = true;
+                    0
+                }
+                16 => {
+                    (*p).sl_nocompoundsugs = true;
+                    0
+                }
+                8 => compound(r, p, n),
+                10 => {
+                    (*p).sl_nobreak = true;
+                    0
+                }
+                9 => {
+                    (*p).sl_syllable = read_string(r, n as usize);
+                    if (*p).sl_syllable.is_null()
+                        || dictionary::reovim_spell_dictionary_syllable_init(p) != 1
+                    {
+                        return false;
+                    }
+                    0
+                }
+                _ => {
+                    if flags & 1 != 0 {
+                        emsg(c"E770: Unsupported section in spell file".as_ptr().cast());
+                        return false;
+                    }
+                    if r.take(n as usize).is_err() {
+                        error_result(TRUNC);
+                        return false;
+                    }
+                    0
+                }
+            };
+            if error_result(res) {
+                return false;
+            }
+        }
+        let res = tree(
+            r,
+            &mut (*p).sl_fbyts,
+            &mut (*p).sl_fbyts_len,
+            &mut (*p).sl_fidxs,
+            false,
+            0,
+        );
+        if error_result(res) {
+            return false;
+        }
+        let res = tree(
+            r,
+            &mut (*p).sl_kbyts,
+            ptr::null_mut(),
+            &mut (*p).sl_kidxs,
+            false,
+            0,
+        );
+        if error_result(res) {
+            return false;
+        }
+        let res = tree(
+            r,
+            &mut (*p).sl_pbyts,
+            ptr::null_mut(),
+            &mut (*p).sl_pidxs,
+            true,
+            (*p).sl_prefixcnt,
+        );
+        !error_result(res)
+    }
+}
+unsafe fn load(name: *mut u8, lang: *mut u8, old: *mut Slang, silent: bool) -> *mut Slang {
+    unsafe {
+        let fd = os_fopen(name, c"r".as_ptr().cast());
+        let mut p = ptr::null_mut();
+        let mut stack = false;
+        let ok = if fd.is_null() {
+            if !silent {
+                semsg_str(c"E484: Can't open file %s".as_ptr().cast(), name);
+            } else if *p_verbose_ptr() > 2 {
+                reovim_spell_file_reading(true, name);
+            }
+            false
+        } else {
+            if *p_verbose_ptr() > 2 {
+                reovim_spell_file_reading(false, name);
+            }
+            p = if old.is_null() {
+                let q = dictionary::reovim_spell_dictionary_alloc(lang);
+                (*q).sl_fname = allocation::reovim_xstrdup(name, &raw const reovim_allocation_host);
+                (*q).sl_add = !strstr(path_tail(name), c".add.spl".as_ptr().cast()).is_null();
+                q
+            } else {
+                old
+            };
+            estack_push(9, name, 0);
+            stack = true;
+            contents(&mut Reader::read_all(fd), p, name)
+        };
+        if ok {
+            if old.is_null() && !lang.is_null() {
+                (*p).sl_next = first_lang;
+                first_lang = p;
+            }
+        } else {
+            if !lang.is_null() {
+                *lang = 0;
+            }
+            if !p.is_null() && old.is_null() {
+                dictionary::reovim_spell_dictionary_free(p);
+            }
+            p = ptr::null_mut();
+        }
+        if !fd.is_null() {
+            fclose(fd);
+        }
+        if stack {
+            estack_pop();
+        }
+        p
+    }
+}
+macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
+/// # Safety
+/// Native provides valid stream, dictionary, table and allocation ownership contracts.
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
+};}
+export!(reovim_spell_file_set_sofo,sofo,(p:*mut Slang,f:*const u8,t:*const u8)->i32);
+export!(reovim_spell_file_sal_first,sal_first,(p:*mut Slang)->());
+export!(reovim_spell_file_wide,wide,(s:*const u8)->*mut i32);
+export!(reovim_spell_file_set_charflags,charflags,(f:*const u8,n:i32,t:*const u8)->());
+export!(reovim_spell_file_finish,finish,(t:*mut Table)->i32);
+export!(reovim_spell_file_map,map,(p:*mut Slang,s:*const u8)->());
+export!(reovim_spell_file_load,load,(f:*mut u8,l:*mut u8,p:*mut Slang,s:bool)->*mut Slang);

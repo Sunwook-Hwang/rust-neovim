@@ -1,0 +1,643 @@
+//! Shared `#[repr(C)]` ABI data types and constants relocated to L1 (`R1a`) so lower layers
+//! do not depend upward on `L3` (`regex`, `search`), `L4` (`command`, `expression`),
+//! `L5` (`input`, `value::marks`), or `L6` (`screen`).
+
+use crate::options::OptionString;
+use crate::value::Callback;
+use crate::value::mbyte::Position;
+use core::ffi::c_void;
+
+// --- L3 (`regex`, `search::patterns`) ---
+
+pub use reovim_text::regex_types::Match;
+pub use reovim_text::regex_types::Prog;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SearchOffset {
+    pub(crate) dir: u8,
+    pub(crate) line: bool,
+    pub(crate) end: bool,
+    pub(crate) amount: i64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SearchPattern {
+    pub(crate) pattern: *mut u8,
+    pub(crate) len: usize,
+    pub(crate) magic: bool,
+    pub(crate) no_scs: bool,
+    pub(crate) timestamp: u64,
+    pub(crate) offset: SearchOffset,
+    pub(crate) additional: *mut c_void,
+}
+
+// --- L5 (`value::marks`, `input::buffer`) ---
+
+pub use reovim_base::{Mark, MarkView};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ExtendedMark {
+    pub mark: Mark,
+    pub name: *mut u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct InputBlock {
+    pub next: *mut InputBlock,
+    pub length: usize,
+    pub string: [u8; 1],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct InputBuffer {
+    pub first: InputBlock,
+    pub current: *mut InputBlock,
+    pub index: usize,
+    pub space: usize,
+    pub create_block: bool,
+}
+
+#[repr(C)]
+pub struct SavedRedo {
+    pub redo: InputBuffer,
+    pub old: InputBuffer,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TypeBuffer {
+    pub bytes: *mut u8,
+    pub noremap: *mut u8,
+    pub capacity: i32,
+    pub offset: i32,
+    pub length: i32,
+    pub mapped: i32,
+    pub silent: i32,
+    pub no_abbreviation: i32,
+    pub changed: i32,
+}
+
+#[repr(C)]
+pub struct SavedTypeahead {
+    pub type_buffer: TypeBuffer,
+    pub valid: bool,
+    pub old_character: i32,
+    pub old_modifiers: i32,
+    pub read_one: InputBuffer,
+    pub read_two: InputBuffer,
+    pub input: OptionString,
+}
+
+#[repr(C)]
+pub struct OperatorArguments {
+    pub operation: i32,
+    pub register: i32,
+    pub motion: i32,
+    pub force: i32,
+    pub use_register_one: bool,
+    pub inclusive: bool,
+    pub end_adjusted: bool,
+    pub start: Position,
+    pub end: Position,
+    pub cursor_start: Position,
+    pub line_count: i32,
+    pub empty: bool,
+    pub visual: bool,
+    pub start_column: i32,
+    pub end_column: i32,
+    pub previous_operator_count: i32,
+    pub previous_count: i32,
+    pub exclude_whitespace: bool,
+}
+
+// --- L4 (`value::expression::evaluator::parser`, `command::ranges`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ScriptContext {
+    pub id: i32,
+    pub sequence: i32,
+    pub line: i32,
+    pub channel: u64,
+}
+
+#[repr(C)]
+pub struct Exarg {
+    pub arg: *mut u8,
+    pub args: *mut *mut u8,
+    pub arglens: *mut usize,
+    pub argc: usize,
+    pub nextcmd: *mut u8,
+    pub cmd: *mut u8,
+    pub cmdlinep: *mut *mut u8,
+    pub cmdline_tofree: *mut u8,
+    pub cmdidx: i32,
+    pub argt: u32,
+    pub skip: i32,
+    pub forceit: i32,
+    pub addr_count: i32,
+    pub line1: i32,
+    pub line2: i32,
+    pub addr_type: i32,
+    pub flags: i32,
+    pub do_ecmd_cmd: *mut u8,
+    pub do_ecmd_lnum: i32,
+    pub append: i32,
+    pub usefilter: i32,
+    pub amount: i32,
+    pub regname: i32,
+    pub force_bin: i32,
+    pub read_edit: i32,
+    pub mkdir_p: i32,
+    pub force_ff: i32,
+    pub force_enc: i32,
+    pub bad_char: i32,
+    pub useridx: i32,
+    pub errmsg: *mut u8,
+    pub ea_getline: *const c_void,
+    pub cookie: *mut c_void,
+    pub cstack: *mut c_void,
+}
+
+// --- L6 (`screen`) ---
+
+pub const WIN_RIGHTLEFT: usize = 1008;
+
+/// Transparent wrapper marking raw-pointer-bearing statics as `Sync` for Neovim's single-threaded
+/// main-loop globals.
+#[repr(transparent)]
+pub struct SyncWrap<T>(pub T);
+
+// SAFETY: Neovim editor state tables wrapped in `SyncWrap` are accessed on the main editor thread.
+unsafe impl<T> Sync for SyncWrap<T> {}
+
+// --- L2 (`storage::updates`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct UpdateCallbacks {
+    pub lines: i32,
+    pub bytes: i32,
+    pub tick: i32,
+    pub detach: i32,
+    pub reload: i32,
+    pub utf_sizes: bool,
+    pub preview: bool,
+    /// Engine owning the five refs above (one listener never mixes engines).
+    pub engine: crate::script::ScriptEngine,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WindowLine {
+    pub line: i32,
+    pub rows: u16,
+    pub valid: bool,
+    pub folded: bool,
+    pub fold_end: i32,
+    pub last_line: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ScreenGrid {
+    pub handle: i32,
+    pub chars: *mut u32,
+    pub attrs: *mut i32,
+    pub vcols: *mut i32,
+    pub line_offset: *mut usize,
+    pub dirty_col: *mut i32,
+    pub rows: i32,
+    pub cols: i32,
+    pub valid: bool,
+    pub throttled: bool,
+    pub blending: bool,
+    pub mouse_enabled: bool,
+    pub zindex: i32,
+    pub comp_row: i32,
+    pub comp_col: i32,
+    pub comp_width: i32,
+    pub comp_height: i32,
+    pub comp_index: usize,
+    pub comp_disabled: bool,
+    pub pending_comp_index_update: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GridView {
+    pub target: *mut ScreenGrid,
+    pub row: i32,
+    pub col: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ClickDefinition {
+    pub kind: i32,
+    pub tab: i32,
+    pub function: *mut u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PumWant {
+    pub active: bool,
+    pub item: i32,
+    pub insert: bool,
+    pub finish: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TerminalOptions {
+    pub data: *mut c_void,
+    pub width: u16,
+    pub height: u16,
+    pub read_pause_cb: *mut c_void,
+    pub write_cb: *mut c_void,
+    pub resize_cb: *mut c_void,
+    pub resume_cb: *mut c_void,
+    pub close_cb: *mut c_void,
+    pub force_crlf: bool,
+}
+
+#[cfg(unix)]
+pub const PATH_FLAGS: u32 = 1;
+#[cfg(windows)]
+pub const PATH_FLAGS: u32 = 2 | 4;
+#[cfg(not(any(unix, windows)))]
+pub const PATH_FLAGS: u32 = 0;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct UiClientHandler {
+    pub name: *const u8,
+    pub function: Option<unsafe extern "C" fn(crate::script::api_object::ApiArray)>,
+}
+
+// --- decoration (`NativeVec`, `VirtChunk`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeVec<T> {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut T,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VirtChunk {
+    pub text: *mut u8,
+    pub highlight: i32,
+}
+
+// --- L6 `api::win_config` (`LinePosition`, `Config`) ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LinePosition {
+    pub line: i32,
+    pub col: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Config {
+    pub window: i32,
+    pub bufpos: LinePosition,
+    pub height: i32,
+    pub width: i32,
+    pub row: f64,
+    pub col: f64,
+    pub anchor: i32,
+    pub relative: i32,
+    pub external: bool,
+    pub focusable: bool,
+    pub mouse: bool,
+    pub split: i32,
+    pub zindex: i32,
+    pub style: i32,
+    pub border: bool,
+    pub shadow: bool,
+    pub border_chars: [[u8; 32]; 8],
+    pub border_hl_ids: [i32; 8],
+    pub border_attr: [i32; 8],
+    pub title: bool,
+    pub title_pos: i32,
+    pub title_chunks: NativeVec<VirtChunk>,
+    pub title_width: i32,
+    pub footer: bool,
+    pub footer_pos: i32,
+    pub footer_chunks: NativeVec<VirtChunk>,
+    pub footer_width: i32,
+    pub noautocmd: bool,
+    pub fixed: bool,
+    pub hide: bool,
+    pub cmdline_offset: i32,
+}
+
+// --- L6 `api::autocmd` (`Pattern`, `Command`, `Commands`) ---
+
+#[repr(C)]
+pub struct Pattern {
+    pub refs: usize,
+    pub pattern: *mut u8,
+    pub regex: *mut c_void,
+    pub group: i32,
+    pub len: i32,
+    pub buffer: i32,
+    pub allow_dirs: i8,
+    /// `<event> Autocommands for "<pattern>"`, built when the pattern first
+    /// fires; the execution stack borrows it while holding a reference.
+    pub name: *mut u8,
+}
+
+#[repr(C)]
+pub struct Command {
+    pub pattern: *mut Pattern,
+    pub id: i64,
+    pub desc: *mut u8,
+    pub command: *mut u8,
+    pub callback: Callback,
+    pub script: ScriptContext,
+    pub once: bool,
+    pub nested: bool,
+}
+
+#[repr(C)]
+pub struct Commands {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut Command,
+}
+pub const B_P_AI: usize = 10108;
+pub const B_P_LISP: usize = 10544;
+pub const B_P_PI: usize = 10600;
+pub const B_P_TS: usize = 10696;
+pub const B_P_VTS_ARRAY: usize = 10784;
+
+pub const BUFFER_CHARTAB: usize = 5592;
+pub const W_VALID_CURSOR: usize = 544;
+pub const W_BOTFILL: usize = 380;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HistoryEntry {
+    pub number: i32,
+    pub string: *mut u8,
+    pub length: usize,
+    pub timestamp: u64,
+    pub additional: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct YankRegister {
+    pub lines: *mut crate::decoration::ApiString,
+    pub count: usize,
+    pub motion: i32,
+    pub width: i32,
+    pub timestamp: u64,
+    pub additional: *mut c_void,
+}
+
+#[repr(C)]
+pub struct BlockDefinition {
+    pub start_spaces: i32,
+    pub end_spaces: i32,
+    pub text_length: i32,
+    pub text: *mut u8,
+    pub remaining_fields: [i32; 10],
+}
+
+pub const LINE_COUNT_OFFSET: usize = 8;
+
+#[repr(C)]
+pub struct FuzzyString {
+    pub index: i32,
+    pub text: *mut u8,
+    pub score: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CommandContextRule {
+    pub action: i32,
+    pub context: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CommandKeyRule {
+    pub key: i32,
+    pub action: i32,
+}
+
+#[repr(C)]
+pub struct CommandExprError {
+    pub message: *const u8,
+    pub argument: *const u8,
+    pub argument_length: i32,
+}
+
+#[repr(C)]
+pub struct CommandExprAst {
+    pub error: CommandExprError,
+    pub root: *mut c_void,
+}
+
+#[repr(C)]
+pub struct PopupItem {
+    pub text: *mut u8,
+    pub kind: *mut u8,
+    pub extra: *mut u8,
+    pub info: *mut u8,
+    pub source: i32,
+    pub abbr_highlight: i32,
+    pub kind_highlight: i32,
+}
+
+#[repr(C)]
+pub struct ExCleanup {
+    pub pending: i32,
+    pub exception: *mut c_void,
+}
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static mut exestack: crate::garray::GArray = crate::garray::GArray {
+    len: 0,
+    maxlen: 0,
+    itemsize: 32,
+    growsize: 50,
+    data: core::ptr::null_mut(),
+};
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static mut script_items: crate::garray::GArray = crate::garray::GArray {
+    len: 0,
+    maxlen: 0,
+    itemsize: core::mem::size_of::<*mut core::ffi::c_void>() as i32,
+    growsize: 20,
+    data: core::ptr::null_mut(),
+};
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static mut Versions: [*mut u8; 5] = [
+    c"8.1".as_ptr().cast_mut().cast(),
+    c"8.2".as_ptr().cast_mut().cast(),
+    c"9.0".as_ptr().cast_mut().cast(),
+    c"9.1".as_ptr().cast_mut().cast(),
+    c"9.2".as_ptr().cast_mut().cast(),
+];
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static mut longVersion: *mut u8 = c"NVIM v0.12.5".as_ptr().cast_mut().cast();
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Replacement {
+    pub sub: *mut u8,
+    pub timestamp: i64,
+    pub additional_data: *mut c_void,
+}
+
+#[repr(C)]
+pub struct SavedEvent {
+    pub saved: bool,
+    pub table: crate::hashtab::HashTable,
+}
+
+#[repr(transparent)]
+pub struct VarNames<const N: usize>(pub [*const u8; N]);
+// SAFETY: points only to static immutable C string literals.
+unsafe impl<const N: usize> Sync for VarNames<N> {}
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static encode_bool_var_names: VarNames<2> =
+    VarNames([c"v:false".as_ptr().cast(), c"v:true".as_ptr().cast()]);
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static encode_special_var_names: VarNames<1> = VarNames([c"v:null".as_ptr().cast()]);
+
+#[allow(non_upper_case_globals)]
+pub static mut eval_msgpack_type_lists: [*const crate::value::List; 8] = [core::ptr::null(); 8];
+
+#[repr(C)]
+pub struct BufferReference {
+    pub buffer: *mut c_void,
+    pub number: i32,
+    pub free_count: i32,
+}
+
+#[repr(C)]
+pub struct AutoCommandSave {
+    pub window_index: i32,
+    pub window_handle: i32,
+    pub new_window: i32,
+    pub previous_window: i32,
+    pub buffer: BufferReference,
+    pub tab_dir: *mut u8,
+    pub global_dir: *mut u8,
+    pub visual: bool,
+    pub prompt: i32,
+}
+
+#[repr(C)]
+pub struct CallbackReader {
+    pub callback: crate::value::Callback,
+    pub dict: *mut crate::value::Dict,
+    pub buffer: crate::garray::GArray,
+    pub eof: bool,
+    pub buffered: bool,
+    pub forward_error: bool,
+    pub kind: *const u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeString {
+    pub data: *mut u8,
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union OptionData {
+    pub boolean: i32,
+    pub number: i64,
+    pub string: NativeString,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptionValue {
+    pub kind: i32,
+    pub data: OptionData,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union EvalFuncData {
+    pub float_func: unsafe extern "C" fn(f64) -> f64,
+    pub api_handler: *const c_void,
+    pub null: *const c_void,
+}
+
+#[repr(C)]
+pub struct SavedCall {
+    pub(crate) top: *mut c_void,
+    pub(crate) next: *mut SavedCall,
+}
+
+#[repr(C)]
+pub struct ExCommand {
+    pub arg: *mut u8,
+    pub args: *mut *mut u8,
+    pub arg_lengths: *mut usize,
+    pub argc: usize,
+    pub next: *mut u8,
+    pub command: *mut u8,
+    pub command_line: *mut *mut u8,
+    pub command_line_free: *mut u8,
+    pub index: i32,
+    pub argument_flags: u32,
+    pub skip: i32,
+    pub force: i32,
+    pub address_count: i32,
+    pub firstline: i32,
+    pub lastline: i32,
+    pub address_type: i32,
+    pub flags: i32,
+    pub edit_command: *mut u8,
+    pub edit_line: i32,
+    pub append: i32,
+    pub filter: i32,
+    pub amount: i32,
+    pub register: i32,
+    pub force_binary: i32,
+    pub read_edit: i32,
+    pub mkdir: i32,
+    pub file_format: i32,
+    pub encoding: i32,
+    pub bad_char: i32,
+    pub user_index: i32,
+    pub error: *mut u8,
+    pub getline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
+    pub cookie: *mut c_void,
+    pub stack: *mut c_void,
+}
+
+pub static mut G_CHARTAB: [u8; 256] = [0; 256];

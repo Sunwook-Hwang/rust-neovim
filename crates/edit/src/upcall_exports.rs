@@ -1,0 +1,88 @@
+//! B6 link-time downcall shims for the last L1-L4 -> L5 refs (`normal_mode`, `marks`,
+//! `foundations::{state_retired,cmdhist_retired}`, `input::tui`). Declared in `reovim_state::upcalls_l5_*`.
+use crate::value::marks as m;
+use crate::value::marks::retired as mr;
+use crate::value::normal_mode::retired as nmr;
+use core::ffi::c_void;
+type B = bool;
+type N = i32;
+type V = *mut c_void;
+macro_rules! e {
+    ($n:ident, ($($a:ident : $t:ty),* $(,)?) -> $r:ty, $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        #[allow(unused_unsafe)]
+        pub unsafe extern "C-unwind" fn $n($($a: $t),*) -> $r {
+            // SAFETY: Caller obeys target L5 normal_mode/state ABI contract; static host is a singleton.
+            unsafe { $b }
+        }
+    };
+    ($n:ident, ($($a:ident : $t:ty),* $(,)?), $b:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        #[allow(unused_unsafe)]
+        pub unsafe extern "C-unwind" fn $n($($a: $t),*) {
+            // SAFETY: Caller obeys target L5 marks/tui ABI contract; static host is a singleton.
+            unsafe { $b }
+        }
+    };
+}
+e!(reovim_upcall_l5i_nm_op_pending, () -> B, nmr::entry_op_pending());
+e!(
+    reovim_upcall_l5i_st_virtual_active,
+    (a: V) -> B,
+    crate::foundations::state_retired::entry_virtual_active(a)
+);
+e!(
+    reovim_upcall_l5i_st_get_mode,
+    (a: *mut u8),
+    crate::foundations::state_retired::entry_get_mode(a)
+);
+e!(
+    reovim_upcall_l5i_st_get_was_safe_state,
+    () -> B,
+    crate::foundations::state_retired::entry_get_was_safe_state()
+);
+e!(
+    reovim_upcall_l5i_h_get_history_arg,
+    (a: V, b: N) -> *mut u8,
+    crate::foundations::cmdhist_retired::entry_get_history_arg(a, b)
+);
+e!(
+    reovim_upcall_l5i_tui_input_timeout,
+    (a: V),
+    crate::input::tui::stream::controller::handle_tui_input_timeout(a)
+);
+e!(
+    reovim_upcall_l5i_tui_bg_query_timeout,
+    (a: V),
+    crate::input::tui::stream::replies::handle_tui_bg_query_timeout(a)
+);
+e!(
+    reovim_upcall_l5e_m_get_global_marks,
+    (a: V),
+    m::reovim_get_global_marks(a.cast(), &raw const mr::reovim_mark_host)
+);
+e!(
+    reovim_upcall_l5e_m_get_buf_local_marks,
+    (a: V, b: V),
+    m::reovim_get_buf_local_marks(a, b.cast(), &raw const mr::reovim_mark_host)
+);
+
+// Callbacks named by the tables `reovim-state` generates (`options_table.rs`, `eval_funcs.rs`).
+// The generator cannot see this crate, so it declares them `extern "C"` by their C names.
+use crate::options::OptionSet;
+use crate::value::Value;
+use crate::value::expression::evaluator::funcs_retired::Data;
+macro_rules! table_callback {
+    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub unsafe extern "C" fn $n($($a: $t),*) $(-> $r)? {
+            // SAFETY: Same C contract as the table slot; the arguments pass through unchanged.
+            unsafe { $target($($a),*) }
+        }
+    };
+}
+table_callback!(did_set_completefunc, (args: *mut OptionSet) -> *const u8, crate::input::complete::retired::did_set_completefunc);
+table_callback!(did_set_omnifunc, (args: *mut OptionSet) -> *const u8, crate::input::complete::retired::did_set_omnifunc);
+table_callback!(did_set_thesaurusfunc, (args: *mut OptionSet) -> *const u8, crate::input::complete::retired::did_set_thesaurusfunc);
+table_callback!(did_set_operatorfunc, (args: *mut OptionSet) -> *const u8, crate::value::operators::retired::did_set_operatorfunc);
+table_callback!(f_cindent, (args: *mut Value, ret: *mut Value, data: Data), crate::value::cindent::retired::f_cindent);

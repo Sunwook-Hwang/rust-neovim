@@ -1,0 +1,30 @@
+[package]
+name = "reovim-state"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../core/build.rs"
+
+[lib]
+name = "reovim_state"
+path = "../core/src/state.rs"
+
+[features]
+# `free_all_mem` of the retired memory.c; CMake enables it for EXITFREE builds.
+exitfree = []
+# C `main` entry point of the retired main.c; CMake enables it for nvim_bin builds
+# while keeping standalone C ABI test drivers free of duplicate `main` symbols.
+nvim-main = []
+# Route `AllocationHost::{malloc,calloc,realloc,free}` through the mutable
+# `UNIT_TESTING` `mem_*` function pointers instead of calling libc directly.
+alloc-hooks = ["reovim-base/alloc-hooks"]
+# Test-only `vim._rvi_selftest` hooks for the native-callback tests (tests/native_callbacks.lua). Off by default.
+selftest = []
+
+[dependencies]
+reovim-base = { path = "../base" }
+reovim-storage = { path = "../storage" }
+reovim-text = { path = "../text" }
+xdiff = { path = "../xdiff" }
+memchr = "2.8"
+

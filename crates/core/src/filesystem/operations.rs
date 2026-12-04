@@ -1,162 +1,90 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
-use super::{Callback, reovim_os_isdir, uv_fs_req_cleanup, with_request};
+use super::reovim_os_isdir;
 use crate::allocation::{xfree, xmalloc, xmemdupz};
 use crate::paths::{full_name_save, is_pathsep, native_paths, path_tail_with_sep};
+use crate::runtime_rs::uv::{error::UvError, fs, os};
 use crate::text::{length, reovim_text_strlcpy};
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
 #[cfg(unix)]
-pub(crate) type Owner = u32;
+pub type Owner = u32;
 #[cfg(windows)]
 pub(crate) type Owner = u8;
 
-#[repr(C)]
-pub(super) struct Dirent {
-    name: *const u8,
-    kind: i32,
-}
-
-const UV_FS: i32 = 6;
-const UV_EOF: i32 = -4095;
 #[cfg(windows)]
 const PATHSEP: u8 = b'\\';
 #[cfg(not(windows))]
 const PATHSEP: u8 = b'/';
 
-unsafe extern "C" {
-    static mut g_stats: [i64; 2];
-    fn uv_req_size(kind: i32) -> usize;
-    fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32;
-    fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32;
-    fn uv_strerror(status: i32) -> *const u8;
-    fn uv_fs_copyfile(
-        l: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        flags: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_fsync(l: *mut c_void, req: *mut c_void, fd: i32, cb: Callback) -> i32;
-    fn uv_fs_chmod(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        mode: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_chown(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        uid: Owner,
-        gid: Owner,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_fchown(
-        l: *mut c_void,
-        req: *mut c_void,
-        fd: i32,
-        uid: Owner,
-        gid: Owner,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_utime(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        atime: f64,
-        mtime: f64,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_rename(
-        l: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_mkdir(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        mode: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_mkdtemp(l: *mut c_void, req: *mut c_void, template: *const u8, cb: Callback) -> i32;
-    fn uv_fs_rmdir(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
-    fn uv_fs_scandir(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        flags: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_scandir_next(req: *mut c_void, ent: *mut Dirent) -> i32;
-    fn uv_fs_unlink(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
-    fn uv_fs_realpath(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
-    fn uv_fs_get_ptr(req: *const c_void) -> *mut c_void;
-    fn uv_fs_get_path(req: *const c_void) -> *const u8;
-}
-
-#[unsafe(export_name = "os_dirname")]
-pub(crate) unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {
+pub unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {
     unsafe {
         let mut size = capacity;
-        let status = uv_cwd(buf, &mut size);
+        let status = os::cwd_into(buf, &mut size);
         if status == 0 {
             return 1;
         }
-        reovim_text_strlcpy(buf, uv_strerror(status), size.min(capacity));
+        reovim_text_strlcpy(buf, UvError(status).message_ptr(), size.min(capacity));
         0
     }
 }
-#[unsafe(export_name = "os_exepath")]
 pub(crate) unsafe extern "C" fn reovim_os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
-    unsafe { uv_exepath(buf, size) }
+    // SAFETY: The ABI supplies writable path storage and its capacity.
+    unsafe { os::exepath_into(buf, size) }
 }
-#[unsafe(export_name = "os_copy")]
 pub(crate) unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) -> i32 {
-    unsafe { with_request(|r| uv_fs_copyfile(ptr::null_mut(), r, from, to, flags, None)) }
+    // SAFETY: the editor passes NUL-terminated paths.
+    unsafe {
+        UvError::status(fs::copyfile(
+            CStr::from_ptr(from.cast()),
+            CStr::from_ptr(to.cast()),
+            flags,
+        ))
+    }
 }
 pub(crate) unsafe fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
     unsafe {
-        let status = with_request(|r| uv_fs_fsync(ptr::null_mut(), r, fd, None));
+        let status = UvError::status(fs::fsync(fd));
         *calls += 1;
         status
     }
 }
-#[unsafe(export_name = "os_fsync")]
 pub unsafe extern "C" fn os_fsync(fd: i32) -> i32 {
-    unsafe { reovim_os_fsync(fd, (&raw mut g_stats).cast()) }
+    unsafe {
+        reovim_os_fsync(
+            fd,
+            (&raw mut crate::startup::globals_retired::g_stats).cast(),
+        )
+    }
 }
-#[unsafe(export_name = "os_setperm")]
-pub(crate) unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
-    unsafe { i32::from(with_request(|r| uv_fs_chmod(ptr::null_mut(), r, path, mode, None)) == 0) }
+pub unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
+    // SAFETY: the editor passes NUL-terminated paths.
+    unsafe { i32::from(fs::chmod(CStr::from_ptr(path.cast()), mode).is_ok()) }
 }
-#[unsafe(export_name = "os_chown")]
 pub(crate) unsafe extern "C" fn reovim_os_chown(path: *const u8, uid: Owner, gid: Owner) -> i32 {
-    unsafe { with_request(|r| uv_fs_chown(ptr::null_mut(), r, path, uid, gid, None)) }
+    // SAFETY: the editor passes NUL-terminated paths.
+    unsafe { UvError::status(fs::chown(CStr::from_ptr(path.cast()), uid, gid)) }
 }
-#[unsafe(export_name = "os_fchown")]
 pub(crate) unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
-    unsafe { with_request(|r| uv_fs_fchown(ptr::null_mut(), r, fd, uid, gid, None)) }
+    UvError::status(fs::fchown(fd, uid, gid))
 }
-#[unsafe(export_name = "os_file_settime")]
 pub(crate) unsafe extern "C" fn reovim_os_file_settime(
     path: *const u8,
     atime: f64,
     mtime: f64,
 ) -> i32 {
-    unsafe { with_request(|r| uv_fs_utime(ptr::null_mut(), r, path, atime, mtime, None)) }
+    // SAFETY: the editor passes NUL-terminated paths.
+    unsafe { UvError::status(fs::utime(CStr::from_ptr(path.cast()), atime, mtime)) }
 }
-#[unsafe(export_name = "os_rename")]
-pub(super) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
-    unsafe { i32::from(with_request(|r| uv_fs_rename(ptr::null_mut(), r, from, to, None)) == 0) }
+pub(crate) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
+    // SAFETY: the editor passes NUL-terminated paths.
+    unsafe { i32::from(fs::rename(CStr::from_ptr(from.cast()), CStr::from_ptr(to.cast())).is_ok()) }
 }
-#[unsafe(export_name = "os_mkdir")]
-pub(super) unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
-    unsafe { with_request(|r| uv_fs_mkdir(ptr::null_mut(), r, path, mode, None)) }
+pub unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
+    // SAFETY: the editor passes NUL-terminated paths.
+    unsafe { UvError::status(fs::mkdir(CStr::from_ptr(path.cast()), mode)) }
 }
 
 pub(crate) unsafe fn reovim_os_mkdir_recurse(
@@ -206,7 +134,6 @@ pub(crate) unsafe fn reovim_os_mkdir_recurse(
     }
 }
 
-#[unsafe(export_name = "os_mkdir_recurse")]
 pub unsafe extern "C" fn os_mkdir_recurse_c(
     path: *const u8,
     mode: i32,
@@ -242,7 +169,7 @@ unsafe fn reovim_os_file_mkdir(
                 mkdir_error,
                 &[
                     crate::message::FormatArg::Str(failed),
-                    crate::message::FormatArg::Str(uv_strerror(status)),
+                    crate::message::FormatArg::Str(UvError(status).message_ptr()),
                 ],
             );
             xfree(failed.cast());
@@ -252,7 +179,6 @@ unsafe fn reovim_os_file_mkdir(
     }
 }
 
-#[unsafe(export_name = "os_file_mkdir")]
 pub unsafe extern "C" fn os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
     unsafe {
         reovim_os_file_mkdir(
@@ -265,85 +191,53 @@ pub unsafe extern "C" fn os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
     }
 }
 
-#[unsafe(export_name = "os_mkdtemp")]
 pub(super) unsafe extern "C" fn reovim_os_mkdtemp(
     template: *const u8,
     path: *mut u8,
     capacity: usize,
 ) -> i32 {
+    // SAFETY: template is a C string and path is writable for capacity bytes.
     unsafe {
-        with_request(|r| {
-            let status = uv_fs_mkdtemp(ptr::null_mut(), r, template, None);
-            if status == 0 {
-                reovim_text_strlcpy(path, uv_fs_get_path(r), capacity);
-            }
-            status
-        })
+        UvError::status(fs::mkdtemp(CStr::from_ptr(template.cast()), |created| {
+            reovim_text_strlcpy(path, created.as_ptr().cast(), capacity);
+        }))
     }
 }
-#[unsafe(export_name = "os_rmdir")]
-pub(super) unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
-    unsafe { with_request(|r| uv_fs_rmdir(ptr::null_mut(), r, path, None)) }
+pub unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
+    // SAFETY: the editor passes NUL-terminated paths.
+    unsafe { UvError::status(fs::rmdir(CStr::from_ptr(path.cast()))) }
 }
-#[unsafe(export_name = "os_scandir")]
-pub(super) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
-    unsafe {
-        let status = uv_fs_scandir(ptr::null_mut(), req, path, 0, None);
-        if status < 0 {
-            reovim_os_closedir(req);
-        }
-        status >= 0
-    }
+pub(crate) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
+    // SAFETY: the editor provides uninitialized Directory storage and a C string.
+    unsafe { fs::scandir(req, CStr::from_ptr(path.cast())) }
 }
-pub(super) unsafe fn reovim_os_scandir_next(
-    req: *mut c_void,
-    ent: *mut Dirent,
-    eof: i32,
-) -> *const u8 {
-    unsafe {
-        if uv_fs_scandir_next(req, ent) == eof {
-            ptr::null()
-        } else {
-            (*ent).name
-        }
-    }
-}
-#[unsafe(export_name = "os_scandir_next")]
+
 pub unsafe extern "C" fn os_scandir_next(dir: *mut c_void) -> *const u8 {
-    unsafe {
-        let ent = dir.cast::<u8>().add(uv_req_size(UV_FS)).cast::<Dirent>();
-        reovim_os_scandir_next(dir, ent, UV_EOF)
-    }
+    // SAFETY: the editor calls this only after successfully opening dir.
+    unsafe { fs::scandir_next(dir) }
 }
-#[unsafe(export_name = "os_closedir")]
-pub(super) unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
-    unsafe {
-        uv_fs_req_cleanup(req);
-    }
+
+pub(crate) unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
+    // SAFETY: the editor closes each successfully opened directory once.
+    unsafe { fs::closedir(req) }
 }
-#[unsafe(export_name = "os_remove")]
-pub(crate) unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
-    unsafe { with_request(|r| uv_fs_unlink(ptr::null_mut(), r, path, None)) }
+pub unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
+    // SAFETY: the editor passes NUL-terminated paths.
+    unsafe { UvError::status(fs::unlink(CStr::from_ptr(path.cast()))) }
 }
-#[unsafe(export_name = "os_realpath")]
-pub(crate) unsafe extern "C" fn reovim_os_realpath(
-    name: *const u8,
-    buf: *mut u8,
-    size: usize,
-) -> *mut u8 {
+pub unsafe extern "C" fn reovim_os_realpath(name: *const u8, buf: *mut u8, size: usize) -> *mut u8 {
+    // SAFETY: name is a C string. If non-null, buf is writable for size bytes.
     unsafe {
-        with_request(|r| {
-            if uv_fs_realpath(ptr::null_mut(), r, name, None) != 0 {
-                return ptr::null_mut();
-            }
+        fs::realpath(CStr::from_ptr(name.cast()), |resolved| {
             let out = if buf.is_null() {
                 xmalloc(size).cast()
             } else {
                 buf
             };
-            reovim_text_strlcpy(out, uv_fs_get_ptr(r).cast(), size);
+            reovim_text_strlcpy(out, resolved.as_ptr().cast(), size);
             out
         })
+        .unwrap_or(ptr::null_mut())
     }
 }
 
@@ -351,11 +245,11 @@ pub(crate) unsafe fn os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
     unsafe { reovim_os_exepath(buf, size) }
 }
 
-pub(crate) unsafe fn os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
+pub unsafe fn os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
     unsafe { reovim_os_fchown(fd, uid, gid) }
 }
 
-pub(crate) unsafe fn os_mkdir_recurse(
+pub unsafe fn os_mkdir_recurse(
     path: *const u8,
     mode: i32,
     failed: *mut *mut u8,
@@ -365,6 +259,6 @@ pub(crate) unsafe fn os_mkdir_recurse(
     unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, sep) }
 }
 
-pub(crate) unsafe fn os_remove(path: *const u8) -> i32 {
+pub unsafe fn os_remove(path: *const u8) -> i32 {
     unsafe { reovim_os_remove(path) }
 }

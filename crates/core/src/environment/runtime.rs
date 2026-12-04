@@ -1,14 +1,11 @@
 //! Discovery of the runtime installation and executable search paths.
-use super::access::{
-    didset_vim, didset_vimruntime, reovim_os_getenv, reovim_os_getenv_noalloc, reovim_os_setenv,
-    striequal,
-};
+use super::access::{reovim_os_getenv, reovim_os_getenv_noalloc, reovim_os_setenv, striequal};
 use crate::allocation::{xfree, xmalloc, xmemdupz, xstrdup};
-use crate::filesystem::reovim_os_isdir as os_isdir;
-use crate::message::{Host as MessageHost, reovim_internal_error};
+use crate::decoration_provider::reovim_message_core_host;
+use crate::filesystem::{reovim_os_isdir as os_isdir, reovim_os_path_exists as os_path_exists};
+use crate::message::reovim_internal_error;
 use crate::paths::{after_pathsep, native_paths, path_tail, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
-use crate::value::expression::evaluator::vars::reovim_vars_get_string;
 use core::{ffi::CStr, ptr};
 
 const VV_PROGPATH: i32 = 60;
@@ -17,15 +14,8 @@ const RUNTIME_DIRNAME: &CStr = c"runtime";
 #[cfg(windows)]
 const ENV_SEPCHAR: u8 = b';';
 #[cfg(not(windows))]
+#[allow(dead_code)]
 const ENV_SEPCHAR: u8 = b':';
-
-unsafe extern "C" {
-    static reovim_message_core_host: MessageHost;
-    static mut os_buf: [u8; MAXPATHL];
-    static default_vim_dir: *mut u8;
-    static default_vimruntime_dir: *mut u8;
-    static p_hf: *mut u8;
-}
 
 unsafe fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
     unsafe {
@@ -56,12 +46,11 @@ unsafe fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const u8) -> *mu
     }
 }
 
-#[unsafe(export_name = "vim_get_prefix_from_exepath")]
-pub(crate) unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
+pub unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
     unsafe {
         reovim_text_strlcpy(
             out,
-            reovim_vars_get_string(VV_PROGPATH, reovim_message_core_host.vars),
+            crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
             MAXPATHL,
         );
         *path_tail_with_sep(out) = 0;
@@ -69,8 +58,27 @@ pub(crate) unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8)
     }
 }
 
+unsafe fn is_complete_runtime_dir(dir: *const u8) -> bool {
+    unsafe {
+        if !os_isdir(dir) {
+            return false;
+        }
+        let syntax = native_paths().concat_fnames(dir, c"syntax/syntax.vim".as_ptr().cast());
+        let has_syntax = os_path_exists(syntax);
+        xfree(syntax.cast());
+        if !has_syntax {
+            return false;
+        }
+        let lua_dir = native_paths().concat_fnames(dir, c"lua".as_ptr().cast());
+        let has_lua = os_isdir(lua_dir);
+        xfree(lua_dir.cast());
+        has_lua
+    }
+}
+
 unsafe fn installed_path(runtime: bool) -> *mut u8 {
     unsafe {
+        let p_hf = *(&raw const crate::startup::globals_retired::p_hf).cast::<*mut u8>();
         let use_help = !p_hf.is_null() && super::strchr(p_hf, i32::from(b'$')).is_null();
         let mut exe;
         let path = if use_help {
@@ -103,15 +111,40 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
             return candidate;
         }
         xfree(candidate.cast());
+        if !use_help {
+            // Fallback for staged snapshots (`<prefix>/bin/nvim` + `<prefix>/runtime`) so the
+            // native binary can run directly without a `/bin/sh` wrapper exporting `VIMRUNTIME`.
+            let mut prefix = vec![0; MAXPATHL];
+            reovim_vim_get_prefix_from_exepath(prefix.as_mut_ptr());
+            let fallback = reovim_vim_runtime_dir(prefix.as_mut_ptr());
+            if !fallback.is_null() {
+                if !is_complete_runtime_dir(fallback) {
+                    xfree(fallback.cast());
+                    return ptr::null_mut();
+                }
+                if runtime {
+                    return fallback;
+                }
+                xfree(fallback.cast());
+                let mut end = path_tail(prefix.as_mut_ptr());
+                if end > prefix.as_mut_ptr() && after_pathsep(prefix.as_mut_ptr(), end) {
+                    end = end.sub(1);
+                }
+                return xmemdupz(
+                    prefix.as_ptr().cast(),
+                    end.offset_from_unsigned(prefix.as_ptr()),
+                )
+                .cast();
+            }
+        }
         ptr::null_mut()
     }
 }
 
-#[unsafe(export_name = "vim_getenv")]
-pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
     unsafe {
         debug_assert_ne!(
-            *reovim_vars_get_string(VV_PROGPATH, reovim_message_core_host.vars),
+            *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
             0
         );
         let key = CStr::from_ptr(name.cast());
@@ -127,6 +160,10 @@ pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         if !runtime && key != c"VIM" {
             return ptr::null_mut();
         }
+        let default_vim_dir =
+            *(&raw const crate::startup::globals_retired::default_vim_dir).cast::<*mut u8>();
+        let default_vimruntime_dir =
+            *(&raw const crate::startup::globals_retired::default_vimruntime_dir).cast::<*mut u8>();
         let mut path = ptr::null_mut();
         if runtime && *default_vimruntime_dir == 0 {
             let dir = reovim_os_getenv(c"VIM".as_ptr().cast());
@@ -155,19 +192,20 @@ pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         if !path.is_null() {
             reovim_os_setenv(name, path, 1);
             if runtime {
-                didset_vimruntime = true;
+                *(&raw mut crate::startup::globals_retired::didset_vimruntime).cast::<bool>() =
+                    true;
             } else {
-                didset_vim = true;
+                *(&raw mut crate::startup::globals_retired::didset_vim).cast::<bool>() = true;
             }
         }
         path
     }
 }
 
-#[unsafe(export_name = "os_setenv_append_path")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
     unsafe {
-        let scratch = (&raw mut os_buf).cast::<u8>();
+        let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
         let size = MAXPATHL;
         let sep = ENV_SEPCHAR;
         if !native_paths().is_absolute(name) {
@@ -210,7 +248,7 @@ pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
     }
 }
 
-#[unsafe(export_name = "os_shell_is_cmdexe")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_shell_is_cmdexe(shell: *const u8) -> bool {
     unsafe {
         if *shell == 0 {

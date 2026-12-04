@@ -1,7 +1,7 @@
 //! MessagePack byte emission and iterative Object traversal own one Rust boundary.
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
-    decoration::{ApiArray as Array, ApiData, ApiObject as Object, ApiString as String},
+    allocation::{host as allocation_host, reovim_xfree, reovim_xmalloc, reovim_xrealloc},
+    script::api_object::{ApiArray as Array, ApiData, ApiObject as Object, ApiString as String},
 };
 use core::{ffi::c_void, mem, ptr};
 #[repr(C)]
@@ -13,19 +13,7 @@ pub struct Buffer {
     pub integer: i64,
     pub flush: unsafe extern "C" fn(*mut Buffer),
 }
-#[repr(C)]
-pub struct Host {
-    pub allocation: *const AllocationHost,
-    pub free_luaref: unsafe extern "C" fn(i32),
-    pub no_ref: i32,
-    pub ext_shift: i32,
-}
-unsafe extern "C" {
-    static reovim_packer_host: Host;
-}
-unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_packer_host }
-}
+pub type Host = u8;
 #[inline]
 unsafe fn byte(out: *mut *mut u8, value: u8) {
     unsafe {
@@ -40,13 +28,8 @@ unsafe fn bytes(out: *mut *mut u8, value: &[u8]) {
         *out = (*out).add(value.len());
     }
 }
-unsafe fn w8(out: *mut *mut u8, data: *const u8, _h: &Host) {
-    unsafe {
-        bytes(out, &ptr::read_unaligned(data.cast::<u64>()).to_be_bytes());
-    }
-}
 #[inline]
-pub(crate) unsafe fn uint(out: *mut *mut u8, value: u32) {
+pub unsafe fn uint(out: *mut *mut u8, value: u32) {
     unsafe {
         if value > 65535 {
             byte(out, 0xce);
@@ -200,10 +183,10 @@ unsafe fn extension(data: *mut u8, len: usize, kind: i8, buffer: *mut Buffer, h:
         raw(data, len, buffer, h);
     }
 }
-unsafe fn handle(kind: i32, value: i32, buffer: *mut Buffer, h: &Host) {
+unsafe fn handle(kind: i32, value: i32, buffer: *mut Buffer, _h: &Host) {
     unsafe {
         let out = ptr::addr_of_mut!((*buffer).cursor);
-        let ext = (kind - h.ext_shift) as u8;
+        let ext = (kind - super::packer_retired::EXT_OBJECT_TYPE_SHIFT) as u8;
         if (-31..=127).contains(&value) {
             byte(out, 0xd4);
             byte(out, ext);
@@ -222,7 +205,7 @@ unsafe fn handle(kind: i32, value: i32, buffer: *mut Buffer, h: &Host) {
     }
 }
 #[inline]
-pub(crate) unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
+pub unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
     unsafe {
         if len < 16 {
             byte(out, (if map { 0x80 } else { 0x90 }) | len as u8);
@@ -247,13 +230,14 @@ struct Stack {
     capacity: usize,
 }
 impl Stack {
-    unsafe fn push(&mut self, frame: Frame, h: &Host) {
+    unsafe fn push(&mut self, frame: Frame, _h: &Host) {
         unsafe {
             if self.len == self.capacity {
                 let capacity = self.capacity * 2;
                 if self.heap.is_null() {
                     self.heap =
-                        reovim_xmalloc(capacity * mem::size_of::<Frame>(), h.allocation).cast();
+                        reovim_xmalloc(capacity * mem::size_of::<Frame>(), allocation_host())
+                            .cast();
                     ptr::copy_nonoverlapping(
                         self.inline.as_ptr().cast::<Frame>(),
                         self.heap,
@@ -263,7 +247,7 @@ impl Stack {
                     self.heap = reovim_xrealloc(
                         self.heap.cast(),
                         capacity * mem::size_of::<Frame>(),
-                        h.allocation,
+                        allocation_host(),
                     )
                     .cast();
                 }
@@ -311,8 +295,18 @@ unsafe fn inner(
             let out = ptr::addr_of_mut!((*buffer).cursor);
             match (*current).kind {
                 7 => {
-                    (h.free_luaref)((*current).data.lua_ref);
-                    (*current).data.lua_ref = h.no_ref;
+                    super::packer_retired::api_free_luaref((*current).data.lua_ref);
+                    (*current).data.lua_ref = super::packer_retired::LUA_NOREF;
+                    byte(out, 0xc0);
+                }
+                // Native callables serialize as nil, like Lua refs.
+                crate::script::api_object::SCRIPT_REF => {
+                    if let Some((engine, id)) =
+                        crate::script::api_object::script_ref_parts(&*current)
+                    {
+                        crate::script::free_ref(engine, id);
+                    }
+                    (*current).kind = 0;
                     byte(out, 0xc0);
                 }
                 0 => byte(out, 0xc0),
@@ -371,7 +365,7 @@ unsafe fn inner(
             }
         }
         if !stack.heap.is_null() {
-            reovim_xfree(stack.heap.cast(), h.allocation);
+            reovim_xfree(stack.heap.cast(), allocation_host());
         }
     }
 }
@@ -557,7 +551,11 @@ unsafe fn array_remainder(
     }
 }
 #[inline]
-unsafe fn dict_prefix(value: crate::decoration::ApiDict, buffer: *mut Buffer, h: &Host) -> usize {
+unsafe fn dict_prefix(
+    value: crate::script::api_object::ApiDict,
+    buffer: *mut Buffer,
+    h: &Host,
+) -> usize {
     unsafe {
         let mut index = 0;
         while index < value.size {
@@ -581,7 +579,7 @@ unsafe fn dict_prefix(value: crate::decoration::ApiDict, buffer: *mut Buffer, h:
 #[inline(never)]
 unsafe fn dictionary_remainder(
     owner: *mut Object,
-    dict: crate::decoration::ApiDict,
+    dict: crate::script::api_object::ApiDict,
     mut index: usize,
     buffer: *mut Buffer,
     h: &Host,
@@ -615,7 +613,7 @@ unsafe fn dictionary_remainder(
             string_ready((*pair).key, buffer);
             leaf_emit(ptr::addr_of_mut!((*pair).value), buffer, h);
             index += 1;
-            let remaining = crate::decoration::ApiDict {
+            let remaining = crate::script::api_object::ApiDict {
                 items: dict.items.add(index),
                 size: dict.size - index,
                 capacity: dict.size - index,
@@ -682,9 +680,9 @@ unsafe fn array(value: Array, buffer: *mut Buffer, h: &Host) {
         }
     }
 }
-unsafe fn string_buffer(h: &Host) -> Buffer {
+unsafe fn string_buffer(_h: &Host) -> Buffer {
     unsafe {
-        let start = reovim_xmalloc(64, h.allocation).cast();
+        let start = reovim_xmalloc(64, allocation_host()).cast();
         Buffer {
             start,
             cursor: start,
@@ -695,12 +693,12 @@ unsafe fn string_buffer(h: &Host) -> Buffer {
         }
     }
 }
-unsafe fn flush(buffer: *mut Buffer, h: &Host) {
+unsafe fn flush(buffer: *mut Buffer, _h: &Host) {
     unsafe {
         let capacity = (*buffer).end.offset_from((*buffer).start) as usize;
         let len = (*buffer).cursor.offset_from((*buffer).start) as usize;
         let start =
-            reovim_xrealloc((*buffer).start.cast(), capacity * 2, h.allocation).cast::<u8>();
+            reovim_xrealloc((*buffer).start.cast(), capacity * 2, allocation_host()).cast::<u8>();
         (*buffer).start = start;
         (*buffer).cursor = start.add(len);
         (*buffer).end = start.add(capacity * 2);
@@ -708,7 +706,7 @@ unsafe fn flush(buffer: *mut Buffer, h: &Host) {
 }
 // Only the Rust string-buffer factory installs this flush callback. Streaming
 // buffers keep their refill ordering and are never resized by this helper.
-pub(crate) unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
+pub unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
     unsafe {
         if !ptr::fn_addr_eq(
             (*buffer).flush,
@@ -722,8 +720,8 @@ pub(crate) unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bo
         while capacity < required {
             capacity *= 2;
         }
-        let start = reovim_xrealloc((*buffer).start.cast(), capacity, native_host().allocation)
-            .cast::<u8>();
+        let start =
+            reovim_xrealloc((*buffer).start.cast(), capacity, allocation_host()).cast::<u8>();
         (*buffer).start = start;
         (*buffer).cursor = start.add(len);
         (*buffer).end = start.add(capacity);
@@ -740,16 +738,15 @@ unsafe fn take(buffer: *mut Buffer, _h: &Host) -> String {
 }
 unsafe extern "C" fn flush_native(buffer: *mut Buffer) {
     unsafe {
-        flush(buffer, native_host());
+        flush(buffer, &super::packer_retired::reovim_packer_host);
     }
 }
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native buffer/object layout, header room, flush callback and object ownership remain valid.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+ pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
 }}
 export!(reovim_rpc_mpack_check_buffer,check,(buffer:*mut Buffer)->());
-export!(reovim_rpc_mpack_w8,w8,(out:*mut *mut u8,data:*const u8)->());
 export!(reovim_rpc_mpack_uint64,uint64,(out:*mut *mut u8,value:u64)->());
 export!(reovim_rpc_mpack_integer,integer,(out:*mut *mut u8,value:i64)->());
 export!(reovim_rpc_mpack_float8,floating,(out:*mut *mut u8,value:f64)->());
@@ -760,7 +757,6 @@ export!(reovim_rpc_mpack_ext,extension,(data:*mut u8,len:usize,kind:i8,buffer:*m
 export!(reovim_rpc_mpack_handle,handle,(kind:i32,value:i32,buffer:*mut Buffer)->());
 /// # Safety
 /// Native object/buffer/host layouts and flush callback lifetime remain valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_mpack_object(
     value: *mut Object,
     buffer: *mut Buffer,
@@ -833,7 +829,6 @@ pub unsafe extern "C" fn reovim_rpc_mpack_object(
 export!(reovim_rpc_mpack_object_array,array,(value:Array,buffer:*mut Buffer)->());
 export!(reovim_rpc_mpack_object_inner,inner,(value:*mut Object,container:*mut Object,index:usize,buffer:*mut Buffer)->());
 export!(reovim_rpc_packer_string_buffer,string_buffer,()->Buffer);
-export!(reovim_rpc_flush_string_buffer,flush,(buffer:*mut Buffer)->());
 export!(reovim_rpc_packer_take_string,take,(buffer:*mut Buffer)->String);
 crate::foundations::layout!(
     reovim_rpc_packer_layout,
@@ -844,11 +839,5 @@ crate::foundations::layout!(
         data,
         integer,
         flush
-    },
-    Host {
-        allocation,
-        free_luaref,
-        no_ref,
-        ext_shift
     }
 );
