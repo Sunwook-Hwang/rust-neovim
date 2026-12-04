@@ -476,8 +476,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             let sub_len_isize = sub_bytes.len() as isize;
             let same_len = pat_bytes.len() == sub_bytes.len();
             let do_all = FLAGS.do_all;
-            let allow_chunked_undo =
-                !crate::storage::memline::reovim_ml_has_update_listeners(*r.buffer());
             let mut undo_saved_until: i32 = 0;
             let mut consecutive_matches: u32 = 0;
             let find_next = |raw: *const u8, line_bytes: &[u8], mut from: usize| -> Option<usize> {
@@ -535,11 +533,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     let new_len = out_buf.len();
                     out_buf.push(0);
                     if line > undo_saved_until {
-                        let ok = if allow_chunked_undo && consecutive_matches >= 4 {
-                            let chunk = (line2 - line + 1).min(4096);
-                            let res = crate::storage::undo::reovim_undo_save_current(
-                                line - 1,
-                                line + chunk,
+                        let ok = if consecutive_matches >= 4
+                            && !crate::storage::memline::reovim_ml_has_update_listeners(*r.buffer())
+                        {
+                            let max_end = line2.min(lines(r));
+                            let chunk = (max_end - line + 1).clamp(1, 4096);
+                            let res = crate::storage::undo::reovim_undo_save_sub_range(
+                                line,
+                                chunk,
                                 (*change).undo(),
                             );
                             if res == 1 {

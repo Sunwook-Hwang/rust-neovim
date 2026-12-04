@@ -262,13 +262,17 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
         }
         n = n.max(1);
         if (*l).number != n {
-            let next_byte_offset = if (*l).number == n - 1
+            let next_byte_offset = if !*h.flushing()
+                && (*l).number == n - 1
                 && (*l).byte_offset > 0
                 && !(*l).chunks.is_null()
                 && (*l).chunk_count != -1
                 && (*l).text_length > 0
             {
-                (*l).byte_offset.saturating_add((*l).text_length as usize)
+                (*l).byte_offset
+                    .checked_add((*l).text_length as usize)
+                    .filter(|&off| off <= i32::MAX as usize)
+                    .unwrap_or(0)
             } else {
                 0
             };
@@ -293,7 +297,15 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
             (*l).text = d.cast::<u8>().add(start as usize);
             (*l).text_length = end.wrapping_sub(start) as i32;
             (*l).number = n;
-            (*l).byte_offset = next_byte_offset;
+            (*l).byte_offset = if next_byte_offset > 0
+                && !*h.flushing()
+                && !(*l).chunks.is_null()
+                && (*l).chunk_count != -1
+            {
+                next_byte_offset
+            } else {
+                0
+            };
             (*l).flags &= !(2 | 16);
         }
         if change {
@@ -1023,6 +1035,7 @@ pub unsafe fn reovim_ml_replace_same_len_in_place(
             return false;
         }
         ptr::copy_nonoverlapping(new_bytes.as_ptr(), old, new_bytes.len());
+        (*l).text = old;
         (*l).flags |= 4 | 8;
         true
     }

@@ -189,7 +189,6 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
         let e = allocation::reovim_xcalloc(1, size_of::<Entry>(), u.allocation()).cast::<Entry>();
         (*e).size = size;
         (*e).top = top;
-        set_bottom(b, e, bottom, new_bottom, u);
         if size > 0 {
             (*e).lines =
                 allocation::reovim_xmalloc(size_of::<*mut u8>() * size as usize, u.allocation())
@@ -204,6 +203,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
                 *(*e).lines.add(i as usize) = reovim_undo_copy_line(b, top + 1 + i, u);
             }
         }
+        set_bottom(b, e, bottom, new_bottom, u);
         let newest = *field::<*mut Header>(b, B_U_NEWHEAD);
         (*e).next = (*newest).entry;
         (*newest).entry = e;

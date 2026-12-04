@@ -574,6 +574,19 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_range(
         }
     }
 }
+/// Saves `count` lines starting at `line` for an in-place substitution that preserves line count
+/// (`new_bottom = line + count`).
+///
+/// # Safety
+/// Current buffer and range obey the Native undo save contract.
+pub unsafe fn reovim_undo_save_sub_range(line: i32, count: i32, host: *const UndoHost) -> i32 {
+    // SAFETY: Caller guarantees `host` and current buffer are live and range is valid.
+    unsafe {
+        let h = &*host;
+        let b = current(h);
+        save::reovim_undo_save_common(b, line - 1, line + count, line + count, false, h.save())
+    }
+}
 /// # Safety
 /// Buffer tree points to a live newest header, or Native corruption reporting is allowed.
 pub unsafe extern "C-unwind" fn reovim_undo_head_entry(
