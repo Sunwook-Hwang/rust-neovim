@@ -89,7 +89,7 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2s_storage_set_name(b: *mut c_void);
     pub fn reovim_upcall_l2s_storage_close(b: *mut c_void, delete: i32);
     pub fn reovim_upcall_l2s_storage_update_header(b: *mut c_void, what: i32);
-    pub fn reovim_upcall_l2s_storage_preserve(b: *mut c_void, message: bool, fsync: bool);
+    pub fn reovim_upcall_l2s_storage_preserve(b: *mut c_void, fsync: bool);
     pub fn reovim_upcall_l2s_storage_percent_name(
         directory: *mut u8,
         end: *mut u8,

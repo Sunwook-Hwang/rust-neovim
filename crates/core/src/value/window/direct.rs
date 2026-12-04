@@ -1326,9 +1326,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn write_preserve(&self, buffer: *mut c_void, sync: bool) {
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_storage_preserve(buffer, false, sync)
-        }
+        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_preserve(buffer, sync) }
     }
     #[inline]
     pub(crate) unsafe fn percent_swap_name(

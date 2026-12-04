@@ -506,6 +506,24 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
     fsync: bool,
     host: *const LifecycleHost,
 ) {
+    unsafe { preserve(b, message, fsync, false, host) }
+}
+
+pub(crate) unsafe fn preserve_before_write(
+    b: *mut c_void,
+    fsync: bool,
+    host: *const LifecycleHost,
+) {
+    unsafe { preserve(b, false, fsync, true, host) }
+}
+
+unsafe fn preserve(
+    b: *mut c_void,
+    message: bool,
+    fsync: bool,
+    before_write: bool,
+    host: *const LifecycleHost,
+) {
     unsafe {
         let h = &*host;
         let m = (*line_state(b, h)).file;
@@ -519,9 +537,14 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
         *mf(h).interrupt() = false;
         reovim_ml_flush(b, false, h.lines());
         reovim_ml_find(b, 0, 2, h.lines());
-        let barrier = if message { 0 } else { memfile::MFS_BARRIER };
-        let need_second_pass = (*m).negative != 0;
-        let pass1_flags = 1 | barrier | if fsync && !need_second_pass { 4 } else { 0 };
+        // The target file flush can cover a swap barrier only along the write path.
+        let barrier = if before_write {
+            memfile::MFS_BARRIER
+        } else {
+            0
+        };
+        let flush_first_pass = fsync && (!before_write || (*m).negative == 0);
+        let pass1_flags = 1 | barrier | if flush_first_pass { 4 } else { 0 };
         let pass2_flags = 1 | barrier | if fsync { 4 } else { 0 };
         let mut status = memfile::reovim_mf_sync(m, pass1_flags, mf(h));
         (*line_state(b, h)).top = 0;

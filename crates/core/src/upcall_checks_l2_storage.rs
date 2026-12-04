@@ -213,7 +213,7 @@ check_upcall_l2s!(
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_preserve,
-    unsafe extern "C-unwind" fn(*mut c_void, bool, bool)
+    unsafe extern "C-unwind" fn(*mut c_void, bool)
 );
 check_upcall_l2s!(
     reovim_upcall_l2s_storage_percent_name,
