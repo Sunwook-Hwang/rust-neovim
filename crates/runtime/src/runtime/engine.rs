@@ -282,22 +282,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             }
             autocmd(h.source_pre, name);
         }
-        // Lua files are read again by LuaJIT from `name`, so only Vim script needs the
-        // stream. A readability probe keeps the open-failure path.
-        let engine_reads_path =
-            !cookie.from_memory && native_paths().path_with_extension(name, c"lua".as_ptr().cast());
-        let mut opened = cookie.from_memory;
-        if engine_reads_path {
-            opened = crate::filesystem::reovim_os_file_is_readable(name);
-        } else if !opened {
+        if !cookie.from_memory {
             cookie.file = super::commands::reovim_open_script(name);
-            opened = !cookie.file.is_null();
         }
-        if !opened && check_other && alternate_rc(name) {
+        if cookie.file.is_null() && check_other && alternate_rc(name) {
             cookie.file = super::commands::reovim_open_script(name);
-            opened = !cookie.file.is_null();
         }
-        if !opened {
+        if cookie.file.is_null() && !cookie.from_memory {
             verbose(1, fname);
             free(name);
             return 0;
