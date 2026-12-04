@@ -390,16 +390,13 @@ pub unsafe fn destroy_intersection(vector: *mut Intersection, host: &TreeHost) {
 /// Sorted intersection vector is live and readable.
 pub unsafe fn intersection_has(vector: *const Intersection, id: u64) -> bool {
     unsafe {
-        for index in 0..(*vector).size {
-            let value = *(*vector).items.add(index);
-            if value == id {
-                return true;
-            }
-            if value >= id {
-                return false;
-            }
+        let len = (*vector).size;
+        if len == 0 {
+            return false;
         }
-        false
+        core::slice::from_raw_parts((*vector).items, len)
+            .binary_search(&id)
+            .is_ok()
     }
 }
 /// # Safety
@@ -408,13 +405,19 @@ pub unsafe fn intersect_node(_tree: *mut Tree, node: *mut Node, id: u64, host: &
     unsafe {
         debug_assert!(id & 1 == 0);
         let vector = ptr::addr_of_mut!((*node).intersect);
-        push_intersection(vector, id, host);
-        let mut i = (*vector).size - 1;
-        while i > 0 && *(*vector).items.add(i - 1) > id {
-            *(*vector).items.add(i) = *(*vector).items.add(i - 1);
-            i -= 1;
+        let len = (*vector).size;
+        if len == (*vector).capacity {
+            resize_intersection(vector, (*vector).capacity << 1, host);
         }
-        *(*vector).items.add(i) = id;
+        let items = (*vector).items;
+        if len == 0 || *items.add(len - 1) <= id {
+            *items.add(len) = id;
+        } else {
+            let pos = core::slice::from_raw_parts(items, len).partition_point(|&v| v <= id);
+            ptr::copy(items.add(pos), items.add(pos + 1), len - pos);
+            *items.add(pos) = id;
+        }
+        (*vector).size = len + 1;
     }
 }
 /// # Safety
@@ -423,19 +426,17 @@ pub unsafe fn unintersect_node(_tree: *mut Tree, node: *mut Node, id: u64, stric
     unsafe {
         debug_assert!(id & 1 == 0);
         let vector = ptr::addr_of_mut!((*node).intersect);
-        let mut i = 0;
-        while i < (*vector).size && *(*vector).items.add(i) < id {
-            i += 1;
-        }
-        let seen = i < (*vector).size && *(*vector).items.add(i) == id;
-        debug_assert!(!strict || seen);
-        if seen {
-            ptr::copy(
-                (*vector).items.add(i + 1),
-                (*vector).items.add(i),
-                (*vector).size - i - 1,
-            );
-            (*vector).size -= 1;
+        let len = (*vector).size;
+        let items = (*vector).items;
+        let found = if len == 0 {
+            Err(0)
+        } else {
+            core::slice::from_raw_parts(items, len).binary_search(&id)
+        };
+        debug_assert!(!strict || found.is_ok());
+        if let Ok(i) = found {
+            ptr::copy(items.add(i + 1), items.add(i), len - i - 1);
+            (*vector).size = len - 1;
         }
     }
 }
@@ -448,32 +449,46 @@ pub unsafe fn intersect_merge(
     host: &TreeHost,
 ) {
     unsafe {
+        let x_len = (*x).size;
+        let y_len = (*y).size;
+        if x_len == 0 || y_len == 0 {
+            return;
+        }
+        let x_items = (*x).items;
+        let y_items = (*y).items;
+        if *x_items.add(x_len - 1) < *y_items || *y_items.add(y_len - 1) < *x_items {
+            return;
+        }
         let (mut xi, mut yi, mut xn, mut yn) = (0, 0, 0, 0);
-        while xi < (*x).size && yi < (*y).size {
-            let a = *(*x).items.add(xi);
-            let b = *(*y).items.add(yi);
+        while xi < x_len && yi < y_len {
+            let a = *x_items.add(xi);
+            let b = *y_items.add(yi);
             if a == b {
                 push_intersection(merged, a, host);
                 xi += 1;
                 yi += 1;
             } else if a < b {
-                *(*x).items.add(xn) = a;
+                *x_items.add(xn) = a;
                 xn += 1;
                 xi += 1;
             } else {
-                *(*y).items.add(yn) = b;
+                *y_items.add(yn) = b;
                 yn += 1;
                 yi += 1;
             }
         }
-        if xi < (*x).size {
-            let n = (*x).size - xi;
-            ptr::copy((*x).items.add(xi), (*x).items.add(xn), n);
+        if xi < x_len {
+            let n = x_len - xi;
+            if xn < xi {
+                ptr::copy(x_items.add(xi), x_items.add(xn), n);
+            }
             xn += n;
         }
-        if yi < (*y).size {
-            let n = (*y).size - yi;
-            ptr::copy((*y).items.add(yi), (*y).items.add(yn), n);
+        if yi < y_len {
+            let n = y_len - yi;
+            if yn < yi {
+                ptr::copy(y_items.add(yi), y_items.add(yn), n);
+            }
             yn += n;
         }
         (*x).size = xn;
@@ -489,10 +504,20 @@ pub unsafe fn intersect_common(
     host: &TreeHost,
 ) {
     unsafe {
+        let x_len = (*x).size;
+        let y_len = (*y).size;
+        if x_len == 0 || y_len == 0 {
+            return;
+        }
+        let x_items = (*x).items;
+        let y_items = (*y).items;
+        if *x_items.add(x_len - 1) < *y_items || *y_items.add(y_len - 1) < *x_items {
+            return;
+        }
         let (mut xi, mut yi) = (0, 0);
-        while xi < (*x).size && yi < (*y).size {
-            let a = *(*x).items.add(xi);
-            let b = *(*y).items.add(yi);
+        while xi < x_len && yi < y_len {
+            let a = *x_items.add(xi);
+            let b = *y_items.add(yi);
             if a == b {
                 push_intersection(output, a, host);
                 xi += 1;
@@ -509,55 +534,109 @@ pub unsafe fn intersect_common(
 /// Destination and source have disjoint storage; both are sorted.
 pub unsafe fn intersect_add(x: *mut Intersection, y: *const Intersection, host: &TreeHost) {
     unsafe {
-        let (mut xi, mut yi) = (0, 0);
-        while xi < (*x).size && yi < (*y).size {
-            let a = *(*x).items.add(xi);
-            let b = *(*y).items.add(yi);
+        let y_len = (*y).size;
+        if y_len == 0 {
+            return;
+        }
+        let x_len = (*x).size;
+        let y_items = (*y).items;
+        if x_len == 0 {
+            ensure_more(x, y_len, host);
+            ptr::copy_nonoverlapping(y_items, (*x).items, y_len);
+            (*x).size = y_len;
+            return;
+        }
+        let x_items = (*x).items;
+        // Fast path: all of `y` strictly follows `x`.
+        if *x_items.add(x_len - 1) < *y_items {
+            ensure_more(x, y_len, host);
+            ptr::copy_nonoverlapping(y_items, (*x).items.add(x_len), y_len);
+            (*x).size = x_len + y_len;
+            return;
+        }
+        // O(N + M) in-place sorted union: count new elements, reserve once, then merge backwards.
+        let (mut xi, mut yi, mut extra) = (0, 0, 0);
+        while xi < x_len && yi < y_len {
+            let a = *x_items.add(xi);
+            let b = *y_items.add(yi);
             if a == b {
                 xi += 1;
                 yi += 1;
-            } else if b < a {
-                let n = (*x).size - xi;
-                push_intersection(x, 0, host);
-                ptr::copy((*x).items.add(xi), (*x).items.add(xi + 1), n);
-                *(*x).items.add(xi) = b;
+            } else if a < b {
                 xi += 1;
-                yi += 1;
             } else {
-                xi += 1;
+                extra += 1;
+                yi += 1;
             }
         }
-        if yi < (*y).size {
-            let n = (*y).size - yi;
-            ensure_more(x, n, host);
-            ptr::copy_nonoverlapping((*y).items.add(yi), (*x).items.add((*x).size), n);
-            (*x).size += n;
+        extra += y_len - yi;
+        if extra == 0 {
+            return;
         }
+        ensure_more(x, extra, host);
+        let x_items = (*x).items;
+        let mut rx = x_len;
+        let mut ry = y_len;
+        let mut out = x_len + extra;
+        while ry > 0 {
+            if rx == 0 {
+                ptr::copy_nonoverlapping(y_items, x_items, ry);
+                break;
+            }
+            let a = *x_items.add(rx - 1);
+            let b = *y_items.add(ry - 1);
+            out -= 1;
+            if a == b {
+                *x_items.add(out) = a;
+                rx -= 1;
+                ry -= 1;
+            } else if a > b {
+                *x_items.add(out) = a;
+                rx -= 1;
+            } else {
+                *x_items.add(out) = b;
+                ry -= 1;
+            }
+            if out == rx {
+                break;
+            }
+        }
+        (*x).size = x_len + extra;
     }
 }
 /// # Safety
 /// The two sorted vectors have disjoint storage.
 pub unsafe fn intersect_sub(x: *mut Intersection, y: *const Intersection) {
     unsafe {
+        let x_len = (*x).size;
+        let y_len = (*y).size;
+        if x_len == 0 || y_len == 0 {
+            return;
+        }
+        let x_items = (*x).items;
+        let y_items = (*y).items;
+        if *x_items.add(x_len - 1) < *y_items || *y_items.add(y_len - 1) < *x_items {
+            return;
+        }
         let (mut xi, mut yi, mut xn) = (0, 0, 0);
-        while xi < (*x).size && yi < (*y).size {
-            let a = *(*x).items.add(xi);
-            let b = *(*y).items.add(yi);
+        while xi < x_len && yi < y_len {
+            let a = *x_items.add(xi);
+            let b = *y_items.add(yi);
             if a == b {
                 xi += 1;
                 yi += 1;
             } else if a < b {
-                *(*x).items.add(xn) = a;
+                *x_items.add(xn) = a;
                 xn += 1;
                 xi += 1;
             } else {
                 yi += 1;
             }
         }
-        if xi < (*x).size {
-            let n = (*x).size - xi;
+        if xi < x_len {
+            let n = x_len - xi;
             if xn < xi {
-                ptr::copy((*x).items.add(xi), (*x).items.add(xn), n);
+                ptr::copy(x_items.add(xi), x_items.add(xn), n);
             }
             xn += n;
         }
