@@ -68,7 +68,7 @@ macro_rules! evaluation {
         /// # Safety
         /// Borrowed tables and arguments satisfy the original C function contract.
         #[allow(non_snake_case)]
-        pub unsafe extern "C" fn $export($host: *const EvaluatorHost, $($arg: $ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $export($host: *const EvaluatorHost, $($arg: $ty),*) -> $ret {
             // SAFETY: tables are immutable and disjoint from all mutable argument values.
             unsafe {
                 let frame = EvaluatorFrame {
@@ -2646,7 +2646,7 @@ pub struct Builtin {
     max: u8,
     base: u8,
     fast: bool,
-    function: unsafe extern "C" fn(*mut Value, *mut Value, BuiltinData),
+    function: unsafe extern "C-unwind" fn(*mut Value, *mut Value, BuiltinData),
     data: BuiltinData,
 }
 evaluation!(check_internal_func, reovim_check_internal_func, (e: *const EvaluatorHost, function: *const Builtin, argc: i32) -> i32, {

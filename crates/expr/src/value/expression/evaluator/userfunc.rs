@@ -128,7 +128,7 @@ macro_rules! function {
         unsafe fn $name($host: &UserFunctionHost, $($arg:$ty),*) -> $ret { let _ = $host; $body }
         /// # Safety
         /// Native objects and host services obey the pinned user-function contract.
-        pub unsafe extern "C" fn $symbol(host:*const UserFunctionHost,$($arg:$ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $symbol(host:*const UserFunctionHost,$($arg:$ty),*) -> $ret {
             unsafe {$name(&*host,$($arg),*)}
         }
     };

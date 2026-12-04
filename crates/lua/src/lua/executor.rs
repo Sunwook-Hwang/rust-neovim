@@ -126,17 +126,11 @@ unsafe fn push_cached_cfunc(
 unsafe fn pcall(state: *mut State, nargs: i32, mut nresults: i32) -> i32 {
     // SAFETY: caller guarantees `state` is live with `1 + nargs` values on top of stack.
     unsafe {
-        // Like `nlua_pcall`: the message handler is `debug.traceback` as it is at entry.
-        // A non-table `debug` makes nvim raise "attempt to index"; that error cannot unwind
-        // through these Rust frames, so it becomes a nil handler instead.
+        // Match upstream `nlua_pcall`: look up `debug.traceback` at entry directly so
+        // non-table `_G.debug` or a throwing `__index` metamethod raises the exact Lua error.
         lua_getfield(state, GLOBALS, c"debug".as_ptr().cast());
-        if lua_type(state, -1) == TABLE {
-            lua_getfield(state, -1, c"traceback".as_ptr().cast());
-            lua_remove(state, -2);
-        } else {
-            pop(state, 1);
-            lua_pushnil(state);
-        }
+        lua_getfield(state, -1, c"traceback".as_ptr().cast());
+        lua_remove(state, -2);
         lua_insert(state, -2 - nargs);
         let before = lua_gettop(state);
         let status = lua_pcall(state, nargs, nresults, -2 - nargs);
@@ -1617,6 +1611,34 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         let saved = reovim_api_indirect_reovim_lua_context();
         let mut tried = TryStorage([core::mem::MaybeUninit::uninit(); 128]);
         reovim_api_indirect_reovim_lua_try_enter(tried.0.as_mut_ptr().cast());
+        struct CallCleanup {
+            tried: *mut c_void,
+            error: *mut ApiError,
+            saved: crate::value::expression::evaluator::parser::ScriptContext,
+            armed: bool,
+        }
+        impl Drop for CallCleanup {
+            fn drop(&mut self) {
+                if !self.armed {
+                    return;
+                }
+                // SAFETY: Unwind-only cleanup popping the stack-allocated `TryStorage` and restoring `current_sctx`.
+                unsafe {
+                    reovim_api_indirect_reovim_lua_try_leave(self.tried, self.error);
+                    ptr::write(
+                        (&raw mut crate::startup::globals_retired::current_sctx)
+                            .cast::<crate::value::expression::evaluator::parser::ScriptContext>(),
+                        self.saved,
+                    );
+                }
+            }
+        }
+        let mut call_cleanup = CallCleanup {
+            tried: tried.0.as_mut_ptr().cast(),
+            error: &mut error,
+            saved,
+            armed: true,
+        };
         let direct_ok = length > 0
             && (*name).is_ascii_lowercase()
             && crate::value::expression::evaluator::reovim_call_internal_func(
@@ -1640,6 +1662,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
                 &mut execution,
             );
         }
+        call_cleanup.armed = false;
         reovim_api_indirect_reovim_lua_try_leave(tried.0.as_mut_ptr().cast(), &mut error);
         ptr::write(
             (&raw mut crate::startup::globals_retired::current_sctx)

@@ -736,7 +736,7 @@ macro_rules! builtin_wrappers {
         /// # Safety
         /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $c(
+        pub unsafe extern "C-unwind" fn $c(
             args: *mut $crate::value::Value,
             ret: *mut $crate::value::Value,
             _: $crate::value::expression::evaluator::funcs_retired::Data,
@@ -748,7 +748,7 @@ macro_rules! builtin_wrappers {
         /// # Safety
         /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $c(
+        pub unsafe extern "C-unwind" fn $c(
             args: *mut $crate::value::Value,
             ret: *mut $crate::value::Value,
             _: $crate::value::expression::evaluator::funcs_retired::Data,
@@ -760,7 +760,7 @@ macro_rules! builtin_wrappers {
         /// # Safety
         /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $c(
+        pub unsafe extern "C-unwind" fn $c(
             args: *mut $crate::value::Value,
             ret: *mut $crate::value::Value,
             _: $crate::value::expression::evaluator::funcs_retired::Data,
@@ -828,7 +828,7 @@ pub unsafe extern "C" fn check_internal_func(fdef: *const Def, argcount: i32) ->
 
 /// # Safety
 /// As the C function.
-pub unsafe extern "C" fn call_internal_func(
+pub unsafe extern "C-unwind" fn call_internal_func(
     fname: *const u8,
     argcount: i32,
     argvars: *mut Value,
@@ -847,7 +847,7 @@ pub unsafe extern "C" fn call_internal_func(
 
 /// # Safety
 /// As the C function.
-pub unsafe extern "C" fn call_internal_method(
+pub unsafe extern "C-unwind" fn call_internal_method(
     fname: *const u8,
     argcount: i32,
     argvars: *mut Value,

@@ -129,9 +129,59 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             *(&raw mut crate::startup::globals_retired::redir_off).cast::<bool>() = false;
             *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() = 0;
         }
+        struct ExecCleanup {
+            output: bool,
+            capture: *mut GArray,
+            silent: i32,
+            redirect: bool,
+            column: i32,
+            context: crate::value::abi_types::ScriptContext,
+            state: *const helpers::TryState,
+            err: *mut Error,
+            local: *mut GArray,
+            armed: bool,
+        }
+        impl Drop for ExecCleanup {
+            fn drop(&mut self) {
+                if !self.armed {
+                    return;
+                }
+                // SAFETY: Unwind-only cleanup restoring globals that pointed at stack locals in `exec_impl`.
+                unsafe {
+                    if self.output {
+                        *(&raw mut crate::startup::globals_retired::capture_ga)
+                            .cast::<*mut GArray>() = self.capture;
+                        *(&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>() =
+                            self.silent;
+                        *(&raw mut crate::startup::globals_retired::redir_off).cast::<bool>() =
+                            self.redirect;
+                        *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() =
+                            self.column;
+                    }
+                    *crate::api::helpers::helpers_hf::script() = self.context;
+                    end(&*self.state, self.err);
+                    if self.output {
+                        garray::reovim_ga_clear(crate::garray::array_host(), self.local);
+                    }
+                }
+            }
+        }
         let context =
             helpers::reovim_api_api_set_sctx((&raw const helpers::reovim_api_helpers_host), id);
+        let mut cleanup = ExecCleanup {
+            output,
+            capture,
+            silent,
+            redirect,
+            column,
+            context,
+            state: &state,
+            err: e,
+            local: &mut local,
+            armed: true,
+        };
         source_text(src.data, c"nvim_exec2()".as_ptr().cast_mut().cast());
+        cleanup.armed = false;
         if output {
             *(&raw mut crate::startup::globals_retired::capture_ga).cast::<*mut GArray>() = capture;
             *(&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>() = silent;

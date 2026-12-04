@@ -266,7 +266,7 @@ pub(super) unsafe extern "C" fn exception_state_restore(state: *mut ExceptionSta
     unsafe { crate::upcalls_features::reovim_upcall_feat_ex_exception_state_restore(state.cast()) }
 }
 
-pub(super) unsafe extern "C" fn typval_exec_lua_callable(
+pub(super) unsafe extern "C-unwind" fn typval_exec_lua_callable(
     lua_ref: i32,
     argc: i32,
     argv: *mut Value,
@@ -283,7 +283,7 @@ pub(super) unsafe extern "C" fn typval_exec_lua_callable(
     }
 }
 
-pub(super) unsafe extern "C" fn nlua_typval_call(
+pub(super) unsafe extern "C-unwind" fn nlua_typval_call(
     str_arg: *const u8,
     len: usize,
     args: *mut Value,

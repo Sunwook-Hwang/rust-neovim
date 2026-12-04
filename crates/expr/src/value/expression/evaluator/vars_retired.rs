@@ -442,7 +442,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_command_exists(name: *const u8)
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exists(name) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_lua_eval(
+pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
     text: *const u8,
     len: usize,
     argvars: *mut Value,

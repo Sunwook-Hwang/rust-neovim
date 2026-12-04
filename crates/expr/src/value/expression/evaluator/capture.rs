@@ -10,7 +10,11 @@ const CAPTURE: *mut *mut GArray = (&raw mut capture_ga).cast();
 const COLUMN: *mut i32 = (&raw mut msg_col).cast();
 /// # Safety
 /// Capture state and values are native main-thread state; recursive commands preserve stack storage.
-pub unsafe extern "C" fn reovim_execute_common(args: *mut Value, ret: *mut Value, offset: i32) {
+pub unsafe extern "C-unwind" fn reovim_execute_common(
+    args: *mut Value,
+    ret: *mut Value,
+    offset: i32,
+) {
     unsafe {
         let e = &vars::retired::reovim_evaluator_host;
         let v = &crate::value::typval_retired::reovim_value_host;
@@ -84,7 +88,7 @@ pub unsafe extern "C" fn reovim_execute_common(args: *mut Value, ret: *mut Value
 }
 /// # Safety
 /// Native builtin arguments follow execute_common contracts.
-pub unsafe extern "C" fn reovim_f_execute(args: *mut Value, ret: *mut Value) {
+pub unsafe extern "C-unwind" fn reovim_f_execute(args: *mut Value, ret: *mut Value) {
     unsafe { reovim_execute_common(args, ret, 0) }
 }
 

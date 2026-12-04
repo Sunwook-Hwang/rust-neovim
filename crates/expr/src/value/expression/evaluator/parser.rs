@@ -2642,7 +2642,7 @@ macro_rules! parser_export {
         /// # Safety
         /// C-owned storage and arguments obey the original function's contract.
         #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $export(host: *const EvaluatorHost, $($arg:$ty),*) -> $ret {
+        pub unsafe extern "C-unwind" fn $export(host: *const EvaluatorHost, $($arg:$ty),*) -> $ret {
             // SAFETY: tables are immutable; callbacks retain no Rust references to mutable C state.
             unsafe {
                 let frame=EvaluatorFrame {host:&*host,expression:ExpressionFrame{host:&*(*host).expression(),variables:[std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())]}};
