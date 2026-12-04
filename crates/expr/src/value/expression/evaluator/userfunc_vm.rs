@@ -267,7 +267,9 @@ fn compile_lines<'a>(
                 stmts.push(Stmt::Call { line_no, expr });
             }
             b"return" | b"retu" => {
-                let expr = if is_empty_or_comment(rest) {
+                // In Vimscript, `return` takes an expression: a leading `"` starts a
+                // double-quoted string literal (e.g. `return "hello"`), not a comment.
+                let expr = if rest.is_empty() {
                     None
                 } else {
                     Some(compile_expr(rest, &mut env)?)
@@ -275,7 +277,7 @@ fn compile_lines<'a>(
                 stmts.push(Stmt::Return { line_no, expr });
             }
             b"if" => {
-                if is_empty_or_comment(rest) {
+                if rest.is_empty() {
                     return None;
                 }
                 let cond_idx = stmts.len();
@@ -294,7 +296,7 @@ fn compile_lines<'a>(
                 });
             }
             b"elseif" | b"elsei" => {
-                if is_empty_or_comment(rest) {
+                if rest.is_empty() {
                     return None;
                 }
                 let frame = if_stack.last_mut()?;
@@ -357,7 +359,7 @@ fn compile_lines<'a>(
                 }
             }
             b"while" | b"whi" | b"wh" => {
-                if is_empty_or_comment(rest) {
+                if rest.is_empty() {
                     return None;
                 }
                 let top = stmts.len();

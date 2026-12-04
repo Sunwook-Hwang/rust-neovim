@@ -2047,6 +2047,12 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                 core::slice::from_raw_parts(pat, len)
             };
             crate::storage::parallel_search::parse_simple_pattern(raw_bytes, matched.ic != 0)
+                .or_else(|| {
+                    crate::storage::parallel_search::extract_regex_must_literal(
+                        raw_bytes,
+                        matched.ic != 0,
+                    )
+                })
         } else {
             None
         };
@@ -2084,6 +2090,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             } else {
                 (*pos).line
             };
+            let mut allow_filter_parallel = true;
             for round in 0..=1 {
                 'lines: while line_number > 0 && line_number <= lines() {
                     macro_rules! next_line {
@@ -2112,7 +2119,23 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                     } else {
                         0
                     };
-                    if !first_line && let Some(sp) = parallel_pat {
+                    let effective_parallel_pat = parallel_pat.or_else(|| {
+                        if !allow_filter_parallel {
+                            return None;
+                        }
+                        fast_filter.as_ref().and_then(|f| {
+                            if !f.matches_prog(matched.prog) {
+                                return None;
+                            }
+                            let (needle, ignore_case) = f.must_contain_literal()?;
+                            Some(crate::storage::parallel_search::SimplePattern {
+                                kind: crate::storage::parallel_search::SimplePatKind::Contains,
+                                needle,
+                                ignore_case,
+                            })
+                        })
+                    });
+                    if !first_line && let Some(sp) = effective_parallel_pat {
                         let (r_lo, r_hi) = if dir == 1 {
                             let hi = if stop != 0 {
                                 stop.min(lines())
@@ -2148,6 +2171,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 }
                                 crate::storage::parallel_search::ScanOutcome::Fallback => {
                                     parallel_pat = None;
+                                    allow_filter_parallel = false;
                                 }
                             }
                         }

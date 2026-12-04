@@ -1708,6 +1708,41 @@ pub unsafe fn get_line(buf: *mut c_void, lnum: i32) -> Option<(*mut u8, usize)> 
     })
 }
 
+/// Iterates `count` consecutive 1-based lines starting at `start_lnum` from `buf`'s
+/// `LargeFileStore` under a single `STORES` borrow (`WS-R1` batch `nvim_buf_get_lines`).
+/// Invokes `cb(offset, ptr, len_without_nul)` for each line.
+///
+/// # Safety
+/// Caller must invoke on the main editor thread with live `buf` after flushing any dirty line.
+pub unsafe fn for_each_line_range<F>(
+    buf: *mut c_void,
+    start_lnum: i32,
+    count: usize,
+    mut cb: F,
+) -> bool
+where
+    F: FnMut(usize, *const u8, usize),
+{
+    if !has_active() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: Caller passes live `buf_T*`.
+    let fnum = unsafe { buf_fnum(buf) };
+    STORES.with_borrow_mut(|m| {
+        let Some(s) = m.get_mut(&(buf as usize)) else {
+            return false;
+        };
+        if s.fnum != fnum {
+            return false;
+        }
+        for i in 0..count {
+            let (ptr, len_with_nul) = s.get_line(start_lnum + i as i32);
+            cb(i, ptr.cast_const(), len_with_nul.saturating_sub(1));
+        }
+        true
+    })
+}
+
 /// Replaces 1-based line `lnum` in `buf`'s `LargeFileStore`.
 pub unsafe fn replace_line(buf: *mut c_void, lnum: i32, bytes_with_nul: &[u8]) -> bool {
     if !has_active() || buf.is_null() {

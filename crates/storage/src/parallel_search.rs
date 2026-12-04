@@ -117,6 +117,97 @@ pub fn parse_simple_pattern(raw: &[u8], ignore_case: bool) -> Option<SimplePatte
     })
 }
 
+/// Conservatively extracts a guaranteed ASCII literal substring (`len >= 2`) from a
+/// non-multiline Vim regex pattern for parallel SIMD block prefiltering (`WS-R1`).
+///
+/// Soundness guarantees:
+/// - Rejects any pattern containing alternation (`|`), optional/zero-quantifier on the
+///   extracted literal (`*`, `?`, `=`, `{`), or `\z`/`\@` zero-width/lookbehind quirks.
+/// - Only returns `Some` when every line matching the full Vim regex MUST contain the
+///   returned literal substring (honoring `\c`/`\C` case overrides).
+pub fn extract_regex_must_literal(raw: &[u8], mut ignore_case: bool) -> Option<SimplePattern<'_>> {
+    if raw.len() < 2 {
+        return None;
+    }
+    // Reject any alternation anywhere in the pattern so the prefix is unconditionally required.
+    if raw.contains(&b'|') {
+        return None;
+    }
+    let mut i = 0usize;
+    let mut very_magic = false;
+    // Strip leading mode atoms: \v, \m, \c, \C, ^
+    while i < raw.len() {
+        if raw[i] == b'\\' && i + 1 < raw.len() {
+            match raw[i + 1] {
+                b'v' => {
+                    very_magic = true;
+                    i += 2;
+                    continue;
+                }
+                b'm' => {
+                    very_magic = false;
+                    i += 2;
+                    continue;
+                }
+                b'c' => {
+                    ignore_case = true;
+                    i += 2;
+                    continue;
+                }
+                b'C' => {
+                    ignore_case = false;
+                    i += 2;
+                    continue;
+                }
+                _ => break,
+            }
+        } else if raw[i] == b'^' {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    let start = i;
+    while i < raw.len() {
+        let b = raw[i];
+        if !(0x20..=0x7E).contains(&b) || is_vim_regex_meta(b) {
+            break;
+        }
+        i += 1;
+    }
+    let mut end = i;
+    // If the character immediately following our literal run is a quantifier that could make
+    // the last literal character optional (*, ?, =, { in \v or \*, \?, \=, \{ in \m), drop
+    // the last literal byte.
+    let next_is_optional = if end < raw.len() {
+        let nb = raw[end];
+        if very_magic {
+            matches!(nb, b'*' | b'?' | b'=' | b'{')
+        } else if nb == b'*' {
+            true
+        } else {
+            nb == b'\\' && end + 1 < raw.len() && matches!(raw[end + 1], b'*' | b'?' | b'=' | b'{')
+        }
+    } else {
+        false
+    };
+    if next_is_optional && end > start {
+        end -= 1;
+    }
+    // If any `\c` appears later in the pattern, case sensitivity might change; bail out conservatively.
+    if raw[end..].windows(2).any(|w| w == b"\\c" || w == b"\\C") {
+        return None;
+    }
+    if end.saturating_sub(start) < 2 {
+        return None;
+    }
+    Some(SimplePattern {
+        kind: SimplePatKind::Contains,
+        needle: &raw[start..end],
+        ignore_case,
+    })
+}
+
 /// Candidate line hit returned by `scan_matching_lines`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineHit {

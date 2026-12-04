@@ -6342,6 +6342,22 @@ impl SearchFastFilter {
         self.prog == prog
     }
 
+    /// Returns `(needle, ignore_case)` if this filter guarantees a literal ASCII substring
+    /// must appear on any matching line (`WS-R1` parallel regex prefilter).
+    ///
+    /// # Safety
+    /// Caller guarantees `self.prog` (which owns `self.tail`) is still alive.
+    #[inline]
+    pub unsafe fn must_contain_literal(&self) -> Option<(&[u8], bool)> {
+        if !self.tail.is_null() && self.tail_len > 0 {
+            // SAFETY: `self.tail` points to `self.tail_len` live ASCII bytes owned by `self.prog`.
+            let s = unsafe { core::slice::from_raw_parts(self.tail, self.tail_len) };
+            Some((s, self.ic))
+        } else {
+            None
+        }
+    }
+
     /// Returns `false` if `line[col..len]` provably cannot contain a match for `self.prog`.
     ///
     /// # Safety

@@ -950,17 +950,19 @@ unsafe fn write_error_argument(
         *error = reovim_bufwrite_set_err_arg(message, argument);
     }
 }
+#[allow(clippy::too_many_arguments)]
 unsafe fn restore_write_backup(
     h: &WindowHost,
     backup: *mut u8,
     copy: bool,
     destination: *mut u8,
     filename: *mut u8,
+    is_cow_temp: bool,
     new_file: bool,
     end: &mut i32,
 ) {
     unsafe {
-        if !backup.is_null() && destination == filename {
+        if !backup.is_null() && (destination == filename || is_cow_temp) {
             if copy {
                 if !h.file_exists(filename) {
                     eval_retired::vim_rename(backup, filename);
@@ -975,7 +977,7 @@ unsafe fn restore_write_backup(
         if !new_file && !h.file_exists(filename) {
             *end = 0;
         }
-        if destination != filename {
+        if !is_cow_temp && destination != filename {
             crate::allocation::xfree(destination.cast());
         }
     }
@@ -1268,6 +1270,7 @@ unsafe fn buf_write(
                         backup_copy,
                         destination,
                         filename,
+                        false,
                         new_file,
                         &mut end,
                     );
@@ -1340,6 +1343,7 @@ unsafe fn buf_write(
                             backup_copy,
                             destination,
                             filename,
+                            false,
                             new_file,
                             &mut end,
                         );
@@ -1365,6 +1369,7 @@ unsafe fn buf_write(
                         backup_copy,
                         destination,
                         filename,
+                        false,
                         new_file,
                         &mut end,
                     );
@@ -1429,8 +1434,26 @@ unsafe fn buf_write(
                     } else {
                         permissions & 0o777
                     };
+                    let mut cow_fallback_tried = false;
                     loop {
                         descriptor = h.open_file(destination, open_flags, mode);
+                        if descriptor < 0 && cow_temp_cstr.is_some() && !cow_fallback_tried {
+                            use std::os::unix::ffi::OsStrExt;
+                            cow_fallback_tried = true;
+                            let fallback_path = std::env::temp_dir().join(format!(
+                                "rvim_cow_{}_{}",
+                                std::process::id(),
+                                buffer as usize
+                            ));
+                            if let Ok(cs) =
+                                std::ffi::CString::new(fallback_path.as_os_str().as_bytes())
+                            {
+                                destination = cs.as_ptr().cast_mut().cast();
+                                cow_temp_cstr = Some(cs);
+                                cow_copy_back = true;
+                                descriptor = h.open_file(destination, open_flags, mode);
+                            }
+                        }
                         if descriptor >= 0 {
                             break;
                         }
@@ -1507,6 +1530,7 @@ unsafe fn buf_write(
                             backup_copy,
                             destination,
                             filename,
+                            cow_temp_cstr.is_some(),
                             new_file,
                             &mut end,
                         );

@@ -2,6 +2,7 @@
 pub mod buffer;
 pub mod buffer_retired;
 pub mod change;
+pub use reovim_storage::large_file;
 pub use reovim_storage::memfile;
 pub mod memline;
 pub use reovim_storage::parallel_search;

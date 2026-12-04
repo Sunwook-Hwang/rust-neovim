@@ -178,6 +178,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
         super::super::state::reovim_may_trigger_modechanged(
             crate::input::buffer::buffer_hf::state(),
         );
+        crate::input::word_index::prewarm_inactive_buffers(super::buffer(e).cast());
         *(&raw const crate::startup::globals_retired::stop_insert_mode)
             .cast::<bool>()
             .cast_mut() = false;

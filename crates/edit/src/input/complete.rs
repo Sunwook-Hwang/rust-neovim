@@ -2283,6 +2283,23 @@ unsafe fn cpt_has_func_source(h: &CompleteHost) -> bool {
             if matches!(*source, b'o' | b'F') {
                 return true;
             }
+            if *source == b't' {
+                let buf = (*h.current_buffer()).cast::<u8>();
+                let b_tfu = *buf.add(10328).cast::<*const u8>();
+                let g_tfu =
+                    *(&raw const crate::startup::globals_retired::p_tfu).cast::<*const u8>();
+                if (!b_tfu.is_null() && *b_tfu != 0) || (!g_tfu.is_null() && *g_tfu != 0) {
+                    return true;
+                }
+            } else if *source == b's' {
+                let buf = (*h.current_buffer()).cast::<u8>();
+                let b_tsrfu = *buf.add(10904).cast::<*const u8>();
+                let g_tsrfu =
+                    *(&raw const crate::startup::globals_retired::p_tsrfu).cast::<*const u8>();
+                if (!b_tsrfu.is_null() && *b_tsrfu != 0) || (!g_tsrfu.is_null() && *g_tsrfu != 0) {
+                    return true;
+                }
+            }
             while *source != 0 && *source != b',' {
                 if *source == b'\\' && *source.add(1) != 0 {
                     source = source.add(2);

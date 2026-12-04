@@ -127,9 +127,12 @@ unsafe fn fast_search_pair_ascii(
                     while col < len {
                         let b = *text.add(col);
                         if b == s_byte || b == e_byte {
-                            if col + 1 < len && *text.add(col + 1) >= 0x80 {
-                                *cursor() = saved_cursor;
-                                return None;
+                            if col + 1 < len
+                                && *text.add(col + 1) >= 0x80
+                                && funcs_retired::native::utfc_ptr2len(text.add(col)) > 1
+                            {
+                                col += 1;
+                                continue;
                             }
                             let pos = Position {
                                 line: lnum,
@@ -204,9 +207,11 @@ unsafe fn fast_search_pair_ascii(
                         col -= 1;
                         let b = *text.add(col);
                         if b == s_byte || b == e_byte {
-                            if col + 1 < len && *text.add(col + 1) >= 0x80 {
-                                *cursor() = saved_cursor;
-                                return None;
+                            if col + 1 < len
+                                && *text.add(col + 1) >= 0x80
+                                && funcs_retired::native::utfc_ptr2len(text.add(col)) > 1
+                            {
+                                continue;
                             }
                             let pos = Position {
                                 line: lnum,

@@ -30,7 +30,9 @@ fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
         if b == b',' {
             if !cur.is_empty() {
                 let s = std::str::from_utf8(&cur).ok()?;
-                if s.bytes().any(|c| matches!(c, b'*' | b'?' | b'[' | b'{')) {
+                if s.bytes()
+                    .any(|c| matches!(c, b'*' | b'?' | b'[' | b'{' | b'~' | b'$' | b'`'))
+                {
                     return None;
                 }
                 out.push(PathBuf::from(s));
@@ -44,7 +46,9 @@ fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
     }
     if !cur.is_empty() {
         let s = std::str::from_utf8(&cur).ok()?;
-        if s.bytes().any(|c| matches!(c, b'*' | b'?' | b'[' | b'{')) {
+        if s.bytes()
+            .any(|c| matches!(c, b'*' | b'?' | b'[' | b'{' | b'~' | b'$' | b'`'))
+        {
             return None;
         }
         out.push(PathBuf::from(s));
@@ -98,6 +102,9 @@ fn scan_pack_subdir(
         return;
     };
     for pkg in rd.flatten() {
+        if pkg.file_name().to_str().is_none_or(|n| n.starts_with('.')) {
+            continue;
+        }
         scan_rt_dir_into(&pkg.path().join(rt_dir), ignore_case, stems);
     }
 }
@@ -153,6 +160,9 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
         for base in &pp_entries {
             if let Ok(packs) = std::fs::read_dir(base.join("pack")) {
                 for pack in packs.flatten() {
+                    if pack.file_name().to_str().is_none_or(|n| n.starts_with('.')) {
+                        continue;
+                    }
                     let p = pack.path();
                     if flags & START != 0 {
                         scan_pack_subdir(&p, "start", rt_dir, ignore_case, &mut stems);

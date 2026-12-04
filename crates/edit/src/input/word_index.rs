@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, mpsc};
 
 const OFF_B_FNUM: usize = 0;
+const OFF_B_NEXT: usize = 120;
 const OFF_B_CHANGEDTICK: usize = 224;
 const OFF_B_CHARTAB: usize = 5592;
 const MAX_CACHED_BUFFERS: usize = 64;
@@ -829,4 +830,63 @@ where
         cb(idx, &hits);
         true
     })
+}
+
+/// Prewarms the background `rvi-word-index` worker on `InsertEnter` by scheduling ASCII snapshots
+/// of loaded inactive buffers (`>= BG_INDEX_MIN_LINES` lines) with matching `'iskeyword'` tables.
+/// Non-blocking on the main thread so the very first Insert-mode autocomplete keystroke hits the
+/// warm cache instead of falling back to the synchronous scanner.
+pub(crate) fn prewarm_inactive_buffers(curbuf: *mut c_void) {
+    if curbuf.is_null() {
+        return;
+    }
+    let ml = crate::host_tables::memline();
+    // SAFETY: Main-thread read of `curbuf`'s `b_chartab` and the global `firstbuf` intrusive list.
+    unsafe {
+        let cur_ctab = *curbuf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
+        let mut buf = *(&raw const crate::startup::globals_retired::firstbuf).cast::<*mut c_void>();
+        let mut scheduled = 0usize;
+        WORD_CACHE.with_borrow_mut(|cache| {
+            cache.drain_bg();
+            while !buf.is_null() && scheduled < MAX_CACHED_BUFFERS {
+                let next = *buf.byte_add(OFF_B_NEXT).cast::<*mut c_void>();
+                if buf != curbuf && !crate::storage::large_file::is_active(buf) {
+                    let l = crate::storage::memline::lines(buf, &*ml);
+                    if !(*l).file.is_null() && (*l).count >= BG_INDEX_MIN_LINES {
+                        let buf_ctab = *buf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
+                        if buf_ctab == cur_ctab {
+                            let fnum = *buf.byte_add(OFF_B_FNUM).cast::<i32>();
+                            let changedtick = *buf.byte_add(OFF_B_CHANGEDTICK).cast::<i64>();
+                            let line_count = (*l).count;
+                            let key = buf as usize;
+                            let already_warm = cache.by_buf.get(&key).is_some_and(|idx| {
+                                idx.fnum == fnum
+                                    && idx.changedtick == changedtick
+                                    && idx.chartab == cur_ctab
+                                    && idx.line_count == line_count
+                            });
+                            let job_key = (key, fnum, changedtick);
+                            if !already_warm
+                                && !cache.inflight.contains(&job_key)
+                                && let Some(packed_lines) =
+                                    snapshot_ascii_lines(buf, line_count, ml)
+                            {
+                                cache.inflight.insert(job_key);
+                                let _ = bg_sender().send(BgJob {
+                                    key,
+                                    fnum,
+                                    changedtick,
+                                    chartab: cur_ctab,
+                                    line_count,
+                                    packed_lines,
+                                });
+                                scheduled += 1;
+                            }
+                        }
+                    }
+                }
+                buf = next;
+            }
+        });
+    }
 }

@@ -335,18 +335,19 @@ unsafe fn collect(
     arena: *mut Arena,
 ) {
     unsafe {
+        let ml = (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>();
+        if crate::storage::large_file::is_active(b) {
+            memline::reovim_ml_flush(b, false, ml);
+            if crate::storage::large_file::for_each_line_range(b, start, n, |i, s, len| {
+                push_line(state, a, s.cast_mut(), len, idx + i as i32, replace, arena);
+            }) {
+                return;
+            }
+        }
         for i in 0..n {
             let line = start + i as i32;
-            let s = memline::reovim_ml_get_buf(
-                b,
-                line,
-                (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-            );
-            let len = memline::reovim_ml_get_length(
-                b,
-                line,
-                (&raw const reovim_memline_host).cast::<crate::storage::memline::Host>(),
-            ) as usize;
+            let s = memline::reovim_ml_get_buf(b, line, ml);
+            let len = memline::reovim_ml_get_length(b, line, ml) as usize;
             push_line(state, a, s, len, idx + i as i32, replace, arena);
         }
     }

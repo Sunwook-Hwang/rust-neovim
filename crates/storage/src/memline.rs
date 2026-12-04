@@ -263,7 +263,9 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
         n = n.max(1);
         if crate::large_file::is_active(b) {
             if (*l).number != n {
-                reovim_ml_flush(b, false, h);
+                if (*l).flags & (2 | 16) != 0 {
+                    reovim_ml_flush(b, false, h);
+                }
                 let Some((ptr, len_with_nul)) = crate::large_file::get_line(b, n) else {
                     return error_line(b, n, h);
                 };
