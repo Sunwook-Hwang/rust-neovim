@@ -2599,6 +2599,12 @@ pub unsafe fn apply_diag_show_batch(
             }
         }
 
+        // v0.4.1 #20: Custom severities outside 1..=4 (e.g. 0 or 5) still receive default 'U' signs
+        // in Lua; fall back to Lua so they are never silently dropped.
+        if signs.is_some() && items.iter().any(|item| !(1..=4).contains(&item.severity)) {
+            return false;
+        }
+
         // Pre-validate underline entries so a fallback never leaves partial extmarks.
         if let Some(uc) = ul {
             for item in items {

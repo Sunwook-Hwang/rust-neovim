@@ -3347,7 +3347,23 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
                 wrap,
                 skip_cursor,
                 |idx, hits| {
-                    for hit in hits {
+                    for (hit_i, hit) in hits.iter().enumerate() {
+                        if (hit_i & 63) == 63 {
+                            super::os::reovim_line_breakcheck(super::reader::rh_hf::os());
+                            reovim_ins_compl_check_keys(0, false, h);
+                            if (*h.autocomplete() || *h.timeout_option() > 0)
+                                && *h.source_index() >= 0
+                                && !(*h.sources()).is_null()
+                            {
+                                reovim_check_elapsed_time(h);
+                            }
+                            if *h.interrupted()
+                                || *h.completion_interrupted()
+                                || *h.time_expired()
+                            {
+                                break;
+                            }
+                        }
                         let entry = &idx.entries[hit.entry_idx as usize];
                         let wptr = idx.word_ptr(entry).cast_mut();
                         let wlen = entry.len as i32;

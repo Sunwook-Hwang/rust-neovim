@@ -775,6 +775,7 @@ function STHighlighter:on_win(topline, botline)
             end
           end
           if not fast_ok then
+            api.nvim_buf_clear_namespace(self.bufnr, state.namespace, 0, -1)
             current_result.fast_pending = false
             current_result.fast_marked_lines = nil
             if client and current_result.tokens then
@@ -789,6 +790,7 @@ function STHighlighter:on_win(topline, botline)
           end
         else
           -- Fallback to Lua path (e.g. LspTokenUpdate registered after response, or API wrapped).
+          api.nvim_buf_clear_namespace(self.bufnr, state.namespace, 0, -1)
           current_result.fast_pending = false
           current_result.fast_marked_lines = nil
           if client and current_result.tokens then
@@ -1059,6 +1061,14 @@ function M.get_at_pos(bufnr, row, col)
           client.active_request,
           {}
         )
+        local marked_lines = client.current_result.fast_marked_lines
+        if marked_lines then
+          for _, tok in ipairs(highlights) do
+            if marked_lines[tok.line] then
+              tok.marked = true
+            end
+          end
+        end
         client.current_result.highlights = highlights
       end
     end
