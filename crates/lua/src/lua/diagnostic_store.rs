@@ -1,12 +1,15 @@
 //! Native Rust diagnostic store and semantic tokens batch apply bindings (`vim.rvim.*`).
 use super::converter::State;
-use super::diag_async_parse::{ParsedPublishDiag, poll_completed_job, submit_parse_job};
+use super::diag_async_parse::{
+    ParsedJsonDoc, ParsedJsonVal, ParsedPublishDiag, poll_completed_job, poll_completed_json_job,
+    submit_json_parse_job, submit_parse_job,
+};
 use crate::ffi::luajit::{
     lua_checkstack, lua_createtable, lua_getfield, lua_getmetatable, lua_gettop, lua_next,
     lua_objlen, lua_pcall, lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlstring,
-    lua_pushnil, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset, lua_rawseti,
-    lua_setfield, lua_setmetatable, lua_settop, lua_toboolean, lua_tointeger, lua_tolstring,
-    lua_tonumber, lua_type, luaL_error, luaL_ref, luaL_unref,
+    lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset,
+    lua_rawseti, lua_setfield, lua_setmetatable, lua_settop, lua_toboolean, lua_tointeger,
+    lua_tolstring, lua_tonumber, lua_type, luaL_error, luaL_ref, luaL_unref,
 };
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
 use reovim_ui::api::extmark::{
@@ -423,6 +426,11 @@ pub(super) unsafe fn register(state: *mut State) {
             (c"diag_poll_parsed", diag_poll_parsed),
             (c"diag_commit_parsed", diag_commit_parsed),
             (c"diag_drop_parsed", diag_drop_parsed),
+            (c"lsp_parse_json_async", lsp_parse_json_async),
+            (c"lsp_poll_json", lsp_poll_json),
+            (c"lsp_take_parsed_json", lsp_take_parsed_json),
+            (c"lsp_drop_parsed_json", lsp_drop_parsed_json),
+            (c"fuzzy_score_lsp_items", fuzzy_score_lsp_items),
         ];
         for &(name, func) in funcs {
             lua_pushcclosure(state, func, 0);
@@ -3233,6 +3241,293 @@ unsafe extern "C-unwind" fn diag_commit_parsed(state: *mut State) -> i32 {
 
         lua_pushboolean(state, 1);
         lua_pushboolean(state, i32::from(extmarks_placed));
+        2
+    }
+}
+
+thread_local! {
+    static READY_JSON: RefCell<HashMap<u64, ParsedJsonDoc>> = RefCell::new(HashMap::new());
+}
+
+/// `vim.rvim.lsp_parse_json_async(body: string, async_handle: uv_async) -> job_id: integer`
+unsafe extern "C-unwind" fn lsp_parse_json_async(state: *mut State) -> i32 {
+    unsafe {
+        if lua_type(state, 1) != LUA_TSTRING {
+            lua_pushnil(state);
+            return 1;
+        }
+        let body = lua_bytes(state, 1).to_vec();
+        let async_raw = if lua_type(state, 2) == LUA_TUSERDATA {
+            super::luv::raw_async_handle(state, 2)
+        } else {
+            std::ptr::null_mut()
+        };
+        let job_id = submit_json_parse_job(body, async_raw);
+        lua_pushinteger(state, job_id as isize);
+        1
+    }
+}
+
+/// `vim.rvim.lsp_poll_json() -> (job_id, ok)` or `nil` when empty.
+unsafe extern "C-unwind" fn lsp_poll_json(state: *mut State) -> i32 {
+    unsafe {
+        let Some(done) = poll_completed_json_job() else {
+            return 0;
+        };
+        let job_id = done.job_id;
+        let ok = if let Some(parsed) = done.parsed {
+            READY_JSON.with(|cell| {
+                cell.borrow_mut().insert(job_id, parsed);
+            });
+            true
+        } else {
+            false
+        };
+        lua_pushinteger(state, job_id as isize);
+        lua_pushboolean(state, i32::from(ok));
+        2
+    }
+}
+
+/// `vim.rvim.lsp_drop_parsed_json(job_id)`
+unsafe extern "C-unwind" fn lsp_drop_parsed_json(state: *mut State) -> i32 {
+    unsafe {
+        if lua_type(state, 1) == LUA_TNUMBER {
+            let job_id = lua_tointeger(state, 1) as u64;
+            READY_JSON.with(|cell| {
+                cell.borrow_mut().remove(&job_id);
+            });
+        }
+        0
+    }
+}
+
+unsafe fn push_parsed_json_val<'a>(
+    state: *mut State,
+    val: &ParsedJsonVal,
+    arena: &'a [u8],
+    vim_nil_slot: i32,
+    key_cache: &mut HashMap<&'a [u8], i32>,
+    key_cache_tbl: i32,
+) {
+    unsafe {
+        match val {
+            ParsedJsonVal::Null => {
+                lua_pushvalue(state, vim_nil_slot);
+            }
+            ParsedJsonVal::Bool(b) => {
+                lua_pushboolean(state, i32::from(*b));
+            }
+            ParsedJsonVal::Int(iv) => {
+                lua_pushnumber(state, *iv as f64);
+            }
+            ParsedJsonVal::Float(fv) => {
+                lua_pushnumber(state, *fv);
+            }
+            ParsedJsonVal::Str(sp) => {
+                let s = sp.as_slice(arena);
+                lua_pushlstring(state, s.as_ptr(), s.len());
+            }
+            ParsedJsonVal::Array(arr) => {
+                lua_checkstack(state, 6);
+                lua_createtable(state, arr.len().min(i32::MAX as usize) as i32, 0);
+                let tbl = lua_gettop(state);
+                for (i, item) in arr.iter().enumerate() {
+                    push_parsed_json_val(
+                        state,
+                        item,
+                        arena,
+                        vim_nil_slot,
+                        key_cache,
+                        key_cache_tbl,
+                    );
+                    lua_rawseti(state, tbl, (i + 1) as i32);
+                }
+            }
+            ParsedJsonVal::Object(pairs) => {
+                lua_checkstack(state, 6);
+                lua_createtable(state, 0, pairs.len().min(i32::MAX as usize) as i32);
+                let tbl = lua_gettop(state);
+                for (ksp, v) in pairs {
+                    let kb = ksp.as_slice(arena);
+                    if let Some(&slot_id) = key_cache.get(kb) {
+                        lua_rawgeti(state, key_cache_tbl, slot_id);
+                    } else if key_cache.len() < 128 {
+                        let slot_id = (key_cache.len() + 1) as i32;
+                        lua_pushlstring(state, kb.as_ptr(), kb.len());
+                        lua_pushvalue(state, -1);
+                        lua_rawseti(state, key_cache_tbl, slot_id);
+                        key_cache.insert(kb, slot_id);
+                    } else {
+                        lua_pushlstring(state, kb.as_ptr(), kb.len());
+                    }
+                    push_parsed_json_val(state, v, arena, vim_nil_slot, key_cache, key_cache_tbl);
+                    lua_rawset(state, tbl);
+                }
+            }
+        }
+    }
+}
+
+/// `vim.rvim.lsp_take_parsed_json(job_id) -> value | nil`
+unsafe extern "C-unwind" fn lsp_take_parsed_json(state: *mut State) -> i32 {
+    unsafe {
+        if lua_type(state, 1) != LUA_TNUMBER {
+            lua_pushnil(state);
+            return 1;
+        }
+        let job_id = lua_tointeger(state, 1) as u64;
+        let Some(doc) = READY_JSON.with(|cell| cell.borrow_mut().remove(&job_id)) else {
+            lua_pushnil(state);
+            return 1;
+        };
+        lua_checkstack(state, 12);
+        lua_getfield(state, -10002, c"vim".as_ptr().cast());
+        if lua_type(state, -1) == LUA_TTABLE {
+            lua_getfield(state, -1, c"NIL".as_ptr().cast());
+            crate::ffi::luajit::lua_remove(state, -2);
+        } else {
+            lua_settop(state, -2);
+            lua_pushnil(state);
+        }
+        let vim_nil_slot = lua_gettop(state);
+        lua_createtable(state, 64, 0);
+        let key_cache_tbl = lua_gettop(state);
+        let mut key_cache: HashMap<&[u8], i32> = HashMap::with_capacity(64);
+        push_parsed_json_val(
+            state,
+            &doc.root,
+            &doc.arena,
+            vim_nil_slot,
+            &mut key_cache,
+            key_cache_tbl,
+        );
+        // Remove helper slots beneath the returned value.
+        crate::ffi::luajit::lua_remove(state, key_cache_tbl);
+        crate::ffi::luajit::lua_remove(state, vim_nil_slot);
+        1
+    }
+}
+
+/// `vim.rvim.fuzzy_score_lsp_items(items: table, prefix: string) -> (indices, scores)?`
+///
+/// Batch fuzzy-scores LSP `CompletionItem` tables in Rust using `reovim_upcall_l4d_fuzzy_match_str`
+/// (exact same scorer as `vim.fn.matchfuzzypos({ value }, prefix)[3][1]` when `prefix` has no
+/// ASCII whitespace). Returns `nil` to fall back to Lua when `prefix` contains whitespace or NUL.
+unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
+    unsafe {
+        if lua_type(state, 1) != LUA_TTABLE || lua_type(state, 2) != LUA_TSTRING {
+            lua_pushnil(state);
+            return 1;
+        }
+        let mut plen: usize = 0;
+        let pptr = lua_tolstring(state, 2, &mut plen);
+        if pptr.is_null() || plen == 0 {
+            lua_pushnil(state);
+            return 1;
+        }
+        let pslice = slice::from_raw_parts(pptr, plen);
+        if pslice.iter().any(|&b| b == 0 || b.is_ascii_whitespace()) {
+            lua_pushnil(state);
+            return 1;
+        }
+
+        let n = lua_objlen(state, 1);
+        lua_checkstack(state, 16);
+        lua_pushlstring(state, b"filterText".as_ptr(), 10);
+        let k_filter = lua_gettop(state);
+        lua_pushlstring(state, b"textEdit".as_ptr(), 8);
+        let k_textedit = lua_gettop(state);
+        lua_pushlstring(state, b"newText".as_ptr(), 7);
+        let k_newtext = lua_gettop(state);
+        lua_pushlstring(state, b"label".as_ptr(), 5);
+        let k_label = lua_gettop(state);
+
+        let mut matched_idx: Vec<i32> = Vec::with_capacity(n.min(256));
+        let mut matched_score: Vec<Option<i32>> = Vec::with_capacity(n.min(256));
+
+        for i in 1..=n {
+            lua_rawgeti(state, 1, i as i32);
+            if lua_type(state, -1) != LUA_TTABLE {
+                lua_settop(state, k_label);
+                continue;
+            }
+            let item_slot = lua_gettop(state);
+
+            // 1) filterText
+            lua_pushvalue(state, k_filter);
+            lua_rawget(state, item_slot);
+            if lua_type(state, -1) == LUA_TSTRING {
+                let mut vlen: usize = 0;
+                let vptr = lua_tolstring(state, -1, &mut vlen);
+                if !vptr.is_null() && !slice::from_raw_parts(vptr, vlen).contains(&0) {
+                    let score = reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
+                        vptr.cast_mut(),
+                        pptr,
+                    );
+                    if score != i32::MIN {
+                        matched_idx.push(i as i32);
+                        matched_score.push(Some(score));
+                    }
+                }
+                lua_settop(state, k_label);
+                continue;
+            }
+            lua_settop(state, item_slot);
+
+            // 2) textEdit without newText -> server took care of filtering
+            lua_pushvalue(state, k_textedit);
+            lua_rawget(state, item_slot);
+            if lua_type(state, -1) == LUA_TTABLE {
+                lua_pushvalue(state, k_newtext);
+                lua_rawget(state, -2);
+                let no_new_text = lua_type(state, -1) == LUA_TNIL
+                    || (lua_type(state, -1) == LUA_TBOOLEAN && lua_toboolean(state, -1) == 0);
+                if no_new_text {
+                    matched_idx.push(i as i32);
+                    matched_score.push(None);
+                    lua_settop(state, k_label);
+                    continue;
+                }
+            }
+            lua_settop(state, item_slot);
+
+            // 3) label
+            lua_pushvalue(state, k_label);
+            lua_rawget(state, item_slot);
+            if lua_type(state, -1) == LUA_TSTRING {
+                let mut vlen: usize = 0;
+                let vptr = lua_tolstring(state, -1, &mut vlen);
+                if !vptr.is_null() && !slice::from_raw_parts(vptr, vlen).contains(&0) {
+                    let score = reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
+                        vptr.cast_mut(),
+                        pptr,
+                    );
+                    if score != i32::MIN {
+                        matched_idx.push(i as i32);
+                        matched_score.push(Some(score));
+                    }
+                }
+            }
+            lua_settop(state, k_label);
+        }
+
+        let m = matched_idx.len();
+        lua_createtable(state, m.min(i32::MAX as usize) as i32, 0);
+        let idx_tbl = lua_gettop(state);
+        lua_createtable(state, m.min(i32::MAX as usize) as i32, 0);
+        let score_tbl = lua_gettop(state);
+        for (k, (&idx_val, &sc_opt)) in matched_idx.iter().zip(matched_score.iter()).enumerate() {
+            let pos = (k + 1) as i32;
+            lua_pushinteger(state, idx_val as isize);
+            lua_rawseti(state, idx_tbl, pos);
+            if let Some(sc) = sc_opt {
+                lua_pushinteger(state, sc as isize);
+            } else {
+                lua_pushboolean(state, 0);
+            }
+            lua_rawseti(state, score_tbl, pos);
+        }
         2
     }
 }

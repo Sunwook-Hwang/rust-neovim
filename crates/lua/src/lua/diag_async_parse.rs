@@ -35,38 +35,82 @@ pub(super) struct ParsedPublishDiag {
     pub(super) arena: Vec<u8>,
 }
 
+pub(super) enum ParsedJsonVal {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(StrSpan),
+    Array(Vec<ParsedJsonVal>),
+    Object(Vec<(StrSpan, ParsedJsonVal)>),
+}
+
+pub(super) struct ParsedJsonDoc {
+    pub(super) root: ParsedJsonVal,
+    pub(super) arena: Vec<u8>,
+}
+
 pub(super) struct CompletedJob {
     pub(super) job_id: u64,
     pub(super) parsed: Option<ParsedPublishDiag>,
 }
 
+pub(super) struct CompletedJsonJob {
+    pub(super) job_id: u64,
+    pub(super) parsed: Option<ParsedJsonDoc>,
+}
+
+enum ParseJobKind {
+    PublishDiag,
+    GenericJson,
+}
+
 struct ParseJob {
     job_id: u64,
+    kind: ParseJobKind,
     body: Vec<u8>,
     async_raw: usize,
 }
 
 static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
 static COMPLETED: OnceLock<Mutex<VecDeque<CompletedJob>>> = OnceLock::new();
+static COMPLETED_JSON: OnceLock<Mutex<VecDeque<CompletedJsonJob>>> = OnceLock::new();
 static WORKER_TX: OnceLock<mpsc::Sender<ParseJob>> = OnceLock::new();
 
 fn completed_queue() -> &'static Mutex<VecDeque<CompletedJob>> {
     COMPLETED.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
+fn completed_json_queue() -> &'static Mutex<VecDeque<CompletedJsonJob>> {
+    COMPLETED_JSON.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
 fn worker_tx() -> &'static mpsc::Sender<ParseJob> {
     WORKER_TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<ParseJob>();
         let _ = thread::Builder::new()
-            .name("rvim-diag-json".to_owned())
+            .name("rvim-lsp-json".to_owned())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    let parsed = parse_publish_diagnostics(&job.body).ok();
-                    if let Ok(mut q) = completed_queue().lock() {
-                        q.push_back(CompletedJob {
-                            job_id: job.job_id,
-                            parsed,
-                        });
+                    match job.kind {
+                        ParseJobKind::PublishDiag => {
+                            let parsed = parse_publish_diagnostics(&job.body).ok();
+                            if let Ok(mut q) = completed_queue().lock() {
+                                q.push_back(CompletedJob {
+                                    job_id: job.job_id,
+                                    parsed,
+                                });
+                            }
+                        }
+                        ParseJobKind::GenericJson => {
+                            let parsed = parse_generic_json(&job.body).ok();
+                            if let Ok(mut q) = completed_json_queue().lock() {
+                                q.push_back(CompletedJsonJob {
+                                    job_id: job.job_id,
+                                    parsed,
+                                });
+                            }
+                        }
                     }
                     if job.async_raw != 0 {
                         // SAFETY: `async_raw` is a module-level `uv_async_t` kept alive
@@ -85,6 +129,18 @@ pub(super) fn submit_parse_job(body: Vec<u8>, async_raw: *mut c_void) -> u64 {
     let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
     let _ = worker_tx().send(ParseJob {
         job_id,
+        kind: ParseJobKind::PublishDiag,
+        body,
+        async_raw: async_raw as usize,
+    });
+    job_id
+}
+
+pub(super) fn submit_json_parse_job(body: Vec<u8>, async_raw: *mut c_void) -> u64 {
+    let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    let _ = worker_tx().send(ParseJob {
+        job_id,
+        kind: ParseJobKind::GenericJson,
         body,
         async_raw: async_raw as usize,
     });
@@ -93,6 +149,10 @@ pub(super) fn submit_parse_job(body: Vec<u8>, async_raw: *mut c_void) -> u64 {
 
 pub(super) fn poll_completed_job() -> Option<CompletedJob> {
     completed_queue().lock().ok()?.pop_front()
+}
+
+pub(super) fn poll_completed_json_job() -> Option<CompletedJsonJob> {
+    completed_json_queue().lock().ok()?.pop_front()
 }
 
 struct JsonScanner<'a> {
@@ -522,4 +582,163 @@ pub(super) fn parse_publish_diagnostics(body: &[u8]) -> Result<ParsedPublishDiag
     }
     let uri = uri.ok_or(())?;
     Ok(ParsedPublishDiag { uri, items, arena })
+}
+
+const MAX_JSON_DEPTH: usize = 64;
+
+impl<'a> JsonScanner<'a> {
+    fn parse_number_val(&mut self) -> Result<ParsedJsonVal, ()> {
+        self.skip_ws();
+        let start = self.pos;
+        if self.pos < self.bytes.len() && self.bytes[self.pos] == b'-' {
+            self.pos += 1;
+        }
+        let digits_start = self.pos;
+        if self.pos < self.bytes.len() && self.bytes[self.pos] == b'0' {
+            self.pos += 1;
+        } else {
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+        }
+        if self.pos == digits_start {
+            return Err(());
+        }
+        let mut is_float = false;
+        if self.pos < self.bytes.len() && self.bytes[self.pos] == b'.' {
+            is_float = true;
+            self.pos += 1;
+            let frac_start = self.pos;
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+            if self.pos == frac_start {
+                return Err(());
+            }
+        }
+        if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'e' | b'E') {
+            is_float = true;
+            self.pos += 1;
+            if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'+' | b'-') {
+                self.pos += 1;
+            }
+            let exp_start = self.pos;
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return Err(());
+            }
+        }
+        let slice = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| ())?;
+        if !is_float && let Ok(iv) = slice.parse::<i64>() {
+            return Ok(ParsedJsonVal::Int(iv));
+        }
+        let fv = slice.parse::<f64>().map_err(|_| ())?;
+        if !fv.is_finite() {
+            return Err(());
+        }
+        Ok(ParsedJsonVal::Float(fv))
+    }
+
+    fn parse_any_val(
+        &mut self,
+        arena: &mut Vec<u8>,
+        scratch: &mut Vec<u8>,
+        depth: usize,
+    ) -> Result<ParsedJsonVal, ()> {
+        if depth > MAX_JSON_DEPTH {
+            return Err(());
+        }
+        match self.peek().ok_or(())? {
+            b'"' => {
+                scratch.clear();
+                self.parse_string_into(scratch)?;
+                Ok(ParsedJsonVal::Str(arena_push(arena, scratch)))
+            }
+            b'{' => {
+                self.pos += 1;
+                let mut pairs = Vec::new();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return Ok(ParsedJsonVal::Object(pairs));
+                }
+                loop {
+                    scratch.clear();
+                    self.parse_string_into(scratch)?;
+                    let key_span = arena_push(arena, scratch);
+                    self.expect_byte(b':')?;
+                    let val = self.parse_any_val(arena, scratch, depth + 1)?;
+                    pairs.push((key_span, val));
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b'}') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        _ => return Err(()),
+                    }
+                }
+                Ok(ParsedJsonVal::Object(pairs))
+            }
+            b'[' => {
+                self.pos += 1;
+                let mut arr = Vec::new();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return Ok(ParsedJsonVal::Array(arr));
+                }
+                loop {
+                    let val = self.parse_any_val(arena, scratch, depth + 1)?;
+                    arr.push(val);
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b']') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        _ => return Err(()),
+                    }
+                }
+                Ok(ParsedJsonVal::Array(arr))
+            }
+            b't' => {
+                if self.bytes.get(self.pos..self.pos + 4) == Some(b"true") {
+                    self.pos += 4;
+                    Ok(ParsedJsonVal::Bool(true))
+                } else {
+                    Err(())
+                }
+            }
+            b'f' => {
+                if self.bytes.get(self.pos..self.pos + 5) == Some(b"false") {
+                    self.pos += 5;
+                    Ok(ParsedJsonVal::Bool(false))
+                } else {
+                    Err(())
+                }
+            }
+            b'n' => {
+                if self.bytes.get(self.pos..self.pos + 4) == Some(b"null") {
+                    self.pos += 4;
+                    Ok(ParsedJsonVal::Null)
+                } else {
+                    Err(())
+                }
+            }
+            b'-' | b'0'..=b'9' => self.parse_number_val(),
+            _ => Err(()),
+        }
+    }
+}
+
+fn parse_generic_json(body: &[u8]) -> Result<ParsedJsonDoc, ()> {
+    let mut sc = JsonScanner::new(body);
+    let mut arena = Vec::with_capacity(body.len() / 2);
+    let mut scratch = Vec::with_capacity(256);
+    let root = sc.parse_any_val(&mut arena, &mut scratch, 0)?;
+    if sc.peek().is_some() {
+        return Err(());
+    }
+    Ok(ParsedJsonDoc { root, arena })
 }

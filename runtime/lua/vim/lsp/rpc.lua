@@ -48,6 +48,43 @@ local function drain_parsed_publish_jobs()
       rvim_diag.diag_drop_parsed(job_id)
     end
   end
+  if rvim_diag.lsp_poll_json then
+    while true do
+      local job_id, ok = rvim_diag.lsp_poll_json()
+      if not job_id then
+        break
+      end
+      local entry = async_pending_jobs[job_id]
+      async_pending_jobs[job_id] = nil
+      if entry then
+        local client = entry.client
+        client.pending_async = math.max(0, (client.pending_async or 1) - 1)
+        local handled = false
+        if ok and rvim_diag.lsp_take_parsed_json then
+          local decoded = rvim_diag.lsp_take_parsed_json(job_id)
+          if decoded ~= nil then
+            client:_handle_decoded(decoded)
+            handled = true
+          end
+        end
+        if not handled then
+          if ok and rvim_diag.lsp_drop_parsed_json then
+            rvim_diag.lsp_drop_parsed_json(job_id)
+          end
+          client:_handle_body_sync(entry.body)
+        end
+        if client.pending_async == 0 and client.deferred_bodies and #client.deferred_bodies > 0 then
+          local q = client.deferred_bodies
+          client.deferred_bodies = {}
+          for i = 1, #q do
+            client:handle_body(q[i])
+          end
+        end
+      elseif ok and rvim_diag.lsp_drop_parsed_json then
+        rvim_diag.lsp_drop_parsed_json(job_id)
+      end
+    end
+  end
 end
 
 local function get_async_wake()
@@ -434,19 +471,32 @@ function Client:handle_body(body)
   if
     #body >= ASYNC_PUBLISH_MIN_BYTES
     and rvim_diag
-    and rvim_diag.diag_parse_publish_async
     and vim.json.decode == orig_json_decode
-    and self.dispatchers._on_parsed_publish_diagnostics
     and log.get_level() > log.levels.DEBUG
-    and body:find('"textDocument/publishDiagnostics"', 1, true)
   then
-    local wake = get_async_wake()
-    if wake then
-      local job_id = rvim_diag.diag_parse_publish_async(body, wake)
-      if job_id then
-        self.pending_async = (self.pending_async or 0) + 1
-        async_pending_jobs[job_id] = { client = self, body = body }
-        return
+    if
+      rvim_diag.diag_parse_publish_async
+      and self.dispatchers._on_parsed_publish_diagnostics
+      and body:find('"textDocument/publishDiagnostics"', 1, true)
+    then
+      local wake = get_async_wake()
+      if wake then
+        local job_id = rvim_diag.diag_parse_publish_async(body, wake)
+        if job_id then
+          self.pending_async = (self.pending_async or 0) + 1
+          async_pending_jobs[job_id] = { client = self, body = body }
+          return
+        end
+      end
+    elseif rvim_diag.lsp_parse_json_async then
+      local wake = get_async_wake()
+      if wake then
+        local job_id = rvim_diag.lsp_parse_json_async(body, wake)
+        if job_id then
+          self.pending_async = (self.pending_async or 0) + 1
+          async_pending_jobs[job_id] = { client = self, body = body }
+          return
+        end
       end
     end
   end
@@ -461,6 +511,12 @@ function Client:_handle_body_sync(body)
     self:on_error(M.client_errors.INVALID_SERVER_JSON, decoded)
     return
   end
+  self:_handle_decoded(decoded)
+end
+
+--- @private
+--- @param decoded any
+function Client:_handle_decoded(decoded)
   log.debug('rpc.receive', decoded)
 
   if type(decoded) ~= 'table' then
