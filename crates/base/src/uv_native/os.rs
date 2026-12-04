@@ -719,18 +719,23 @@ pub unsafe fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32 {
         }
         #[cfg(target_os = "linux")]
         {
-            // libuv writes directly into the caller's storage and reserves one byte for NUL.
-            let path_len = if cap > 1 {
-                let n = readlink(c"/proc/self/exe".as_ptr(), buf.cast(), cap - 1);
-                if n < 0 {
-                    return last_errno();
-                }
-                n as usize
-            } else {
-                0
-            };
-            *buf.add(path_len) = 0;
-            *size = path_len;
+            if cap == 1 {
+                *buf = 0;
+                *size = 0;
+                return 0;
+            }
+            // Some emulators report the full /proc/self/exe length even for a short buffer.
+            const PATH_CAPACITY: usize = 4096;
+            let mut scratch = MaybeUninit::<[u8; PATH_CAPACITY]>::uninit();
+            let path = scratch.as_mut_ptr().cast::<u8>();
+            let n = readlink(c"/proc/self/exe".as_ptr(), path.cast(), PATH_CAPACITY - 1);
+            if n < 0 {
+                return last_errno();
+            }
+            let copy_len = (n as usize).min(PATH_CAPACITY - 1).min(cap - 1);
+            ptr::copy_nonoverlapping(path, buf, copy_len);
+            *buf.add(copy_len) = 0;
+            *size = copy_len;
             0
         }
         #[cfg(target_os = "macos")]
