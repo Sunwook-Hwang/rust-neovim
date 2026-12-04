@@ -289,6 +289,8 @@ unsafe fn snapshot_buffer_text(buffer: *mut c_void) -> Vec<u8> {
 
 /// `vim.rvim.ts_parse_async_start(parser, old_tree, bufnr, bytes, async_handle) -> job_id | nil`
 unsafe extern "C-unwind" fn ts_parse_async_start(state: *mut State) -> i32 {
+    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`; parser/tree
+    // userdata and buffer handle are validated before dereferencing.
     unsafe {
         let p = reovim_ts_parser_check(state, 1);
         let lang = ts_parser_language(p);
@@ -362,6 +364,7 @@ unsafe extern "C-unwind" fn ts_parse_async_start(state: *mut State) -> i32 {
 
 /// `vim.rvim.ts_parse_async_cancel(job_id)`
 unsafe extern "C-unwind" fn ts_parse_async_cancel(state: *mut State) -> i32 {
+    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`.
     unsafe {
         if lua_type(state, 1) == LUA_TNIL {
             return 0;
@@ -384,6 +387,8 @@ unsafe extern "C-unwind" fn ts_parse_async_cancel(state: *mut State) -> i32 {
 ///
 /// `status == 0`: still running; `status == -1`: cancelled/failed; `status == 1`: ready.
 unsafe extern "C-unwind" fn ts_parse_async_take(state: *mut State) -> i32 {
+    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`; any taken
+    // `TSTree*` and `Range*` are exclusively owned and transferred or freed once.
     unsafe {
         if lua_type(state, 1) == LUA_TNIL {
             lua_pushinteger(state, -1);
@@ -427,6 +432,7 @@ unsafe extern "C-unwind" fn ts_parse_async_take(state: *mut State) -> i32 {
 
 /// `vim.rvim.ts_parse_async_pending_count() -> integer`
 unsafe extern "C-unwind" fn ts_parse_async_pending_count(state: *mut State) -> i32 {
+    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`.
     unsafe {
         let inflight = IN_FLIGHT.with_borrow(|m| m.len());
         let ready = ready_map().lock().map(|m| m.len()).unwrap_or(0);
@@ -437,6 +443,7 @@ unsafe extern "C-unwind" fn ts_parse_async_pending_count(state: *mut State) -> i
 
 /// Registers `vim.rvim.ts_parse_async_*` onto the `vim.rvim` table at the top of the Lua stack.
 pub(crate) unsafe fn register_lua(state: *mut State) {
+    // SAFETY: Caller has the `vim.rvim` table on top of a valid main-thread `lua_State*`.
     unsafe {
         lua_pushcclosure(state, ts_parse_async_start, 0);
         lua_setfield(state, -2, c"ts_parse_async_start".as_ptr().cast());
