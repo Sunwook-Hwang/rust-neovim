@@ -731,4 +731,6 @@ for k, fn in pairs(M) do
   end
 end
 
+M._orig_publish_diagnostics = M['textDocument/publishDiagnostics']
+
 return M

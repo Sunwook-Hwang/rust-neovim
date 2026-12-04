@@ -603,4 +603,6 @@ function M._workspace_diagnostics(opts)
   end
 end
 
+M._orig_on_publish_diagnostics = M.on_publish_diagnostics
+
 return M

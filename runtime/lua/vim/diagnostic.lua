@@ -3025,7 +3025,38 @@ local CHUNK_VIEWPORT_MARGIN = 50
 local CHUNK_SLICE_BUDGET_NS = 3000000
 local CHUNK_BATCH_LINES = 64
 
-local orig_builtin_handlers ---@type table<string, table>?
+local orig_ul_tbl = M.handlers.underline
+local orig_ul_show = orig_ul_tbl.show
+local orig_ul_hide = orig_ul_tbl.hide
+local orig_signs_tbl = M.handlers.signs
+local orig_signs_show = orig_signs_tbl.show
+local orig_signs_hide = orig_signs_tbl.hide
+local orig_vtext_tbl = M.handlers.virtual_text
+local orig_vtext_show = orig_vtext_tbl.show
+local orig_vtext_hide = orig_vtext_tbl.hide
+
+local function is_orig_ul_handler(h)
+  return h == orig_ul_tbl and h.show == orig_ul_show and h.hide == orig_ul_hide
+end
+
+local function is_orig_signs_handler(h)
+  return h == orig_signs_tbl and h.show == orig_signs_show and h.hide == orig_signs_hide
+end
+
+local function is_orig_vtext_handler(h)
+  return h == orig_vtext_tbl and h.show == orig_vtext_show and h.hide == orig_vtext_hide
+end
+
+local function is_orig_builtin_handler(name, h)
+  if name == 'underline' then
+    return is_orig_ul_handler(h)
+  elseif name == 'signs' then
+    return is_orig_signs_handler(h)
+  elseif name == 'virtual_text' then
+    return is_orig_vtext_handler(h)
+  end
+  return false
+end
 local show_gen = {} ---@type table<integer, table<integer, integer>>
 local pending_chunk_show = {} ---@type table<integer, table<integer, table>>
 local pending_rust_show = {} ---@type table<integer, table<integer, table>>
@@ -3105,7 +3136,7 @@ local function severity_mask_for_filter(sev_opt)
   local pred = severity_predicate(sev_opt)
   local mask = 0
   for sev = 1, 4 do
-    if pred(sev) then
+    if pred({ severity = sev }) then
       mask = bit.bor(mask, bit.lshift(1, sev))
     end
   end
@@ -3543,14 +3574,6 @@ function M.show(namespace, bufnr, diagnostics, opts)
     end
   end
 
-  if not orig_builtin_handlers then
-    orig_builtin_handlers = {
-      signs = M.handlers.signs,
-      underline = M.handlers.underline,
-      virtual_text = M.handlers.virtual_text,
-    }
-  end
-
   local rust_handled = nil
   local did_hide = false
   if
@@ -3562,12 +3585,8 @@ function M.show(namespace, bufnr, diagnostics, opts)
     and api.nvim_buf_get_lines == orig_get_lines
     and vim.hl.range == orig_hl_range
   then
-    local want_ul = opts_res.underline
-      and M.handlers.underline
-      and M.handlers.underline == orig_builtin_handlers.underline
-    local want_signs = opts_res.signs
-      and M.handlers.signs
-      and M.handlers.signs == orig_builtin_handlers.signs
+    local want_ul = opts_res.underline and is_orig_ul_handler(M.handlers.underline)
+    local want_signs = opts_res.signs and is_orig_signs_handler(M.handlers.signs)
     if want_ul or want_signs then
       local has_other = false
       for handler_name, handler in pairs(M.handlers) do
@@ -3690,7 +3709,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
     if handler.show and opts_res[handler_name] and not (rust_handled and rust_handled[handler_name]) then
       if
         can_chunk
-        and orig_builtin_handlers[handler_name] == handler
+        and is_orig_builtin_handler(handler_name, handler)
         and not (
           handler_name == 'virtual_text'
           and type(opts_res.virtual_text) == 'table'

@@ -4,8 +4,6 @@ local lsp = vim.lsp
 local log = lsp.log
 local changetracking = lsp._changetracking
 local validate = vim.validate
-local orig_publish_diag_handler
-local orig_on_publish_diagnostics
 
 --- Tracks all clients initialized.
 ---@type table<integer,vim.lsp.Client>
@@ -475,14 +473,10 @@ function Client.create(config)
       if self:is_stopped() then
         return true
       end
-      if not orig_publish_diag_handler then
-        orig_publish_diag_handler = lsp.handlers['textDocument/publishDiagnostics']
-        orig_on_publish_diagnostics = lsp.diagnostic.on_publish_diagnostics
-      end
       if
         self.handlers['textDocument/publishDiagnostics'] ~= nil
-        or lsp.handlers['textDocument/publishDiagnostics'] ~= orig_publish_diag_handler
-        or lsp.diagnostic.on_publish_diagnostics ~= orig_on_publish_diagnostics
+        or lsp.handlers['textDocument/publishDiagnostics'] ~= lsp.handlers._orig_publish_diagnostics
+        or lsp.diagnostic.on_publish_diagnostics ~= lsp.diagnostic._orig_on_publish_diagnostics
       then
         return false
       end
