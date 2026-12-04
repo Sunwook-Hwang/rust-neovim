@@ -3271,10 +3271,6 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
             true
         };
         if leader_eligible {
-            let leader_chars = leader_slice
-                .iter()
-                .filter(|&&b| (b & 0xC0) != 0x80)
-                .count();
             let min_word_len = if fuzzy_collect {
                 1
             } else if leader_slice.len() <= 1 {
@@ -3282,12 +3278,10 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
             } else {
                 leader_slice.len()
             };
-            let min_word_chars = if fuzzy_collect {
-                1
-            } else if leader_chars <= 1 {
+            let min_word_chars = if !fuzzy_collect && leader_slice.len() <= 1 {
                 2
             } else {
-                leader_chars
+                1
             };
             let wrap = *h.wrap_scan() != 0;
             let nearest = (*h.autocomplete() || completion_flags(h) & h.nearest() != 0)

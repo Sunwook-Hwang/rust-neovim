@@ -187,6 +187,7 @@ fn fnv64(bytes: &[u8]) -> u64 {
 /// `memline` `DataBlock`s directly.
 unsafe fn build_index(
     buf: *mut c_void,
+    curbuf: *mut c_void,
     fnum: i32,
     changedtick: i64,
     chartab: [u64; 4],
@@ -331,7 +332,7 @@ unsafe fn build_index(
                             } else if crate::value::expression::text::reovim_vim_iswordp_buf(
                                 text_host,
                                 line_ptr.add(i),
-                                buf,
+                                curbuf,
                             ) {
                                 let clen = utf8_char_len(&line[i..]);
                                 i += clen;
@@ -343,7 +344,7 @@ unsafe fn build_index(
                     } else if crate::value::expression::text::reovim_vim_iswordp_buf(
                         text_host,
                         line_ptr.add(i),
-                        buf,
+                        curbuf,
                     ) {
                         let w_start = i;
                         i += utf8_char_len(&line[i..]);
@@ -358,7 +359,7 @@ unsafe fn build_index(
                             } else if crate::value::expression::text::reovim_vim_iswordp_buf(
                                 text_host,
                                 line_ptr.add(i),
-                                buf,
+                                curbuf,
                             ) {
                                 i += utf8_char_len(&line[i..]);
                             } else {
@@ -482,9 +483,9 @@ where
             None => true,
         };
         if need_rebuild {
-            // SAFETY: main-thread `buf`, `ml`, `text_host`.
+            // SAFETY: main-thread `buf`, `curbuf`, `ml`, `text_host`.
             let Some(new_idx) =
-                (unsafe { build_index(buf, fnum, changedtick, chartab, ml, text_host) })
+                (unsafe { build_index(buf, curbuf, fnum, changedtick, chartab, ml, text_host) })
             else {
                 return false;
             };
