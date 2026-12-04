@@ -5,6 +5,7 @@ use crate::{
     decoration::ApiString,
     value::{Callback, Dict, List, Value},
 };
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::{
     cmp::Reverse,
     ffi::c_void,
@@ -2220,8 +2221,63 @@ unsafe fn leader_text(h: &CompleteHost) -> ApiString {
         }
     }
 }
+static SKIP_CURSOR_ORIG_MATCH: AtomicBool = AtomicBool::new(false);
+
+struct SkipCursorOrigGuard;
+impl Drop for SkipCursorOrigGuard {
+    fn drop(&mut self) {
+        SKIP_CURSOR_ORIG_MATCH.store(false, Ordering::Relaxed);
+    }
+}
+
 unsafe fn completion_length(h: &CompleteHost) -> i32 {
     unsafe { ((*completion_cursor(h)).col - *h.column()).max(0) }
+}
+unsafe fn compl_line_matches(h: &CompleteHost, expected: ApiString) -> bool {
+    // SAFETY: Caller holds valid `CompleteHost` on the main editor thread; all pointers
+    // (`expected.data`, `line`) are null-checked and bounds-checked against `line_length()`.
+    unsafe {
+        if expected.data.is_null() || preinsert_effect(h) {
+            return false;
+        }
+        let cursor = completion_cursor(h);
+        if (*cursor).line != *h.completion_line() {
+            return false;
+        }
+        let start = *h.column();
+        let cur_col = (*cursor).col;
+        if start < 0 || cur_col < start || (cur_col - start) as usize != expected.size {
+            return false;
+        }
+        if cur_col > h.line_length() {
+            return false;
+        }
+        let line = h.current_line();
+        if line.is_null() {
+            return false;
+        }
+        if expected.size == 0 {
+            return true;
+        }
+        core::slice::from_raw_parts(line.add(start as usize), expected.size)
+            == core::slice::from_raw_parts(expected.data, expected.size)
+    }
+}
+unsafe fn compl_line_matches_at_word_end(h: &CompleteHost, expected: ApiString) -> bool {
+    // SAFETY: Caller holds valid `CompleteHost` on the main editor thread; `cur_col < line_len`
+    // guarantees `cur_col` is in-bounds of `h.current_line()`.
+    unsafe {
+        if !compl_line_matches(h, expected) {
+            return false;
+        }
+        let cur_col = (*completion_cursor(h)).col;
+        let line_len = h.line_length();
+        if cur_col >= line_len {
+            return true;
+        }
+        let next = *h.current_line().add(cur_col as usize);
+        next < 0x80 && !next.is_ascii_alphanumeric() && next != b'_'
+    }
 }
 export!(reovim_ins_compl_refresh_always,()->bool,h,{matches!(*h.mode(),12|13) && *h.refresh_always()});
 export!(reovim_ins_compl_has_autocomplete,()->bool,h,{
@@ -2384,7 +2440,14 @@ export!(reovim_ins_compl_bs,()->i32,h,{
     reovim_ins_compl_new_leader(h);if !(*h.shown()).is_null() {*h.current()= *h.shown();}0
 });
 export!(reovim_ins_compl_new_leader,()->(),h,{
-    reovim_ins_compl_del_pum(h);reovim_ins_compl_delete(true,h);reovim_ins_compl_insert_bytes((*h.leader()).data.add(completion_length(h) as usize),-1,h);*h.used_match()=false;
+    reovim_ins_compl_del_pum(h);
+    if compl_line_matches(h, *h.leader()) {
+        *h.insertion_end() = (*completion_cursor(h)).col;
+        h.completed_item(crate::value::reovim_tv_dict_alloc_lock(h.values(), 2));
+    } else {
+        reovim_ins_compl_delete(true,h);reovim_ins_compl_insert_bytes((*h.leader()).data.add(completion_length(h) as usize),-1,h);
+    }
+    *h.used_match()=false;
     if *h.autocomplete_delay()>0 {h.undisplay(true);h.redraw_valid(*crate::input::buffer::buffer_hf::current_window());(*crate::input::buffer::buffer_hf::state()).update_screen();(*h.buffers()).flush_ui();}
     if *h.started() {
         reovim_ins_compl_set_original_text((*h.leader()).data,(*h.leader()).size,h);
@@ -2681,12 +2744,54 @@ export!(reovim_ins_compl_next,(allow_expansion:bool,count:i32,insert_match:bool)
     let no_insert=flags & h.popup_flags()[2]!=0 || (*h.autocomplete() && !reovim_ins_compl_has_preinsert(h));let preinsert=reovim_ins_compl_has_preinsert(h);let delay= *h.autocomplete() && *h.autocomplete_delay()>0;
     if (*h.shown()).is_null() {return -1;}
     if !(*h.leader()).data.is_null() && (**h.shown()).flags & 1==0 && !fuzzy(h) {reovim_ins_compl_update_shown_match(h);}
-    if allow_expansion && insert_match && (!*h.longest() || *h.used_match()) {reovim_ins_compl_delete(false,h);}
+    let saved_col = (*completion_cursor(h)).col;
+    let mut skipped_orig_delete = false;
+    if allow_expansion && insert_match && (!*h.longest() || *h.used_match()) {
+        if no_insert
+            && !started
+            && !preinsert
+            && !preinsert_longest(h)
+            && *h.mode() == 0
+            && compl_line_matches_at_word_end(h, *h.original())
+        {
+            (*completion_cursor(h)).col = *h.column();
+            *h.insertion_end() = *h.column();
+            h.completed_item(crate::value::reovim_tv_dict_alloc_lock(h.values(), 2));
+            skipped_orig_delete = true;
+        } else {
+            reovim_ins_compl_delete(false,h);
+        }
+    }
     let mut advance=count!=1 || !allow_expansion || !*h.longest();if *h.restarting() {advance=false;*h.restarting()=false;}
-    if reovim_find_next_completion_match(allow_expansion,count,advance,&mut matches,h)== -1 {return -1;}
+    let _skip_guard = if skipped_orig_delete {
+        SKIP_CURSOR_ORIG_MATCH.store(true, Ordering::Relaxed);
+        Some(SkipCursorOrigGuard)
+    } else {
+        None
+    };
+    let found_rc = reovim_find_next_completion_match(allow_expansion,count,advance,&mut matches,h);
+    drop(_skip_guard);
+    if found_rc == -1 {
+        if skipped_orig_delete && *h.current_buffer() == original_buffer {
+            (*completion_cursor(h)).col = saved_col;
+            *h.insertion_end() = saved_col;
+        }
+        return -1;
+    }
     if *h.current_buffer()!=original_buffer {return -1;}
+    if skipped_orig_delete {
+        (*completion_cursor(h)).col = saved_col;
+        *h.insertion_end() = saved_col;
+    }
     if !started && preinsert_longest(h) {reovim_ins_compl_insert(true,true,h);if delay {(*crate::input::buffer::buffer_hf::state()).update_screen();}}
-    else if no_insert && !started && !preinsert {reovim_ins_compl_insert_bytes((*h.original()).data.add(completion_length(h) as usize),-1,h);*h.used_match()=false;tail::reovim_restore_orig_extmarks(h);}
+    else if no_insert && !started && !preinsert {
+        if skipped_orig_delete && compl_line_matches(h, *h.original()) {
+            *h.insertion_end() = (*completion_cursor(h)).col;
+            *h.used_match()=false;
+        } else {
+            reovim_ins_compl_insert_bytes((*h.original()).data.add(completion_length(h) as usize),-1,h);*h.used_match()=false;tail::reovim_restore_orig_extmarks(h);
+        }
+    }
     else if insert_match {
         if !*h.longest() || *h.used_match() {let prefix=preinsert_longest(h) && (**h.shown()).flags & 1!=0;reovim_ins_compl_insert(preinsert || prefix,prefix,h);}
         else {reovim_ins_compl_insert_bytes((*h.leader()).data.add(completion_length(h) as usize),-1,h);}
@@ -2885,8 +2990,14 @@ export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->boo
         let text=(**h.current()).text.data;word=(*h.input()).save_string(text,core::ffi::CStr::from_ptr(text.cast()).to_bytes().len());
     }
     if character==5 {
-        reovim_ins_compl_delete(false,h);let text=if !(*h.leader()).data.is_null() {*h.leader()} else if !(*h.first()).is_null() {*h.original()} else {ApiString{data:ptr::null_mut(),size:0}};
-        if !text.data.is_null() {let length=completion_length(h);if text.size as i32>length {reovim_ins_compl_insert_bytes(text.data.add(length as usize),text.size as i32-length,h);}}
+        let text=if !(*h.leader()).data.is_null() {*h.leader()} else if !(*h.first()).is_null() {*h.original()} else {ApiString{data:ptr::null_mut(),size:0}};
+        if compl_line_matches(h, text) {
+            *h.insertion_end() = (*completion_cursor(h)).col;
+            h.completed_item(crate::value::reovim_tv_dict_alloc_lock(h.values(), 2));
+        } else {
+            reovim_ins_compl_delete(false,h);
+            if !text.data.is_null() {let length=completion_length(h);if text.size as i32>length {reovim_ins_compl_insert_bytes(text.data.add(length as usize),text.size as i32-length,h);}}
+        }
         tail::reovim_restore_orig_extmarks(h);result=true;
     }
     h.auto_format(false,true);*h.mode().cast_mut()=previous_mode;h.done_pre_event();
@@ -3120,7 +3231,16 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
             if wrapped {if looped {result=0;} else {looped=true;}}
         }
         (*state).previous_position= *(*state).current_position;if result==0 {break;}
-        if *h.continuation() & 1!=0 && current && (*start).line==(*(*state).current_position).line && (*start).col==(*(*state).current_position).col {continue;}
+        if current
+            && ((*h.continuation() & 1 != 0
+                && (*start).line == (*(*state).current_position).line
+                && (*start).col == (*(*state).current_position).col)
+                || (SKIP_CURSOR_ORIG_MATCH.load(Ordering::Relaxed)
+                    && *h.completion_line() == (*(*state).current_position).line
+                    && *h.column() == (*(*state).current_position).col))
+        {
+            continue;
+        }
         if !fuzzy_collect {text=reovim_ins_compl_get_next_word_or_line((*state).buffer,(*state).current_position,&mut length,&mut continued,h);}
         if text.is_null() || (reovim_ins_compl_has_preinsert(h) && strings_equal(text,leader_text(h).data)) {continue;}
         if (*h.autocomplete() || completion_flags(h) & h.nearest()!=0) && !fuzzy(h) && current {score=(*(*state).current_position).line-(*completion_cursor(h)).line;if score<0 {score= -score;}}
