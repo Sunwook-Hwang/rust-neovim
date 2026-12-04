@@ -1,10 +1,10 @@
 //! Lua bindings to the existing native Git diff worker.
 use super::converter::State;
 use crate::ffi::luajit::{
-    lua_createtable, lua_error, lua_getfield, lua_pcall, lua_pushboolean, lua_pushcclosure,
-    lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil, lua_rawseti,
-    lua_setfield, lua_settop, lua_toboolean, lua_touserdata, lua_type, luaL_checkinteger,
-    luaL_checklstring, luaL_error,
+    lua_createtable, lua_error, lua_getfield, lua_objlen, lua_pcall, lua_pushboolean,
+    lua_pushcclosure, lua_pushinteger, lua_pushlightuserdata, lua_pushlstring, lua_pushnil,
+    lua_rawgeti, lua_rawseti, lua_setfield, lua_settop, lua_toboolean, lua_tonumber,
+    lua_touserdata, lua_type, luaL_checkinteger, luaL_checklstring, luaL_error,
 };
 use reovim_ui::primitives::git::{
     GitMarks, compute_git_marks, index_stamp, parse_blame, parse_status,
@@ -34,7 +34,98 @@ pub(super) unsafe fn register(state: *mut State) {
         lua_pushcclosure(state, stamp, 0);
         lua_setfield(state, -2, c"index_stamp".as_ptr().cast());
         lua_setfield(state, -2, c"git".as_ptr().cast());
+        lua_pushcclosure(state, set_diag_extmarks, 0);
+        lua_setfield(state, -2, c"set_diag_extmarks".as_ptr().cast());
         lua_settop(state, -2);
+    }
+}
+
+unsafe extern "C-unwind" fn set_diag_extmarks(state: *mut State) -> i32 {
+    const LUA_TNIL: i32 = 0;
+    const LUA_TNUMBER: i32 = 3;
+    const LUA_TTABLE: i32 = 5;
+    // SAFETY: Lua supplies a live call frame with `(bufnr, ns_id, diagnostics)`.
+    // Every pushed stack slot is balanced before returning.
+    unsafe {
+        if lua_type(state, 1) != LUA_TNUMBER
+            || lua_type(state, 2) != LUA_TNUMBER
+            || lua_type(state, 3) != LUA_TTABLE
+        {
+            lua_pushboolean(state, 0);
+            return 1;
+        }
+        let bufnr = luaL_checkinteger(state, 1) as i32;
+        let ns_id = luaL_checkinteger(state, 2) as i64;
+        let count = lua_objlen(state, 3);
+        let mut items = Vec::with_capacity(count);
+        for i in 1..=count {
+            lua_rawgeti(state, 3, i as i32);
+            if lua_type(state, -1) != LUA_TTABLE {
+                lua_settop(state, -2);
+                lua_pushboolean(state, 0);
+                return 1;
+            }
+            lua_getfield(state, -1, c"lnum".as_ptr().cast());
+            if lua_type(state, -1) != LUA_TNUMBER {
+                lua_settop(state, -3);
+                lua_pushboolean(state, 0);
+                return 1;
+            }
+            let lnum = lua_tonumber(state, -1) as i32;
+            lua_settop(state, -2);
+
+            lua_getfield(state, -1, c"col".as_ptr().cast());
+            let col = match lua_type(state, -1) {
+                LUA_TNUMBER => lua_tonumber(state, -1) as i32,
+                LUA_TNIL => 0,
+                _ => {
+                    lua_settop(state, -3);
+                    lua_pushboolean(state, 0);
+                    return 1;
+                }
+            };
+            lua_settop(state, -2);
+
+            lua_getfield(state, -1, c"end_lnum".as_ptr().cast());
+            let end_lnum = match lua_type(state, -1) {
+                LUA_TNUMBER => Some(lua_tonumber(state, -1) as i32),
+                LUA_TNIL => None,
+                _ => {
+                    lua_settop(state, -3);
+                    lua_pushboolean(state, 0);
+                    return 1;
+                }
+            };
+            lua_settop(state, -2);
+
+            lua_getfield(state, -1, c"end_col".as_ptr().cast());
+            let end_col = match lua_type(state, -1) {
+                LUA_TNUMBER => Some(lua_tonumber(state, -1) as i32),
+                LUA_TNIL => None,
+                _ => {
+                    lua_settop(state, -3);
+                    lua_pushboolean(state, 0);
+                    return 1;
+                }
+            };
+            lua_settop(state, -3);
+
+            items.push((lnum, col, end_lnum, end_col));
+        }
+
+        let mut ids = Vec::with_capacity(count);
+        if !reovim_ui::api::extmark::set_diag_location_extmarks(bufnr, ns_id, &items, &mut ids) {
+            lua_pushboolean(state, 0);
+            return 1;
+        }
+        for (idx, &id) in ids.iter().enumerate() {
+            lua_rawgeti(state, 3, (idx + 1) as i32);
+            lua_pushinteger(state, id as isize);
+            lua_setfield(state, -2, c"_extmark_id".as_ptr().cast());
+            lua_settop(state, -2);
+        }
+        lua_pushboolean(state, 1);
+        1
     }
 }
 

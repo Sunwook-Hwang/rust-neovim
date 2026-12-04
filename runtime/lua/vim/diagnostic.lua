@@ -1,4 +1,14 @@
 local api, if_nil = vim.api, vim.F.if_nil
+local orig_exec_autocmds = api.nvim_exec_autocmds
+local orig_get_autocmds = api.nvim_get_autocmds
+local orig_set_extmark = api.nvim_buf_set_extmark
+local orig_get_lines = api.nvim_buf_get_lines
+local ok_tnew, table_new = pcall(require, 'table.new')
+if not ok_tnew then
+  table_new = function()
+    return {}
+  end
+end
 
 local M = {}
 
@@ -988,6 +998,24 @@ local function get_diagnostics(bufnr, opts, clamp)
     end
   else
     bufnr = vim._resolve_bufnr(bufnr)
+    if
+      not opts.severity
+      and opts.enabled == nil
+      and not opts.lnum
+      and not clamp
+      and #namespace == 1
+    then
+      local src = diagnostic_cache[bufnr][namespace[1]]
+      if src then
+        local n = #src
+        local out = table_new(n, 0)
+        for i = 1, n do
+          out[i] = src[i]
+        end
+        return out
+      end
+      return diagnostics
+    end
     for _, iter_namespace in ipairs(namespace) do
       add_all_diags(bufnr, diagnostic_cache[bufnr][iter_namespace] or {})
     end
@@ -1359,6 +1387,9 @@ local function once_buf_loaded(bufnr, fn)
   end
 end
 
+--- @type integer?
+local status_autocmd_id
+
 --- Set diagnostics for the given namespace and buffer.
 ---
 ---@param namespace integer The diagnostic namespace
@@ -1397,7 +1428,20 @@ function M.set(namespace, bufnr, diagnostics, opts)
 
     api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
 
+    local rvim = vim.rvim
+    if
+      api.nvim_buf_set_extmark == orig_set_extmark
+      and api.nvim_buf_get_lines == orig_get_lines
+      and rvim
+      and rvim.set_diag_extmarks
+      and rvim.set_diag_extmarks(bufnr, ns.user_data.location_ns, diagnostics)
+    then
+      return
+    end
+
+    api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
     local lines = api.nvim_buf_get_lines(bufnr, 0, -1, true)
+    local extmark_opts = { end_row = 0, end_col = 0, invalidate = true }
     -- set extmarks at diagnostic locations to preserve logical positions despite text changes
     for _, diagnostic in ipairs(diagnostics) do
       local last_row = #lines - 1
@@ -1440,16 +1484,28 @@ function M.set(namespace, bufnr, diagnostics, opts)
         end
       end
 
-      diagnostic._extmark_id = api.nvim_buf_set_extmark(bufnr, ns.user_data.location_ns, row, col, {
-        end_row = end_row,
-        end_col = end_col,
-        invalidate = true,
-      })
+      extmark_opts.end_row = end_row
+      extmark_opts.end_col = end_col
+      diagnostic._extmark_id =
+        api.nvim_buf_set_extmark(bufnr, ns.user_data.location_ns, row, col, extmark_opts)
     end
   end)
 
   M.show(namespace, bufnr, nil, opts)
 
+  if
+    api.nvim_exec_autocmds == orig_exec_autocmds
+    and api.nvim_get_autocmds == orig_get_autocmds
+  then
+    local aus = orig_get_autocmds({ event = 'DiagnosticChanged' })
+    if #aus == 0 or (#aus == 1 and aus[1].id == status_autocmd_id) then
+      orig_exec_autocmds('DiagnosticChanged', {
+        modeline = false,
+        buf = bufnr,
+      })
+      return
+    end
+  end
   api.nvim_exec_autocmds('DiagnosticChanged', {
     modeline = false,
     buf = bufnr,
@@ -1505,7 +1561,34 @@ function M.get(bufnr, opts)
   vim.validate('bufnr', bufnr, 'number', true)
   vim.validate('opts', opts, 'table', true)
 
-  return vim.deepcopy(get_diagnostics(bufnr, opts, false), true)
+  local diags = get_diagnostics(bufnr, opts, false)
+  local NIL = vim.NIL
+  for i = 1, #diags do
+    local d = diags[i]
+    local copy = table_new(0, 12)
+    for k, v in pairs(d) do
+      local kt = type(k)
+      local nk = (kt == 'table' or kt == 'userdata' or kt == 'thread') and vim.deepcopy(k, true) or k
+      local vt = type(v)
+      if vt == 'table' then
+        copy[nk] = vim.deepcopy(v, true)
+      elseif vt == 'userdata' or vt == 'thread' then
+        if v == NIL then
+          copy[nk] = NIL
+        else
+          error('Cannot deepcopy object of type ' .. vt)
+        end
+      else
+        copy[nk] = v
+      end
+    end
+    local mt = getmetatable(d)
+    if mt ~= nil then
+      setmetatable(copy, mt)
+    end
+    diags[i] = copy
+  end
+  return diags
 end
 
 --- Get current diagnostics count.
@@ -2380,13 +2463,40 @@ function M.show(namespace, bufnr, diagnostics, opts)
 
   M.hide(namespace, bufnr)
 
+  if diagnostics then
+    if vim.tbl_isempty(diagnostics) then
+      return
+    end
+  else
+    local resolved_bufnr = vim._resolve_bufnr(bufnr)
+    local cached = diagnostic_cache[resolved_bufnr][namespace]
+    if not cached or vim.tbl_isempty(cached) then
+      return
+    end
+  end
+
+  local opts_res = get_resolved_options(opts, namespace, bufnr)
+  local has_handler = false
+  for handler_name, handler in pairs(M.handlers) do
+    if handler.show and opts_res[handler_name] then
+      has_handler = true
+      break
+    end
+  end
+  if not has_handler then
+    if opts_res.update_in_insert then
+      clear_scheduled_display(namespace, bufnr)
+      return
+    elseif api.nvim_get_mode().mode:sub(1, 1) ~= 'i' then
+      return
+    end
+  end
+
   diagnostics = diagnostics or get_diagnostics(bufnr, { namespace = namespace }, true)
 
   if vim.tbl_isempty(diagnostics) then
     return
   end
-
-  local opts_res = get_resolved_options(opts, namespace, bufnr)
 
   if opts_res.update_in_insert then
     clear_scheduled_display(namespace, bufnr)
@@ -3048,7 +3158,7 @@ function M.status(bufnr)
   return result_str
 end
 
-api.nvim_create_autocmd('DiagnosticChanged', {
+status_autocmd_id = api.nvim_create_autocmd('DiagnosticChanged', {
   group = api.nvim_create_augroup('nvim.diagnostic.status', {}),
   callback = function(ev)
     if api.nvim_buf_is_loaded(ev.buf) then

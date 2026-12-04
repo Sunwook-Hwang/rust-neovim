@@ -1853,3 +1853,111 @@ const SET_BITS: [u64; 35] = [
     super::keydict_masks::set_extmark::BIT_SCOPED,
     super::keydict_masks::set_extmark::BIT__SUBPRIORITY,
 ];
+
+/// Bulk-sets diagnostic location extmarks (`invalidate = true`, default gravity) for `buf`/`ns`.
+///
+/// Mirrors `vim.diagnostic.set()`'s clamping and multiline `end_col == 0` adjustment logic while
+/// querying line lengths directly from memline instead of materializing all lines in Lua.
+/// Returns `false` (leaving no API error leaked) if any coordinate or buffer state requires the
+/// Lua fallback path.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn set_diag_location_extmarks(
+    buf: i32,
+    ns: i64,
+    items: &[(i32, i32, Option<i32>, Option<i32>)],
+    out_ids: &mut Vec<u32>,
+) -> bool {
+    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if b.is_null() || !validate_namespace(ns, &mut err) {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        if count <= 0 {
+            return false;
+        }
+        let last_row = count - 1;
+        let storage = crate::api::helpers::helpers_hf::storage();
+        // Pass 1: resolve and validate all coordinates before mutating the marktree or ID counter.
+        let mut resolved = Vec::with_capacity(items.len());
+        for &(lnum, col_in, end_lnum_in, end_col_in) in items {
+            let row = lnum.clamp(0, last_row);
+            let row_len = crate::storage::memline::reovim_ml_get_length(b, row + 1, storage);
+            let col = col_in.min(row_len - 1).max(0);
+
+            let mut end_row = end_lnum_in.unwrap_or(row).clamp(0, last_row);
+            let end_row_len = if end_row == row {
+                row_len
+            } else {
+                crate::storage::memline::reovim_ml_get_length(b, end_row + 1, storage)
+            };
+            let mut end_col = end_col_in.unwrap_or(col).min(end_row_len).max(0);
+
+            if end_row == row {
+                if end_col == col {
+                    end_col = (end_col + 1).min(end_row_len);
+                }
+            } else if end_col == 0 {
+                end_row -= 1;
+                if end_row < 0 {
+                    return false;
+                }
+                end_col = crate::storage::memline::reovim_ml_get_length(b, end_row + 1, storage);
+            }
+
+            if end_row < row || (end_row == row && end_col < col) {
+                return false;
+            }
+            resolved.push((row, col, end_row, end_col));
+        }
+
+        // Pass 2: insert all validated extmarks.
+        let decor = InlineDecoration {
+            ext: false,
+            data: InlineData {
+                highlight: inline_highlight(),
+            },
+        };
+        out_ids.clear();
+        out_ids.reserve(resolved.len());
+        for (row, col, end_row, end_col) in resolved {
+            let mut id = 0u32;
+            marks::extmark_set(
+                b,
+                ns as u32,
+                &mut id,
+                row,
+                col,
+                end_row,
+                end_col,
+                decor,
+                0,
+                true,
+                false,
+                false,
+                true,
+                (&raw mut err).cast(),
+            );
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+                return false;
+            }
+            out_ids.push(id);
+        }
+        true
+    }
+}
