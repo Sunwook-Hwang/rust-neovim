@@ -2722,7 +2722,20 @@ unsafe extern "C-unwind" fn diag_count(state: *mut State) -> i32 {
             }
         });
 
-        lua_createtable(state, 0, counts.len() as i32);
+        // Allocate array part for standard severities 1..=4 so `pairs(counts)`
+        // iterates in E->W->I->H order (matching upstream `vim.diagnostic.status()`).
+        let mut max_arr: i32 = 0;
+        let mut extra_hash: i32 = 0;
+        for &sev in counts.keys() {
+            if (1..=4).contains(&sev) {
+                if sev > max_arr {
+                    max_arr = sev;
+                }
+            } else {
+                extra_hash += 1;
+            }
+        }
+        lua_createtable(state, max_arr, extra_hash);
         for (sev, cnt) in counts {
             lua_pushinteger(state, cnt as isize);
             lua_rawseti(state, -2, sev);
