@@ -17,8 +17,8 @@ const ENOSYS: i32 = if cfg!(target_os = "macos") { 78 } else { 38 };
 const ENOBUFS: i32 = if cfg!(target_os = "macos") { 55 } else { 105 };
 const ENXIO: i32 = 6;
 
-const UV_VERSION_HEX: u32 = 0x01_35_00; // 1.53.0
-const UV_VERSION_STR: &CStr = c"1.53.0";
+const UV_VERSION_HEX: u32 = 0x01_34_01; // 1.52.1, pinned by Neovim 0.12.6 (cmake.deps/deps.txt)
+const UV_VERSION_STR: &CStr = c"1.52.1";
 
 fn raw_errno() -> i32 {
     // SAFETY: Platform errno pointer is always valid for the current thread.
@@ -506,34 +506,35 @@ pub unsafe fn uv_resident_set_memory(rss: *mut usize) -> i32 {
     }
     #[cfg(target_os = "macos")]
     {
-        // libuv 1.53 reports `phys_footprint`: `resident_size` keeps counting pages freed
-        // with MADV_FREE_REUSABLE, so it never comes down after large frees.
-        const TASK_VM_INFO: c_uint = 22;
-        #[repr(C)]
-        struct TaskVmInfoRev1 {
+        // libuv 1.52.1 (pinned by 0.12.6): `task_info(TASK_BASIC_INFO)` and its `resident_size`.
+        // `TASK_BASIC_INFO` on LP64: `TASK_BASIC_INFO_64`, which arm64 defines as `_64_2` (18).
+        const TASK_BASIC_INFO_64: c_uint = if cfg!(target_arch = "aarch64") { 18 } else { 5 };
+        #[repr(C, packed(4))]
+        struct TaskBasicInfo64 {
+            suspend_count: i32,
             virtual_size: u64,
-            region_count: i32,
-            page_size: i32,
-            counters: [u64; 16],
-            phys_footprint: u64,
+            resident_size: u64,
+            user_time: [i32; 2],
+            system_time: [i32; 2],
+            policy: i32,
         }
-        const _: () = assert!(core::mem::offset_of!(TaskVmInfoRev1, phys_footprint) == 144);
-        let mut info = MaybeUninit::<TaskVmInfoRev1>::zeroed();
+        const _: () = assert!(core::mem::size_of::<TaskBasicInfo64>() == 40);
+        let mut info = MaybeUninit::<TaskBasicInfo64>::zeroed();
         let mut count =
-            (core::mem::size_of::<TaskVmInfoRev1>() / core::mem::size_of::<u32>()) as c_uint;
-        // SAFETY: `info` is the TASK_VM_INFO_REV1 prefix of `task_vm_info_data_t` (38 words,
-        // `phys_footprint` at byte 144) and `count` is that length in words.
+            (core::mem::size_of::<TaskBasicInfo64>() / core::mem::size_of::<u32>()) as c_uint;
+        // SAFETY: `info` is `task_basic_info_64_data_t` (packed to 4, 10 words) and `count` is
+        // `TASK_BASIC_INFO_64_COUNT`.
         unsafe {
             if task_info(
                 task_self_trap(),
-                TASK_VM_INFO,
+                TASK_BASIC_INFO_64,
                 info.as_mut_ptr().cast(),
                 &mut count,
             ) != 0
             {
                 return -EINVAL;
             }
-            *rss = info.assume_init().phys_footprint as usize;
+            *rss = info.assume_init().resident_size as usize;
         }
         0
     }
@@ -1356,7 +1357,7 @@ mod tests {
 
     #[test]
     fn stateless_os_queries_succeed() {
-        assert_eq!(uv_version(), 0x01_35_00);
+        assert_eq!(uv_version(), 0x01_34_01);
         assert!(uv_hrtime() > 0);
         assert!(uv_get_total_memory() > 0);
         assert!(uv_available_parallelism() >= 1);

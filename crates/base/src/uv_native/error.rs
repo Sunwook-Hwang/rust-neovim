@@ -1,6 +1,6 @@
 //! Pure Rust `libuv` error code mapping (`uv_err_name`, `uv_strerror`, `uv_translate_sys_error`).
 //!
-//! Matches `libuv 1.53.0`'s `UV_ERRNO_MAP` on macOS and Linux.
+//! Matches `libuv 1.52.1` (pinned by Neovim 0.12.6)'s `UV_ERRNO_MAP` on macOS and Linux.
 
 use core::ffi::CStr;
 
