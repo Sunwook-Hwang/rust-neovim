@@ -970,6 +970,11 @@ unsafe extern "C-unwind" fn lsp_diag_set(state: *mut State) -> i32 {
             let mut store = cell.borrow_mut();
             store.ensure_state(state);
             let base = lua_gettop(state);
+            // v0.4.1 #24: Fall back to Lua if the diagnostics list has a metatable (`__index`).
+            if lua_getmetatable(state, 4) != 0 {
+                lua_settop(state, base);
+                return false;
+            }
             for i in 1..=count {
                 lua_rawgeti(state, 4, i as i32);
                 if lua_type(state, -1) != LUA_TTABLE {
@@ -978,6 +983,11 @@ unsafe extern "C-unwind" fn lsp_diag_set(state: *mut State) -> i32 {
                     return false;
                 }
                 let diag_idx = lua_gettop(state);
+                if lua_getmetatable(state, diag_idx) != 0 {
+                    lua_settop(state, base);
+                    store.unref_vec(state, &mut parsed);
+                    return false;
+                }
 
                 // range.start.{line, character} and range.end.{line, character}
                 lua_pushvalue(state, k_range);

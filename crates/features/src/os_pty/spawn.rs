@@ -414,8 +414,21 @@ mod macos_fast_spawn {
             b"CDPATH=",
             b"GLOBIGNORE=",
             b"BASH_FUNC_",
+            b"_=",
         ];
         PREFIXES.iter().any(|p| entry.starts_with(p))
+    }
+
+    /// Returns true only when `SHLVL` is a canonical non-negative `i32` without leading zeros
+    /// (so `SHLVL=00` or overflowing values avoid the bash trampoline and preserve exact env).
+    fn is_safe_trampoline_shlvl(val: &[u8]) -> bool {
+        !val.is_empty()
+            && !(val.len() > 1 && val[0] == b'0')
+            && val.iter().all(u8::is_ascii_digit)
+            && core::str::from_utf8(val)
+                .ok()
+                .and_then(|s| s.parse::<i32>().ok())
+                .is_some()
     }
 
     #[cfg(test)]
@@ -432,7 +445,7 @@ mod macos_fast_spawn {
             } else if let Some(val) = bytes.strip_prefix(b"PWD=") {
                 scan.pwd = Some(val);
             } else if let Some(val) = bytes.strip_prefix(b"SHLVL=") {
-                scan.has_numeric_shlvl = !val.is_empty() && val.iter().all(u8::is_ascii_digit);
+                scan.has_numeric_shlvl = is_safe_trampoline_shlvl(val);
             } else if is_bash_sensitive_env(bytes) {
                 scan.has_bash_sensitive = true;
             }
@@ -470,7 +483,7 @@ mod macos_fast_spawn {
                 } else if let Some(val) = bytes.strip_prefix(b"PWD=") {
                     scan.pwd = Some(val);
                 } else if let Some(val) = bytes.strip_prefix(b"SHLVL=") {
-                    scan.has_numeric_shlvl = !val.is_empty() && val.iter().all(u8::is_ascii_digit);
+                    scan.has_numeric_shlvl = is_safe_trampoline_shlvl(val);
                 } else if is_bash_sensitive_env(bytes) {
                     scan.has_bash_sensitive = true;
                 }

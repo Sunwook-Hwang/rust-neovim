@@ -1914,7 +1914,10 @@ fn str_utfindex(line: &[u8], enc: OffsetEncoding) -> usize {
 }
 
 fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> usize {
-    if target <= 0 {
+    if target < 0 {
+        return line.len();
+    }
+    if target == 0 {
         return 0;
     }
     let target = target as usize;
