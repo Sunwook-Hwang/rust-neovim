@@ -2026,7 +2026,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         let mut fast_filter = crate::regex::SearchFastFilter::from_multi_match(regex, matched);
         let mut skipped_fast: u32 = 0;
         let mut parallel_pat = if !COUNT_ONLY
-            && tm.is_null()
+            && (tm.is_null() || *tm.cast::<u64>() == 0)
             && !matched.prog.is_null()
             && (pat_use == 0 || pat_use == 2)
             && crate::regex::entry_re_multiline(matched.prog) == 0

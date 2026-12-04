@@ -10,6 +10,7 @@ use core::hash::{BuildHasher, Hasher};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+const OFF_B_FNUM: usize = 0;
 const OFF_B_CHANGEDTICK: usize = 224;
 const OFF_B_CHARTAB: usize = 5592;
 const MAX_CACHED_BUFFERS: usize = 64;
@@ -61,6 +62,7 @@ pub(crate) struct WordEntry {
 }
 
 pub(crate) struct BufferWordIndex {
+    fnum: i32,
     changedtick: i64,
     chartab: [u64; 4],
     line_count: i32,
@@ -164,6 +166,7 @@ fn is_ascii_word(b: u8, chartab: &[u64; 4]) -> bool {
 /// require full multibyte `utf_class` classification.
 unsafe fn build_index(
     buf: *mut c_void,
+    fnum: i32,
     changedtick: i64,
     chartab: [u64; 4],
     ml: *const crate::storage::memline::Host,
@@ -421,6 +424,7 @@ unsafe fn build_index(
         }
 
         Some(BufferWordIndex {
+            fnum,
             changedtick,
             chartab,
             line_count,
@@ -534,21 +538,23 @@ where
         return false;
     }
     // SAFETY: `buf` is a live `buf_T` with `changedtick` at 224 and `b_chartab` at 5592.
-    let (changedtick, chartab, line_count) = unsafe {
+    let (fnum, changedtick, chartab, line_count) = unsafe {
         let l = crate::storage::memline::lines(buf, &*ml);
         if (*l).file.is_null() {
             return false;
         }
+        let fnum = *buf.byte_add(OFF_B_FNUM).cast::<i32>();
         let tick = *buf.byte_add(OFF_B_CHANGEDTICK).cast::<i64>();
         let ctab = *buf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
-        (tick, ctab, (*l).count)
+        (fnum, tick, ctab, (*l).count)
     };
 
     WORD_CACHE.with_borrow_mut(|cache| {
         let key = buf as usize;
         let need_rebuild = match cache.by_buf.get(&key) {
             Some(idx) => {
-                idx.changedtick != changedtick
+                idx.fnum != fnum
+                    || idx.changedtick != changedtick
                     || idx.chartab != chartab
                     || idx.line_count != line_count
             }
@@ -556,7 +562,8 @@ where
         };
         if need_rebuild {
             // SAFETY: main-thread `buf`, `ml`, `text_host`.
-            let Some(new_idx) = (unsafe { build_index(buf, changedtick, chartab, ml, text_host) })
+            let Some(new_idx) =
+                (unsafe { build_index(buf, fnum, changedtick, chartab, ml, text_host) })
             else {
                 return false;
             };

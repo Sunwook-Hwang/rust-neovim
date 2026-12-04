@@ -2068,6 +2068,8 @@ pub(crate) unsafe fn register_on_vim(state: *mut State) {
         lua_pushcclosure(state, ts_match_injections, 0);
         lua_setfield(state, -2, c"ts_match_injections".as_ptr().cast());
 
+        super::async_parse::register_lua(state);
+
         lua_settop(state, -2);
     }
 }
