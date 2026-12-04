@@ -734,7 +734,8 @@ function STHighlighter:on_win(topline, botline)
                   prio,
                   eol_offset,
                   run_start,
-                  l - 1
+                  l - 1,
+                  marked
                 )
               then
                 fast_ok = false
@@ -759,7 +760,8 @@ function STHighlighter:on_win(topline, botline)
                 prio,
                 eol_offset,
                 run_start,
-                botline
+                botline,
+                marked
               )
             then
               for ml = run_start, botline do

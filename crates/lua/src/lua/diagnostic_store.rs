@@ -1761,6 +1761,11 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                             sign_spec.as_ref(),
                         );
                     }
+                    // Ensure off-screen regions outside `vp_ranges` are cleared by mode=2 even
+                    // when all new diagnostics fall inside the viewport (prevents ghost extmarks).
+                    if !has_offscreen && !subtract_ranges(0, last_row, &vp_ranges).is_empty() {
+                        has_offscreen = true;
+                    }
                     done = !has_offscreen;
                     // `next_idx` is the 0-based line cursor for mode 2
                     next_idx = 0;
@@ -3040,6 +3045,19 @@ unsafe extern "C-unwind" fn apply_semantic_tokens(state: *mut State) -> i32 {
         let token_types: Vec<&str> = token_types_owned.iter().map(String::as_str).collect();
         let token_mods: Vec<&str> = token_mods_owned.iter().map(String::as_str).collect();
 
+        let has_marked_tbl = lua_type(state, 12) == LUA_TTABLE;
+        let check_marked = |lnum: i32| -> bool {
+            lua_rawgeti(state, 12, lnum);
+            let hit = lua_type(state, -1) != LUA_TNIL && lua_toboolean(state, -1) != 0;
+            lua_settop(state, -2);
+            hit
+        };
+        let is_line_marked: Option<&dyn Fn(i32) -> bool> = if has_marked_tbl {
+            Some(&check_marked)
+        } else {
+            None
+        };
+
         let ok = apply_semantic_tokens_batch(
             bufnr,
             ns,
@@ -3052,6 +3070,7 @@ unsafe extern "C-unwind" fn apply_semantic_tokens(state: *mut State) -> i32 {
             eol_offset,
             topline,
             botline,
+            is_line_marked,
         );
         lua_pushboolean(state, i32::from(ok));
         1

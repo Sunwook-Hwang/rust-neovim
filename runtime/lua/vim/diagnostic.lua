@@ -3216,7 +3216,7 @@ local function flush_rust_show_ranges(bufnr, ranges)
     if not bg or bg[namespace] ~= job.gen then
       br[namespace] = nil
     else
-      rvim_diag.diag_show_bulk(
+      local ok = rvim_diag.diag_show_bulk(
         bufnr,
         namespace,
         job.rust_cfg,
@@ -3226,8 +3226,26 @@ local function flush_rust_show_ranges(bufnr, ranges)
         ranges,
         job.flushed_ranges
       )
-      for i = 1, #ranges do
-        job.flushed_ranges[#job.flushed_ranges + 1] = ranges[i]
+      if ok then
+        for i = 1, #ranges do
+          job.flushed_ranges[#job.flushed_ranges + 1] = ranges[i]
+        end
+      else
+        local fallback_gen = cancel_chunk_show(bufnr, namespace)
+        vim.schedule(function()
+          local cur_bg = show_gen[bufnr]
+          if
+            not cur_bg
+            or cur_bg[namespace] ~= fallback_gen
+            or not api.nvim_buf_is_valid(bufnr)
+          then
+            return
+          end
+          local prev_sync = vim.g._diag_sync_apply
+          vim.g._diag_sync_apply = true
+          pcall(M.show, namespace, bufnr, nil, job.opts_res)
+          vim.g._diag_sync_apply = prev_sync
+        end)
       end
     end
   end

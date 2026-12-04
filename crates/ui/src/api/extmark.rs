@@ -2194,6 +2194,7 @@ pub unsafe fn apply_semantic_tokens_batch(
     eol_offset: i32,
     topline: i32,
     botline: i32,
+    is_line_marked: Option<&dyn Fn(i32) -> bool>,
 ) -> bool {
     // SAFETY: Caller runs on the main editor thread with live host/buffer state.
     unsafe {
@@ -2296,6 +2297,12 @@ pub unsafe fn apply_semantic_tokens_batch(
                 new_end_char -= (str_utfindex(end_buf_line, encoding) as i32) + eol_offset;
             }
             if end_line < topline {
+                continue;
+            }
+            if end_line > line
+                && let Some(is_marked) = is_line_marked
+                && (line..=end_line).any(is_marked)
+            {
                 continue;
             }
             let end_col = str_byteindex(end_buf_line, encoding, end_char) as i32;

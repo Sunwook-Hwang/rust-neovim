@@ -1244,25 +1244,6 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                         return None;
                     }
                 }
-                for r in range_start.row..range_end.row {
-                    if let Some(spans) = entry.rows.get(&r) {
-                        for sp in spans {
-                            if sp.er + i32::from(sp.ec > 0) <= line_count {
-                                reovim_ui::api::extmark::add_ephemeral_ts_highlight(
-                                    ns_u32,
-                                    sp.sr,
-                                    sp.sc,
-                                    sp.er,
-                                    sp.ec,
-                                    sp.hl_id,
-                                    sp.priority,
-                                    sp.spell,
-                                    subtree_counter,
-                                );
-                            }
-                        }
-                    }
-                }
                 let r_start = range_start.row as i32;
                 let r_end = range_end.row as i32;
                 for sp in &entry.multiline {
@@ -1281,6 +1262,25 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                             sp.spell,
                             subtree_counter,
                         );
+                    }
+                }
+                for r in range_start.row..range_end.row {
+                    if let Some(spans) = entry.rows.get(&r) {
+                        for sp in spans {
+                            if sp.er + i32::from(sp.ec > 0) <= line_count {
+                                reovim_ui::api::extmark::add_ephemeral_ts_highlight(
+                                    ns_u32,
+                                    sp.sr,
+                                    sp.sc,
+                                    sp.er,
+                                    sp.ec,
+                                    sp.hl_id,
+                                    sp.priority,
+                                    sp.spell,
+                                    subtree_counter,
+                                );
+                            }
+                        }
                     }
                 }
                 Some(())
