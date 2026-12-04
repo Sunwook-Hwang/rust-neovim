@@ -391,6 +391,26 @@ unsafe fn build_index(
     }
 }
 
+#[inline]
+fn has_at_least_chars(bytes: &[u8], min_chars: usize) -> bool {
+    if bytes.len() < min_chars {
+        return false;
+    }
+    if bytes.is_ascii() {
+        return true;
+    }
+    let mut count = 0usize;
+    for &b in bytes {
+        if (b & 0xC0) != 0x80 {
+            count += 1;
+            if count >= min_chars {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Queries the cached `BufferWordIndex` for `buf` and invokes `cb` with all matching hits in
 /// exact Neovim directional scan order.
 ///
@@ -398,10 +418,12 @@ unsafe fn build_index(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn with_buffer_matches<S, F>(
     buf: *mut c_void,
+    curbuf: *mut c_void,
     ml: *const crate::storage::memline::Host,
     text_host: *const crate::value::expression::text::TextHost,
     prefix: &[u8],
     min_word_len: usize,
+    min_word_chars: usize,
     ignore_case: bool,
     fuzzy_collect: bool,
     mut fuzzy_scorer: Option<S>,
@@ -420,10 +442,11 @@ where
     // during Insert mode with `autocomplete = true`, `changedtick` bumps on every keystroke, so
     // rebuilding `curbuf` per key causes p95/max spikes. All other open buffers (`current == false`)
     // stay unmodified during Insert mode and get 100% cache hits.
-    if buf.is_null() || current || (ignore_case && !prefix.is_ascii()) {
+    if buf.is_null() || curbuf.is_null() || current || (ignore_case && !prefix.is_ascii()) {
         return false;
     }
-    // SAFETY: `buf` is a live `buf_T` with `handle` at 0, `changedtick` at 224, `b_chartab` at 5592.
+    // SAFETY: `buf` and `curbuf` are live `buf_T` with `handle` at 0, `changedtick` at 224,
+    // `b_chartab` at 5592. Neovim tokenizes other buffers using `curbuf`'s `'iskeyword'` table.
     let (fnum, changedtick, chartab, line_count) = unsafe {
         let l = crate::storage::memline::lines(buf, &*ml);
         if (*l).file.is_null() {
@@ -431,7 +454,7 @@ where
         }
         let fnum = *buf.byte_add(OFF_B_FNUM).cast::<i32>();
         let tick = *buf.byte_add(OFF_B_CHANGEDTICK).cast::<i64>();
-        let ctab = *buf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
+        let ctab = *curbuf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
         (fnum, tick, ctab, (*l).count)
     };
 
@@ -503,8 +526,11 @@ where
                 if (entry.len as usize) < min_word_len {
                     return;
                 }
+                let wb = idx.word_bytes(entry);
+                if min_word_chars > 1 && !has_at_least_chars(wb, min_word_chars) {
+                    return;
+                }
                 if !prefix.is_empty() {
-                    let wb = idx.word_bytes(entry);
                     if wb.len() < prefix.len() {
                         return;
                     }

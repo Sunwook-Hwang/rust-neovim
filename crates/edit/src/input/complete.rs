@@ -3271,12 +3271,23 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
             true
         };
         if leader_eligible {
+            let leader_chars = leader_slice
+                .iter()
+                .filter(|&&b| (b & 0xC0) != 0x80)
+                .count();
             let min_word_len = if fuzzy_collect {
                 1
             } else if leader_slice.len() <= 1 {
                 2
             } else {
                 leader_slice.len()
+            };
+            let min_word_chars = if fuzzy_collect {
+                1
+            } else if leader_chars <= 1 {
+                2
+            } else {
+                leader_chars
             };
             let wrap = *h.wrap_scan() != 0;
             let nearest = (*h.autocomplete() || completion_flags(h) & h.nearest() != 0)
@@ -3306,10 +3317,12 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
             let ml = crate::host_tables::memline();
             let handled = super::word_index::with_buffer_matches(
                 (*state).buffer,
+                *h.current_buffer(),
                 ml,
                 h.text(),
                 leader_slice,
                 min_word_len,
+                min_word_chars,
                 eff_ic,
                 fuzzy_collect,
                 if fuzzy_collect {

@@ -688,8 +688,11 @@ function LanguageTree:_async_parse(range, on_parse)
     if (self._rvim_parse_gen or 0) ~= parse_gen then
       -- A synchronous `parse()` already completed while we were waiting on a bg job:
       -- notify waiting async callbacks with `self._trees` (clearing `_ranges_being_parsed`
-      -- and `TSHighlighter.parsing`) without double-parsing.
-      cancel_rvim_bg_jobs(self, false)
+      -- and `TSHighlighter.parsing`) without cancelling any newer async parse or double-parsing.
+      if is_buffer_parser and not vim.api.nvim_buf_is_valid(source --[[@as number]]) then
+        self._ranges_being_parsed[range_string] = nil
+        return nil
+      end
       self:_run_async_callbacks(range, nil, self._trees)
       return self._trees
     end

@@ -654,10 +654,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_flush(b: *mut c_void, noalloc: bool, h
             }
             if !noalloc && (*l).flags & (2 | 16) != 0 {
                 reovim_xfree((*l).text.cast(), h.allocation());
-                (*l).flags &= !(2 | 16);
-            } else {
-                (*l).flags &= !2;
             }
+            (*l).flags &= !(2 | 16);
+            (*l).byte_offset = 0;
             (*l).number = 0;
             return;
         }
@@ -1138,6 +1137,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
             let slice = core::slice::from_raw_parts(text, len.max(1) as usize);
             if !crate::large_file::insert_line(b, n, slice) {
                 return 0;
+            }
+            if flags & 2 != 0 {
+                crate::large_file::set_marked(b, n + 1, true);
             }
             (*l).flags = ((*l).flags & !1) | 4 | 8;
             if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
