@@ -512,7 +512,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     out_buf.extend_from_slice(sub_bytes);
                     let mut pos = first_pos + pat_bytes.len();
                     if do_all {
-                        while let Some(mpos) = find_next(raw, line_bytes, pos) {
+                        while !*(*ex).interrupted() {
+                            let Some(mpos) = find_next(raw, line_bytes, pos) else {
+                                break;
+                            };
+                            // The general path polls after discovering the next match.
+                            // That match is still replaced if the poll observes Ctrl-C.
+                            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
                             out_buf.extend_from_slice(&line_bytes[pos..mpos]);
                             match_cols.push(out_buf.len() as i32);
                             out_buf.extend_from_slice(sub_bytes);
