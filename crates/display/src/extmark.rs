@@ -209,7 +209,9 @@ pub unsafe fn extmark_set(
         }
         if decor_flags != 0 || d.ext {
             let end = if end_row > -1 { end_row } else { row };
-            decoration::reovim_buf_put_decor(b, d, row, end, decoration_host());
+            if d.ext {
+                decoration::reovim_buf_put_decor(b, d, row, end, decoration_host());
+            }
             decoration::reovim_decor_redraw(b, row, end, col, d, decoration_host());
         }
         if !idp.is_null() {

@@ -1136,6 +1136,14 @@ unsafe fn redraw(
                 redraw_sign(h, buffer, row1, row2, *sh);
                 index = (*sh).next;
             }
+        } else if decor.data.highlight.flags == 0 {
+            if decor.data.highlight.highlight != 0 && row2 >= row1 {
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_buf_range_later(
+                    buffer,
+                    row1 + 1,
+                    row2 + 1,
+                );
+            }
         } else {
             redraw_sign(h, buffer, row1, row2, inline_sign(decor.data.highlight));
         }

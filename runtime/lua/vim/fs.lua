@@ -96,11 +96,19 @@ function M.dirname(file)
     return nil
   end
   vim.validate('file', file, 'string')
-  if iswin then
-    file = file:gsub(os_sep, '/') --[[@as string]]
-    if file:match('^%w:/?$') then
-      return file
+  -- Modified from upstream Neovim v0.12.6: POSIX byte scan avoids LuaJIT-NYI string.match calls.
+  if not iswin then
+    local n = #file
+    for i = n, 1, -1 do
+      if file:byte(i) == 47 then
+        return i == 1 and '/' or file:sub(1, i - 1)
+      end
     end
+    return '.'
+  end
+  file = file:gsub(os_sep, '/') --[[@as string]]
+  if file:match('^%w:/?$') then
+    return file
   end
   if not file:match('/') then
     return '.'
@@ -109,7 +117,7 @@ function M.dirname(file)
   end
   ---@type string
   local dir = file:match('/$') and file:sub(1, #file - 1) or file:match('^(/?.+)/')
-  if iswin and dir:match('^%w:$') then
+  if dir:match('^%w:$') then
     return dir .. '/'
   end
   return dir

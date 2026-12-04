@@ -190,15 +190,15 @@ pub unsafe fn split_node(
         }
     }
 }
-/// # Safety
-/// Node is nonfull and writable; increment has five readable entries.
-pub unsafe fn marktree_putp_aux(
+unsafe fn marktree_putp_aux_pos(
     tree: *mut Tree,
     node: *mut Node,
     mut key: Key,
     increment: *const u32,
+    did_split: &mut bool,
     host: &TreeHost,
-) {
+) -> (*mut Node, i32) {
+    // SAFETY: Caller guarantees `node` is nonfull and writable and `increment` has `META_COUNT` entries.
     unsafe {
         let mut i = (marktree_getp_aux(node, key, ptr::null_mut()) + 1) as usize;
         if (*node).level == 0 {
@@ -212,9 +212,11 @@ pub unsafe fn marktree_putp_aux(
             (*node).keys[i] = key;
             refkey(tree, node, i as i32, host);
             (*node).count += 1;
+            (node, i as i32)
         } else {
             if (*(*inner(node)).children[i]).count == (2 * BRANCH - 1) as i32 {
                 split_node(tree, node, i as i32, key, host);
+                *did_split = true;
                 if key_cmp(key, (*node).keys[i]) > 0 {
                     i += 1;
                 }
@@ -222,17 +224,44 @@ pub unsafe fn marktree_putp_aux(
             if i > 0 {
                 relative((*node).keys[i - 1].pos, &mut key.pos);
             }
-            marktree_putp_aux(tree, (*inner(node)).children[i], key, increment, host);
+            let inserted = marktree_putp_aux_pos(
+                tree,
+                (*inner(node)).children[i],
+                key,
+                increment,
+                did_split,
+                host,
+            );
             for m in 0..META_COUNT {
                 (*inner(node)).meta[i][m] =
                     (*inner(node)).meta[i][m].wrapping_add(*increment.add(m));
             }
+            inserted
         }
     }
 }
 /// # Safety
-/// Tree owns its nodes/map; key has valid Native mark identity/flags.
-pub unsafe fn marktree_put_key(tree: *mut Tree, mut key: Key, host: &TreeHost) {
+/// Node is nonfull and writable; increment has five readable entries.
+pub unsafe fn marktree_putp_aux(
+    tree: *mut Tree,
+    node: *mut Node,
+    key: Key,
+    increment: *const u32,
+    host: &TreeHost,
+) {
+    // SAFETY: Same preconditions as `marktree_putp_aux_pos`.
+    unsafe {
+        let mut did_split = false;
+        let _ = marktree_putp_aux_pos(tree, node, key, increment, &mut did_split, host);
+    }
+}
+unsafe fn marktree_put_key_pos(
+    tree: *mut Tree,
+    mut key: Key,
+    did_split: &mut bool,
+    host: &TreeHost,
+) -> (*mut Node, i32) {
+    // SAFETY: Caller guarantees `tree` owns its nodes/map and `key` has valid mark identity/flags.
     unsafe {
         key.flags |= REAL;
         if (*tree).root.is_null() {
@@ -249,15 +278,26 @@ pub unsafe fn marktree_put_key(tree: *mut Tree, mut key: Key, host: &TreeHost) {
             (*root).parent = new_root;
             (*root).parent_index = 0;
             split_node(tree, new_root, 0, key, host);
+            *did_split = true;
             root = new_root;
         }
         let mut increment = [0; META_COUNT];
         meta_describe_key(increment.as_mut_ptr(), key);
-        marktree_putp_aux(tree, root, key, increment.as_ptr(), host);
+        let inserted = marktree_putp_aux_pos(tree, root, key, increment.as_ptr(), did_split, host);
         for (m, value) in increment.iter().enumerate() {
             (*tree).meta[m] = (*tree).meta[m].wrapping_add(*value);
         }
         (*tree).key_count += 1;
+        inserted
+    }
+}
+/// # Safety
+/// Tree owns its nodes/map; key has valid Native mark identity/flags.
+pub unsafe fn marktree_put_key(tree: *mut Tree, key: Key, host: &TreeHost) {
+    // SAFETY: Same preconditions as `marktree_put_key_pos`.
+    unsafe {
+        let mut did_split = false;
+        let _ = marktree_put_key_pos(tree, key, &mut did_split, host);
     }
 }
 /// # Safety
@@ -275,7 +315,8 @@ pub unsafe fn marktree_put(
         if end_row >= 0 {
             key.flags |= PAIRED;
         }
-        marktree_put_key(tree, key, host);
+        let mut start_split = false;
+        let (start_node, start_idx) = marktree_put_key_pos(tree, key, &mut start_split, host);
         if end_row >= 0 {
             let mut end = key;
             end.flags = (key.flags & !RIGHT) | END | if end_right { RIGHT } else { 0 };
@@ -283,11 +324,19 @@ pub unsafe fn marktree_put(
                 row: end_row,
                 col: end_col,
             };
-            marktree_put_key(tree, end, host);
+            let mut end_split = false;
+            let (end_node, end_idx) = marktree_put_key_pos(tree, end, &mut end_split, host);
+            if !end_split && start_node == end_node {
+                return;
+            }
             let mut itr: Iter = mem::zeroed();
             let mut end_itr: Iter = mem::zeroed();
-            marktree_lookup(tree, lookup_key(key), &mut itr, host);
-            marktree_lookup(tree, lookup_key(end), &mut end_itr, host);
+            if end_split {
+                marktree_lookup(tree, lookup_key(key), &mut itr, host);
+            } else {
+                marktree_itr_set_node(tree, &mut itr, start_node, start_idx);
+            }
+            marktree_itr_set_node(tree, &mut end_itr, end_node, end_idx);
             marktree_intersect_pair(tree, lookup_key(key), &mut itr, &end_itr, false, host);
         }
     }

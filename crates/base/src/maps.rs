@@ -338,6 +338,68 @@ unsafe fn get_u32(set: *const Set, key: u32) -> u32 {
         }
     }
 }
+unsafe fn find_bucket_put_u64(set: *const Set, key: u64) -> u32 {
+    // SAFETY: Caller guarantees `set` has non-zero power-of-two `buckets` and valid `hash`/`keys`.
+    unsafe {
+        let mask = (*set).hash.buckets.wrapping_sub(1);
+        let mut step = 0u32;
+        let mut index = ((key >> 33) ^ key ^ (key << 11)) as u32 & mask;
+        let last = index;
+        let mut site = last;
+        loop {
+            let entry = *(*set).hash.hash.add(index as usize);
+            if entry == 0 {
+                break;
+            }
+            if entry == TOMBSTONE {
+                if site == last {
+                    site = index;
+                }
+            } else if ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 8).cast::<u64>())
+                == key
+            {
+                return index;
+            }
+            step = step.wrapping_add(1);
+            index = index.wrapping_add(step) & mask;
+            if index == last {
+                abort();
+            }
+        }
+        if site == last { index } else { site }
+    }
+}
+unsafe fn find_bucket_put_u32(set: *const Set, key: u32) -> u32 {
+    // SAFETY: Caller guarantees `set` has non-zero power-of-two `buckets` and valid `hash`/`keys`.
+    unsafe {
+        let mask = (*set).hash.buckets.wrapping_sub(1);
+        let mut step = 0u32;
+        let mut index = key & mask;
+        let last = index;
+        let mut site = last;
+        loop {
+            let entry = *(*set).hash.hash.add(index as usize);
+            if entry == 0 {
+                break;
+            }
+            if entry == TOMBSTONE {
+                if site == last {
+                    site = index;
+                }
+            } else if ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 4).cast::<u32>())
+                == key
+            {
+                return index;
+            }
+            step = step.wrapping_add(1);
+            index = index.wrapping_add(step) & mask;
+            if index == last {
+                abort();
+            }
+        }
+        if site == last { index } else { site }
+    }
+}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 pub unsafe extern "C" fn reovim_mh_get(
@@ -376,20 +438,42 @@ pub unsafe extern "C" fn reovim_mh_rehash(
 ) {
     unsafe {
         let h = &*host;
-        for key in 0..(*set).hash.keys {
-            let index = find_bucket(
-                set,
-                (*set).keys.add(key as usize * size),
-                size,
-                kind,
-                true,
-                h,
-            );
-            let slot = (*set).hash.hash.add(index as usize);
-            if *slot != 0 {
-                abort();
+        if kind == 1 && size == 8 {
+            for key in 0..(*set).hash.keys {
+                let k = ptr::read_unaligned((*set).keys.add(key as usize * 8).cast::<u64>());
+                let index = find_bucket_put_u64(set, k);
+                let slot = (*set).hash.hash.add(index as usize);
+                if *slot != 0 {
+                    abort();
+                }
+                *slot = key + 1;
             }
-            *slot = key + 1;
+        } else if kind == 0 && size == 4 {
+            for key in 0..(*set).hash.keys {
+                let k = ptr::read_unaligned((*set).keys.add(key as usize * 4).cast::<u32>());
+                let index = find_bucket_put_u32(set, k);
+                let slot = (*set).hash.hash.add(index as usize);
+                if *slot != 0 {
+                    abort();
+                }
+                *slot = key + 1;
+            }
+        } else {
+            for key in 0..(*set).hash.keys {
+                let index = find_bucket(
+                    set,
+                    (*set).keys.add(key as usize * size),
+                    size,
+                    kind,
+                    true,
+                    h,
+                );
+                let slot = (*set).hash.hash.add(index as usize);
+                if *slot != 0 {
+                    abort();
+                }
+                *slot = key + 1;
+            }
         }
         (*set).hash.occupied = (*set).hash.keys;
         (*set).hash.size = (*set).hash.keys;
@@ -418,7 +502,13 @@ pub unsafe extern "C" fn reovim_mh_put(
             }
             reovim_mh_rehash(set, size, kind, h);
         }
-        let index = find_bucket(set, key, size, kind, true, h);
+        let index = if kind == 1 && size == 8 {
+            find_bucket_put_u64(set, ptr::read_unaligned(key.cast::<u64>()))
+        } else if kind == 0 && size == 4 {
+            find_bucket_put_u32(set, ptr::read_unaligned(key.cast::<u32>()))
+        } else {
+            find_bucket(set, key, size, kind, true, h)
+        };
         let slot = (*hash).hash.add(index as usize);
         if (*slot).wrapping_add(1) <= 1 {
             (*hash).size += 1;
