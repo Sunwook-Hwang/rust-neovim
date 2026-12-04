@@ -6,3 +6,4 @@ license = "LGPL-2.1-or-later AND BSD-3-Clause"
 description = "Pure safe Rust port of Git v2.33.0 / Neovim vendored LibXDiff"
 
 [dependencies]
+memchr = "2.8"

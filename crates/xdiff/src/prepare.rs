@@ -101,7 +101,7 @@ fn guess_lines(data: &[u8], sample: usize) -> usize {
     let top = data.len();
     while nl < sample && pos < top {
         nl += 1;
-        match data[pos..].iter().position(|&b| b == b'\n') {
+        match memchr::memchr(b'\n', &data[pos..]) {
             Some(off) => pos += off + 1,
             None => pos = top,
         }
