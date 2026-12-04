@@ -2688,6 +2688,7 @@ pub unsafe fn apply_diag_show_batch(
                     sh.flags |= 1;
                 }
                 if sh.text[0] != 0 || sh.number_highlight != 0 || sh.line_highlight != 0 {
+                    sh.flags |= 1;
                     sign_templates[sev] = Some(sh);
                 }
             }
