@@ -896,6 +896,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_clear_marked(host: *const Host) {
         let mut n = *h.lowest();
         if crate::large_file::clear_marked(b) {
             (*l).flags |= 4;
+            *h.lowest() = 0;
             return;
         }
         while n <= (*l).count {
@@ -1492,7 +1493,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
             }
             (*l).count -= 1;
             if (*l).count == 0 {
-                let _ = crate::large_file::insert_line(b, 0, &[0u8]);
+                // `large_file::delete_range` already restores the 1-line empty sentinel.
                 (*l).count = 1;
                 (*l).flags |= 1;
             }
@@ -2117,12 +2118,15 @@ pub unsafe fn reovim_ml_delete_range(
                     }
                 }
                 if crate::large_file::delete_range(b, first, end) {
+                    if *h.lowest() != 0 && *h.lowest() > first {
+                        *h.lowest() = (*h.lowest() - k).max(first);
+                    }
                     if *field::<i32>(b, B_PREV_LINE_COUNT) == 0 {
                         *field::<i32>(b, B_PREV_LINE_COUNT) = (*l).count;
                     }
                     (*l).count -= k;
                     if (*l).count == 0 {
-                        let _ = crate::large_file::insert_line(b, 0, &[0u8]);
+                        // `large_file::delete_range` already restores the 1-line empty sentinel.
                         (*l).count = 1;
                         (*l).flags |= 1;
                     }

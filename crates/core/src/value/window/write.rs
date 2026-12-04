@@ -1575,6 +1575,14 @@ unsafe fn buf_write(
                                 == load::<i32>(buffer, crate::value::window::BUFFER_NOEOL_LINE))
                             || (end == load::<i32>(buffer, crate::value::window::BUF_LINES)
                                 && load::<i32>(buffer, crate::value::window::BUFFER_EOL) == 0));
+                    // Flush any dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore`
+                    // before streaming directly from its piece-table spans.
+                    reovim_storage::memline::reovim_ml_flush(
+                        buffer,
+                        false,
+                        (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST)
+                            .cast::<reovim_storage::memline::Host>(),
+                    );
                     let want_dos = file_format == super::WRITE_EOL_DOS;
                     match reovim_storage::large_file::stream_write_fd(
                         buffer,

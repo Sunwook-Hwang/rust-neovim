@@ -686,9 +686,12 @@ function LanguageTree:_async_parse(range, on_parse)
 
   local function step()
     if (self._rvim_parse_gen or 0) ~= parse_gen then
-      self._ranges_being_parsed[range_string] = nil
+      -- A synchronous `parse()` already completed while we were waiting on a bg job:
+      -- notify waiting async callbacks with `self._trees` (clearing `_ranges_being_parsed`
+      -- and `TSHighlighter.parsing`) without double-parsing.
       cancel_rvim_bg_jobs(self, false)
-      return nil
+      self:_run_async_callbacks(range, nil, self._trees)
+      return self._trees
     end
     if is_buffer_parser then
       if
@@ -766,7 +769,7 @@ function LanguageTree:parse(range, on_parse)
     return self:_async_parse(range, on_parse)
   end
   self._rvim_parse_gen = (self._rvim_parse_gen or 0) + 1
-  cancel_rvim_bg_jobs(self, false)
+  cancel_rvim_bg_jobs(self, true)
   local trees, _ = self:_parse(range, {})
   return trees
 end

@@ -893,7 +893,7 @@ impl LargeFileStore {
 
     /// Implements `reovim_ml_find_offset` semantics for `LargeFileStore`:
     /// - When `n > 0`: returns 0-based byte offset of 1-based line `n` (or `-1` if out of range).
-    /// - When `n == 0`: searches by 1-based byte offset `*off`, returns 1-based line number (or `-1`)
+    /// - When `n == 0`: searches by 0-based byte offset `*off`, returns 1-based line number (or `-1`)
     ///   and writes the 0-based byte offset within that line to `*off`.
     fn find_offset(&self, n: i32, off: *mut i32, dos: i32, no_eol_last: bool) -> i32 {
         if n < 0 {

@@ -2139,8 +2139,11 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
                                     line_number = hit;
                                 }
-                                crate::storage::parallel_search::ScanOutcome::Done(None)
-                                | crate::storage::parallel_search::ScanOutcome::Interrupted => {
+                                crate::storage::parallel_search::ScanOutcome::Done(None) => {
+                                    line_number = if dir < 0 { 0 } else { lines() + 1 };
+                                    break 'lines;
+                                }
+                                crate::storage::parallel_search::ScanOutcome::Interrupted => {
                                     break 'lines;
                                 }
                                 crate::storage::parallel_search::ScanOutcome::Fallback => {
