@@ -46,6 +46,7 @@ fn zero() -> Position {
     }
 }
 unsafe fn single_literal_nonalpha_ascii(pat: *const u8) -> Option<u8> {
+    // SAFETY: Caller supplies null or a valid NUL-terminated pattern string.
     unsafe {
         if pat.is_null() {
             return None;
@@ -74,6 +75,7 @@ unsafe fn single_literal_nonalpha_ascii(pat: *const u8) -> Option<u8> {
     }
 }
 unsafe fn skip_is_trivially_false(skip: *const Value) -> bool {
+    // SAFETY: Caller supplies null or a live `Value` whose union matches `kind`.
     unsafe {
         if skip.is_null() {
             return true;
@@ -99,6 +101,8 @@ unsafe fn fast_search_pair_ascii(
     stop: i32,
     time: u64,
 ) -> i32 {
+    // SAFETY: Caller supplies live `curwin`/`curbuf`, optional valid `skip`/`matched` pointers,
+    // and executes on the main editor thread; memline pointers are refreshed after any skip eval.
     unsafe {
         let mut returned = 0i32;
         let mut nesting = 1i32;
