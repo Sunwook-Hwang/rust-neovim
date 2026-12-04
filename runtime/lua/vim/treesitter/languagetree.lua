@@ -306,6 +306,8 @@ end
 --- tree in treesitter. Doesn't clear filesystem cache. Called often, so needs to be fast.
 ---@param reload boolean|nil
 function LanguageTree:invalidate(reload)
+  self._rvim_invalidate_gen = (self._rvim_invalidate_gen or 0) + 1
+  cancel_rvim_bg_jobs(self, true)
   self._valid_regions = {}
   self._num_valid_regions = 0
   self._is_entirely_valid = false
@@ -681,6 +683,7 @@ function LanguageTree:_async_parse(range, on_parse)
   local thread_state = {} ---@type ParserThreadState
 
   local parse_gen = self._rvim_parse_gen or 0
+  local invalidate_gen = self._rvim_invalidate_gen or 0
   ---@type fun(): table<integer, TSTree>, boolean
   local parse = coroutine.wrap(self._parse)
 
@@ -696,6 +699,7 @@ function LanguageTree:_async_parse(range, on_parse)
       self:_run_async_callbacks(range, nil, self._trees)
       return self._trees
     end
+    local needs_reset = false
     if is_buffer_parser then
       if
         not vim.api.nvim_buf_is_valid(source --[[@as number]])
@@ -706,11 +710,18 @@ function LanguageTree:_async_parse(range, on_parse)
 
       -- If buffer was changed in the middle of parsing, reset parse state
       if buf.changedtick ~= ct then
-        cancel_rvim_bg_jobs(self, true)
         ct = buf.changedtick
-        total_parse_time = 0
-        parse = coroutine.wrap(self._parse)
+        needs_reset = true
       end
+    end
+    if (self._rvim_invalidate_gen or 0) ~= invalidate_gen then
+      invalidate_gen = self._rvim_invalidate_gen or 0
+      needs_reset = true
+    end
+    if needs_reset then
+      cancel_rvim_bg_jobs(self, true)
+      total_parse_time = 0
+      parse = coroutine.wrap(self._parse)
     end
 
     thread_state.timeout = not vim.g._ts_force_sync_parsing and default_parse_timeout_ns or nil
@@ -722,10 +733,13 @@ function LanguageTree:_async_parse(range, on_parse)
       return trees
     elseif waiting_job_id then
       if
-        is_buffer_parser
-        and (
-          not vim.api.nvim_buf_is_valid(source --[[@as number]])
-          or buf.changedtick ~= ct
+        (self._rvim_invalidate_gen or 0) ~= invalidate_gen
+        or (
+          is_buffer_parser
+          and (
+            not vim.api.nvim_buf_is_valid(source --[[@as number]])
+            or buf.changedtick ~= ct
+          )
         )
       then
         cancel_rvim_bg_jobs(self, false)

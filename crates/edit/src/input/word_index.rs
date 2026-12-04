@@ -149,15 +149,27 @@ fn is_ascii_word(b: u8, chartab: &[u64; 4]) -> bool {
 }
 
 #[inline]
-fn utf8_char_len(lead: u8) -> usize {
+fn utf8_char_len(bytes: &[u8]) -> usize {
+    let lead = bytes[0];
     if lead < 0x80 {
         1
-    } else if lead < 0xE0 {
+    } else if (0xC2..=0xDF).contains(&lead) && bytes.len() >= 2 && (bytes[1] & 0xC0) == 0x80 {
         2
-    } else if lead < 0xF0 {
+    } else if (0xE0..=0xEF).contains(&lead)
+        && bytes.len() >= 3
+        && (bytes[1] & 0xC0) == 0x80
+        && (bytes[2] & 0xC0) == 0x80
+    {
         3
-    } else {
+    } else if (0xF0..=0xF4).contains(&lead)
+        && bytes.len() >= 4
+        && (bytes[1] & 0xC0) == 0x80
+        && (bytes[2] & 0xC0) == 0x80
+        && (bytes[3] & 0xC0) == 0x80
+    {
         4
+    } else {
+        1
     }
 }
 
@@ -274,7 +286,7 @@ unsafe fn build_index(
                     // fallback sentinel so the native grapheme-aware scanner handles this buffer.
                     let mut ci = 0usize;
                     while ci < line_len {
-                        let base_len = utf8_char_len(line[ci]).min(line_len - ci);
+                        let base_len = utf8_char_len(&line[ci..]);
                         if ci + base_len < line_len && line[ci + base_len] >= 0x80 {
                             let cluster_len =
                                 crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(ci), compose)
@@ -321,7 +333,7 @@ unsafe fn build_index(
                                 line_ptr.add(i),
                                 buf,
                             ) {
-                                let clen = utf8_char_len(nb).min(line_len - i);
+                                let clen = utf8_char_len(&line[i..]);
                                 i += clen;
                             } else {
                                 break;
@@ -334,7 +346,7 @@ unsafe fn build_index(
                         buf,
                     ) {
                         let w_start = i;
-                        i += utf8_char_len(b).min(line_len - i);
+                        i += utf8_char_len(&line[i..]);
                         while i < line_len {
                             let nb = line[i];
                             if nb < 0x80 {
@@ -348,14 +360,14 @@ unsafe fn build_index(
                                 line_ptr.add(i),
                                 buf,
                             ) {
-                                i += utf8_char_len(nb).min(line_len - i);
+                                i += utf8_char_len(&line[i..]);
                             } else {
                                 break;
                             }
                         }
                         record_word(&line[w_start..i], lnum, w_start as i32);
                     } else {
-                        i += utf8_char_len(b).min(line_len - i);
+                        i += utf8_char_len(&line[i..]);
                     }
                 }
             }
