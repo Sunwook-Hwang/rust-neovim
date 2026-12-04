@@ -35,6 +35,7 @@ pub(crate) mod retired {
 
     pub(super) const reovim_file_pattern_host: PatternHost = PatternHost(0);
 
+    #[cfg(not(unix))]
     #[repr(C, align(8))]
     pub(super) struct DirectoryStorage([u8; 456]);
 
@@ -62,6 +63,7 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_can_exe as os_can_exe;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_dirname as os_dirname;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_expand_wildcards as os_expand_wildcards;
+    #[cfg(not(unix))]
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_file_is_readable as os_file_is_readable;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_isdir as os_isdir;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_path_exists as os_path_exists;

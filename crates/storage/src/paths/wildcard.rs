@@ -43,6 +43,46 @@ pub unsafe extern "C" fn reovim_path_adjust_slashes(
     }
 }
 
+/// Adds a path whose existence and directory status are already known (e.g. from `d_type`),
+/// skipping redundant `os_path_exists` and `os_isdir` syscalls.
+///
+/// # Safety
+/// `gap` is a live `GArray` of `*mut u8`; `name` is a valid NUL-terminated path string.
+pub(super) unsafe fn reovim_path_add_file_known(
+    gap: *mut GArray,
+    name: *const u8,
+    expand: i32,
+    platform: u32,
+    dir: bool,
+) {
+    // SAFETY: Caller guarantees `gap` and `name` are valid and `dir` matches `os_isdir(name)`.
+    unsafe {
+        if expand & (if dir { EW_DIR } else { EW_FILE }) == 0 {
+            return;
+        }
+        if !dir
+            && expand & EW_EXEC != 0
+            && !os_can_exe(name, ptr::null_mut(), expand & EW_SHELLCMD == 0)
+        {
+            return;
+        }
+        let size = length(name);
+        let owned = reovim_xmalloc(
+            size + 1 + usize::from(dir),
+            &raw const reovim_allocation_host,
+        )
+        .cast();
+        ptr::copy_nonoverlapping(name, owned, size + 1);
+        let normal = *PATHSEP_STR as c_char;
+        if dir && expand & EW_ADDSLASH != 0 {
+            reovim_path_add_separator(owned, MAXPATHL, platform, normal);
+        }
+        grow(&raw const reovim_array_host, gap, 1);
+        *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = owned;
+        (*gap).len += 1;
+    }
+}
+
 pub unsafe extern "C" fn reovim_path_add_file(
     gap: *mut GArray,
     name: *const u8,
@@ -60,30 +100,8 @@ pub unsafe extern "C" fn reovim_path_add_file(
                 return;
             }
         }
-        let size = length(name);
         let dir = os_isdir(name);
-        if expand & (if dir { EW_DIR } else { EW_FILE }) == 0 {
-            return;
-        }
-        if !dir
-            && expand & EW_EXEC != 0
-            && !os_can_exe(name, ptr::null_mut(), expand & EW_SHELLCMD == 0)
-        {
-            return;
-        }
-        let owned = reovim_xmalloc(
-            size + 1 + usize::from(dir),
-            &raw const reovim_allocation_host,
-        )
-        .cast();
-        ptr::copy_nonoverlapping(name, owned, size + 1);
-        let normal = *PATHSEP_STR as c_char;
-        if dir && expand & EW_ADDSLASH != 0 {
-            reovim_path_add_separator(owned, MAXPATHL, platform, normal);
-        }
-        grow(&raw const reovim_array_host, gap, 1);
-        *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = owned;
-        (*gap).len += 1;
+        reovim_path_add_file_known(gap, name, expand, platform, dir);
     }
 }
 

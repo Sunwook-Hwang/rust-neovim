@@ -1,14 +1,18 @@
 //! Recursive directory scans for wildcard path components.
 use super::compare::reovim_path_fnamencmp;
+#[cfg(not(unix))]
 use super::retired::{
-    DirectoryStorage, MAXPATHL, os_closedir, os_file_is_readable, os_path_exists, os_scandir,
-    os_scandir_next, path_breakcheck, path_link_exists, path_sort, reovim_allocation_host,
-    reovim_file_pattern_host, utf8proc_grapheme_break_stateful,
+    DirectoryStorage, os_closedir, os_file_is_readable, os_scandir, os_scandir_next,
 };
-use super::wildcard::reovim_path_add_file;
+use super::retired::{
+    MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort,
+    reovim_allocation_host, reovim_file_pattern_host, utf8proc_grapheme_break_stateful,
+};
+use super::wildcard::reovim_path_add_file_known;
 use super::{UNIX, WINDOWS, reovim_path_wild, separator};
+#[cfg(not(unix))]
+use core::ffi::c_void;
 use core::{
-    ffi::c_void,
     ptr, slice,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
@@ -27,8 +31,10 @@ const NOBREAK: i32 = 0x40000;
 
 // Nested scans and editor events share both counters in the original editor.
 static STAR_DEPTH: AtomicUsize = AtomicUsize::new(0);
+#[cfg(not(unix))]
 static DOT_COUNT: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(not(unix))]
 unsafe fn scandir_next_with_dots(dir: *mut c_void) -> *const u8 {
     if dir.is_null() {
         DOT_COUNT.store(0, Relaxed);
@@ -38,6 +44,58 @@ unsafe fn scandir_next_with_dots(dir: *mut c_void) -> *const u8 {
         0 => c".".as_ptr().cast(),
         1 => c"..".as_ptr().cast(),
         _ => unsafe { os_scandir_next(dir) },
+    }
+}
+
+enum SimpleGlob<'a> {
+    Exact(&'a [u8]),
+    Any,
+    Suffix(&'a [u8]),
+    Prefix(&'a [u8]),
+    PrefixSuffix(&'a [u8], &'a [u8]),
+}
+
+fn parse_simple_ascii_glob(pat: &[u8]) -> Option<SimpleGlob<'_>> {
+    let mut star_pos = None;
+    for (i, &b) in pat.iter().enumerate() {
+        if !(0x20..=0x7E).contains(&b) {
+            return None;
+        }
+        if b == b'*' {
+            if star_pos.is_some() {
+                return None;
+            }
+            star_pos = Some(i);
+        } else if matches!(
+            b,
+            b'?' | b'[' | b']' | b'\\' | b'{' | b'}' | b'~' | b'$' | b','
+        ) {
+            return None;
+        }
+    }
+    Some(match star_pos {
+        None => SimpleGlob::Exact(pat),
+        Some(pos) => match (&pat[..pos], &pat[pos + 1..]) {
+            (b"", b"") => SimpleGlob::Any,
+            (b"", suf) => SimpleGlob::Suffix(suf),
+            (pre, b"") => SimpleGlob::Prefix(pre),
+            (pre, suf) => SimpleGlob::PrefixSuffix(pre, suf),
+        },
+    })
+}
+
+impl SimpleGlob<'_> {
+    #[inline]
+    fn matches(&self, name: &[u8]) -> bool {
+        match *self {
+            Self::Exact(lit) => name == lit,
+            Self::Any => true,
+            Self::Suffix(suf) => name.ends_with(suf),
+            Self::Prefix(pre) => name.starts_with(pre),
+            Self::PrefixSuffix(pre, suf) => {
+                name.len() >= pre.len() + suf.len() && name.starts_with(pre) && name.ends_with(suf)
+            }
+        }
     }
 }
 
@@ -135,27 +193,39 @@ impl Expansion {
                 .windows(2)
                 .any(|w| w == b"**");
             let starts_dot = *component == b'.';
-            let pat =
-                reovim_file_pattern_host.translate(component, buf.add(end), ptr::null_mut(), 0);
-            if pat.is_null() {
-                reovim_xfree(buf.cast(), alloc);
-                return 0;
-            }
             let ic = self.platform & UNIX == 0
                 || self.flags & ICASE != 0
                 || super::compare::ignore_case();
-            let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-            (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) += silent;
-            let prog = crate::upcalls::reovim_upcall_l2_pat_regcomp(
-                pat,
-                1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
-            );
-            (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -= silent;
-            reovim_xfree(pat.cast(), alloc);
-            if prog.is_null() && self.flags & NOTWILD == 0 {
-                reovim_xfree(buf.cast(), alloc);
-                return 0;
-            }
+            let mut simple_buf = [0u8; 256];
+            let simple_glob = if !ic && !starstar && size <= simple_buf.len() {
+                simple_buf[..size].copy_from_slice(slice::from_raw_parts(component, size));
+                parse_simple_ascii_glob(&simple_buf[..size])
+            } else {
+                None
+            };
+            let prog = if simple_glob.is_some() {
+                ptr::null_mut()
+            } else {
+                let pat =
+                    reovim_file_pattern_host.translate(component, buf.add(end), ptr::null_mut(), 0);
+                if pat.is_null() {
+                    reovim_xfree(buf.cast(), alloc);
+                    return 0;
+                }
+                let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
+                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) += silent;
+                let p = crate::upcalls::reovim_upcall_l2_pat_regcomp(
+                    pat,
+                    1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
+                );
+                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -= silent;
+                reovim_xfree(pat.cast(), alloc);
+                if p.is_null() && self.flags & NOTWILD == 0 {
+                    reovim_xfree(buf.cast(), alloc);
+                    return 0;
+                }
+                p
+            };
 
             if !did_star && STAR_DEPTH.load(Relaxed) < 100 && starstar && size == 2 && *tail == b'/'
             {
@@ -168,6 +238,115 @@ impl Expansion {
             } else {
                 buf.cast_const()
             };
+            let handle_entry = |name_bytes: &[u8], known_dir: Option<bool>| {
+                if name_bytes.is_empty() {
+                    return;
+                }
+                if name_bytes[0] == b'.'
+                    && !starts_dot
+                    && (self.flags & DODOT == 0 || name_bytes == b"." || name_bytes == b"..")
+                {
+                    return;
+                }
+                let len = start + name_bytes.len();
+                if len + 1 >= cap {
+                    return;
+                }
+                ptr::copy_nonoverlapping(name_bytes.as_ptr(), component, name_bytes.len());
+                *component.add(name_bytes.len()) = 0;
+                let matched = if let Some(ref glob) = simple_glob {
+                    glob.matches(name_bytes)
+                } else {
+                    !prog.is_null()
+                        && crate::upcalls::reovim_upcall_l2_path_regexec_ic(prog, ic, component)
+                };
+                if !matched
+                    && (self.flags & NOTWILD == 0
+                        || reovim_path_fnamencmp(path.add(start), component, size, self.platform)
+                            != 0)
+                {
+                    return;
+                }
+                let rest = buf.add(len);
+                if starstar && STAR_DEPTH.load(Relaxed) < 100 {
+                    reovim_text_strlcpy(rest, c"/**".as_ptr().cast(), cap - len);
+                    reovim_text_strlcat(rest, tail, cap - len);
+                    self.descend(buf, len + 1, true);
+                }
+                reovim_text_strlcpy(rest, tail, cap - len);
+                if reovim_path_wild(tail, self.platform, 1) {
+                    if STAR_DEPTH.load(Relaxed) < 100 {
+                        self.descend(buf, len + 1, false);
+                    }
+                } else if *tail == 0 {
+                    if let Some(dir) = known_dir {
+                        reovim_path_add_file_known(self.gap, buf, self.flags, self.platform, dir);
+                    } else {
+                        let exists = if self.flags & ALLLINKS != 0 {
+                            path_link_exists(buf)
+                        } else {
+                            os_path_exists(buf)
+                        };
+                        if exists {
+                            let dir = os_isdir(buf);
+                            reovim_path_add_file_known(
+                                self.gap,
+                                buf,
+                                self.flags,
+                                self.platform,
+                                dir,
+                            );
+                        }
+                    }
+                } else {
+                    halve_with(rest.add(1), |p| {
+                        crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
+                    });
+                    let exists = if self.flags & ALLLINKS != 0 {
+                        path_link_exists(buf)
+                    } else {
+                        os_path_exists(buf)
+                    };
+                    if exists {
+                        let dir = os_isdir(buf);
+                        reovim_path_add_file_known(self.gap, buf, self.flags, self.platform, dir);
+                    }
+                }
+            };
+            #[cfg(unix)]
+            {
+                use std::ffi::{CStr, OsStr};
+                use std::os::unix::ffi::OsStrExt;
+                let dir_os = OsStr::from_bytes(CStr::from_ptr(dirpath.cast()).to_bytes());
+                if let Ok(rd) = std::fs::read_dir(dir_os) {
+                    if starts_dot {
+                        handle_entry(b".", Some(true));
+                        if !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                            .read_volatile()
+                        {
+                            handle_entry(b"..", Some(true));
+                        }
+                    }
+                    for entry in rd {
+                        if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                            .read_volatile()
+                        {
+                            break;
+                        }
+                        let Ok(entry) = entry else {
+                            continue;
+                        };
+                        let fname = entry.file_name();
+                        let known_dir = match entry.file_type() {
+                            Ok(ft) if ft.is_file() => Some(false),
+                            Ok(ft) if ft.is_dir() => Some(true),
+                            _ => None,
+                        };
+                        handle_entry(fname.as_bytes(), known_dir);
+                    }
+                }
+            }
+            #[cfg(not(unix))]
             if os_file_is_readable(dirpath) {
                 let dir = reovim_xmalloc(core::mem::size_of::<DirectoryStorage>(), alloc);
                 if os_scandir(dir, dirpath) {
@@ -179,68 +358,17 @@ impl Expansion {
                         if name.is_null() {
                             break;
                         }
-                        if *name == b'.'
-                            && !starts_dot
-                            && (self.flags & DODOT == 0
-                                || *name.add(1) == 0
-                                || (*name.add(1) == b'.' && *name.add(2) == 0))
-                        {
-                            continue;
-                        }
-                        let matched = !prog.is_null()
-                            && crate::upcalls::reovim_upcall_l2_path_regexec_ic(
-                                prog,
-                                ic,
-                                name.cast_mut(),
-                            );
-                        if !matched
-                            && (self.flags & NOTWILD == 0
-                                || reovim_path_fnamencmp(
-                                    path.add(start),
-                                    name,
-                                    size,
-                                    self.platform,
-                                ) != 0)
-                        {
-                            continue;
-                        }
-                        let len = start + reovim_text_strlcpy(component, name, cap - start);
-                        if len + 1 >= cap {
-                            continue;
-                        }
-                        let rest = buf.add(len);
-                        if starstar && STAR_DEPTH.load(Relaxed) < 100 {
-                            reovim_text_strlcpy(rest, c"/**".as_ptr().cast(), cap - len);
-                            reovim_text_strlcat(rest, tail, cap - len);
-                            self.descend(buf, len + 1, true);
-                        }
-                        reovim_text_strlcpy(rest, tail, cap - len);
-                        if reovim_path_wild(tail, self.platform, 1) {
-                            if STAR_DEPTH.load(Relaxed) < 100 {
-                                self.descend(buf, len + 1, false);
-                            }
-                        } else {
-                            if *tail != 0 {
-                                halve_with(rest.add(1), |p| {
-                                    crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
-                                });
-                            }
-                            let exists = if self.flags & ALLLINKS != 0 {
-                                path_link_exists(buf)
-                            } else {
-                                os_path_exists(buf)
-                            };
-                            if exists {
-                                reovim_path_add_file(self.gap, buf, self.flags, self.platform);
-                            }
-                        }
+                        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+                        handle_entry(name_bytes, None);
                     }
                     os_closedir(dir);
                 }
                 reovim_xfree(dir, alloc);
             }
             reovim_xfree(buf.cast(), alloc);
-            crate::upcalls::reovim_upcall_l2_pat_regfree(prog);
+            if !prog.is_null() {
+                crate::upcalls::reovim_upcall_l2_pat_regfree(prog);
+            }
             let count = ((*self.gap).len - before) as usize;
             if count > 0
                 && !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
