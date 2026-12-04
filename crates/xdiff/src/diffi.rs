@@ -62,19 +62,12 @@ struct XdpSplit {
     min_hi: bool,
 }
 
-struct KVec {
-    buf: Vec<isize>,
+struct KVec<'a> {
+    buf: &'a mut [isize],
     offset: isize,
 }
 
-impl KVec {
-    fn new(ndiags: usize, offset: isize) -> Self {
-        Self {
-            buf: vec![0; ndiags],
-            offset,
-        }
-    }
-
+impl KVec<'_> {
     #[inline]
     fn get(&self, d: isize) -> isize {
         self.buf[(d + self.offset) as usize]
@@ -94,8 +87,8 @@ fn xdl_split(
     ha2: &[u64],
     off2: isize,
     lim2: isize,
-    kvdf: &mut KVec,
-    kvdb: &mut KVec,
+    kvdf: &mut KVec<'_>,
+    kvdb: &mut KVec<'_>,
     need_min: bool,
     spl: &mut XdpSplit,
     xenv: &XdAlgoEnv,
@@ -342,8 +335,8 @@ fn xdl_recs_cmp(
     xdf2: &mut XdFile<'_>,
     mut off2: isize,
     mut lim2: isize,
-    kvdf: &mut KVec,
-    kvdb: &mut KVec,
+    kvdf: &mut KVec<'_>,
+    kvdb: &mut KVec<'_>,
     need_min: bool,
     xenv: &XdAlgoEnv,
 ) {
@@ -406,8 +399,26 @@ pub(crate) fn do_diff<'a>(a: &'a [u8], b: &'a [u8], xpp: &Params<'_>) -> Result<
     let n2 = xe.xdf2.nreff;
     let ndiags = n1 + n2 + 3;
     let offset = (n2 + 1) as isize;
-    let mut kvdf = KVec::new(ndiags, offset);
-    let mut kvdb = KVec::new(ndiags, offset);
+    // Keep short diffs' diagonals on the stack. Larger diffs share one allocation.
+    const INLINE_CAPACITY: usize = 192;
+    let mut local;
+    let mut heap;
+    let diagonals = if 2 * ndiags <= INLINE_CAPACITY {
+        local = [0isize; INLINE_CAPACITY];
+        &mut local[..2 * ndiags]
+    } else {
+        heap = vec![0; 2 * ndiags];
+        &mut heap[..]
+    };
+    let (forward, backward) = diagonals.split_at_mut(ndiags);
+    let mut kvdf = KVec {
+        buf: forward,
+        offset,
+    };
+    let mut kvdb = KVec {
+        buf: backward,
+        offset,
+    };
 
     let xenv = XdAlgoEnv {
         mxcost: bogosqrt(ndiags as isize).max(XDL_MAX_COST_MIN),

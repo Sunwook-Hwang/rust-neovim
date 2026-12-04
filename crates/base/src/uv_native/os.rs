@@ -717,43 +717,45 @@ pub unsafe fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32 {
         if cap == 0 {
             return -EINVAL;
         }
-        let path_bytes: Vec<u8> = {
-            #[cfg(target_os = "macos")]
-            {
-                let mut raw_buf = vec![0u8; 4096];
-                let mut sz = raw_buf.len() as u32;
-                if _NSGetExecutablePath(raw_buf.as_mut_ptr().cast(), &mut sz) != 0 {
-                    raw_buf.resize(sz as usize + 1, 0);
-                    if _NSGetExecutablePath(raw_buf.as_mut_ptr().cast(), &mut sz) != 0 {
-                        return -EINVAL;
-                    }
+        #[cfg(target_os = "linux")]
+        {
+            // libuv writes directly into the caller's storage and reserves one byte for NUL.
+            let path_len = if cap > 1 {
+                let n = readlink(c"/proc/self/exe".as_ptr(), buf.cast(), cap - 1);
+                if n < 0 {
+                    return last_errno();
                 }
-                let mut resolved = [0u8; 4096];
+                n as usize
+            } else {
+                0
+            };
+            *buf.add(path_len) = 0;
+            *size = path_len;
+            0
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut raw_buf = vec![0u8; 4096];
+            let mut sz = raw_buf.len() as u32;
+            if _NSGetExecutablePath(raw_buf.as_mut_ptr().cast(), &mut sz) != 0 {
+                raw_buf.resize(sz as usize + 1, 0);
+                if _NSGetExecutablePath(raw_buf.as_mut_ptr().cast(), &mut sz) != 0 {
+                    return -EINVAL;
+                }
+            }
+            let mut resolved = [0u8; 4096];
+            let path_bytes =
                 if !realpath(raw_buf.as_ptr().cast(), resolved.as_mut_ptr().cast()).is_null() {
                     CStr::from_ptr(resolved.as_ptr().cast()).to_bytes().to_vec()
                 } else {
                     CStr::from_ptr(raw_buf.as_ptr().cast()).to_bytes().to_vec()
-                }
-            }
-            #[cfg(target_os = "linux")]
-            {
-                let mut link_buf = [0u8; 4096];
-                let n = readlink(
-                    c"/proc/self/exe".as_ptr(),
-                    link_buf.as_mut_ptr().cast(),
-                    link_buf.len() - 1,
-                );
-                if n < 0 {
-                    return last_errno();
-                }
-                link_buf[..n as usize].to_vec()
-            }
-        };
-        let copy_len = path_bytes.len().min(cap - 1);
-        ptr::copy_nonoverlapping(path_bytes.as_ptr(), buf, copy_len);
-        *buf.add(copy_len) = 0;
-        *size = copy_len;
-        0
+                };
+            let copy_len = path_bytes.len().min(cap - 1);
+            ptr::copy_nonoverlapping(path_bytes.as_ptr(), buf, copy_len);
+            *buf.add(copy_len) = 0;
+            *size = copy_len;
+            0
+        }
     }
 }
 
@@ -1354,6 +1356,30 @@ pub unsafe fn uv_if_indextoiid(ifindex: u32, buf: *mut c_char, size: *mut usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn exepath_writes_at_most_capacity_and_reports_written_length() {
+        let mut buffer = [0xff; 4];
+        // SAFETY: Each declared capacity is at most the length of the writable buffer.
+        unsafe {
+            let mut size = 0;
+            assert_eq!(uv_exepath(buffer.as_mut_ptr(), &mut size), -EINVAL);
+            assert_eq!(size, 0);
+            assert_eq!(buffer, [0xff; 4]);
+
+            size = 1;
+            assert_eq!(uv_exepath(buffer.as_mut_ptr(), &mut size), 0);
+            assert_eq!(size, 0);
+            assert_eq!(buffer, [0, 0xff, 0xff, 0xff]);
+
+            size = 3;
+            assert_eq!(uv_exepath(buffer.as_mut_ptr(), &mut size), 0);
+            assert_eq!(size, 2);
+            assert_eq!(buffer[0], b'/');
+            assert_eq!(buffer[2..], [0, 0xff]);
+        }
+    }
 
     #[test]
     fn stateless_os_queries_succeed() {

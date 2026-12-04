@@ -216,8 +216,18 @@ fn clean_mmatch(dis: &[u8], i: isize, mut s: isize, mut e: isize) -> bool {
 fn cleanup_records(cf: &XdlClassifier<'_>, xdf1: &mut XdFile<'_>, xdf2: &mut XdFile<'_>) {
     let n1 = xdf1.nrec();
     let n2 = xdf2.nrec();
-    let mut dis1 = vec![0u8; n1 + 1];
-    let mut dis2 = vec![0u8; n2 + 1];
+    let len = n1 + n2 + 2;
+    const INLINE_CAPACITY: usize = 256;
+    let mut local;
+    let mut heap;
+    let discard = if len <= INLINE_CAPACITY {
+        local = [0u8; INLINE_CAPACITY];
+        &mut local[..len]
+    } else {
+        heap = vec![0; len];
+        &mut heap[..]
+    };
+    let (dis1, dis2) = discard.split_at_mut(n1 + 1);
 
     let mlim1 = bogosqrt(n1 as isize).min(XDL_MAX_EQLIMIT) as u32;
     let mut i = xdf1.dstart as isize;
@@ -254,7 +264,7 @@ fn cleanup_records(cf: &XdlClassifier<'_>, xdf1: &mut XdFile<'_>, xdf2: &mut XdF
     while i <= xdf1.dend {
         let iu = i as usize;
         if dis1[iu] == 1
-            || (dis1[iu] == 2 && !clean_mmatch(&dis1, i, xdf1.dstart as isize, xdf1.dend))
+            || (dis1[iu] == 2 && !clean_mmatch(dis1, i, xdf1.dstart as isize, xdf1.dend))
         {
             xdf1.rindex[nreff] = iu;
             xdf1.ha[nreff] = xdf1.recs[iu].ha;
@@ -271,7 +281,7 @@ fn cleanup_records(cf: &XdlClassifier<'_>, xdf1: &mut XdFile<'_>, xdf2: &mut XdF
     while i <= xdf2.dend {
         let iu = i as usize;
         if dis2[iu] == 1
-            || (dis2[iu] == 2 && !clean_mmatch(&dis2, i, xdf2.dstart as isize, xdf2.dend))
+            || (dis2[iu] == 2 && !clean_mmatch(dis2, i, xdf2.dstart as isize, xdf2.dend))
         {
             xdf2.rindex[nreff] = iu;
             xdf2.ha[nreff] = xdf2.recs[iu].ha;

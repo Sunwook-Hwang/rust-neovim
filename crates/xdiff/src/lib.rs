@@ -210,6 +210,41 @@ mod tests {
     }
 
     #[test]
+    fn myers_small_and_large_scratch_emit_the_same_edge_changes() {
+        for lines in [40, 256] {
+            let mut a = String::from("before-first\n");
+            let mut b = String::from("after-first\n");
+            for i in 1..lines - 1 {
+                let line = format!("unchanged-{i}\n");
+                a.push_str(&line);
+                b.push_str(&line);
+            }
+            a.push_str("before-last");
+            b.push_str("after-last");
+
+            for flags in [0, XDF_NEED_MINIMAL] {
+                let params = Params {
+                    flags,
+                    anchors: &[],
+                };
+                let mut hunks = Vec::new();
+                diff_hunks(
+                    a.as_bytes(),
+                    b.as_bytes(),
+                    &params,
+                    &EmitConfig::default(),
+                    |sa, ca, sb, cb| {
+                        hunks.push((sa, ca, sb, cb));
+                        0
+                    },
+                )
+                .unwrap();
+                assert_eq!(hunks, [(0, 1, 0, 1), (lines - 1, 1, lines - 1, 1)]);
+            }
+        }
+    }
+
+    #[test]
     fn large_ctxlen_does_not_overflow() {
         let params = Params::default();
         let cfg = EmitConfig {
