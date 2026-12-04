@@ -3454,20 +3454,26 @@ unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
             }
             let item_slot = lua_gettop(state);
 
-            // 1) filterText
+            // 1) filterText (truthy non-string such as vim.NIL does not fall through to label)
             lua_pushvalue(state, k_filter);
             lua_rawget(state, item_slot);
-            if lua_type(state, -1) == LUA_TSTRING {
-                let mut vlen: usize = 0;
-                let vptr = lua_tolstring(state, -1, &mut vlen);
-                if !vptr.is_null() && !slice::from_raw_parts(vptr, vlen).contains(&0) {
-                    let score = reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
-                        vptr.cast_mut(),
-                        pptr,
-                    );
-                    if score != i32::MIN {
-                        matched_idx.push(i as i32);
-                        matched_score.push(Some(score));
+            let ft_type = lua_type(state, -1);
+            let ft_truthy =
+                ft_type != LUA_TNIL && !(ft_type == LUA_TBOOLEAN && lua_toboolean(state, -1) == 0);
+            if ft_truthy {
+                if ft_type == LUA_TSTRING {
+                    let mut vlen: usize = 0;
+                    let vptr = lua_tolstring(state, -1, &mut vlen);
+                    if !vptr.is_null() && !slice::from_raw_parts(vptr, vlen).contains(&0) {
+                        let score =
+                            reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
+                                vptr.cast_mut(),
+                                pptr,
+                            );
+                        if score != i32::MIN {
+                            matched_idx.push(i as i32);
+                            matched_score.push(Some(score));
+                        }
                     }
                 }
                 lua_settop(state, k_label);
