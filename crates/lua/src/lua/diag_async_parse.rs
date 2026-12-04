@@ -27,6 +27,7 @@ pub(super) struct ParsedLspItem {
     pub(super) code: DiagCode,
     pub(super) tags: u8,
     pub(super) has_tags: bool,
+    pub(super) raw_tags: Option<Box<[i32]>>,
 }
 
 pub(super) struct ParsedPublishDiag {
@@ -374,6 +375,7 @@ impl<'a> JsonScanner<'a> {
         let mut code = DiagCode::None;
         let mut tags = 0u8;
         let mut has_tags = false;
+        let mut raw_tags: Option<Box<[i32]>> = None;
 
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -416,13 +418,15 @@ impl<'a> JsonScanner<'a> {
                 b"tags" => {
                     self.expect_byte(b'[')?;
                     has_tags = true;
+                    let mut tag_list = Vec::new();
                     if self.peek() != Some(b']') {
                         loop {
                             let tv = self.parse_i32()?;
+                            tag_list.push(tv);
                             match tv {
                                 1 => tags |= TAG_UNNECESSARY,
                                 2 => tags |= TAG_DEPRECATED,
-                                _ => return Err(()),
+                                _ => {}
                             }
                             match self.peek() {
                                 Some(b',') => self.pos += 1,
@@ -432,6 +436,11 @@ impl<'a> JsonScanner<'a> {
                         }
                     }
                     self.expect_byte(b']')?;
+                    if !matches!(tag_list.as_slice(), [] | [1] | [2] | [1, 2]) {
+                        raw_tags = Some(tag_list.into_boxed_slice());
+                    } else {
+                        raw_tags = None;
+                    }
                 }
                 // Any non-standard or rich LSP field (`relatedInformation`, `data`,
                 // `codeDescription`, etc.) falls back cleanly to standard Lua decoding.
@@ -462,6 +471,7 @@ impl<'a> JsonScanner<'a> {
             code,
             tags,
             has_tags,
+            raw_tags,
         })
     }
 

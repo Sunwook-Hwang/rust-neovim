@@ -596,6 +596,7 @@ function STHighlighter:process_response(response, client, request_id, version, i
     current_result.fast_pending = true
     current_result.fast_applied = false
     current_result.fast_client = client
+    current_result.fast_marked_lines = nil
     if version_changed then
       current_result.namespace_cleared = false
     end
@@ -629,6 +630,7 @@ function STHighlighter:process_response(response, client, request_id, version, i
   current_result.fast_pending = false
   current_result.fast_applied = false
   current_result.fast_client = nil
+  current_result.fast_marked_lines = nil
   if version_changed then
     current_result.namespace_cleared = false
   end
@@ -694,6 +696,7 @@ function STHighlighter:on_win(topline, botline)
       if not current_result.namespace_cleared then
         api.nvim_buf_clear_namespace(self.bufnr, state.namespace, 0, -1)
         current_result.namespace_cleared = true
+        current_result.fast_marked_lines = nil
       end
 
       if current_result.fast_pending then
@@ -773,6 +776,7 @@ function STHighlighter:on_win(topline, botline)
           end
           if not fast_ok then
             current_result.fast_pending = false
+            current_result.fast_marked_lines = nil
             if client and current_result.tokens then
               current_result.highlights = tokens_to_ranges(
                 current_result.tokens,
@@ -786,6 +790,7 @@ function STHighlighter:on_win(topline, botline)
         else
           -- Fallback to Lua path (e.g. LspTokenUpdate registered after response, or API wrapped).
           current_result.fast_pending = false
+          current_result.fast_marked_lines = nil
           if client and current_result.tokens then
             current_result.highlights = tokens_to_ranges(
               current_result.tokens,

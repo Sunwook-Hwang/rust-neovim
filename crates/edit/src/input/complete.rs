@@ -2263,6 +2263,38 @@ unsafe fn compl_line_matches(h: &CompleteHost, expected: ApiString) -> bool {
             == core::slice::from_raw_parts(expected.data, expected.size)
     }
 }
+unsafe fn cpt_has_func_source(h: &CompleteHost) -> bool {
+    // SAFETY: Caller guarantees `*h.current_buffer()` is a live buffer on the main thread.
+    unsafe {
+        let mut source = *(*h.current_buffer())
+            .cast::<u8>()
+            .add(h.complete_option_offset())
+            .cast::<*mut u8>();
+        if source.is_null() {
+            return false;
+        }
+        while *source != 0 {
+            while matches!(*source, b',' | b' ') {
+                source = source.add(1);
+            }
+            if *source == 0 {
+                break;
+            }
+            if matches!(*source, b'o' | b'F') {
+                return true;
+            }
+            while *source != 0 && *source != b',' {
+                if *source == b'\\' && *source.add(1) != 0 {
+                    source = source.add(2);
+                } else {
+                    source = source.add(1);
+                }
+            }
+        }
+        false
+    }
+}
+
 unsafe fn compl_line_matches_at_word_end(h: &CompleteHost, expected: ApiString) -> bool {
     // SAFETY: Caller holds valid `CompleteHost` on the main editor thread; `cur_col < line_len`
     // guarantees `cur_col` is in-bounds of `h.current_line()`.
@@ -2756,6 +2788,7 @@ export!(reovim_ins_compl_next,(allow_expansion:bool,count:i32,insert_match:bool)
             && !preinsert
             && !preinsert_longest(h)
             && *h.mode() == 0
+            && !cpt_has_func_source(h)
             && compl_line_matches_at_word_end(h, *h.original())
         {
             (*completion_cursor(h)).col = *h.column();

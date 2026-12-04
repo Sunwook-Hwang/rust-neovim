@@ -100,6 +100,7 @@ enum UserDataStore {
         end_char: i32,
         has_severity: bool,
         has_tags: bool,
+        raw_tags: Option<Box<[i32]>>,
     },
 }
 
@@ -2361,6 +2362,7 @@ unsafe fn push_stored_diagnostic(
                 end_char,
                 has_severity,
                 has_tags,
+                ref raw_tags,
             } => {
                 lua_pushvalue(state, keys.user_data);
                 lua_createtable(state, 0, 1);
@@ -2426,16 +2428,24 @@ unsafe fn push_stored_diagnostic(
                 }
                 if has_tags {
                     lua_pushvalue(state, keys.lsp_tags);
-                    lua_createtable(state, 2, 0);
-                    let mut ti = 1i32;
-                    if d.tags & TAG_UNNECESSARY != 0 {
-                        lua_pushinteger(state, 1);
-                        lua_rawseti(state, -2, ti);
-                        ti += 1;
-                    }
-                    if d.tags & TAG_DEPRECATED != 0 {
-                        lua_pushinteger(state, 2);
-                        lua_rawseti(state, -2, ti);
+                    if let Some(rt) = raw_tags.as_deref() {
+                        lua_createtable(state, rt.len().min(i32::MAX as usize) as i32, 0);
+                        for (i, &tv) in rt.iter().enumerate() {
+                            lua_pushinteger(state, tv as isize);
+                            lua_rawseti(state, -2, (i + 1) as i32);
+                        }
+                    } else {
+                        lua_createtable(state, 2, 0);
+                        let mut ti = 1i32;
+                        if d.tags & TAG_UNNECESSARY != 0 {
+                            lua_pushinteger(state, 1);
+                            lua_rawseti(state, -2, ti);
+                            ti += 1;
+                        }
+                        if d.tags & TAG_DEPRECATED != 0 {
+                            lua_pushinteger(state, 2);
+                            lua_rawseti(state, -2, ti);
+                        }
                     }
                     lua_rawset(state, lsp_tbl);
                 }
@@ -3187,12 +3197,10 @@ unsafe extern "C-unwind" fn diag_commit_parsed(state: *mut State) -> i32 {
         let mut raw_ranges = Vec::with_capacity(count);
         let mut stored = Vec::with_capacity(count);
         for item in parsed_job.items {
-            let lnum = item.lnum.max(0);
-            let end_lnum = item.end_lnum.max(0);
-            raw_ranges.push((lnum, item.start_char, end_lnum, item.end_char));
+            raw_ranges.push((item.lnum, item.start_char, item.end_lnum, item.end_char));
             let mut d = StoredDiagnostic::new(bufnr, namespace);
-            d.lnum = lnum;
-            d.end_lnum = end_lnum;
+            d.lnum = item.lnum;
+            d.end_lnum = item.end_lnum;
             d.severity = item.severity;
             d.message = item.message;
             d.source = item.source;
@@ -3203,6 +3211,7 @@ unsafe extern "C-unwind" fn diag_commit_parsed(state: *mut State) -> i32 {
                 end_char: item.end_char,
                 has_severity: item.has_severity,
                 has_tags: item.has_tags,
+                raw_tags: item.raw_tags,
             };
             stored.push(d);
         }
