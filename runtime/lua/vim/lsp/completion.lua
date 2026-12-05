@@ -392,12 +392,12 @@ function M._lsp_to_complete_items(
   local function push_candidate(item, score)
     local word = get_completion_word(item, prefix, match_item_by_value)
 
-    if server_start_boundary and line and lnum and encoding and item.textEdit then
+    if server_start_boundary and line and lnum and encoding and type(item.textEdit) == 'table' then
       --- @type integer?
       local item_start_char
-      if item.textEdit.range and item.textEdit.range.start.line == lnum then
+      if type(item.textEdit.range) == 'table' and item.textEdit.range.start.line == lnum then
         item_start_char = item.textEdit.range.start.character
-      elseif item.textEdit.insert and item.textEdit.insert.start.line == lnum then
+      elseif type(item.textEdit.insert) == 'table' and item.textEdit.insert.start.line == lnum then
         item_start_char = item.textEdit.insert.start.character
       end
 
@@ -413,7 +413,7 @@ function M._lsp_to_complete_items(
     local hl_group = ''
     if item.deprecated then
       hl_group = 'DiagnosticDeprecated'
-    elseif item.tags then
+    elseif type(item.tags) == 'table' then
       local tags = item.tags
       for ti = 1, #tags do
         if tags[ti] == dep_tag then
@@ -433,7 +433,7 @@ function M._lsp_to_complete_items(
       kind, kind_hlgroup = generate_kind(item)
     end
 
-    local ld = item.labelDetails
+    local ld = type(item.labelDetails) == 'table' and item.labelDetails or nil
     local ld_det = ld and ld.detail or nil
     local ld_desc = ld and ld.description or nil
     local doc = item.documentation
@@ -450,7 +450,12 @@ function M._lsp_to_complete_items(
 
     local completion_item = {
       word = word,
-      abbr = ld_det and (item.label .. ld_det) or item.label,
+      abbr = ld_det
+          and (type(ld_det) == 'string' and (item.label .. ld_det) or ('%s%s'):format(
+            item.label,
+            ld_det
+          ))
+        or item.label,
       kind = kind,
       menu = ld_desc or item.detail or '',
       info = info,

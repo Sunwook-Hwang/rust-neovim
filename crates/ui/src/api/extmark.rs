@@ -1965,11 +1965,11 @@ pub struct LiveDiagPos {
     pub col: i32,
     pub end_lnum: i32,
     pub end_col: i32,
-    pub valid: bool,
+    pub collapsed: bool,
 }
 
-/// Resolves live `(lnum, col, end_lnum, end_col, valid)` for diagnostic location extmarks
-/// in `location_ns`, matching upstream `vim.diagnostic`'s `get_logical_pos`.
+/// Resolves live `(lnum, col, end_lnum, end_col)` for diagnostic location extmarks in
+/// `location_ns`; invalidated marks report their collapsed position.
 ///
 /// For any entry with `id == 0` or whose extmark is missing, pushes `None` so callers keep the
 /// stored diagnostic coordinates with `valid = true`.
@@ -2012,7 +2012,7 @@ pub unsafe fn resolve_diag_location_extmarks(
                 out.push(None);
                 continue;
             }
-            let valid = mark.start.flags & marktree::INVALID == 0;
+            let collapsed = mark.start.flags & marktree::INVALID != 0;
             let row = mark.start.pos.row;
             let col = mark.start.pos.col;
             let (end_row, end_col) = if mark.start.flags & marktree::PAIRED != 0 {
@@ -2025,7 +2025,7 @@ pub unsafe fn resolve_diag_location_extmarks(
                 col,
                 end_lnum: end_row,
                 end_col,
-                valid,
+                collapsed,
             }));
         }
         true
@@ -2513,6 +2513,8 @@ pub struct DiagShowItem {
     pub severity: i32,
     /// Bit 0 = deprecated, Bit 1 = unnecessary.
     pub tags: u8,
+    /// True for a collapsed zero-width range resolved from an invalidated live extmark.
+    pub allow_empty_ul: bool,
 }
 
 /// Underline handler configuration for `apply_diag_show_batch`.
@@ -2706,7 +2708,11 @@ pub unsafe fn apply_diag_show_batch(
                 let col_clamped = item.col.max(0);
                 let start_col = col_clamped.min(line_len - 1);
                 let end_col = item.end_col.max(0);
-                if start_col < 0 || end_col <= start_col || end_col > line_len {
+                if start_col < 0
+                    || end_col < start_col
+                    || (end_col == start_col && !item.allow_empty_ul)
+                    || end_col > line_len
+                {
                     return false;
                 }
                 if *line_ptr.add(start_col as usize) >= 128

@@ -125,6 +125,8 @@ struct StoredDiagnostic {
     user_data: UserDataStore,
     extra_ref: i32,
     mt_ref: i32,
+    /// Raw non-number, non-string truthy `severity` (upstream `to_severity` passes it through).
+    severity_ref: i32,
 }
 
 impl StoredDiagnostic {
@@ -148,6 +150,7 @@ impl StoredDiagnostic {
             user_data: UserDataStore::None,
             extra_ref: LUA_NOREF,
             mt_ref: LUA_NOREF,
+            severity_ref: LUA_NOREF,
         }
     }
 }
@@ -213,6 +216,7 @@ impl DiagnosticStore {
             }
             self.unref_one(state, &mut d.extra_ref);
             self.unref_one(state, &mut d.mt_ref);
+            self.unref_one(state, &mut d.severity_ref);
         }
     }
 
@@ -458,6 +462,21 @@ fn parse_severity_str(s: &[u8]) -> Option<i32> {
     }
 }
 
+/// Lua type name for `lua_type()` codes, as produced by `type()` / `vim.validate`.
+fn lua_type_name(t: i32) -> &'static str {
+    match t {
+        LUA_TNIL => "nil",
+        LUA_TBOOLEAN => "boolean",
+        LUA_TLIGHTUSERDATA | LUA_TUSERDATA => "userdata",
+        LUA_TNUMBER => "number",
+        LUA_TSTRING => "string",
+        LUA_TTABLE => "table",
+        6 => "function",
+        LUA_TTHREAD => "thread",
+        _ => "cdata",
+    }
+}
+
 fn parse_encoding_bytes(s: &[u8]) -> Option<OffsetEncoding> {
     match s {
         b"utf-8" => Some(OffsetEncoding::Utf8),
@@ -513,7 +532,10 @@ unsafe fn apply_diag_known_field(
                     return Ok(true);
                 }
                 if vtype != LUA_TNUMBER {
-                    return Err("diagnostic.lnum: expected number".to_owned());
+                    return Err(format!(
+                        "diagnostic.lnum: expected number, got {}",
+                        lua_type_name(vtype)
+                    ));
                 }
                 d.lnum = lua_tonumber(state, -1) as i32;
                 *seen |= SEEN_LNUM;
@@ -560,8 +582,13 @@ unsafe fn apply_diag_known_field(
                             return Err(format!("Invalid severity: {bad}"));
                         }
                     }
+                    // Upstream: `d.severity and to_severity(d.severity) or ERROR`; `false` maps
+                    // to ERROR and other values pass through unchanged.
+                    LUA_TBOOLEAN if lua_toboolean(state, -1) == 0 => d.severity = 1,
                     _ => {
-                        return Err("Invalid severity".to_owned());
+                        lua_pushvalue(state, -1);
+                        d.severity_ref = store.make_ref(state);
+                        d.severity = 0;
                     }
                 }
                 Ok(true)
@@ -622,16 +649,14 @@ unsafe fn apply_diag_known_field(
                             if lua_type(state, -2) == LUA_TSTRING
                                 && lua_type(state, -1) == LUA_TBOOLEAN
                             {
+                                // Only `true` values are representable as bits; a `false`
+                                // entry must round-trip through `get()`, so keep the table.
                                 let tk = lua_bytes(state, -2);
                                 let tv = lua_toboolean(state, -1) != 0;
-                                if tk == b"deprecated" {
-                                    if tv {
-                                        bits |= TAG_DEPRECATED;
-                                    }
-                                } else if tk == b"unnecessary" {
-                                    if tv {
-                                        bits |= TAG_UNNECESSARY;
-                                    }
+                                if tv && tk == b"deprecated" {
+                                    bits |= TAG_DEPRECATED;
+                                } else if tv && tk == b"unnecessary" {
+                                    bits |= TAG_UNNECESSARY;
                                 } else {
                                     simple = false;
                                 }
@@ -866,10 +891,20 @@ unsafe extern "C-unwind" fn diag_set(state: *mut State) -> i32 {
             let plain_list = is_plain_table(state, 4);
             for i in 1..=count {
                 table_geti(state, 4, i as i32, plain_list);
-                if lua_type(state, -1) != LUA_TTABLE {
+                let etype = lua_type(state, -1);
+                if etype != LUA_TTABLE {
                     lua_settop(state, -2);
                     store.unref_vec(state, &mut parsed);
-                    return Err("diagnostic entry must be a table".to_owned());
+                    // Upstream `norm_diag` indexes `d.lnum` directly: strings index the string
+                    // library (nil), everything else raises LuaJIT's index error.
+                    return Err(if etype == LUA_TSTRING {
+                        "diagnostic.lnum: expected number, got nil".to_owned()
+                    } else {
+                        format!(
+                            "attempt to index local 'd' (a {} value)",
+                            lua_type_name(etype)
+                        )
+                    });
                 }
                 let tbl_idx = lua_gettop(state);
                 match parse_diagnostic_table(
@@ -948,7 +983,11 @@ unsafe extern "C-unwind" fn diag_set(state: *mut State) -> i32 {
                 lua_pushinteger(state, d.namespace as isize);
                 table_set(state, -3, plain_elem);
                 lua_pushvalue(state, k_sev);
-                lua_pushinteger(state, d.severity as isize);
+                if d.severity_ref != LUA_NOREF {
+                    lua_rawgeti(state, LUA_REGISTRYINDEX, d.severity_ref);
+                } else {
+                    lua_pushinteger(state, d.severity as isize);
+                }
                 table_set(state, -3, plain_elem);
                 lua_pushvalue(state, k_col);
                 lua_pushinteger(state, d.col as isize);
@@ -977,11 +1016,18 @@ unsafe extern "C-unwind" fn diag_set(state: *mut State) -> i32 {
                 || d.source_ref != LUA_NOREF
                 || matches!(d.code, DiagCode::Ref(_))
                 || d.tags_ref != LUA_NOREF
+                || d.severity_ref != LUA_NOREF
             {
                 is_simple = false;
                 break;
             }
         }
+        // Any Lua-owned value may be unconvertible to an API `Object` (mixed or cyclic tables),
+        // so `DiagnosticChanged` must convert the input exactly like upstream to raise the same error.
+        let needs_convert = !is_simple
+            || parsed
+                .iter()
+                .any(|d| matches!(d.user_data, UserDataStore::Ref(_)));
 
         let push_ids = is_simple && extmarks_placed && !parsed.is_empty();
         let ids_snapshot: Vec<u32> = if push_ids {
@@ -1028,7 +1074,8 @@ unsafe extern "C-unwind" fn diag_set(state: *mut State) -> i32 {
         } else {
             lua_pushnil(state);
         }
-        5
+        lua_pushboolean(state, i32::from(needs_convert));
+        6
     }
 }
 
@@ -1870,10 +1917,10 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
             };
 
             let resolve_item = |idx: usize, d: &StoredDiagnostic| -> Option<DiagShowItem> {
+                // Deferred work resumed after an edit: upstream already rendered this item at
+                // show time and the edit moved it exactly like the location extmark, including
+                // collapsing (not removing) marks in deleted ranges.
                 if has_live && let Some(Some(pos)) = live_pos.get(idx).copied() {
-                    if !pos.valid {
-                        return None;
-                    }
                     return Some(DiagShowItem {
                         lnum: pos.lnum,
                         col: pos.col,
@@ -1881,6 +1928,7 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                         end_col: pos.end_col,
                         severity: d.severity,
                         tags: d.tags,
+                        allow_empty_ul: pos.collapsed && pos.col == pos.end_col,
                     });
                 }
                 Some(DiagShowItem {
@@ -1890,6 +1938,7 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                     end_col: d.end_col,
                     severity: d.severity,
                     tags: d.tags,
+                    allow_empty_ul: false,
                 })
             };
 
@@ -2464,7 +2513,11 @@ unsafe fn push_stored_diagnostic(
         lua_rawset(state, tbl);
 
         lua_pushvalue(state, keys.severity);
-        lua_pushinteger(state, d.severity as isize);
+        if d.severity_ref != LUA_NOREF {
+            lua_rawgeti(state, LUA_REGISTRYINDEX, d.severity_ref);
+        } else {
+            lua_pushinteger(state, d.severity as isize);
+        }
         lua_rawset(state, tbl);
 
         if d.message.is_some() {
