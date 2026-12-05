@@ -6238,6 +6238,9 @@ pub struct SearchFastFilter {
     tail_len: usize,
     ic: bool,
     stop_non_ascii: bool,
+    anchored: bool,
+    must_lit: [u8; 64],
+    must_lit_len: u8,
 }
 
 impl SearchFastFilter {
@@ -6252,12 +6255,10 @@ impl SearchFastFilter {
         text: *const u8,
         text_len: usize,
         text_is_ascii: bool,
+        must_lit: [u8; 64],
+        must_lit_len: u8,
     ) -> Option<Self> {
-        if anchored != 0
-            || flags & 8 != 0
-            || !(1..128).contains(&first)
-            || first == i32::from(b'\n')
-        {
+        if flags & 8 != 0 || !(1..128).contains(&first) || first == i32::from(b'\n') {
             return None;
         }
         let ic = if flags & 1 != 0 {
@@ -6268,6 +6269,14 @@ impl SearchFastFilter {
             caller_ic
         };
         let first_byte = first as u8;
+        let is_anchored = anchored != 0;
+        let (eff_lit, eff_len) = if must_lit_len > 0 {
+            (must_lit, must_lit_len)
+        } else {
+            let mut b = [0u8; 64];
+            b[0] = first_byte;
+            (b, 1)
+        };
         if ic && first_byte.is_ascii_alphabetic() {
             let lower = first_byte | 0x20;
             let stop_non_ascii = matches!(lower, b'k' | b's');
@@ -6283,6 +6292,9 @@ impl SearchFastFilter {
                 tail_len,
                 ic: true,
                 stop_non_ascii,
+                anchored: is_anchored,
+                must_lit: eff_lit,
+                must_lit_len: eff_len,
             });
         }
         let (tail, tail_len) = if !ic && !text.is_null() && text_len > 0 && text_is_ascii {
@@ -6297,7 +6309,44 @@ impl SearchFastFilter {
             tail_len,
             ic: false,
             stop_non_ascii: false,
+            anchored: is_anchored,
+            must_lit: eff_lit,
+            must_lit_len: eff_len,
         })
+    }
+
+    /// Walks the linear prefix of a compiled `NfaProg` starting at `start`, skipping leading
+    /// single-edge zero-width tokens (`^`, `\%^`, `MOPEN`, `\zs`, `\<`, etc.), and collects the
+    /// guaranteed ASCII literal prefix (stopping at the first branch, quantifier, lookaround,
+    /// non-ASCII char, or newline). Sound by construction for all magic/nomagic/cpo modes.
+    unsafe fn extract_nfa_prefix_literal(h: &RegexHost, start: *mut State) -> ([u8; 64], u8) {
+        let mut out = [0u8; 64];
+        let mut len = 0usize;
+        // SAFETY: `start` is a valid state chain owned by a live `NfaProg`.
+        unsafe {
+            let mut p = start;
+            let mut steps = 0usize;
+            while !p.is_null() && steps < 64 {
+                steps += 1;
+                let c = (*p).c;
+                if zero_width(h, c, false) {
+                    p = (*p).out;
+                } else {
+                    break;
+                }
+            }
+            while !p.is_null() && len < out.len() {
+                let c = (*p).c;
+                if (1..128).contains(&c) && c != i32::from(b'\n') {
+                    out[len] = c as u8;
+                    len += 1;
+                    p = (*p).out;
+                } else {
+                    break;
+                }
+            }
+        }
+        (out, len as u8)
     }
 
     /// Extract a fast pre-filter from `matched` if `matched.prog` is a compatible `NfaProg`.
@@ -6306,8 +6355,6 @@ impl SearchFastFilter {
     /// `h` and `matched` must be valid for the current regex execution, and `matched.prog`
     /// must remain alive while the returned filter is used.
     #[inline]
-    /// # Safety
-    /// Caller guarantees `matched.prog` is a valid compiled regex program.
     pub unsafe fn from_multi_match(h: &RegexHost, matched: &MultiMatch) -> Option<Self> {
         // SAFETY: caller guarantees `h` and `matched` are valid and `matched.prog` is live.
         unsafe {
@@ -6324,6 +6371,7 @@ impl SearchFastFilter {
             } else {
                 (0, false)
             };
+            let (must_lit, must_lit_len) = Self::extract_nfa_prefix_literal(h, (*nfa).start);
             Self::from_nfa_fields(
                 prog,
                 (*nfa).anchored,
@@ -6333,6 +6381,8 @@ impl SearchFastFilter {
                 text,
                 text_len,
                 text_is_ascii,
+                must_lit,
+                must_lit_len,
             )
         }
     }
@@ -6342,14 +6392,14 @@ impl SearchFastFilter {
         self.prog == prog
     }
 
-    /// Returns `(needle, ignore_case)` if this filter guarantees a literal ASCII substring
-    /// must appear on any matching line (`WS-R1` parallel regex prefilter).
-    ///
-    /// # Safety
-    /// Caller guarantees `self.prog` (which owns `self.tail`) is still alive.
+    /// Returns `(needle, ignore_case)` guaranteed by the compiled `NfaProg` to appear on any
+    /// matching line (covering `NfaProg::text`, linear NFA literal prefixes, `first` byte, and
+    /// anchored `^` patterns).
     #[inline]
-    pub unsafe fn must_contain_literal(&self) -> Option<(&[u8], bool)> {
-        if !self.tail.is_null() && self.tail_len > 0 {
+    pub fn must_contain_literal(&self) -> Option<(&[u8], bool)> {
+        if self.must_lit_len > 0 {
+            Some((&self.must_lit[..self.must_lit_len as usize], self.ic))
+        } else if !self.tail.is_null() && self.tail_len > 0 {
             // SAFETY: `self.tail` points to `self.tail_len` live ASCII bytes owned by `self.prog`.
             let s = unsafe { core::slice::from_raw_parts(self.tail, self.tail_len) };
             Some((s, self.ic))
@@ -6369,6 +6419,9 @@ impl SearchFastFilter {
         // SAFETY: caller guarantees `line` has at least `len` readable bytes and `self.tail`
         // points to `self.tail_len` live bytes from the compiled `NfaProg`.
         unsafe {
+            if self.anchored && col > 0 {
+                return true;
+            }
             if col >= len {
                 return false;
             }
@@ -6475,6 +6528,8 @@ mod rs071_simd_ic_tests {
             tail.as_ptr(),
             tail.len(),
             true,
+            [0u8; 64],
+            0,
         )
         .expect("ic filter");
         // SAFETY: all slices are valid stack literals.

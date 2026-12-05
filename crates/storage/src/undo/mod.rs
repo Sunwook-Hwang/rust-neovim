@@ -587,6 +587,44 @@ pub unsafe fn reovim_undo_save_sub_range(line: i32, count: i32, host: *const Und
         save::reovim_undo_save_common(b, line - 1, line + count, line + count, false, h.save())
     }
 }
+/// Trims unused trailing lines from the newest in-place substitution undo entry when `:s`
+/// aborts early (e.g. `<C-c>` or timeout) after pre-saving a chunk via `reovim_undo_save_sub_range`.
+///
+/// # Safety
+/// Current buffer and undo host must be live on the main editor thread.
+pub unsafe fn reovim_undo_trim_sub_tail(last_modified_line: i32, host: *const UndoHost) {
+    // SAFETY: Caller guarantees `host` and current buffer are live on the main editor thread.
+    unsafe {
+        let h = &*host;
+        let b = current(h);
+        let newest = *field::<*mut Header>(b, B_U_NEWHEAD);
+        if newest.is_null() {
+            return;
+        }
+        let e = (*newest).entry;
+        if e.is_null() || (*e).size <= 0 {
+            return;
+        }
+        let saved_end = (*e).top + (*e).size;
+        if (*e).bottom == saved_end + 1
+            && last_modified_line >= (*e).top
+            && last_modified_line < saved_end
+        {
+            let new_size = last_modified_line - (*e).top;
+            if !(*e).lines.is_null() {
+                for i in new_size..(*e).size {
+                    allocation::reovim_xfree((*(*e).lines.add(i as usize)).cast(), h.allocation());
+                }
+                if new_size == 0 {
+                    allocation::reovim_xfree((*e).lines.cast(), h.allocation());
+                    (*e).lines = ptr::null_mut();
+                }
+            }
+            (*e).size = new_size;
+            (*e).bottom = (*e).top + new_size + 1;
+        }
+    }
+}
 /// # Safety
 /// Buffer tree points to a live newest header, or Native corruption reporting is allowed.
 pub unsafe extern "C-unwind" fn reovim_undo_head_entry(

@@ -117,100 +117,6 @@ pub fn parse_simple_pattern(raw: &[u8], ignore_case: bool) -> Option<SimplePatte
     })
 }
 
-/// Conservatively extracts a guaranteed ASCII literal substring (`len >= 2`) from a
-/// non-multiline Vim regex pattern for parallel SIMD block prefiltering (`WS-R1`).
-///
-/// Soundness guarantees:
-/// - Rejects any pattern containing alternation (`|`), optional/zero-quantifier on the
-///   extracted literal (`*`, `?`, `=`, `{`), or `\z`/`\@` zero-width/lookbehind quirks.
-/// - Only returns `Some` when every line matching the full Vim regex MUST contain the
-///   returned literal substring (honoring `\c`/`\C` case overrides).
-pub fn extract_regex_must_literal(raw: &[u8], mut ignore_case: bool) -> Option<SimplePattern<'_>> {
-    if raw.len() < 2 {
-        return None;
-    }
-    // Reject any alternation anywhere in the pattern so the prefix is unconditionally required.
-    if raw.contains(&b'|') {
-        return None;
-    }
-    let mut i = 0usize;
-    let mut very_magic = false;
-    // Strip leading mode atoms: \v, \m, \c, \C, ^
-    while i < raw.len() {
-        if raw[i] == b'\\' && i + 1 < raw.len() {
-            match raw[i + 1] {
-                b'v' => {
-                    very_magic = true;
-                    i += 2;
-                    continue;
-                }
-                b'm' => {
-                    very_magic = false;
-                    i += 2;
-                    continue;
-                }
-                b'c' => {
-                    ignore_case = true;
-                    i += 2;
-                    continue;
-                }
-                b'C' => {
-                    ignore_case = false;
-                    i += 2;
-                    continue;
-                }
-                _ => break,
-            }
-        } else if raw[i] == b'^' {
-            i += 1;
-            continue;
-        }
-        break;
-    }
-    let start = i;
-    while i < raw.len() {
-        let b = raw[i];
-        if !(0x20..=0x7E).contains(&b) || is_vim_regex_meta(b) {
-            break;
-        }
-        i += 1;
-    }
-    let mut end = i;
-    // If the character immediately following our literal run is a quantifier or lookaround
-    // (`*`, `?`, `=`, `{`, `@` in `\v` or `\*`, `\?`, `\=`, `\{`, `\@` in `\m`/`\M`/`\V`)
-    // that could make the last literal character optional or negated (e.g. `foo\@!bar` matching
-    // `fobar`), drop the last literal byte.
-    let next_is_optional = if end < raw.len() {
-        let nb = raw[end];
-        if very_magic {
-            matches!(nb, b'*' | b'?' | b'=' | b'{' | b'@')
-        } else if nb == b'*' {
-            true
-        } else {
-            nb == b'\\'
-                && end + 1 < raw.len()
-                && matches!(raw[end + 1], b'*' | b'?' | b'=' | b'{' | b'@')
-        }
-    } else {
-        false
-    };
-    if next_is_optional && end > start {
-        end -= 1;
-    }
-    // If any `\c` appears later in the pattern, case sensitivity might change; bail out conservatively.
-    if raw[end..].windows(2).any(|w| w == b"\\c" || w == b"\\C") {
-        return None;
-    }
-    if end.saturating_sub(start) < 2 {
-        return None;
-    }
-    Some(SimplePattern {
-        kind: SimplePatKind::Contains,
-        needle: &raw[start..end],
-        ignore_case,
-    })
-}
-
 /// Candidate line hit returned by `scan_matching_lines`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineHit {
@@ -340,9 +246,27 @@ fn needle_has_unicode_ic_fold(needle: &[u8]) -> bool {
         .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'))
 }
 
+/// Returns `true` ONLY if `block_text` actually contains the UTF-8 byte sequence for
+/// `U+017F` (`\xC5\xBF`, Latin small letter long s) or `U+212A` (`\xE2\x84\xAA`, Kelvin sign),
+/// avoiding false SIMD bailouts on common UTF-8 punctuation like `—` (`E2 80 94`) or `→` (`E2 86 92`).
 #[inline]
 fn block_has_unicode_ic_fold_bytes(block_text: &[u8]) -> bool {
-    memchr::memchr2(0xC5, 0xE2, block_text).is_some()
+    let mut pos = 0usize;
+    while let Some(rel) = memchr::memchr2(0xC5, 0xE2, &block_text[pos..]) {
+        let idx = pos + rel;
+        if block_text[idx] == 0xC5 {
+            if idx + 1 < block_text.len() && block_text[idx + 1] == 0xBF {
+                return true;
+            }
+        } else if idx + 2 < block_text.len()
+            && block_text[idx + 1] == 0x84
+            && block_text[idx + 2] == 0xAA
+        {
+            return true;
+        }
+        pos = idx + 1;
+    }
+    false
 }
 
 /// Case-insensitive ASCII substring search using `memchr2` SIMD on the first byte.
@@ -830,8 +754,12 @@ unsafe fn find_large_file_first(
     ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Option<i32>> {
     use crate::large_file::SearchUnit;
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        return ScanOutcome::Interrupted;
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     unsafe {
         memline::reovim_ml_flush(buf, false, ml);
@@ -871,6 +799,10 @@ unsafe fn find_large_file_first(
                         cancel.store(true, Ordering::Relaxed);
                         return None;
                     }
+                }
+                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    cancel.store(true, Ordering::Relaxed);
+                    return None;
                 }
                 if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
                     return None;
@@ -1159,12 +1091,18 @@ pub unsafe fn find_first_matching_line(
     ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Option<i32>> {
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        return ScanOutcome::Interrupted;
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
         // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
         return unsafe {
-            find_large_file_first(buf, start_lnum, end_lnum, dir, pat, ml, got_int, breakcheck)
+            find_large_file_first(
+                buf, start_lnum, end_lnum, dir, pat, ml, got_int, breakcheck, deadline,
+            )
         };
     }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
@@ -1205,6 +1143,10 @@ pub unsafe fn find_first_matching_line(
                         cancel.store(true, Ordering::Relaxed);
                         return None;
                     }
+                }
+                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    cancel.store(true, Ordering::Relaxed);
+                    return None;
                 }
                 if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
                     return None;

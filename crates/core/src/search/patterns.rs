@@ -2047,12 +2047,6 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                 core::slice::from_raw_parts(pat, len)
             };
             crate::storage::parallel_search::parse_simple_pattern(raw_bytes, matched.ic != 0)
-                .or_else(|| {
-                    crate::storage::parallel_search::extract_regex_must_literal(
-                        raw_bytes,
-                        matched.ic != 0,
-                    )
-                })
         } else {
             None
         };
@@ -2148,6 +2142,19 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                             (lo, line_number)
                         };
                         if r_hi.saturating_sub(r_lo) >= 1024 {
+                            let deadline = if !tm.is_null() && *tm != 0 {
+                                let now_ns = crate::os_time::reovim_os_hrtime();
+                                let limit_ns = *tm;
+                                if limit_ns <= now_ns {
+                                    break 'lines;
+                                }
+                                Some(
+                                    std::time::Instant::now()
+                                        + std::time::Duration::from_nanos(limit_ns - now_ns),
+                                )
+                            } else {
+                                None
+                            };
                             let ml = crate::host_tables::memline();
                             match crate::storage::parallel_search::find_first_matching_line(
                                 buf,
@@ -2158,6 +2165,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 ml,
                                 regex.got_int(),
                                 Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
+                                deadline,
                             ) {
                                 crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
                                     line_number = hit;
