@@ -493,6 +493,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 }
                 None
             };
+            const SIMD_WINDOW_LINES: i32 = 65_536;
             let sp = crate::storage::parallel_search::SimplePattern {
                 kind: crate::storage::parallel_search::SimplePatKind::Contains,
                 needle: pat_bytes,
@@ -500,8 +501,37 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             };
             let mut allow_simd_jump = true;
             let mut miss_streak: u32 = 0;
+            let mut pending_hits: Vec<crate::storage::parallel_search::LineHit> = Vec::new();
+            let mut pending_idx: usize = 0;
+            let mut pending_end: i32 = 0;
+            let mut window_was_sparse = false;
+            let mut prev_match_line: i32 = 0;
             while line <= line2 && !reovim_aborting(ex) {
-                if allow_simd_jump && miss_streak >= 8 && line2.saturating_sub(line) >= 1024 {
+                if pending_idx < pending_hits.len() {
+                    line = pending_hits[pending_idx].lnum;
+                    pending_idx += 1;
+                    if line > line2 {
+                        break;
+                    }
+                } else if pending_end > 0 {
+                    let next_line = pending_end.saturating_add(1);
+                    pending_hits.clear();
+                    pending_idx = 0;
+                    pending_end = 0;
+                    if next_line > line2 {
+                        break;
+                    }
+                    line = next_line;
+                    if window_was_sparse {
+                        miss_streak = 8;
+                    }
+                }
+                if pending_end == 0
+                    && allow_simd_jump
+                    && miss_streak >= 8
+                    && line2.saturating_sub(line) >= 1024
+                {
+                    let win_end = line.saturating_add(SIMD_WINDOW_LINES - 1).min(line2);
                     let deadline = if time != 0 {
                         let now_ns = crate::os_time::reovim_os_hrtime();
                         if time <= now_ns {
@@ -514,24 +544,34 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     } else {
                         None
                     };
-                    match crate::storage::parallel_search::find_first_matching_line(
+                    match crate::storage::parallel_search::scan_matching_lines_with_deadline(
                         *r.buffer(),
                         line,
-                        line2,
-                        1,
+                        win_end,
                         sp,
                         ml,
                         (*ex).interrupted(),
                         Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
                         deadline,
                     ) {
-                        crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
-                            line = hit;
+                        crate::storage::parallel_search::ScanOutcome::Done(hits) => {
+                            let win_len = (win_end - line + 1) as usize;
+                            if hits.is_empty() {
+                                consecutive_matches = 0;
+                                if win_end >= line2 {
+                                    break;
+                                }
+                                line = win_end.saturating_add(1);
+                                continue;
+                            }
+                            window_was_sparse = hits.len() * 4 < win_len;
                             miss_streak = 0;
-                            consecutive_matches = 0;
+                            pending_hits = hits;
+                            pending_idx = 1;
+                            pending_end = win_end;
+                            line = pending_hits[0].lnum;
                         }
-                        crate::storage::parallel_search::ScanOutcome::Done(None)
-                        | crate::storage::parallel_search::ScanOutcome::Interrupted => {
+                        crate::storage::parallel_search::ScanOutcome::Interrupted => {
                             break;
                         }
                         crate::storage::parallel_search::ScanOutcome::Fallback => {
@@ -545,6 +585,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 let line_bytes = core::slice::from_raw_parts(raw, raw_len);
                 if let Some(first_pos) = find_next(raw, line_bytes, 0) {
                     miss_streak = 0;
+                    if line != prev_match_line.saturating_add(1) {
+                        consecutive_matches = 0;
+                    }
                     if !got_match {
                         super::ex_cmds_retired::setpcmark();
                         got_match = true;
@@ -633,6 +676,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             break;
                         }
                     }
+                    prev_match_line = line;
                     consecutive_matches = consecutive_matches.saturating_add(1);
                     let replaced_in_place = same_len
                         && crate::storage::memline::reovim_ml_replace_same_len_in_place(

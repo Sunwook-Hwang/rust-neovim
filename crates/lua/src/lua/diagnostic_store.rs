@@ -5,11 +5,12 @@ use super::diag_async_parse::{
     submit_json_parse_job, submit_parse_job,
 };
 use crate::ffi::luajit::{
-    lua_checkstack, lua_createtable, lua_getfield, lua_getmetatable, lua_gettop, lua_next,
-    lua_objlen, lua_pcall, lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlstring,
-    lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget, lua_rawgeti, lua_rawset,
-    lua_rawseti, lua_setfield, lua_setmetatable, lua_settop, lua_toboolean, lua_tointeger,
-    lua_tolstring, lua_tonumber, lua_type, luaL_error, luaL_ref, luaL_unref,
+    lua_checkstack, lua_createtable, lua_getfield, lua_getmetatable, lua_gettable, lua_gettop,
+    lua_next, lua_objlen, lua_pcall, lua_pushboolean, lua_pushcclosure, lua_pushinteger,
+    lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushvalue, lua_rawequal, lua_rawget,
+    lua_rawgeti, lua_rawset, lua_rawseti, lua_setfield, lua_setmetatable, lua_settable, lua_settop,
+    lua_toboolean, lua_tointeger, lua_tolstring, lua_tonumber, lua_type, luaL_error, luaL_ref,
+    luaL_unref,
 };
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
 use reovim_ui::api::extmark::{
@@ -477,6 +478,197 @@ unsafe fn lua_bytes<'a>(state: *mut State, idx: i32) -> &'a [u8] {
     }
 }
 
+const SEEN_LNUM: u16 = 1 << 0;
+const SEEN_COL: u16 = 1 << 1;
+const SEEN_END_LNUM: u16 = 1 << 2;
+const SEEN_END_COL: u16 = 1 << 3;
+const SEEN_SEVERITY: u16 = 1 << 4;
+const SEEN_MESSAGE: u16 = 1 << 5;
+const SEEN_SOURCE: u16 = 1 << 6;
+const SEEN_CODE: u16 = 1 << 7;
+const SEEN_TAGS: u16 = 1 << 8;
+const SEEN_USER_DATA: u16 = 1 << 9;
+
+/// Applies a single known diagnostic field whose value is at the top of the Lua stack (`-1`).
+/// Returns `Ok(true)` if handled as a known field, `Ok(false)` if it should be preserved as an
+/// extra key, or `Err(msg)` on validation failure. Leaves stack height unchanged.
+#[allow(clippy::too_many_arguments)]
+unsafe fn apply_diag_known_field(
+    state: *mut State,
+    store: &mut DiagnosticStore,
+    arena: &mut Vec<u8>,
+    last_src: &mut StrSpan,
+    d: &mut StoredDiagnostic,
+    seen: &mut u16,
+    kbytes: &[u8],
+) -> Result<bool, String> {
+    // SAFETY: Caller guarantees `state` is live, value is at `-1`, and `store` belongs to `state`.
+    unsafe {
+        let vtype = lua_type(state, -1);
+        match kbytes {
+            b"lnum" => {
+                if vtype == LUA_TNIL {
+                    return Ok(true);
+                }
+                if vtype != LUA_TNUMBER {
+                    return Err("diagnostic.lnum: expected number".to_owned());
+                }
+                d.lnum = lua_tonumber(state, -1) as i32;
+                *seen |= SEEN_LNUM;
+                Ok(true)
+            }
+            b"col" => {
+                if vtype == LUA_TNUMBER {
+                    d.col = lua_tonumber(state, -1) as i32;
+                    *seen |= SEEN_COL;
+                    Ok(true)
+                } else {
+                    Ok(vtype == LUA_TNIL)
+                }
+            }
+            b"end_lnum" => {
+                if vtype == LUA_TNUMBER {
+                    d.end_lnum = lua_tonumber(state, -1) as i32;
+                    *seen |= SEEN_END_LNUM;
+                    Ok(true)
+                } else {
+                    Ok(vtype == LUA_TNIL)
+                }
+            }
+            b"end_col" => {
+                if vtype == LUA_TNUMBER {
+                    d.end_col = lua_tonumber(state, -1) as i32;
+                    *seen |= SEEN_END_COL;
+                    Ok(true)
+                } else {
+                    Ok(vtype == LUA_TNIL)
+                }
+            }
+            b"severity" => {
+                *seen |= SEEN_SEVERITY;
+                match vtype {
+                    LUA_TNIL => d.severity = 1,
+                    LUA_TNUMBER => d.severity = lua_tonumber(state, -1) as i32,
+                    LUA_TSTRING => {
+                        let sb = lua_bytes(state, -1);
+                        if let Some(sev) = parse_severity_str(sb) {
+                            d.severity = sev;
+                        } else {
+                            let bad = String::from_utf8_lossy(sb).into_owned();
+                            return Err(format!("Invalid severity: {bad}"));
+                        }
+                    }
+                    _ => {
+                        return Err("Invalid severity".to_owned());
+                    }
+                }
+                Ok(true)
+            }
+            b"message" => {
+                *seen |= SEEN_MESSAGE;
+                if vtype == LUA_TSTRING {
+                    d.message = arena_push(arena, lua_bytes(state, -1));
+                } else if vtype != LUA_TNIL {
+                    lua_pushvalue(state, -1);
+                    d.message_ref = store.make_ref(state);
+                }
+                Ok(true)
+            }
+            b"source" => {
+                *seen |= SEEN_SOURCE;
+                if vtype == LUA_TSTRING {
+                    d.source = arena_push_dedup(arena, lua_bytes(state, -1), last_src);
+                } else if vtype != LUA_TNIL {
+                    lua_pushvalue(state, -1);
+                    d.source_ref = store.make_ref(state);
+                }
+                Ok(true)
+            }
+            b"code" => {
+                *seen |= SEEN_CODE;
+                match vtype {
+                    LUA_TNUMBER => {
+                        let n = lua_tonumber(state, -1);
+                        let i = n as i64;
+                        if (i as f64) == n {
+                            d.code = DiagCode::Int(i);
+                        } else {
+                            lua_pushvalue(state, -1);
+                            d.code = DiagCode::Ref(store.make_ref(state));
+                        }
+                    }
+                    LUA_TSTRING => {
+                        d.code = DiagCode::Span(arena_push(arena, lua_bytes(state, -1)));
+                    }
+                    LUA_TNIL => {}
+                    _ => {
+                        lua_pushvalue(state, -1);
+                        d.code = DiagCode::Ref(store.make_ref(state));
+                    }
+                }
+                Ok(true)
+            }
+            b"_tags" => {
+                *seen |= SEEN_TAGS;
+                if vtype == LUA_TTABLE {
+                    let tags_tbl = lua_gettop(state);
+                    let mut bits = 0u8;
+                    let mut simple = is_plain_table(state, tags_tbl);
+                    if simple {
+                        lua_pushnil(state);
+                        while lua_next(state, tags_tbl) != 0 {
+                            if lua_type(state, -2) == LUA_TSTRING
+                                && lua_type(state, -1) == LUA_TBOOLEAN
+                            {
+                                let tk = lua_bytes(state, -2);
+                                let tv = lua_toboolean(state, -1) != 0;
+                                if tk == b"deprecated" {
+                                    if tv {
+                                        bits |= TAG_DEPRECATED;
+                                    }
+                                } else if tk == b"unnecessary" {
+                                    if tv {
+                                        bits |= TAG_UNNECESSARY;
+                                    }
+                                } else {
+                                    simple = false;
+                                }
+                            } else {
+                                simple = false;
+                            }
+                            lua_settop(state, -2);
+                            if !simple {
+                                lua_settop(state, -2);
+                                break;
+                            }
+                        }
+                    }
+                    if simple {
+                        d.tags = bits;
+                    } else {
+                        lua_pushvalue(state, tags_tbl);
+                        d.tags_ref = store.make_ref(state);
+                    }
+                } else if vtype != LUA_TNIL {
+                    lua_pushvalue(state, -1);
+                    d.tags_ref = store.make_ref(state);
+                }
+                Ok(true)
+            }
+            b"user_data" => {
+                *seen |= SEEN_USER_DATA;
+                if vtype != LUA_TNIL {
+                    lua_pushvalue(state, -1);
+                    d.user_data = UserDataStore::Ref(store.make_ref(state));
+                }
+                Ok(true)
+            }
+            b"bufnr" | b"namespace" | b"_extmark_id" => Ok(true),
+            _ => Ok(false),
+        }
+    }
+}
+
 /// Parses a single Lua diagnostic table at `tbl_idx` into `StoredDiagnostic`, appending string
 /// bytes into `arena`.
 unsafe fn parse_diagnostic_table(
@@ -493,10 +685,7 @@ unsafe fn parse_diagnostic_table(
     unsafe {
         let base_top = lua_gettop(state);
         let mut d = StoredDiagnostic::new(bufnr, namespace);
-        let mut has_lnum = false;
-        let mut has_col = false;
-        let mut has_end_lnum = false;
-        let mut has_end_col = false;
+        let mut seen: u16 = 0;
         let mut has_extra = false;
 
         if lua_getmetatable(state, tbl_idx) != 0 {
@@ -506,172 +695,21 @@ unsafe fn parse_diagnostic_table(
         lua_pushnil(state);
         while lua_next(state, tbl_idx) != 0 {
             let ktype = lua_type(state, -2);
-            let vtype = lua_type(state, -1);
-            let mut is_known = false;
-
-            if ktype == LUA_TSTRING {
+            let is_known = if ktype == LUA_TSTRING {
                 let kbytes = lua_bytes(state, -2);
-                match kbytes {
-                    b"lnum" => {
-                        is_known = true;
-                        if vtype != LUA_TNUMBER {
-                            lua_settop(state, base_top);
-                            store.unref_diag(state, &mut d);
-                            return Err("diagnostic.lnum: expected number".to_owned());
-                        }
-                        d.lnum = lua_tonumber(state, -1) as i32;
-                        has_lnum = true;
+                match apply_diag_known_field(
+                    state, store, arena, last_src, &mut d, &mut seen, kbytes,
+                ) {
+                    Ok(known) => known,
+                    Err(e) => {
+                        lua_settop(state, base_top);
+                        store.unref_diag(state, &mut d);
+                        return Err(e);
                     }
-                    b"col" => {
-                        is_known = true;
-                        if vtype == LUA_TNUMBER {
-                            d.col = lua_tonumber(state, -1) as i32;
-                            has_col = true;
-                        } else if vtype != LUA_TNIL {
-                            is_known = false;
-                        }
-                    }
-                    b"end_lnum" => {
-                        is_known = true;
-                        if vtype == LUA_TNUMBER {
-                            d.end_lnum = lua_tonumber(state, -1) as i32;
-                            has_end_lnum = true;
-                        } else if vtype != LUA_TNIL {
-                            is_known = false;
-                        }
-                    }
-                    b"end_col" => {
-                        is_known = true;
-                        if vtype == LUA_TNUMBER {
-                            d.end_col = lua_tonumber(state, -1) as i32;
-                            has_end_col = true;
-                        } else if vtype != LUA_TNIL {
-                            is_known = false;
-                        }
-                    }
-                    b"severity" => {
-                        is_known = true;
-                        match vtype {
-                            LUA_TNIL => d.severity = 1,
-                            LUA_TNUMBER => d.severity = lua_tonumber(state, -1) as i32,
-                            LUA_TSTRING => {
-                                let sb = lua_bytes(state, -1);
-                                if let Some(sev) = parse_severity_str(sb) {
-                                    d.severity = sev;
-                                } else {
-                                    let bad = String::from_utf8_lossy(sb).into_owned();
-                                    lua_settop(state, base_top);
-                                    store.unref_diag(state, &mut d);
-                                    return Err(format!("Invalid severity: {bad}"));
-                                }
-                            }
-                            _ => {
-                                lua_settop(state, base_top);
-                                store.unref_diag(state, &mut d);
-                                return Err("Invalid severity".to_owned());
-                            }
-                        }
-                    }
-                    b"message" => {
-                        is_known = true;
-                        if vtype == LUA_TSTRING {
-                            d.message = arena_push(arena, lua_bytes(state, -1));
-                        } else if vtype != LUA_TNIL {
-                            lua_pushvalue(state, -1);
-                            d.message_ref = store.make_ref(state);
-                        }
-                    }
-                    b"source" => {
-                        is_known = true;
-                        if vtype == LUA_TSTRING {
-                            d.source = arena_push_dedup(arena, lua_bytes(state, -1), last_src);
-                        } else if vtype != LUA_TNIL {
-                            lua_pushvalue(state, -1);
-                            d.source_ref = store.make_ref(state);
-                        }
-                    }
-                    b"code" => {
-                        is_known = true;
-                        match vtype {
-                            LUA_TNUMBER => {
-                                let n = lua_tonumber(state, -1);
-                                let i = n as i64;
-                                if (i as f64) == n {
-                                    d.code = DiagCode::Int(i);
-                                } else {
-                                    lua_pushvalue(state, -1);
-                                    d.code = DiagCode::Ref(store.make_ref(state));
-                                }
-                            }
-                            LUA_TSTRING => {
-                                d.code = DiagCode::Span(arena_push(arena, lua_bytes(state, -1)));
-                            }
-                            LUA_TNIL => {}
-                            _ => {
-                                lua_pushvalue(state, -1);
-                                d.code = DiagCode::Ref(store.make_ref(state));
-                            }
-                        }
-                    }
-                    b"_tags" => {
-                        is_known = true;
-                        if vtype == LUA_TTABLE {
-                            let tags_tbl = lua_gettop(state);
-                            let mut bits = 0u8;
-                            let mut simple = lua_getmetatable(state, tags_tbl) == 0;
-                            if simple {
-                                lua_pushnil(state);
-                                while lua_next(state, tags_tbl) != 0 {
-                                    if lua_type(state, -2) == LUA_TSTRING
-                                        && lua_type(state, -1) == LUA_TBOOLEAN
-                                    {
-                                        let tk = lua_bytes(state, -2);
-                                        let tv = lua_toboolean(state, -1) != 0;
-                                        if tk == b"deprecated" {
-                                            if tv {
-                                                bits |= TAG_DEPRECATED;
-                                            }
-                                        } else if tk == b"unnecessary" {
-                                            if tv {
-                                                bits |= TAG_UNNECESSARY;
-                                            }
-                                        } else {
-                                            simple = false;
-                                        }
-                                    } else {
-                                        simple = false;
-                                    }
-                                    lua_settop(state, -2);
-                                    if !simple {
-                                        lua_settop(state, -2);
-                                        break;
-                                    }
-                                }
-                            }
-                            if simple {
-                                d.tags = bits;
-                            } else {
-                                lua_pushvalue(state, tags_tbl);
-                                d.tags_ref = store.make_ref(state);
-                            }
-                        } else if vtype != LUA_TNIL {
-                            lua_pushvalue(state, -1);
-                            d.tags_ref = store.make_ref(state);
-                        }
-                    }
-                    b"user_data" => {
-                        is_known = true;
-                        if vtype != LUA_TNIL {
-                            lua_pushvalue(state, -1);
-                            d.user_data = UserDataStore::Ref(store.make_ref(state));
-                        }
-                    }
-                    b"bufnr" | b"namespace" | b"_extmark_id" => {
-                        is_known = true;
-                    }
-                    _ => {}
                 }
-            }
+            } else {
+                false
+            };
 
             if !is_known {
                 if !has_extra {
@@ -689,19 +727,52 @@ unsafe fn parse_diagnostic_table(
             lua_settop(state, -2);
         }
 
+        // When the diagnostic table has a metatable, resolve any known fields not present as raw
+        // keys through `lua_getfield` so `__index` tables/functions work identically to Neovim.
+        if d.mt_ref != LUA_NOREF {
+            const MT_FIELDS: &[(u16, &std::ffi::CStr, &[u8])] = &[
+                (SEEN_LNUM, c"lnum", b"lnum"),
+                (SEEN_COL, c"col", b"col"),
+                (SEEN_END_LNUM, c"end_lnum", b"end_lnum"),
+                (SEEN_END_COL, c"end_col", b"end_col"),
+                (SEEN_SEVERITY, c"severity", b"severity"),
+                (SEEN_MESSAGE, c"message", b"message"),
+                (SEEN_SOURCE, c"source", b"source"),
+                (SEEN_CODE, c"code", b"code"),
+                (SEEN_TAGS, c"_tags", b"_tags"),
+                (SEEN_USER_DATA, c"user_data", b"user_data"),
+            ];
+            for &(flag, cname, kbytes) in MT_FIELDS {
+                if seen & flag != 0 {
+                    continue;
+                }
+                lua_getfield(state, tbl_idx, cname.as_ptr().cast());
+                if lua_type(state, -1) != LUA_TNIL
+                    && let Err(e) = apply_diag_known_field(
+                        state, store, arena, last_src, &mut d, &mut seen, kbytes,
+                    )
+                {
+                    lua_settop(state, base_top);
+                    store.unref_diag(state, &mut d);
+                    return Err(e);
+                }
+                lua_settop(state, base_top);
+            }
+        }
+
         lua_settop(state, base_top);
 
-        if !has_lnum {
+        if seen & SEEN_LNUM == 0 {
             store.unref_diag(state, &mut d);
             return Err("diagnostic.lnum: expected number, got nil".to_owned());
         }
-        if !has_col {
+        if seen & SEEN_COL == 0 {
             d.col = 0;
         }
-        if !has_end_lnum {
+        if seen & SEEN_END_LNUM == 0 {
             d.end_lnum = d.lnum;
         }
-        if !has_end_col {
+        if seen & SEEN_END_COL == 0 {
             d.end_col = d.col;
         }
         Ok(d)
@@ -722,6 +793,35 @@ unsafe fn is_plain_table(state: *mut State, idx: i32) -> bool {
             return false;
         }
         true
+    }
+}
+
+/// Pushes `tbl[i]` onto the stack, using `lua_rawgeti` for plain tables and `lua_gettable`
+/// when `tbl` has a metatable.
+#[inline]
+unsafe fn table_geti(state: *mut State, tbl_idx: i32, i: i32, plain: bool) {
+    // SAFETY: Caller guarantees `state` is live and `tbl_idx` is a valid absolute table index.
+    unsafe {
+        if plain {
+            lua_rawgeti(state, tbl_idx, i);
+        } else {
+            lua_pushinteger(state, i as isize);
+            lua_gettable(state, tbl_idx);
+        }
+    }
+}
+
+/// Sets `tbl[key] = val` (popping key and value), using `lua_rawset` for plain tables and
+/// `lua_settable` when `tbl` has a metatable.
+#[inline]
+unsafe fn table_set(state: *mut State, tbl_idx: i32, plain: bool) {
+    // SAFETY: Caller guarantees `state` is live and `tbl_idx` points to a table with key/value on top.
+    unsafe {
+        if plain {
+            lua_rawset(state, tbl_idx);
+        } else {
+            lua_settable(state, tbl_idx);
+        }
     }
 }
 
@@ -763,12 +863,7 @@ unsafe extern "C-unwind" fn diag_set(state: *mut State) -> i32 {
             store.ensure_state(state);
             let plain_list = is_plain_table(state, 4);
             for i in 1..=count {
-                if plain_list {
-                    lua_rawgeti(state, 4, i as i32);
-                } else {
-                    lua_pushinteger(state, i as isize);
-                    crate::ffi::luajit::lua_gettable(state, 4);
-                }
+                table_geti(state, 4, i as i32, plain_list);
                 if lua_type(state, -1) != LUA_TTABLE {
                     lua_settop(state, -2);
                     store.unref_vec(state, &mut parsed);
@@ -840,30 +935,32 @@ unsafe extern "C-unwind" fn diag_set(state: *mut State) -> i32 {
             let k_ecol = k_base + 6;
             let k_eid = k_base + 7;
 
+            let plain_list = is_plain_table(state, 4);
             for (idx, d) in parsed.iter().enumerate() {
-                lua_rawgeti(state, 4, (idx + 1) as i32);
+                table_geti(state, 4, (idx + 1) as i32, plain_list);
+                let plain_elem = d.mt_ref == LUA_NOREF;
                 lua_pushvalue(state, k_bufnr);
                 lua_pushinteger(state, d.bufnr as isize);
-                lua_rawset(state, -3);
+                table_set(state, -3, plain_elem);
                 lua_pushvalue(state, k_ns);
                 lua_pushinteger(state, d.namespace as isize);
-                lua_rawset(state, -3);
+                table_set(state, -3, plain_elem);
                 lua_pushvalue(state, k_sev);
                 lua_pushinteger(state, d.severity as isize);
-                lua_rawset(state, -3);
+                table_set(state, -3, plain_elem);
                 lua_pushvalue(state, k_col);
                 lua_pushinteger(state, d.col as isize);
-                lua_rawset(state, -3);
+                table_set(state, -3, plain_elem);
                 lua_pushvalue(state, k_elnum);
                 lua_pushinteger(state, d.end_lnum as isize);
-                lua_rawset(state, -3);
+                table_set(state, -3, plain_elem);
                 lua_pushvalue(state, k_ecol);
                 lua_pushinteger(state, d.end_col as isize);
-                lua_rawset(state, -3);
+                table_set(state, -3, plain_elem);
                 if extmarks_placed && d.extmark_id != 0 {
                     lua_pushvalue(state, k_eid);
                     lua_pushinteger(state, d.extmark_id as isize);
-                    lua_rawset(state, -3);
+                    table_set(state, -3, plain_elem);
                 }
                 lua_settop(state, -2);
             }
@@ -1346,11 +1443,12 @@ unsafe extern "C-unwind" fn diag_set_extmark_ids(state: *mut State) -> i32 {
         let namespace = lua_tointeger(state, 2) as i64;
         STORE.with(|cell| {
             let mut store = cell.borrow_mut();
+            let plain_ids = is_plain_table(state, 3);
             if let Some(ns_map) = store.bufs.get_mut(&bufnr)
                 && let Some(ns_store) = ns_map.get_mut(&namespace)
             {
                 for (idx, d) in ns_store.diags.iter_mut().enumerate() {
-                    lua_rawgeti(state, 3, (idx + 1) as i32);
+                    table_geti(state, 3, (idx + 1) as i32, plain_ids);
                     if lua_type(state, -1) == LUA_TNUMBER {
                         d.extmark_id = lua_tointeger(state, -1) as u32;
                     }
@@ -1419,8 +1517,9 @@ unsafe fn parse_hl_name_array(
             return Some(ids);
         }
         let arr = lua_gettop(state);
+        let plain = is_plain_table(state, arr);
         for (sev, slot) in ids.iter_mut().enumerate().skip(1) {
-            lua_rawgeti(state, arr, sev as i32);
+            table_geti(state, arr, sev as i32, plain);
             if lua_type(state, -1) == LUA_TSTRING {
                 let s = String::from_utf8_lossy(lua_bytes(state, -1));
                 if !s.is_empty() {
@@ -1452,8 +1551,9 @@ unsafe fn parse_u16_array(
             return vals;
         }
         let arr = lua_gettop(state);
+        let plain = is_plain_table(state, arr);
         for (sev, slot) in vals.iter_mut().enumerate().skip(1) {
-            lua_rawgeti(state, arr, sev as i32);
+            table_geti(state, arr, sev as i32, plain);
             if lua_type(state, -1) == LUA_TNUMBER {
                 *slot = (lua_tointeger(state, -1).clamp(0, u16::MAX as isize)) as u16;
             }
@@ -1477,8 +1577,9 @@ unsafe fn parse_cstr_array(
             return vals;
         }
         let arr = lua_gettop(state);
+        let plain = is_plain_table(state, arr);
         for (sev, slot) in vals.iter_mut().enumerate().skip(1) {
-            lua_rawgeti(state, arr, sev as i32);
+            table_geti(state, arr, sev as i32, plain);
             if lua_type(state, -1) == LUA_TSTRING {
                 let b = lua_bytes(state, -1);
                 if !b.is_empty() {
@@ -1502,14 +1603,16 @@ unsafe fn parse_vp_ranges(state: *mut State, idx: i32) -> Vec<(i32, i32)> {
             return ranges;
         }
         let n = lua_objlen(state, idx);
+        let plain_outer = is_plain_table(state, idx);
         ranges.reserve(n);
         for i in 1..=n {
-            lua_rawgeti(state, idx, i as i32);
+            table_geti(state, idx, i as i32, plain_outer);
             if lua_type(state, -1) == LUA_TTABLE {
                 let r_tbl = lua_gettop(state);
-                lua_rawgeti(state, r_tbl, 1);
+                let plain_inner = is_plain_table(state, r_tbl);
+                table_geti(state, r_tbl, 1, plain_inner);
                 let lo = lua_tointeger(state, -1) as i32;
-                lua_rawgeti(state, r_tbl, 2);
+                table_geti(state, r_tbl, 2, plain_inner);
                 let hi = lua_tointeger(state, -1) as i32;
                 ranges.push((lo, hi));
             }

@@ -442,6 +442,7 @@ fn scan_block_chunk_all(
     cancel: &AtomicBool,
     fallback: &AtomicBool,
     got_int_main: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>,
+    deadline: Option<std::time::Instant>,
 ) -> Vec<LineHit> {
     let mut hits = Vec::new();
     for (bi, blk) in blocks.iter().enumerate() {
@@ -456,6 +457,10 @@ fn scan_block_chunk_all(
                     cancel.store(true, Ordering::Relaxed);
                     break;
                 }
+            }
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                cancel.store(true, Ordering::Relaxed);
+                break;
             }
             if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
                 break;
@@ -542,6 +547,7 @@ fn partition_units(
     parts
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_lf_units_all(
     file: &std::fs::File,
     is_dos: bool,
@@ -550,6 +556,7 @@ fn scan_lf_units_all(
     cancel: &AtomicBool,
     fallback: &AtomicBool,
     got_int_main: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>,
+    deadline: Option<std::time::Instant>,
 ) -> Vec<LineHit> {
     use crate::large_file::SearchUnit;
     let mut hits = Vec::new();
@@ -566,6 +573,10 @@ fn scan_lf_units_all(
                     cancel.store(true, Ordering::Relaxed);
                     break;
                 }
+            }
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                cancel.store(true, Ordering::Relaxed);
+                break;
             }
             if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
                 break;
@@ -655,6 +666,7 @@ fn scan_lf_units_all(
     hits
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn scan_large_file_all(
     buf: *mut c_void,
     start_lnum: i32,
@@ -663,7 +675,11 @@ unsafe fn scan_large_file_all(
     ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Vec<LineHit>> {
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        return ScanOutcome::Interrupted;
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     unsafe {
         memline::reovim_ml_flush(buf, false, ml);
@@ -690,6 +706,7 @@ unsafe fn scan_large_file_all(
             &cancel,
             &fallback,
             Some((got_int, breakcheck)),
+            deadline,
         );
         if cancel.load(Ordering::Relaxed) {
             return ScanOutcome::Interrupted;
@@ -710,7 +727,8 @@ unsafe fn scan_large_file_all(
             let m = &matcher;
             let c = &cancel;
             let fb = &fallback;
-            handles.push(s.spawn(move || scan_lf_units_all(f, dos, chunk, m, c, fb, None)));
+            handles
+                .push(s.spawn(move || scan_lf_units_all(f, dos, chunk, m, c, fb, None, deadline)));
         }
         let first = scan_lf_units_all(
             &snap.file,
@@ -720,6 +738,7 @@ unsafe fn scan_large_file_all(
             &cancel,
             &fallback,
             Some((got_int, breakcheck)),
+            deadline,
         );
         results.push(first);
         for h in handles {
@@ -995,11 +1014,39 @@ pub unsafe fn scan_matching_lines(
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
 ) -> ScanOutcome<Vec<LineHit>> {
+    // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
+    unsafe {
+        scan_matching_lines_with_deadline(
+            buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck, None,
+        )
+    }
+}
+
+/// Scans `[start_lnum..=end_lnum]` in parallel with SIMD, aborting early if `deadline` is reached.
+///
+/// # Safety
+/// Must be called on the main editor thread with live `buf`, `ml`, and `got_int`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn scan_matching_lines_with_deadline(
+    buf: *mut c_void,
+    start_lnum: i32,
+    end_lnum: i32,
+    pat: SimplePattern<'_>,
+    ml: *const MemlineHost,
+    got_int: *const bool,
+    breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    deadline: Option<std::time::Instant>,
+) -> ScanOutcome<Vec<LineHit>> {
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        return ScanOutcome::Interrupted;
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
         // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
         return unsafe {
-            scan_large_file_all(buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck)
+            scan_large_file_all(
+                buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck, deadline,
+            )
         };
     }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
@@ -1023,6 +1070,7 @@ pub unsafe fn scan_matching_lines(
             &cancel,
             &fallback,
             Some((got_int, breakcheck)),
+            deadline,
         );
         if cancel.load(Ordering::Relaxed) {
             return ScanOutcome::Interrupted;
@@ -1041,7 +1089,7 @@ pub unsafe fn scan_matching_lines(
             let m = &matcher;
             let c = &cancel;
             let fb = &fallback;
-            handles.push(s.spawn(move || scan_block_chunk_all(chunk, m, c, fb, None)));
+            handles.push(s.spawn(move || scan_block_chunk_all(chunk, m, c, fb, None, deadline)));
         }
         let first = scan_block_chunk_all(
             chunks[0],
@@ -1049,6 +1097,7 @@ pub unsafe fn scan_matching_lines(
             &cancel,
             &fallback,
             Some((got_int, breakcheck)),
+            deadline,
         );
         results.push(first);
         for h in handles {

@@ -80,18 +80,29 @@ fn parse_simple_ascii_glob(pat: &[u8]) -> Option<SimpleGlob<'_>> {
     })
 }
 
+#[inline]
+fn eq_bytes(a: &[u8], b: &[u8], ic: bool) -> bool {
+    if ic {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
 impl SimpleGlob<'_> {
     /// Returns `Some(matched)` for pure-ASCII boundaries, or `None` when a non-ASCII byte
     /// immediately follows `pre` so the caller lazily falls back to Neovim's regex matcher
     /// (preserving exact combining-character parity for both `a*` and `a*.txt`).
     #[inline]
-    fn matches(&self, name: &[u8]) -> Option<bool> {
+    fn matches(&self, name: &[u8], ic: bool) -> Option<bool> {
         match *self {
-            Self::Exact(lit) => Some(name == lit),
+            Self::Exact(lit) => Some(name.len() == lit.len() && eq_bytes(name, lit, ic)),
             Self::Any => Some(true),
-            Self::Suffix(suf) => Some(name.ends_with(suf)),
+            Self::Suffix(suf) => {
+                Some(name.len() >= suf.len() && eq_bytes(&name[name.len() - suf.len()..], suf, ic))
+            }
             Self::Prefix(pre) => {
-                if !name.starts_with(pre) {
+                if name.len() < pre.len() || !eq_bytes(&name[..pre.len()], pre, ic) {
                     return Some(false);
                 }
                 if name.len() > pre.len() && name[pre.len()] >= 0x80 {
@@ -101,8 +112,8 @@ impl SimpleGlob<'_> {
             }
             Self::PrefixSuffix(pre, suf) => {
                 if name.len() < pre.len() + suf.len()
-                    || !name.starts_with(pre)
-                    || !name.ends_with(suf)
+                    || !eq_bytes(&name[..pre.len()], pre, ic)
+                    || !eq_bytes(&name[name.len() - suf.len()..], suf, ic)
                 {
                     return Some(false);
                 }
@@ -213,9 +224,17 @@ impl Expansion {
                 || self.flags & ICASE != 0
                 || super::compare::ignore_case();
             let mut simple_buf = [0u8; 256];
-            let simple_glob = if !ic && !starstar && size <= simple_buf.len() {
+            let simple_glob = if !starstar && size <= simple_buf.len() {
                 simple_buf[..size].copy_from_slice(slice::from_raw_parts(component, size));
-                parse_simple_ascii_glob(&simple_buf[..size])
+                let has_unicode_ic_fold = ic
+                    && simple_buf[..size]
+                        .iter()
+                        .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'));
+                if has_unicode_ic_fold {
+                    None
+                } else {
+                    parse_simple_ascii_glob(&simple_buf[..size])
+                }
             } else {
                 None
             };
@@ -272,7 +291,7 @@ impl Expansion {
                 ptr::copy_nonoverlapping(name_bytes.as_ptr(), component, name_bytes.len());
                 *component.add(name_bytes.len()) = 0;
                 let matched = if let Some(ref glob) = simple_glob {
-                    if let Some(m) = glob.matches(name_bytes) {
+                    if let Some(m) = glob.matches(name_bytes, ic) {
                         m
                     } else {
                         if prog.is_null() && !lazy_prog_failed {

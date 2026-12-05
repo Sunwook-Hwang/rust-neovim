@@ -304,11 +304,14 @@ fn parse_priority(bytes: &[u8]) -> Option<u16> {
 }
 
 /// Validates that `pat` only uses Lua 5.1 pattern features supported by `lua_pattern_find`.
-/// Rejects backreferences (`%1`-`%9`), balanced matches (`%b`), frontier patterns (`%f`),
-/// malformed character sets, or unbalanced parentheses so the query falls back to Lua.
+/// Rejects capture references (`%0`-`%9`), balanced matches (`%b`), frontier patterns (`%f`),
+/// malformed character sets, excessive captures (`> 32`), or unbalanced parentheses so the query
+/// falls back to Lua.
 pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
+    const LUA_MAXCAPTURES: usize = 32;
     let mut i = 0;
     let mut paren_depth: i32 = 0;
+    let mut capture_count: usize = 0;
     while i < pat.len() {
         match pat[i] {
             b'%' => {
@@ -316,7 +319,7 @@ pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
                     return false;
                 }
                 let next = pat[i + 1];
-                if matches!(next, b'1'..=b'9' | b'b' | b'f') {
+                if matches!(next, b'0'..=b'9' | b'b' | b'f') {
                     return false;
                 }
                 i += 2;
@@ -335,7 +338,7 @@ pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
                         if i + 1 >= pat.len() {
                             return false;
                         }
-                        if matches!(pat[i + 1], b'1'..=b'9' | b'b' | b'f') {
+                        if matches!(pat[i + 1], b'0'..=b'9' | b'b' | b'f') {
                             return false;
                         }
                         i += 2;
@@ -343,6 +346,8 @@ pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
                         closed = true;
                         i += 1;
                         break;
+                    } else if i + 2 < pat.len() && pat[i + 1] == b'-' && pat[i + 2] == b'%' {
+                        return false;
                     } else {
                         i += 1;
                     }
@@ -353,6 +358,10 @@ pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
             }
             b'(' => {
                 paren_depth += 1;
+                capture_count += 1;
+                if capture_count > LUA_MAXCAPTURES {
+                    return false;
+                }
                 i += 1;
             }
             b')' => {
@@ -2205,13 +2214,18 @@ mod tests {
 
     #[test]
     fn lua_pattern_validator_rejects_unsupported_features() {
+        assert!(!validate_lua_pattern(b"%0"));
+        assert!(!validate_lua_pattern(b"[%0]"));
         assert!(!validate_lua_pattern(b"(%w+)%1"));
         assert!(!validate_lua_pattern(b"%b()"));
         assert!(!validate_lua_pattern(b"%f[%w]foo"));
         assert!(!validate_lua_pattern(b"[abc"));
+        assert!(!validate_lua_pattern(b"[a-%d]"));
         assert!(!validate_lua_pattern(b"abc%"));
         assert!(!validate_lua_pattern(b"(unclosed"));
         assert!(!validate_lua_pattern(b"unopened)"));
+        let too_many_caps = "()".repeat(33);
+        assert!(!validate_lua_pattern(too_many_caps.as_bytes()));
     }
 
     #[test]

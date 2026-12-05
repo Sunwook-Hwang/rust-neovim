@@ -111,20 +111,17 @@ pub(crate) mod retired {
         unsafe { reovim_upcall_l5i_os_breakcheck() }
     }
 
-    unsafe extern "C" fn path_pstrcmp(a: *const c_void, b: *const c_void) -> i32 {
-        // SAFETY: `qsort` passes valid pointers to `*mut u8` slots.
-        unsafe { compare::reovim_path_compare_slots(a.cast(), b.cast(), PLATFORM) }
-    }
-
     pub(super) unsafe extern "C" fn path_sort(names: *mut *mut u8, count: usize) {
-        // SAFETY: Caller passes valid array of `count` string pointers.
+        if count <= 1 {
+            return;
+        }
+        // SAFETY: Caller passes valid array of `count` NUL-terminated string pointers.
         unsafe {
-            reovim_base::libc_ext::qsort(
-                names.cast(),
-                count,
-                core::mem::size_of::<*mut u8>(),
-                path_pstrcmp,
-            );
+            let ic = compare::ignore_case();
+            let slice = core::slice::from_raw_parts_mut(names, count);
+            slice.sort_unstable_by(|&a, &b| {
+                compare::path_compare_inline(a, b, -1, PLATFORM, ic).cmp(&0)
+            });
         }
     }
 
