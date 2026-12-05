@@ -32,7 +32,9 @@ fn main() {
 
     let api_dir = spec_root.join("api");
     let api_model = if api_dir.is_dir() {
-        Some(build_codegen::api_dispatch::load_api_dispatch_from_spec(&api_dir))
+        Some(build_codegen::api_dispatch::load_api_dispatch_from_spec(
+            &api_dir,
+        ))
     } else {
         None
     };
