@@ -176,17 +176,20 @@ pub fn extract_regex_must_literal(raw: &[u8], mut ignore_case: bool) -> Option<S
         i += 1;
     }
     let mut end = i;
-    // If the character immediately following our literal run is a quantifier that could make
-    // the last literal character optional (*, ?, =, { in \v or \*, \?, \=, \{ in \m), drop
-    // the last literal byte.
+    // If the character immediately following our literal run is a quantifier or lookaround
+    // (`*`, `?`, `=`, `{`, `@` in `\v` or `\*`, `\?`, `\=`, `\{`, `\@` in `\m`/`\M`/`\V`)
+    // that could make the last literal character optional or negated (e.g. `foo\@!bar` matching
+    // `fobar`), drop the last literal byte.
     let next_is_optional = if end < raw.len() {
         let nb = raw[end];
         if very_magic {
-            matches!(nb, b'*' | b'?' | b'=' | b'{')
+            matches!(nb, b'*' | b'?' | b'=' | b'{' | b'@')
         } else if nb == b'*' {
             true
         } else {
-            nb == b'\\' && end + 1 < raw.len() && matches!(raw[end + 1], b'*' | b'?' | b'=' | b'{')
+            nb == b'\\'
+                && end + 1 < raw.len()
+                && matches!(raw[end + 1], b'*' | b'?' | b'=' | b'{' | b'@')
         }
     } else {
         false

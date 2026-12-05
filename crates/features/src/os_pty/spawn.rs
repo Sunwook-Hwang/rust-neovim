@@ -419,8 +419,9 @@ mod macos_fast_spawn {
         PREFIXES.iter().any(|p| entry.starts_with(p))
     }
 
-    /// Returns true only when `SHLVL` is a canonical non-negative `i32` without leading zeros
-    /// (so `SHLVL=00` or overflowing values avoid the bash trampoline and preserve exact env).
+    /// Returns true only when `SHLVL` is a canonical integer in `0..=998` without leading zeros.
+    /// macOS bash 3.2 resets `SHLVL >= 1000` to `1` (which becomes `0` on `exec`), and leading
+    /// zeros like `00` are normalized by bash; anything outside `0..=998` falls back to `forkpty`.
     fn is_safe_trampoline_shlvl(val: &[u8]) -> bool {
         !val.is_empty()
             && !(val.len() > 1 && val[0] == b'0')
@@ -428,7 +429,7 @@ mod macos_fast_spawn {
             && core::str::from_utf8(val)
                 .ok()
                 .and_then(|s| s.parse::<i32>().ok())
-                .is_some()
+                .is_some_and(|n| (0..=998).contains(&n))
     }
 
     #[cfg(test)]
@@ -458,7 +459,12 @@ mod macos_fast_spawn {
             return false;
         }
         match (scan.pwd, cwd) {
-            (Some(_), None) => true,
+            (Some(pwd), None) => {
+                use std::os::unix::ffi::OsStrExt;
+                std::env::current_dir()
+                    .ok()
+                    .is_some_and(|cur| cur.as_os_str().as_bytes() == pwd)
+            }
             (Some(pwd), Some(c)) => pwd == c,
             (None, _) => false,
         }
