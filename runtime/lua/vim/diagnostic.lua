@@ -3028,6 +3028,10 @@ local orig_signs_hide = orig_signs_tbl.hide
 local orig_vtext_tbl = M.handlers.virtual_text
 local orig_vtext_show = orig_vtext_tbl.show
 local orig_vtext_hide = orig_vtext_tbl.hide
+local orig_vlines_tbl = M.handlers.virtual_lines
+local orig_vlines_show = orig_vlines_tbl.show
+local orig_vlines_hide = orig_vlines_tbl.hide
+local diag_sync_apply_depth = 0
 
 local function is_orig_ul_handler(h)
   return h == orig_ul_tbl and h.show == orig_ul_show and h.hide == orig_ul_hide
@@ -3041,6 +3045,10 @@ local function is_orig_vtext_handler(h)
   return h == orig_vtext_tbl and h.show == orig_vtext_show and h.hide == orig_vtext_hide
 end
 
+local function is_orig_vlines_handler(h)
+  return h == orig_vlines_tbl and h.show == orig_vlines_show and h.hide == orig_vlines_hide
+end
+
 local function is_orig_builtin_handler(name, h)
   if name == 'underline' then
     return is_orig_ul_handler(h)
@@ -3048,6 +3056,8 @@ local function is_orig_builtin_handler(name, h)
     return is_orig_signs_handler(h)
   elseif name == 'virtual_text' then
     return is_orig_vtext_handler(h)
+  elseif name == 'virtual_lines' then
+    return is_orig_vlines_handler(h)
   end
   return false
 end
@@ -3244,10 +3254,9 @@ local function flush_rust_show_ranges(bufnr, ranges)
           then
             return
           end
-          local prev_sync = vim.g._diag_sync_apply
-          vim.g._diag_sync_apply = true
+          diag_sync_apply_depth = diag_sync_apply_depth + 1
           pcall(M.show, namespace, bufnr, nil, job.opts_res)
-          vim.g._diag_sync_apply = prev_sync
+          diag_sync_apply_depth = diag_sync_apply_depth - 1
         end)
       end
     end
@@ -3396,10 +3405,9 @@ local function schedule_chunk_slice(bufnr, namespace, job)
             pending_rust_show[bufnr] = nil
           end
         end
-        local prev_sync = vim.g._diag_sync_apply
-        vim.g._diag_sync_apply = true
+        diag_sync_apply_depth = diag_sync_apply_depth + 1
         pcall(M.show, namespace, bufnr, nil, job.opts_res)
-        vim.g._diag_sync_apply = prev_sync
+        diag_sync_apply_depth = diag_sync_apply_depth - 1
         return
       end
       job.cursor_idx = next_idx
@@ -3643,7 +3651,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
       did_hide = true
 
       local rust_cfg = build_rust_show_cfg(namespace, resolved_bufnr, opts_res, want_ul, want_signs)
-      local ranges = (not vim.g._diag_sync_apply) and collect_buf_viewport_ranges(resolved_bufnr)
+      local ranges = (diag_sync_apply_depth == 0) and collect_buf_viewport_ranges(resolved_bufnr)
         or {}
       local use_vp = #ranges > 0
       local mode = use_vp and 1 or 0
@@ -3720,7 +3728,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
   end
 
   local can_chunk = #diagnostics > CHUNK_SHOW_THRESHOLD
-    and not vim.g._diag_sync_apply
+    and diag_sync_apply_depth == 0
     and api.nvim_buf_is_loaded(resolved_bufnr)
     and api.nvim_buf_set_extmark == orig_set_extmark
 
@@ -3735,6 +3743,11 @@ function M.show(namespace, bufnr, diagnostics, opts)
           handler_name == 'virtual_text'
           and type(opts_res.virtual_text) == 'table'
           and opts_res.virtual_text.current_line ~= nil
+        )
+        and not (
+          handler_name == 'virtual_lines'
+          and type(opts_res.virtual_lines) == 'table'
+          and opts_res.virtual_lines.current_line ~= nil
         )
       then
         active_builtin[#active_builtin + 1] = { name = handler_name, handler = handler }

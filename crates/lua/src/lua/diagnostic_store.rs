@@ -708,6 +708,23 @@ unsafe fn parse_diagnostic_table(
     }
 }
 
+/// Returns `true` iff the value at `idx` is a Lua table with no metatable.
+/// Leaves the Lua stack height unchanged.
+#[inline]
+unsafe fn is_plain_table(state: *mut State, idx: i32) -> bool {
+    // SAFETY: Caller guarantees `state` is live and `idx` is a valid stack index.
+    unsafe {
+        if lua_type(state, idx) != LUA_TTABLE {
+            return false;
+        }
+        if lua_getmetatable(state, idx) != 0 {
+            lua_settop(state, -2);
+            return false;
+        }
+        true
+    }
+}
+
 /// `vim.rvim.diag_set(bufnr, namespace, location_ns_or_nil, diagnostics_tbl, mutate_input)`
 /// Returns `(ok, extmarks_placed, err_msg_or_nil)`.
 unsafe extern "C-unwind" fn diag_set(state: *mut State) -> i32 {
@@ -744,8 +761,14 @@ unsafe extern "C-unwind" fn diag_set(state: *mut State) -> i32 {
         let parse_res: Result<(), String> = STORE.with(|cell| {
             let mut store = cell.borrow_mut();
             store.ensure_state(state);
+            let plain_list = is_plain_table(state, 4);
             for i in 1..=count {
-                lua_rawgeti(state, 4, i as i32);
+                if plain_list {
+                    lua_rawgeti(state, 4, i as i32);
+                } else {
+                    lua_pushinteger(state, i as isize);
+                    crate::ffi::luajit::lua_gettable(state, 4);
+                }
                 if lua_type(state, -1) != LUA_TTABLE {
                     lua_settop(state, -2);
                     store.unref_vec(state, &mut parsed);
@@ -970,29 +993,24 @@ unsafe extern "C-unwind" fn lsp_diag_set(state: *mut State) -> i32 {
             let mut store = cell.borrow_mut();
             store.ensure_state(state);
             let base = lua_gettop(state);
-            // v0.4.1 #24: Fall back to Lua if the diagnostics list has a metatable (`__index`).
-            if lua_getmetatable(state, 4) != 0 {
+            // Fall back to Lua if the diagnostics list or any nested table has a metatable.
+            if !is_plain_table(state, 4) {
                 lua_settop(state, base);
                 return false;
             }
             for i in 1..=count {
                 lua_rawgeti(state, 4, i as i32);
-                if lua_type(state, -1) != LUA_TTABLE {
+                if !is_plain_table(state, -1) {
                     lua_settop(state, base);
                     store.unref_vec(state, &mut parsed);
                     return false;
                 }
                 let diag_idx = lua_gettop(state);
-                if lua_getmetatable(state, diag_idx) != 0 {
-                    lua_settop(state, base);
-                    store.unref_vec(state, &mut parsed);
-                    return false;
-                }
 
                 // range.start.{line, character} and range.end.{line, character}
                 lua_pushvalue(state, k_range);
                 lua_rawget(state, diag_idx);
-                if lua_type(state, -1) != LUA_TTABLE {
+                if !is_plain_table(state, -1) {
                     lua_settop(state, base);
                     store.unref_vec(state, &mut parsed);
                     return false;
@@ -1001,7 +1019,7 @@ unsafe extern "C-unwind" fn lsp_diag_set(state: *mut State) -> i32 {
 
                 lua_pushvalue(state, k_start);
                 lua_rawget(state, range_idx);
-                if lua_type(state, -1) != LUA_TTABLE {
+                if !is_plain_table(state, -1) {
                     lua_settop(state, base);
                     store.unref_vec(state, &mut parsed);
                     return false;
@@ -1028,7 +1046,7 @@ unsafe extern "C-unwind" fn lsp_diag_set(state: *mut State) -> i32 {
 
                 lua_pushvalue(state, k_end);
                 lua_rawget(state, range_idx);
-                if lua_type(state, -1) != LUA_TTABLE {
+                if !is_plain_table(state, -1) {
                     lua_settop(state, base);
                     store.unref_vec(state, &mut parsed);
                     return false;
@@ -1143,8 +1161,14 @@ unsafe extern "C-unwind" fn lsp_diag_set(state: *mut State) -> i32 {
                 lua_pushvalue(state, k_tags);
                 lua_rawget(state, diag_idx);
                 if lua_type(state, -1) == LUA_TTABLE {
-                    let tlen = lua_objlen(state, -1);
                     let tags_idx = lua_gettop(state);
+                    if !is_plain_table(state, tags_idx) {
+                        lua_settop(state, base);
+                        store.unref_diag(state, &mut d);
+                        store.unref_vec(state, &mut parsed);
+                        return false;
+                    }
+                    let tlen = lua_objlen(state, tags_idx);
                     for ti in 1..=tlen {
                         lua_rawgeti(state, tags_idx, ti as i32);
                         if lua_type(state, -1) != LUA_TNUMBER {
@@ -1177,29 +1201,24 @@ unsafe extern "C-unwind" fn lsp_diag_set(state: *mut State) -> i32 {
                 d.user_data = UserDataStore::LspRef(store.make_ref(state));
 
                 if is_simple_lsp {
-                    // Verify no metatable and only standard LSP fields so LuaJIT template clone is 100% lossless.
-                    if lua_getmetatable(state, diag_idx) != 0 {
-                        lua_settop(state, diag_idx);
-                        is_simple_lsp = false;
-                    } else {
-                        lua_pushnil(state);
-                        while lua_next(state, diag_idx) != 0 {
-                            if lua_type(state, -2) != LUA_TSTRING {
-                                is_simple_lsp = false;
-                                lua_settop(state, diag_idx);
-                                break;
-                            }
-                            let kb = lua_bytes(state, -2);
-                            if !matches!(
-                                kb,
-                                b"range" | b"severity" | b"code" | b"source" | b"message" | b"tags"
-                            ) {
-                                is_simple_lsp = false;
-                                lua_settop(state, diag_idx);
-                                break;
-                            }
-                            lua_settop(state, -2);
+                    // `diag_idx` is already verified plain (`is_plain_table`); verify only standard LSP fields.
+                    lua_pushnil(state);
+                    while lua_next(state, diag_idx) != 0 {
+                        if lua_type(state, -2) != LUA_TSTRING {
+                            is_simple_lsp = false;
+                            lua_settop(state, diag_idx);
+                            break;
                         }
+                        let kb = lua_bytes(state, -2);
+                        if !matches!(
+                            kb,
+                            b"range" | b"severity" | b"code" | b"source" | b"message" | b"tags"
+                        ) {
+                            is_simple_lsp = false;
+                            lua_settop(state, diag_idx);
+                            break;
+                        }
+                        lua_settop(state, -2);
                     }
                 }
 
@@ -1965,11 +1984,17 @@ unsafe fn parse_query_opts(state: *mut State, opts_idx: i32) -> Result<QueryOpts
                 q.namespaces = Some(vec![lua_tointeger(state, -1) as i64]);
             }
             LUA_TTABLE => {
-                let n = lua_objlen(state, -1);
                 let ns_tbl = lua_gettop(state);
+                let plain = is_plain_table(state, ns_tbl);
+                let n = lua_objlen(state, ns_tbl);
                 let mut v = Vec::with_capacity(n);
                 for i in 1..=n {
-                    lua_rawgeti(state, ns_tbl, i as i32);
+                    if plain {
+                        lua_rawgeti(state, ns_tbl, i as i32);
+                    } else {
+                        lua_pushinteger(state, i as isize);
+                        crate::ffi::luajit::lua_gettable(state, ns_tbl);
+                    }
                     if lua_type(state, -1) == LUA_TNUMBER {
                         v.push(lua_tointeger(state, -1) as i64);
                     }
@@ -2013,10 +2038,16 @@ unsafe fn parse_query_opts(state: *mut State, opts_idx: i32) -> Result<QueryOpts
                     max: max_v.unwrap_or(1),
                 };
             } else {
+                let plain = is_plain_table(state, sev_tbl);
                 let n = lua_objlen(state, sev_tbl);
                 let mut set = Vec::with_capacity(n);
                 for i in 1..=n {
-                    lua_rawgeti(state, sev_tbl, i as i32);
+                    if plain {
+                        lua_rawgeti(state, sev_tbl, i as i32);
+                    } else {
+                        lua_pushinteger(state, i as isize);
+                        crate::ffi::luajit::lua_gettable(state, sev_tbl);
+                    }
                     if let Some(v) = parse_severity_val(state, -1)? {
                         set.push(v);
                     }
@@ -3022,13 +3053,14 @@ unsafe extern "C-unwind" fn apply_semantic_tokens(state: *mut State) -> i32 {
     unsafe {
         if lua_type(state, 1) != LUA_TNUMBER
             || lua_type(state, 2) != LUA_TNUMBER
-            || lua_type(state, 3) != LUA_TTABLE
-            || lua_type(state, 4) != LUA_TTABLE
-            || lua_type(state, 5) != LUA_TTABLE
+            || !is_plain_table(state, 3)
+            || !is_plain_table(state, 4)
+            || !is_plain_table(state, 5)
             || lua_type(state, 6) != LUA_TSTRING
             || lua_type(state, 7) != LUA_TSTRING
             || lua_type(state, 8) != LUA_TNUMBER
             || lua_type(state, 9) != LUA_TNUMBER
+            || (lua_type(state, 12) == LUA_TTABLE && !is_plain_table(state, 12))
         {
             lua_pushboolean(state, 0);
             return 1;
@@ -3510,8 +3542,11 @@ unsafe extern "C-unwind" fn lsp_take_parsed_json(state: *mut State) -> i32 {
             &mut key_cache,
             key_cache_tbl,
         );
-        // Remove helper slots beneath the returned value.
+        // Remove helper slots beneath the returned value in descending stack index order.
         crate::ffi::luajit::lua_remove(state, key_cache_tbl);
+        if empty_dict_mt_slot != 0 {
+            crate::ffi::luajit::lua_remove(state, empty_dict_mt_slot);
+        }
         crate::ffi::luajit::lua_remove(state, vim_nil_slot);
         1
     }
@@ -3524,17 +3559,11 @@ unsafe extern "C-unwind" fn lsp_take_parsed_json(state: *mut State) -> i32 {
 /// ASCII whitespace). Returns `nil` to fall back to Lua when `prefix` contains whitespace or NUL.
 unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
     unsafe {
-        if lua_type(state, 1) != LUA_TTABLE || lua_type(state, 2) != LUA_TSTRING {
+        if !is_plain_table(state, 1) || lua_type(state, 2) != LUA_TSTRING {
             lua_pushnil(state);
             return 1;
         }
         let base = lua_gettop(state);
-        // v0.4.1 #22: Fall back to Lua when `items` has a metatable (e.g. `__index` proxy).
-        if lua_getmetatable(state, 1) != 0 {
-            lua_settop(state, base);
-            lua_pushnil(state);
-            return 1;
-        }
         let mut plen: usize = 0;
         let pptr = lua_tolstring(state, 2, &mut plen);
         if pptr.is_null() || plen == 0 {
@@ -3568,33 +3597,38 @@ unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
                 continue;
             }
             let item_slot = lua_gettop(state);
-            if lua_getmetatable(state, item_slot) != 0 {
+            if !is_plain_table(state, item_slot) {
                 lua_settop(state, base);
                 lua_pushnil(state);
                 return 1;
             }
 
-            // 1) filterText (truthy non-string such as vim.NIL does not fall through to label)
+            // 1) filterText (fall back to Lua on truthy non-string or embedded NUL)
             lua_pushvalue(state, k_filter);
             lua_rawget(state, item_slot);
             let ft_type = lua_type(state, -1);
             let ft_truthy =
                 ft_type != LUA_TNIL && !(ft_type == LUA_TBOOLEAN && lua_toboolean(state, -1) == 0);
             if ft_truthy {
-                if ft_type == LUA_TSTRING {
-                    let mut vlen: usize = 0;
-                    let vptr = lua_tolstring(state, -1, &mut vlen);
-                    if !vptr.is_null() && !slice::from_raw_parts(vptr, vlen).contains(&0) {
-                        let score =
-                            reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
-                                vptr.cast_mut(),
-                                pptr,
-                            );
-                        if score != i32::MIN {
-                            matched_idx.push(i as i32);
-                            matched_score.push(Some(score));
-                        }
-                    }
+                if ft_type != LUA_TSTRING {
+                    lua_settop(state, base);
+                    lua_pushnil(state);
+                    return 1;
+                }
+                let mut vlen: usize = 0;
+                let vptr = lua_tolstring(state, -1, &mut vlen);
+                if vptr.is_null() || slice::from_raw_parts(vptr, vlen).contains(&0) {
+                    lua_settop(state, base);
+                    lua_pushnil(state);
+                    return 1;
+                }
+                let score = reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
+                    vptr.cast_mut(),
+                    pptr,
+                );
+                if score != i32::MIN {
+                    matched_idx.push(i as i32);
+                    matched_score.push(Some(score));
                 }
                 lua_settop(state, k_label);
                 continue;
@@ -3602,10 +3636,14 @@ unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
             lua_settop(state, item_slot);
 
             // 2) textEdit without newText -> server took care of filtering
+            // Fall back to Lua on truthy non-table or metatable textEdit.
             lua_pushvalue(state, k_textedit);
             lua_rawget(state, item_slot);
-            if lua_type(state, -1) == LUA_TTABLE {
-                if lua_getmetatable(state, -1) != 0 {
+            let te_type = lua_type(state, -1);
+            let te_truthy =
+                te_type != LUA_TNIL && !(te_type == LUA_TBOOLEAN && lua_toboolean(state, -1) == 0);
+            if te_truthy {
+                if !is_plain_table(state, -1) {
                     lua_settop(state, base);
                     lua_pushnil(state);
                     return 1;
@@ -3623,21 +3661,24 @@ unsafe extern "C-unwind" fn fuzzy_score_lsp_items(state: *mut State) -> i32 {
             }
             lua_settop(state, item_slot);
 
-            // 3) label
+            // 3) label (fall back to Lua on embedded NUL)
             lua_pushvalue(state, k_label);
             lua_rawget(state, item_slot);
             if lua_type(state, -1) == LUA_TSTRING {
                 let mut vlen: usize = 0;
                 let vptr = lua_tolstring(state, -1, &mut vlen);
-                if !vptr.is_null() && !slice::from_raw_parts(vptr, vlen).contains(&0) {
-                    let score = reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
-                        vptr.cast_mut(),
-                        pptr,
-                    );
-                    if score != i32::MIN {
-                        matched_idx.push(i as i32);
-                        matched_score.push(Some(score));
-                    }
+                if vptr.is_null() || slice::from_raw_parts(vptr, vlen).contains(&0) {
+                    lua_settop(state, base);
+                    lua_pushnil(state);
+                    return 1;
+                }
+                let score = reovim_state::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str(
+                    vptr.cast_mut(),
+                    pptr,
+                );
+                if score != i32::MIN {
+                    matched_idx.push(i as i32);
+                    matched_score.push(Some(score));
                 }
             }
             lua_settop(state, k_label);

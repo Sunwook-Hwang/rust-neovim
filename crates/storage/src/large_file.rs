@@ -2502,7 +2502,7 @@ impl SearchUnit {
     }
 }
 
-pub(crate) struct LargeFileSearchSnapshot {
+pub struct LargeFileSearchSnapshot {
     pub(crate) file: File,
     pub(crate) is_dos: bool,
     pub(crate) units: Vec<SearchUnit>,
@@ -2510,11 +2510,80 @@ pub(crate) struct LargeFileSearchSnapshot {
     pub(crate) total_bytes: usize,
 }
 
+impl LargeFileSearchSnapshot {
+    /// Materializes the full Tree-sitter byte representation off the main thread,
+    /// translating Vim internal `\n` (embedded NUL) in `Owned` pages to `\0` and
+    /// stripping `\r` from CRLF when `is_dos` is set.
+    pub fn materialize_ts_bytes(&self, omit_last_eol: bool) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(self.total_bytes.saturating_add(16));
+        let mut scratch = Vec::new();
+        for unit in &self.units {
+            match unit {
+                SearchUnit::FileChunk {
+                    byte_start,
+                    byte_end,
+                    ..
+                } => {
+                    let len = byte_end.saturating_sub(*byte_start) as usize;
+                    if len == 0 {
+                        continue;
+                    }
+                    scratch.resize(len, 0);
+                    let mut off = 0usize;
+                    while off < len {
+                        let n = read_at_exact_or_eof(
+                            &self.file,
+                            &mut scratch[off..],
+                            *byte_start + off as u64,
+                        )?;
+                        if n == 0 {
+                            return None;
+                        }
+                        off += n;
+                    }
+                    if !self.is_dos {
+                        out.extend_from_slice(&scratch);
+                    } else {
+                        let mut i = 0usize;
+                        while i < len {
+                            if scratch[i] == b'\r' && i + 1 < len && scratch[i + 1] == b'\n' {
+                                out.push(b'\n');
+                                i += 2;
+                            } else {
+                                out.push(scratch[i]);
+                                i += 1;
+                            }
+                        }
+                    }
+                }
+                SearchUnit::Owned { page, .. } => {
+                    for li in 0..page.len() {
+                        let raw = page.line_slice(li);
+                        let line = &raw[..raw.len().saturating_sub(1)];
+                        for &b in line {
+                            out.push(if b == b'\n' { 0 } else { b });
+                        }
+                        out.push(b'\n');
+                    }
+                }
+            }
+        }
+        if omit_last_eol {
+            if out.last() == Some(&b'\n') {
+                out.pop();
+            }
+        } else if !out.is_empty() && out.last() != Some(&b'\n') {
+            out.push(b'\n');
+        }
+        Some(out)
+    }
+}
+
 /// Builds a `LargeFileSearchSnapshot` for `buf` over 1-based `[start_lnum..=end_lnum]`.
 ///
 /// # Safety
 /// Caller must invoke on the main editor thread with live `buf` after flushing any dirty line.
-pub(crate) unsafe fn search_snapshot(
+pub unsafe fn search_snapshot(
     buf: *mut c_void,
     start_lnum: i32,
     end_lnum: i32,

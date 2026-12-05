@@ -227,17 +227,12 @@ impl PatternHost {
         unsafe {
             let tail = reovim_upcall_l2_pat_tail(short);
             let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
-            let cpo_ptr = *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>();
-            let cpo_l = !cpo_ptr.is_null()
-                && core::ffi::CStr::from_ptr(cpo_ptr.cast())
-                    .to_bytes()
-                    .contains(&b'l');
-            let re_engine = *(&raw const crate::startup::globals_retired::p_re).cast::<i64>();
+            let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
             FILEPAT_CACHE.with(|cell| {
                 let mut cache = cell.borrow_mut();
                 let pos = match cache
                     .iter()
-                    .position(|e| e.key == key && e.cpo_l == cpo_l && e.re_engine == re_engine)
+                    .position(|e| e.key == key && e.compile_opts == compile_opts)
                 {
                     Some(pos) => pos,
                     None => {
@@ -247,8 +242,7 @@ impl PatternHost {
                         }
                         cache.push(FilePatList {
                             key: key.to_vec(),
-                            cpo_l,
-                            re_engine,
+                            compile_opts,
                             progs: Vec::new(),
                             pending: 0,
                             failed: false,
@@ -315,8 +309,7 @@ impl PatternHost {
 /// `progs`, and `failed` marks that part as malformed, so it and later parts are never cached.
 struct FilePatList {
     key: Vec<u8>,
-    cpo_l: bool,
-    re_engine: i64,
+    compile_opts: (i32, bool),
     progs: Vec<(*mut c_void, i32)>,
     pending: usize,
     failed: bool,

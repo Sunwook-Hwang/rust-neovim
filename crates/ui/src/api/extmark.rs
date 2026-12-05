@@ -1632,7 +1632,10 @@ unsafe fn set_mark(
             Ok(id)
         })();
         match result {
-            Ok(id) => id as i64,
+            Ok(id) => {
+                crate::screen::RenderPlan::end();
+                id as i64
+            }
             Err(()) => {
                 decoration::reovim_clear_virttext(&mut vt.data.text);
                 decoration::reovim_clear_virtlines(&mut vl.data.lines);

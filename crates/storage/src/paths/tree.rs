@@ -58,18 +58,14 @@ enum SimpleGlob<'a> {
 fn parse_simple_ascii_glob(pat: &[u8]) -> Option<SimpleGlob<'_>> {
     let mut star_pos = None;
     for (i, &b) in pat.iter().enumerate() {
-        if !(0x20..=0x7E).contains(&b) {
-            return None;
-        }
         if b == b'*' {
             if star_pos.is_some() {
                 return None;
             }
             star_pos = Some(i);
-        } else if matches!(
-            b,
-            b'?' | b'[' | b']' | b'\\' | b'{' | b'}' | b'~' | b'$' | b',' | b'^'
-        ) {
+        } else if !(b.is_ascii_alphanumeric()
+            || matches!(b, b'.' | b'_' | b'-' | b'+' | b'@' | b' '))
+        {
             return None;
         }
     }

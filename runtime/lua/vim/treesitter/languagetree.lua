@@ -50,12 +50,16 @@ local rvim_ts_async_waiters = {} ---@type table<integer, fun()>
 local function get_rvim_ts_async_wake()
   if not rvim_ts_async_wake then
     rvim_ts_async_wake = vim.uv.new_async(vim.schedule_wrap(function()
-      local pending = {}
+      local rvim_mod = vim.rvim
+      local is_ready = rvim_mod and rvim_mod.ts_parse_async_is_ready
+      local ready = {}
       for job_id, cb in pairs(rvim_ts_async_waiters) do
-        pending[#pending + 1] = { job_id, cb }
+        if not is_ready or is_ready(job_id) then
+          ready[#ready + 1] = { job_id, cb }
+        end
       end
-      for i = 1, #pending do
-        local job_id, cb = pending[i][1], pending[i][2]
+      for i = 1, #ready do
+        local job_id, cb = ready[i][1], ready[i][2]
         if rvim_ts_async_waiters[job_id] == cb then
           rvim_ts_async_waiters[job_id] = nil
           cb()
@@ -67,16 +71,40 @@ local function get_rvim_ts_async_wake()
   return rvim_ts_async_wake
 end
 
+local function cancel_rvim_job_set(jobs, tree_jobs, reschedule)
+  if not jobs then
+    return
+  end
+  local rvim_mod = vim.rvim
+  for job_id in pairs(jobs) do
+    jobs[job_id] = nil
+    if tree_jobs then
+      tree_jobs[job_id] = nil
+    end
+    local cb = rvim_ts_async_waiters[job_id]
+    rvim_ts_async_waiters[job_id] = nil
+    if rvim_mod and rvim_mod.ts_parse_async_cancel then
+      rvim_mod.ts_parse_async_cancel(job_id)
+    end
+    if reschedule and cb then
+      vim.schedule(cb)
+    end
+  end
+end
+
 local function cancel_rvim_bg_jobs(tree, reschedule)
   local jobs = tree._rvim_bg_jobs
   if jobs then
     tree._rvim_bg_jobs = nil
-    local rvim = vim.rvim
-    for job_id in pairs(jobs) do
+    local rvim_mod = vim.rvim
+    for job_id, owner_jobs in pairs(jobs) do
+      if type(owner_jobs) == 'table' then
+        owner_jobs[job_id] = nil
+      end
       local cb = rvim_ts_async_waiters[job_id]
       rvim_ts_async_waiters[job_id] = nil
-      if rvim and rvim.ts_parse_async_cancel then
-        rvim.ts_parse_async_cancel(job_id)
+      if rvim_mod and rvim_mod.ts_parse_async_cancel then
+        rvim_mod.ts_parse_async_cancel(job_id)
       end
       if reschedule and cb then
         vim.schedule(cb)
@@ -511,7 +539,11 @@ function LanguageTree:_parse_regions(range, thread_state)
               jobs = {}
               self._rvim_bg_jobs = jobs
             end
-            jobs[job_id] = true
+            local owner_jobs = thread_state._rvim_bg_jobs
+            jobs[job_id] = owner_jobs or true
+            if owner_jobs then
+              owner_jobs[job_id] = true
+            end
             parse_time = vim.uv.hrtime() - t0
             while true do
               local status, t, ch = rvim.ts_parse_async_take(job_id)
@@ -519,11 +551,17 @@ function LanguageTree:_parse_regions(range, thread_state)
                 if self._rvim_bg_jobs then
                   self._rvim_bg_jobs[job_id] = nil
                 end
+                if owner_jobs then
+                  owner_jobs[job_id] = nil
+                end
                 tree, tree_changes = t, ch
                 break
               elseif status == -1 then
                 if self._rvim_bg_jobs then
                   self._rvim_bg_jobs[job_id] = nil
+                end
+                if owner_jobs then
+                  owner_jobs[job_id] = nil
                 end
                 used_bg = false
                 break
@@ -680,7 +718,9 @@ function LanguageTree:_async_parse(range, on_parse)
   local total_parse_time = 0
   local redrawtime = vim.o.redrawtime * 1000000
 
-  local thread_state = {} ---@type ParserThreadState
+  local my_bg_jobs = {}
+  local thread_state = { _rvim_bg_jobs = my_bg_jobs } ---@type ParserThreadState
+  local bg_wait_start = nil
 
   local parse_gen = self._rvim_parse_gen or 0
   local invalidate_gen = self._rvim_invalidate_gen or 0
@@ -688,7 +728,12 @@ function LanguageTree:_async_parse(range, on_parse)
   local parse = coroutine.wrap(self._parse)
 
   local function step()
+    if bg_wait_start then
+      total_parse_time = total_parse_time + (hrtime() - bg_wait_start)
+      bg_wait_start = nil
+    end
     if (self._rvim_parse_gen or 0) ~= parse_gen then
+      cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
       -- A synchronous `parse()` already completed while we were waiting on a bg job:
       -- notify waiting async callbacks with `self._trees` (clearing `_ranges_being_parsed`
       -- and `TSHighlighter.parsing`) without cancelling any newer async parse or double-parsing.
@@ -704,7 +749,7 @@ function LanguageTree:_async_parse(range, on_parse)
       if
         not vim.api.nvim_buf_is_valid(source --[[@as number]])
       then
-        cancel_rvim_bg_jobs(self, false)
+        cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
         return nil
       end
 
@@ -719,7 +764,7 @@ function LanguageTree:_async_parse(range, on_parse)
       needs_reset = true
     end
     if needs_reset then
-      cancel_rvim_bg_jobs(self, true)
+      cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
       total_parse_time = 0
       parse = coroutine.wrap(self._parse)
     end
@@ -731,6 +776,10 @@ function LanguageTree:_async_parse(range, on_parse)
     if finished then
       self:_run_async_callbacks(range, nil, trees)
       return trees
+    elseif total_parse_time > redrawtime then
+      cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
+      self:_run_async_callbacks(range, 'TIMEOUT', nil)
+      return nil
     elseif waiting_job_id then
       if
         (self._rvim_invalidate_gen or 0) ~= invalidate_gen
@@ -742,15 +791,12 @@ function LanguageTree:_async_parse(range, on_parse)
           )
         )
       then
-        cancel_rvim_bg_jobs(self, false)
+        cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
         vim.schedule(step)
       else
+        bg_wait_start = hrtime()
         rvim_ts_async_waiters[waiting_job_id] = step
       end
-    elseif total_parse_time > redrawtime then
-      cancel_rvim_bg_jobs(self, false)
-      self:_run_async_callbacks(range, 'TIMEOUT', nil)
-      return nil
     else
       vim.schedule(step)
     end

@@ -11,6 +11,13 @@ use core::{ffi::CStr, ptr};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
+#[inline]
+fn is_safe_option_path_byte(b: u8) -> bool {
+    b >= 0x80
+        || b.is_ascii_alphanumeric()
+        || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'@' | b':' | b' ')
+}
+
 fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
     if raw.is_null() {
         return Some(Vec::new());
@@ -18,39 +25,14 @@ fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
     // SAFETY: Caller passes a NUL-terminated global option string (`p_rtp` or `p_pp`).
     let bytes = unsafe { CStr::from_ptr(raw.cast()).to_bytes() };
     let mut out = Vec::new();
-    let mut cur = Vec::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\\' && i + 1 < bytes.len() {
-            cur.push(bytes[i + 1]);
-            i += 2;
+    for part in bytes.split(|&b| b == b',') {
+        if part.is_empty() {
             continue;
         }
-        if b == b',' {
-            if !cur.is_empty() {
-                let s = std::str::from_utf8(&cur).ok()?;
-                if s.bytes()
-                    .any(|c| matches!(c, b'*' | b'?' | b'[' | b'{' | b'~' | b'$' | b'`'))
-                {
-                    return None;
-                }
-                out.push(PathBuf::from(s));
-                cur.clear();
-            }
-            i += 1;
-            continue;
-        }
-        cur.push(b);
-        i += 1;
-    }
-    if !cur.is_empty() {
-        let s = std::str::from_utf8(&cur).ok()?;
-        if s.bytes()
-            .any(|c| matches!(c, b'*' | b'?' | b'[' | b'{' | b'~' | b'$' | b'`'))
-        {
+        if !part.iter().all(|&b| is_safe_option_path_byte(b)) {
             return None;
         }
+        let s = std::str::from_utf8(part).ok()?;
         out.push(PathBuf::from(s));
     }
     Some(out)

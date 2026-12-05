@@ -15,13 +15,24 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, mpsc};
 
-const OFF_B_FNUM: usize = 0;
-const OFF_B_CHANGEDTICK: usize = 224;
-const OFF_B_CHARTAB: usize = 5592;
 const MAX_CACHED_BUFFERS: usize = 64;
+const MAX_ENTRY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 /// Buffers with at least this many lines are indexed asynchronously on a background worker
 /// thread on first access so cold autocomplete never stalls the main thread (`WS-R2`).
 const BG_INDEX_MIN_LINES: i32 = 512;
+
+#[inline]
+fn chartab_hash(chartab: &[u64; 4]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &w in chartab {
+        for b in w.to_ne_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
 
 #[derive(Default)]
 struct FnvHasher(u64);
@@ -77,7 +88,6 @@ pub(crate) struct BufferWordIndex {
     line_count: i32,
     last_used: u64,
     has_non_ascii: bool,
-    has_combining: bool,
     /// NUL-terminated word bytes packed contiguously.
     pub(crate) arena: Vec<u8>,
     /// Unique words in ascending first-occurrence order.
@@ -87,6 +97,17 @@ pub(crate) struct BufferWordIndex {
 }
 
 impl BufferWordIndex {
+    #[inline]
+    fn approx_bytes(&self) -> usize {
+        let bucket_bytes: usize = self
+            .by_first_byte
+            .iter()
+            .map(|v| v.capacity() * core::mem::size_of::<u32>())
+            .sum();
+        self.arena.capacity()
+            + self.entries.capacity() * core::mem::size_of::<WordEntry>()
+            + bucket_bytes
+    }
     #[inline]
     pub(crate) fn word_bytes(&self, e: &WordEntry) -> &[u8] {
         let s = e.off as usize;
@@ -254,7 +275,6 @@ fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
             line_count,
             last_used: 0,
             has_non_ascii: false,
-            has_combining: false,
             arena,
             entries,
             by_first_byte,
@@ -324,17 +344,33 @@ unsafe fn snapshot_ascii_lines(
 
 struct Cache {
     clock: u64,
+    total_bytes: usize,
     by_buf: HashMap<usize, BufferWordIndex, FnvBuildHasher>,
-    inflight: HashSet<(usize, i32, i64)>,
+    inflight: HashSet<(usize, i32, i64, u64)>,
 }
 
 impl Cache {
     fn new() -> Self {
         Self {
             clock: 0,
+            total_bytes: 0,
             by_buf: HashMap::with_hasher(FnvBuildHasher),
             inflight: HashSet::new(),
         }
+    }
+
+    fn insert_bounded(&mut self, key: usize, idx: BufferWordIndex) -> bool {
+        let bytes = idx.approx_bytes();
+        if bytes > MAX_ENTRY_BYTES {
+            return false;
+        }
+        if let Some(old) = self.by_buf.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.approx_bytes());
+        }
+        self.evict_for(bytes);
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.by_buf.insert(key, idx);
+        true
     }
 
     fn drain_bg(&mut self) {
@@ -342,19 +378,30 @@ impl Cache {
             && !guard.is_empty()
         {
             for (key, idx) in guard.drain(..) {
-                self.inflight.remove(&(key, idx.fnum, idx.changedtick));
-                self.evict_if_full();
-                self.by_buf.insert(key, idx);
+                self.inflight
+                    .remove(&(key, idx.fnum, idx.changedtick, chartab_hash(&idx.chartab)));
+                if let Some(cur) = self.by_buf.get(&key)
+                    && cur.fnum == idx.fnum
+                    && cur.changedtick > idx.changedtick
+                {
+                    continue;
+                }
+                self.insert_bounded(key, idx);
             }
         }
     }
 
-    fn evict_if_full(&mut self) {
-        if self.by_buf.len() < MAX_CACHED_BUFFERS {
-            return;
-        }
-        if let Some((&oldest_key, _)) = self.by_buf.iter().min_by_key(|(_, v)| v.last_used) {
-            self.by_buf.remove(&oldest_key);
+    fn evict_for(&mut self, incoming_bytes: usize) {
+        while self.by_buf.len() >= MAX_CACHED_BUFFERS
+            || (self.total_bytes.saturating_add(incoming_bytes) > MAX_TOTAL_BYTES
+                && !self.by_buf.is_empty())
+        {
+            let Some((&oldest_key, _)) = self.by_buf.iter().min_by_key(|(_, v)| v.last_used) else {
+                break;
+            };
+            if let Some(removed) = self.by_buf.remove(&oldest_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.approx_bytes());
+            }
         }
     }
 }
@@ -505,10 +552,9 @@ unsafe fn build_index(
                 let line_ptr = base.add(start);
                 let line = core::slice::from_raw_parts(line_ptr, line_len);
 
+                let mut line_has_combining = false;
                 if !line.is_ascii() {
                     has_non_ascii = true;
-                    // Check for UTF-8 combining characters; if present, cache a lightweight
-                    // fallback sentinel so the native grapheme-aware scanner handles this buffer.
                     let mut ci = 0usize;
                     while ci < line_len {
                         let base_len = utf8_char_len(&line[ci..]);
@@ -517,22 +563,58 @@ unsafe fn build_index(
                                 crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(ci), compose)
                                     as usize;
                             if cluster_len > base_len {
-                                return Some(BufferWordIndex {
-                                    fnum,
-                                    changedtick,
-                                    chartab,
-                                    line_count,
-                                    last_used: 0,
-                                    has_non_ascii: true,
-                                    has_combining: true,
-                                    arena: Vec::new(),
-                                    entries: Vec::new(),
-                                    by_first_byte: core::array::from_fn(|_| Vec::new()),
-                                });
+                                line_has_combining = true;
+                                break;
                             }
                         }
                         ci += base_len;
                     }
+                }
+
+                if line_has_combining {
+                    let mut i = 0usize;
+                    while i < line_len {
+                        let clen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
+                            as usize)
+                            .clamp(1, line_len - i);
+                        let is_word = if line[i] < 0x80 {
+                            is_ascii_word(line[i], &chartab)
+                        } else {
+                            crate::value::expression::text::reovim_vim_iswordp_buf(
+                                text_host,
+                                line_ptr.add(i),
+                                curbuf,
+                            )
+                        };
+                        if !is_word {
+                            i += clen;
+                            continue;
+                        }
+                        let w_start = i;
+                        i += clen;
+                        while i < line_len {
+                            let nclen =
+                                (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
+                                    as usize)
+                                    .clamp(1, line_len - i);
+                            let next_is_word = if line[i] < 0x80 {
+                                is_ascii_word(line[i], &chartab)
+                            } else {
+                                crate::value::expression::text::reovim_vim_iswordp_buf(
+                                    text_host,
+                                    line_ptr.add(i),
+                                    curbuf,
+                                )
+                            };
+                            if next_is_word {
+                                i += nclen;
+                            } else {
+                                break;
+                            }
+                        }
+                        record_word(&line[w_start..i], lnum, w_start as i32);
+                    }
+                    continue;
                 }
 
                 let mut i = 0usize;
@@ -620,7 +702,6 @@ unsafe fn build_index(
             line_count,
             last_used: 0,
             has_non_ascii,
-            has_combining: false,
             arena,
             entries,
             by_first_byte,
@@ -654,6 +735,7 @@ fn has_at_least_chars(bytes: &[u8], min_chars: usize) -> bool {
 /// Returns `true` if handled via the index, or `false` to fall back to the standard scanner.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn with_buffer_matches<S, F>(
+    h: &super::complete::CompleteHost,
     buf: *mut c_void,
     curbuf: *mut c_void,
     ml: *const crate::storage::memline::Host,
@@ -682,18 +764,17 @@ where
     if buf.is_null() || curbuf.is_null() || current || (ignore_case && !prefix.is_ascii()) {
         return false;
     }
-    // SAFETY: `buf` and `curbuf` are live `buf_T` with `handle` at 0, `changedtick` at 224,
-    // `b_chartab` at 5592. Fall back to native scanner when `curbuf` and `buf` have different
-    // `'iskeyword'` tables (`#1`).
+    // SAFETY: `buf` and `curbuf` are live `buf_T` pointers on the main editor thread.
+    // Fall back to native scanner when `curbuf` and `buf` have different `'iskeyword'` tables.
     let (fnum, changedtick, chartab, line_count) = unsafe {
         let l = crate::storage::memline::lines(buf, &*ml);
         if (*l).file.is_null() {
             return false;
         }
-        let fnum = *buf.byte_add(OFF_B_FNUM).cast::<i32>();
-        let tick = *buf.byte_add(OFF_B_CHANGEDTICK).cast::<i64>();
-        let cur_ctab = *curbuf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
-        let buf_ctab = *buf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
+        let fnum = h.buffer_fnum(buf);
+        let tick = h.buffer_changedtick(buf);
+        let cur_ctab = h.buffer_chartab(curbuf);
+        let buf_ctab = h.buffer_chartab(buf);
         if cur_ctab != buf_ctab {
             return false;
         }
@@ -714,7 +795,7 @@ where
         };
         if need_rebuild {
             if line_count >= BG_INDEX_MIN_LINES {
-                let job_key = (key, fnum, changedtick);
+                let job_key = (key, fnum, changedtick, chartab_hash(&chartab));
                 if !cache.inflight.contains(&job_key) {
                     // SAFETY: main-thread read-only snapshot of `buf`'s `DataBlock`s.
                     if let Some(packed_lines) = unsafe { snapshot_ascii_lines(buf, line_count, ml) }
@@ -740,14 +821,15 @@ where
             else {
                 return false;
             };
-            cache.evict_if_full();
-            cache.by_buf.insert(key, new_idx);
+            if !cache.insert_bounded(key, new_idx) {
+                return false;
+            }
         }
         cache.clock = cache.clock.wrapping_add(1);
         let clock = cache.clock;
         let idx = cache.by_buf.get_mut(&key).unwrap();
         idx.last_used = clock;
-        if idx.has_combining || (ignore_case && idx.has_non_ascii) {
+        if ignore_case && idx.has_non_ascii {
             return false;
         }
 
@@ -759,6 +841,10 @@ where
             };
             for (ei, entry) in idx.entries.iter().enumerate() {
                 if (entry.len as usize) < min_word_len {
+                    continue;
+                }
+                if min_word_chars > 1 && !has_at_least_chars(idx.word_bytes(entry), min_word_chars)
+                {
                     continue;
                 }
                 let score = scorer(idx.word_ptr(entry));

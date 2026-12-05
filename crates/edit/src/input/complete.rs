@@ -2263,10 +2263,11 @@ unsafe fn compl_line_matches(h: &CompleteHost, expected: ApiString) -> bool {
             == core::slice::from_raw_parts(expected.data, expected.size)
     }
 }
-unsafe fn cpt_has_func_source(h: &CompleteHost) -> bool {
+unsafe fn cpt_only_builtin_word_sources(h: &CompleteHost) -> bool {
     // SAFETY: Caller guarantees `*h.current_buffer()` is a live buffer on the main thread.
     unsafe {
-        let mut source = *(*h.current_buffer())
+        let buf = *h.current_buffer();
+        let mut source = *buf
             .cast::<u8>()
             .add(h.complete_option_offset())
             .cast::<*mut u8>();
@@ -2280,25 +2281,27 @@ unsafe fn cpt_has_func_source(h: &CompleteHost) -> bool {
             if *source == 0 {
                 break;
             }
-            if matches!(*source, b'o' | b'F') {
-                return true;
-            }
-            if *source == b't' {
-                let buf = (*h.current_buffer()).cast::<u8>();
-                let b_tfu = *buf.add(10328).cast::<*const u8>();
-                let g_tfu =
-                    *(&raw const crate::startup::globals_retired::p_tfu).cast::<*const u8>();
-                if (!b_tfu.is_null() && *b_tfu != 0) || (!g_tfu.is_null() && *g_tfu != 0) {
-                    return true;
+            match *source {
+                b'.' | b'w' | b'b' | b'u' | b'U' | b'k' | b'i' | b'd' | b']' => {}
+                b't' => {
+                    let b_tfu = h.buffer_tagfunc(buf);
+                    let g_tfu =
+                        *(&raw const crate::startup::globals_retired::p_tfu).cast::<*const u8>();
+                    if (!b_tfu.is_null() && *b_tfu != 0) || (!g_tfu.is_null() && *g_tfu != 0) {
+                        return false;
+                    }
                 }
-            } else if *source == b's' {
-                let buf = (*h.current_buffer()).cast::<u8>();
-                let b_tsrfu = *buf.add(10904).cast::<*const u8>();
-                let g_tsrfu =
-                    *(&raw const crate::startup::globals_retired::p_tsrfu).cast::<*const u8>();
-                if (!b_tsrfu.is_null() && *b_tsrfu != 0) || (!g_tsrfu.is_null() && *g_tsrfu != 0) {
-                    return true;
+                b's' => {
+                    let b_tsrfu = h.buffer_thesaurusfunc(buf);
+                    let g_tsrfu =
+                        *(&raw const crate::startup::globals_retired::p_tsrfu).cast::<*const u8>();
+                    if (!b_tsrfu.is_null() && *b_tsrfu != 0)
+                        || (!g_tsrfu.is_null() && *g_tsrfu != 0)
+                    {
+                        return false;
+                    }
                 }
+                _ => return false,
             }
             while *source != 0 && *source != b',' {
                 if *source == b'\\' && *source.add(1) != 0 {
@@ -2308,7 +2311,7 @@ unsafe fn cpt_has_func_source(h: &CompleteHost) -> bool {
                 }
             }
         }
-        false
+        true
     }
 }
 
@@ -2805,7 +2808,7 @@ export!(reovim_ins_compl_next,(allow_expansion:bool,count:i32,insert_match:bool)
             && !preinsert
             && !preinsert_longest(h)
             && *h.mode() == 0
-            && !cpt_has_func_source(h)
+            && cpt_only_builtin_word_sources(h)
             && compl_line_matches_at_word_end(h, *h.original())
         {
             (*completion_cursor(h)).col = *h.column();
@@ -3327,6 +3330,7 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
             };
             let ml = crate::host_tables::memline();
             let handled = super::word_index::with_buffer_matches(
+                h,
                 (*state).buffer,
                 *h.current_buffer(),
                 ml,
