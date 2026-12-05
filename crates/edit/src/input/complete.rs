@@ -3298,7 +3298,7 @@ export!(reovim_get_next_default_completion,(state:*mut NextState,start:*mut crat
             } else {
                 leader_slice.len()
             };
-            let min_word_chars = if !fuzzy_collect && leader_slice.len() <= 1 {
+            let min_word_chars = if !fuzzy_collect && leader_slice.is_empty() {
                 2
             } else {
                 1
