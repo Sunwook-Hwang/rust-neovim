@@ -1,6 +1,6 @@
-//! Pure-Rust replacement for `upstream/neovim/src/gen/gen_options.lua`.
+//! Pure-Rust replacement for Neovim's `gen_options.lua`.
 //!
-//! Parses `upstream/neovim/src/nvim/options.lua` directly, resolves platform
+//! Parses `spec/options.lua` directly, resolves platform
 //! conditionals and native C header macros (`option_vars.h`, `globals.h`,
 //! `ascii_defs.h`, `buffer_defs.h`, `option_defs.h`), and renders
 //! `OUT_DIR/options_table.rs` without requiring `options.generated.h` or
@@ -452,7 +452,7 @@ fn render_opt_val(val: &LuaValue, names: &OptionNames) -> String {
     }
 }
 
-/// Generates `OUT_DIR/options_table.rs` directly from `upstream/neovim/src/nvim/options.lua`
+/// Generates `OUT_DIR/options_table.rs` directly from `spec/options.lua`
 /// and the native C headers in `native_dir`.
 #[allow(dead_code)]
 pub fn generate_options_table_from_lua(

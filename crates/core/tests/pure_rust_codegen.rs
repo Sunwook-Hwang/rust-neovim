@@ -6,7 +6,7 @@
 //!    `auevents_name_map.generated.h`)
 //! 3. `gen_char_blob.lua` (`runtime/lua/vim/**/*.lua` -> `lua/vim_module.generated.h`)
 //!
-//! Unit tests always run hermetically with embedded fixtures. When `upstream/neovim`
+//! Unit tests always run hermetically with embedded fixtures. When `spec/`
 //! and `build/baseline` are present in the checkout, parity tests also verify exact
 //! agreement against Neovim's live Lua inputs and generated C headers.
 
@@ -352,7 +352,7 @@ fn generate_lua_module_blobs(
 }
 
 /// Discovers builtin `vim.*` Lua modules in the exact order required by
-/// `upstream/neovim/src/nvim/CMakeLists.txt` (`vim._init_packages` first,
+/// Neovim (`vim._init_packages` first,
 /// `vim.inspect` second for `--luamod-dev`).
 fn discover_builtin_lua_modules(runtime_lua_vim: &Path) -> Vec<(String, PathBuf)> {
     let mut modules = vec![
@@ -435,7 +435,7 @@ return {
 #[test]
 fn pure_rust_keycodes_matches_baseline_generated_header_when_present() {
     let root = repo_root();
-    let lua_path = root.join("upstream/neovim/src/nvim/keycodes.lua");
+    let lua_path = root.join("spec/keycodes.lua");
     let gen_path = root.join("build/baseline/src/nvim/auto/keycode_names.generated.h");
     if !lua_path.exists() || !gen_path.exists() {
         return;
@@ -493,7 +493,7 @@ return {
 #[test]
 fn pure_rust_auevents_matches_baseline_generated_headers_when_present() {
     let root = repo_root();
-    let lua_path = root.join("upstream/neovim/src/nvim/auevents.lua");
+    let lua_path = root.join("spec/auevents.lua");
     let enum_path = root.join("build/baseline/include/auevents_enum.generated.h");
     let map_path = root.join("build/baseline/src/nvim/auto/auevents_name_map.generated.h");
     if !lua_path.exists() || !enum_path.exists() || !map_path.exists() {
@@ -553,7 +553,7 @@ fn pure_rust_char_blob_packs_nul_terminated_modules_and_rejects_duplicates() {
 #[test]
 fn pure_rust_char_blob_discovers_upstream_builtin_modules_in_luamod_dev_order() {
     let root = repo_root();
-    let runtime_lua_vim = root.join("upstream/neovim/runtime/lua/vim");
+    let runtime_lua_vim = root.join("runtime/lua/vim");
     if !runtime_lua_vim.exists() {
         return;
     }
@@ -578,7 +578,7 @@ fn pure_rust_char_blob_discovers_upstream_builtin_modules_in_luamod_dev_order() 
 #[test]
 fn pure_rust_ex_cmds_parser_matches_baseline_generated_header_when_present() {
     let root = repo_root();
-    let lua_path = root.join("upstream/neovim/src/nvim/ex_cmds.lua");
+    let lua_path = root.join("spec/ex_cmds.lua");
     let gen_path = root.join("build/baseline/src/nvim/auto/ex_cmds_defs.generated.h");
     if !lua_path.exists() || !gen_path.exists() {
         return;
@@ -724,7 +724,7 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
     };
 
     let root = repo_root();
-    let native = root.join("upstream/neovim/src/nvim");
+    let native = root.join("spec");
     let lua_path = native.join("options.lua");
     let gen_path = root.join("build/baseline/src/nvim/auto/options.generated.h");
     let enum_path = root.join("build/baseline/src/nvim/auto/options_enum.generated.h");
@@ -862,7 +862,7 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
 #[test]
 fn pure_rust_lua_modules_matches_baseline_module_names_and_order_when_present() {
     let root = repo_root();
-    let runtime_lua_vim = root.join("upstream/neovim/runtime/lua/vim");
+    let runtime_lua_vim = root.join("runtime/lua/vim");
     let gen_path = root.join("build/baseline/src/nvim/auto/lua/vim_module.generated.h");
     if !runtime_lua_vim.exists() || !gen_path.exists() {
         return;
@@ -896,7 +896,7 @@ fn pure_rust_lua_modules_matches_baseline_module_names_and_order_when_present() 
 #[test]
 fn builtin_lua_modules_compile_to_luajit_bytecode_with_chunk_names() {
     let root = repo_root();
-    let runtime_lua_vim = root.join("upstream/neovim/runtime/lua/vim");
+    let runtime_lua_vim = root.join("runtime/lua/vim");
     let Some(luajit) = build_codegen::lua_modules::find_luajit() else {
         return;
     };
@@ -1002,12 +1002,12 @@ ArrayOf(String) nvim_sample_fn(uint64_t channel_id, Buffer buf, Dict(sample) *op
 #[test]
 fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
     use build_codegen::api_dispatch::{
-        load_api_dispatch_from_upstream, render_api_dispatch_wrappers_rs,
+        load_api_dispatch_from_spec, render_api_dispatch_wrappers_rs,
         render_lua_api_bindings_rs,
     };
 
     let root = repo_root();
-    let api_dir = root.join("upstream/neovim/src/nvim/api");
+    let api_dir = root.join("spec/api");
     let dispatch_path =
         root.join("build/baseline/src/nvim/auto/api/private/dispatch_wrappers.generated.h");
     let lua_path = root.join("build/baseline/src/nvim/auto/lua_api_c_bindings.generated.h");
@@ -1015,7 +1015,7 @@ fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
         return;
     }
 
-    let model = load_api_dispatch_from_upstream(&api_dir);
+    let model = load_api_dispatch_from_spec(&api_dir);
     let dispatch_text = fs::read_to_string(&dispatch_path).unwrap();
     let lua_text = fs::read_to_string(&lua_path).unwrap();
 
@@ -1148,20 +1148,20 @@ fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
 
 #[test]
 fn pure_rust_eval_funcs_matches_baseline_generated_header_when_present() {
-    use build_codegen::api_dispatch::load_api_dispatch_from_upstream;
+    use build_codegen::api_dispatch::load_api_dispatch_from_spec;
     use build_codegen::eval_funcs::{
         EvalFuncData, EvalFuncEntry, build_eval_funcs_table, render_eval_funcs_rs,
     };
 
     let root = repo_root();
-    let api_dir = root.join("upstream/neovim/src/nvim/api");
-    let eval_lua = root.join("upstream/neovim/src/nvim/eval.lua");
+    let api_dir = root.join("spec/api");
+    let eval_lua = root.join("spec/eval.lua");
     let gen_path = root.join("build/baseline/src/nvim/auto/funcs.generated.h");
     if !api_dir.exists() || !eval_lua.exists() || !gen_path.exists() {
         return;
     }
 
-    let model = load_api_dispatch_from_upstream(&api_dir);
+    let model = load_api_dispatch_from_spec(&api_dir);
     let from_rust =
         build_eval_funcs_table(&fs::read_to_string(&eval_lua).unwrap(), &model.functions);
 
@@ -1354,19 +1354,19 @@ fn decode_mpack(bytes: &[u8], pos: &mut usize) -> MpackVal {
 
 #[test]
 fn pure_rust_api_metadata_matches_baseline_generated_header_when_present() {
-    use build_codegen::api_dispatch::load_api_dispatch_from_upstream;
-    use build_codegen::api_metadata::generate_api_metadata_from_upstream;
+    use build_codegen::api_dispatch::load_api_dispatch_from_spec;
+    use build_codegen::api_metadata::generate_api_metadata_from_spec;
 
     let root = repo_root();
-    let upstream = root.join("upstream/neovim");
-    let api_dir = upstream.join("src/nvim/api");
+    let spec_root = root.join("spec");
+    let api_dir = spec_root.join("api");
     let gen_path = root.join("build/baseline/src/nvim/auto/api/private/api_metadata.generated.h");
     if !api_dir.exists() || !gen_path.exists() {
         return;
     }
 
-    let model = load_api_dispatch_from_upstream(&api_dir);
-    let (rust_bytes, _) = generate_api_metadata_from_upstream(&upstream, &model.exported_functions);
+    let model = load_api_dispatch_from_spec(&api_dir);
+    let (rust_bytes, _) = generate_api_metadata_from_spec(&spec_root, &model.exported_functions);
 
     let text = fs::read_to_string(&gen_path).unwrap();
     let start = text.find("packed_api_metadata[] = {").unwrap();

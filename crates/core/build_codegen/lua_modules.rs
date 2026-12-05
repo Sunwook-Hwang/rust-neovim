@@ -1,7 +1,7 @@
-//! Pure-Rust replacement for `upstream/neovim/src/gen/gen_char_blob.lua`.
+//! Pure-Rust replacement for Neovim's `gen_char_blob.lua`.
 //!
 //! Packs Neovim's builtin `vim.*` Lua modules directly from
-//! `upstream/neovim/runtime/lua/vim/` into NUL-terminated blobs and emits
+//! `runtime/lua/vim/` into NUL-terminated blobs and emits
 //! `OUT_DIR/lua_modules.rs` + `OUT_DIR/lua_module_{i}.bin`.
 
 use std::{
@@ -96,7 +96,7 @@ pub fn find_luajit() -> Option<PathBuf> {
 
 /// Compiles `modules` into NUL-terminated LuaJIT bytecode blobs using `luajit`,
 /// preserving chunk names and debug info (`string.dump(..., false)`) in the
-/// exact format of `upstream/neovim/src/gen/gen_char_blob.lua -c`.
+/// exact format of Neovim's `gen_char_blob.lua -c`.
 pub fn compile_lua_modules_with_luajit(
     luajit: &Path,
     modules: &[(String, PathBuf)],
@@ -162,7 +162,7 @@ pub fn compile_lua_modules_with_luajit(
 }
 
 /// Discovers builtin `vim.*` Lua modules in the exact order required by
-/// `upstream/neovim/src/nvim/CMakeLists.txt` (`vim._init_packages` first,
+/// Neovim's builtin module order (`vim._init_packages` first,
 /// `vim.inspect` second for `--luamod-dev`).
 pub fn discover_builtin_lua_modules(runtime_lua_vim: &Path) -> Vec<(String, PathBuf)> {
     let mut modules = vec![

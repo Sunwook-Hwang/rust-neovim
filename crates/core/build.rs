@@ -2,23 +2,22 @@
 //! options table, API keysets/dispatch wrappers, and Lua API C bindings into
 //! the Rust core library.
 //!
-//! Pure-Rust codegen (no Lua build-time generator required when `upstream/neovim`
-//! is present):
+//! Pure-Rust codegen (reads directly from `spec/` and `runtime/lua/vim/`):
 //! - `lua_modules.rs` + `lua_module_*.bin` <- `runtime/lua/vim/` (vendored, third_party/neovim/UPSTREAM.toml)
 //!   (replaces `gen_char_blob.lua` / `REOVIM_LUA_MODULES`)
-//! - `ex_cmds_defs.rs` <- `upstream/neovim/src/nvim/ex_cmds.lua`
+//! - `ex_cmds_defs.rs` <- `spec/ex_cmds.lua`
 //!   (replaces `gen_ex_cmds.lua` / `REOVIM_EX_CMDS_DEFS`)
-//! - `options_table.rs` <- `upstream/neovim/src/nvim/options.lua` + native headers
+//! - `options_table.rs` <- `spec/options.lua` + native headers in `spec/`
 //!   (replaces `gen_options.lua` / `REOVIM_OPTIONS` + `options_enum.generated.h`)
-//! - `api_keysets.rs` <- `upstream/neovim/src/nvim/api/keysets_defs.h`
-//! - `api_dispatch_wrappers.rs` + `lua_api_bindings.rs` <- `upstream/neovim/src/nvim/api/*`
+//! - `api_keysets.rs` <- `spec/api/keysets_defs.h`
+//! - `api_dispatch_wrappers.rs` + `lua_api_bindings.rs` <- `spec/api/*`
 //!   (replaces `gen_api_dispatch.lua` / `REOVIM_API_DISPATCH_WRAPPERS` + `REOVIM_LUA_API_BINDINGS`)
-//! - `eval_funcs.rs` <- `upstream/neovim/src/nvim/eval.lua` + API metadata
+//! - `eval_funcs.rs` <- `spec/eval.lua` + API metadata
 //!   (replaces `gen_eval.lua` / `REOVIM_EVAL_FUNCS`)
-//! - `api_metadata.bin` <- `upstream/neovim/src/nvim/api/*` + `CMakeLists.txt`
+//! - `api_metadata.bin` <- `spec/api/*` + `spec/version.txt`
 //!   (replaces `gen_api_metadata.lua` / `REOVIM_API_METADATA`)
 //!
-//! When `upstream/neovim` is absent, falls back to `REOVIM_*` env vars; plain `cargo`
+//! When `spec/` is absent, falls back to `REOVIM_*` env vars; plain `cargo`
 //! runs without either emit empty stubs for the generated tables.
 mod build_codegen;
 
@@ -30,8 +29,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn upstream_neovim_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream/neovim")
+fn spec_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec")
 }
 
 /// rvi version for the intro screen: `RELEASE_TAG` (release workflow), else `git describe`,
@@ -119,9 +118,9 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let src_dir = core_dir.join("src");
     let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&src_dir);
-    let api_dir = upstream_neovim_dir().join("src/nvim/api");
+    let api_dir = spec_dir().join("api");
     let api_model = if api_dir.is_dir() {
-        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir);
+        let model = build_codegen::api_dispatch::load_api_dispatch_from_spec(&api_dir);
         for path in &model.watched_files {
             println!("cargo:rerun-if-changed={}", path.display());
         }
@@ -184,8 +183,8 @@ fn parse_bytes(body: &str) -> Vec<u8> {
 
 fn api_metadata(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {
     let bytes = if let Some(model) = api_model {
-        let (bytes, watched) = build_codegen::api_metadata::generate_api_metadata_from_upstream(
-            &upstream_neovim_dir(),
+        let (bytes, watched) = build_codegen::api_metadata::generate_api_metadata_from_spec(
+            &spec_dir(),
             &model.exported_functions,
         );
         for path in watched {
@@ -257,7 +256,7 @@ fn lua_modules(out_dir: &Path) {
 // ---------------------------------------------------------------------------
 
 fn ex_cmds_defs(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
-    let ex_cmds_lua = upstream_neovim_dir().join("src/nvim/ex_cmds.lua");
+    let ex_cmds_lua = spec_dir().join("ex_cmds.lua");
     if ex_cmds_lua.is_file() {
         println!("cargo:rerun-if-changed={}", ex_cmds_lua.display());
         let src = fs::read_to_string(&ex_cmds_lua)
@@ -278,7 +277,7 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
         return;
     };
 
-    // Fallback: parse `ex_cmds_defs.generated.h` when `upstream/neovim` is absent.
+    // Fallback: parse `ex_cmds_defs.generated.h` when `spec/` is absent.
     let count_marker = "static const int command_count = ";
     let count_start = text.find(count_marker).expect("command_count") + count_marker.len();
     let count_end = count_start + text[count_start..].find(';').unwrap();
@@ -1631,8 +1630,8 @@ fn extract_between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
 /// `OPTIONS`, the table, with `#if defined(...)` branches resolved for the target and
 /// macro-valued defaults resolved from the Native headers that define them.
 ///
-/// Generates directly from `upstream/neovim/src/nvim/options.lua` in pure Rust (replacing
-/// `gen_options.lua`), with fallback to `REOVIM_OPTIONS` when `upstream/neovim` is absent.
+/// Generates directly from `spec/options.lua` in pure Rust (replacing
+/// `gen_options.lua`), with fallback to `REOVIM_OPTIONS` when `spec/` is absent.
 fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
     use build_codegen::options::{
         Conditionals, OptionNames, TargetPlatform, generate_options_from_lua_with_resolver,
@@ -1642,7 +1641,7 @@ fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Dire
     let target = out_dir.join("options_table.rs");
     let ids_target = out_dir.join("option_ids.rs");
     let plat = TargetPlatform::from_env_or_host();
-    let native = upstream_neovim_dir().join("src/nvim");
+    let native = spec_dir();
     let options_lua = native.join("options.lua");
     if options_lua.is_file() {
         println!("cargo:rerun-if-changed={}", options_lua.display());
@@ -1841,7 +1840,7 @@ fn eval_funcs(
     api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
     resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
 ) {
-    let eval_lua = upstream_neovim_dir().join("src/nvim/eval.lua");
+    let eval_lua = spec_dir().join("eval.lua");
     if eval_lua.is_file()
         && let Some(model) = api_model
     {

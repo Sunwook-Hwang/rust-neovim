@@ -9,6 +9,7 @@ use std::{env, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     for var in [
+        "REOVIM_DEPS_PREFIX",
         "PREFIX_PATH",
         "DEPS_PREFIX",
         "HOMEBREW_PREFIX",
@@ -23,17 +24,28 @@ fn main() {
 
 fn collect_lib_search_dirs(target_os: &str) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    for var in ["PREFIX_PATH", "DEPS_PREFIX", "HOMEBREW_PREFIX"] {
-        if let Some(prefix) = env::var_os(var) {
-            let p = PathBuf::from(prefix);
-            let lib = p.join("lib");
-            if lib.is_dir() && !dirs.contains(&lib) {
-                dirs.push(lib);
-            }
-            if p.is_dir() && !dirs.contains(&p) {
-                dirs.push(p);
-            }
+    let mut push_prefix = |p: PathBuf| {
+        let lib = p.join("lib");
+        if lib.is_dir() && !dirs.contains(&lib) {
+            dirs.push(lib);
         }
+        if p.is_dir() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    for var in ["REOVIM_DEPS_PREFIX", "PREFIX_PATH", "DEPS_PREFIX"] {
+        if let Some(prefix) = env::var_os(var) {
+            push_prefix(PathBuf::from(prefix));
+        }
+    }
+    if let Some(manifest_dir) = env::var_os("CARGO_MANIFEST_DIR") {
+        let bundled = PathBuf::from(manifest_dir).join("../../build/deps/usr");
+        if bundled.is_dir() {
+            push_prefix(bundled);
+        }
+    }
+    if let Some(prefix) = env::var_os("HOMEBREW_PREFIX") {
+        push_prefix(PathBuf::from(prefix));
     }
 
     let defaults: &[&str] = match target_os {

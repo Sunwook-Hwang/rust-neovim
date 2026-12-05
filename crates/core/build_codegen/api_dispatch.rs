@@ -1,7 +1,7 @@
 //! Pure-Rust replacement for Neovim's `src/gen/gen_api_dispatch.lua`.
 //!
-//! Parses `upstream/neovim/src/nvim/api/*.h`, `upstream/neovim/src/nvim/api/*.c`,
-//! and `upstream/neovim/src/nvim/api/dispatch_deprecated.lua` directly to produce:
+//! Parses `spec/api/*.h`, `spec/api/*.c`,
+//! and `spec/api/dispatch_deprecated.lua` directly to produce:
 //! - `api_keysets.rs` (`KeyDict_*` structs)
 //! - `api_dispatch_wrappers.rs` (`*_table`, `*_hash`, `KeyDict_*_get_field`, `handle_*`,
 //!   `method_handlers`, `reovim_api_dispatch_host`)
@@ -213,8 +213,8 @@ fn proto_to_api_function(proto: Proto) -> Option<ApiFunction> {
     })
 }
 
-/// Loads all API definitions directly from `upstream/neovim/src/nvim/api`.
-pub fn load_api_dispatch_from_upstream(api_dir: &Path) -> ApiDispatchModel {
+/// Loads all API definitions directly from `spec/api`.
+pub fn load_api_dispatch_from_spec(api_dir: &Path) -> ApiDispatchModel {
     let mut watched_files = Vec::new();
     let mut headers = Vec::new();
     let mut sources = Vec::new();

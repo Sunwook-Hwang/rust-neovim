@@ -8,7 +8,7 @@ use std::{env, fs};
 fn main() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
-    let native = repo_root.join("upstream/neovim/src/nvim");
+    let native = repo_root.join("spec");
     let options_lua = native.join("options.lua");
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let target = out_dir.join("options_table.rs");
