@@ -1632,7 +1632,10 @@ unsafe fn set_mark(
             Ok(id)
         })();
         match result {
-            Ok(id) => id as i64,
+            Ok(id) => {
+                crate::screen::RenderPlan::end();
+                id as i64
+            }
             Err(()) => {
                 decoration::reovim_clear_virttext(&mut vt.data.text);
                 decoration::reovim_clear_virtlines(&mut vl.data.lines);
@@ -1914,7 +1917,10 @@ fn str_utfindex(line: &[u8], enc: OffsetEncoding) -> usize {
 }
 
 fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> usize {
-    if target <= 0 {
+    if target < 0 {
+        return line.len();
+    }
+    if target == 0 {
         return 0;
     }
     let target = target as usize;
@@ -1949,6 +1955,80 @@ fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> usize {
             }
             byte_idx
         }
+    }
+}
+
+/// Live resolved position of a diagnostic location extmark.
+#[derive(Clone, Copy)]
+pub struct LiveDiagPos {
+    pub lnum: i32,
+    pub col: i32,
+    pub end_lnum: i32,
+    pub end_col: i32,
+    pub collapsed: bool,
+}
+
+/// Resolves live `(lnum, col, end_lnum, end_col)` for diagnostic location extmarks in
+/// `location_ns`; invalidated marks report their collapsed position.
+///
+/// For any entry with `id == 0` or whose extmark is missing, pushes `None` so callers keep the
+/// stored diagnostic coordinates with `valid = true`.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn resolve_diag_location_extmarks(
+    buf: i32,
+    location_ns: i64,
+    extmark_ids: &[u32],
+    out: &mut Vec<Option<LiveDiagPos>>,
+) -> bool {
+    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if b.is_null() || !validate_namespace(location_ns, &mut err) {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        out.clear();
+        out.reserve(extmark_ids.len());
+        let ns_u32 = location_ns as u32;
+        for &id in extmark_ids {
+            if id == 0 {
+                out.push(None);
+                continue;
+            }
+            let mark = marks::extmark_from_id(b, ns_u32, id);
+            if mark.start.pos.row < 0 {
+                out.push(None);
+                continue;
+            }
+            let collapsed = mark.start.flags & marktree::INVALID != 0;
+            let row = mark.start.pos.row;
+            let col = mark.start.pos.col;
+            let (end_row, end_col) = if mark.start.flags & marktree::PAIRED != 0 {
+                (mark.end.row, mark.end.col)
+            } else {
+                (row, col)
+            };
+            out.push(Some(LiveDiagPos {
+                lnum: row,
+                col,
+                end_lnum: end_row,
+                end_col,
+                collapsed,
+            }));
+        }
+        true
     }
 }
 
@@ -2433,6 +2513,8 @@ pub struct DiagShowItem {
     pub severity: i32,
     /// Bit 0 = deprecated, Bit 1 = unnecessary.
     pub tags: u8,
+    /// True for a collapsed zero-width range resolved from an invalidated live extmark.
+    pub allow_empty_ul: bool,
 }
 
 /// Underline handler configuration for `apply_diag_show_batch`.
@@ -2599,6 +2681,12 @@ pub unsafe fn apply_diag_show_batch(
             }
         }
 
+        // v0.4.1 #20: Custom severities outside 1..=4 (e.g. 0 or 5) still receive default 'U' signs
+        // in Lua; fall back to Lua so they are never silently dropped.
+        if signs.is_some() && items.iter().any(|item| !(1..=4).contains(&item.severity)) {
+            return false;
+        }
+
         // Pre-validate underline entries so a fallback never leaves partial extmarks.
         if let Some(uc) = ul {
             for item in items {
@@ -2620,7 +2708,11 @@ pub unsafe fn apply_diag_show_batch(
                 let col_clamped = item.col.max(0);
                 let start_col = col_clamped.min(line_len - 1);
                 let end_col = item.end_col.max(0);
-                if start_col < 0 || end_col <= start_col || end_col > line_len {
+                if start_col < 0
+                    || end_col < start_col
+                    || (end_col == start_col && !item.allow_empty_ul)
+                    || end_col > line_len
+                {
                     return false;
                 }
                 if *line_ptr.add(start_col as usize) >= 128

@@ -1,6 +1,6 @@
 //! Pure-Rust replacement for Neovim's `src/gen/gen_eval.lua`.
 //!
-//! Parses `upstream/neovim/src/nvim/eval.lua` via `lua_value`, merges `eval`-exposed
+//! Parses `spec/eval.lua` via `lua_value`, merges `eval`-exposed
 //! API functions from `api_dispatch::ApiDispatchModel`, computes `hashy` ordering and
 //! lookup range tables, and renders `eval_funcs.rs`.
 

@@ -16,7 +16,8 @@ pub(super) unsafe fn unref_pattern(pat: *mut crate::value::abi_types::Pattern) {
             (*pat).pattern = ptr::null_mut();
             (*ARRAYS).free((*pat).name.cast());
             (*pat).name = ptr::null_mut();
-            // Non-null `(*pat).regex` pointers are interned in `registration::INTERNED_REGEX`.
+            // Non-null `(*pat).regex` pointers are refcounted in `registration::INTERNED_REGEX`.
+            super::registration::release_interned_regex((*pat).regex);
             (*pat).regex = ptr::null_mut();
             (*ARRAYS).free(pat.cast());
         }

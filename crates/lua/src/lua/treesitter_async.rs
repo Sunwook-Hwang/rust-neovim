@@ -46,12 +46,20 @@ struct SendConstPtr(*const c_void);
 // SAFETY: `TSLanguage*` is a static immutable descriptor table safe to read from any thread.
 unsafe impl Send for SendConstPtr {}
 
+enum TsTextSource {
+    Owned(Vec<u8>),
+    LargeSnapshot {
+        snap: crate::storage::large_file::LargeFileSearchSnapshot,
+        omit_last_eol: bool,
+    },
+}
+
 struct TsAsyncJob {
     job_id: u64,
     lang: SendConstPtr,
     ranges: Vec<Range>,
     old_tree: SendMutPtr,
-    text: Vec<u8>,
+    text: TsTextSource,
     bytes: bool,
     cancel: Arc<AtomicBool>,
     async_raw: usize,
@@ -147,8 +155,35 @@ fn run_job(job: TsAsyncJob) {
         return;
     }
 
+    let text: Vec<u8> = match job.text {
+        TsTextSource::Owned(v) => v,
+        TsTextSource::LargeSnapshot {
+            snap,
+            omit_last_eol,
+        } => match snap.materialize_ts_bytes(omit_last_eol) {
+            Some(v) => v,
+            None => {
+                // SAFETY: `old_tree` is our owned copy.
+                unsafe {
+                    if !job.old_tree.0.is_null() {
+                        ts_tree_delete(job.old_tree.0);
+                    }
+                }
+                let result = TsAsyncResult {
+                    tree: SendMutPtr(ptr::null_mut()),
+                    changed: SendMutPtr(ptr::null_mut()),
+                    changed_len: 0,
+                    bytes: job.bytes,
+                    was_fresh,
+                };
+                store_and_wake(job.job_id, result, &job.cancel, job.async_raw);
+                return;
+            }
+        },
+    };
+
     // SAFETY: Dedicated per-job `TSParser`, immutable `TSLanguage`, owned `old_tree` copy,
-    // and self-contained `job.text` slice.
+    // and self-contained `text` slice.
     let result = unsafe {
         let parser = ts_parser_new();
         if parser.is_null() || !ts_parser_set_language(parser, job.lang.0) {
@@ -174,7 +209,7 @@ fn run_job(job: TsAsyncJob) {
                 );
             }
             let input = Input {
-                payload: (&job.text as *const Vec<u8>).cast_mut().cast(),
+                payload: (&text as *const Vec<u8>).cast_mut().cast(),
                 read: mem_input_read,
                 encoding: 0,
                 decode: None,
@@ -326,7 +361,28 @@ unsafe extern "C-unwind" fn ts_parse_async_start(state: *mut State) -> i32 {
             slice::from_raw_parts(rptr, rlen as usize).to_vec()
         };
 
-        let text = snapshot_buffer_text(buffer);
+        let text = if crate::storage::large_file::is_active(buffer) {
+            let count = *buffer.byte_add(BUF_ML_LINE_COUNT).cast::<i32>();
+            let binary = *buffer.byte_add(BUF_P_BIN).cast::<i32>();
+            let fixed = *buffer.byte_add(BUF_P_FIXEOL).cast::<i32>();
+            let eol = *buffer.byte_add(BUF_P_EOL).cast::<i32>();
+            let no_eol = *buffer.byte_add(BUF_NO_EOL_LNUM).cast::<i32>();
+            let omit_last_eol =
+                count > 0 && !line_has_eol(count, count, binary, fixed, eol, no_eol);
+            crate::storage::memline::reovim_ml_flush(buffer, false, crate::host_tables::memline());
+            if count > 0
+                && let Some(snap) = crate::storage::large_file::search_snapshot(buffer, 1, count)
+            {
+                TsTextSource::LargeSnapshot {
+                    snap,
+                    omit_last_eol,
+                }
+            } else {
+                TsTextSource::Owned(snapshot_buffer_text(buffer))
+            }
+        } else {
+            TsTextSource::Owned(snapshot_buffer_text(buffer))
+        };
         let old_copy = if old_tree.is_null() {
             ptr::null_mut()
         } else {
@@ -430,6 +486,26 @@ unsafe extern "C-unwind" fn ts_parse_async_take(state: *mut State) -> i32 {
     }
 }
 
+/// `vim.rvim.ts_parse_async_is_ready(job_id) -> boolean`
+unsafe extern "C-unwind" fn ts_parse_async_is_ready(state: *mut State) -> i32 {
+    // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`.
+    unsafe {
+        let ready = if lua_type(state, 1) == LUA_TNIL {
+            true
+        } else {
+            let job_id = lua_tointeger(state, 1) as u64;
+            let in_ready = ready_map()
+                .lock()
+                .map(|m| m.contains_key(&job_id))
+                .unwrap_or(false);
+            let in_flight = IN_FLIGHT.with_borrow(|m| m.contains_key(&job_id));
+            in_ready || !in_flight
+        };
+        crate::ffi::luajit::lua_pushboolean(state, i32::from(ready));
+        1
+    }
+}
+
 /// `vim.rvim.ts_parse_async_pending_count() -> integer`
 unsafe extern "C-unwind" fn ts_parse_async_pending_count(state: *mut State) -> i32 {
     // SAFETY: Called from Lua on the main editor thread with a live `lua_State*`.
@@ -453,6 +529,9 @@ pub(crate) unsafe fn register_lua(state: *mut State) {
 
         lua_pushcclosure(state, ts_parse_async_take, 0);
         lua_setfield(state, -2, c"ts_parse_async_take".as_ptr().cast());
+
+        lua_pushcclosure(state, ts_parse_async_is_ready, 0);
+        lua_setfield(state, -2, c"ts_parse_async_is_ready".as_ptr().cast());
 
         lua_pushcclosure(state, ts_parse_async_pending_count, 0);
         lua_setfield(state, -2, c"ts_parse_async_pending_count".as_ptr().cast());

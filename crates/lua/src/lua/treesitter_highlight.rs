@@ -120,6 +120,20 @@ struct CachedTsSpan {
     hl_id: i32,
     priority: u16,
     spell: i8,
+    seq: u32,
+}
+
+impl CachedTsSpan {
+    #[inline]
+    fn same_payload(&self, other: &Self) -> bool {
+        self.sr == other.sr
+            && self.sc == other.sc
+            && self.er == other.er
+            && self.ec == other.ec
+            && self.hl_id == other.hl_id
+            && self.priority == other.priority
+            && self.spell == other.spell
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -136,6 +150,7 @@ struct TsHlCacheKey {
 struct TsHlBufCache {
     rows: HashMap<u32, Vec<CachedTsSpan>>,
     multiline: Vec<CachedTsSpan>,
+    next_seq: u32,
 }
 
 const TS_HL_CACHE_MAX_ROWS: usize = 256;
@@ -289,11 +304,14 @@ fn parse_priority(bytes: &[u8]) -> Option<u16> {
 }
 
 /// Validates that `pat` only uses Lua 5.1 pattern features supported by `lua_pattern_find`.
-/// Rejects backreferences (`%1`-`%9`), balanced matches (`%b`), frontier patterns (`%f`),
-/// malformed character sets, or unbalanced parentheses so the query falls back to Lua.
+/// Rejects capture references (`%0`-`%9`), balanced matches (`%b`), frontier patterns (`%f`),
+/// malformed character sets, excessive captures (`> 32`), or unbalanced parentheses so the query
+/// falls back to Lua.
 pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
+    const LUA_MAXCAPTURES: usize = 32;
     let mut i = 0;
     let mut paren_depth: i32 = 0;
+    let mut capture_count: usize = 0;
     while i < pat.len() {
         match pat[i] {
             b'%' => {
@@ -301,7 +319,7 @@ pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
                     return false;
                 }
                 let next = pat[i + 1];
-                if matches!(next, b'1'..=b'9' | b'b' | b'f') {
+                if matches!(next, b'0'..=b'9' | b'b' | b'f') {
                     return false;
                 }
                 i += 2;
@@ -320,7 +338,7 @@ pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
                         if i + 1 >= pat.len() {
                             return false;
                         }
-                        if matches!(pat[i + 1], b'1'..=b'9' | b'b' | b'f') {
+                        if matches!(pat[i + 1], b'0'..=b'9' | b'b' | b'f') {
                             return false;
                         }
                         i += 2;
@@ -328,6 +346,8 @@ pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
                         closed = true;
                         i += 1;
                         break;
+                    } else if i + 2 < pat.len() && pat[i + 1] == b'-' && pat[i + 2] == b'%' {
+                        return false;
                     } else {
                         i += 1;
                     }
@@ -338,6 +358,10 @@ pub(crate) fn validate_lua_pattern(pat: &[u8]) -> bool {
             }
             b'(' => {
                 paren_depth += 1;
+                capture_count += 1;
+                if capture_count > LUA_MAXCAPTURES {
+                    return false;
+                }
                 i += 1;
             }
             b')' => {
@@ -1254,11 +1278,47 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                 }
                 let r_start = range_start.row as i32;
                 let r_end = range_end.row as i32;
-                for sp in &entry.multiline {
-                    if sp.sr < r_end
-                        && (sp.er > r_start || (sp.er == r_start && sp.ec > 0))
-                        && sp.er + i32::from(sp.ec > 0) <= line_count
-                    {
+                if entry.multiline.is_empty() {
+                    for r in range_start.row..range_end.row {
+                        if let Some(spans) = entry.rows.get(&r) {
+                            for sp in spans {
+                                if sp.er + i32::from(sp.ec > 0) <= line_count {
+                                    reovim_ui::api::extmark::add_ephemeral_ts_highlight(
+                                        ns_u32,
+                                        sp.sr,
+                                        sp.sc,
+                                        sp.er,
+                                        sp.ec,
+                                        sp.hl_id,
+                                        sp.priority,
+                                        sp.spell,
+                                        subtree_counter,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let mut ordered: Vec<&CachedTsSpan> = Vec::new();
+                    for sp in &entry.multiline {
+                        if sp.sr < r_end
+                            && (sp.er > r_start || (sp.er == r_start && sp.ec > 0))
+                            && sp.er + i32::from(sp.ec > 0) <= line_count
+                        {
+                            ordered.push(sp);
+                        }
+                    }
+                    for r in range_start.row..range_end.row {
+                        if let Some(spans) = entry.rows.get(&r) {
+                            for sp in spans {
+                                if sp.er + i32::from(sp.ec > 0) <= line_count {
+                                    ordered.push(sp);
+                                }
+                            }
+                        }
+                    }
+                    ordered.sort_unstable_by_key(|sp| sp.seq);
+                    for sp in ordered {
                         reovim_ui::api::extmark::add_ephemeral_ts_highlight(
                             ns_u32,
                             sp.sr,
@@ -1270,25 +1330,6 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                             sp.spell,
                             subtree_counter,
                         );
-                    }
-                }
-                for r in range_start.row..range_end.row {
-                    if let Some(spans) = entry.rows.get(&r) {
-                        for sp in spans {
-                            if sp.er + i32::from(sp.ec > 0) <= line_count {
-                                reovim_ui::api::extmark::add_ephemeral_ts_highlight(
-                                    ns_u32,
-                                    sp.sr,
-                                    sp.sc,
-                                    sp.er,
-                                    sp.ec,
-                                    sp.hl_id,
-                                    sp.priority,
-                                    sp.spell,
-                                    subtree_counter,
-                                );
-                            }
-                        }
                     }
                 }
                 Some(())
@@ -1370,10 +1411,15 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                 || (next_pos.row == range_start.row
                     && next_pos.column == 0
                     && state.pending_row == u32::MAX));
+        let mut record_seq: u32 = 0;
         let mut recorded_rows: Vec<Vec<CachedTsSpan>> = if can_record_cache {
             let mut rows = vec![Vec::new(); (range_end.row - range_start.row) as usize];
             if !did_exec && state.pending_row == range_start.row {
-                rows[0].extend_from_slice(&state.pending_spans);
+                for mut sp in state.pending_spans.iter().copied() {
+                    sp.seq = record_seq;
+                    record_seq = record_seq.wrapping_add(1);
+                    rows[0].push(sp);
+                }
             }
             rows
         } else {
@@ -1480,6 +1526,8 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                             subtree_counter,
                         );
                         if can_record_cache {
+                            let seq = record_seq;
+                            record_seq = record_seq.wrapping_add(1);
                             let span = CachedTsSpan {
                                 sr: is.row as i32,
                                 sc: is.column as i32,
@@ -1488,6 +1536,7 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                                 hl_id: cap_meta.hl_id,
                                 priority,
                                 spell: cap_meta.spell,
+                                seq,
                             };
                             if is.row == ie.row {
                                 if is.row >= range_start.row && is.row < range_end.row {
@@ -1515,12 +1564,19 @@ unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
                 if entry.rows.len() + recorded_rows.len() > TS_HL_CACHE_MAX_ROWS {
                     entry.rows.clear();
                     entry.multiline.clear();
+                    entry.next_seq = 0;
                 }
-                for (offset, spans) in recorded_rows.into_iter().enumerate() {
+                let seq_base = entry.next_seq;
+                entry.next_seq = entry.next_seq.wrapping_add(record_seq);
+                for (offset, mut spans) in recorded_rows.into_iter().enumerate() {
+                    for sp in &mut spans {
+                        sp.seq = seq_base.wrapping_add(sp.seq);
+                    }
                     entry.rows.insert(range_start.row + offset as u32, spans);
                 }
-                for sp in recorded_multi {
-                    if !entry.multiline.contains(&sp) {
+                for mut sp in recorded_multi {
+                    sp.seq = seq_base.wrapping_add(sp.seq);
+                    if !entry.multiline.iter().any(|e| e.same_payload(&sp)) {
                         entry.multiline.push(sp);
                     }
                 }
@@ -2158,13 +2214,18 @@ mod tests {
 
     #[test]
     fn lua_pattern_validator_rejects_unsupported_features() {
+        assert!(!validate_lua_pattern(b"%0"));
+        assert!(!validate_lua_pattern(b"[%0]"));
         assert!(!validate_lua_pattern(b"(%w+)%1"));
         assert!(!validate_lua_pattern(b"%b()"));
         assert!(!validate_lua_pattern(b"%f[%w]foo"));
         assert!(!validate_lua_pattern(b"[abc"));
+        assert!(!validate_lua_pattern(b"[a-%d]"));
         assert!(!validate_lua_pattern(b"abc%"));
         assert!(!validate_lua_pattern(b"(unclosed"));
         assert!(!validate_lua_pattern(b"unopened)"));
+        let too_many_caps = "()".repeat(33);
+        assert!(!validate_lua_pattern(too_many_caps.as_bytes()));
     }
 
     #[test]

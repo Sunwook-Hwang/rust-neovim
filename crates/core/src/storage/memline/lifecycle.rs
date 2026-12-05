@@ -537,6 +537,39 @@ unsafe fn preserve(
         }
         *mf(h).interrupt() = false;
         reovim_ml_flush(b, false, h.lines());
+        // Explicit `:preserve` on a lazy `LargeFileStore` buffer: materialize all lines into
+        // `memline` so `mf_sync` writes a complete, recoverable swapfile instead of a 1-line stub.
+        if !before_write && message && reovim_storage::large_file::is_active(b) {
+            let l = line_state(b, h);
+            (*l).count = 1;
+            (*l).flags &= !1;
+            (*l).number = 0;
+            (*l).chunk_count = -1;
+            *(*h.lines()).last_buffer() = ptr::null_mut();
+            let _ =
+                reovim_storage::large_file::materialize_and_detach(b, |lnum, ptr, len_with_nul| {
+                    if lnum == 1 {
+                        reovim_storage::memline::reovim_ml_replace_buf(
+                            b,
+                            1,
+                            ptr,
+                            true,
+                            false,
+                            h.lines(),
+                        ) != 0
+                    } else {
+                        reovim_storage::memline::reovim_ml_append_impl(
+                            b,
+                            lnum - 1,
+                            ptr,
+                            len_with_nul as i32,
+                            0,
+                            h.lines(),
+                        ) != 0
+                    }
+                });
+            reovim_ml_flush(b, false, h.lines());
+        }
         reovim_ml_find(b, 0, 2, h.lines());
         // The target file flush can cover a swap barrier only along the write path.
         let barrier = if before_write {

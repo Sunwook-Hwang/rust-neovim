@@ -23,7 +23,7 @@
 
 //! Safe Rust terminal key decoder (port of vendored `libtermkey`).
 //!
-//! Replaces `upstream/neovim/src/nvim/tui/termkey/{termkey,driver-csi,driver-ti}.c`.
+//! Replaces `neovim/src/nvim/tui/termkey/{termkey,driver-csi,driver-ti}.c`.
 //! Pure decoding logic is 100% safe Rust; `unsafe` is confined to reading the
 //! C `TerminfoEntry` pointer / hook callback at `TerminfoDriver::start`.
 

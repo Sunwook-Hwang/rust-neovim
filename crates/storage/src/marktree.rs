@@ -1,7 +1,7 @@
 //! Mark-tree positions, metadata and intersection storage retain the Native ABI.
 //! Production entry points share direct Rust traversal, mutation and intersection helpers.
 // The tree algorithm derives from the kbtree/Neovim implementation; see
-// upstream/neovim/src/nvim/marktree.c for its BSD and Apache copyright notices.
+// neovim/src/nvim/marktree.c for its BSD and Apache copyright notices.
 /*
 Copyright notice for kbtree (included in heavily modified form):
 

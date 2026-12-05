@@ -478,7 +478,7 @@ local function mark_diag_ns(bufnr, namespace)
     bt = {}
     diag_ns_keys[bufnr] = bt
   end
-  bt[namespace] = true
+  bt[namespace] = api.nvim_buf_is_valid(bufnr) and api.nvim_buf_get_changedtick(bufnr) or -1
 end
 
 local function clear_diag_ns(bufnr, namespace)
@@ -1689,9 +1689,10 @@ local function clone_template(tmpl)
   return clone_plain_template(tmpl)
 end
 
-local function fire_diag_changed(bufnr, namespace, fallback_diagnostics)
+local function fire_diag_changed(bufnr, namespace, fallback_diagnostics, force_convert)
   if
-    api.nvim_exec_autocmds == orig_exec_autocmds
+    not force_convert
+    and api.nvim_exec_autocmds == orig_exec_autocmds
     and api.nvim_get_autocmds == orig_get_autocmds
   then
     if not needs_diag_changed_data() then
@@ -1823,6 +1824,7 @@ function M.set(namespace, bufnr, diagnostics, opts)
 
   if rvim_diag then
     ensure_wipeout_watch(bufnr)
+    local needs_convert = false
     local needs_data = needs_diag_changed_data()
     local unpatched = api.nvim_buf_set_extmark == orig_set_extmark
       and api.nvim_buf_get_lines == orig_get_lines
@@ -1835,11 +1837,12 @@ function M.set(namespace, bufnr, diagnostics, opts)
           api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
       end
       api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-      local ok, extmarks_placed, err, is_simple, ids =
+      local ok, extmarks_placed, err, is_simple, ids, convert =
         rvim_diag.diag_set(bufnr, namespace, ns.user_data.location_ns, diagnostics, true)
       if not ok then
         error(err)
       end
+      needs_convert = convert
       mark_diag_ns(bufnr, namespace)
       if not extmarks_placed then
         set_diag_template(bufnr, namespace, nil)
@@ -1858,10 +1861,11 @@ function M.set(namespace, bufnr, diagnostics, opts)
       end
     else
       set_diag_template(bufnr, namespace, nil)
-      local ok, _, err = rvim_diag.diag_set(bufnr, namespace, nil, diagnostics, true)
+      local ok, _, err, _, _, convert = rvim_diag.diag_set(bufnr, namespace, nil, diagnostics, true)
       if not ok then
         error(err)
       end
+      needs_convert = convert
       mark_diag_ns(bufnr, namespace)
       once_buf_loaded(bufnr, function()
         local ns = M.get_namespace(namespace)
@@ -1885,7 +1889,9 @@ function M.set(namespace, bufnr, diagnostics, opts)
 
     M.show(namespace, bufnr, nil, opts)
 
-    fire_diag_changed(bufnr, namespace, diagnostics)
+    -- Lua-owned values may not convert to API objects; convert like upstream so the
+    -- same `Invalid 'data'` error surfaces.
+    fire_diag_changed(bufnr, namespace, diagnostics, needs_convert)
     return
   end
 
@@ -3028,6 +3034,10 @@ local orig_signs_hide = orig_signs_tbl.hide
 local orig_vtext_tbl = M.handlers.virtual_text
 local orig_vtext_show = orig_vtext_tbl.show
 local orig_vtext_hide = orig_vtext_tbl.hide
+local orig_vlines_tbl = M.handlers.virtual_lines
+local orig_vlines_show = orig_vlines_tbl.show
+local orig_vlines_hide = orig_vlines_tbl.hide
+local diag_sync_apply_depth = 0
 
 local function is_orig_ul_handler(h)
   return h == orig_ul_tbl and h.show == orig_ul_show and h.hide == orig_ul_hide
@@ -3041,6 +3051,10 @@ local function is_orig_vtext_handler(h)
   return h == orig_vtext_tbl and h.show == orig_vtext_show and h.hide == orig_vtext_hide
 end
 
+local function is_orig_vlines_handler(h)
+  return h == orig_vlines_tbl and h.show == orig_vlines_show and h.hide == orig_vlines_hide
+end
+
 local function is_orig_builtin_handler(name, h)
   if name == 'underline' then
     return is_orig_ul_handler(h)
@@ -3048,6 +3062,8 @@ local function is_orig_builtin_handler(name, h)
     return is_orig_signs_handler(h)
   elseif name == 'virtual_text' then
     return is_orig_vtext_handler(h)
+  elseif name == 'virtual_lines' then
+    return is_orig_vlines_handler(h)
   end
   return false
 end
@@ -3078,6 +3094,57 @@ local function cancel_chunk_show(bufnr, namespace)
     end
   end
   return bg[namespace]
+end
+
+--- Depth of `live_reshow`: Rust bulk show reads live location extmarks only while > 0.
+local diag_live_reshow_depth = 0
+
+--- Re-runs `M.show` for deferred work interrupted by a buffer edit. Upstream renders every
+--- item at show time and the edit then moves the marks, so the re-show must place items at the
+--- live location-extmark positions instead of the stored `lnum`.
+local function live_reshow(namespace, bufnr, opts_res)
+  diag_live_reshow_depth = diag_live_reshow_depth + 1
+  pcall(M.show, namespace, bufnr, nil, opts_res)
+  diag_live_reshow_depth = diag_live_reshow_depth - 1
+end
+
+--- Restarts a pending Rust bulk job from row 0 at live positions after a buffer edit; rows
+--- flushed before the edit no longer describe where their items are.
+local function resync_rust_job(job, tick)
+  job.tick = tick
+  job.cursor_idx = 0
+  job.flushed_ranges = {}
+  job.rust_cfg.sync_extmarks = true
+end
+
+--- Re-buckets remaining unrendered off-screen diagnostics in a Lua chunk job using live
+--- location-extmark rows without wiping already-rendered viewport extmarks.
+local function rekey_chunk_job(job, tick)
+  local new_by_line = {}
+  local new_lines = {}
+  local old_by_line = job.by_line
+  local old_lines = job.lines
+  for i = job.idx, #old_lines do
+    local bucket = old_by_line[old_lines[i]]
+    if bucket then
+      for j = 1, #bucket do
+        local d = bucket[j]
+        local lnum = get_logical_pos(d)
+        local nb = new_by_line[lnum]
+        if not nb then
+          nb = { d }
+          new_by_line[lnum] = nb
+          new_lines[#new_lines + 1] = lnum
+        else
+          nb[#nb + 1] = d
+        end
+      end
+    end
+  end
+  job.by_line = new_by_line
+  job.lines = new_lines
+  job.idx = 1
+  job.tick = tick
 end
 
 local function collect_buf_viewport_ranges(bufnr)
@@ -3140,6 +3207,17 @@ end
 local function build_rust_show_cfg(namespace, bufnr, opts_res, want_ul, want_signs)
   local ns = M.get_namespace(namespace)
   local cfg = {}
+  cfg.location_ns = ns.user_data.location_ns
+  cfg.sync_extmarks = diag_live_reshow_depth > 0
+  if opts_res.severity_sort then
+    if type(opts_res.severity_sort) == 'table' and opts_res.severity_sort.reverse then
+      cfg.severity_sort = 2
+    else
+      cfg.severity_sort = 1
+    end
+  else
+    cfg.severity_sort = 0
+  end
   if want_ul then
     if not ns.user_data.underline_ns then
       ns.user_data.underline_ns =
@@ -3205,11 +3283,15 @@ local function flush_rust_show_ranges(bufnr, ranges)
   if not br then
     return
   end
+  local cur_tick = api.nvim_buf_get_changedtick(bufnr)
   for namespace, job in pairs(br) do
     local bg = show_gen[bufnr]
     if not bg or bg[namespace] ~= job.gen then
       br[namespace] = nil
     else
+      if job.tick and job.tick ~= cur_tick then
+        resync_rust_job(job, cur_tick)
+      end
       local ok = rvim_diag.diag_show_bulk(
         bufnr,
         namespace,
@@ -3235,10 +3317,9 @@ local function flush_rust_show_ranges(bufnr, ranges)
           then
             return
           end
-          local prev_sync = vim.g._diag_sync_apply
-          vim.g._diag_sync_apply = true
+          diag_sync_apply_depth = diag_sync_apply_depth + 1
           pcall(M.show, namespace, bufnr, nil, job.opts_res)
-          vim.g._diag_sync_apply = prev_sync
+          diag_sync_apply_depth = diag_sync_apply_depth - 1
         end)
       end
     end
@@ -3264,11 +3345,15 @@ local function flush_visible_pending_for_buf(bufnr)
   if not bp then
     return
   end
+  local cur_tick = api.nvim_buf_get_changedtick(bufnr)
   for namespace, job in pairs(bp) do
     local bg = show_gen[bufnr]
     if not bg or bg[namespace] ~= job.gen then
       bp[namespace] = nil
     else
+      if job.tick and job.tick ~= cur_tick then
+        rekey_chunk_job(job, cur_tick)
+      end
       local by_line = job.by_line
       local vis_chunk = {}
       local lines = job.lines
@@ -3323,11 +3408,15 @@ local function ensure_chunk_scroll_autocmd()
       if not bp then
         return false
       end
+      local cur_tick = api.nvim_buf_get_changedtick(bufnr)
       for namespace, job in pairs(bp) do
         local bg = show_gen[bufnr]
         if not bg or bg[namespace] ~= job.gen then
           bp[namespace] = nil
         else
+          if job.tick and job.tick ~= cur_tick then
+            rekey_chunk_job(job, cur_tick)
+          end
           local by_line = job.by_line
           local vis_chunk = {}
           local lines = job.lines
@@ -3369,6 +3458,14 @@ local function schedule_chunk_slice(bufnr, namespace, job)
       end
       return
     end
+    if job.tick and api.nvim_buf_get_changedtick(bufnr) ~= job.tick then
+      local cur_tick = api.nvim_buf_get_changedtick(bufnr)
+      if job.rust_bulk then
+        resync_rust_job(job, cur_tick)
+      else
+        rekey_chunk_job(job, cur_tick)
+      end
+    end
     if job.rust_bulk then
       local ok, done, next_idx = rvim_diag.diag_show_bulk(
         bufnr,
@@ -3387,10 +3484,9 @@ local function schedule_chunk_slice(bufnr, namespace, job)
             pending_rust_show[bufnr] = nil
           end
         end
-        local prev_sync = vim.g._diag_sync_apply
-        vim.g._diag_sync_apply = true
+        diag_sync_apply_depth = diag_sync_apply_depth + 1
         pcall(M.show, namespace, bufnr, nil, job.opts_res)
-        vim.g._diag_sync_apply = prev_sync
+        diag_sync_apply_depth = diag_sync_apply_depth - 1
         return
       end
       job.cursor_idx = next_idx
@@ -3634,7 +3730,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
       did_hide = true
 
       local rust_cfg = build_rust_show_cfg(namespace, resolved_bufnr, opts_res, want_ul, want_signs)
-      local ranges = (not vim.g._diag_sync_apply) and collect_buf_viewport_ranges(resolved_bufnr)
+      local ranges = (diag_sync_apply_depth == 0) and collect_buf_viewport_ranges(resolved_bufnr)
         or {}
       local use_vp = #ranges > 0
       local mode = use_vp and 1 or 0
@@ -3657,6 +3753,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
           end
           local job = {
             gen = rust_gen,
+            tick = api.nvim_buf_get_changedtick(resolved_bufnr),
             rust_bulk = true,
             rust_cfg = rust_cfg,
             cursor_idx = next_idx,
@@ -3711,7 +3808,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
   end
 
   local can_chunk = #diagnostics > CHUNK_SHOW_THRESHOLD
-    and not vim.g._diag_sync_apply
+    and diag_sync_apply_depth == 0
     and api.nvim_buf_is_loaded(resolved_bufnr)
     and api.nvim_buf_set_extmark == orig_set_extmark
 
@@ -3726,6 +3823,11 @@ function M.show(namespace, bufnr, diagnostics, opts)
           handler_name == 'virtual_text'
           and type(opts_res.virtual_text) == 'table'
           and opts_res.virtual_text.current_line ~= nil
+        )
+        and not (
+          handler_name == 'virtual_lines'
+          and type(opts_res.virtual_lines) == 'table'
+          and opts_res.virtual_lines.current_line ~= nil
         )
       then
         active_builtin[#active_builtin + 1] = { name = handler_name, handler = handler }
@@ -3748,9 +3850,14 @@ function M.show(namespace, bufnr, diagnostics, opts)
       local vis_chunk = {}
       local by_line = {}
       local off_lines = {}
+      local set_tick = diag_ns_keys[resolved_bufnr] and diag_ns_keys[resolved_bufnr][namespace]
+      local cur_tick = api.nvim_buf_get_changedtick(resolved_bufnr)
+      local use_live = set_tick ~= nil and cur_tick ~= set_tick
       for i = 1, #diagnostics do
         local d = diagnostics[i]
-        local lnum = d.lnum
+        -- Live positions only decide scheduling; handlers place marks themselves, so items
+        -- on invalidated extmarks still render exactly as upstream.
+        local lnum = use_live and get_logical_pos(d) or d.lnum
         if lnum_in_ranges(lnum, ranges) then
           vis_chunk[#vis_chunk + 1] = d
         else
@@ -3769,6 +3876,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
         local gen = (rust_handled and rust_handled.gen) or cancel_chunk_show(resolved_bufnr, namespace)
         local job = {
           gen = gen,
+          tick = cur_tick,
           lines = off_lines,
           by_line = by_line,
           idx = 1,

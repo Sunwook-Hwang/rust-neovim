@@ -1,4 +1,4 @@
-//! Golden fixture replay and ported `upstream/neovim/test/unit/termkey_spec.lua` tests.
+//! Golden fixture replay and ported `neovim/test/unit/termkey_spec.lua` tests.
 
 use super::*;
 use std::collections::BTreeMap;

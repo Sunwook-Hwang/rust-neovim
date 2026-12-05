@@ -1,4 +1,4 @@
-// Pure-Rust port of `upstream/neovim/src/xdiff/xhistogram.c` (Git v2.33.0 + Neovim patches).
+// Pure-Rust port of `neovim/src/xdiff/xhistogram.c` (Git v2.33.0 + Neovim patches).
 // Intentionally preserves v2.33.0 behavior (does NOT adopt git master e417277ae).
 //
 // Copyright (C) 2010, Google Inc.

@@ -58,18 +58,14 @@ enum SimpleGlob<'a> {
 fn parse_simple_ascii_glob(pat: &[u8]) -> Option<SimpleGlob<'_>> {
     let mut star_pos = None;
     for (i, &b) in pat.iter().enumerate() {
-        if !(0x20..=0x7E).contains(&b) {
-            return None;
-        }
         if b == b'*' {
             if star_pos.is_some() {
                 return None;
             }
             star_pos = Some(i);
-        } else if matches!(
-            b,
-            b'?' | b'[' | b']' | b'\\' | b'{' | b'}' | b'~' | b'$' | b','
-        ) {
+        } else if !(b.is_ascii_alphanumeric()
+            || matches!(b, b'.' | b'_' | b'-' | b'+' | b'@' | b' '))
+        {
             return None;
         }
     }
@@ -84,18 +80,29 @@ fn parse_simple_ascii_glob(pat: &[u8]) -> Option<SimpleGlob<'_>> {
     })
 }
 
+#[inline]
+fn eq_bytes(a: &[u8], b: &[u8], ic: bool) -> bool {
+    if ic {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
 impl SimpleGlob<'_> {
     /// Returns `Some(matched)` for pure-ASCII boundaries, or `None` when a non-ASCII byte
     /// immediately follows `pre` so the caller lazily falls back to Neovim's regex matcher
     /// (preserving exact combining-character parity for both `a*` and `a*.txt`).
     #[inline]
-    fn matches(&self, name: &[u8]) -> Option<bool> {
+    fn matches(&self, name: &[u8], ic: bool) -> Option<bool> {
         match *self {
-            Self::Exact(lit) => Some(name == lit),
+            Self::Exact(lit) => Some(name.len() == lit.len() && eq_bytes(name, lit, ic)),
             Self::Any => Some(true),
-            Self::Suffix(suf) => Some(name.ends_with(suf)),
+            Self::Suffix(suf) => {
+                Some(name.len() >= suf.len() && eq_bytes(&name[name.len() - suf.len()..], suf, ic))
+            }
             Self::Prefix(pre) => {
-                if !name.starts_with(pre) {
+                if name.len() < pre.len() || !eq_bytes(&name[..pre.len()], pre, ic) {
                     return Some(false);
                 }
                 if name.len() > pre.len() && name[pre.len()] >= 0x80 {
@@ -105,8 +112,8 @@ impl SimpleGlob<'_> {
             }
             Self::PrefixSuffix(pre, suf) => {
                 if name.len() < pre.len() + suf.len()
-                    || !name.starts_with(pre)
-                    || !name.ends_with(suf)
+                    || !eq_bytes(&name[..pre.len()], pre, ic)
+                    || !eq_bytes(&name[name.len() - suf.len()..], suf, ic)
                 {
                     return Some(false);
                 }
@@ -217,9 +224,17 @@ impl Expansion {
                 || self.flags & ICASE != 0
                 || super::compare::ignore_case();
             let mut simple_buf = [0u8; 256];
-            let simple_glob = if !ic && !starstar && size <= simple_buf.len() {
+            let simple_glob = if !starstar && size <= simple_buf.len() {
                 simple_buf[..size].copy_from_slice(slice::from_raw_parts(component, size));
-                parse_simple_ascii_glob(&simple_buf[..size])
+                let has_unicode_ic_fold = ic
+                    && simple_buf[..size]
+                        .iter()
+                        .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'));
+                if has_unicode_ic_fold {
+                    None
+                } else {
+                    parse_simple_ascii_glob(&simple_buf[..size])
+                }
             } else {
                 None
             };
@@ -276,7 +291,7 @@ impl Expansion {
                 ptr::copy_nonoverlapping(name_bytes.as_ptr(), component, name_bytes.len());
                 *component.add(name_bytes.len()) = 0;
                 let matched = if let Some(ref glob) = simple_glob {
-                    if let Some(m) = glob.matches(name_bytes) {
+                    if let Some(m) = glob.matches(name_bytes, ic) {
                         m
                     } else {
                         if prog.is_null() && !lazy_prog_failed {
@@ -368,12 +383,15 @@ impl Expansion {
                 use std::os::unix::ffi::OsStrExt;
                 let dir_os = OsStr::from_bytes(CStr::from_ptr(dirpath.cast()).to_bytes());
                 if let Ok(rd) = std::fs::read_dir(dir_os) {
+                    // Shared searchability check (`is_dir_searchable`): `read_dir` succeeds on
+                    // `0444` (readable, non-searchable) dirs, so verify `+x` once via `stat("<dir>/.")`.
+                    let dir_searchable = super::is_dir_searchable(std::path::Path::new(dir_os));
                     if starts_dot {
-                        handle_entry(b".", Some(true));
+                        handle_entry(b".", dir_searchable.then_some(true));
                         if !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
                             .read_volatile()
                         {
-                            handle_entry(b"..", Some(true));
+                            handle_entry(b"..", dir_searchable.then_some(true));
                         }
                     }
                     for entry in rd {
@@ -386,10 +404,14 @@ impl Expansion {
                             continue;
                         };
                         let fname = entry.file_name();
-                        let known_dir = match entry.file_type() {
-                            Ok(ft) if ft.is_file() => Some(false),
-                            Ok(ft) if ft.is_dir() => Some(true),
-                            _ => None,
+                        let known_dir = if dir_searchable {
+                            match entry.file_type() {
+                                Ok(ft) if ft.is_file() => Some(false),
+                                Ok(ft) if ft.is_dir() => Some(true),
+                                _ => None,
+                            }
+                        } else {
+                            None
                         };
                         handle_entry(fname.as_bytes(), known_dir);
                     }

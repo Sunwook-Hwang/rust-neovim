@@ -11,6 +11,13 @@ use core::{ffi::CStr, ptr};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
+#[inline]
+fn is_safe_option_path_byte(b: u8) -> bool {
+    b >= 0x80
+        || b.is_ascii_alphanumeric()
+        || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'@' | b':' | b' ')
+}
+
 fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
     if raw.is_null() {
         return Some(Vec::new());
@@ -18,42 +25,21 @@ fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
     // SAFETY: Caller passes a NUL-terminated global option string (`p_rtp` or `p_pp`).
     let bytes = unsafe { CStr::from_ptr(raw.cast()).to_bytes() };
     let mut out = Vec::new();
-    let mut cur = Vec::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\\' && i + 1 < bytes.len() {
-            cur.push(bytes[i + 1]);
-            i += 2;
+    for part in bytes.split(|&b| b == b',') {
+        if part.is_empty() {
             continue;
         }
-        if b == b',' {
-            if !cur.is_empty() {
-                let s = std::str::from_utf8(&cur).ok()?;
-                if s.bytes().any(|c| matches!(c, b'*' | b'?' | b'[' | b'{')) {
-                    return None;
-                }
-                out.push(PathBuf::from(s));
-                cur.clear();
-            }
-            i += 1;
-            continue;
-        }
-        cur.push(b);
-        i += 1;
-    }
-    if !cur.is_empty() {
-        let s = std::str::from_utf8(&cur).ok()?;
-        if s.bytes().any(|c| matches!(c, b'*' | b'?' | b'[' | b'{')) {
+        if !part.iter().all(|&b| is_safe_option_path_byte(b)) {
             return None;
         }
+        let s = std::str::from_utf8(part).ok()?;
         out.push(PathBuf::from(s));
     }
     Some(out)
 }
 
-fn scan_rt_dir_into(dir: &Path, stems: &mut Vec<CString>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+fn scan_rt_dir_into(dir: &Path, ignore_case: bool, stems: &mut Vec<CString>) {
+    let Some(rd) = crate::paths::read_searchable_dir(dir) else {
         return;
     };
     for entry in rd.flatten() {
@@ -66,7 +52,12 @@ fn scan_rt_dir_into(dir: &Path, stems: &mut Vec<CString>) {
             continue;
         }
         let ext = &bytes[bytes.len() - 4..];
-        if !(ext.eq_ignore_ascii_case(b".vim") || ext.eq_ignore_ascii_case(b".lua")) {
+        let ext_ok = if ignore_case {
+            ext.eq_ignore_ascii_case(b".vim") || ext.eq_ignore_ascii_case(b".lua")
+        } else {
+            ext == b".vim" || ext == b".lua"
+        };
+        if !ext_ok {
             continue;
         }
         // Upstream's glob keeps only names that exist with symlinks followed, so a dangling
@@ -82,20 +73,39 @@ fn scan_rt_dir_into(dir: &Path, stems: &mut Vec<CString>) {
     }
 }
 
-fn scan_pack_subdir(base: &Path, subdir: &str, rt_dir: &str, stems: &mut Vec<CString>) {
-    let Ok(rd) = std::fs::read_dir(base.join(subdir)) else {
+fn scan_pack_subdir(
+    base: &Path,
+    subdir: &str,
+    rt_dir: &str,
+    ignore_case: bool,
+    stems: &mut Vec<CString>,
+) {
+    let Some(rd) = crate::paths::read_searchable_dir(&base.join(subdir)) else {
         return;
     };
     for pkg in rd.flatten() {
-        scan_rt_dir_into(&pkg.path().join(rt_dir), stems);
+        if pkg.file_name().to_str().is_none_or(|n| n.starts_with('.')) {
+            continue;
+        }
+        scan_rt_dir_into(&pkg.path().join(rt_dir), ignore_case, stems);
     }
 }
 
 /// Single-pass `read_dir` fast path for empty-pattern runtime directory completion
 /// (e.g. `getcompletion("", "color")`, `getcompletion("", "filetype")`).
-/// Returns `None` if any `rtp`/`pp` entry uses glob metacharacters so callers
-/// fall back to `reovim_globpath`.
+/// Returns `None` if `'wildignore'` is non-empty or any `rtp`/`pp` entry uses glob
+/// metacharacters so callers fall back to `reovim_globpath`.
 unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> Option<GArray> {
+    // SAFETY: Main-thread read of global `p_wig` (`'wildignore'`).
+    let wig = unsafe { *(&raw const crate::startup::globals_retired::p_wig).cast::<*const u8>() };
+    // SAFETY: `wig` is either null or a NUL-terminated C string.
+    if !wig.is_null() && unsafe { *wig } != 0 {
+        return None;
+    }
+    // SAFETY: Main-thread read of global `p_fic` (`'fileignorecase'`).
+    // Note: upstream `globpath()` honors `'fileignorecase'`, not `'wildignorecase'`.
+    let ignore_case =
+        unsafe { *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() } != 0;
     let mut dir_names = Vec::new();
     // SAFETY: `names` is a NULL-terminated array of NUL-terminated C strings.
     unsafe {
@@ -128,25 +138,28 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
     let mut stems = Vec::with_capacity(96);
     for &rt_dir in &dir_names {
         for base in &rtp_entries {
-            scan_rt_dir_into(&base.join(rt_dir), &mut stems);
+            scan_rt_dir_into(&base.join(rt_dir), ignore_case, &mut stems);
         }
         for base in &pp_entries {
-            if let Ok(packs) = std::fs::read_dir(base.join("pack")) {
+            if let Some(packs) = crate::paths::read_searchable_dir(&base.join("pack")) {
                 for pack in packs.flatten() {
+                    if pack.file_name().to_str().is_none_or(|n| n.starts_with('.')) {
+                        continue;
+                    }
                     let p = pack.path();
                     if flags & START != 0 {
-                        scan_pack_subdir(&p, "start", rt_dir, &mut stems);
+                        scan_pack_subdir(&p, "start", rt_dir, ignore_case, &mut stems);
                     }
                     if flags & OPT != 0 {
-                        scan_pack_subdir(&p, "opt", rt_dir, &mut stems);
+                        scan_pack_subdir(&p, "opt", rt_dir, ignore_case, &mut stems);
                     }
                 }
             }
             if flags & START != 0 {
-                scan_pack_subdir(base, "start", rt_dir, &mut stems);
+                scan_pack_subdir(base, "start", rt_dir, ignore_case, &mut stems);
             }
             if flags & OPT != 0 {
-                scan_pack_subdir(base, "opt", rt_dir, &mut stems);
+                scan_pack_subdir(base, "opt", rt_dir, ignore_case, &mut stems);
             }
         }
     }

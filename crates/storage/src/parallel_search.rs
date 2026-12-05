@@ -246,9 +246,27 @@ fn needle_has_unicode_ic_fold(needle: &[u8]) -> bool {
         .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'))
 }
 
+/// Returns `true` ONLY if `block_text` actually contains the UTF-8 byte sequence for
+/// `U+017F` (`\xC5\xBF`, Latin small letter long s) or `U+212A` (`\xE2\x84\xAA`, Kelvin sign),
+/// avoiding false SIMD bailouts on common UTF-8 punctuation like `—` (`E2 80 94`) or `→` (`E2 86 92`).
 #[inline]
 fn block_has_unicode_ic_fold_bytes(block_text: &[u8]) -> bool {
-    memchr::memchr2(0xC5, 0xE2, block_text).is_some()
+    let mut pos = 0usize;
+    while let Some(rel) = memchr::memchr2(0xC5, 0xE2, &block_text[pos..]) {
+        let idx = pos + rel;
+        if block_text[idx] == 0xC5 {
+            if idx + 1 < block_text.len() && block_text[idx + 1] == 0xBF {
+                return true;
+            }
+        } else if idx + 2 < block_text.len()
+            && block_text[idx + 1] == 0x84
+            && block_text[idx + 2] == 0xAA
+        {
+            return true;
+        }
+        pos = idx + 1;
+    }
+    false
 }
 
 /// Case-insensitive ASCII substring search using `memchr2` SIMD on the first byte.
@@ -424,6 +442,7 @@ fn scan_block_chunk_all(
     cancel: &AtomicBool,
     fallback: &AtomicBool,
     got_int_main: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>,
+    deadline: Option<std::time::Instant>,
 ) -> Vec<LineHit> {
     let mut hits = Vec::new();
     for (bi, blk) in blocks.iter().enumerate() {
@@ -438,6 +457,10 @@ fn scan_block_chunk_all(
                     cancel.store(true, Ordering::Relaxed);
                     break;
                 }
+            }
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                cancel.store(true, Ordering::Relaxed);
+                break;
             }
             if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
                 break;
@@ -524,6 +547,7 @@ fn partition_units(
     parts
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_lf_units_all(
     file: &std::fs::File,
     is_dos: bool,
@@ -532,6 +556,7 @@ fn scan_lf_units_all(
     cancel: &AtomicBool,
     fallback: &AtomicBool,
     got_int_main: Option<(*const bool, Option<unsafe extern "C-unwind" fn()>)>,
+    deadline: Option<std::time::Instant>,
 ) -> Vec<LineHit> {
     use crate::large_file::SearchUnit;
     let mut hits = Vec::new();
@@ -548,6 +573,10 @@ fn scan_lf_units_all(
                     cancel.store(true, Ordering::Relaxed);
                     break;
                 }
+            }
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                cancel.store(true, Ordering::Relaxed);
+                break;
             }
             if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
                 break;
@@ -612,12 +641,13 @@ fn scan_lf_units_all(
                     }
                 }
             }
-            SearchUnit::Owned { first_lnum, lines } => {
-                for (i, line_nul) in lines.iter().enumerate() {
+            SearchUnit::Owned { first_lnum, page } => {
+                for i in 0..page.len() {
+                    let line_nul = page.line_slice(i);
                     let line = if line_nul.last() == Some(&0) {
                         &line_nul[..line_nul.len() - 1]
                     } else {
-                        &line_nul[..]
+                        line_nul
                     };
                     if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
                         fallback.store(true, Ordering::Relaxed);
@@ -636,6 +666,7 @@ fn scan_lf_units_all(
     hits
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn scan_large_file_all(
     buf: *mut c_void,
     start_lnum: i32,
@@ -644,7 +675,11 @@ unsafe fn scan_large_file_all(
     ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Vec<LineHit>> {
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        return ScanOutcome::Interrupted;
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     unsafe {
         memline::reovim_ml_flush(buf, false, ml);
@@ -671,6 +706,7 @@ unsafe fn scan_large_file_all(
             &cancel,
             &fallback,
             Some((got_int, breakcheck)),
+            deadline,
         );
         if cancel.load(Ordering::Relaxed) {
             return ScanOutcome::Interrupted;
@@ -691,7 +727,8 @@ unsafe fn scan_large_file_all(
             let m = &matcher;
             let c = &cancel;
             let fb = &fallback;
-            handles.push(s.spawn(move || scan_lf_units_all(f, dos, chunk, m, c, fb, None)));
+            handles
+                .push(s.spawn(move || scan_lf_units_all(f, dos, chunk, m, c, fb, None, deadline)));
         }
         let first = scan_lf_units_all(
             &snap.file,
@@ -701,6 +738,7 @@ unsafe fn scan_large_file_all(
             &cancel,
             &fallback,
             Some((got_int, breakcheck)),
+            deadline,
         );
         results.push(first);
         for h in handles {
@@ -735,8 +773,12 @@ unsafe fn find_large_file_first(
     ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Option<i32>> {
     use crate::large_file::SearchUnit;
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        return ScanOutcome::Interrupted;
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
     unsafe {
         memline::reovim_ml_flush(buf, false, ml);
@@ -776,6 +818,10 @@ unsafe fn find_large_file_first(
                         cancel.store(true, Ordering::Relaxed);
                         return None;
                     }
+                }
+                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    cancel.store(true, Ordering::Relaxed);
+                    return None;
                 }
                 if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
                     return None;
@@ -855,13 +901,14 @@ unsafe fn find_large_file_first(
                         return Some(hit);
                     }
                 }
-                SearchUnit::Owned { first_lnum, lines } => {
+                SearchUnit::Owned { first_lnum, page } => {
                     if forward {
-                        for (i, line_nul) in lines.iter().enumerate() {
+                        for i in 0..page.len() {
+                            let line_nul = page.line_slice(i);
                             let line = if line_nul.last() == Some(&0) {
                                 &line_nul[..line_nul.len() - 1]
                             } else {
-                                &line_nul[..]
+                                line_nul
                             };
                             if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
                                 fallback.store(true, Ordering::Relaxed);
@@ -873,11 +920,12 @@ unsafe fn find_large_file_first(
                             }
                         }
                     } else {
-                        for (i, line_nul) in lines.iter().enumerate().rev() {
+                        for i in (0..page.len()).rev() {
+                            let line_nul = page.line_slice(i);
                             let line = if line_nul.last() == Some(&0) {
                                 &line_nul[..line_nul.len() - 1]
                             } else {
-                                &line_nul[..]
+                                line_nul
                             };
                             if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
                                 fallback.store(true, Ordering::Relaxed);
@@ -966,11 +1014,39 @@ pub unsafe fn scan_matching_lines(
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
 ) -> ScanOutcome<Vec<LineHit>> {
+    // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
+    unsafe {
+        scan_matching_lines_with_deadline(
+            buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck, None,
+        )
+    }
+}
+
+/// Scans `[start_lnum..=end_lnum]` in parallel with SIMD, aborting early if `deadline` is reached.
+///
+/// # Safety
+/// Must be called on the main editor thread with live `buf`, `ml`, and `got_int`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn scan_matching_lines_with_deadline(
+    buf: *mut c_void,
+    start_lnum: i32,
+    end_lnum: i32,
+    pat: SimplePattern<'_>,
+    ml: *const MemlineHost,
+    got_int: *const bool,
+    breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    deadline: Option<std::time::Instant>,
+) -> ScanOutcome<Vec<LineHit>> {
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        return ScanOutcome::Interrupted;
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
         // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
         return unsafe {
-            scan_large_file_all(buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck)
+            scan_large_file_all(
+                buf, start_lnum, end_lnum, pat, ml, got_int, breakcheck, deadline,
+            )
         };
     }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
@@ -994,6 +1070,7 @@ pub unsafe fn scan_matching_lines(
             &cancel,
             &fallback,
             Some((got_int, breakcheck)),
+            deadline,
         );
         if cancel.load(Ordering::Relaxed) {
             return ScanOutcome::Interrupted;
@@ -1012,7 +1089,7 @@ pub unsafe fn scan_matching_lines(
             let m = &matcher;
             let c = &cancel;
             let fb = &fallback;
-            handles.push(s.spawn(move || scan_block_chunk_all(chunk, m, c, fb, None)));
+            handles.push(s.spawn(move || scan_block_chunk_all(chunk, m, c, fb, None, deadline)));
         }
         let first = scan_block_chunk_all(
             chunks[0],
@@ -1020,6 +1097,7 @@ pub unsafe fn scan_matching_lines(
             &cancel,
             &fallback,
             Some((got_int, breakcheck)),
+            deadline,
         );
         results.push(first);
         for h in handles {
@@ -1062,12 +1140,18 @@ pub unsafe fn find_first_matching_line(
     ml: *const MemlineHost,
     got_int: *const bool,
     breakcheck: Option<unsafe extern "C-unwind" fn()>,
+    deadline: Option<std::time::Instant>,
 ) -> ScanOutcome<Option<i32>> {
+    if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        return ScanOutcome::Interrupted;
+    }
     // SAFETY: Caller guarantees main-thread ownership of `buf`.
     if unsafe { crate::large_file::is_active(buf) } {
         // SAFETY: Caller guarantees main-thread ownership of `buf`, `ml`, and `got_int`.
         return unsafe {
-            find_large_file_first(buf, start_lnum, end_lnum, dir, pat, ml, got_int, breakcheck)
+            find_large_file_first(
+                buf, start_lnum, end_lnum, dir, pat, ml, got_int, breakcheck, deadline,
+            )
         };
     }
     // SAFETY: Caller guarantees main-thread ownership of `buf` and `ml`.
@@ -1108,6 +1192,10 @@ pub unsafe fn find_first_matching_line(
                         cancel.store(true, Ordering::Relaxed);
                         return None;
                     }
+                }
+                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    cancel.store(true, Ordering::Relaxed);
+                    return None;
                 }
                 if cancel.load(Ordering::Relaxed) || fallback.load(Ordering::Relaxed) {
                     return None;

@@ -1,5 +1,5 @@
 //! Generates `lua_modules.rs` (from `runtime/lua/vim/`) and `lua_api_bindings.rs`
-//! (from `upstream/neovim/src/nvim/api/*`) for `L7 reovim-lua` (`R6`).
+//! (from `spec/api/*`) for `L7 reovim-lua` (`R6`).
 
 #[path = "../core/build_codegen/mod.rs"]
 #[allow(dead_code)]
@@ -10,8 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn upstream_neovim_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream/neovim")
+fn spec_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec")
 }
 
 fn native_test_link_search() {
@@ -102,9 +102,9 @@ fn main() {
     build_codegen::lua_modules::write_embedded_stdlib_rs(&out_dir, &stdlib_entries);
 
     // 2. lua_api_bindings.rs
-    let api_dir = upstream_neovim_dir().join("src/nvim/api");
+    let api_dir = spec_dir().join("api");
     if api_dir.is_dir() {
-        let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir);
+        let model = build_codegen::api_dispatch::load_api_dispatch_from_spec(&api_dir);
         for path in &model.watched_files {
             println!("cargo:rerun-if-changed={}", path.display());
         }

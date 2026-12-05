@@ -16,7 +16,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let core_src_dir = manifest_dir.join("../core/src");
     let ui_lib_rs = manifest_dir.join("src/lib.rs");
-    let upstream_root = manifest_dir.join("../../upstream/neovim");
+    let spec_root = manifest_dir.join("../../spec");
 
     println!("cargo:rerun-if-changed=build.rs");
     for rel in [
@@ -24,16 +24,17 @@ fn main() {
         "../core/build_codegen/api_dispatch.rs",
         "../core/build_codegen/api_metadata.rs",
         "../core/build_codegen/symbol_resolver.rs",
-        "../core/build_codegen/upstream.rs",
         "../core/src/state.rs",
         "src/lib.rs",
     ] {
         println!("cargo:rerun-if-changed={rel}");
     }
 
-    let api_dir = upstream_root.join("src/nvim/api");
+    let api_dir = spec_root.join("api");
     let api_model = if api_dir.is_dir() {
-        Some(build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir))
+        Some(build_codegen::api_dispatch::load_api_dispatch_from_spec(
+            &api_dir,
+        ))
     } else {
         None
     };
@@ -44,8 +45,8 @@ fn main() {
     );
 
     if let Some(model) = api_model.as_ref() {
-        let (bytes, watched) = build_codegen::api_metadata::generate_api_metadata_from_upstream(
-            &upstream_root,
+        let (bytes, watched) = build_codegen::api_metadata::generate_api_metadata_from_spec(
+            &spec_root,
             &model.exported_functions,
         );
         for path in watched {

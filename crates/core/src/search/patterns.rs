@@ -2084,6 +2084,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             } else {
                 (*pos).line
             };
+            let mut allow_filter_parallel = true;
             for round in 0..=1 {
                 'lines: while line_number > 0 && line_number <= lines() {
                     macro_rules! next_line {
@@ -2112,7 +2113,23 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                     } else {
                         0
                     };
-                    if !first_line && let Some(sp) = parallel_pat {
+                    let effective_parallel_pat = parallel_pat.or_else(|| {
+                        if !allow_filter_parallel {
+                            return None;
+                        }
+                        fast_filter.as_ref().and_then(|f| {
+                            if !f.matches_prog(matched.prog) {
+                                return None;
+                            }
+                            let (needle, ignore_case) = f.must_contain_literal()?;
+                            Some(crate::storage::parallel_search::SimplePattern {
+                                kind: crate::storage::parallel_search::SimplePatKind::Contains,
+                                needle,
+                                ignore_case,
+                            })
+                        })
+                    });
+                    if !first_line && let Some(sp) = effective_parallel_pat {
                         let (r_lo, r_hi) = if dir == 1 {
                             let hi = if stop != 0 {
                                 stop.min(lines())
@@ -2125,6 +2142,19 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                             (lo, line_number)
                         };
                         if r_hi.saturating_sub(r_lo) >= 1024 {
+                            let deadline = if !tm.is_null() && *tm != 0 {
+                                let now_ns = crate::os_time::reovim_os_hrtime();
+                                let limit_ns = *tm;
+                                if limit_ns <= now_ns {
+                                    break 'lines;
+                                }
+                                Some(
+                                    std::time::Instant::now()
+                                        + std::time::Duration::from_nanos(limit_ns - now_ns),
+                                )
+                            } else {
+                                None
+                            };
                             let ml = crate::host_tables::memline();
                             match crate::storage::parallel_search::find_first_matching_line(
                                 buf,
@@ -2135,6 +2165,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 ml,
                                 regex.got_int(),
                                 Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
+                                deadline,
                             ) {
                                 crate::storage::parallel_search::ScanOutcome::Done(Some(hit)) => {
                                     line_number = hit;
@@ -2148,6 +2179,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 }
                                 crate::storage::parallel_search::ScanOutcome::Fallback => {
                                     parallel_pat = None;
+                                    allow_filter_parallel = false;
                                 }
                             }
                         }

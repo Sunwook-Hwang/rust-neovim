@@ -1,0 +1,13 @@
+[package]
+name = "rvim-pty-helper"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "rvim-pty-helper"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+reovim-base = { path = "../base" }

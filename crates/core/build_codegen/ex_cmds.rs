@@ -1,6 +1,6 @@
-//! Pure-Rust replacement for `upstream/neovim/src/gen/gen_ex_cmds.lua`.
+//! Pure-Rust replacement for Neovim's `gen_ex_cmds.lua`.
 //!
-//! Parses `upstream/neovim/src/nvim/ex_cmds.lua` directly to produce
+//! Parses `spec/ex_cmds.lua` directly to produce
 //! `CMDNAMES`, `CMDIDXS1`, `CMDIDXS2`, and `COMMAND_COUNT` in `OUT_DIR/ex_cmds_defs.rs`.
 
 use std::{
@@ -67,7 +67,7 @@ fn eval_flag_expr(val: &LuaValue, flags: &BTreeMap<String, u32>) -> u32 {
     }
 }
 
-/// Parses `upstream/neovim/src/nvim/ex_cmds.lua` and computes the exact
+/// Parses `spec/ex_cmds.lua` and computes the exact
 /// `cmdnames[]`, `cmdidxs1[26]`, and `cmdidxs2[26][26]` tables.
 pub fn parse_ex_cmds_lua(src: &str) -> ExCmdsTable {
     let cmds_marker = "M.cmds = ";

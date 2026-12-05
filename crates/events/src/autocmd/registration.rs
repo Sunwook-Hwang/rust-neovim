@@ -18,10 +18,29 @@ use std::sync::OnceLock;
 pub(super) static REGEX_COMPILES: AtomicU64 = AtomicU64::new(0);
 pub(super) static REGEX_EXECS: AtomicU64 = AtomicU64::new(0);
 
-type InternedRegex = (Box<[u8]>, *mut c_void, i8);
+const INTERNED_REGEX_MAX: usize = 512;
+
+struct InternedRegexEntry {
+    pat: Box<[u8]>,
+    compile_opts: (i32, bool),
+    prog: *mut c_void,
+    allow_dirs: i8,
+    refs: u32,
+    last_used: u64,
+}
 
 thread_local! {
-    static INTERNED_REGEX: RefCell<Vec<InternedRegex>> = const { RefCell::new(Vec::new()) };
+    static INTERNED_REGEX: RefCell<Vec<InternedRegexEntry>> = const { RefCell::new(Vec::new()) };
+    static INTERNED_REGEX_TICK: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
+
+#[inline]
+fn next_intern_tick() -> u64 {
+    INTERNED_REGEX_TICK.with(|t| {
+        let next = t.get().wrapping_add(1);
+        t.set(next);
+        next
+    })
 }
 
 #[inline(never)]
@@ -29,13 +48,27 @@ pub(super) unsafe fn intern_or_compile_regex(
     text: *const u8,
     length: usize,
 ) -> Option<(*mut c_void, i8)> {
-    let pat_slice = unsafe { core::slice::from_raw_parts(text, length) };
+    // SAFETY: Caller guarantees `text..text+length` is valid and runs on the main editor thread.
+    let (pat_slice, compile_opts) = unsafe {
+        let pat_slice = core::slice::from_raw_parts(text, length);
+        let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
+        (pat_slice, compile_opts)
+    };
     if let Some(hit) = INTERNED_REGEX.with(|c| {
-        let cache = c.borrow();
+        let mut cache = c.borrow_mut();
         cache
-            .binary_search_by(|e| e.0.as_ref().cmp(pat_slice))
+            .binary_search_by(|e| {
+                e.pat
+                    .as_ref()
+                    .cmp(pat_slice)
+                    .then_with(|| e.compile_opts.cmp(&compile_opts))
+            })
             .ok()
-            .map(|i| (cache[i].1, cache[i].2))
+            .map(|i| {
+                cache[i].refs = cache[i].refs.saturating_add(1);
+                cache[i].last_used = next_intern_tick();
+                (cache[i].prog, cache[i].allow_dirs)
+            })
     }) {
         return Some(hit);
     }
@@ -61,20 +94,63 @@ pub(super) unsafe fn intern_or_compile_regex(
         return None;
     }
     REGEX_COMPILES.fetch_add(1, Ordering::Relaxed);
+    let evicted = INTERNED_REGEX.with(|c| {
+        let mut cache = c.borrow_mut();
+        let mut evicted_prog = ptr::null_mut();
+        if cache.len() >= INTERNED_REGEX_MAX
+            && let Some((evict_idx, _)) = cache
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.refs == 0)
+                .min_by_key(|(_, e)| e.last_used)
+        {
+            evicted_prog = cache.remove(evict_idx).prog;
+        }
+        if let Err(idx) = cache.binary_search_by(|e| {
+            e.pat
+                .as_ref()
+                .cmp(pat_slice)
+                .then_with(|| e.compile_opts.cmp(&compile_opts))
+        }) {
+            cache.insert(
+                idx,
+                InternedRegexEntry {
+                    pat: pat_slice.into(),
+                    compile_opts,
+                    prog,
+                    allow_dirs,
+                    refs: 1,
+                    last_used: next_intern_tick(),
+                },
+            );
+        }
+        evicted_prog
+    });
+    if !evicted.is_null() {
+        // SAFETY: `evicted` had `refs == 0` and was removed from `INTERNED_REGEX`.
+        unsafe { super::retired::vim_regfree(evicted.cast()) };
+    }
+    Some((prog, allow_dirs))
+}
+
+pub(super) fn release_interned_regex(prog: *mut c_void) {
+    if prog.is_null() {
+        return;
+    }
     INTERNED_REGEX.with(|c| {
         let mut cache = c.borrow_mut();
-        if let Err(idx) = cache.binary_search_by(|e| e.0.as_ref().cmp(pat_slice)) {
-            cache.insert(idx, (pat_slice.into(), prog, allow_dirs));
+        if let Some(entry) = cache.iter_mut().find(|e| e.prog == prog) {
+            entry.refs = entry.refs.saturating_sub(1);
         }
     });
-    Some((prog, allow_dirs))
 }
 
 pub(super) unsafe fn free_interned_regexes() {
     INTERNED_REGEX.with(|c| {
-        for (_, prog, _) in c.borrow_mut().drain(..) {
-            if !prog.is_null() {
-                unsafe { super::retired::vim_regfree(prog.cast()) };
+        for entry in c.borrow_mut().drain(..) {
+            if !entry.prog.is_null() {
+                // SAFETY: All autocmd patterns are torn down before process exit cleanup.
+                unsafe { super::retired::vim_regfree(entry.prog.cast()) };
             }
         }
     });

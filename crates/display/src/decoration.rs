@@ -393,6 +393,32 @@ pub unsafe fn has_active_line_or_range_provider() -> bool {
     }
 }
 
+/// Returns `true` if any native or Lua `_on_conceal_line` decoration provider is enabled.
+///
+/// # Safety
+/// Must be called on Neovim's main thread while `DECOR_PROVIDERS` is not being mutated.
+pub unsafe fn has_active_conceal_line_provider() -> bool {
+    if crate::decoration_provider::has_native_on_conceal_line() {
+        return true;
+    }
+    // SAFETY: `DECOR_PROVIDERS` is main-thread-only static storage whose first `size` entries
+    // are initialized `Provider` structs.
+    unsafe {
+        let v = &raw const crate::decoration_provider::DECOR_PROVIDERS;
+        let len = (*v).size;
+        let items = (*v).items;
+        let mut i = 0;
+        while i < len {
+            let p = items.add(i);
+            if (*p).state != DISABLED && (*p).conceal != LUA_NOREF {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
 /// # Safety
 /// Window and host point to live native editor storage.
 pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void, row: i32) {

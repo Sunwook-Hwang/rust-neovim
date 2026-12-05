@@ -1112,10 +1112,20 @@ unsafe fn try_load_embedded_stdlib(state: *mut State, path_bytes: &[u8]) -> bool
             return false;
         };
         let entry = &embedded_stdlib::EMBEDDED_STDLIB[idx];
-        let Ok(meta) = std::fs::metadata(path_str) else {
+        // v0.4.1 #21: Read disk file and verify exact length + FNV-1a 64-bit hash so both
+        // same-length local edits and unreadable (chmod 0000) files fall back to standard loadfile.
+        let Ok(disk_bytes) = std::fs::read(path_str) else {
             return false;
         };
-        if meta.len() as usize != entry.src_len {
+        if disk_bytes.len() != entry.src_len {
+            return false;
+        }
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for &b in &disk_bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        if h != entry.src_hash {
             return false;
         }
         let mut chunk_name = Vec::with_capacity(path_bytes.len() + 2);

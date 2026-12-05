@@ -1,4 +1,4 @@
-// Rust port of libmpack Lua binding (`upstream/neovim/src/mpack/lmpack.c`).
+// Rust port of libmpack Lua binding (`neovim/src/mpack/lmpack.c`).
 //
 // Copyright (c) 2016 Thiago de Arruda
 //
@@ -23,7 +23,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 // OTHER DEALINGS IN THE SOFTWARE.
 
-//! LuaJIT `vim.mpack` binding (`luaopen_mpack`), replacing `upstream/neovim/src/mpack/lmpack.c`.
+//! LuaJIT `vim.mpack` binding (`luaopen_mpack`), replacing `neovim/src/mpack/lmpack.c`.
 
 use super::{
     MPACK_EOF, MPACK_ERROR, MPACK_MAX_OBJECT_DEPTH, MPACK_NOMEM, MPACK_OK, MPACK_RPC_NOTIFICATION,

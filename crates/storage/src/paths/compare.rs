@@ -21,28 +21,58 @@ pub unsafe fn ignore_case() -> bool {
     unsafe { *(crate::upcalls::reovim_upcall_l2_path_option_var(0).cast::<i32>()) != 0 }
 }
 
-pub unsafe extern "C" fn reovim_path_compare(
+#[inline]
+pub(super) unsafe fn path_compare_inline(
     a: *const u8,
     b: *const u8,
     max: i32,
     flags: u32,
+    ic: bool,
 ) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated path strings.
     unsafe {
-        let arabic = crate::upcalls::reovim_upcall_l2_path_arabic_shaping();
-        let cluster =
-            |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, arabic) as usize;
-        let slash = |c| c == 47 || (flags & BACKSLASH != 0 && c == 92);
-        let fold = |c| {
-            if ignore_case() {
-                crate::upcalls::reovim_upcall_l2_path_mb_toupper(c)
-            } else {
-                c
-            }
-        };
+        let slash = |c: i32| c == 47 || (flags & BACKSLASH != 0 && c == 92);
         let limit = if max < 0 { usize::MAX } else { max as usize };
         let (mut i, mut j) = (0, 0);
+        let mut arabic: Option<bool> = None;
         while i < limit && j < limit {
             let (left, right) = (a.add(i), b.add(j));
+            let (ba, bb) = (*left, *right);
+            if ba < 0x80 && bb < 0x80 {
+                if ba != 0 && bb != 0 && *left.add(1) < 0x80 && *right.add(1) < 0x80 {
+                    if ba != bb && !(slash(ba as i32) && slash(bb as i32)) {
+                        let fa = if ic { ba.to_ascii_uppercase() } else { ba } as i32;
+                        let fb = if ic { bb.to_ascii_uppercase() } else { bb } as i32;
+                        let diff = fa - fb;
+                        if diff != 0 {
+                            if separator(ba as i32, flags, false) {
+                                return -1;
+                            }
+                            if separator(bb as i32, flags, false) {
+                                return 1;
+                            }
+                            return diff;
+                        }
+                    }
+                    i += 1;
+                    j += 1;
+                    continue;
+                }
+                if ba == 0 && bb == 0 {
+                    return 0;
+                }
+            }
+            let ar = *arabic
+                .get_or_insert_with(|| crate::upcalls::reovim_upcall_l2_path_arabic_shaping());
+            let cluster =
+                |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, ar) as usize;
+            let fold = |c| {
+                if ic {
+                    crate::upcalls::reovim_upcall_l2_path_mb_toupper(c)
+                } else {
+                    c
+                }
+            };
             let (c, d) = (reovim_utf_ptr2char(left), reovim_utf_ptr2char(right));
             if c == 0 || d == 0 {
                 if c == d {
@@ -79,6 +109,16 @@ pub unsafe extern "C" fn reovim_path_compare(
         }
         0
     }
+}
+
+pub unsafe extern "C" fn reovim_path_compare(
+    a: *const u8,
+    b: *const u8,
+    max: i32,
+    flags: u32,
+) -> i32 {
+    // SAFETY: Caller passes valid NUL-terminated path strings.
+    unsafe { path_compare_inline(a, b, max, flags, ignore_case()) }
 }
 
 pub unsafe extern "C" fn reovim_path_compare_slots(

@@ -11,6 +11,102 @@ pub fn dump_write_copy_stats() {
     }
 }
 
+#[cfg(unix)]
+struct CowTempFile {
+    path: std::ffi::CString,
+    armed: bool,
+}
+
+#[cfg(unix)]
+impl CowTempFile {
+    fn new(path: std::ffi::CString) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn as_ptr(&self) -> *mut u8 {
+        self.path.as_ptr().cast_mut().cast()
+    }
+
+    fn as_path(&self) -> &std::path::Path {
+        use std::os::unix::ffi::OsStrExt;
+        std::path::Path::new(std::ffi::OsStr::from_bytes(self.path.as_bytes()))
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for CowTempFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(self.as_path());
+        }
+    }
+}
+
+/// Opens a private CoW temporary file in `dir` with `O_CREAT | O_EXCL | O_NOFOLLOW` (`0600`)
+/// and a unique random suffix, returning `(CowTempFile, raw_fd)`.
+#[cfg(unix)]
+fn open_cow_temp_exclusive(dir: &std::path::Path) -> Option<(CowTempFile, i32)> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::IntoRawFd;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(target_os = "macos")]
+    const O_NOFOLLOW_FLAG: i32 = 0x0100;
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86")))]
+    const O_NOFOLLOW_FLAG: i32 = 0x20000;
+    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+    const O_NOFOLLOW_FLAG: i32 = 0x10000;
+    #[cfg(not(any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "aarch64",
+                target_arch = "arm"
+            )
+        )
+    )))]
+    const O_NOFOLLOW_FLAG: i32 = 0;
+
+    static COW_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+    let pid = std::process::id();
+    for _ in 0..32 {
+        let seq = COW_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let name = format!(".rvim_cow.{pid}.{seq}.{nanos:x}.tmp");
+        let candidate = if dir.as_os_str().is_empty() {
+            std::path::PathBuf::from(&name)
+        } else {
+            dir.join(&name)
+        };
+        let Ok(cs) = std::ffi::CString::new(candidate.as_os_str().as_bytes()) else {
+            return None;
+        };
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true).mode(0o600);
+        if O_NOFOLLOW_FLAG != 0 {
+            opts.custom_flags(O_NOFOLLOW_FLAG);
+        }
+        match opts.open(&candidate) {
+            Ok(file) => return Some((CowTempFile::new(cs), file.into_raw_fd())),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 #[repr(C)]
 struct WriteBuffer {
     fd: i32,
@@ -950,17 +1046,19 @@ unsafe fn write_error_argument(
         *error = reovim_bufwrite_set_err_arg(message, argument);
     }
 }
+#[allow(clippy::too_many_arguments)]
 unsafe fn restore_write_backup(
     h: &WindowHost,
     backup: *mut u8,
     copy: bool,
     destination: *mut u8,
     filename: *mut u8,
+    is_cow_temp: bool,
     new_file: bool,
     end: &mut i32,
 ) {
     unsafe {
-        if !backup.is_null() && destination == filename {
+        if !backup.is_null() && (destination == filename || is_cow_temp) {
             if copy {
                 if !h.file_exists(filename) {
                     eval_retired::vim_rename(backup, filename);
@@ -975,7 +1073,7 @@ unsafe fn restore_write_backup(
         if !new_file && !h.file_exists(filename) {
             *end = 0;
         }
-        if destination != filename {
+        if !is_cow_temp && destination != filename {
             crate::allocation::xfree(destination.cast());
         }
     }
@@ -1268,6 +1366,7 @@ unsafe fn buf_write(
                         backup_copy,
                         destination,
                         filename,
+                        false,
                         new_file,
                         &mut end,
                     );
@@ -1276,7 +1375,7 @@ unsafe fn buf_write(
             }
             destination = filename;
             #[cfg(unix)]
-            let mut cow_temp_cstr: Option<std::ffi::CString> = None;
+            let mut cow_temp: Option<CowTempFile> = None;
             #[cfg(unix)]
             let mut cow_copy_back = false;
             #[cfg(unix)]
@@ -1340,6 +1439,7 @@ unsafe fn buf_write(
                             backup_copy,
                             destination,
                             filename,
+                            false,
                             new_file,
                             &mut end,
                         );
@@ -1365,6 +1465,7 @@ unsafe fn buf_write(
                         backup_copy,
                         destination,
                         filename,
+                        false,
                         new_file,
                         &mut end,
                     );
@@ -1387,30 +1488,50 @@ unsafe fn buf_write(
                     state.fd = -1;
                 } else {
                     #[cfg(unix)]
+                    let mut cow_preopened_fd: Option<i32> = None;
+                    #[cfg(unix)]
                     if !append
                         && destination == filename
-                        && cow_temp_cstr.is_none()
+                        && cow_temp.is_none()
                         && reovim_storage::large_file::is_same_backing_file(buffer, destination)
                     {
                         use std::os::unix::ffi::OsStrExt;
                         use std::os::unix::fs::MetadataExt;
-                        let dst_bytes = CStr::from_ptr(destination.cast()).to_bytes();
-                        let dst_path = std::path::Path::new(std::ffi::OsStr::from_bytes(dst_bytes));
-                        if let Ok(sym_meta) = std::fs::symlink_metadata(dst_path) {
-                            cow_copy_back =
-                                sym_meta.file_type().is_symlink() || sym_meta.nlink() > 1;
-                        }
-                        if let Ok(meta) = std::fs::metadata(dst_path) {
-                            cow_orig_mode = Some(meta.mode() & 0o7777);
-                        }
-                        let mut tmp_bytes = Vec::with_capacity(dst_bytes.len() + 24);
-                        tmp_bytes.extend_from_slice(dst_bytes);
-                        tmp_bytes.extend_from_slice(
-                            format!(".rvim_cow.{}", std::process::id()).as_bytes(),
-                        );
-                        if let Ok(cs) = std::ffi::CString::new(tmp_bytes) {
-                            destination = cs.as_ptr().cast_mut().cast();
-                            cow_temp_cstr = Some(cs);
+                        // Verify the target path is writable via `access(W_OK)` without opening
+                        // `O_WRONLY`, so read-only files (e.g. 0444 with `cpo+=W`) still fail with
+                        // E212 instead of being bypassed via sibling rename.
+                        if reovim_base::libc_ext::access(destination.cast(), 2) == 0 {
+                            let dst_bytes = CStr::from_ptr(destination.cast()).to_bytes();
+                            let dst_path =
+                                std::path::Path::new(std::ffi::OsStr::from_bytes(dst_bytes));
+                            if let Ok(sym_meta) = std::fs::symlink_metadata(dst_path) {
+                                cow_copy_back = backup_copy
+                                    || (backup_options & super::BACKUPCOPY_YES != 0)
+                                    || sym_meta.file_type().is_symlink()
+                                    || sym_meta.nlink() > 1;
+                            }
+                            if let Ok(meta) = std::fs::metadata(dst_path) {
+                                let mut orig_mode = meta.mode() & 0o7777;
+                                if made_writable {
+                                    orig_mode &= !0o200;
+                                }
+                                cow_orig_mode = Some(orig_mode);
+                            }
+                            let sibling_dir = dst_path
+                                .parent()
+                                .unwrap_or_else(|| std::path::Path::new(""));
+                            if let Some((tmp, fd)) = open_cow_temp_exclusive(sibling_dir) {
+                                destination = tmp.as_ptr();
+                                cow_temp = Some(tmp);
+                                cow_preopened_fd = Some(fd);
+                            } else if let Some((tmp, fd)) =
+                                open_cow_temp_exclusive(&std::env::temp_dir())
+                            {
+                                destination = tmp.as_ptr();
+                                cow_temp = Some(tmp);
+                                cow_copy_back = true;
+                                cow_preopened_fd = Some(fd);
+                            }
                         }
                     }
                     let open_flags = super::WRITE_OPEN_BASE
@@ -1420,17 +1541,24 @@ unsafe fn buf_write(
                         } else {
                             super::WRITE_OPEN_CREATE | super::WRITE_OPEN_TRUNCATE
                         };
-                    let mode = if cow_temp_cstr.is_some() {
-                        // Create CoW temp file private (0o600) to avoid TOCTOU exposure before
-                        // restoring exact original st_mode prior to rename.
-                        0o600
-                    } else if permissions < 0 {
+                    let mode = if permissions < 0 {
                         0o666
                     } else {
                         permissions & 0o777
                     };
                     loop {
-                        descriptor = h.open_file(destination, open_flags, mode);
+                        #[cfg(unix)]
+                        {
+                            descriptor = if let Some(fd) = cow_preopened_fd.take() {
+                                fd
+                            } else {
+                                h.open_file(destination, open_flags, mode)
+                            };
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            descriptor = h.open_file(destination, open_flags, mode);
+                        }
                         if descriptor >= 0 {
                             break;
                         }
@@ -1507,6 +1635,10 @@ unsafe fn buf_write(
                             backup_copy,
                             destination,
                             filename,
+                            #[cfg(unix)]
+                            cow_temp.is_some(),
+                            #[cfg(not(unix))]
+                            false,
                             new_file,
                             &mut end,
                         );
@@ -1516,7 +1648,7 @@ unsafe fn buf_write(
                 }
                 write_error(h, error_ptr, None);
                 state.buffer = bytes;
-                characters = 0i32;
+                characters = 0i64;
                 let forced_binary = if args.is_null() {
                     0
                 } else {
@@ -1537,7 +1669,7 @@ unsafe fn buf_write(
                         if buf_write_bytes(h, ptr::addr_of_mut!(state).cast()) == 0 {
                             end = 0;
                         } else {
-                            characters = characters.wrapping_add(state.len);
+                            characters = characters.wrapping_add(i64::from(state.len));
                         }
                     }
                 }
@@ -1563,43 +1695,61 @@ unsafe fn buf_write(
                     && write_flags == 0
                     && state.iconv as usize == usize::MAX
                     && state.fd >= 0
-                    && state.len == 0
                     && !mac
                     && start <= end
                     && reovim_storage::large_file::is_active(buffer)
                 {
-                    let omit_last_eol = (binary != 0
-                        || load::<i32>(buffer, super::BUFFER_FIXEOL) == 0)
-                        && ((binary != 0
-                            && end
-                                == load::<i32>(buffer, crate::value::window::BUFFER_NOEOL_LINE))
-                            || (end == load::<i32>(buffer, crate::value::window::BUF_LINES)
-                                && load::<i32>(buffer, crate::value::window::BUFFER_EOL) == 0));
-                    // Flush any dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore`
-                    // before streaming directly from its piece-table spans.
-                    reovim_storage::memline::sync_dirty_large_file_line(buffer);
-                    let want_dos = file_format == super::WRITE_EOL_DOS;
-                    match reovim_storage::large_file::stream_write_fd(
-                        buffer,
-                        state.fd,
-                        start,
-                        end,
-                        want_dos,
-                        omit_last_eol,
-                    ) {
-                        Some(Ok(written_bytes)) => {
-                            characters = characters.wrapping_add(written_bytes as i32);
-                            line = end + 1;
-                            if omit_last_eol {
-                                no_eol = true;
-                            }
-                            true
-                        }
-                        Some(Err(())) => {
+                    // Flush any buffered header bytes (e.g. BOM) before streaming directly to `fd`.
+                    let mut flush_ok = true;
+                    if state.len > 0 {
+                        let remaining = state.len;
+                        if buf_write_bytes(h, ptr::addr_of_mut!(state).cast()) == 0 {
                             end = 0;
-                            true
+                            flush_ok = false;
+                        } else {
+                            characters = characters.wrapping_add(i64::from(remaining - state.len));
+                            flush_ok = state.len == 0;
                         }
-                        None => false,
+                    }
+                    if !flush_ok {
+                        end == 0
+                    } else {
+                        let omit_last_eol = (binary != 0
+                            || load::<i32>(buffer, super::BUFFER_FIXEOL) == 0)
+                            && ((binary != 0
+                                && end
+                                    == load::<i32>(
+                                        buffer,
+                                        crate::value::window::BUFFER_NOEOL_LINE,
+                                    ))
+                                || (end == load::<i32>(buffer, crate::value::window::BUF_LINES)
+                                    && load::<i32>(buffer, crate::value::window::BUFFER_EOL) == 0));
+                        // Flush any dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore`
+                        // before streaming directly from its piece-table spans.
+                        reovim_storage::memline::sync_dirty_large_file_line(buffer);
+                        let want_dos = file_format == super::WRITE_EOL_DOS;
+                        match reovim_storage::large_file::stream_write_fd(
+                            buffer,
+                            state.fd,
+                            start,
+                            end,
+                            want_dos,
+                            omit_last_eol,
+                        ) {
+                            Some(Ok(written_bytes)) => {
+                                characters = characters.wrapping_add(written_bytes as i64);
+                                line = end + 1;
+                                if omit_last_eol {
+                                    no_eol = true;
+                                }
+                                true
+                            }
+                            Some(Err(())) => {
+                                end = 0;
+                                true
+                            }
+                            None => false,
+                        }
                     }
                 } else {
                     false
@@ -1642,7 +1792,7 @@ unsafe fn buf_write(
                             end = 0;
                             break;
                         }
-                        characters = characters.wrapping_add(size - state.len);
+                        characters = characters.wrapping_add(i64::from(size - state.len));
                         output = bytes.add(state.len as usize);
                         state.start_line = line;
                     }
@@ -1675,7 +1825,7 @@ unsafe fn buf_write(
                                     end = 0;
                                     break;
                                 }
-                                characters = characters.wrapping_add(size - state.len);
+                                characters = characters.wrapping_add(i64::from(size - state.len));
                                 output = bytes.add(state.len as usize);
                             }
                             *output = b'\n';
@@ -1688,7 +1838,7 @@ unsafe fn buf_write(
                             end = 0;
                             break;
                         }
-                        characters = characters.wrapping_add(size - state.len);
+                        characters = characters.wrapping_add(i64::from(size - state.len));
                         output = bytes.add(state.len as usize);
                         h.buffer_poll();
                         if *h.buffer_interrupt() {
@@ -1703,7 +1853,7 @@ unsafe fn buf_write(
                     if buf_write_bytes(h, ptr::addr_of_mut!(state).cast()) == 0 {
                         end = 0;
                     }
-                    characters = characters.wrapping_add(remaining - state.len);
+                    characters = characters.wrapping_add(i64::from(remaining - state.len));
                 }
                 if end != 0 && state.len > 0 {
                     state.conversion_error = 1;
@@ -1772,14 +1922,17 @@ unsafe fn buf_write(
                 if permissions >= 0 {
                     h.set_permissions(destination, permissions);
                 }
-                if !backup_copy {
+                #[cfg(unix)]
+                let has_cow_temp = cow_temp.is_some();
+                #[cfg(not(unix))]
+                let has_cow_temp = false;
+                if !backup_copy && !has_cow_temp {
                     h.set_file_acl(destination, acl);
                 }
                 #[cfg(unix)]
-                if let Some(ref tmp_cs) = cow_temp_cstr {
+                if let Some(mut tmp) = cow_temp.take() {
                     use std::os::unix::ffi::OsStrExt;
-                    let tmp_path =
-                        std::path::Path::new(std::ffi::OsStr::from_bytes(tmp_cs.as_bytes()));
+                    let tmp_path = tmp.as_path().to_path_buf();
                     let dst_path = std::path::Path::new(std::ffi::OsStr::from_bytes(
                         CStr::from_ptr(filename.cast()).to_bytes(),
                     ));
@@ -1788,9 +1941,9 @@ unsafe fn buf_write(
                             // Preserve symlink or hardlink (nlink > 1) by isolating the backing
                             // file fd first and copying temp contents back into the existing inode.
                             let copy_ok =
-                                reovim_storage::large_file::isolate_backing_file(buffer, tmp_path)
+                                reovim_storage::large_file::isolate_backing_file(buffer, &tmp_path)
                                     && (|| -> std::io::Result<()> {
-                                        let mut src = std::fs::File::open(tmp_path)?;
+                                        let mut src = std::fs::File::open(&tmp_path)?;
                                         let mut dst = std::fs::OpenOptions::new()
                                             .write(true)
                                             .truncate(true)
@@ -1799,25 +1952,40 @@ unsafe fn buf_write(
                                         Ok(())
                                     })()
                                     .is_ok();
-                            let _ = std::fs::remove_file(tmp_path);
-                            if !copy_ok {
+                            if copy_ok {
+                                if made_writable && let Some(orig_mode) = cow_orig_mode {
+                                    use std::os::unix::fs::PermissionsExt;
+                                    let _ = std::fs::set_permissions(
+                                        dst_path,
+                                        std::fs::Permissions::from_mode(orig_mode),
+                                    );
+                                }
+                                if !backup_copy {
+                                    h.set_file_acl(filename, acl);
+                                }
+                            } else {
+                                // Never delete `tmp_path` if copy-back fails mid-write (e.g. ENOSPC)
+                                // so the user's written data stays recoverable on disk.
+                                tmp.disarm();
                                 end = 0;
                             }
                         } else {
                             if let Some(orig_mode) = cow_orig_mode {
                                 use std::os::unix::fs::PermissionsExt;
                                 let _ = std::fs::set_permissions(
-                                    tmp_path,
+                                    &tmp_path,
                                     std::fs::Permissions::from_mode(orig_mode),
                                 );
                             }
-                            if std::fs::rename(tmp_path, dst_path).is_err() {
-                                let _ = std::fs::remove_file(tmp_path);
+                            if std::fs::rename(&tmp_path, dst_path).is_ok() {
+                                tmp.disarm();
+                                if !backup_copy {
+                                    h.set_file_acl(filename, acl);
+                                }
+                            } else {
                                 end = 0;
                             }
                         }
-                    } else {
-                        let _ = std::fs::remove_file(tmp_path);
                     }
                 } else if destination != filename {
                     if end != 0 && h.write_character_convert(encoding, destination, filename) == 0 {

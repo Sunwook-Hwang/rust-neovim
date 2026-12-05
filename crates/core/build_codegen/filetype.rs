@@ -1,4 +1,4 @@
-//! Pure-Rust build-time code generator for `upstream/neovim/runtime/lua/vim/filetype.lua`.
+//! Pure-Rust build-time code generator for `runtime/lua/vim/filetype.lua`.
 //!
 //! Extracts the `extension`, `filename`, and `pattern` tables bounded by
 //! `-- BEGIN {EXTENSION,FILENAME,PATTERN}` / `-- END {EXTENSION,FILENAME,PATTERN}` markers
@@ -51,7 +51,7 @@ pub struct FiletypeTableStats {
     pub pattern_neg: usize,
 }
 
-/// Parses `upstream/neovim/runtime/lua/vim/filetype.lua` and generates static Rust
+/// Parses `runtime/lua/vim/filetype.lua` and generates static Rust
 /// filetype lookup tables.
 pub fn generate_filetype_tables(filetype_lua_src: &str) -> String {
     let (out, _stats) = generate_filetype_tables_with_stats(filetype_lua_src);
@@ -90,7 +90,7 @@ pub fn generate_filetype_tables_with_stats(filetype_lua_src: &str) -> (String, F
 
     let mut out = String::with_capacity(256 * 1024);
     out.push_str(
-        "// @generated from upstream/neovim/runtime/lua/vim/filetype.lua by build_codegen/filetype.rs\n",
+        "// @generated from runtime/lua/vim/filetype.lua by build_codegen/filetype.rs\n",
     );
     out.push_str("// Do not edit manually.\n\n");
     out.push_str(

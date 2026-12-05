@@ -580,11 +580,22 @@ function STHighlighter:process_response(response, client, request_id, version, i
 
   local current_result = state.current_result
   local version_changed = version ~= current_result.version
+  local legend = client.server_capabilities
+    and client.server_capabilities.semanticTokensProvider
+    and client.server_capabilities.semanticTokensProvider.legend
 
   if
     not is_range_request
     and (version_changed or not current_result.highlights)
+    and legend
     and can_fast_apply_tokens(self.bufnr)
+    and rvim_st.validate_semantic_tokens
+    and rvim_st.validate_semantic_tokens(
+      tokens,
+      legend.tokenTypes,
+      legend.tokenModifiers,
+      client.offset_encoding or 'utf-16'
+    )
   then
     state.has_full_result = true
     active_request.request_id = nil
@@ -775,6 +786,7 @@ function STHighlighter:on_win(topline, botline)
             end
           end
           if not fast_ok then
+            api.nvim_buf_clear_namespace(self.bufnr, state.namespace, 0, -1)
             current_result.fast_pending = false
             current_result.fast_marked_lines = nil
             if client and current_result.tokens then
@@ -789,6 +801,7 @@ function STHighlighter:on_win(topline, botline)
           end
         else
           -- Fallback to Lua path (e.g. LspTokenUpdate registered after response, or API wrapped).
+          api.nvim_buf_clear_namespace(self.bufnr, state.namespace, 0, -1)
           current_result.fast_pending = false
           current_result.fast_marked_lines = nil
           if client and current_result.tokens then
@@ -1059,6 +1072,14 @@ function M.get_at_pos(bufnr, row, col)
           client.active_request,
           {}
         )
+        local marked_lines = client.current_result.fast_marked_lines
+        if marked_lines then
+          for _, tok in ipairs(highlights) do
+            if marked_lines[tok.line] then
+              tok.marked = true
+            end
+          end
+        end
         client.current_result.highlights = highlights
       end
     end

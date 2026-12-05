@@ -21,7 +21,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 // IN THE SOFTWARE.
 
-//! Safe Rust terminfo trie driver (port of `upstream/neovim/src/nvim/tui/termkey/driver-ti.c`).
+//! Safe Rust terminfo trie driver (port of `neovim/src/nvim/tui/termkey/driver-ti.c`).
 
 use super::{Key, KeyInfo, KeyKind, KeySym, MOD_SHIFT, RES_AGAIN, RES_EOF, RES_KEY, RES_NONE};
 use core::ffi::{CStr, c_void};
@@ -29,7 +29,7 @@ use core::ffi::{CStr, c_void};
 /// Terminfo string lookup hook callback (FFI edge matching `TermKey_Terminfo_Getstr_Hook`).
 pub(crate) type TerminfoHook = unsafe extern "C" fn(*const u8, *const u8, *mut c_void) -> *const u8;
 
-/// Mirror of C `TerminfoEntry` (`upstream/neovim/src/nvim/tui/terminfo_defs.h`).
+/// Mirror of C `TerminfoEntry` (`neovim/src/nvim/tui/terminfo_defs.h`).
 const K_TERM_COUNT: usize = 49;
 const K_TERM_KEY_COUNT: usize = 16;
 const K_TERMINFO_FUNC_KEY_MAX: usize = 63;

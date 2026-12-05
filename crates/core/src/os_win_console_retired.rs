@@ -1,4 +1,4 @@
-//! Retired C entry points for `upstream/neovim/src/nvim/os/os_win_console.c`.
+//! Retired C entry points for `neovim/src/nvim/os/os_win_console.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::imp::{

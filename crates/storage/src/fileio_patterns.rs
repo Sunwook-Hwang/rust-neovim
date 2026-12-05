@@ -227,9 +227,13 @@ impl PatternHost {
         unsafe {
             let tail = reovim_upcall_l2_pat_tail(short);
             let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
+            let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
             FILEPAT_CACHE.with(|cell| {
                 let mut cache = cell.borrow_mut();
-                let pos = match cache.iter().position(|e| e.key == key) {
+                let pos = match cache
+                    .iter()
+                    .position(|e| e.key == key && e.compile_opts == compile_opts)
+                {
                     Some(pos) => pos,
                     None => {
                         if cache.len() >= FILEPAT_CACHE_SLOTS {
@@ -238,6 +242,7 @@ impl PatternHost {
                         }
                         cache.push(FilePatList {
                             key: key.to_vec(),
+                            compile_opts,
                             progs: Vec::new(),
                             pending: 0,
                             failed: false,
@@ -304,6 +309,7 @@ impl PatternHost {
 /// `progs`, and `failed` marks that part as malformed, so it and later parts are never cached.
 struct FilePatList {
     key: Vec<u8>,
+    compile_opts: (i32, bool),
     progs: Vec<(*mut c_void, i32)>,
     pending: usize,
     failed: bool,

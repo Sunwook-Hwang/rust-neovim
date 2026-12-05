@@ -263,7 +263,9 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *cons
         n = n.max(1);
         if crate::large_file::is_active(b) {
             if (*l).number != n {
-                reovim_ml_flush(b, false, h);
+                if (*l).flags & (2 | 16) != 0 {
+                    reovim_ml_flush(b, false, h);
+                }
                 let Some((ptr, len_with_nul)) = crate::large_file::get_line(b, n) else {
                     return error_line(b, n, h);
                 };
@@ -623,8 +625,9 @@ pub unsafe extern "C-unwind" fn reovim_ml_lineadd(b: *mut c_void, count: i32, ho
         }
     }
 }
-/// Syncs a dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore` without freeing
-/// the cached pointer, so `large_file::stream_write_fd` observes the latest edit.
+/// Flushes a dirty cached current line (`ML_LINE_DIRTY`) into `LargeFileStore` and releases
+/// the cached line buffer (matching `reovim_ml_flush` invariants) so `large_file::stream_write_fd`
+/// observes the latest edit without leaking `(*l).text`.
 ///
 /// # Safety
 /// `b` must be a live main-thread `buf_T *`.
@@ -648,8 +651,14 @@ pub unsafe fn sync_dirty_large_file_line(b: *mut c_void) {
         };
         let bytes = core::slice::from_raw_parts((*l).text, len);
         let _ = crate::large_file::replace_line(b, (*l).number, bytes);
-        (*l).flags = ((*l).flags | 4 | 8) & !2;
+        (*l).flags |= 4 | 8;
         (*l).chunk_count = -1;
+        if (*l).flags & (2 | 16) != 0 {
+            reovim_base::allocation::xfree((*l).text.cast());
+        }
+        (*l).flags &= !(2 | 16);
+        (*l).byte_offset = 0;
+        (*l).number = 0;
     }
 }
 

@@ -660,8 +660,8 @@ pub(crate) unsafe extern "C" fn reovim_write_quoted_name(
 ) {
     unsafe { add_quoted_fname(super::IO_BUFFER, size, buffer, name) }
 }
-pub(crate) unsafe extern "C" fn reovim_write_message_counts(space: bool, lines: i32, chars: i32) {
-    unsafe { msg_add_lines(i32::from(space), lines, i64::from(chars)) }
+pub(crate) unsafe extern "C" fn reovim_write_message_counts(space: bool, lines: i32, chars: i64) {
+    unsafe { msg_add_lines(i32::from(space), lines, chars) }
 }
 pub(crate) unsafe extern "C" fn reovim_write_store_file_info(
     buffer: *mut c_void,

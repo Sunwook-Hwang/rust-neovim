@@ -37,6 +37,8 @@ unsafe extern "C" {
     pub fn fseeko(stream: *mut c_void, offset: i64, whence: i32) -> i32;
     pub fn fwrite(buf: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
     #[cfg(unix)]
+    pub fn access(path: *const c_char, amode: c_int) -> c_int;
+    #[cfg(unix)]
     pub fn getgid() -> u32;
     #[cfg(unix)]
     pub fn getuid() -> u32;

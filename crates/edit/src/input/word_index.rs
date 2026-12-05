@@ -12,12 +12,27 @@
 use core::ffi::c_void;
 use core::hash::{BuildHasher, Hasher};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock, mpsc};
 
-const OFF_B_FNUM: usize = 0;
-const OFF_B_CHANGEDTICK: usize = 224;
-const OFF_B_CHARTAB: usize = 5592;
 const MAX_CACHED_BUFFERS: usize = 64;
+const MAX_ENTRY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+/// Buffers with at least this many lines are indexed asynchronously on a background worker
+/// thread on first access so cold autocomplete never stalls the main thread (`WS-R2`).
+const BG_INDEX_MIN_LINES: i32 = 512;
+
+#[inline]
+fn chartab_hash(chartab: &[u64; 4]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &w in chartab {
+        for b in w.to_ne_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
 
 #[derive(Default)]
 struct FnvHasher(u64);
@@ -61,6 +76,9 @@ pub(crate) struct WordEntry {
     pub(crate) first_col: i32,
     pub(crate) last_lnum: i32,
     pub(crate) last_col: i32,
+    /// First column on `last_lnum` where this word appears (used for `fuzzy_collect && dir < 0`,
+    /// where upstream scans lines backwards but scans left-to-right within each line).
+    pub(crate) last_lnum_first_col: i32,
 }
 
 pub(crate) struct BufferWordIndex {
@@ -70,7 +88,6 @@ pub(crate) struct BufferWordIndex {
     line_count: i32,
     last_used: u64,
     has_non_ascii: bool,
-    has_combining: bool,
     /// NUL-terminated word bytes packed contiguously.
     pub(crate) arena: Vec<u8>,
     /// Unique words in ascending first-occurrence order.
@@ -80,6 +97,17 @@ pub(crate) struct BufferWordIndex {
 }
 
 impl BufferWordIndex {
+    #[inline]
+    fn approx_bytes(&self) -> usize {
+        let bucket_bytes: usize = self
+            .by_first_byte
+            .iter()
+            .map(|v| v.capacity() * core::mem::size_of::<u32>())
+            .sum();
+        self.arena.capacity()
+            + self.entries.capacity() * core::mem::size_of::<WordEntry>()
+            + bucket_bytes
+    }
     #[inline]
     pub(crate) fn word_bytes(&self, e: &WordEntry) -> &[u8] {
         let s = e.off as usize;
@@ -116,25 +144,264 @@ pub(crate) struct QueryHit {
     pub(crate) score: i32,
 }
 
+struct BgJob {
+    key: usize,
+    fnum: i32,
+    changedtick: i64,
+    chartab: [u64; 4],
+    line_count: i32,
+    /// NUL-terminated lines packed sequentially in 1-based line order (ASCII-only snapshot).
+    packed_lines: Vec<u8>,
+}
+
+static BG_READY: OnceLock<Mutex<Vec<(usize, BufferWordIndex)>>> = OnceLock::new();
+static BG_TX: OnceLock<mpsc::Sender<BgJob>> = OnceLock::new();
+
+fn bg_ready() -> &'static Mutex<Vec<(usize, BufferWordIndex)>> {
+    BG_READY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn bg_sender() -> &'static mpsc::Sender<BgJob> {
+    BG_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<BgJob>();
+        let _ = std::thread::Builder::new()
+            .name("rvi-word-index".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let idx = build_index_from_ascii_snapshot(job);
+                    if let Ok(mut guard) = bg_ready().lock() {
+                        guard.push(idx);
+                    }
+                }
+            });
+        tx
+    })
+}
+
+/// Pure-Rust, lock-free ASCII word indexer executed on the background worker thread (`WS-R2`).
+fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
+    let line_count = job.line_count;
+    let chartab = job.chartab;
+    let mut arena: Vec<u8> = Vec::with_capacity((line_count as usize * 8).clamp(256, 131_072));
+    let mut entries: Vec<WordEntry> = Vec::with_capacity((line_count as usize / 2).clamp(32, 4096));
+    let mut hash_buckets: HashMap<u64, u32, FnvBuildHasher> = HashMap::with_capacity_and_hasher(
+        (line_count as usize / 2).clamp(64, 4096),
+        FnvBuildHasher,
+    );
+    let mut next_in_bucket: Vec<u32> = Vec::with_capacity(entries.capacity());
+
+    let mut record_word = |word: &[u8], lnum: i32, col: i32| {
+        let h = fnv64(word);
+        let mut found_idx = u32::MAX;
+        if let Some(&head) = hash_buckets.get(&h) {
+            let mut cur = head;
+            while cur != u32::MAX {
+                let e = &entries[cur as usize];
+                if e.len as usize == word.len()
+                    && &arena[e.off as usize..e.off as usize + e.len as usize] == word
+                {
+                    found_idx = cur;
+                    break;
+                }
+                cur = next_in_bucket[cur as usize];
+            }
+        }
+        if found_idx != u32::MAX {
+            let e = &mut entries[found_idx as usize];
+            if lnum != e.last_lnum {
+                e.last_lnum = lnum;
+                e.last_lnum_first_col = col;
+            }
+            e.last_col = col;
+        } else {
+            let idx = entries.len() as u32;
+            let off = arena.len() as u32;
+            arena.extend_from_slice(word);
+            arena.push(0);
+            entries.push(WordEntry {
+                off,
+                len: word.len() as u32,
+                first_lnum: lnum,
+                first_col: col,
+                last_lnum: lnum,
+                last_col: col,
+                last_lnum_first_col: col,
+            });
+            let prev = hash_buckets.insert(h, idx).unwrap_or(u32::MAX);
+            next_in_bucket.push(prev);
+        }
+    };
+
+    for (lnum, line) in (1i32..).zip(job.packed_lines.split(|&b| b == 0)) {
+        if lnum > line_count {
+            break;
+        }
+        let line_len = line.len();
+        let mut i = 0usize;
+        while i < line_len {
+            if is_ascii_word(line[i], &chartab) {
+                let w_start = i;
+                i += 1;
+                while i < line_len && is_ascii_word(line[i], &chartab) {
+                    i += 1;
+                }
+                record_word(&line[w_start..i], lnum, w_start as i32);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    arena.shrink_to_fit();
+    entries.shrink_to_fit();
+
+    let mut by_first_byte: [Vec<u32>; 129] = core::array::from_fn(|_| Vec::new());
+    for (ei, e) in entries.iter().enumerate() {
+        let b0 = arena[e.off as usize];
+        let bucket = if b0 < 0x80 {
+            b0.to_ascii_lowercase() as usize
+        } else {
+            128
+        };
+        by_first_byte[bucket].push(ei as u32);
+    }
+
+    (
+        job.key,
+        BufferWordIndex {
+            fnum: job.fnum,
+            changedtick: job.changedtick,
+            chartab,
+            line_count,
+            last_used: 0,
+            has_non_ascii: false,
+            arena,
+            entries,
+            by_first_byte,
+        },
+    )
+}
+
+/// Fast main-thread read-only byte snapshot of an ASCII-only buffer for background indexing.
+/// Returns `None` if the buffer contains any non-ASCII byte (so caller uses main-thread `build_index`).
+unsafe fn snapshot_ascii_lines(
+    buf: *mut c_void,
+    line_count: i32,
+    ml: *const crate::storage::memline::Host,
+) -> Option<Vec<u8>> {
+    use crate::storage::memline::{self, DataBlock, MASK};
+    // SAFETY: Caller guarantees live main-thread `buf` and `ml`.
+    unsafe {
+        let l = memline::lines(buf, &*ml);
+        if (*l).file.is_null() {
+            return None;
+        }
+        memline::reovim_ml_flush(buf, false, ml);
+        let mut packed =
+            Vec::with_capacity((line_count as usize * 48).clamp(4096, 2 * 1024 * 1024));
+        let mut cur_lnum = 1i32;
+        while cur_lnum <= line_count {
+            let block = memline::reovim_ml_find(buf, cur_lnum, 0x13, ml);
+            if block.is_null() {
+                return None;
+            }
+            let low = (*l).low;
+            let high = (*l).high;
+            if high < cur_lnum || low > cur_lnum {
+                return None;
+            }
+            let d = (*block).data.cast::<DataBlock>();
+            if d.is_null() || (*d).start > (*d).end {
+                return None;
+            }
+            let base = d.cast::<u8>();
+            let idxs = memline::indices(d);
+            for lnum in cur_lnum..=high.min(line_count) {
+                let index = (lnum - low) as usize;
+                let start = (*idxs.add(index) & MASK) as usize;
+                let end = if index == 0 {
+                    (*d).end as usize
+                } else {
+                    (*idxs.add(index - 1) & MASK) as usize
+                };
+                if start >= end || *base.add(start) == 0 {
+                    packed.push(0);
+                    continue;
+                }
+                let line_len = (end - start).saturating_sub(1);
+                let line = core::slice::from_raw_parts(base.add(start), line_len);
+                if !line.is_ascii() {
+                    return None;
+                }
+                packed.extend_from_slice(line);
+                packed.push(0);
+            }
+            cur_lnum = high.saturating_add(1);
+        }
+        Some(packed)
+    }
+}
+
 struct Cache {
     clock: u64,
+    total_bytes: usize,
     by_buf: HashMap<usize, BufferWordIndex, FnvBuildHasher>,
+    inflight: HashSet<(usize, i32, i64, u64)>,
 }
 
 impl Cache {
     fn new() -> Self {
         Self {
             clock: 0,
+            total_bytes: 0,
             by_buf: HashMap::with_hasher(FnvBuildHasher),
+            inflight: HashSet::new(),
         }
     }
 
-    fn evict_if_full(&mut self) {
-        if self.by_buf.len() < MAX_CACHED_BUFFERS {
-            return;
+    fn insert_bounded(&mut self, key: usize, idx: BufferWordIndex) -> bool {
+        let bytes = idx.approx_bytes();
+        if bytes > MAX_ENTRY_BYTES {
+            return false;
         }
-        if let Some((&oldest_key, _)) = self.by_buf.iter().min_by_key(|(_, v)| v.last_used) {
-            self.by_buf.remove(&oldest_key);
+        if let Some(old) = self.by_buf.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.approx_bytes());
+        }
+        self.evict_for(bytes);
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.by_buf.insert(key, idx);
+        true
+    }
+
+    fn drain_bg(&mut self) {
+        if let Ok(mut guard) = bg_ready().try_lock()
+            && !guard.is_empty()
+        {
+            for (key, idx) in guard.drain(..) {
+                self.inflight
+                    .remove(&(key, idx.fnum, idx.changedtick, chartab_hash(&idx.chartab)));
+                if let Some(cur) = self.by_buf.get(&key)
+                    && cur.fnum == idx.fnum
+                    && cur.changedtick > idx.changedtick
+                {
+                    continue;
+                }
+                self.insert_bounded(key, idx);
+            }
+        }
+    }
+
+    fn evict_for(&mut self, incoming_bytes: usize) {
+        while self.by_buf.len() >= MAX_CACHED_BUFFERS
+            || (self.total_bytes.saturating_add(incoming_bytes) > MAX_TOTAL_BYTES
+                && !self.by_buf.is_empty())
+        {
+            let Some((&oldest_key, _)) = self.by_buf.iter().min_by_key(|(_, v)| v.last_used) else {
+                break;
+            };
+            if let Some(removed) = self.by_buf.remove(&oldest_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.approx_bytes());
+            }
         }
     }
 }
@@ -231,7 +498,10 @@ unsafe fn build_index(
             }
             if found_idx != u32::MAX {
                 let e = &mut entries[found_idx as usize];
-                e.last_lnum = lnum;
+                if lnum != e.last_lnum {
+                    e.last_lnum = lnum;
+                    e.last_lnum_first_col = col;
+                }
                 e.last_col = col;
             } else {
                 let idx = entries.len() as u32;
@@ -245,6 +515,7 @@ unsafe fn build_index(
                     first_col: col,
                     last_lnum: lnum,
                     last_col: col,
+                    last_lnum_first_col: col,
                 });
                 let prev = hash_buckets.insert(h, idx).unwrap_or(u32::MAX);
                 next_in_bucket.push(prev);
@@ -253,6 +524,7 @@ unsafe fn build_index(
 
         let mut has_non_ascii = false;
         let compose = crate::value::mbyte::retired::utf_composinglike;
+        let property = crate::value::mbyte::retired::reovim_unicode_property;
         let mut cur_lnum = 1i32;
         while cur_lnum <= line_count {
             let block = memline::reovim_ml_find(buf, cur_lnum, 0x13, ml);
@@ -281,95 +553,77 @@ unsafe fn build_index(
                 let line_ptr = base.add(start);
                 let line = core::slice::from_raw_parts(line_ptr, line_len);
 
-                if !line.is_ascii() {
-                    has_non_ascii = true;
-                    // Check for UTF-8 combining characters; if present, cache a lightweight
-                    // fallback sentinel so the native grapheme-aware scanner handles this buffer.
-                    let mut ci = 0usize;
-                    while ci < line_len {
-                        let base_len = utf8_char_len(&line[ci..]);
-                        if ci + base_len < line_len && line[ci + base_len] >= 0x80 {
-                            let cluster_len =
-                                crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(ci), compose)
-                                    as usize;
-                            if cluster_len > base_len {
-                                return Some(BufferWordIndex {
-                                    fnum,
-                                    changedtick,
-                                    chartab,
-                                    line_count,
-                                    last_used: 0,
-                                    has_non_ascii: true,
-                                    has_combining: true,
-                                    arena: Vec::new(),
-                                    entries: Vec::new(),
-                                    by_first_byte: core::array::from_fn(|_| Vec::new()),
-                                });
-                            }
-                        }
-                        ci += base_len;
-                    }
-                }
-
-                let mut i = 0usize;
-                while i < line_len {
-                    let b = line[i];
-                    if b < 0x80 {
-                        if !is_ascii_word(b, &chartab) {
+                if line.is_ascii() {
+                    let mut i = 0usize;
+                    while i < line_len {
+                        if !is_ascii_word(line[i], &chartab) {
                             i += 1;
                             continue;
                         }
                         let w_start = i;
                         i += 1;
-                        while i < line_len {
-                            let nb = line[i];
-                            if nb < 0x80 {
-                                if is_ascii_word(nb, &chartab) {
-                                    i += 1;
-                                } else {
-                                    break;
-                                }
-                            } else if crate::value::expression::text::reovim_vim_iswordp_buf(
-                                text_host,
-                                line_ptr.add(i),
-                                curbuf,
-                            ) {
-                                let clen = utf8_char_len(&line[i..]);
-                                i += clen;
-                            } else {
-                                break;
-                            }
+                        while i < line_len && is_ascii_word(line[i], &chartab) {
+                            i += 1;
                         }
                         record_word(&line[w_start..i], lnum, w_start as i32);
+                    }
+                    continue;
+                }
+
+                has_non_ascii = true;
+                // Non-ASCII line: tokenize by grapheme clusters (`utfc_ptr2len`) and
+                // Vim's `utf_class` word-class boundaries (splitting Latin/ASCII class 2
+                // from Hangul/CJK/Hiragana/Katakana/emoji classes > 2, matching upstream).
+                let word_class_at = |pos: usize| -> Option<i32> {
+                    let b = line[pos];
+                    if b < 0x80 {
+                        if is_ascii_word(b, &chartab) {
+                            Some(2)
+                        } else {
+                            None
+                        }
                     } else if crate::value::expression::text::reovim_vim_iswordp_buf(
                         text_host,
-                        line_ptr.add(i),
+                        line_ptr.add(pos),
                         curbuf,
                     ) {
-                        let w_start = i;
-                        i += utf8_char_len(&line[i..]);
-                        while i < line_len {
-                            let nb = line[i];
-                            if nb < 0x80 {
-                                if is_ascii_word(nb, &chartab) {
-                                    i += 1;
-                                } else {
-                                    break;
-                                }
-                            } else if crate::value::expression::text::reovim_vim_iswordp_buf(
-                                text_host,
-                                line_ptr.add(i),
-                                curbuf,
-                            ) {
-                                i += utf8_char_len(&line[i..]);
-                            } else {
-                                break;
-                            }
-                        }
-                        record_word(&line[w_start..i], lnum, w_start as i32);
+                        let blen = utf8_char_len(&line[pos..]);
+                        let cp = core::str::from_utf8(&line[pos..pos + blen])
+                            .ok()
+                            .and_then(|s| s.chars().next())
+                            .map_or(i32::from(b), |c| c as i32);
+                        Some(reovim_base::unicode::reovim_utf_class(
+                            cp,
+                            chartab.as_ptr(),
+                            property,
+                        ))
                     } else {
-                        i += utf8_char_len(&line[i..]);
+                        None
                     }
+                };
+
+                let mut i = 0usize;
+                while i < line_len {
+                    let clen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
+                        as usize)
+                        .clamp(1, line_len - i);
+                    let Some(cls) = word_class_at(i) else {
+                        i += clen;
+                        continue;
+                    };
+                    let w_start = i;
+                    i += clen;
+                    while i < line_len {
+                        let nclen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
+                            as usize)
+                            .clamp(1, line_len - i);
+                        if word_class_at(i) == Some(cls) {
+                            i += nclen;
+                        } else {
+                            break;
+                        }
+                    }
+                    record_word(&line[w_start..i], lnum, w_start as i32);
                 }
             }
             cur_lnum = high + 1;
@@ -396,7 +650,6 @@ unsafe fn build_index(
             line_count,
             last_used: 0,
             has_non_ascii,
-            has_combining: false,
             arena,
             entries,
             by_first_byte,
@@ -405,21 +658,27 @@ unsafe fn build_index(
 }
 
 #[inline]
-fn has_at_least_chars(bytes: &[u8], min_chars: usize) -> bool {
+fn has_at_least_chars(idx: &BufferWordIndex, entry: &WordEntry, min_chars: usize) -> bool {
+    let bytes = idx.word_bytes(entry);
     if bytes.len() < min_chars {
         return false;
     }
     if bytes.is_ascii() {
         return true;
     }
+    let compose = crate::value::mbyte::retired::utf_composinglike;
+    let base = idx.word_ptr(entry);
+    let mut i = 0usize;
     let mut count = 0usize;
-    for &b in bytes {
-        if (b & 0xC0) != 0x80 {
-            count += 1;
-            if count >= min_chars {
-                return true;
-            }
+    while i < bytes.len() {
+        // SAFETY: `idx.word_ptr(entry)` is NUL-terminated at `bytes.len()` inside `idx.arena`.
+        let clen = (unsafe { crate::grapheme::reovim_utfc_ptr2len(base.add(i), compose) } as usize)
+            .clamp(1, bytes.len() - i);
+        count += 1;
+        if count >= min_chars {
+            return true;
         }
+        i += clen;
     }
     false
 }
@@ -430,6 +689,7 @@ fn has_at_least_chars(bytes: &[u8], min_chars: usize) -> bool {
 /// Returns `true` if handled via the index, or `false` to fall back to the standard scanner.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn with_buffer_matches<S, F>(
+    h: &super::complete::CompleteHost,
     buf: *mut c_void,
     curbuf: *mut c_void,
     ml: *const crate::storage::memline::Host,
@@ -458,20 +718,25 @@ where
     if buf.is_null() || curbuf.is_null() || current || (ignore_case && !prefix.is_ascii()) {
         return false;
     }
-    // SAFETY: `buf` and `curbuf` are live `buf_T` with `handle` at 0, `changedtick` at 224,
-    // `b_chartab` at 5592. Neovim tokenizes other buffers using `curbuf`'s `'iskeyword'` table.
+    // SAFETY: `buf` and `curbuf` are live `buf_T` pointers on the main editor thread.
+    // Fall back to native scanner when `curbuf` and `buf` have different `'iskeyword'` tables.
     let (fnum, changedtick, chartab, line_count) = unsafe {
         let l = crate::storage::memline::lines(buf, &*ml);
         if (*l).file.is_null() {
             return false;
         }
-        let fnum = *buf.byte_add(OFF_B_FNUM).cast::<i32>();
-        let tick = *buf.byte_add(OFF_B_CHANGEDTICK).cast::<i64>();
-        let ctab = *curbuf.byte_add(OFF_B_CHARTAB).cast::<[u64; 4]>();
-        (fnum, tick, ctab, (*l).count)
+        let fnum = h.buffer_fnum(buf);
+        let tick = h.buffer_changedtick(buf);
+        let cur_ctab = h.buffer_chartab(curbuf);
+        let buf_ctab = h.buffer_chartab(buf);
+        if cur_ctab != buf_ctab {
+            return false;
+        }
+        (fnum, tick, cur_ctab, (*l).count)
     };
 
     WORD_CACHE.with_borrow_mut(|cache| {
+        cache.drain_bg();
         let key = buf as usize;
         let need_rebuild = match cache.by_buf.get(&key) {
             Some(idx) => {
@@ -483,20 +748,42 @@ where
             None => true,
         };
         if need_rebuild {
+            if line_count >= BG_INDEX_MIN_LINES {
+                let job_key = (key, fnum, changedtick, chartab_hash(&chartab));
+                if !cache.inflight.contains(&job_key) {
+                    // SAFETY: main-thread read-only snapshot of `buf`'s `DataBlock`s.
+                    if let Some(packed_lines) = unsafe { snapshot_ascii_lines(buf, line_count, ml) }
+                    {
+                        cache.inflight.insert(job_key);
+                        let _ = bg_sender().send(BgJob {
+                            key,
+                            fnum,
+                            changedtick,
+                            chartab,
+                            line_count,
+                            packed_lines,
+                        });
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            }
             // SAFETY: main-thread `buf`, `curbuf`, `ml`, `text_host`.
             let Some(new_idx) =
                 (unsafe { build_index(buf, curbuf, fnum, changedtick, chartab, ml, text_host) })
             else {
                 return false;
             };
-            cache.evict_if_full();
-            cache.by_buf.insert(key, new_idx);
+            if !cache.insert_bounded(key, new_idx) {
+                return false;
+            }
         }
         cache.clock = cache.clock.wrapping_add(1);
         let clock = cache.clock;
         let idx = cache.by_buf.get_mut(&key).unwrap();
         idx.last_used = clock;
-        if idx.has_combining || (ignore_case && idx.has_non_ascii) {
+        if ignore_case && idx.has_non_ascii {
             return false;
         }
 
@@ -510,6 +797,9 @@ where
                 if (entry.len as usize) < min_word_len {
                     continue;
                 }
+                if min_word_chars > 1 && !has_at_least_chars(idx, entry, min_word_chars) {
+                    continue;
+                }
                 let score = scorer(idx.word_ptr(entry));
                 if score == i32::MIN {
                     continue;
@@ -517,7 +807,7 @@ where
                 let (lnum, col) = if dir >= 0 {
                     (entry.first_lnum, entry.first_col)
                 } else {
-                    (entry.last_lnum, entry.last_col)
+                    (entry.last_lnum, entry.last_lnum_first_col)
                 };
                 hits.push(QueryHit {
                     entry_idx: ei as u32,
@@ -540,7 +830,7 @@ where
                     return;
                 }
                 let wb = idx.word_bytes(entry);
-                if min_word_chars > 1 && !has_at_least_chars(wb, min_word_chars) {
+                if min_word_chars > 1 && !has_at_least_chars(idx, entry, min_word_chars) {
                     return;
                 }
                 if !prefix.is_empty() {
@@ -582,6 +872,10 @@ where
 
         if dir >= 0 {
             hits.sort_unstable_by_key(|h| (h.lnum, h.col));
+        } else if fuzzy_collect {
+            // Upstream `reovim_search_for_fuzzy_match` walks lines backwards (`line -= 1`)
+            // while scanning each line left-to-right (`col` ascending).
+            hits.sort_unstable_by(|a, b| b.lnum.cmp(&a.lnum).then_with(|| a.col.cmp(&b.col)));
         } else {
             hits.sort_unstable_by(|a, b| b.lnum.cmp(&a.lnum).then_with(|| b.col.cmp(&a.col)));
         }

@@ -111,20 +111,17 @@ pub(crate) mod retired {
         unsafe { reovim_upcall_l5i_os_breakcheck() }
     }
 
-    unsafe extern "C" fn path_pstrcmp(a: *const c_void, b: *const c_void) -> i32 {
-        // SAFETY: `qsort` passes valid pointers to `*mut u8` slots.
-        unsafe { compare::reovim_path_compare_slots(a.cast(), b.cast(), PLATFORM) }
-    }
-
     pub(super) unsafe extern "C" fn path_sort(names: *mut *mut u8, count: usize) {
-        // SAFETY: Caller passes valid array of `count` string pointers.
+        if count <= 1 {
+            return;
+        }
+        // SAFETY: Caller passes valid array of `count` NUL-terminated string pointers.
         unsafe {
-            reovim_base::libc_ext::qsort(
-                names.cast(),
-                count,
-                core::mem::size_of::<*mut u8>(),
-                path_pstrcmp,
-            );
+            let ic = compare::ignore_case();
+            let slice = core::slice::from_raw_parts_mut(names, count);
+            slice.sort_unstable_by(|&a, &b| {
+                compare::path_compare_inline(a, b, -1, PLATFORM, ic).cmp(&0)
+            });
         }
     }
 
@@ -156,4 +153,22 @@ pub(crate) mod retired {
         // SAFETY: Caller passes valid path strings and byte limit.
         unsafe { compare::reovim_path_fnamencmp(x, y, len, PLATFORM) }
     }
+}
+
+/// Returns `true` if `dir` is searchable (`+x` traversal permission on Unix), tested via
+/// `stat("<dir>/.")`. Used by all `std::fs::read_dir` fast paths so readable-but-unsearchable
+/// (`0444`) directories never leak unreachable child entries via `d_type`.
+#[inline]
+pub fn is_dir_searchable(dir: &std::path::Path) -> bool {
+    std::fs::metadata(dir.join(".")).is_ok()
+}
+
+/// Opens `dir` with `std::fs::read_dir` only if `dir` is also searchable (`is_dir_searchable`).
+#[inline]
+pub fn read_searchable_dir(dir: &std::path::Path) -> Option<std::fs::ReadDir> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    if !is_dir_searchable(dir) {
+        return None;
+    }
+    Some(rd)
 }

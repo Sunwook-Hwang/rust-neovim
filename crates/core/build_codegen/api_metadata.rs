@@ -3,9 +3,9 @@
 //!
 //! Encodes the MessagePack `packed_api_metadata` blob directly from:
 //! - `api_dispatch::ExportedFunction` list
-//! - `upstream/neovim/src/nvim/api/ui_events.in.h`
-//! - `upstream/neovim/src/nvim/api/ui.h` (`ui_ext_names[]`)
-//! - `upstream/neovim/CMakeLists.txt` (`NVIM_VERSION_*`, `NVIM_API_*`)
+//! - `spec/api/ui_events.in.h`
+//! - `spec/api/ui.h` (`ui_ext_names[]`)
+//! - `spec/version.txt` (`NVIM_VERSION_*`, `NVIM_API_*`)
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -132,13 +132,13 @@ pub fn parse_version_from_cmake(cmake_src: &str) -> NvimVersion {
     }
 }
 
-pub fn generate_api_metadata_from_upstream(
-    upstream_root: &Path,
+pub fn generate_api_metadata_from_spec(
+    spec_root: &Path,
     exported_functions: &[ExportedFunction],
 ) -> (Vec<u8>, Vec<PathBuf>) {
-    let ui_events_path = upstream_root.join("src/nvim/api/ui_events.in.h");
-    let ui_h_path = upstream_root.join("src/nvim/api/ui.h");
-    let cmake_path = upstream_root.join("CMakeLists.txt");
+    let ui_events_path = spec_root.join("api/ui_events.in.h");
+    let ui_h_path = spec_root.join("api/ui.h");
+    let version_path = spec_root.join("version.txt");
 
     let ui_events = parse_ui_events(
         &fs::read_to_string(&ui_events_path)
@@ -149,12 +149,12 @@ pub fn generate_api_metadata_from_upstream(
             .unwrap_or_else(|e| panic!("read {}: {e}", ui_h_path.display())),
     );
     let version = parse_version_from_cmake(
-        &fs::read_to_string(&cmake_path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", cmake_path.display())),
+        &fs::read_to_string(&version_path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", version_path.display())),
     );
 
     let bytes = encode_api_metadata(&version, exported_functions, &ui_events, &ui_options);
-    (bytes, vec![ui_events_path, ui_h_path, cmake_path])
+    (bytes, vec![ui_events_path, ui_h_path, version_path])
 }
 
 pub fn encode_api_metadata(

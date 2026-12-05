@@ -6237,7 +6237,11 @@ pub struct SearchFastFilter {
     tail: *const u8,
     tail_len: usize,
     ic: bool,
+    first_ic: bool,
     stop_non_ascii: bool,
+    anchored: bool,
+    must_lit: [u8; 64],
+    must_lit_len: u8,
 }
 
 impl SearchFastFilter {
@@ -6252,12 +6256,10 @@ impl SearchFastFilter {
         text: *const u8,
         text_len: usize,
         text_is_ascii: bool,
+        must_lit: [u8; 64],
+        must_lit_len: u8,
     ) -> Option<Self> {
-        if anchored != 0
-            || flags & 8 != 0
-            || !(1..128).contains(&first)
-            || first == i32::from(b'\n')
-        {
+        if flags & 8 != 0 || !(1..128).contains(&first) || first == i32::from(b'\n') {
             return None;
         }
         let ic = if flags & 1 != 0 {
@@ -6268,36 +6270,72 @@ impl SearchFastFilter {
             caller_ic
         };
         let first_byte = first as u8;
-        if ic && first_byte.is_ascii_alphabetic() {
-            let lower = first_byte | 0x20;
-            let stop_non_ascii = matches!(lower, b'k' | b's');
-            let (tail, tail_len) = if !text.is_null() && text_len > 0 && text_is_ascii {
-                (text, text_len)
-            } else {
-                (ptr::null(), 0)
-            };
-            return Some(Self {
-                prog,
-                first: lower,
-                tail,
-                tail_len,
-                ic: true,
-                stop_non_ascii,
-            });
-        }
-        let (tail, tail_len) = if !ic && !text.is_null() && text_len > 0 && text_is_ascii {
+        let is_anchored = anchored != 0;
+        let (eff_lit, eff_len) = if must_lit_len > 0 {
+            (must_lit, must_lit_len)
+        } else {
+            let mut b = [0u8; 64];
+            b[0] = first_byte;
+            (b, 1)
+        };
+        let first_ic = ic && first_byte.is_ascii_alphabetic();
+        let eff_first = if first_ic {
+            first_byte | 0x20
+        } else {
+            first_byte
+        };
+        let stop_non_ascii = first_ic && matches!(eff_first, b'k' | b's');
+        let (tail, tail_len) = if !text.is_null() && text_len > 0 && text_is_ascii {
             (text, text_len)
         } else {
             (ptr::null(), 0)
         };
         Some(Self {
             prog,
-            first: first_byte,
+            first: eff_first,
             tail,
             tail_len,
-            ic: false,
-            stop_non_ascii: false,
+            ic,
+            first_ic,
+            stop_non_ascii,
+            anchored: is_anchored,
+            must_lit: eff_lit,
+            must_lit_len: eff_len,
         })
+    }
+
+    /// Walks the linear prefix of a compiled `NfaProg` starting at `start`, skipping leading
+    /// single-edge zero-width tokens (`^`, `\%^`, `MOPEN`, `\zs`, `\<`, etc.), and collects the
+    /// guaranteed ASCII literal prefix (stopping at the first branch, quantifier, lookaround,
+    /// non-ASCII char, or newline). Sound by construction for all magic/nomagic/cpo modes.
+    unsafe fn extract_nfa_prefix_literal(h: &RegexHost, start: *mut State) -> ([u8; 64], u8) {
+        let mut out = [0u8; 64];
+        let mut len = 0usize;
+        // SAFETY: `start` is a valid state chain owned by a live `NfaProg`.
+        unsafe {
+            let mut p = start;
+            let mut steps = 0usize;
+            while !p.is_null() && steps < 64 {
+                steps += 1;
+                let c = (*p).c;
+                if zero_width(h, c, false) {
+                    p = (*p).out;
+                } else {
+                    break;
+                }
+            }
+            while !p.is_null() && len < out.len() {
+                let c = (*p).c;
+                if (1..128).contains(&c) && c != i32::from(b'\n') {
+                    out[len] = c as u8;
+                    len += 1;
+                    p = (*p).out;
+                } else {
+                    break;
+                }
+            }
+        }
+        (out, len as u8)
     }
 
     /// Extract a fast pre-filter from `matched` if `matched.prog` is a compatible `NfaProg`.
@@ -6306,8 +6344,6 @@ impl SearchFastFilter {
     /// `h` and `matched` must be valid for the current regex execution, and `matched.prog`
     /// must remain alive while the returned filter is used.
     #[inline]
-    /// # Safety
-    /// Caller guarantees `matched.prog` is a valid compiled regex program.
     pub unsafe fn from_multi_match(h: &RegexHost, matched: &MultiMatch) -> Option<Self> {
         // SAFETY: caller guarantees `h` and `matched` are valid and `matched.prog` is live.
         unsafe {
@@ -6324,6 +6360,7 @@ impl SearchFastFilter {
             } else {
                 (0, false)
             };
+            let (must_lit, must_lit_len) = Self::extract_nfa_prefix_literal(h, (*nfa).start);
             Self::from_nfa_fields(
                 prog,
                 (*nfa).anchored,
@@ -6333,6 +6370,8 @@ impl SearchFastFilter {
                 text,
                 text_len,
                 text_is_ascii,
+                must_lit,
+                must_lit_len,
             )
         }
     }
@@ -6342,22 +6381,39 @@ impl SearchFastFilter {
         self.prog == prog
     }
 
+    /// Returns `(needle, ignore_case)` guaranteed by the compiled `NfaProg` to appear on any
+    /// matching line (covering `NfaProg::text`, linear NFA literal prefixes, `first` byte, and
+    /// anchored `^` patterns).
+    #[inline]
+    pub fn must_contain_literal(&self) -> Option<(&[u8], bool)> {
+        if self.must_lit_len > 0 {
+            Some((&self.must_lit[..self.must_lit_len as usize], self.ic))
+        } else if !self.tail.is_null() && self.tail_len > 0 {
+            // SAFETY: `self.tail` points to `self.tail_len` live ASCII bytes owned by `self.prog`.
+            let s = unsafe { core::slice::from_raw_parts(self.tail, self.tail_len) };
+            Some((s, self.ic))
+        } else {
+            None
+        }
+    }
+
     /// Returns `false` if `line[col..len]` provably cannot contain a match for `self.prog`.
     ///
     /// # Safety
-    /// `line` must point to at least `len` readable bytes.
-    #[inline]
-    /// # Safety
     /// Caller guarantees `line` is readable for at least `len` bytes.
+    #[inline]
     pub unsafe fn line_may_match(&self, line: *const u8, len: usize, col: usize) -> bool {
         // SAFETY: caller guarantees `line` has at least `len` readable bytes and `self.tail`
         // points to `self.tail_len` live bytes from the compiled `NfaProg`.
         unsafe {
+            if self.anchored && col > 0 {
+                return true;
+            }
             if col >= len {
                 return false;
             }
             let slice = core::slice::from_raw_parts(line.add(col), len - col);
-            if self.ic {
+            if self.first_ic {
                 let mut pos = 0usize;
                 while pos < slice.len() {
                     let Some(off) =
@@ -6403,7 +6459,12 @@ impl SearchFastFilter {
                 if hit.is_null() {
                     return false;
                 }
-                if core::slice::from_raw_parts(hit.add(1), self.tail_len) == tail {
+                let cand = core::slice::from_raw_parts(hit.add(1), self.tail_len);
+                if self.ic {
+                    if cand.iter().any(|&b| b >= 128) || cand.eq_ignore_ascii_case(tail) {
+                        return true;
+                    }
+                } else if cand == tail {
                     return true;
                 }
                 cur = hit.add(1);
@@ -6459,6 +6520,8 @@ mod rs071_simd_ic_tests {
             tail.as_ptr(),
             tail.len(),
             true,
+            [0u8; 64],
+            0,
         )
         .expect("ic filter");
         // SAFETY: all slices are valid stack literals.
@@ -6466,6 +6529,35 @@ mod rs071_simd_ic_tests {
             assert!(f.line_may_match(b"prefix FoObAr suffix".as_ptr(), 20, 0));
             assert!(!f.line_may_match(b"prefix foobaz suffix".as_ptr(), 20, 0));
             assert!(!f.line_may_match(b"no match at all".as_ptr(), 15, 0));
+        }
+
+        // #8/20: non-alphabetic first byte ('_') with ic=true must keep ic=true for both
+        // must_contain_literal() and line_may_match() (including Unicode fold bytes).
+        let mut lit = [0u8; 64];
+        lit[..8].copy_from_slice(b"_foo_bar");
+        let f_nonalpha = SearchFastFilter::from_nfa_fields(
+            ptr::null_mut(),
+            0,
+            i32::from(b'_'),
+            0,
+            true,
+            b"foo_bar".as_ptr(),
+            7,
+            true,
+            lit,
+            8,
+        )
+        .expect("non-alpha ic filter");
+        assert_eq!(
+            f_nonalpha.must_contain_literal(),
+            Some((&b"_foo_bar"[..], true))
+        );
+        // SAFETY: all slices are valid stack literals.
+        unsafe {
+            assert!(f_nonalpha.line_may_match(b"prefix _FOO_BAR99".as_ptr(), 17, 0));
+            assert!(!f_nonalpha.line_may_match(b"prefix _FOO_BAZ99".as_ptr(), 17, 0));
+            let kelvin = "x _\u{212A}oo_bar".as_bytes();
+            assert!(f_nonalpha.line_may_match(kelvin.as_ptr(), kelvin.len(), 0));
         }
     }
 }

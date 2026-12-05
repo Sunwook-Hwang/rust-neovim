@@ -2260,3 +2260,22 @@ pub static mut psepc: core::ffi::c_char = b'\\' as core::ffi::c_char;
 
 #[cfg(windows)]
 pub static mut psepcN: core::ffi::c_char = b'/' as core::ffi::c_char;
+
+/// Live regex compile options key `(regexpengine, cpo_contains_l)` shared by
+/// file-pattern and autocmd regex caches.
+///
+/// # Safety
+/// Must be called on the main editor thread after option initialization.
+#[inline]
+pub unsafe fn regex_compile_options_key() -> (i32, bool) {
+    // SAFETY: Caller guarantees main-thread access to initialized `p_cpo` and `p_re`.
+    unsafe {
+        let cpo_ptr = *(&raw const p_cpo).cast::<*const u8>();
+        let cpo_l = !cpo_ptr.is_null()
+            && core::ffi::CStr::from_ptr(cpo_ptr.cast())
+                .to_bytes()
+                .contains(&b'l');
+        let re_engine = *(&raw const p_re).cast::<i64>() as i32;
+        (re_engine, cpo_l)
+    }
+}
