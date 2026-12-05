@@ -524,6 +524,7 @@ unsafe fn build_index(
 
         let mut has_non_ascii = false;
         let compose = crate::value::mbyte::retired::utf_composinglike;
+        let property = crate::value::mbyte::retired::reovim_unicode_property;
         let mut cur_lnum = 1i32;
         while cur_lnum <= line_count {
             let block = memline::reovim_ml_find(buf, cur_lnum, 0x13, ml);
@@ -552,130 +553,77 @@ unsafe fn build_index(
                 let line_ptr = base.add(start);
                 let line = core::slice::from_raw_parts(line_ptr, line_len);
 
-                let mut line_has_combining = false;
-                if !line.is_ascii() {
-                    has_non_ascii = true;
-                    let mut ci = 0usize;
-                    while ci < line_len {
-                        let base_len = utf8_char_len(&line[ci..]);
-                        if ci + base_len < line_len && line[ci + base_len] >= 0x80 {
-                            let cluster_len =
-                                crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(ci), compose)
-                                    as usize;
-                            if cluster_len > base_len {
-                                line_has_combining = true;
-                                break;
-                            }
-                        }
-                        ci += base_len;
-                    }
-                }
-
-                if line_has_combining {
+                if line.is_ascii() {
                     let mut i = 0usize;
                     while i < line_len {
-                        let clen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
-                            as usize)
-                            .clamp(1, line_len - i);
-                        let is_word = if line[i] < 0x80 {
-                            is_ascii_word(line[i], &chartab)
-                        } else {
-                            crate::value::expression::text::reovim_vim_iswordp_buf(
-                                text_host,
-                                line_ptr.add(i),
-                                curbuf,
-                            )
-                        };
-                        if !is_word {
-                            i += clen;
+                        if !is_ascii_word(line[i], &chartab) {
+                            i += 1;
                             continue;
                         }
                         let w_start = i;
-                        i += clen;
-                        while i < line_len {
-                            let nclen =
-                                (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
-                                    as usize)
-                                    .clamp(1, line_len - i);
-                            let next_is_word = if line[i] < 0x80 {
-                                is_ascii_word(line[i], &chartab)
-                            } else {
-                                crate::value::expression::text::reovim_vim_iswordp_buf(
-                                    text_host,
-                                    line_ptr.add(i),
-                                    curbuf,
-                                )
-                            };
-                            if next_is_word {
-                                i += nclen;
-                            } else {
-                                break;
-                            }
+                        i += 1;
+                        while i < line_len && is_ascii_word(line[i], &chartab) {
+                            i += 1;
                         }
                         record_word(&line[w_start..i], lnum, w_start as i32);
                     }
                     continue;
                 }
 
-                let mut i = 0usize;
-                while i < line_len {
-                    let b = line[i];
+                has_non_ascii = true;
+                // Non-ASCII line: tokenize by grapheme clusters (`utfc_ptr2len`) and
+                // Vim's `utf_class` word-class boundaries (splitting Latin/ASCII class 2
+                // from Hangul/CJK/Hiragana/Katakana/emoji classes > 2, matching upstream).
+                let word_class_at = |pos: usize| -> Option<i32> {
+                    let b = line[pos];
                     if b < 0x80 {
-                        if !is_ascii_word(b, &chartab) {
-                            i += 1;
-                            continue;
+                        if is_ascii_word(b, &chartab) {
+                            Some(2)
+                        } else {
+                            None
                         }
-                        let w_start = i;
-                        i += 1;
-                        while i < line_len {
-                            let nb = line[i];
-                            if nb < 0x80 {
-                                if is_ascii_word(nb, &chartab) {
-                                    i += 1;
-                                } else {
-                                    break;
-                                }
-                            } else if crate::value::expression::text::reovim_vim_iswordp_buf(
-                                text_host,
-                                line_ptr.add(i),
-                                curbuf,
-                            ) {
-                                let clen = utf8_char_len(&line[i..]);
-                                i += clen;
-                            } else {
-                                break;
-                            }
-                        }
-                        record_word(&line[w_start..i], lnum, w_start as i32);
                     } else if crate::value::expression::text::reovim_vim_iswordp_buf(
                         text_host,
-                        line_ptr.add(i),
+                        line_ptr.add(pos),
                         curbuf,
                     ) {
-                        let w_start = i;
-                        i += utf8_char_len(&line[i..]);
-                        while i < line_len {
-                            let nb = line[i];
-                            if nb < 0x80 {
-                                if is_ascii_word(nb, &chartab) {
-                                    i += 1;
-                                } else {
-                                    break;
-                                }
-                            } else if crate::value::expression::text::reovim_vim_iswordp_buf(
-                                text_host,
-                                line_ptr.add(i),
-                                curbuf,
-                            ) {
-                                i += utf8_char_len(&line[i..]);
-                            } else {
-                                break;
-                            }
-                        }
-                        record_word(&line[w_start..i], lnum, w_start as i32);
+                        let blen = utf8_char_len(&line[pos..]);
+                        let cp = core::str::from_utf8(&line[pos..pos + blen])
+                            .ok()
+                            .and_then(|s| s.chars().next())
+                            .map_or(i32::from(b), |c| c as i32);
+                        Some(reovim_base::unicode::reovim_utf_class(
+                            cp,
+                            chartab.as_ptr(),
+                            property,
+                        ))
                     } else {
-                        i += utf8_char_len(&line[i..]);
+                        None
                     }
+                };
+
+                let mut i = 0usize;
+                while i < line_len {
+                    let clen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
+                        as usize)
+                        .clamp(1, line_len - i);
+                    let Some(cls) = word_class_at(i) else {
+                        i += clen;
+                        continue;
+                    };
+                    let w_start = i;
+                    i += clen;
+                    while i < line_len {
+                        let nclen = (crate::grapheme::reovim_utfc_ptr2len(line_ptr.add(i), compose)
+                            as usize)
+                            .clamp(1, line_len - i);
+                        if word_class_at(i) == Some(cls) {
+                            i += nclen;
+                        } else {
+                            break;
+                        }
+                    }
+                    record_word(&line[w_start..i], lnum, w_start as i32);
                 }
             }
             cur_lnum = high + 1;
@@ -710,21 +658,27 @@ unsafe fn build_index(
 }
 
 #[inline]
-fn has_at_least_chars(bytes: &[u8], min_chars: usize) -> bool {
+fn has_at_least_chars(idx: &BufferWordIndex, entry: &WordEntry, min_chars: usize) -> bool {
+    let bytes = idx.word_bytes(entry);
     if bytes.len() < min_chars {
         return false;
     }
     if bytes.is_ascii() {
         return true;
     }
+    let compose = crate::value::mbyte::retired::utf_composinglike;
+    let base = idx.word_ptr(entry);
+    let mut i = 0usize;
     let mut count = 0usize;
-    for &b in bytes {
-        if (b & 0xC0) != 0x80 {
-            count += 1;
-            if count >= min_chars {
-                return true;
-            }
+    while i < bytes.len() {
+        // SAFETY: `idx.word_ptr(entry)` is NUL-terminated at `bytes.len()` inside `idx.arena`.
+        let clen = (unsafe { crate::grapheme::reovim_utfc_ptr2len(base.add(i), compose) } as usize)
+            .clamp(1, bytes.len() - i);
+        count += 1;
+        if count >= min_chars {
+            return true;
         }
+        i += clen;
     }
     false
 }
@@ -843,8 +797,7 @@ where
                 if (entry.len as usize) < min_word_len {
                     continue;
                 }
-                if min_word_chars > 1 && !has_at_least_chars(idx.word_bytes(entry), min_word_chars)
-                {
+                if min_word_chars > 1 && !has_at_least_chars(idx, entry, min_word_chars) {
                     continue;
                 }
                 let score = scorer(idx.word_ptr(entry));
@@ -877,7 +830,7 @@ where
                     return;
                 }
                 let wb = idx.word_bytes(entry);
-                if min_word_chars > 1 && !has_at_least_chars(wb, min_word_chars) {
+                if min_word_chars > 1 && !has_at_least_chars(idx, entry, min_word_chars) {
                     return;
                 }
                 if !prefix.is_empty() {
