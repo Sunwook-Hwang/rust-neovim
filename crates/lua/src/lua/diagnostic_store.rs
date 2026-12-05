@@ -14,9 +14,10 @@ use crate::ffi::luajit::{
 };
 use reovim_ui::api::autocmd::exec_diagnostic_changed_lua_only;
 use reovim_ui::api::extmark::{
-    DiagShowItem, DiagSignSpec, DiagUnderlineSpec, OffsetEncoding, apply_diag_show_batch,
-    apply_semantic_tokens_batch, buf_loaded_line_count, clear_diag_ns_range,
-    resolve_hl_group_by_name, resolve_lsp_ranges, set_diag_location_extmarks,
+    DiagShowItem, DiagSignSpec, DiagUnderlineSpec, LiveDiagPos, OffsetEncoding,
+    apply_diag_show_batch, apply_semantic_tokens_batch, buf_loaded_line_count, clear_diag_ns_range,
+    resolve_diag_location_extmarks, resolve_hl_group_by_name, resolve_lsp_ranges,
+    set_diag_location_extmarks,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1707,6 +1708,22 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
             lua_settop(state, base);
             v
         };
+        let location_ns = {
+            lua_getfield(state, 3, c"location_ns".as_ptr().cast());
+            let v = if lua_type(state, -1) == LUA_TNUMBER {
+                Some(lua_tointeger(state, -1) as i64)
+            } else {
+                None
+            };
+            lua_settop(state, base);
+            v
+        };
+        let sync_extmarks = {
+            lua_getfield(state, 3, c"sync_extmarks".as_ptr().cast());
+            let v = lua_type(state, -1) == LUA_TBOOLEAN && lua_toboolean(state, -1) != 0;
+            lua_settop(state, base);
+            v
+        };
 
         let ul_spec = {
             lua_getfield(state, 3, c"ul_ns".as_ptr().cast());
@@ -1844,13 +1861,36 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                 return;
             }
 
-            let to_item = |d: &StoredDiagnostic| DiagShowItem {
-                lnum: d.lnum,
-                col: d.col,
-                end_lnum: d.end_lnum,
-                end_col: d.end_col,
-                severity: d.severity,
-                tags: d.tags,
+            let mut live_pos: Vec<Option<LiveDiagPos>> = Vec::new();
+            let has_live = if sync_extmarks && let Some(loc_ns) = location_ns {
+                let ids: Vec<u32> = diags.iter().map(|d| d.extmark_id).collect();
+                resolve_diag_location_extmarks(bufnr, loc_ns, &ids, &mut live_pos)
+            } else {
+                false
+            };
+
+            let resolve_item = |idx: usize, d: &StoredDiagnostic| -> Option<DiagShowItem> {
+                if has_live && let Some(Some(pos)) = live_pos.get(idx).copied() {
+                    if !pos.valid {
+                        return None;
+                    }
+                    return Some(DiagShowItem {
+                        lnum: pos.lnum,
+                        col: pos.col,
+                        end_lnum: pos.end_lnum,
+                        end_col: pos.end_col,
+                        severity: d.severity,
+                        tags: d.tags,
+                    });
+                }
+                Some(DiagShowItem {
+                    lnum: d.lnum,
+                    col: d.col,
+                    end_lnum: d.end_lnum,
+                    end_col: d.end_col,
+                    severity: d.severity,
+                    tags: d.tags,
+                })
             };
 
             let clear_span = |slo: i32, shi: i32| {
@@ -1880,7 +1920,11 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                 0 => {
                     // Synchronous full apply (clear full namespace first)
                     clear_span(0, -1);
-                    let mut items: Vec<DiagShowItem> = diags.iter().map(to_item).collect();
+                    let mut items: Vec<DiagShowItem> = diags
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, d)| resolve_item(idx, d))
+                        .collect();
                     sort_items(&mut items);
                     ok = apply_diag_show_batch(bufnr, &items, ul_spec.as_ref(), sign_spec.as_ref());
                     done = true;
@@ -1889,7 +1933,11 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                 1 => {
                     if total <= 500 {
                         clear_span(0, -1);
-                        let mut items: Vec<DiagShowItem> = diags.iter().map(to_item).collect();
+                        let mut items: Vec<DiagShowItem> = diags
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(idx, d)| resolve_item(idx, d))
+                            .collect();
                         sort_items(&mut items);
                         ok = apply_diag_show_batch(
                             bufnr,
@@ -1906,10 +1954,13 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                         clear_span(vlo.max(0), vhi.min(last_row));
                     }
                     let mut vis = Vec::with_capacity(128);
-                    for d in diags {
-                        let clamped = d.lnum.clamp(0, last_row);
+                    for (idx, d) in diags.iter().enumerate() {
+                        let Some(item) = resolve_item(idx, d) else {
+                            continue;
+                        };
+                        let clamped = item.lnum.clamp(0, last_row);
                         if lnum_in_vp_ranges(clamped, &vp_ranges) {
-                            vis.push(to_item(d));
+                            vis.push(item);
                         } else {
                             has_offscreen = true;
                         }
@@ -1945,10 +1996,13 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                                 clear_span(slo, shi);
                             }
                             chunk.clear();
-                            for d in diags {
-                                let clamped = d.lnum.clamp(0, last_row);
+                            for (idx, d) in diags.iter().enumerate() {
+                                let Some(item) = resolve_item(idx, d) else {
+                                    continue;
+                                };
+                                let clamped = item.lnum.clamp(0, last_row);
                                 if lnum_in_vp_ranges(clamped, &uncovered) {
-                                    chunk.push(to_item(d));
+                                    chunk.push(item);
                                 }
                             }
                             if !chunk.is_empty() {
@@ -1993,10 +2047,13 @@ unsafe extern "C-unwind" fn diag_show_bulk(state: *mut State) -> i32 {
                             clear_span(slo, shi);
                         }
                         let mut vis = Vec::with_capacity(128);
-                        for d in diags {
-                            let clamped = d.lnum.clamp(0, last_row);
+                        for (idx, d) in diags.iter().enumerate() {
+                            let Some(item) = resolve_item(idx, d) else {
+                                continue;
+                            };
+                            let clamped = item.lnum.clamp(0, last_row);
                             if lnum_in_vp_ranges(clamped, &spans) {
-                                vis.push(to_item(d));
+                                vis.push(item);
                             }
                         }
                         if !vis.is_empty() {

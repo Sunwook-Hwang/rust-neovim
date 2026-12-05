@@ -478,7 +478,7 @@ local function mark_diag_ns(bufnr, namespace)
     bt = {}
     diag_ns_keys[bufnr] = bt
   end
-  bt[namespace] = true
+  bt[namespace] = api.nvim_buf_is_valid(bufnr) and api.nvim_buf_get_changedtick(bufnr) or -1
 end
 
 local function clear_diag_ns(bufnr, namespace)
@@ -3150,6 +3150,9 @@ end
 local function build_rust_show_cfg(namespace, bufnr, opts_res, want_ul, want_signs)
   local ns = M.get_namespace(namespace)
   local cfg = {}
+  cfg.location_ns = ns.user_data.location_ns
+  local set_tick = diag_ns_keys[bufnr] and diag_ns_keys[bufnr][namespace]
+  cfg.sync_extmarks = set_tick ~= nil and api.nvim_buf_get_changedtick(bufnr) ~= set_tick
   if opts_res.severity_sort then
     if type(opts_res.severity_sort) == 'table' and opts_res.severity_sort.reverse then
       cfg.severity_sort = 2
@@ -3224,10 +3227,24 @@ local function flush_rust_show_ranges(bufnr, ranges)
   if not br then
     return
   end
+  local cur_tick = api.nvim_buf_get_changedtick(bufnr)
   for namespace, job in pairs(br) do
     local bg = show_gen[bufnr]
     if not bg or bg[namespace] ~= job.gen then
       br[namespace] = nil
+    elseif job.tick and job.tick ~= cur_tick then
+      local reshow_gen = cancel_chunk_show(bufnr, namespace)
+      vim.schedule(function()
+        local cur_bg = show_gen[bufnr]
+        if
+          not cur_bg
+          or cur_bg[namespace] ~= reshow_gen
+          or not api.nvim_buf_is_valid(bufnr)
+        then
+          return
+        end
+        pcall(M.show, namespace, bufnr, nil, job.opts_res)
+      end)
     else
       local ok = rvim_diag.diag_show_bulk(
         bufnr,
@@ -3282,10 +3299,24 @@ local function flush_visible_pending_for_buf(bufnr)
   if not bp then
     return
   end
+  local cur_tick = api.nvim_buf_get_changedtick(bufnr)
   for namespace, job in pairs(bp) do
     local bg = show_gen[bufnr]
     if not bg or bg[namespace] ~= job.gen then
       bp[namespace] = nil
+    elseif job.tick and job.tick ~= cur_tick then
+      local reshow_gen = cancel_chunk_show(bufnr, namespace)
+      vim.schedule(function()
+        local cur_bg = show_gen[bufnr]
+        if
+          not cur_bg
+          or cur_bg[namespace] ~= reshow_gen
+          or not api.nvim_buf_is_valid(bufnr)
+        then
+          return
+        end
+        pcall(M.show, namespace, bufnr, nil, job.opts_res)
+      end)
     else
       local by_line = job.by_line
       local vis_chunk = {}
@@ -3341,10 +3372,24 @@ local function ensure_chunk_scroll_autocmd()
       if not bp then
         return false
       end
+      local cur_tick = api.nvim_buf_get_changedtick(bufnr)
       for namespace, job in pairs(bp) do
         local bg = show_gen[bufnr]
         if not bg or bg[namespace] ~= job.gen then
           bp[namespace] = nil
+        elseif job.tick and job.tick ~= cur_tick then
+          local reshow_gen = cancel_chunk_show(bufnr, namespace)
+          vim.schedule(function()
+            local cur_bg = show_gen[bufnr]
+            if
+              not cur_bg
+              or cur_bg[namespace] ~= reshow_gen
+              or not api.nvim_buf_is_valid(bufnr)
+            then
+              return
+            end
+            pcall(M.show, namespace, bufnr, nil, job.opts_res)
+          end)
         else
           local by_line = job.by_line
           local vis_chunk = {}
@@ -3385,6 +3430,11 @@ local function schedule_chunk_slice(bufnr, namespace, job)
           pending_chunk_show[bufnr] = nil
         end
       end
+      return
+    end
+    if job.tick and api.nvim_buf_get_changedtick(bufnr) ~= job.tick then
+      cancel_chunk_show(bufnr, namespace)
+      pcall(M.show, namespace, bufnr, nil, job.opts_res)
       return
     end
     if job.rust_bulk then
@@ -3674,6 +3724,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
           end
           local job = {
             gen = rust_gen,
+            tick = api.nvim_buf_get_changedtick(resolved_bufnr),
             rust_bulk = true,
             rust_cfg = rust_cfg,
             cursor_idx = next_idx,
@@ -3770,19 +3821,28 @@ function M.show(namespace, bufnr, diagnostics, opts)
       local vis_chunk = {}
       local by_line = {}
       local off_lines = {}
+      local set_tick = diag_ns_keys[resolved_bufnr] and diag_ns_keys[resolved_bufnr][namespace]
+      local cur_tick = api.nvim_buf_get_changedtick(resolved_bufnr)
+      local use_live = set_tick ~= nil and cur_tick ~= set_tick
       for i = 1, #diagnostics do
         local d = diagnostics[i]
         local lnum = d.lnum
-        if lnum_in_ranges(lnum, ranges) then
-          vis_chunk[#vis_chunk + 1] = d
-        else
-          local bucket = by_line[lnum]
-          if not bucket then
-            bucket = { d }
-            by_line[lnum] = bucket
-            off_lines[#off_lines + 1] = lnum
+        local valid = true
+        if use_live then
+          lnum, _, _, _, valid = get_logical_pos(d)
+        end
+        if valid then
+          if lnum_in_ranges(lnum, ranges) then
+            vis_chunk[#vis_chunk + 1] = d
           else
-            bucket[#bucket + 1] = d
+            local bucket = by_line[lnum]
+            if not bucket then
+              bucket = { d }
+              by_line[lnum] = bucket
+              off_lines[#off_lines + 1] = lnum
+            else
+              bucket[#bucket + 1] = d
+            end
           end
         end
       end
@@ -3791,6 +3851,7 @@ function M.show(namespace, bufnr, diagnostics, opts)
         local gen = (rust_handled and rust_handled.gen) or cancel_chunk_show(resolved_bufnr, namespace)
         local job = {
           gen = gen,
+          tick = cur_tick,
           lines = off_lines,
           by_line = by_line,
           idx = 1,

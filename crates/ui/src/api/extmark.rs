@@ -1958,6 +1958,80 @@ fn str_byteindex(line: &[u8], enc: OffsetEncoding, target: i32) -> usize {
     }
 }
 
+/// Live resolved position of a diagnostic location extmark.
+#[derive(Clone, Copy)]
+pub struct LiveDiagPos {
+    pub lnum: i32,
+    pub col: i32,
+    pub end_lnum: i32,
+    pub end_col: i32,
+    pub valid: bool,
+}
+
+/// Resolves live `(lnum, col, end_lnum, end_col, valid)` for diagnostic location extmarks
+/// in `location_ns`, matching upstream `vim.diagnostic`'s `get_logical_pos`.
+///
+/// For any entry with `id == 0` or whose extmark is missing, pushes `None` so callers keep the
+/// stored diagnostic coordinates with `valid = true`.
+///
+/// # Safety
+/// Must be called on the main editor thread with live Neovim state.
+pub unsafe fn resolve_diag_location_extmarks(
+    buf: i32,
+    location_ns: i64,
+    extmark_ids: &[u32],
+    out: &mut Vec<Option<LiveDiagPos>>,
+) -> bool {
+    // SAFETY: Caller runs on the main editor thread with live host/buffer state.
+    unsafe {
+        let mut err = Error {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let b = helpers::reovim_api_find_buffer_by_handle(
+            &raw const crate::api::helpers::reovim_api_helpers_host,
+            buf,
+            &mut err,
+        );
+        if b.is_null() || !validate_namespace(location_ns, &mut err) {
+            if err.kind != -1 {
+                helpers::api_clear_error(&mut err);
+            }
+            return false;
+        }
+        out.clear();
+        out.reserve(extmark_ids.len());
+        let ns_u32 = location_ns as u32;
+        for &id in extmark_ids {
+            if id == 0 {
+                out.push(None);
+                continue;
+            }
+            let mark = marks::extmark_from_id(b, ns_u32, id);
+            if mark.start.pos.row < 0 {
+                out.push(None);
+                continue;
+            }
+            let valid = mark.start.flags & marktree::INVALID == 0;
+            let row = mark.start.pos.row;
+            let col = mark.start.pos.col;
+            let (end_row, end_col) = if mark.start.flags & marktree::PAIRED != 0 {
+                (mark.end.row, mark.end.col)
+            } else {
+                (row, col)
+            };
+            out.push(Some(LiveDiagPos {
+                lnum: row,
+                col,
+                end_lnum: end_row,
+                end_col,
+                valid,
+            }));
+        }
+        true
+    }
+}
+
 /// Returns the line count of `buf` if it exists and is loaded, or `None` otherwise.
 ///
 /// # Safety
