@@ -706,12 +706,13 @@ fn scan_lf_units_all(
                     }
                 }
             }
-            SearchUnit::Owned { first_lnum, lines } => {
-                for (i, line_nul) in lines.iter().enumerate() {
+            SearchUnit::Owned { first_lnum, page } => {
+                for i in 0..page.len() {
+                    let line_nul = page.line_slice(i);
                     let line = if line_nul.last() == Some(&0) {
                         &line_nul[..line_nul.len() - 1]
                     } else {
-                        &line_nul[..]
+                        line_nul
                     };
                     if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
                         fallback.store(true, Ordering::Relaxed);
@@ -949,13 +950,14 @@ unsafe fn find_large_file_first(
                         return Some(hit);
                     }
                 }
-                SearchUnit::Owned { first_lnum, lines } => {
+                SearchUnit::Owned { first_lnum, page } => {
                     if forward {
-                        for (i, line_nul) in lines.iter().enumerate() {
+                        for i in 0..page.len() {
+                            let line_nul = page.line_slice(i);
                             let line = if line_nul.last() == Some(&0) {
                                 &line_nul[..line_nul.len() - 1]
                             } else {
-                                &line_nul[..]
+                                line_nul
                             };
                             if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
                                 fallback.store(true, Ordering::Relaxed);
@@ -967,11 +969,12 @@ unsafe fn find_large_file_first(
                             }
                         }
                     } else {
-                        for (i, line_nul) in lines.iter().enumerate().rev() {
+                        for i in (0..page.len()).rev() {
+                            let line_nul = page.line_slice(i);
                             let line = if line_nul.last() == Some(&0) {
                                 &line_nul[..line_nul.len() - 1]
                             } else {
-                                &line_nul[..]
+                                line_nul
                             };
                             if matcher.has_ic_fold_risk && block_has_unicode_ic_fold_bytes(line) {
                                 fallback.store(true, Ordering::Relaxed);
