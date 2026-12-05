@@ -1,4 +1,4 @@
-//! Retired C entry point, process exit hooks, and startup helpers from `upstream/neovim/src/nvim/main.c`.
+//! Retired C entry point, process exit hooks, and startup helpers from `neovim/src/nvim/main.c`.
 #![allow(
     non_upper_case_globals,
     non_snake_case,
@@ -20,7 +20,7 @@ use core::ffi::{c_char, c_int, c_void};
 use core::mem::MaybeUninit;
 use core::ptr;
 
-// Verified C layout constants for macOS arm64 (upstream/neovim/src + build/reovim).
+// Verified C layout constants for macOS arm64 (neovim/src + build/reovim).
 const LOOP_EVENTS_OFFSET: usize = 1072;
 pub(super) const ALIST_ID_OFFSET: usize = 28;
 pub(super) const AENTRY_SIZE: usize = 16;
@@ -713,7 +713,7 @@ pub(super) unsafe fn entry_unnamed_clipboard() -> bool {
 }
 
 // ============================================================================
-// Exported C ABI functions (22/22 from upstream/neovim/src/nvim/main.c)
+// Exported C ABI functions (22/22 from neovim/src/nvim/main.c)
 // ============================================================================
 
 pub unsafe extern "C" fn event_init() {

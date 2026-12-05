@@ -1,4 +1,4 @@
-// Pure-Rust port of LibXDiff (Git v2.33.0 + Neovim patches, `upstream/neovim/src/xdiff/`).
+// Pure-Rust port of LibXDiff (Git v2.33.0 + Neovim patches, `neovim/src/xdiff/`).
 //
 // LibXDiff by Davide Libenzi ( File Differential Library )
 // Copyright (C) 2003  Davide Libenzi

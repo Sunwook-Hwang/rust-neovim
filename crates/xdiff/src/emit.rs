@@ -1,4 +1,4 @@
-// Pure-Rust port of `upstream/neovim/src/xdiff/xemit.c`.
+// Pure-Rust port of `neovim/src/xdiff/xemit.c`.
 //
 // LibXDiff by Davide Libenzi ( File Differential Library )
 // Copyright (C) 2003  Davide Libenzi

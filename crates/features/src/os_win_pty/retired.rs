@@ -1,4 +1,4 @@
-//! Retired C entry points and layout metadata for `upstream/neovim/src/nvim/os/pty_proc_win.c`.
+//! Retired C entry points and layout metadata for `neovim/src/nvim/os/pty_proc_win.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::process::{

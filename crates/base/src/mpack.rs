@@ -1,4 +1,4 @@
-// Rust port of libmpack (originally vendored at `upstream/neovim/src/mpack/`).
+// Rust port of libmpack (originally vendored at `neovim/src/mpack/`).
 //
 // Copyright (c) 2016 Thiago de Arruda
 //
@@ -25,7 +25,7 @@
 
 //! Pure-Rust MessagePack tokenizer, converter, object parser stack, and RPC framing.
 //!
-//! Replaces vendored `upstream/neovim/src/mpack/{mpack_core,conv,object,rpc,lmpack}.c`.
+//! Replaces vendored `neovim/src/mpack/{mpack_core,conv,object,rpc,lmpack}.c`.
 //! All parsing, encoding, number conversion, and RPC session state logic is safe Rust;
 //! `unsafe` is confined to thin C-pointer adapters for existing `#[repr(C)]` callers and
 //! the LuaJIT C API boundary in [`lua`].

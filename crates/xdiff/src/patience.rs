@@ -1,4 +1,4 @@
-// Pure-Rust port of `upstream/neovim/src/xdiff/xpatience.c`.
+// Pure-Rust port of `neovim/src/xdiff/xpatience.c`.
 //
 // LibXDiff by Davide Libenzi ( File Differential Library )
 // Copyright (C) 2003-2016 Davide Libenzi, Johannes E. Schindelin
