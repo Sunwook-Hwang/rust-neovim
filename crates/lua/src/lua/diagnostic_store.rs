@@ -423,6 +423,7 @@ pub(super) unsafe fn register(state: *mut State) {
             (c"diag_count_sources", diag_count_sources),
             (c"diag_ref_count", diag_ref_count),
             (c"exec_diag_changed", exec_diag_changed),
+            (c"validate_semantic_tokens", validate_semantic_tokens),
             (c"apply_semantic_tokens", apply_semantic_tokens),
             (c"diag_parse_publish_async", diag_parse_publish_async),
             (c"diag_poll_parsed", diag_poll_parsed),
@@ -3150,6 +3151,114 @@ unsafe extern "C-unwind" fn exec_diag_changed(state: *mut State) -> i32 {
     }
 }
 
+/// Returns `true` iff `mod_mask` has no bits set beyond `mods_len` (matching LuaJIT
+/// `modifiers_from_number` bit-shift bounds so out-of-range bits fall back to Lua erroring
+/// in the response handler instead of polluting `current_result`).
+#[inline]
+fn semantic_mod_mask_valid(mod_mask_f: f64, mods_len: usize) -> bool {
+    if !mod_mask_f.is_finite() {
+        return false;
+    }
+    if mod_mask_f <= 0.0 {
+        return mod_mask_f == 0.0;
+    }
+    if mod_mask_f > u32::MAX as f64 {
+        return false;
+    }
+    let m = mod_mask_f as u32;
+    if (m as f64) != mod_mask_f {
+        return false;
+    }
+    if mods_len == 0 {
+        m == 0
+    } else if mods_len < 32 {
+        let allowed = (1u32 << mods_len) - 1;
+        (m & !allowed) == 0
+    } else {
+        true
+    }
+}
+
+/// `vim.rvim.validate_semantic_tokens(data, token_types, token_modifiers, encoding) -> bool`
+/// Validates a semanticTokens payload in the LSP response handler before deferring extmarks to
+/// `on_win`. Returns `false` on any malformed/out-of-range input so upstream Lua
+/// `tokens_to_ranges` rejects it once in the response handler without polluting `current_result`.
+unsafe extern "C-unwind" fn validate_semantic_tokens(state: *mut State) -> i32 {
+    // SAFETY: Lua supplies `(data, token_types, token_modifiers, encoding)`.
+    unsafe {
+        if !is_plain_table(state, 1)
+            || !is_plain_table(state, 2)
+            || !is_plain_table(state, 3)
+            || lua_type(state, 4) != LUA_TSTRING
+        {
+            lua_pushboolean(state, 0);
+            return 1;
+        }
+        if parse_encoding_bytes(lua_bytes(state, 4)).is_none() {
+            lua_pushboolean(state, 0);
+            return 1;
+        }
+        let data_len = lua_objlen(state, 1);
+        if !data_len.is_multiple_of(5) {
+            lua_pushboolean(state, 0);
+            return 1;
+        }
+        let types_len = lua_objlen(state, 2);
+        for i in 1..=types_len {
+            lua_rawgeti(state, 2, i as i32);
+            let ok = lua_type(state, -1) == LUA_TSTRING;
+            lua_settop(state, -2);
+            if !ok {
+                lua_pushboolean(state, 0);
+                return 1;
+            }
+        }
+        let mods_len = lua_objlen(state, 3);
+        for i in 1..=mods_len {
+            lua_rawgeti(state, 3, i as i32);
+            let ok = lua_type(state, -1) == LUA_TSTRING;
+            lua_settop(state, -2);
+            if !ok {
+                lua_pushboolean(state, 0);
+                return 1;
+            }
+        }
+        let mut i = 1usize;
+        while i <= data_len {
+            let mut vals = [0.0f64; 5];
+            for (k, slot) in vals.iter_mut().enumerate() {
+                lua_rawgeti(state, 1, (i + k) as i32);
+                if lua_type(state, -1) != LUA_TNUMBER {
+                    lua_settop(state, -2);
+                    lua_pushboolean(state, 0);
+                    return 1;
+                }
+                *slot = lua_tonumber(state, -1);
+                lua_settop(state, -2);
+                if !slot.is_finite() {
+                    lua_pushboolean(state, 0);
+                    return 1;
+                }
+            }
+            if vals[0] < 0.0 || vals[1] < 0.0 || vals[2] < 0.0 {
+                lua_pushboolean(state, 0);
+                return 1;
+            }
+            let type_idx = vals[3];
+            let has_type = type_idx >= 0.0
+                && (type_idx as usize) < types_len
+                && ((type_idx as usize) as f64) == type_idx;
+            if has_type && !semantic_mod_mask_valid(vals[4], mods_len) {
+                lua_pushboolean(state, 0);
+                return 1;
+            }
+            i += 5;
+        }
+        lua_pushboolean(state, 1);
+        1
+    }
+}
+
 /// `vim.rvim.apply_semantic_tokens(bufnr, ns, data, token_types, token_modifiers, encoding, ft, base_priority, eol_offset) -> bool`
 unsafe extern "C-unwind" fn apply_semantic_tokens(state: *mut State) -> i32 {
     // SAFETY: Lua supplies `(bufnr, ns, data, token_types, token_modifiers, encoding, ft, base_priority, eol_offset)`.
@@ -3189,6 +3298,12 @@ unsafe extern "C-unwind" fn apply_semantic_tokens(state: *mut State) -> i32 {
         };
 
         let data_len = lua_objlen(state, 3);
+        if !data_len.is_multiple_of(5) {
+            lua_pushboolean(state, 0);
+            return 1;
+        }
+        let types_len = lua_objlen(state, 4);
+        let mods_len = lua_objlen(state, 5);
         let mut data = Vec::with_capacity(data_len);
         for i in 1..=data_len {
             lua_rawgeti(state, 3, i as i32);
@@ -3197,11 +3312,25 @@ unsafe extern "C-unwind" fn apply_semantic_tokens(state: *mut State) -> i32 {
                 lua_pushboolean(state, 0);
                 return 1;
             }
-            data.push(lua_tonumber(state, -1) as i32);
+            let n = lua_tonumber(state, -1);
             lua_settop(state, -2);
+            if !n.is_finite() {
+                lua_pushboolean(state, 0);
+                return 1;
+            }
+            if i % 5 == 0 {
+                let type_idx = data[data.len() - 1];
+                if type_idx >= 0
+                    && (type_idx as usize) < types_len
+                    && !semantic_mod_mask_valid(n, mods_len)
+                {
+                    lua_pushboolean(state, 0);
+                    return 1;
+                }
+            }
+            data.push(n as i32);
         }
 
-        let types_len = lua_objlen(state, 4);
         let mut token_types_owned = Vec::with_capacity(types_len);
         for i in 1..=types_len {
             lua_rawgeti(state, 4, i as i32);
@@ -3214,7 +3343,6 @@ unsafe extern "C-unwind" fn apply_semantic_tokens(state: *mut State) -> i32 {
             lua_settop(state, -2);
         }
 
-        let mods_len = lua_objlen(state, 5);
         let mut token_mods_owned = Vec::with_capacity(mods_len);
         for i in 1..=mods_len {
             lua_rawgeti(state, 5, i as i32);

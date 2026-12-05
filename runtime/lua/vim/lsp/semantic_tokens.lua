@@ -580,11 +580,22 @@ function STHighlighter:process_response(response, client, request_id, version, i
 
   local current_result = state.current_result
   local version_changed = version ~= current_result.version
+  local legend = client.server_capabilities
+    and client.server_capabilities.semanticTokensProvider
+    and client.server_capabilities.semanticTokensProvider.legend
 
   if
     not is_range_request
     and (version_changed or not current_result.highlights)
+    and legend
     and can_fast_apply_tokens(self.bufnr)
+    and rvim_st.validate_semantic_tokens
+    and rvim_st.validate_semantic_tokens(
+      tokens,
+      legend.tokenTypes,
+      legend.tokenModifiers,
+      client.offset_encoding or 'utf-16'
+    )
   then
     state.has_full_result = true
     active_request.request_id = nil
