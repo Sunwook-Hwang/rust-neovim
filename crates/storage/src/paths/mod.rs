@@ -157,3 +157,21 @@ pub(crate) mod retired {
         unsafe { compare::reovim_path_fnamencmp(x, y, len, PLATFORM) }
     }
 }
+
+/// Returns `true` if `dir` is searchable (`+x` traversal permission on Unix), tested via
+/// `stat("<dir>/.")`. Used by all `std::fs::read_dir` fast paths so readable-but-unsearchable
+/// (`0444`) directories never leak unreachable child entries via `d_type`.
+#[inline]
+pub fn is_dir_searchable(dir: &std::path::Path) -> bool {
+    std::fs::metadata(dir.join(".")).is_ok()
+}
+
+/// Opens `dir` with `std::fs::read_dir` only if `dir` is also searchable (`is_dir_searchable`).
+#[inline]
+pub fn read_searchable_dir(dir: &std::path::Path) -> Option<std::fs::ReadDir> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    if !is_dir_searchable(dir) {
+        return None;
+    }
+    Some(rd)
+}

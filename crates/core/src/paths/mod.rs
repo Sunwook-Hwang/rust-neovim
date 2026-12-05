@@ -11,7 +11,8 @@ pub mod retired;
 
 pub use reovim_base::paths::*;
 pub use reovim_storage::paths::{
-    compare, expand, generate, identity, resolve, search, tree, unique, wildcard,
+    compare, expand, generate, identity, is_dir_searchable, read_searchable_dir, resolve, search,
+    tree, unique, wildcard,
 };
 
 #[cfg(test)]

@@ -57,7 +57,7 @@ fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
 }
 
 fn scan_rt_dir_into(dir: &Path, ignore_case: bool, stems: &mut Vec<CString>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let Some(rd) = crate::paths::read_searchable_dir(dir) else {
         return;
     };
     for entry in rd.flatten() {
@@ -98,7 +98,7 @@ fn scan_pack_subdir(
     ignore_case: bool,
     stems: &mut Vec<CString>,
 ) {
-    let Ok(rd) = std::fs::read_dir(base.join(subdir)) else {
+    let Some(rd) = crate::paths::read_searchable_dir(&base.join(subdir)) else {
         return;
     };
     for pkg in rd.flatten() {
@@ -159,7 +159,7 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
             scan_rt_dir_into(&base.join(rt_dir), ignore_case, &mut stems);
         }
         for base in &pp_entries {
-            if let Ok(packs) = std::fs::read_dir(base.join("pack")) {
+            if let Some(packs) = crate::paths::read_searchable_dir(&base.join("pack")) {
                 for pack in packs.flatten() {
                     if pack.file_name().to_str().is_none_or(|n| n.starts_with('.')) {
                         continue;

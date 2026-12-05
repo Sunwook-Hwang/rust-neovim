@@ -368,11 +368,9 @@ impl Expansion {
                 use std::os::unix::ffi::OsStrExt;
                 let dir_os = OsStr::from_bytes(CStr::from_ptr(dirpath.cast()).to_bytes());
                 if let Ok(rd) = std::fs::read_dir(dir_os) {
-                    // v0.4.1 #20: `read_dir` succeeds on `0444` (readable, non-searchable) dirs,
-                    // but `stat("<dir>/<child>")` fails with EACCES. Check traversal (`+x`) once
-                    // via `stat("<dir>/.")` so the `d_type` fast path never leaks unreachable entries.
-                    let dir_searchable =
-                        std::fs::metadata(std::path::Path::new(dir_os).join(".")).is_ok();
+                    // Shared searchability check (`is_dir_searchable`): `read_dir` succeeds on
+                    // `0444` (readable, non-searchable) dirs, so verify `+x` once via `stat("<dir>/.")`.
+                    let dir_searchable = super::is_dir_searchable(std::path::Path::new(dir_os));
                     if starts_dot {
                         handle_entry(b".", dir_searchable.then_some(true));
                         if !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
