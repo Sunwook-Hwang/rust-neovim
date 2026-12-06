@@ -548,15 +548,22 @@ unsafe fn is_rule(items: *const *mut u8, itemcnt: i32, name: *const u8, mincount
                 || (itemcnt > mincount && **items.add(mincount as usize) == b'#'))
     }
 }
+/// Pure Safe Rust classifier for spell `.aff` metadata header keys.
+pub fn is_affix_info_key(bytes: &[u8]) -> bool {
+    matches!(
+        bytes,
+        b"NAME" | b"HOME" | b"VERSION" | b"AUTHOR" | b"EMAIL" | b"COPYRIGHT"
+    )
+}
+
+/// Pure Safe Rust parser for SAL boolean directive values (`"1"` or `"true"`).
+pub fn is_sal_truthy(bytes: &[u8]) -> bool {
+    matches!(bytes, b"1" | b"true")
+}
+
 unsafe fn info_item(s: *const u8) -> bool {
-    unsafe {
-        eq(s, c"NAME")
-            || eq(s, c"HOME")
-            || eq(s, c"VERSION")
-            || eq(s, c"AUTHOR")
-            || eq(s, c"EMAIL")
-            || eq(s, c"COPYRIGHT")
-    }
+    // SAFETY: Caller supplies a valid NUL-terminated string.
+    unsafe { is_affix_info_key(CStr::from_ptr(s.cast()).to_bytes()) }
 }
 unsafe fn str_equal(s1: *const u8, s2: *const u8) -> bool {
     // SAFETY: Non-null `s1` and `s2` are valid NUL-terminated strings.
@@ -568,7 +575,8 @@ unsafe fn str_equal(s1: *const u8, s2: *const u8) -> bool {
     }
 }
 unsafe fn sal_bool(s: *const u8) -> bool {
-    unsafe { eq(s, c"1") || eq(s, c"true") }
+    // SAFETY: Caller supplies a valid NUL-terminated string.
+    unsafe { is_sal_truthy(CStr::from_ptr(s.cast()).to_bytes()) }
 }
 pub unsafe fn get_item(flagtype: i32, pp: *mut *mut u8) -> u32 {
     unsafe {
@@ -1524,8 +1532,8 @@ pub fn find_affix_flags_slash(add: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod spell_affix_safe_tests {
     use super::{
-        find_affix_flags_slash, has_non_ascii_byte, is_comprule_op, is_reserved_compid,
-        parse_signed_digits,
+        find_affix_flags_slash, has_non_ascii_byte, is_affix_info_key, is_comprule_op,
+        is_reserved_compid, is_sal_truthy, parse_signed_digits,
     };
 
     #[test]
@@ -1555,5 +1563,24 @@ mod spell_affix_safe_tests {
 
         assert!(!has_non_ascii_byte(b"hello-123"));
         assert!(has_non_ascii_byte("café".as_bytes()));
+
+        for key in [
+            b"NAME".as_slice(),
+            b"HOME",
+            b"VERSION",
+            b"AUTHOR",
+            b"EMAIL",
+            b"COPYRIGHT",
+        ] {
+            assert!(is_affix_info_key(key));
+        }
+        assert!(!is_affix_info_key(b"name"));
+        assert!(!is_affix_info_key(b"SFX"));
+
+        assert!(is_sal_truthy(b"1"));
+        assert!(is_sal_truthy(b"true"));
+        assert!(!is_sal_truthy(b"0"));
+        assert!(!is_sal_truthy(b"false"));
+        assert!(!is_sal_truthy(b"TRUE"));
     }
 }

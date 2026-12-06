@@ -19,6 +19,20 @@ const UDP_MMSG_CHUNK: u32 = 8;
 const UDP_MMSG_FREE: u32 = 16;
 const UDP_RECVMMSG: u32 = 256;
 
+/// Pure Safe Rust byte length to copy for an IPv4 or IPv6 `sockaddr`.
+pub fn sockaddr_copy_len(sa_family: i32) -> usize {
+    if sa_family == libc::AF_INET6 {
+        size_of::<libc::sockaddr_in6>()
+    } else {
+        size_of::<libc::sockaddr_in>()
+    }
+}
+
+/// Pure Safe Rust check for whether a UDP receive buffer should be freed immediately.
+pub fn udp_recv_should_free_buf(flags: u32) -> bool {
+    flags & UDP_MMSG_CHUNK == 0
+}
+
 #[repr(C)]
 struct UvBuf {
     base: *mut u8,
@@ -135,7 +149,7 @@ unsafe extern "C" fn udp_recv_cb(
         } else {
             luajit::lua_pushlstring(l, base, nread as usize);
         }
-        if flags & UDP_MMSG_CHUNK == 0 {
+        if udp_recv_should_free_buf(flags) {
             libc::free(base.cast());
         }
 
@@ -144,11 +158,7 @@ unsafe extern "C" fn udp_recv_cb(
         } else {
             let mut storage = MaybeUninit::<libc::sockaddr_storage>::zeroed();
             let sa = &*addr.cast::<libc::sockaddr>();
-            let copy_len = if i32::from(sa.sa_family) == libc::AF_INET6 {
-                size_of::<libc::sockaddr_in6>()
-            } else {
-                size_of::<libc::sockaddr_in>()
-            };
+            let copy_len = sockaddr_copy_len(i32::from(sa.sa_family));
             ptr::copy_nonoverlapping(addr.cast::<u8>(), storage.as_mut_ptr().cast(), copy_len);
             push_sockaddr(l, storage.assume_init_ref());
         }
@@ -666,5 +676,28 @@ unsafe extern "C-unwind" fn luv_udp_get_send_queue_count(l: *mut State) -> i32 {
         let raw = handle::check_kind(l, 1, HandleKind::Udp);
         luajit::lua_pushinteger(l, libuv::uv_udp_get_send_queue_count(raw) as isize);
         1
+    }
+}
+
+#[cfg(test)]
+mod udp_safe_tests {
+    use super::{
+        UDP_MMSG_CHUNK, UDP_PARTIAL, libc, size_of, sockaddr_copy_len, udp_recv_should_free_buf,
+    };
+
+    #[test]
+    fn sockaddr_copy_len_and_recv_free_flag_match_contract() {
+        assert_eq!(
+            sockaddr_copy_len(libc::AF_INET6),
+            size_of::<libc::sockaddr_in6>()
+        );
+        assert_eq!(
+            sockaddr_copy_len(libc::AF_INET),
+            size_of::<libc::sockaddr_in>()
+        );
+        assert!(udp_recv_should_free_buf(0));
+        assert!(udp_recv_should_free_buf(UDP_PARTIAL));
+        assert!(!udp_recv_should_free_buf(UDP_MMSG_CHUNK));
+        assert!(!udp_recv_should_free_buf(UDP_PARTIAL | UDP_MMSG_CHUNK));
     }
 }

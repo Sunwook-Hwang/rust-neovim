@@ -928,15 +928,25 @@ pub unsafe fn tree(
         }
     }
 }
-unsafe fn error_result(r: i32) -> bool {
-    unsafe {
-        if r == FORM {
-            emsg(c"E759: Format error in spell file".as_ptr().cast());
-        } else if r == TRUNC {
-            emsg(c"E758: Truncated spell file".as_ptr().cast());
-        }
-        r != 0
+/// Pure Safe Rust mapping from spell-file read error codes to their Vim error messages.
+pub fn spell_file_read_error_message(code: i32) -> Option<&'static core::ffi::CStr> {
+    if code == FORM {
+        Some(c"E759: Format error in spell file")
+    } else if code == TRUNC {
+        Some(c"E758: Truncated spell file")
+    } else {
+        None
     }
+}
+
+unsafe fn error_result(r: i32) -> bool {
+    if let Some(msg) = spell_file_read_error_message(r) {
+        // SAFETY: `msg` is a static NUL-terminated ASCII C string.
+        unsafe {
+            emsg(msg.as_ptr().cast());
+        }
+    }
+    r != 0
 }
 unsafe fn contents(r: &mut Reader, p: *mut Slang, name: *const u8) -> bool {
     unsafe {
@@ -1176,7 +1186,7 @@ export!(reovim_spell_file_load,load,(f:*mut u8,l:*mut u8,p:*mut Slang,s:bool)->*
 mod spell_file_read_safe_tests {
     use super::{
         FORM, TRUNC, is_comprule_meta, is_sal_lead_terminator, is_spell_add_filename,
-        validate_spell_magic_bytes,
+        spell_file_read_error_message, validate_spell_magic_bytes,
     };
 
     #[test]
@@ -1206,5 +1216,16 @@ mod spell_file_read_safe_tests {
         assert_eq!(validate_spell_magic_bytes(b"VIMspell"), 0);
         assert_eq!(validate_spell_magic_bytes(b"VIMspelX"), FORM);
         assert_eq!(validate_spell_magic_bytes(b"VIM"), TRUNC);
+
+        assert_eq!(
+            spell_file_read_error_message(FORM),
+            Some(c"E759: Format error in spell file")
+        );
+        assert_eq!(
+            spell_file_read_error_message(TRUNC),
+            Some(c"E758: Truncated spell file")
+        );
+        assert_eq!(spell_file_read_error_message(0), None);
+        assert_eq!(spell_file_read_error_message(999), None);
     }
 }
