@@ -1845,17 +1845,28 @@ export!(reovim_ins_compl_longest_match,(entry:*mut Match)->(),{
         reovim_ins_compl_longest_insert((*host::leader()).data);if !had_match {reovim_ins_compl_delete(false);}
         *host::used_match()=false;return;
     }
-    let mut prefix=(*host::leader()).data;let mut text=(*entry).text.data;
-    while *prefix!=0 {
-        let mut left=crate::utf8::reovim_utf_ptr2char(prefix);let mut right=crate::utf8::reovim_utf_ptr2char(text);
-        if (*entry).flags & 16!=0 {left=crate::value::mbyte::reovim_mb_tolower(left);right=crate::value::mbyte::reovim_mb_tolower(right);}
-        if left!=right {break;}
-        prefix=advance_cluster(prefix);text=advance_cluster(text);
-    }
-    if *prefix!=0 {
-        *prefix=0;(*host::leader()).size=prefix.offset_from((*host::leader()).data) as usize;
-        let had_match=(*cursor).col>*host::column();
-        reovim_ins_compl_longest_insert((*host::leader()).data);if !had_match {reovim_ins_compl_delete(false);}
+    let leader_data = (*host::leader()).data;
+    let leader_len = core::ffi::CStr::from_ptr(leader_data.cast()).to_bytes().len();
+    let entry_data = (*entry).text.data;
+    let entry_len = core::ffi::CStr::from_ptr(entry_data.cast()).to_bytes().len();
+    let prefix_slice = core::slice::from_raw_parts(leader_data, leader_len);
+    let text_slice = core::slice::from_raw_parts(entry_data, entry_len);
+    let new_len = longest_common_prefix_len(
+        prefix_slice,
+        text_slice,
+        (*entry).flags & 16 != 0,
+        |s| crate::utf8::reovim_utf_ptr2char(s.as_ptr()),
+        |c| crate::value::mbyte::reovim_mb_tolower(c),
+        |s| advance_cluster(s.as_ptr().cast_mut()).offset_from(s.as_ptr()) as usize,
+    );
+    if new_len < leader_len {
+        *leader_data.add(new_len) = 0;
+        (*host::leader()).size = new_len;
+        let had_match = (*cursor).col > *host::column();
+        reovim_ins_compl_longest_insert((*host::leader()).data);
+        if !had_match {
+            reovim_ins_compl_delete(false);
+        }
     }
     *host::used_match()=false;
 });
@@ -3133,10 +3144,13 @@ export!(reovim_cpt_compl_refresh,()->(),{
             let callback=reovim_get_callback_if_cpt_func(p,index as i32);
             if !callback.is_null() {
                 reovim_remove_old_matches();let mut start=0;let result=reovim_get_userdefined_compl_info((*completion_cursor()).col,callback,&mut start);
-                let sources= *host::sources() as *mut Source;
-                if result==0 {if start== -3 {(*sources.add(index)).refresh_always=false;} else {start= -2;}}
-                else if start<0 || start>(*completion_cursor()).col {start=(*completion_cursor()).col;}
-                (*sources.add(index)).start_column=start;
+                let sources = *host::sources() as *mut Source;
+                let (resolved_start, disable_refresh) =
+                    resolve_cpt_refresh_start_col(result, start, (*completion_cursor()).col);
+                if disable_refresh {
+                    (*sources.add(index)).refresh_always = false;
+                }
+                (*sources.add(index)).start_column = resolved_start;
                 if result==1 {reovim_compl_source_start_timer(index as i32);reovim_get_cpt_func_completion_matches(callback);}
             }
         }
@@ -4119,6 +4133,46 @@ fn classify_cpt_callback_kind(bytes: &[u8]) -> CptCallbackKind {
     }
 }
 
+/// Pure Safe Rust longest-common-prefix byte length between `prefix` and `text`,
+/// stepping by grapheme clusters with optional case folding.
+fn longest_common_prefix_len(
+    prefix: &[u8],
+    text: &[u8],
+    ignore_case: bool,
+    decode_char: impl Fn(&[u8]) -> i32,
+    tolower: impl Fn(i32) -> i32,
+    cluster_len: impl Fn(&[u8]) -> usize,
+) -> usize {
+    let mut pi = 0usize;
+    let mut ti = 0usize;
+    while pi < prefix.len() && ti < text.len() {
+        let mut left = decode_char(&prefix[pi..]);
+        let mut right = decode_char(&text[ti..]);
+        if ignore_case {
+            left = tolower(left);
+            right = tolower(right);
+        }
+        if left != right {
+            break;
+        }
+        pi += cluster_len(&prefix[pi..]).max(1).min(prefix.len() - pi);
+        ti += cluster_len(&text[ti..]).max(1).min(text.len() - ti);
+    }
+    pi
+}
+
+/// Resolves `(start_column, disable_refresh_always)` after a `'complete'` user-function refresh.
+#[inline]
+const fn resolve_cpt_refresh_start_col(result: i32, start: i32, cursor_col: i32) -> (i32, bool) {
+    if result == 0 {
+        if start == -3 { (-3, true) } else { (-2, false) }
+    } else if start < 0 || start > cursor_col {
+        (cursor_col, false)
+    } else {
+        (start, false)
+    }
+}
+
 #[cfg(test)]
 mod common_prefix_tests {
     use super::common_char_bytes;
@@ -4399,5 +4453,27 @@ mod arena_tests {
         );
         assert_eq!(classify_cpt_callback_kind(b"w"), CptCallbackKind::None);
         assert_eq!(classify_cpt_callback_kind(b""), CptCallbackKind::None);
+
+        let dec = |s: &[u8]| i32::from(s[0]);
+        let low = |c: i32| i32::from((c as u8).to_ascii_lowercase());
+        let step = |_: &[u8]| 1usize;
+        assert_eq!(
+            longest_common_prefix_len(b"HelloWorld", b"hellothere", true, dec, low, step),
+            5
+        );
+        assert_eq!(
+            longest_common_prefix_len(b"HelloWorld", b"hellothere", false, dec, low, step),
+            0
+        );
+        assert_eq!(
+            longest_common_prefix_len(b"abc", b"ab", false, dec, low, step),
+            2
+        );
+
+        assert_eq!(resolve_cpt_refresh_start_col(0, -3, 10), (-3, true));
+        assert_eq!(resolve_cpt_refresh_start_col(0, 5, 10), (-2, false));
+        assert_eq!(resolve_cpt_refresh_start_col(1, -1, 10), (10, false));
+        assert_eq!(resolve_cpt_refresh_start_col(1, 12, 10), (10, false));
+        assert_eq!(resolve_cpt_refresh_start_col(1, 4, 10), (4, false));
     }
 }
