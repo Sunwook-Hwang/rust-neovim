@@ -16,15 +16,45 @@ unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
     // SAFETY: C callback adapter for L4 rem_backslash upcall.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(s) }
 }
-use crate::value::mbyte::retired::utf_ptr2cells;
 
 unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
+    // SAFETY: Delegates to Neovim's xmalloc allocator for `size` bytes.
     unsafe { crate::allocation::xmalloc(size).cast() }
 }
 
-#[allow(dead_code)]
-pub(crate) unsafe fn format_cells(p: *const u8) -> i32 {
-    unsafe { utf_ptr2cells(p) }
+pub(crate) use crate::value::mbyte::retired::utf_ptr2cells as format_cells;
+
+#[inline]
+fn arabic_shaping_active(arshape: i32, tbidi: i32) -> bool {
+    arshape != 0 && tbidi == 0
+}
+
+#[inline]
+unsafe fn is_arabic_shaping_enabled() -> bool {
+    // SAFETY: `p_arshape` and `p_tbidi` are process-global option cells holding `i32` flags.
+    let (arshape, tbidi) = unsafe {
+        (
+            *(p_arshape.get().cast_const().cast::<i32>()),
+            *(p_tbidi.get().cast_const().cast::<i32>()),
+        )
+    };
+    arabic_shaping_active(arshape, tbidi)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FormatErrorAction {
+    InternalNullApTypes(String),
+    TooManyArgs,
+}
+
+fn build_format_error(kind: i32, arg: i32, fmt_s: &str) -> FormatErrorAction {
+    if kind == 0 {
+        FormatErrorAction::InternalNullApTypes(format!(
+            "E1507: Internal error: ap_types or ap_types[idx] is NULL: {arg}: {fmt_s}"
+        ))
+    } else {
+        FormatErrorAction::TooManyArgs
+    }
 }
 
 pub(crate) unsafe fn format_float(
@@ -33,37 +63,44 @@ pub(crate) unsafe fn format_float(
     fmt: *const u8,
     value: f64,
 ) -> i32 {
+    // SAFETY: Caller guarantees `out` has `capacity` writable bytes and `fmt` is a valid C format string.
     unsafe { snprintf(out, capacity, fmt, value) }
 }
 
 pub(crate) unsafe fn format_pointer(out: *mut u8, capacity: usize, value: *const c_void) -> i32 {
+    // SAFETY: Caller guarantees `out` has `capacity` writable bytes; `"%p"` is a valid format string.
     unsafe { snprintf(out, capacity, c"%p".as_ptr().cast(), value) }
 }
 
 pub(crate) unsafe fn format_error(kind: i32, arg: i32, fmt: *const u8) {
-    unsafe {
-        if kind == 0 {
-            let fmt_s = crate::logging::cstr_lossy(fmt);
-            let msg =
-                format!("E1507: Internal error: ap_types or ap_types[idx] is NULL: {arg}: {fmt_s}");
-            crate::message::siemsg_bytes(msg.as_bytes());
-        } else {
-            crate::message::emsg(c"E767: Too many arguments to printf()".as_ptr().cast());
+    // SAFETY: Caller guarantees `fmt` is a valid NUL-terminated string when `kind == 0`.
+    let fmt_s = if kind == 0 {
+        unsafe { crate::logging::cstr_lossy(fmt) }
+    } else {
+        std::borrow::Cow::Borrowed("")
+    };
+    match build_format_error(kind, arg, &fmt_s) {
+        FormatErrorAction::InternalNullApTypes(msg) => {
+            // SAFETY: `msg` is a valid UTF-8 byte slice for `siemsg_bytes`.
+            unsafe { crate::message::siemsg_bytes(msg.as_bytes()) };
+        }
+        FormatErrorAction::TooManyArgs => {
+            // SAFETY: Static NUL-terminated error message literal.
+            unsafe {
+                crate::message::emsg(c"E767: Too many arguments to printf()".as_ptr().cast());
+            }
         }
     }
 }
 
 // --- String utilities ------------------------------------------------------------------
 
-/// # Safety
-/// `string` has at least `len` readable bytes or is NUL-terminated.
-pub unsafe extern "C" fn xstrnsave(string: *const u8, len: usize) -> *mut u8 {
-    unsafe { crate::allocation::reovim_xstrnsave(string, len) }
-}
+pub use crate::allocation::reovim_xstrnsave as xstrnsave;
 
 /// # Safety
 /// `string` and `esc_chars` are NUL-terminated strings.
 pub unsafe extern "C" fn vim_strsave_escaped(string: *const u8, esc_chars: *const u8) -> *mut u8 {
+    // SAFETY: Caller guarantees `string` and `esc_chars` are valid NUL-terminated strings.
     unsafe { vim_strsave_escaped_ext(string, esc_chars, b'\\' as c_char, false) }
 }
 
@@ -75,6 +112,7 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
     cc: c_char,
     bsl: bool,
 ) -> *mut u8 {
+    // SAFETY: Caller guarantees `string` and `esc_chars` are valid NUL-terminated strings.
     unsafe {
         crate::text_unicode::reovim_text_escape(
             string,
@@ -83,8 +121,7 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
             bsl,
             rem_backslash_c,
             utf8proc_grapheme_break_stateful,
-            *(p_arshape.get().cast_const().cast::<i32>()) != 0
-                && *(p_tbidi.get().cast_const().cast::<i32>()) == 0,
+            is_arabic_shaping_enabled(),
             alloc_u8,
         )
     }
@@ -92,74 +129,44 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
 
 /// # Safety
 /// `string` has `length` readable bytes.
-#[allow(dead_code)]
 pub unsafe extern "C" fn vim_strnsave_unquoted(string: *const u8, length: usize) -> *mut u8 {
+    // SAFETY: Caller guarantees `string` has `length` readable bytes.
     unsafe { crate::text_unicode::reovim_text_unquote(string, length, alloc_u8) }
 }
 
-/// # Safety
-/// `string` is a NUL-terminated string.
-pub unsafe extern "C" fn vim_strsave_shellescape(
-    string: *const u8,
-    do_special: bool,
-    do_newline: bool,
-) -> *mut u8 {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape(string, do_special, do_newline)
-    }
-}
-
-/// # Safety
-/// `orig` is a NUL-terminated string.
-pub unsafe extern "C" fn strcase_save(orig: *const u8, upper: bool) -> *mut u8 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save(orig, upper) }
-}
-
-/// # Safety
-/// `str1` and `str2` are NUL-terminated strings.
-#[allow(dead_code)]
-pub unsafe extern "C" fn concat_str(str1: *const u8, str2: *const u8) -> *mut u8 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str(str1, str2) }
-}
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str as concat_str;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_shellescape as vim_strsave_shellescape;
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_strcase_save as strcase_save;
 
 /// # Safety
 /// `s` is a NUL-terminated string.
-#[allow(dead_code)]
 pub unsafe extern "C" fn reverse_text(s: *const u8) -> *mut u8 {
+    // SAFETY: Caller guarantees `s` is a valid NUL-terminated string.
     unsafe {
         crate::text_unicode::reovim_text_reverse_clusters(
             s,
             utf8proc_grapheme_break_stateful,
-            *(p_arshape.get().cast_const().cast::<i32>()) != 0
-                && *(p_tbidi.get().cast_const().cast::<i32>()) == 0,
+            is_arabic_shaping_enabled(),
             alloc_u8,
         )
     }
 }
 
-/// # Safety
-/// `strings` points to `count` NUL-terminated string pointers.
-#[allow(dead_code)]
-pub unsafe extern "C" fn sort_strings(strings: *mut *mut u8, count: i32) {
-    unsafe { super::reovim_sort_strings(strings, count) }
-}
+pub use super::reovim_sort_strings as sort_strings;
 
 unsafe extern "C" fn striequal_compare(a: *const u8, b: *const u8, _len: usize) -> i32 {
+    // SAFETY: Caller guarantees `a` and `b` are valid NUL-terminated strings.
     unsafe { super::case_compare::strcasecmp(a, b) }
 }
 
 /// # Safety
 /// `a` and `b` are nullable NUL-terminated strings.
 pub unsafe extern "C" fn striequal(a: *const u8, b: *const u8) -> bool {
+    // SAFETY: Caller guarantees `a` and `b` are nullable NUL-terminated strings.
     unsafe { super::reovim_striequal(a, b, striequal_compare) }
 }
 
-/// # Safety
-/// `src`, `what`, and `rep` are NUL-terminated strings.
-#[allow(dead_code)]
-pub unsafe extern "C" fn strrep(src: *const u8, what: *const u8, rep: *const u8) -> *mut u8 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_strrep(src, what, rep) }
-}
+pub use crate::upcalls_l4_eval::reovim_upcall_l4e_t_strrep as strrep;
 
 // --- Vimscript string builtins ---------------------------------------------------------
 
@@ -202,6 +209,7 @@ string_builtin!(f_utf16idx, 17);
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_byteidx(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_t_byteidx_common(
             argvars.cast(),
@@ -215,6 +223,7 @@ pub unsafe extern "C" fn f_byteidx(argvars: *mut Value, rettv: *mut Value, _fptr
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_byteidxcomp(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_t_byteidx_common(
             argvars.cast(),
@@ -228,6 +237,7 @@ pub unsafe extern "C" fn f_byteidxcomp(argvars: *mut Value, rettv: *mut Value, _
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_strcharlen(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_t_strchar_common(
             argvars.cast(),
@@ -241,6 +251,7 @@ pub unsafe extern "C" fn f_strcharlen(argvars: *mut Value, rettv: *mut Value, _f
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_string(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_f_string(argvars, rettv) }
 }
 
@@ -248,6 +259,7 @@ pub unsafe extern "C" fn f_string(argvars: *mut Value, rettv: *mut Value, _fptr:
 /// `argvars` and `rettv` follow Neovim's `EvalFunc` ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_strwidth(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+    // SAFETY: Caller upholds the `EvalFunc` ABI for `argvars` and `rettv`.
     unsafe {
         let options = crate::value::mbyte::retired::reovim_width_options();
         crate::upcalls_l4_eval::reovim_upcall_l4e_t_f_strwidth(
@@ -256,8 +268,34 @@ pub unsafe extern "C" fn f_strwidth(argvars: *mut Value, rettv: *mut Value, _fpt
             &raw const options,
             crate::value::mbyte::retired::reovim_unicode_property,
             utf8proc_grapheme_break_stateful,
-            *(p_arshape.get().cast_const().cast::<i32>()) != 0
-                && *(p_tbidi.get().cast_const().cast::<i32>()) == 0,
+            is_arabic_shaping_enabled(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arabic_shaping_active_requires_arshape_without_tbidi() {
+        assert!(!arabic_shaping_active(0, 0));
+        assert!(!arabic_shaping_active(0, 1));
+        assert!(arabic_shaping_active(1, 0));
+        assert!(!arabic_shaping_active(1, 1));
+    }
+
+    #[test]
+    fn build_format_error_dispatches_null_ap_types_and_too_many_args() {
+        assert_eq!(
+            build_format_error(0, 3, "%s %d"),
+            FormatErrorAction::InternalNullApTypes(
+                "E1507: Internal error: ap_types or ap_types[idx] is NULL: 3: %s %d".to_string()
+            )
+        );
+        assert_eq!(
+            build_format_error(1, 0, "%s"),
+            FormatErrorAction::TooManyArgs
         );
     }
 }
