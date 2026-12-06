@@ -12,6 +12,19 @@ pub struct CompletionCursor {
 fn white(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
 }
+
+/// Pure Safe Rust formatter for submenu completion labels: copies up to `out.len() - 2` bytes
+/// and appends the `\x01\0` submenu marker.
+fn format_submenu_label(out: &mut [u8], text: &[u8]) -> usize {
+    let max_copy = out.len().saturating_sub(2);
+    let end = text.len().min(max_copy);
+    out[..end].copy_from_slice(&text[..end]);
+    if out.len() >= end + 2 {
+        out[end] = 1;
+        out[end + 1] = 0;
+    }
+    end
+}
 /// # Safety
 /// Arguments, context/pattern fields and completion state follow Native contracts.
 pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
@@ -167,13 +180,9 @@ pub(crate) unsafe fn reovim_get_menu_completion(
                 (*menu).displayed
             };
             if !names_only && !(*menu).children.is_null() {
-                let buffer = ptr::addr_of_mut!((*cursor).buffer).cast::<u8>();
-                use crate::ffi::libc_ext::strnlen;
-                let end = strnlen(text.cast(), 255);
-                ptr::copy_nonoverlapping(text, buffer, end);
-                *buffer.add(end) = 1;
-                *buffer.add(end + 1) = 0;
-                text = buffer;
+                let src = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                format_submenu_label(&mut (*cursor).buffer, src);
+                text = (*cursor).buffer.as_mut_ptr();
             }
         }
         if (*cursor).advance {
@@ -181,5 +190,25 @@ pub(crate) unsafe fn reovim_get_menu_completion(
         }
         (*cursor).advance = !(*cursor).advance;
         text
+    }
+}
+
+#[cfg(test)]
+mod completion_safe_tests {
+    use super::format_submenu_label;
+
+    #[test]
+    fn format_submenu_label_appends_marker_and_truncates_safely() {
+        let mut buf = [0xAAu8; 257];
+        let n = format_submenu_label(&mut buf, b"File");
+        assert_eq!(n, 4);
+        assert_eq!(&buf[..6], b"File\x01\0");
+
+        let long = [b'x'; 300];
+        let n2 = format_submenu_label(&mut buf, &long);
+        assert_eq!(n2, 255);
+        assert_eq!(&buf[..255], &long[..255]);
+        assert_eq!(buf[255], 1);
+        assert_eq!(buf[256], 0);
     }
 }

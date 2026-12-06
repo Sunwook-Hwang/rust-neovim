@@ -214,27 +214,21 @@ pub(crate) fn empty_array() -> Array {
 pub(crate) unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
-use crate::ffi::libc_ext::memchr;
-unsafe fn bounded<'a>(p: *const u8, n: usize) -> &'a [u8] {
-    unsafe {
-        if n == 0 {
-            return &[];
-        }
-        let all = core::slice::from_raw_parts(p, n);
-        if *p == 0 {
-            return &[];
-        }
-        if n == 1 {
-            return all;
-        }
-        let end = memchr(p.add(1).cast(), 0, n - 1).cast::<u8>();
-        let size = if end.is_null() {
-            n
-        } else {
-            end.offset_from(p) as usize
-        };
-        &all[..size]
+/// Pure Safe Rust slice truncation at the first NUL byte.
+pub(crate) fn truncate_at_nul(bytes: &[u8]) -> &[u8] {
+    match bytes.iter().position(|&b| b == 0) {
+        Some(idx) => &bytes[..idx],
+        None => bytes,
     }
+}
+
+unsafe fn bounded<'a>(p: *const u8, n: usize) -> &'a [u8] {
+    if n == 0 {
+        return &[];
+    }
+    // SAFETY: Caller guarantees `p` is valid for reading `n` bytes.
+    let all = unsafe { core::slice::from_raw_parts(p, n) };
+    truncate_at_nul(all)
 }
 pub(crate) fn take_error_message(err: &mut Error, fallback: &str) -> std::string::String {
     let msg = if !err.message.is_null() {
@@ -1929,5 +1923,14 @@ mod tests {
         assert_eq!(api.id, SID_API_CLIENT);
         assert_eq!(api.channel, 7);
         assert_eq!(api.line, 0);
+    }
+
+    #[test]
+    fn truncate_at_nul_handles_empty_embedded_and_full_slices() {
+        assert_eq!(super::truncate_at_nul(b""), b"");
+        assert_eq!(super::truncate_at_nul(b"\0abc"), b"");
+        assert_eq!(super::truncate_at_nul(b"a"), b"a");
+        assert_eq!(super::truncate_at_nul(b"abc\0def"), b"abc");
+        assert_eq!(super::truncate_at_nul(b"abcdef"), b"abcdef");
     }
 }
