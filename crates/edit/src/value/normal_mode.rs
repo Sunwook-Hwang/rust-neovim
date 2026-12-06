@@ -477,29 +477,88 @@ unsafe fn nv_help(cap: *mut c_void) {
 }
 export!(reovim_nv_help,nv_help,(cap:*mut c_void) -> ());
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AddSubAction {
+    ClearOpBeep,
+    Execute { op: i32 },
+    VisualOperator,
+    ClearOp,
+}
+
+#[inline]
+const fn classify_addsub_action(
+    prompt_not_editable: bool,
+    visual_active: bool,
+    op_type: i32,
+    cmdchar: i32,
+) -> AddSubAction {
+    if prompt_not_editable {
+        AddSubAction::ClearOpBeep
+    } else if !visual_active && op_type == OP_NOP {
+        let op = if cmdchar == CTRL_A {
+            OP_NR_ADD
+        } else {
+            OP_NR_SUB
+        };
+        AddSubAction::Execute { op }
+    } else if visual_active {
+        AddSubAction::VisualOperator
+    } else {
+        AddSubAction::ClearOp
+    }
+}
+
 /// CTRL-A and CTRL-X: Add or subtract from letter or number under cursor.
 unsafe fn nv_addsub(cap: *mut c_void) {
     unsafe {
         let o = oap(cap);
-        if crate::value::normal_mode::retired::callbacks::prompt_not_editable() {
-            clearopbeep(o);
-        } else if !*host::visual_active() && load::<i32>(o, 0_usize) == OP_NOP {
-            prep_redo_cmd(cap);
-            *field::<i32>(o, 0_usize) = if *cmdchar(cap) == CTRL_A {
-                OP_NR_ADD
-            } else {
-                OP_NR_SUB
-            };
-            crate::value::normal_mode::retired::op_addsub(oap(cap), *count1(cap), *arg(cap) != 0);
-            *field::<i32>(oap(cap), 0_usize) = OP_NOP;
-        } else if *host::visual_active() {
-            crate::value::normal_mode::retired::nv_operator(cap);
-        } else {
-            clearop(o);
+        match classify_addsub_action(
+            crate::value::normal_mode::retired::callbacks::prompt_not_editable(),
+            *host::visual_active(),
+            load::<i32>(o, 0_usize),
+            *cmdchar(cap),
+        ) {
+            AddSubAction::ClearOpBeep => clearopbeep(o),
+            AddSubAction::Execute { op } => {
+                prep_redo_cmd(cap);
+                *field::<i32>(o, 0_usize) = op;
+                crate::value::normal_mode::retired::op_addsub(
+                    oap(cap),
+                    *count1(cap),
+                    *arg(cap) != 0,
+                );
+                *field::<i32>(oap(cap), 0_usize) = OP_NOP;
+            }
+            AddSubAction::VisualOperator => {
+                crate::value::normal_mode::retired::nv_operator(cap);
+            }
+            AddSubAction::ClearOp => clearop(o),
         }
     }
 }
 export!(reovim_nv_addsub,nv_addsub,(cap:*mut c_void) -> ());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageCommand {
+    GotoTabpage(i32),
+    PageScroll { dir: i32, count: i32 },
+}
+
+#[inline]
+const fn classify_page_command(mod_mask: i32, arg: i32, count0: i32, count1: i32) -> PageCommand {
+    if mod_mask & MOD_MASK_CTRL != 0 {
+        if arg == BACKWARD {
+            PageCommand::GotoTabpage(-count1)
+        } else {
+            PageCommand::GotoTabpage(count0)
+        }
+    } else {
+        PageCommand::PageScroll {
+            dir: arg,
+            count: count1,
+        }
+    }
+}
 
 /// CTRL-F, CTRL-B, etc: Scroll page up or down.
 unsafe fn nv_page(cap: *mut c_void) {
@@ -508,15 +567,13 @@ unsafe fn nv_page(cap: *mut c_void) {
             return;
         }
 
-        if *host::mod_mask() & MOD_MASK_CTRL != 0 {
-            // <C-PageUp>: tab page back; <C-PageDown>: tab page forward
-            if *arg(cap) == BACKWARD {
-                crate::value::normal_mode::retired::goto_tabpage(-*count1(cap));
-            } else {
-                crate::value::normal_mode::retired::goto_tabpage(count0(cap));
+        match classify_page_command(*host::mod_mask(), *arg(cap), count0(cap), *count1(cap)) {
+            PageCommand::GotoTabpage(tab) => {
+                crate::value::normal_mode::retired::goto_tabpage(tab);
             }
-        } else {
-            crate::value::normal_mode::retired::callbacks::page_scroll(*arg(cap), *count1(cap));
+            PageCommand::PageScroll { dir, count } => {
+                crate::value::normal_mode::retired::callbacks::page_scroll(dir, count);
+            }
         }
     }
 }
@@ -716,16 +773,32 @@ unsafe fn nv_findpar(cap: *mut c_void) {
 }
 export!(reovim_nv_findpar,nv_findpar,(cap:*mut c_void) -> ());
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UndoAction {
+    LowercaseOperator,
+    Undo,
+}
+
+#[inline]
+const fn classify_undo_action(op_type: i32, visual_active: bool) -> UndoAction {
+    if op_type == OP_LOWER || visual_active {
+        UndoAction::LowercaseOperator
+    } else {
+        UndoAction::Undo
+    }
+}
+
 /// "u" command: Undo or make lower case.
 unsafe fn nv_undo(cap: *mut c_void) {
     unsafe {
-        if load::<i32>(oap(cap), 0_usize) == OP_LOWER || *host::visual_active() {
-            // translate "<Visual>u" to "<Visual>gu" and "guu" to "gugu"
-            *cmdchar(cap) = i32::from(b'g');
-            *field::<i32>(cap, 16_usize) = i32::from(b'u');
-            crate::value::normal_mode::retired::nv_operator(cap);
-        } else {
-            nv_kundo(cap);
+        match classify_undo_action(load::<i32>(oap(cap), 0_usize), *host::visual_active()) {
+            UndoAction::LowercaseOperator => {
+                // translate "<Visual>u" to "<Visual>gu" and "guu" to "gugu"
+                *cmdchar(cap) = i32::from(b'g');
+                *field::<i32>(cap, 16_usize) = i32::from(b'u');
+                crate::value::normal_mode::retired::nv_operator(cap);
+            }
+            UndoAction::Undo => nv_kundo(cap),
         }
     }
 }
@@ -2800,5 +2873,55 @@ mod tests {
         assert!(pos_before(a, b));
         assert!(pos_before(b, c));
         assert!(!pos_before(c, a));
+    }
+
+    #[test]
+    fn addsub_page_and_undo_dispatch_classifiers() {
+        assert_eq!(
+            classify_addsub_action(true, false, OP_NOP, CTRL_A),
+            AddSubAction::ClearOpBeep
+        );
+        assert_eq!(
+            classify_addsub_action(false, false, OP_NOP, CTRL_A),
+            AddSubAction::Execute { op: OP_NR_ADD }
+        );
+        assert_eq!(
+            classify_addsub_action(false, false, OP_NOP, 24),
+            AddSubAction::Execute { op: OP_NR_SUB }
+        );
+        assert_eq!(
+            classify_addsub_action(false, true, OP_NOP, CTRL_A),
+            AddSubAction::VisualOperator
+        );
+        assert_eq!(
+            classify_addsub_action(false, false, OP_DELETE, CTRL_A),
+            AddSubAction::ClearOp
+        );
+
+        assert_eq!(
+            classify_page_command(MOD_MASK_CTRL, BACKWARD, 0, 2),
+            PageCommand::GotoTabpage(-2)
+        );
+        assert_eq!(
+            classify_page_command(MOD_MASK_CTRL, FORWARD, 3, 3),
+            PageCommand::GotoTabpage(3)
+        );
+        assert_eq!(
+            classify_page_command(0, FORWARD, 0, 1),
+            PageCommand::PageScroll {
+                dir: FORWARD,
+                count: 1
+            }
+        );
+
+        assert_eq!(
+            classify_undo_action(OP_LOWER, false),
+            UndoAction::LowercaseOperator
+        );
+        assert_eq!(
+            classify_undo_action(OP_NOP, true),
+            UndoAction::LowercaseOperator
+        );
+        assert_eq!(classify_undo_action(OP_NOP, false), UndoAction::Undo);
     }
 }
