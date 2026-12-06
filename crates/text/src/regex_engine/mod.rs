@@ -831,7 +831,7 @@ fn advance_breakcheck(count: &mut i32) -> bool {
 }
 
 #[inline]
-unsafe fn reg_breakcheck() {
+fn reg_breakcheck() {
     // SAFETY: `h` provides valid editor-thread `rex` and `breakcheck_count` pointers.
     unsafe {
         if !(*rex()).nobreak && advance_breakcheck(&mut *breakcheck_count()) {
@@ -4116,7 +4116,7 @@ pub fn cpo_has_literal_backslash(cpo: &[u8]) -> bool {
     cpo.contains(&b'l')
 }
 
-unsafe fn cpo_literal() -> bool {
+fn cpo_literal() -> bool {
     // SAFETY: the editor thread owns the live NUL-terminated option string.
     unsafe {
         let cpo = *crate::upcalls::reovim_upcall_l3_regex_p_cpo_ptr();

@@ -840,6 +840,51 @@ unsafe fn recursive_regmatch(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NfaWidthAction {
+    EndInvisible,
+    Split,
+    Add(i32),
+    AddAndSkipCollection(i32),
+    SkipInvisible,
+    Zero,
+    Unknown,
+    Literal(i32),
+}
+
+#[inline]
+const fn classify_nfa_width_op(c: i32) -> NfaWidthAction {
+    match c {
+        NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG => NfaWidthAction::EndInvisible,
+        NFA_SPLIT => NfaWidthAction::Split,
+        NFA_ANY => NfaWidthAction::Add(21),
+        NFA_START_COLL | NFA_START_NEG_COLL => NfaWidthAction::AddAndSkipCollection(21),
+        NFA_DIGIT | NFA_WHITE | NFA_HEX | NFA_OCTAL => NfaWidthAction::Add(1),
+        NFA_IDENT..=NFA_NUPPER_IC | NFA_ANY_COMPOSING => NfaWidthAction::Add(3),
+        NFA_START_INVISIBLE
+        | NFA_START_INVISIBLE_NEG
+        | NFA_START_INVISIBLE_BEFORE
+        | NFA_START_INVISIBLE_BEFORE_NEG => NfaWidthAction::SkipInvisible,
+        NFA_BACKREF1..=NFA_ZREF9 | NFA_NEWL | NFA_SKIP => NfaWidthAction::Unknown,
+        NFA_BOL..=NFA_EOF
+        | NFA_MOPEN..=NFA_ZCLOSE9
+        | NFA_LNUM..=NFA_VISUAL
+        | NFA_CURSOR
+        | NFA_ZSTART
+        | NFA_ZEND
+        | NFA_NOPEN
+        | NFA_NCLOSE
+        | NFA_OPT_CHARS
+        | NFA_EMPTY
+        | NFA_START_PATTERN
+        | NFA_END_PATTERN
+        | NFA_COMPOSING
+        | NFA_END_COMPOSING => NfaWidthAction::Zero,
+        c if c < 0 => NfaWidthAction::Unknown,
+        c => NfaWidthAction::Literal(c),
+    }
+}
+
 unsafe fn nfa_max_width(mut state: *mut State, depth: i32) -> i32 {
     unsafe {
         if depth > 4 {
@@ -847,9 +892,9 @@ unsafe fn nfa_max_width(mut state: *mut State, depth: i32) -> i32 {
         }
         let mut len = 0i32;
         while !state.is_null() {
-            match (*state).c {
-                NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG => return len,
-                NFA_SPLIT => {
+            match classify_nfa_width_op((*state).c) {
+                NfaWidthAction::EndInvisible => return len,
+                NfaWidthAction::Split => {
                     let a = nfa_max_width((*state).out, depth + 1);
                     let b = nfa_max_width((*state).out1, depth + 1);
                     return if a < 0 || b < 0 {
@@ -858,42 +903,22 @@ unsafe fn nfa_max_width(mut state: *mut State, depth: i32) -> i32 {
                         len.wrapping_add(a.max(b))
                     };
                 }
-                NFA_ANY | NFA_START_COLL | NFA_START_NEG_COLL => {
-                    len = len.wrapping_add(21);
-                    if (*state).c != NFA_ANY {
-                        if (*state).out1.is_null() || (*(*state).out1).out.is_null() {
-                            return -1;
-                        }
-                        state = (*(*state).out1).out;
-                        continue;
+                NfaWidthAction::Add(delta) => len = len.wrapping_add(delta),
+                NfaWidthAction::AddAndSkipCollection(delta) => {
+                    len = len.wrapping_add(delta);
+                    if (*state).out1.is_null() || (*(*state).out1).out.is_null() {
+                        return -1;
                     }
-                }
-                NFA_DIGIT | NFA_WHITE | NFA_HEX | NFA_OCTAL => len = len.wrapping_add(1),
-                NFA_IDENT..=NFA_NUPPER_IC | NFA_ANY_COMPOSING => len = len.wrapping_add(3),
-                NFA_START_INVISIBLE
-                | NFA_START_INVISIBLE_NEG
-                | NFA_START_INVISIBLE_BEFORE
-                | NFA_START_INVISIBLE_BEFORE_NEG => {
                     state = (*(*state).out1).out;
                     continue;
                 }
-                NFA_BACKREF1..=NFA_ZREF9 | NFA_NEWL | NFA_SKIP => return -1,
-                NFA_BOL..=NFA_EOF
-                | NFA_MOPEN..=NFA_ZCLOSE9
-                | NFA_LNUM..=NFA_VISUAL
-                | NFA_CURSOR
-                | NFA_ZSTART
-                | NFA_ZEND
-                | NFA_NOPEN
-                | NFA_NCLOSE
-                | NFA_OPT_CHARS
-                | NFA_EMPTY
-                | NFA_START_PATTERN
-                | NFA_END_PATTERN
-                | NFA_COMPOSING
-                | NFA_END_COMPOSING => {}
-                c if c < 0 => return -1,
-                c => len = len.wrapping_add(char_bytes(c) as i32),
+                NfaWidthAction::SkipInvisible => {
+                    state = (*(*state).out1).out;
+                    continue;
+                }
+                NfaWidthAction::Zero => {}
+                NfaWidthAction::Unknown => return -1,
+                NfaWidthAction::Literal(c) => len = len.wrapping_add(char_bytes(c) as i32),
             }
             state = (*state).out;
         }
@@ -2510,5 +2535,31 @@ mod nfa_char_class_tests {
             b'a' as i32,
             &mut mask
         ));
+    }
+
+    #[test]
+    fn classify_nfa_width_op_covers_all_categories() {
+        assert_eq!(
+            classify_nfa_width_op(NFA_END_INVISIBLE),
+            NfaWidthAction::EndInvisible
+        );
+        assert_eq!(classify_nfa_width_op(NFA_SPLIT), NfaWidthAction::Split);
+        assert_eq!(classify_nfa_width_op(NFA_ANY), NfaWidthAction::Add(21));
+        assert_eq!(
+            classify_nfa_width_op(NFA_START_COLL),
+            NfaWidthAction::AddAndSkipCollection(21)
+        );
+        assert_eq!(classify_nfa_width_op(NFA_DIGIT), NfaWidthAction::Add(1));
+        assert_eq!(classify_nfa_width_op(NFA_IDENT), NfaWidthAction::Add(3));
+        assert_eq!(
+            classify_nfa_width_op(NFA_START_INVISIBLE),
+            NfaWidthAction::SkipInvisible
+        );
+        assert_eq!(classify_nfa_width_op(NFA_NEWL), NfaWidthAction::Unknown);
+        assert_eq!(classify_nfa_width_op(NFA_BOL), NfaWidthAction::Zero);
+        assert_eq!(
+            classify_nfa_width_op(i32::from(b'x')),
+            NfaWidthAction::Literal(i32::from(b'x'))
+        );
     }
 }
