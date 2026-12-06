@@ -162,14 +162,14 @@ pub unsafe extern "C" fn reovim_jobwait(args: *mut Value, result: *mut Value) {
                 *jobs.add(index) = ptr::null_mut();
             } else {
                 *jobs.add(index) = channel;
-                funcs_retired::native::reovim_channel_incref_native(channel);
+                funcs_retired::native::reovim_channel_incref_native(channel.cast());
                 if *job_field::<i32>(channel, 2) < 0 {
-                    funcs_retired::native::multiqueue_process_events(*job_field::<*mut c_void>(
-                        channel, 3,
-                    ));
+                    funcs_retired::native::multiqueue_process_events(
+                        (*job_field::<*mut c_void>(channel, 3)).cast(),
+                    );
                     funcs_retired::native::multiqueue_replace_parent(
-                        *job_field::<*mut c_void>(channel, 3),
-                        queue,
+                        (*job_field::<*mut c_void>(channel, 3)).cast(),
+                        queue.cast(),
                     );
                 }
             }
@@ -202,7 +202,7 @@ pub unsafe extern "C" fn reovim_jobwait(args: *mut Value, result: *mut Value) {
                 if funcs_retired::native::proc_wait(
                     job_field::<c_void>(channel, 1),
                     remaining,
-                    queue,
+                    queue.cast(),
                 ) < 0
                 {
                     break;
@@ -227,22 +227,22 @@ pub unsafe extern "C" fn reovim_jobwait(args: *mut Value, result: *mut Value) {
             if channel.is_null() {
                 crate::value::reovim_tv_list_append_number(returned, -3);
             } else {
-                funcs_retired::native::multiqueue_process_events(*job_field::<*mut c_void>(
-                    channel, 3,
-                ));
+                funcs_retired::native::multiqueue_process_events(
+                    (*job_field::<*mut c_void>(channel, 3)).cast(),
+                );
                 funcs_retired::native::multiqueue_replace_parent(
-                    *job_field::<*mut c_void>(channel, 3),
-                    *channel_builtins_funcs_retired::main_events(),
+                    (*job_field::<*mut c_void>(channel, 3)).cast(),
+                    (*channel_builtins_funcs_retired::main_events()).cast(),
                 );
                 crate::value::reovim_tv_list_append_number(
                     returned,
                     i64::from(*job_field::<i32>(channel, 2)),
                 );
-                funcs_retired::native::reovim_channel_decref_native(channel);
+                funcs_retired::native::reovim_channel_decref_native(channel.cast());
             }
             i += 1;
         }
-        funcs_retired::native::multiqueue_free(queue);
+        funcs_retired::native::multiqueue_free(queue.cast());
         crate::allocation::xfree(jobs.cast());
         if busy {
             funcs_retired::native::ui_busy_stop();

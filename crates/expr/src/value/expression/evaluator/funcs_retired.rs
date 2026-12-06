@@ -268,25 +268,12 @@ pub mod native {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn buf_close_terminal(buf: *mut u8) {
-        unsafe { crate::storage::buffer_retired::buf_close_terminal(buf.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn check_cursor(wp: *mut u8) {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
-    }
+    pub(crate) use crate::storage::buffer_retired::buf_close_terminal;
+    pub(crate) use crate::storage::memline::native::{decl, incl};
+    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
     pub(crate) use crate::value::context::{
         ctx_free, ctx_from_dict, ctx_get, ctx_restore, ctx_save, ctx_to_dict,
     };
-    #[inline]
-    pub(crate) unsafe fn decl(lp: *mut Position) -> i32 {
-        unsafe { crate::storage::memline::native::decl(lp.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn incl(lp: *mut Position) -> i32 {
-        unsafe { crate::storage::memline::native::incl(lp.cast()) }
-    }
     #[inline]
     pub(crate) unsafe fn do_cmdline(
         cmdline: *mut u8,
@@ -304,46 +291,13 @@ pub mod native {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn expand_filename(
-        eap: *mut userfunc::ExCommand,
-        cmdlinep: *mut *mut u8,
-        errormsgp: *mut *const u8,
-    ) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename(
-                eap.cast(),
-                cmdlinep,
-                errormsgp,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn get_tagfname(tnp: *mut TagCursor, first: i32, buf: *mut u8) -> i32 {
-        unsafe {
-            crate::upcalls_features::reovim_upcall_feat_tag_get_tagfname(tnp.cast(), first, buf)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn tagname_free(tnp: *mut TagCursor) {
-        unsafe { crate::upcalls_features::reovim_upcall_feat_tag_tagname_free(tnp.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn get_tagstack(wp: *mut u8, retdict: *mut Dict) {
-        unsafe {
-            crate::upcalls_features::reovim_upcall_feat_tag_get_tagstack(wp.cast(), retdict.cast())
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_tagstack(wp: *mut u8, dict: *const Dict, action: i32) -> i32 {
-        unsafe {
-            crate::upcalls_features::reovim_upcall_feat_tag_set_tagstack(
-                wp.cast(),
-                dict.cast(),
-                action,
-            )
-        }
-    }
+    pub(crate) use crate::upcalls_features::{
+        reovim_upcall_feat_tag_get_tagfname as get_tagfname,
+        reovim_upcall_feat_tag_get_tagstack as get_tagstack,
+        reovim_upcall_feat_tag_set_tagstack as set_tagstack,
+        reovim_upcall_feat_tag_tagname_free as tagname_free,
+    };
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename as expand_filename;
     #[inline]
     pub(crate) unsafe fn getvvcol(
         wp: *mut u8,
@@ -360,14 +314,8 @@ pub mod native {
     pub(crate) unsafe fn ml_get_buf_len(buf: *mut u8, lnum: i32) -> i32 {
         unsafe { crate::storage::memline::native::ml_get_buf_len(buf.cast(), lnum) }
     }
-    #[inline]
-    pub(crate) unsafe fn ml_open(buf: *mut u8) -> i32 {
-        unsafe { crate::storage::memline::native::ml_open(buf.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn multiqueue_free(queue: *mut c_void) {
-        unsafe { crate::event::multiqueue::entry_multiqueue_free(queue.cast()) }
-    }
+    pub(crate) use crate::event::multiqueue::entry_multiqueue_free as multiqueue_free;
+    pub(crate) use crate::storage::memline::native::ml_open;
     #[inline]
     pub(crate) unsafe fn multiqueue_new(
         on_put: unsafe extern "C" fn(*mut c_void, *mut c_void),
@@ -379,68 +327,16 @@ pub mod native {
             crate::event::multiqueue::entry_multiqueue_new(Some(f), data).cast()
         }
     }
-    #[inline]
-    pub(crate) unsafe fn multiqueue_process_events(queue: *mut c_void) {
-        unsafe { crate::event::multiqueue::entry_multiqueue_process_events(queue.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn multiqueue_replace_parent(queue: *mut c_void, new_parent: *mut c_void) {
-        unsafe {
-            crate::event::multiqueue::entry_multiqueue_replace_parent(
-                queue.cast(),
-                new_parent.cast(),
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn reovim_channel_create_event_native(channel: *mut u8, source: *const u8) {
-        unsafe { crate::event::channel::reovim_channel_create_event_native(channel.cast(), source) }
-    }
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) unsafe fn reovim_channel_job_start_native(
-        argv: *mut *mut u8,
-        exepath: *const u8,
-        on_stdout: CallbackReader,
-        on_stderr: CallbackReader,
-        on_exit: Callback,
-        pty: bool,
-        rpc: bool,
-        overlapped: bool,
-        detach: bool,
-        stdin_mode: i32,
-        cwd: *const u8,
-        pty_width: u16,
-        pty_height: u16,
-        env: *mut Dict,
-        status_out: *mut i64,
-    ) -> *mut u8 {
-        unsafe {
-            crate::event::channel::reovim_channel_job_start_native(
-                argv, exepath, on_stdout, on_stderr, on_exit, pty, rpc, overlapped, detach,
-                stdin_mode, cwd, pty_width, pty_height, env, status_out,
-            )
-            .cast()
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn reovim_channel_incref_native(channel: *mut u8) {
-        unsafe { crate::event::channel::reovim_channel_incref_native(channel.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn reovim_channel_decref_native(channel: *mut u8) {
-        unsafe { crate::event::channel::reovim_channel_decref_native(channel.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn reovim_channel_terminal_alloc_native(buf: *mut u8, channel: *mut u8) {
-        unsafe {
-            crate::event::channel::reovim_channel_terminal_alloc_native(buf.cast(), channel.cast())
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn reovim_spell_language_parse_direct(wp: *mut u8) -> *mut u8 {
-        unsafe { crate::spell::language::reovim_spell_language_parse_direct(wp.cast()) }
-    }
+    pub(crate) use crate::event::channel::{
+        reovim_channel_create_event_native, reovim_channel_decref_native,
+        reovim_channel_incref_native, reovim_channel_job_start_native,
+        reovim_channel_terminal_alloc_native,
+    };
+    pub(crate) use crate::event::multiqueue::{
+        entry_multiqueue_process_events as multiqueue_process_events,
+        entry_multiqueue_replace_parent as multiqueue_replace_parent,
+    };
+    pub(crate) use crate::spell::language::reovim_spell_language_parse_direct;
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn searchit(
@@ -472,10 +368,7 @@ pub mod native {
             )
         }
     }
-    #[inline]
-    pub unsafe fn setfname(buf: *mut u8, ffname: *mut u8, sfname: *mut u8, message: bool) -> i32 {
-        unsafe { crate::storage::buffer_retired::setfname(buf.cast(), ffname, sfname, message) }
-    }
+    pub use crate::storage::buffer_retired::setfname;
     #[inline]
     pub(crate) unsafe fn setmark_pos(
         c: i32,
@@ -492,54 +385,12 @@ pub mod native {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn win_col_off(wp: *mut u8) -> i32 {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off(wp.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn cursor_pos_info(dict: *mut Dict) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_op_cursor_pos_info(dict.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn multiqueue_empty(queue: *mut c_void) -> bool {
-        unsafe { crate::event::multiqueue::entry_multiqueue_empty(queue.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn reovim_spell_navigation_move_direct(
-        wp: *mut u8,
-        dir: i32,
-        allwords: i32,
-        curline: bool,
-        attrp: *mut i32,
-    ) -> usize {
-        unsafe {
-            crate::spell::incoming::reovim_spell_navigation_move_direct(
-                wp.cast(),
-                dir,
-                allwords,
-                curline,
-                attrp,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn reovim_spell_lookup_check_direct(
-        wp: *mut u8,
-        ptr: *mut u8,
-        attrp: *mut i32,
-        capcol: *mut i32,
-        docount: bool,
-    ) -> usize {
-        unsafe {
-            crate::spell::incoming::reovim_spell_lookup_check_direct(
-                wp.cast(),
-                ptr,
-                attrp,
-                capcol,
-                docount,
-            )
-        }
-    }
+    pub(crate) use crate::event::multiqueue::entry_multiqueue_empty as multiqueue_empty;
+    pub(crate) use crate::spell::incoming::{
+        reovim_spell_lookup_check_direct, reovim_spell_navigation_move_direct,
+    };
+    pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_win_col_off as win_col_off;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_op_cursor_pos_info as cursor_pos_info;
     #[inline]
     pub(crate) unsafe fn time_watcher_close(
         watcher: *mut c_void,
@@ -586,59 +437,29 @@ pub mod native {
     pub(crate) unsafe extern "C" fn loop_on_put(a0: *mut c_void, a1: *mut c_void) {
         unsafe { crate::event::loop_state::entry_loop_on_put(a0.cast(), a1) }
     }
+    pub(crate) use crate::environment::stdpaths::entry_get_appname as get_appname;
+    pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
     pub(crate) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
     pub(crate) use crate::event::proc::entry_proc_stop as proc_stop;
-    pub(crate) unsafe extern "C" fn proc_wait(a0: *mut c_void, a1: i32, a2: *mut c_void) -> i32 {
-        unsafe { crate::event::proc::entry_proc_wait(a0, a1, a2.cast()) }
-    }
+    pub(crate) use crate::event::proc::entry_proc_wait as proc_wait;
     pub(crate) use crate::event::server::entry_server_address_list as server_address_list;
-    pub(crate) unsafe extern "C" fn syn_get_id(
-        a0: *mut u8,
-        a1: i32,
-        a2: i32,
-        a3: i32,
-        a4: *mut bool,
-        a5: i32,
-    ) -> i32 {
-        // SAFETY: caller upholds `syn_get_id` window/position pointer preconditions.
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_id(a0.cast(), a1, a2, a3, a4, a5) }
-    }
+    pub(crate) use crate::profile_retired::profile_msg;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_nvim_version as has_nvim_version;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_vim_patch as has_vim_patch;
+    pub(crate) use crate::upcalls_l5_input::{
+        reovim_upcall_l5i_nm_find_decl as find_decl,
+        reovim_upcall_l5i_nm_unadjust_for_sel_inner as unadjust_for_sel_inner,
+    };
+    pub(crate) use crate::upcalls_l6_grid::{
+        reovim_upcall_l6g_terminal_buf as terminal_buf,
+        reovim_upcall_l6g_terminal_open as terminal_open,
+        reovim_upcall_l6g_terminal_running as terminal_running,
+    };
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_id as syn_get_id;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_stack_item as syn_get_stack_item;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_sub_char as syn_get_sub_char;
     pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax_present;
-    pub(crate) unsafe extern "C" fn find_decl(
-        a0: *mut u8,
-        a1: usize,
-        a2: bool,
-        a3: bool,
-        a4: i32,
-    ) -> bool {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_decl(a0.cast(), a1, a2, a3, a4)
-        }
-    }
-    pub(crate) use crate::profile_retired::profile_msg;
-    pub(crate) unsafe extern "C" fn terminal_buf(a0: *const u8) -> i32 {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_buf(a0.cast_mut().cast()) }
-    }
-    pub(crate) unsafe extern "C" fn terminal_open(a0: *mut *mut u8, a1: *mut u8) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_open(a0.cast(), a1.cast()) }
-    }
-    pub(crate) unsafe extern "C" fn terminal_running(a0: *const u8) -> bool {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(a0.cast_mut().cast()) }
-    }
-    pub(crate) unsafe extern "C" fn unadjust_for_sel_inner(
-        a0: *mut crate::value::mbyte::Position,
-    ) -> bool {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_unadjust_for_sel_inner(a0.cast()) }
-    }
-    pub(crate) use crate::environment::stdpaths::entry_get_appname as get_appname;
-    pub(crate) use crate::environment::stdpaths::entry_get_xdg_home as get_xdg_home;
     pub(crate) use crate::value::buffer::retired::entry_find_buffer as find_buffer;
-    pub(crate) unsafe extern "C" fn has_nvim_version(a0: *const u8) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_has_nvim_version(a0.cast()) }
-    }
-    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_has_vim_patch as has_vim_patch;
     pub(crate) unsafe extern "C" fn home_replace(
         a0: *const u8,
         a1: *const u8,

@@ -417,15 +417,25 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
         1
     }
 });
+/// Pure Safe Rust option scope prefix parser (`g:` -> `(2, 1)`, `l:` -> `(2, 2)`, else `(0, 0)`).
+#[inline]
+pub fn parse_option_scope_prefix(bytes: &[u8]) -> (usize, i32) {
+    match bytes {
+        [b'g', b':', ..] => (2, 1),
+        [b'l', b':', ..] => (2, 2),
+        _ => (0, 0),
+    }
+}
+
 parser!(find_option_var_end, (e, arg: *mut *const u8, index: *mut i32, flags: *mut i32) -> *const u8, {
+    // SAFETY: `*arg` points to a NUL-terminated option expression starting with `&` or `+`.
     unsafe {
         let _ = e;
-        let mut p = (*arg).add(1);
-        *flags = 0;
-        if matches!(*p, b'g' | b'l') && *p.add(1) == b':' {
-            *flags = if *p == b'g' { 1 } else { 2 };
-            p = p.add(2);
-        }
+        let base = (*arg).add(1);
+        let bytes = core::ffi::CStr::from_ptr(base.cast()).to_bytes();
+        let (skip, scope_flags) = parse_option_scope_prefix(bytes);
+        *flags = scope_flags;
+        let p = base.add(skip);
         let end = crate::options::reovim_find_option_end(p, index);
         if !end.is_null() {
             *arg = p;
@@ -2785,30 +2795,11 @@ pub(super) unsafe fn encode_messagepack(
 }
 
 pub mod direct {
-    use super::{
-        Dict, SavedEvent, Value, reovim_get_v_event, reovim_restore_v_event, reovim_set_reg_var,
-        reovim_var_flavour, reovim_var_set_global,
+    pub use super::{
+        reovim_get_v_event as get_v_event, reovim_restore_v_event as restore_v_event,
+        reovim_set_reg_var as set_reg_var, reovim_var_flavour as var_flavour,
+        reovim_var_set_global as var_set_global,
     };
-
-    pub unsafe fn get_v_event(saved: *mut SavedEvent) -> *mut Dict {
-        unsafe { reovim_get_v_event(saved) }
-    }
-
-    pub unsafe fn restore_v_event(event: *mut Dict, saved: *mut SavedEvent) {
-        unsafe { reovim_restore_v_event(event, saved) }
-    }
-
-    pub unsafe fn set_reg_var(register: i32) {
-        unsafe { reovim_set_reg_var(register) }
-    }
-
-    pub unsafe fn var_flavour(source: *const u8) -> i32 {
-        unsafe { reovim_var_flavour(source) }
-    }
-
-    pub unsafe fn var_set_global(name: *const u8, value: Value) {
-        unsafe { reovim_var_set_global(name, value) }
-    }
 }
 
 #[cfg(test)]

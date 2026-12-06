@@ -23,7 +23,7 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mu
                 if window.is_null() || tab.is_null() {
                     break 'position;
                 }
-                funcs_retired::native::check_cursor(window);
+                funcs_retired::native::check_cursor(window.cast());
             }
             let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
             let mut number = *buffer.add(BUFFER_NUMBER_OFFSET).cast::<i32>();

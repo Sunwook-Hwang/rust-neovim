@@ -146,21 +146,16 @@ table_callback!(
 table_callback!(float_op_wrapper, ee::funcs_retired::float_op_wrapper);
 
 // L0/L3 shims into `value::expression`, moved from reovim-state (`upcall_exports_l0.rs`, `upcall_exports_l3.rs`).
-/// # Safety
-/// `name` must point to a NUL-terminated Vim variable name.
-#[unsafe(export_name = "reovim_upcall_l0_get_var_value")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_get_var_value(name: *const u8) -> *mut u8 {
-    // SAFETY: forwards to internal `get_var_value` entry point.
-    unsafe { crate::value::expression::evaluator::vars::retired::entry_get_var_value(name) }
-}
-
-/// # Safety
-/// Returns a pointer to the static `transchar` buffer for character `c`.
-#[unsafe(export_name = "reovim_upcall_l0_transchar")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l0_transchar(c: i32) -> *const u8 {
-    // SAFETY: forwards to internal `transchar` entry point.
-    unsafe { crate::value::expression::text::retired::entry_transchar(c).cast_const() }
-}
+e!(
+    reovim_upcall_l0_get_var_value,
+    (name: *const u8) -> *mut u8,
+    crate::value::expression::evaluator::vars::retired::entry_get_var_value(name)
+);
+e!(
+    reovim_upcall_l0_transchar,
+    (c: i32) -> *const u8,
+    crate::value::expression::text::retired::entry_transchar(c).cast_const()
+);
 
 /// # Safety
 /// `text` and `esc_chars` must be valid NUL-terminated strings.
@@ -175,10 +170,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_escape_text(
         // SAFETY: forwards to editor allocator.
         unsafe { crate::allocation::xmalloc(size).cast() }
     }
-    unsafe extern "C" fn escape_rem_backslash(p: *const u8) -> bool {
-        // SAFETY: `p` is a valid pointer inside the NUL-terminated buffer being escaped.
-        unsafe { crate::value::expression::text::reovim_rem_backslash(p) }
-    }
     // SAFETY: caller guarantees `text` and `esc_chars` are NUL-terminated and the message host is live.
     unsafe {
         crate::text_unicode::reovim_text_escape(
@@ -186,7 +177,7 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_escape_text(
             esc_chars,
             cc,
             bsl,
-            escape_rem_backslash,
+            crate::value::expression::text::reovim_rem_backslash,
             crate::message::host::breaks(),
             *crate::message::host::arabic() != 0 && *crate::message::host::bidi() == 0,
             alloc,
@@ -194,26 +185,16 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l0_escape_text(
     }
 }
 
-/// # Safety
-/// Forwards `text::reovim_text_fname` using `reovim_text_host` for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_text_fname")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_text_fname(c: i32) -> bool {
-    // SAFETY: `reovim_text_host` is a static live host table.
-    unsafe { reovim_base::text::reovim_text_fname(c, crate::value::expression::text::chartab()) }
-}
-
-/// # Safety
-/// Forwards `reovim_getdigits_int` for `reovim-text::spell_suggest_drive`.
-#[unsafe(export_name = "reovim_upcall_l3_getdigits_int")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_getdigits_int(
-    pp: *mut *mut u8,
-    strict: bool,
-    def: i32,
-) -> i32 {
-    // SAFETY: caller guarantees valid pointer to a NUL-terminated byte cursor.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::expression::text::reovim_getdigits_int(pp, strict, def) }
-}
+e!(
+    reovim_upcall_l3_text_fname,
+    (c: i32) -> bool,
+    reovim_base::text::reovim_text_fname(c, crate::value::expression::text::chartab())
+);
+e!(
+    reovim_upcall_l3_getdigits_int,
+    (pp: *mut *mut u8, strict: bool, def: i32) -> i32,
+    crate::value::expression::text::reovim_getdigits_int(pp, strict, def)
+);
 
 pub use c6b::*;
 

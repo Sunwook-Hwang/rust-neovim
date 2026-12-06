@@ -139,7 +139,7 @@ pub unsafe extern "C" fn reovim_region_positions(
         }
         if *kind == 0 {
             if exclusive && !equal(*first, *last) {
-                *inclusive = !funcs_retired::native::unadjust_for_sel_inner(last);
+                *inclusive = !funcs_retired::native::unadjust_for_sel_inner(last.cast());
             }
             if *inclusive && *VIRTUAL_MODE == 0 && *funcs_retired::native::ml_get_pos(last) == 0 {
                 *inclusive = false;

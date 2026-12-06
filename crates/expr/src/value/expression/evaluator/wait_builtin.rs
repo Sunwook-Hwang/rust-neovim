@@ -88,8 +88,8 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
                 break;
             }
             let queue = *EVENTS;
-            if !queue.is_null() && !funcs_retired::native::multiqueue_empty(queue) {
-                funcs_retired::native::multiqueue_process_events(*EVENTS);
+            if !queue.is_null() && !funcs_retired::native::multiqueue_empty(queue.cast()) {
+                funcs_retired::native::multiqueue_process_events((*EVENTS).cast());
             } else {
                 funcs_retired::native::loop_poll_events(LOOP_POINTER, remaining);
             }

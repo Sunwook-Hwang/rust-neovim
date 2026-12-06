@@ -179,7 +179,7 @@ cursor!(f_prevnonblank,reovim_f_prevnonblank,(args:*mut Value,ret:*mut Value)->(
 });
 cursor!(f_gettagstack,reovim_f_gettagstack,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{let mut window=*current();crate::value::reovim_tv_dict_alloc_ret(ret);if (*args).kind!=UNKNOWN{window=funcs_retired::native::find_win_by_nr_or_id(args);if window.is_null(){return;}}funcs_retired::native::get_tagstack(window,(*ret).data.dict);}
+ unsafe{let mut window=*current();crate::value::reovim_tv_dict_alloc_ret(ret);if (*args).kind!=UNKNOWN{window=funcs_retired::native::find_win_by_nr_or_id(args);if window.is_null(){return;}}funcs_retired::native::get_tagstack(window.cast(),(*ret).data.dict.cast());}
 });
 cursor!(f_settagstack,reovim_f_settagstack,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
@@ -187,7 +187,7 @@ cursor!(f_settagstack,reovim_f_settagstack,(args:*mut Value,ret:*mut Value)->(),
 if crate::value::expression::reovim_tv_check_for_dict_arg(args,1)==0{return;}let d=(*args.add(1)).data.dict;if d.is_null(){return;}
   if (*args.add(2)).kind!=UNKNOWN{if crate::value::expression::reovim_tv_check_for_string_arg(args,2)==0{return;}let mut buf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(args.add(2),buf.as_mut_ptr());if text.is_null(){return;}
 if matches!(*text,b'r'|b'a'|b't') && *text.add(1)==0{action= *text;}else{(crate::value::typval_retired::reovim_value_string_error)(c"E962: Invalid action: '%s'".as_ptr().cast(),text);return;}}
-  if funcs_retired::native::set_tagstack(window,d,i32::from(action))==1{(*ret).data.number=0;}
+  if funcs_retired::native::set_tagstack(window.cast(),d.cast(),i32::from(action))==1{(*ret).data.number=0;}
  }
 });
 cursor!(f_tabpagebuflist,reovim_f_tabpagebuflist,(args:*mut Value,ret:*mut Value)->(),{

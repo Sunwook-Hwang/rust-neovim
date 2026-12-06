@@ -381,7 +381,7 @@ pub unsafe extern "C" fn reovim_search_common(
                     (*matched).line = position.line;
                     (*matched).column = position.column.wrapping_add(1);
                 }
-                funcs_retired::native::check_cursor(*WINDOW);
+                funcs_retired::native::check_cursor((*WINDOW).cast());
             }
             if flags & NOMOVE != 0 {
                 *cursor() = saved_cursor;
@@ -509,9 +509,9 @@ pub unsafe extern "C" fn reovim_search_pair(
             }
             if equal(position, found) {
                 if direction == -1 {
-                    funcs_retired::native::decl(&mut position);
+                    funcs_retired::native::decl((&raw mut position).cast());
                 } else {
-                    funcs_retired::native::incl(&mut position);
+                    funcs_retired::native::incl((&raw mut position).cast());
                 }
             }
             found = position;

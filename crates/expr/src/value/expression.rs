@@ -559,12 +559,25 @@ expression!(f_pow, reovim_f_pow, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: both arguments are checked before the original platform exponent operation.
     unsafe { let(mut a,mut b)=(0.0,0.0); (*ret).kind=FLOAT; (*ret).data.float=if crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args,&mut a) && crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args.add(1),&mut b) { pow(a,b) } else { 0.0 }; }
 });
+/// Pure Safe Rust saturating `float2nr` conversion matching Neovim's boundary rules.
+#[inline]
+pub fn vim_float2nr(f: f64) -> i64 {
+    if f <= -(i64::MAX as f64) + f64::EPSILON {
+        -i64::MAX
+    } else if f >= i64::MAX as f64 - f64::EPSILON {
+        i64::MAX
+    } else {
+        f as i64
+    }
+}
 expression!(f_float2nr, reovim_f_float2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: original limit checks precede conversion; NaN has no defined C integer-cast result.
     unsafe {
-        let mut f=0.0; if !crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args,&mut f) { return; }
-        (*ret).data.number=if f <= -(i64::MAX as f64) + f64::EPSILON { -i64::MAX }
-                          else if f >= i64::MAX as f64 - f64::EPSILON { i64::MAX } else { f as i64 };
+        let mut f = 0.0;
+        if !crate::value::expression::evaluator::retired::hosts::tv_get_float_chk(args, &mut f) {
+            return;
+        }
+        (*ret).data.number = vim_float2nr(f);
     }
 });
 expression!(f_isinf, reovim_f_isinf, (_e, args: *mut Value, ret: *mut Value) -> (), {
@@ -602,11 +615,34 @@ expression!(f_len, reovim_f_len, (e, args: *mut Value, ret: *mut Value) -> (), {
         };
     }
 });
+/// Pure Safe Rust mapping from internal `VarType` tag to Vimscript `type()` return code.
+#[inline]
+pub fn vim_type_code(kind: i32) -> Option<i64> {
+    match kind {
+        NUMBER => Some(0),
+        STRING => Some(1),
+        FUNC | PARTIAL => Some(2),
+        LIST => Some(3),
+        DICT => Some(4),
+        FLOAT => Some(5),
+        BOOL => Some(6),
+        SPECIAL => Some(7),
+        BLOB => Some(10),
+        _ => None,
+    }
+}
 expression!(f_type, reovim_f_type, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: values retain the pinned VAR_TYPE_* mapping, including BLOB's noncontiguous value.
     unsafe {
-        (*ret).data.number=match (*args).kind { NUMBER=>0,STRING=>1,FUNC|PARTIAL=>2,LIST=>3,DICT=>4,FLOAT=>5,BOOL=>6,SPECIAL=>7,BLOB=>10,
-            UNKNOWN=>{ crate::value::expression::evaluator::retired::hosts::internal_error(c"f_type(UNKNOWN)".as_ptr().cast()); -1 }, _=>unreachable!() };
+        (*ret).data.number = match vim_type_code((*args).kind) {
+            Some(code) => code,
+            None => {
+                crate::value::expression::evaluator::retired::hosts::internal_error(
+                    c"f_type(UNKNOWN)".as_ptr().cast(),
+                );
+                -1
+            }
+        };
     }
 });
 expression!(f_nr2char, reovim_f_nr2char, (e, args: *mut Value, ret: *mut Value) -> (), {
@@ -647,10 +683,32 @@ expression!(non_zero_arg, reovim_non_zero_arg, (_e, args: *mut Value) -> bool, {
     // SAFETY: only the active scalar member is read; other types are deliberately false.
     unsafe { match (*args).kind { NUMBER=>(*args).data.number!=0,BOOL=>(*args).data.small==1,STRING=>!(*args).data.string.is_null() && *(*args).data.string!=0,_=>false } }
 });
+/// Pure Safe Rust `splitmix32` PRNG step matching Vim's `srand()` seeding step.
+#[inline]
+pub fn splitmix32_step(state: &mut u32) -> u32 {
+    *state = state.wrapping_add(0x9e37_79b9);
+    let mut z = *state;
+    z = (z ^ (z >> 16)).wrapping_mul(0x85eb_ca6b);
+    z = (z ^ (z >> 13)).wrapping_mul(0xc2b2_ae35);
+    z ^ (z >> 16)
+}
 expression!(splitmix32, reovim_splitmix32, (_e, x: *mut u32) -> u32, {
-    // SAFETY: exclusive live seed; arithmetic is explicitly modulo 2^32 as in unsigned C.
-    unsafe { *x=(*x).wrapping_add(0x9e3779b9); let mut z=*x; z=(z^(z>>16)).wrapping_mul(0x85ebca6b); z=(z^(z>>13)).wrapping_mul(0xc2b2ae35); z^(z>>16) }
+    // SAFETY: Caller supplies an exclusive, aligned, live `u32` seed pointer.
+    unsafe { splitmix32_step(&mut *x) }
 });
+/// Pure Safe Rust `xoshiro128**` PRNG step matching Vim's `rand()`.
+#[inline]
+pub fn xoshiro128starstar_step(s: &mut [u32; 4]) -> u32 {
+    let result = s[1].wrapping_mul(5).rotate_left(7).wrapping_mul(9);
+    let t = s[1] << 9;
+    s[2] ^= s[0];
+    s[3] ^= s[1];
+    s[1] ^= s[2];
+    s[0] ^= s[3];
+    s[2] ^= t;
+    s[3] = s[3].rotate_left(11);
+    result
+}
 expression!(shuffle_xoshiro128starstar, reovim_shuffle_xoshiro128starstar, (_e, x: *mut u32, y: *mut u32, z: *mut u32, w: *mut u32) -> u32, {
     // SAFETY: preserve sequential raw writes even for aliasing seed pointers; rotate/wrapping operations match unsigned C.
     unsafe {
@@ -1912,13 +1970,17 @@ mod safe_helper_tests {
         lifecycle::format_source_name_line_bytes,
         parser::{
             check_luafunc_name_bytes, classify_variable_bytes, eval_fname_script_bytes,
-            is_builtin_function_bytes, skip_luafunc_name_bytes,
+            is_builtin_function_bytes, parse_option_scope_prefix, skip_luafunc_name_bytes,
         },
         registers::format_regtype_bytes,
+        userfunc::{check_func_argcount, is_refcounted_func_name_bytes},
     };
+    use super::text::utf8_char_byte_len;
     use super::{
+        BLOB, BOOL, DICT, FLOAT, FUNC, LIST, NUMBER, PARTIAL, SPECIAL, STRING, UNKNOWN,
         is_dict_char, is_name_char, is_name_start_char, scan_id_len_bytes, scan_name_end_bytes,
-        vim_num_divide, vim_num_modulus,
+        splitmix32_step, vim_float2nr, vim_num_divide, vim_num_modulus, vim_type_code,
+        xoshiro128starstar_step,
     };
 
     #[test]
@@ -2029,5 +2091,60 @@ mod safe_helper_tests {
         assert_eq!(format_regtype_bytes(2, 9, &mut rbuf), Some(3));
         assert_eq!(&rbuf[..3], b"\x1610");
         assert_eq!(format_regtype_bytes(-1, 0, &mut rbuf), None);
+    }
+
+    #[test]
+    fn float2nr_type_code_and_prng_steps() {
+        assert_eq!(vim_float2nr(3.9), 3);
+        assert_eq!(vim_float2nr(-3.9), -3);
+        assert_eq!(vim_float2nr(1e30), i64::MAX);
+        assert_eq!(vim_float2nr(-1e30), -i64::MAX);
+
+        assert_eq!(vim_type_code(NUMBER), Some(0));
+        assert_eq!(vim_type_code(STRING), Some(1));
+        assert_eq!(vim_type_code(FUNC), Some(2));
+        assert_eq!(vim_type_code(PARTIAL), Some(2));
+        assert_eq!(vim_type_code(LIST), Some(3));
+        assert_eq!(vim_type_code(DICT), Some(4));
+        assert_eq!(vim_type_code(FLOAT), Some(5));
+        assert_eq!(vim_type_code(BOOL), Some(6));
+        assert_eq!(vim_type_code(SPECIAL), Some(7));
+        assert_eq!(vim_type_code(BLOB), Some(10));
+        assert_eq!(vim_type_code(UNKNOWN), None);
+
+        let mut seed = 0u32;
+        let first = splitmix32_step(&mut seed);
+        assert_eq!(seed, 0x9e37_79b9);
+        assert_ne!(first, 0);
+
+        let mut state = [1u32, 2, 3, 4];
+        let r1 = xoshiro128starstar_step(&mut state);
+        let r2 = xoshiro128starstar_step(&mut state);
+        assert_ne!(r1, r2);
+    }
+
+    #[test]
+    fn option_scope_userfunc_arity_and_utf8_len_helpers() {
+        assert_eq!(parse_option_scope_prefix(b"g:textwidth"), (2, 1));
+        assert_eq!(parse_option_scope_prefix(b"l:number"), (2, 2));
+        assert_eq!(parse_option_scope_prefix(b"number"), (0, 0));
+        assert_eq!(parse_option_scope_prefix(b"g"), (0, 0));
+
+        assert!(is_refcounted_func_name_bytes(b"42"));
+        assert!(is_refcounted_func_name_bytes(b"<lambda>1"));
+        assert!(!is_refcounted_func_name_bytes(b"MyFunc"));
+        assert!(!is_refcounted_func_name_bytes(b"<SNR>1_foo"));
+        assert!(!is_refcounted_func_name_bytes(b""));
+
+        assert_eq!(check_func_argcount(3, 1, false, 1), 2);
+        assert_eq!(check_func_argcount(3, 1, false, 2), 0);
+        assert_eq!(check_func_argcount(3, 1, false, 3), 0);
+        assert_eq!(check_func_argcount(3, 1, false, 4), 1);
+        assert_eq!(check_func_argcount(3, 1, true, 10), 0);
+
+        assert_eq!(utf8_char_byte_len(0x41), 1);
+        assert_eq!(utf8_char_byte_len(0x00ff), 2);
+        assert_eq!(utf8_char_byte_len(0xac00), 3);
+        assert_eq!(utf8_char_byte_len(0x1f600), 4);
     }
 }

@@ -183,14 +183,36 @@ function!(find_func,reovim_user_find_func,(key:*const u8)->*mut Function,{
 function!(func_is_global,reovim_user_func_is_global,(fp:*const Function)->bool,{
     unsafe {*name(fp)!=128}
 });
+/// Pure Safe Rust check for whether a function name is refcounted (anonymous digit or `<lambda>...`).
+#[inline]
+pub fn is_refcounted_func_name_bytes(key: &[u8]) -> bool {
+    match key {
+        [b, ..] if b.is_ascii_digit() => true,
+        [b'<', b'l', ..] => true,
+        _ => false,
+    }
+}
+
+/// Pure Safe Rust arity check for user functions: returns `2` (too few), `1` (too many), or `0` (ok).
+#[inline]
+pub fn check_func_argcount(arg_len: i32, default_len: i32, has_varargs: bool, count: i32) -> i32 {
+    if count < arg_len - default_len {
+        2
+    } else if !has_varargs && count > arg_len {
+        1
+    } else {
+        0
+    }
+}
+
 function!(func_name_refcount,reovim_user_func_name_refcount,(key:*const u8)->bool,{
-    unsafe {(*key).is_ascii_digit() || (*key==b'<' && *key.add(1)==b'l')}
+    // SAFETY: `key` is a valid NUL-terminated function name string.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(key.cast()).to_bytes() };
+    is_refcounted_func_name_bytes(bytes)
 });
 function!(check_user_func_argcount,reovim_user_check_user_func_argcount,(fp:*mut Function,count:i32)->i32,{
-    unsafe {
-        if count<(*fp).args.len-(*fp).defaults.len {2}
-        else if (*fp).varargs==0 && count>(*fp).args.len {1} else {0}
-    }
+    // SAFETY: `fp` is a valid `ufunc_T*` on the main thread.
+    unsafe { check_func_argcount((*fp).args.len, (*fp).defaults.len, (*fp).varargs != 0, count) }
 });
 function!(func_remove,reovim_user_func_remove,(fp:*mut Function)->bool,{
     unsafe {
@@ -2044,22 +2066,10 @@ function!(eval_fname_sid,reovim_user_eval_fname_sid,(key:*const u8)->bool,{
 });
 
 pub mod direct {
-    use super::{
-        HashTable, SavedCall, reovim_user_func_tbl_get, reovim_user_restore_funccal,
-        reovim_user_save_funccal,
+    pub(crate) use super::{
+        reovim_user_func_tbl_get as func_tbl_get, reovim_user_restore_funccal as restore_funccal,
+        reovim_user_save_funccal as save_funccal,
     };
-
-    pub(crate) unsafe fn func_tbl_get() -> *mut HashTable {
-        unsafe { reovim_user_func_tbl_get() }
-    }
-
-    pub(crate) unsafe fn restore_funccal() {
-        unsafe { reovim_user_restore_funccal() }
-    }
-
-    pub(crate) unsafe fn save_funccal(entry: *mut SavedCall) {
-        unsafe { reovim_user_save_funccal(entry) }
-    }
 }
 
 #[cfg(test)]

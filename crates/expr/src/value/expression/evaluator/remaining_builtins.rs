@@ -126,11 +126,12 @@ pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value) {
         let filename = crate::allocation::xmalloc(PATH_CAPACITY).cast::<u8>();
         let mut first = 1;
         let mut cursor = core::mem::MaybeUninit::<TagCursor>::uninit();
-        while funcs_retired::native::get_tagfname(cursor.as_mut_ptr(), first, filename) == 1 {
+        while funcs_retired::native::get_tagfname(cursor.as_mut_ptr().cast(), first, filename) == 1
+        {
             crate::value::reovim_tv_list_append_string((*result).data.list, filename, -1);
             first = 0;
         }
-        funcs_retired::native::tagname_free(cursor.as_mut_ptr());
+        funcs_retired::native::tagname_free(cursor.as_mut_ptr().cast());
         crate::allocation::xfree(filename.cast());
     }
 }
@@ -178,7 +179,8 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(args: *mut Value, result: *m
         if silent {
             *emsg_off() = (*emsg_off()).wrapping_add(1);
         }
-        if funcs_retired::native::expand_filename(&mut ex, &mut command, &mut error) == 0
+        if funcs_retired::native::expand_filename((&raw mut ex).cast(), &mut command, &mut error)
+            == 0
             && !silent
             && !error.is_null()
             && *error != 0

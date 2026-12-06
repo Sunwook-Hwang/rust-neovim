@@ -66,7 +66,7 @@ pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
         } else if features_funcs_retired::reovim_feature_prefix(name, c"nvim-".as_ptr().cast(), 5)
             == 0
         {
-            found = funcs_retired::native::has_nvim_version(name.add(5));
+            found = funcs_retired::native::has_nvim_version(name.add(5).cast());
         } else if equal(name, c"vim_starting") {
             found = *STARTING != 0;
         } else if equal(name, c"ttyin") {

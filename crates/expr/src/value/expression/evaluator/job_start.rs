@@ -22,7 +22,7 @@ unsafe fn option(dict: *const Dict, key: *const u8) -> i64 {
 unsafe fn live_terminal(channel: *mut u8) -> bool {
     unsafe {
         let term = *channel.add(OFFSETS[11]).cast::<*mut u8>();
-        !term.is_null() && funcs_retired::native::terminal_buf(term) != 0
+        !term.is_null() && funcs_retired::native::terminal_buf(term.cast()) != 0
     }
 }
 /// # Safety
@@ -148,7 +148,7 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
             }
             let current_terminal = *(*BUFFER).add(OFFSETS[1]).cast::<*mut u8>();
             if !current_terminal.is_null() {
-                if funcs_retired::native::terminal_running(current_terminal) {
+                if funcs_retired::native::terminal_running(current_terminal.cast()) {
                     job_start_funcs_retired::reovim_job_diagnostic(
                         3,
                         ptr::null(),
@@ -157,7 +157,7 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
                     funcs_retired::native::shell_free_argv(argv);
                     return;
                 }
-                funcs_retired::native::buf_close_terminal(*BUFFER);
+                funcs_retired::native::buf_close_terminal((*BUFFER).cast());
             }
             job_start_funcs_retired::reovim_job_assert(!rpc);
             term_name = c"xterm-256color".as_ptr().cast();
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
             stdin = 0;
             if width == 0 {
                 width = (*(*WINDOW).add(OFFSETS[7]).cast::<i32>())
-                    .wrapping_sub(funcs_retired::native::win_col_off(*WINDOW))
+                    .wrapping_sub(funcs_retired::native::win_col_off((*WINDOW).cast()))
                     .max(0) as u16;
             }
             if height == 0 {
@@ -220,17 +220,17 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
         let buffer = *BUFFER;
         *buffer.add(OFFSETS[3]).cast::<i32>() = 0;
         if (*buffer.add(OFFSETS[4]).cast::<*mut u8>()).is_null()
-            && funcs_retired::native::ml_open(buffer) == 0
+            && funcs_retired::native::ml_open(buffer.cast()) == 0
         {
             funcs_retired::native::proc_stop(channel.add(OFFSETS[10]).cast());
             funcs_retired::native::reovim_channel_decref_native(channel);
             return;
         }
         funcs_retired::native::reovim_channel_incref_native(channel);
-        funcs_retired::native::reovim_channel_terminal_alloc_native(buffer, channel);
+        funcs_retired::native::reovim_channel_terminal_alloc_native(buffer.cast(), channel);
         job_start_funcs_retired::reovim_job_autocmd(EVENTS[0], buffer);
         'terminal: {
-            if !live_terminal(channel) {
+            if !live_terminal(channel.cast()) {
                 break 'terminal;
             }
             funcs_retired::native::vim_FullName(cwd, NAME_BUFFER, HOST_NAME_SIZE, false);
@@ -250,9 +250,9 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
                 pid,
                 command,
             );
-            funcs_retired::native::setfname(buffer, NAME_BUFFER, ptr::null_mut(), true);
+            funcs_retired::native::setfname(buffer.cast(), NAME_BUFFER, ptr::null_mut(), true);
             job_start_funcs_retired::reovim_job_autocmd(EVENTS[1], buffer);
-            if !live_terminal(channel) {
+            if !live_terminal(channel.cast()) {
                 break 'terminal;
             }
             let mut error = ApiError {
@@ -277,10 +277,10 @@ pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) 
             funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
             *buffer.add(OFFSETS[5]).cast::<i32>() =
                 (*buffer.add(OFFSETS[5]).cast::<i32>()).wrapping_sub(1);
-            if !live_terminal(channel) {
+            if !live_terminal(channel.cast()) {
                 break 'terminal;
             }
-            funcs_retired::native::terminal_open(channel.add(OFFSETS[11]).cast(), buffer);
+            funcs_retired::native::terminal_open(channel.add(OFFSETS[11]).cast(), buffer.cast());
         }
         funcs_retired::native::reovim_channel_create_event_native(channel, ptr::null());
         funcs_retired::native::reovim_channel_decref_native(channel);

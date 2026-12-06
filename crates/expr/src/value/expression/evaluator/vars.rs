@@ -1872,18 +1872,8 @@ pub(crate) unsafe fn completion_table(a0: i32) -> *mut HashTable {
     }
 }
 
-pub unsafe fn get_globvar_dict() -> *mut Dict {
-    unsafe { reovim_vars_get_global_dict() }
-}
-
-pub unsafe fn get_globvar_ht() -> *mut HashTable {
-    unsafe { reovim_vars_get_global_table() }
-}
-
-pub unsafe fn get_vim_var_list(index: i32) -> *mut List {
-    unsafe { reovim_vars_get_list(index) }
-}
-
-pub unsafe fn set_vim_var_nr(index: i32, value: i64) {
-    unsafe { reovim_vars_set_number(index, value) }
-}
+pub use self::{
+    reovim_vars_get_global_dict as get_globvar_dict,
+    reovim_vars_get_global_table as get_globvar_ht, reovim_vars_get_list as get_vim_var_list,
+    reovim_vars_set_number as set_vim_var_nr,
+};

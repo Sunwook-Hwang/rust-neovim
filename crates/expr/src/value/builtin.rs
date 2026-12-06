@@ -170,7 +170,7 @@ builtin!(reovim_builtin_searchdecl, (args, ret), {
     if !error && !name.is_null() {
         (*ret).data.number = i64::from(
             !crate::value::expression::evaluator::funcs_retired::native::find_decl(
-                name.cast_mut(),
+                name.cast_mut().cast(),
                 garray::string_len(name),
                 local != 0,
                 block != 0,
@@ -285,7 +285,9 @@ builtin!(reovim_builtin_wildmenumode, (_args, ret), {
 });
 builtin!(reovim_builtin_wordcount, (_args, ret), {
     reovim_tv_dict_alloc_ret(ret);
-    crate::value::expression::evaluator::funcs_retired::native::cursor_pos_info((*ret).data.dict);
+    crate::value::expression::evaluator::funcs_retired::native::cursor_pos_info(
+        (*ret).data.dict.cast(),
+    );
 });
 builtin!(reovim_builtin_pum_getpos, (_args, ret), {
     reovim_tv_dict_alloc_ret(ret);

@@ -94,7 +94,21 @@ text!(concat_str, (e, a: *const u8, b: *const u8) -> *mut u8, {
         out
     }
 });
+/// Pure Safe Rust encoded byte length of a Vim/UTF-8 codepoint (`utf_char2len`).
+#[inline]
+pub fn utf8_char_byte_len(c: i32) -> usize {
+    match c {
+        ..=0x7f => 1,
+        0x80..=0x7ff => 2,
+        0x800..=0xffff => 3,
+        0x1_0000..=0x1f_ffff => 4,
+        0x20_0000..=0x3ff_ffff => 5,
+        _ => 6,
+    }
+}
+
 text!(strcase_save, (e, source: *const u8, upper: bool) -> *mut u8, {
+    // SAFETY: `source` is a valid NUL-terminated UTF-8 string; `out` is grown before writes.
     unsafe {
         let mut capacity = garray::string_len(source);
         let mut out = crate::allocation::xmalloc(capacity + 1).cast::<u8>();
@@ -103,14 +117,7 @@ text!(strcase_save, (e, source: *const u8, upper: bool) -> *mut u8, {
         while *p != 0 {
             let (step, c) = crate::utf8::decode_with_length(p);
             let c = if upper { retired::mb_toupper(c) } else { retired::mb_tolower(c) };
-            let n = match c {
-                ..=0x7f => 1,
-                0x80..=0x7ff => 2,
-                0x800..=0xffff => 3,
-                0x1_0000..=0x1f_ffff => 4,
-                0x20_0000..=0x3ff_ffff => 5,
-                _ => 6,
-            };
+            let n = utf8_char_byte_len(c);
             if used + n > capacity {
                 capacity = (used + n).max(capacity.saturating_add(capacity / 2));
                 out = crate::value::expression::evaluator::retired::hosts::xrealloc(out.cast(), capacity + 1).cast();
