@@ -17,8 +17,25 @@ use crate::upcalls_l6_ui::reovim_upcall_l6u_cl_stop as ui_client_stop;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_e_timer_teardown as timer_teardown;
 
+fn resolve_exit_status(
+    initial: i32,
+    ui_client_id: u64,
+    ui_client_status: i32,
+    teardown_ok: bool,
+) -> i32 {
+    let mut status = initial;
+    if ui_client_id != 0 && status == 0 {
+        status = ui_client_status;
+    }
+    if !teardown_ok && status == 0 {
+        status = 1;
+    }
+    status
+}
+
 #[inline]
 unsafe fn set_exiting(val: bool) {
+    // SAFETY: Accessed on the editor main thread during process exit.
     unsafe {
         *(&raw mut crate::startup::globals_retired::exiting).cast::<bool>() = val;
     }
@@ -26,11 +43,13 @@ unsafe fn set_exiting(val: bool) {
 
 #[inline]
 unsafe fn ui_client_channel_id() -> u64 {
+    // SAFETY: Accessed on the editor main thread during process exit.
     unsafe { *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>() }
 }
 
 #[inline]
 unsafe fn used_stdin() -> bool {
+    // SAFETY: Accessed on the editor main thread during process exit.
     unsafe { *(&raw const crate::startup::globals_retired::used_stdin).cast::<bool>() }
 }
 
@@ -41,6 +60,7 @@ pub unsafe extern "C" fn reovim_event_init(
     events: *const *mut c_void,
     resize_events: *mut *mut c_void,
 ) {
+    // SAFETY: Called once during main-thread startup with valid loop and queue pointers.
     unsafe {
         let _host = runtime::native_host();
         loop_state::reovim_event_loop_loop_init(main_loop, ptr::null_mut());
@@ -78,6 +98,7 @@ pub unsafe extern "C" fn reovim_event_teardown(
     crate::autocmd::engine::dump_fire_stats();
     // SAFETY: Exit-time L5 cinkeys stats dump has no preconditions.
     unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_dump_cinkeys_stats() };
+    // SAFETY: Called once during main-thread teardown with exclusive ownership of `main_loop`.
     unsafe {
         if events.is_null() {
             crate::upcalls_l5_input::reovim_upcall_l5i_os_stop();
@@ -105,25 +126,24 @@ pub unsafe extern "C" fn reovim_event_teardown(
 /// # Safety
 /// Called during process exit with valid native event and platform terminal services.
 pub unsafe extern "C" fn reovim_os_exit(
-    mut status: i32,
+    status: i32,
     teardown: unsafe extern "C" fn() -> bool,
     drain_output: unsafe extern "C" fn(),
 ) -> i32 {
+    // SAFETY: Called once during process exit on the main thread with valid teardown callbacks.
     unsafe {
         set_exiting(true);
-        if ui_client_channel_id() != 0 {
+        let client_id = ui_client_channel_id();
+        let client_status = if client_id != 0 {
             ui_client_stop();
-            if status == 0 {
-                status = *(&raw mut crate::startup::globals_retired::ui_client_exit_status)
-                    .cast::<i32>();
-            }
+            *(&raw mut crate::startup::globals_retired::ui_client_exit_status).cast::<i32>()
         } else {
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             ui_call_stop();
-        }
-        if !teardown() && status == 0 {
-            status = 1;
-        }
+            0
+        };
+        let teardown_ok = teardown();
+        let final_status = resolve_exit_status(status, client_id, client_status, teardown_ok);
         // Teardown can dispatch queued events. Read the live channel again.
         if ui_client_channel_id() != 0 {
             drain_output();
@@ -133,8 +153,23 @@ pub unsafe extern "C" fn reovim_os_exit(
         if used_stdin() {
             stream::set_blocking(0, true);
         }
-        status
+        final_status
     }
 }
 
 pub mod leave;
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_exit_status;
+
+    #[test]
+    fn resolve_exit_status_preserves_explicit_nonzero_and_propagates_failures() {
+        assert_eq!(resolve_exit_status(0, 0, 0, true), 0);
+        assert_eq!(resolve_exit_status(0, 0, 0, false), 1);
+        assert_eq!(resolve_exit_status(2, 0, 0, false), 2);
+        assert_eq!(resolve_exit_status(0, 3, 5, true), 5);
+        assert_eq!(resolve_exit_status(0, 3, 0, false), 1);
+        assert_eq!(resolve_exit_status(7, 3, 5, false), 7);
+    }
+}
