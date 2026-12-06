@@ -29,7 +29,7 @@ impl<const N: usize> Scratch<N> {
     }
 }
 
-pub(super) unsafe fn redraw_with_host() {
+pub(crate) unsafe fn redraw_with_host() {
     unsafe { super::reovim_pum_redraw(Scratch::<WIN_CONFIG_SIZE>::new().as_ptr()) }
 }
 

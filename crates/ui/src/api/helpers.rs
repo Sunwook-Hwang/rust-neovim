@@ -236,6 +236,20 @@ unsafe fn bounded<'a>(p: *const u8, n: usize) -> &'a [u8] {
         &all[..size]
     }
 }
+pub(crate) fn take_error_message(err: &mut Error, fallback: &str) -> std::string::String {
+    let msg = if !err.message.is_null() {
+        // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
+        unsafe { CStr::from_ptr(err.message.cast()) }
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        fallback.to_owned()
+    };
+    // SAFETY: `err` is caller-owned.
+    unsafe { api_clear_error(err) };
+    msg
+}
+
 pub(crate) unsafe fn set_error(err: *mut Error, kind: i32, message: &[u8]) {
     unsafe {
         assert_ne!(kind, -1);
@@ -718,7 +732,7 @@ unsafe fn free_array(a: Array) {
         allocation::reovim_xfree(a.items.cast());
     }
 }
-unsafe fn free_dict(d: Dict) {
+pub unsafe fn free_dict(d: Dict) {
     unsafe {
         for i in 0..d.size {
             let p = *d.items.add(i);
@@ -1857,21 +1871,10 @@ pub unsafe extern "C" fn entry_api_set_error(
     unsafe { set_formatted_error(err, kind, format, args) }
 }
 
-pub unsafe fn api_clear_error(err: *mut Error) {
-    unsafe { reovim_api_api_clear_error(err) }
-}
-
-pub unsafe fn api_free_dict(d: Dict) {
-    unsafe { free_dict(d) }
-}
-
-pub unsafe fn api_free_object(o: Object) {
-    unsafe { reovim_api_api_free_object(o) }
-}
-
-pub unsafe fn api_free_string(s: String) {
-    unsafe { reovim_api_api_free_string(s) }
-}
+pub use free_dict as api_free_dict;
+pub use reovim_api_api_clear_error as api_clear_error;
+pub use reovim_api_api_free_object as api_free_object;
+pub use reovim_api_api_free_string as api_free_string;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn dict_set_var(

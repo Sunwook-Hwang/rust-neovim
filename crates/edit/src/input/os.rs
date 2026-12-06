@@ -330,9 +330,7 @@ export!(reovim_input_start,()->(),_h,{
 });
 export!(reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
 
-pub(crate) unsafe fn stop() {
-    unsafe { reovim_input_stop() }
-}
+pub(crate) use reovim_input_stop as stop;
 export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),_h,{
     let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);*os_hf::hold_triggered()=true;
 });

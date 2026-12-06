@@ -94,7 +94,7 @@ unsafe fn prefcond(fd: *mut c_void, gap: *mut GArray, fwv: *mut usize) -> i32 {
         totlen as i32
     }
 }
-unsafe fn index(np: *mut Node) -> *mut i32 {
+fn index(np: *mut Node) -> *mut i32 {
     np.cast()
 }
 /// Number the nodes of a tree and, with a file, write them. Returns the next free index.

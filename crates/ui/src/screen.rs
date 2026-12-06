@@ -1297,9 +1297,7 @@ unsafe fn clear_screen(h: &Screen) {
 screen_export!(reovim_default_grid_alloc, () -> bool, h, { allocate_default_grid(h) });
 screen_export!(reovim_screenclear, () -> (), h, { clear_screen(h); });
 
-pub(crate) unsafe fn clear() {
-    unsafe { reovim_screenclear() }
-}
+pub(crate) use reovim_screenclear as clear;
 
 screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
     if *h.updating_screen() || *RESIZING_SCREEN || reovim_cmdline_number_prompt(crate::message::host::command_mode()) { return; }
@@ -3682,49 +3680,17 @@ impl Screen {
     }
 }
 
-pub(crate) unsafe fn default_grid_alloc() -> bool {
-    unsafe { reovim_default_grid_alloc() }
-}
-
-pub(crate) unsafe fn redraw_buf_line_later(buffer: *mut c_void, line: i32, force: bool) {
-    unsafe { reovim_redraw_buf_line_later(buffer, line, force) }
-}
-
-pub(crate) unsafe fn redraw_later(window: *mut c_void, kind: i32) {
-    unsafe { reovim_redraw_later(window, kind) }
-}
-
-pub(crate) unsafe fn redraw_statuslines() {
-    unsafe { reovim_redraw_statuslines() }
-}
-
-pub(crate) unsafe fn screenclear() {
-    unsafe { reovim_screenclear() }
-}
-
-pub(crate) unsafe fn setcursor() {
-    unsafe { reovim_setcursor() }
-}
-
-pub(crate) unsafe fn show_cursor_info_later(force: bool) {
-    unsafe { reovim_show_cursor_info_later(force) }
-}
-
-pub(crate) unsafe fn showmode() -> i32 {
-    unsafe { reovim_showmode() }
-}
-
-pub(crate) unsafe fn status_redraw_buf(buffer: *mut c_void) {
-    unsafe { reovim_status_redraw_buf(buffer) }
-}
-
-pub(crate) unsafe fn unshowmode(force: bool) {
-    unsafe { reovim_unshowmode(force) }
-}
-
-pub(crate) unsafe fn update_screen() -> i32 {
-    unsafe { reovim_update_screen() }
-}
+pub(crate) use reovim_default_grid_alloc as default_grid_alloc;
+pub(crate) use reovim_redraw_buf_line_later as redraw_buf_line_later;
+pub(crate) use reovim_redraw_later as redraw_later;
+pub(crate) use reovim_redraw_statuslines as redraw_statuslines;
+pub(crate) use reovim_screenclear as screenclear;
+pub(crate) use reovim_setcursor as setcursor;
+pub(crate) use reovim_show_cursor_info_later as show_cursor_info_later;
+pub(crate) use reovim_showmode as showmode;
+pub(crate) use reovim_status_redraw_buf as status_redraw_buf;
+pub(crate) use reovim_unshowmode as unshowmode;
+pub(crate) use reovim_update_screen as update_screen;
 mod consts;
 pub mod retired;
 pub mod upcall_exports;

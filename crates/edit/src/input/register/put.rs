@@ -138,20 +138,7 @@ unsafe fn visual_position(first: *mut i32, middle: *mut i32, last: *mut i32) {
         crate::cursor::plines::retired::entry_getvcol(window(), cursor(), first, middle, last)
     }
 }
-unsafe fn next(info: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
-    unsafe {
-        let p = info.ptr.add(info.chr.len as usize);
-        if *p < 128 {
-            crate::render::char_info(p)
-        } else {
-            crate::render::reovim_utfc_next_direct(
-                info,
-                crate::grapheme::utf8proc_grapheme_break_stateful,
-                crate::value::mbyte::arabic_shaping(),
-            )
-        }
-    }
-}
+use crate::cursor::plines::next;
 unsafe fn splice_columns(line: i32, col: i32, old: i32, new: i32) {
     unsafe {
         crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_cols(

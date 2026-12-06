@@ -820,18 +820,9 @@ viewport!(reovim_set_empty_rows,(w:*mut c_void,used:i32)->(),h,{empty_rows(w,use
 viewport!(reovim_plines_correct_topline,(w:*mut c_void,n:i32,next:*mut i32,limit:bool,folded:*mut bool)->i32,h,{correct_topline(w,n,next,limit,folded)});
 viewport!(reovim_cursor_valid,(w:*mut c_void)->i32,h,{check_moved(w);i32::from(*flags(w)&3==3)});
 
-pub unsafe fn set_topline(w: *mut c_void, n: i32) {
-    unsafe { reovim_set_topline(w, n) }
-}
-
-pub unsafe fn validate_cursor(w: *mut c_void) {
-    unsafe { reovim_validate_cursor(w) }
-}
-
-pub unsafe fn win_col_off(w: *mut c_void) -> i32 {
-    // SAFETY: Caller satisfies the `reovim_win_col_off` C-ABI contract.
-    unsafe { reovim_win_col_off(w) }
-}
+pub use reovim_set_topline as set_topline;
+pub use reovim_validate_cursor as validate_cursor;
+pub use reovim_win_col_off as win_col_off;
 
 #[cfg(test)]
 mod tests {

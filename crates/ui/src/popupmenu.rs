@@ -2887,9 +2887,7 @@ export!(reovim_pum_set_selected, (selected:i32,repeat:i32,scratch:*mut c_void) -
 
 export!(reovim_pum_redraw, (config:*mut c_void) -> (), {redraw(config)});
 
-pub(crate) unsafe fn redraw_with_scratch() {
-    unsafe { retired::redraw_with_host() }
-}
+pub(crate) use retired::redraw_with_host as redraw_with_scratch;
 
 pub(crate) mod retired;
 

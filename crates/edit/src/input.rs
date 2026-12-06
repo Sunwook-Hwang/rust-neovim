@@ -712,18 +712,6 @@ pub mod edit;
 
 pub mod prompt;
 
-pub(crate) unsafe fn clr_history(kind: i32) -> i32 {
-    unsafe { reovim_clr_history(kind) }
-}
-
-pub(crate) unsafe fn hist_get_array(
-    kind: u8,
-    index: *mut *mut i32,
-    number: *mut *mut i32,
-) -> *mut HistoryEntry {
-    unsafe { reovim_hist_get_array(kind, index, number) }
-}
-
-pub(crate) unsafe fn init_history() {
-    unsafe { reovim_init_history() }
-}
+pub(crate) use reovim_clr_history as clr_history;
+pub(crate) use reovim_hist_get_array as hist_get_array;
+pub(crate) use reovim_init_history as init_history;

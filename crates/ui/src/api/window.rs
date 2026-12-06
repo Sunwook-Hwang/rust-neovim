@@ -818,17 +818,7 @@ pub unsafe extern "C-unwind" fn entry_nvim_win_call(id: i32, fun: i32, e: *mut E
 
 #[allow(dead_code)]
 fn api_error_message(err: &mut Error) -> std::string::String {
-    let msg = if !err.message.is_null() {
-        // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
-        unsafe { CStr::from_ptr(err.message.cast()) }
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        "nvim_win_call failed".to_owned()
-    };
-    // SAFETY: `err` is caller-owned.
-    unsafe { helpers::api_clear_error(err) };
-    msg
+    helpers::take_error_message(err, "nvim_win_call failed")
 }
 
 /// Native Rust closure form of `nvim_win_call(win, f)` (E-11).

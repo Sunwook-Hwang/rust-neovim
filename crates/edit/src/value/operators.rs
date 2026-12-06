@@ -1037,16 +1037,11 @@ unsafe fn did_set_operatorfunc(_args: *mut c_void) -> *const u8 {
 }
 export!(reovim_did_set_operatorfunc,did_set_operatorfunc,(args:*mut c_void) -> *const u8);
 
-unsafe fn free_operatorfunc_option() {
-    unsafe { ops_hf::opfunc_free() }
-}
+use ops_hf::{opfunc_free as free_operatorfunc_option, opfunc_set_ref as set_ref_in_opfunc};
 export!(reovim_free_operatorfunc_option,free_operatorfunc_option,() -> ());
 
-/// Mark the global 'operatorfunc' callback with "copyID" so that it is not
-/// garbage collected.
-unsafe fn set_ref_in_opfunc(copy_id: i32) -> bool {
-    unsafe { ops_hf::opfunc_set_ref(copy_id) }
-}
+// Mark the global 'operatorfunc' callback with "copyID" so that it is not
+// garbage collected.
 export!(reovim_set_ref_in_opfunc,set_ref_in_opfunc,(copy_id:i32) -> bool);
 
 /// Compute the byte count of the region from (start_lnum, start_col) to

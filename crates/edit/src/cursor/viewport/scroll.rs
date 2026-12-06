@@ -455,7 +455,8 @@ scroll!(reovim_f_screenpos,(args:*mut crate::value::Value,ret:*mut crate::value:
  for (key,n)in[(c"row",row),(c"col",start),(c"curscol",col),(c"endcol",end)]{crate::value::reovim_tv_dict_add_nr(dict,key.as_ptr().cast(),key.to_bytes().len(),i64::from(n));}
 });
 #[inline(never)]
-unsafe fn advance(w: *mut c_void, col: i32) -> i32 {
+pub(crate) unsafe fn advance(w: *mut c_void, col: i32) -> i32 {
+    // SAFETY: Caller supplies a valid window pointer `w`.
     unsafe {
         let mut scratch =
             core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
@@ -2976,10 +2977,5 @@ unsafe fn columns(w: *mut c_void, may_scroll: bool) {
 }
 scroll!(reovim_curs_columns,(w:*mut c_void,may_scroll:i32)->(),s,{columns(w,may_scroll!=0)});
 
-pub unsafe fn curs_columns(w: *mut c_void, may_scroll: i32) {
-    unsafe { reovim_curs_columns(w, may_scroll) }
-}
-
-pub(crate) unsafe fn update_topline(w: *mut c_void) {
-    unsafe { reovim_update_topline(w) }
-}
+pub use reovim_curs_columns as curs_columns;
+pub(crate) use reovim_update_topline as update_topline;

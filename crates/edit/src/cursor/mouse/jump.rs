@@ -34,14 +34,7 @@ unsafe fn no_move(flags: i32) -> i32 {
         1
     }
 }
-#[inline(never)]
-pub(super) unsafe fn advance(w: *mut c_void, col: i32) -> i32 {
-    unsafe {
-        let mut scratch =
-            core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-        crate::cursor::reovim_coladvance(w, col, scratch.as_mut_ptr().cast())
-    }
-}
+pub(super) use crate::cursor::viewport::scroll::advance;
 /// # Safety
 /// Mouse/editor globals are live and Native service callbacks preserve the editor reentry contract.
 pub unsafe extern "C" fn reovim_jump_to_mouse(

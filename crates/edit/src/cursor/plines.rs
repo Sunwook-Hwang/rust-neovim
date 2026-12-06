@@ -85,7 +85,8 @@ unsafe fn cells(p: *const u8) -> i32 {
         }
     }
 }
-unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
+pub(crate) unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
+    // SAFETY: Caller supplies a valid `StrCharInfo` pointing into a NUL-terminated UTF-8 line.
     unsafe {
         let following = ci.ptr.add(ci.chr.len as usize);
         if *following < 0x80 {

@@ -657,7 +657,7 @@ macro_rules! export {
 }
 
 #[inline]
-unsafe fn empty_option() -> *mut u8 {
+fn empty_option() -> *mut u8 {
     if syn_hf::empty_option().is_null() {
         crate::options::host::empty()
     } else {
@@ -665,7 +665,7 @@ unsafe fn empty_option() -> *mut u8 {
     }
 }
 #[inline]
-unsafe fn include_link_ptr() -> *mut i32 {
+fn include_link_ptr() -> *mut i32 {
     if syn_hf::include_link().is_null() {
         crate::highlight_group::include_link().cast_mut()
     } else {
@@ -673,7 +673,7 @@ unsafe fn include_link_ptr() -> *mut i32 {
     }
 }
 #[inline]
-unsafe fn include_default_ptr() -> *mut i32 {
+fn include_default_ptr() -> *mut i32 {
     if syn_hf::include_default().is_null() {
         crate::highlight_group::include_default().cast_mut()
     } else {
@@ -681,7 +681,7 @@ unsafe fn include_default_ptr() -> *mut i32 {
     }
 }
 #[inline]
-unsafe fn include_none_ptr() -> *mut i32 {
+fn include_none_ptr() -> *mut i32 {
     if syn_hf::include_none().is_null() {
         crate::highlight_group::include_none().cast_mut()
     } else {

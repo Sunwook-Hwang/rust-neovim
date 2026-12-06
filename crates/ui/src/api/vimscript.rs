@@ -59,7 +59,7 @@ unsafe fn cstr(p: *const u8) -> String {
         }
     }
 }
-unsafe fn borrowed(key: &CStr) -> String {
+fn borrowed(key: &CStr) -> String {
     String {
         data: key.as_ptr().cast_mut().cast(),
         size: key.to_bytes().len(),

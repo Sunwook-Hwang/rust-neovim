@@ -243,14 +243,6 @@ export!(reovim_state_no_longer_safe,(reason:*const u8)->(),h,{
 });
 export!(reovim_get_was_safe_state,()->bool,h,{*state_hf::was_safe()});
 
-pub unsafe fn may_trigger_modechanged() {
-    unsafe { reovim_may_trigger_modechanged() }
-}
-
-pub unsafe fn state_enter(state: *mut VimState) {
-    unsafe { reovim_state_enter(state) }
-}
-
-pub unsafe fn state_handle_k_event() {
-    unsafe { reovim_state_handle_k_event() }
-}
+pub use reovim_may_trigger_modechanged as may_trigger_modechanged;
+pub use reovim_state_enter as state_enter;
+pub use reovim_state_handle_k_event as state_handle_k_event;

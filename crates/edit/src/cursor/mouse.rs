@@ -35,20 +35,7 @@ macro_rules! mouse {
  pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
-unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
-    unsafe {
-        let p = ci.ptr.add(ci.chr.len as usize);
-        if *p < 128 {
-            crate::render::char_info(p)
-        } else {
-            crate::render::reovim_utfc_next_direct(
-                ci,
-                crate::grapheme::utf8proc_grapheme_break_stateful,
-                crate::value::mbyte::arabic_shaping(),
-            )
-        }
-    }
-}
+use super::plines::next;
 #[inline(never)]
 unsafe fn column(w: *mut c_void, n: i32, target: i32, add: *mut i32) -> i32 {
     unsafe {
@@ -639,10 +626,5 @@ mouse!(reovim_f_getmousepos,(_args:*mut crate::value::Value,ret:*mut crate::valu
  for(key,value)in[(c"winid",id),(c"winrow",wr),(c"wincol",wc),(c"line",n),(c"column",col),(c"coladd",add)]{crate::value::reovim_tv_dict_add_nr(d,key.as_ptr().cast(),key.to_bytes().len(),i64::from(value));}
 });
 
-pub unsafe fn mouse_find_win_inner(grid: *mut i32, row: *mut i32, col: *mut i32) -> *mut c_void {
-    unsafe { reovim_mouse_find_win_inner(grid, row, col) }
-}
-
-pub(crate) unsafe fn setmouse() {
-    unsafe { reovim_setmouse() }
-}
+pub use reovim_mouse_find_win_inner as mouse_find_win_inner;
+pub(crate) use reovim_setmouse as setmouse;

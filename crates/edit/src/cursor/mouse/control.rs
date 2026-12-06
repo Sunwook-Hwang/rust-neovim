@@ -203,6 +203,4 @@ pub unsafe extern "C" fn reovim_move_tab_to_mouse() {
     }
 }
 
-pub unsafe fn do_mousescroll(cap: *mut Command) {
-    unsafe { reovim_do_mousescroll(cap) }
-}
+pub use reovim_do_mousescroll as do_mousescroll;

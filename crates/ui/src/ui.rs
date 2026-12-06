@@ -1430,17 +1430,9 @@ core_export!(reovim_ui_active,()->usize,{*ui_hf::count()});
 core_export!(reovim_ui_can_attach_more,()->bool,{*ui_hf::count()<MAX_UI_COUNT});
 core_export!(reovim_ui_has,(extension:i32)->bool,{*ui_hf::extensions().add(extension as usize)});
 
-pub(crate) unsafe fn has(extension: i32) -> bool {
-    unsafe { reovim_ui_has(extension) }
-}
-
-pub(crate) unsafe fn init() {
-    unsafe { reovim_ui_init() }
-}
-
-pub(crate) unsafe fn flush() {
-    unsafe { reovim_ui_flush() }
-}
+pub(crate) use reovim_ui_flush as flush;
+pub(crate) use reovim_ui_has as has;
+pub(crate) use reovim_ui_init as init;
 core_export!(reovim_ui_check_cursor_grid,(grid:i32)->(),{if *crate::ui::retired::cursor_grid_handle.get().cast::<i32>()==grid {*crate::ui::retired::pending_cursor_update.get().cast::<bool>()=true;}});
 core_export!(reovim_ui_current_col,()->i32,{*crate::ui::retired::cursor_col.get().cast::<i32>()});
 core_export!(reovim_ui_current_row,()->i32,{*crate::ui::retired::cursor_row.get().cast::<i32>()});

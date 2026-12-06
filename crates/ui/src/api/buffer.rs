@@ -1393,7 +1393,7 @@ macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:t
 export!(reovim_api_buffer_ensure_loaded,ensure_loaded,(id:i32,e:*mut Error)->*mut c_void);
 export!(reovim_api_buffer_get_lines,get_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array);
 export!(reovim_api_buffer_set_lines,set_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:*mut Arena,e:*mut Error)->());
-unsafe fn legacy_index(i: i64) -> i64 {
+fn legacy_index(i: i64) -> i64 {
     if i < 0 { i.wrapping_sub(1) } else { i }
 }
 unsafe fn legacy_get(id: i32, index: i64, arena: *mut Arena, e: *mut Error) -> String {
@@ -1537,17 +1537,7 @@ pub unsafe extern "C-unwind" fn entry_nvim_buf_call(id: i32, fun: i32, e: *mut E
 
 #[allow(dead_code)]
 fn api_error_message(err: &mut Error) -> std::string::String {
-    let msg = if !err.message.is_null() {
-        // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
-        unsafe { CStr::from_ptr(err.message.cast()) }
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        "nvim_buf_call failed".to_owned()
-    };
-    // SAFETY: `err` is caller-owned.
-    unsafe { helpers::api_clear_error(err) };
-    msg
+    helpers::take_error_message(err, "nvim_buf_call failed")
 }
 
 /// Native Rust closure form of `nvim_buf_call(buf, f)` (E-11).
