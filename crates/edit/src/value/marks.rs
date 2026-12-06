@@ -75,9 +75,6 @@ const MARKHOST_INFO_MARK: usize = 8;
 const MARKHOST_TAG_POS: usize = 8;
 const MARKHOST_EX_ARG: usize = 0;
 const MARKHOST_EX_FORCE: usize = 76;
-pub(crate) const WIN_JUMP: usize = 4184;
-pub(crate) const WIN_JUMP_LEN: usize = 8984;
-pub(crate) const WIN_JUMP_IDX: usize = 8988;
 const MAXCOL: i32 = 0x7fffffff;
 #[path = "marks_retired.rs"]
 pub mod retired;
@@ -303,9 +300,13 @@ unsafe fn setmark_pos(c: i32, p: *mut Position, num: i32, view: *mut View) -> i3
 export!(reovim_setmark_pos,setmark_pos,(c:i32,p:*mut Position,num:i32,view:*mut View) -> i32);
 unsafe fn mark_jumplist_forget_file(w: *mut c_void, num: i32) {
     unsafe {
-        let items = field::<ExtendedMark>(w, WIN_JUMP);
-        let len = field::<i32>(w, WIN_JUMP_LEN);
-        let idx = field::<i32>(w, WIN_JUMP_IDX);
+        let items = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST)
+            .cast::<ExtendedMark>();
+        let len = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_LEN);
+        let idx = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_IDX);
         for i in (0..*len).rev() {
             if (*items.add(i as usize)).mark.number == num {
                 free_extended(*items.add(i as usize));
@@ -360,12 +361,16 @@ unsafe fn setpcmark() {
         if (*p).line == 0 {
             (*p).line = 1;
         }
-        let len = field::<i32>(w, WIN_JUMP_LEN);
-        let idx = field::<i32>(w, WIN_JUMP_IDX);
+        let len = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_LEN);
+        let idx = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_IDX);
         if *host::jump_flags() & 1 != 0 && *idx < *len - 1 {
             *len = *idx + 1;
         }
-        let items = field::<ExtendedMark>(w, WIN_JUMP);
+        let items = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST)
+            .cast::<ExtendedMark>();
         *len += 1;
         if *len > 100 {
             *len = 100;
@@ -430,9 +435,13 @@ unsafe fn get_changelist(b: *mut c_void, w: *mut c_void, count: i32) -> *mut Mar
 export!(reovim_get_changelist,get_changelist,(b:*mut c_void,w:*mut c_void,count:i32) -> *mut Mark);
 unsafe fn cleanup_jumplist(w: *mut c_void, loadfiles: bool) {
     unsafe {
-        let items = field::<ExtendedMark>(w, WIN_JUMP);
-        let len = field::<i32>(w, WIN_JUMP_LEN);
-        let idx = field::<i32>(w, WIN_JUMP_IDX);
+        let items = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST)
+            .cast::<ExtendedMark>();
+        let len = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_LEN);
+        let idx = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_IDX);
         if loadfiles {
             for i in 0..*len {
                 let m = items.add(i as usize);
@@ -488,8 +497,10 @@ export!(reovim_cleanup_jumplist,cleanup_jumplist,(w:*mut c_void,loadfiles:bool) 
 unsafe fn get_jumplist(w: *mut c_void, mut count: i32) -> *mut Mark {
     unsafe {
         cleanup_jumplist(w, true);
-        let len = field::<i32>(w, WIN_JUMP_LEN);
-        let idx = field::<i32>(w, WIN_JUMP_IDX);
+        let len = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_LEN);
+        let idx = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_IDX);
         if *len == 0 {
             return ptr::null_mut();
         }
@@ -505,7 +516,10 @@ unsafe fn get_jumplist(w: *mut c_void, mut count: i32) -> *mut Mark {
                 }
             }
             *idx += count;
-            let m = field::<ExtendedMark>(w, WIN_JUMP).add(*idx as usize);
+            let m = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::JUMPLIST)
+                .cast::<ExtendedMark>()
+                .add(*idx as usize);
             if (*m).mark.number == 0 {
                 fname2fnum(m);
             }
@@ -826,8 +840,12 @@ unsafe fn fmarks_check_names(b: *mut c_void) {
         }
         let mut w = *host::first_win();
         while !w.is_null() {
-            let items = field::<ExtendedMark>(w, WIN_JUMP);
-            for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
+            let items = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::JUMPLIST)
+                .cast::<ExtendedMark>();
+            for i in 0..reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
+            {
                 fmarks_check_one(items.add(i as usize), name, b);
             }
             w = load(w, 112_usize);
@@ -855,9 +873,15 @@ unsafe fn clrallmarks(b: *mut c_void, time: u64) {
 export!(reovim_clrallmarks,clrallmarks,(b:*mut c_void,time:u64) -> ());
 unsafe fn copy_jumplist(from: *mut c_void, to: *mut c_void) {
     unsafe {
-        let source = field::<ExtendedMark>(from, WIN_JUMP);
-        let target = field::<ExtendedMark>(to, WIN_JUMP);
-        for i in 0..load::<i32>(from, WIN_JUMP_LEN) {
+        let source = reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
+            .field(reovim_state::typed_refs::win::JUMPLIST)
+            .cast::<ExtendedMark>();
+        let target = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
+            .field(reovim_state::typed_refs::win::JUMPLIST)
+            .cast::<ExtendedMark>();
+        for i in 0..reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
+            .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
+        {
             let src = source.add(i as usize);
             let dest = target.add(i as usize);
             ptr::copy_nonoverlapping(src, dest, 1);
@@ -865,8 +889,14 @@ unsafe fn copy_jumplist(from: *mut c_void, to: *mut c_void) {
                 (*dest).name = duplicate((*src).name, garray::string_len((*src).name));
             }
         }
-        *field::<i32>(to, WIN_JUMP_LEN) = load(from, WIN_JUMP_LEN);
-        *field::<i32>(to, WIN_JUMP_IDX) = load(from, WIN_JUMP_IDX);
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
+            .field(reovim_state::typed_refs::win::JUMPLIST_LEN) =
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
+                .read(reovim_state::typed_refs::win::JUMPLIST_LEN);
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
+            .field(reovim_state::typed_refs::win::JUMPLIST_IDX) =
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
+                .read(reovim_state::typed_refs::win::JUMPLIST_IDX);
     }
 }
 export!(reovim_copy_jumplist,copy_jumplist,(from:*mut c_void,to:*mut c_void) -> ());
@@ -876,7 +906,8 @@ unsafe fn mark_jumplist_iter(
     out: *mut ExtendedMark,
 ) -> *const c_void {
     unsafe {
-        let len = load::<i32>(w, WIN_JUMP_LEN);
+        let len = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::JUMPLIST_LEN);
         if iter.is_null() && len == 0 {
             *out = ExtendedMark {
                 mark: empty_mark(0),
@@ -884,7 +915,9 @@ unsafe fn mark_jumplist_iter(
             };
             return ptr::null();
         }
-        let items = field::<ExtendedMark>(w, WIN_JUMP);
+        let items = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST)
+            .cast::<ExtendedMark>();
         let m = if iter.is_null() {
             items.cast_const()
         } else {
@@ -1538,12 +1571,22 @@ unsafe fn ex_jumps(_eap: *mut c_void) {
         crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         crate::message::reovim_msg_puts_title(c"\n jump line  col file/text".as_ptr().cast());
         let mut i = 0;
-        while i < load::<i32>(*host::current_win(), WIN_JUMP_LEN) && !*crate::value::host::got_int()
+        while i < reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
+            && !*crate::value::host::got_int()
         {
-            let m = field::<ExtendedMark>(*host::current_win(), WIN_JUMP).add(i as usize);
+            let m = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .field(reovim_state::typed_refs::win::JUMPLIST)
+                .cast::<ExtendedMark>()
+                .add(i as usize);
             if (*m).mark.position.line != 0 {
                 let mut name = fm_getname(&raw mut (*m).mark, 16);
-                if name.is_null() && i == load::<i32>(*host::current_win(), WIN_JUMP_IDX) {
+                if name.is_null()
+                    && i == reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                        *host::current_win(),
+                    )
+                    .read(reovim_state::typed_refs::win::JUMPLIST_IDX)
+                {
                     name = duplicate(c"-invalid-".as_ptr().cast(), 9);
                 }
                 if name.is_null() || crate::message::reovim_message_filtered(name) {
@@ -1556,7 +1599,9 @@ unsafe fn ex_jumps(_eap: *mut c_void) {
                     crate::allocation::xfree(name.cast());
                     break;
                 }
-                let idx = load::<i32>(*host::current_win(), WIN_JUMP_IDX);
+                let idx =
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                        .read(reovim_state::typed_refs::win::JUMPLIST_IDX);
                 crate::value::marks::retired::reovim_mark_row(
                     1,
                     if i == idx { 62 } else { 32 },
@@ -1577,8 +1622,10 @@ unsafe fn ex_jumps(_eap: *mut c_void) {
             }
             i += 1;
         }
-        if load::<i32>(*host::current_win(), WIN_JUMP_IDX)
-            == load::<i32>(*host::current_win(), WIN_JUMP_LEN)
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .read(reovim_state::typed_refs::win::JUMPLIST_IDX)
+            == reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
         {
             crate::message::reovim_msg_puts(c"\n>".as_ptr().cast());
         }
@@ -1768,8 +1815,13 @@ unsafe fn mark_adjust_buf(
         }
         all_windows(|w| {
             if *host::command_flags() & 0x800 == 0 {
-                for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
-                    let m = field::<ExtendedMark>(w, WIN_JUMP).add(i as usize);
+                for i in 0..reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
+                {
+                    let m = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::JUMPLIST)
+                        .cast::<ExtendedMark>()
+                        .add(i as usize);
                     if (*m).mark.number == num {
                         shift.line::<true>(&raw mut (*m).mark.position.line);
                     }
@@ -1954,8 +2006,13 @@ unsafe fn for_each_col_mark(mut f: impl FnMut(*mut Position)) {
         f(host::saved_cursor());
         let mut w = *host::first_win();
         while !w.is_null() {
-            for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
-                let m = field::<ExtendedMark>(w, WIN_JUMP).add(i as usize);
+            for i in 0..reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
+            {
+                let m = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::JUMPLIST)
+                    .cast::<ExtendedMark>()
+                    .add(i as usize);
                 if (*m).mark.number == num {
                     f(&raw mut (*m).mark.position);
                 }
@@ -2017,12 +2074,18 @@ unsafe fn fm_getname(m: *mut Mark, lead: i32) -> *mut u8 {
 export!(reovim_fm_getname,fm_getname,(m:*mut Mark,lead:i32) -> *mut u8);
 unsafe fn free_jumplist(w: *mut c_void) {
     unsafe {
-        for i in 0..load::<i32>(w, WIN_JUMP_LEN) {
+        for i in 0..reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::JUMPLIST_LEN)
+        {
             free_extended(ptr::read(
-                field::<ExtendedMark>(w, WIN_JUMP).add(i as usize),
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::JUMPLIST)
+                    .cast::<ExtendedMark>()
+                    .add(i as usize),
             ));
         }
-        *field::<i32>(w, WIN_JUMP_LEN) = 0;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_LEN) = 0;
     }
 }
 export!(reovim_free_jumplist,free_jumplist,(w:*mut c_void) -> ());
@@ -2030,8 +2093,10 @@ unsafe fn ex_clearjumps(_eap: *mut c_void) {
     unsafe {
         let w = *host::current_win();
         free_jumplist(w);
-        *field::<i32>(w, WIN_JUMP_LEN) = 0;
-        *field::<i32>(w, WIN_JUMP_IDX) = 0;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_LEN) = 0;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::JUMPLIST_IDX) = 0;
     }
 }
 export!(reovim_ex_clearjumps,ex_clearjumps,(eap:*mut c_void) -> ());

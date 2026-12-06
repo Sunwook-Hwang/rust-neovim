@@ -1,7 +1,7 @@
 //! Cell painting and virtual-column transitions inside the win-line loop.
 use super::{
-    CURSOR_VALID, CURSORCOLUMN_ATTRIBUTE, INSECURE_WRAP, LIST_EXT, WINDOW_CONCEAL_LEVEL,
-    WINDOW_WRAP_FLAGS, attribute, combine, field,
+    CURSOR_VALID, CURSORCOLUMN_ATTRIBUTE, INSECURE_WRAP, LIST_EXT, WINDOW_WRAP_FLAGS, attribute,
+    combine, field,
 };
 use crate::{
     drawline::{
@@ -94,8 +94,12 @@ pub(super) unsafe fn kernel_paint(
         out.saved_column_attribute = -1;
         if !in_visual && search == 0 && area == 0 && line.filler_todo <= 0 {
             let cursor = *field::<Position>(w, crate::value::window::host::win_cursor());
-            let highlight = if *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0
-                && column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL)
+            let highlight = if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::CURSORCOLUMN)
+                != 0
+                && column
+                    == *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
                 && line.line != cursor.line
             {
                 Some(CURSORCOLUMN_ATTRIBUTE)
@@ -185,7 +189,11 @@ pub(super) unsafe fn kernel_paint(
             }
             line.offset += 1;
             line.column += 1;
-        } else if *field::<i64>(w, WINDOW_CONCEAL_LEVEL) > 0 && concealing {
+        } else if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::CONCEAL)
+            > 0
+            && concealing
+        {
             let wide = crate::grid::controller::schar_cells(out.cell, grid) > 1;
             line.skip_cells -= 1;
             line.conceal_offset += 1;
@@ -292,7 +300,8 @@ pub(super) unsafe fn kernel_prefix(
 ) {
     unsafe {
         let grid = &*grid_host();
-        let cursor_column = *field::<i32>(w, crate::cursor::WIN_VIRTCOL);
+        let cursor_column = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
         if !out.cursor_done
             && line.filler_todo <= 0
             && in_current
@@ -303,10 +312,13 @@ pub(super) unsafe fn kernel_prefix(
             if line.virtual_column + line.skip_cells < cursor_column {
                 column += cursor_column - line.virtual_column - line.skip_cells;
             }
-            *field::<i32>(w, crate::value::window::WIN_WCOL) = column;
-            *field::<i32>(w, crate::value::window::WIN_WROW) = line.row;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::WCOL) = column;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::WROW) = line.row;
             out.cursor_done = true;
-            *field::<i32>(w, crate::value::window::WIN_VALID) |= CURSOR_VALID;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::VALID) |= CURSOR_VALID;
         }
         if line.attribute_count > 0 && !out.search_from_match {
             line.character_attribute = combine(line.character_attribute, line.extra_attribute);
@@ -321,13 +333,23 @@ pub(super) unsafe fn kernel_prefix(
                 }
             }
         }
-        let scrolled = if *field::<i32>(w, crate::value::window::WIN_WRAP) != 0 {
-            *field::<i32>(w, crate::value::window::WIN_SKIPCOL) > 0 && line.row == 0
+        let scrolled = if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::WRAP)
+            != 0
+        {
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::SKIPCOL)
+                > 0
+                && line.row == 0
         } else {
-            *field::<i32>(w, crate::value::window::WIN_LEFTCOL) > 0
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LEFTCOL)
+                > 0
         };
         if out.precedes != 0
-            && *field::<i32>(w, crate::value::window::WIN_LIST) != 0
+            && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LIST)
+                != 0
             && scrolled
             && line.filler_todo <= 0
             && line.skip_cells <= 0

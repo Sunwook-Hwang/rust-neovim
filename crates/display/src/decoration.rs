@@ -32,17 +32,7 @@ pub struct ProviderVec {
 }
 /// `LUA_NOREF`.
 const LUA_NOREF: i32 = -2;
-// `win_T`, `buf_T`, and `MarkTree` field offsets.
-const WIN_HANDLE: usize = 0;
-const WIN_BUFFER: usize = 8;
-const WIN_TOPLINE: usize = 364;
-const WIN_BOTLINE: usize = 608;
-const WIN_SIGN_WIDTH: usize = 672;
-const WIN_NRWIDTH_LINE_COUNT: usize = 10912;
-const WIN_NRWIDTH_WIDTH: usize = 10920;
-pub const BUF_HANDLE: usize = 0;
-const BUF_LINES: usize = 8;
-const BUF_MARKTREE: usize = 12504;
+// `MarkTree` field offset.
 const TREE_KEYS: usize = 32;
 
 /// `LUA_NOREF`
@@ -225,15 +215,26 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
         while i < (*h.providers()).size {
             let p = provider(h, i);
             if (*p).state != DISABLED && (*p).spell != LUA_NOREF {
-                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+                let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::BUFFER);
                 call(
                     h,
                     i,
                     c"spell",
                     (*p).spell,
                     [
-                        integer(2, load::<i32>(window, WIN_HANDLE) as i64),
-                        integer(2, load::<i32>(buffer, BUF_HANDLE) as i64),
+                        integer(
+                            2,
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                .read(reovim_state::typed_refs::win::HANDLE)
+                                as i64,
+                        ),
+                        integer(
+                            2,
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                                .read(reovim_state::typed_refs::buf::NUMBER)
+                                as i64,
+                        ),
                         integer(2, start_row as i64),
                         integer(2, start_col as i64),
                         integer(2, end_row as i64),
@@ -248,8 +249,13 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
 }
 unsafe fn key_count(_h: &DecorProviders, window: *mut c_void) -> usize {
     unsafe {
-        let buffer = load::<*mut c_void>(window, WIN_BUFFER);
-        load(field::<c_void>(buffer, BUF_MARKTREE), TREE_KEYS)
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BUFFER);
+        load(
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .field(reovim_state::typed_refs::buf::MARKTREE),
+            TREE_KEYS,
+        )
     }
 }
 /// # Safety
@@ -260,10 +266,13 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
 ) -> bool {
     unsafe {
         let h = &DecorProviders;
-        let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BUFFER);
         let native = crate::decoration_provider::invoke_native_on_conceal_line(
-            load::<i32>(window, WIN_HANDLE),
-            load::<i32>(buffer, BUF_HANDLE),
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .read(reovim_state::typed_refs::win::HANDLE),
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .read(reovim_state::typed_refs::buf::NUMBER),
             row,
         );
         let keys = key_count(h, window);
@@ -271,15 +280,26 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
         while i < (*h.providers()).size {
             let p = provider(h, i);
             if (*p).state != DISABLED && (*p).conceal != LUA_NOREF {
-                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+                let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::BUFFER);
                 call(
                     h,
                     i,
                     c"conceal_line",
                     (*p).conceal,
                     [
-                        integer(2, load::<i32>(window, WIN_HANDLE) as i64),
-                        integer(2, load::<i32>(buffer, BUF_HANDLE) as i64),
+                        integer(
+                            2,
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                .read(reovim_state::typed_refs::win::HANDLE)
+                                as i64,
+                        ),
+                        integer(
+                            2,
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                                .read(reovim_state::typed_refs::buf::NUMBER)
+                                as i64,
+                        ),
                         integer(2, row as i64),
                     ],
                     ptr::null_mut(),
@@ -324,8 +344,14 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
         if (*h.providers()).size > 0 || crate::decoration_provider::has_native_on_win() {
             h.validate_botline(window);
         }
-        let buffer = load::<*mut c_void>(window, WIN_BUFFER);
-        let bottom = load::<i32>(window, WIN_BOTLINE).min(load::<i32>(buffer, BUF_LINES));
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BUFFER);
+        let bottom = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BOTLINE)
+            .min(
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                    .read(reovim_state::typed_refs::buf::LINES),
+            );
         let mut i = 0;
         while i < (*h.providers()).size {
             let p = provider(h, i);
@@ -335,16 +361,32 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
             (*p).skip_row = 0;
             (*p).skip_col = 0;
             if (*p).state == ACTIVE && (*p).window != LUA_NOREF {
-                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+                let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::BUFFER);
                 if !call(
                     h,
                     i,
                     c"win",
                     (*p).window,
                     [
-                        integer(9, load::<i32>(window, WIN_HANDLE) as i64),
-                        integer(8, load::<i32>(buffer, BUF_HANDLE) as i64),
-                        integer(2, (load::<i32>(window, WIN_TOPLINE) - 1) as i64),
+                        integer(
+                            9,
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                .read(reovim_state::typed_refs::win::HANDLE)
+                                as i64,
+                        ),
+                        integer(
+                            8,
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                                .read(reovim_state::typed_refs::buf::NUMBER)
+                                as i64,
+                        ),
+                        integer(
+                            2,
+                            (reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                .read(reovim_state::typed_refs::win::TOPLINE)
+                                - 1) as i64,
+                        ),
                         integer(2, (bottom - 1) as i64),
                     ],
                     ptr::null_mut(),
@@ -355,10 +397,15 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
             i += 1;
         }
         if crate::decoration_provider::has_native_on_win() {
-            let buffer = load::<*mut c_void>(window, WIN_BUFFER);
-            let win_handle = load::<i32>(window, WIN_HANDLE);
-            let buf_handle = load::<i32>(buffer, BUF_HANDLE);
-            let top = load::<i32>(window, WIN_TOPLINE) - 1;
+            let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .read(reovim_state::typed_refs::win::BUFFER);
+            let win_handle = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .read(reovim_state::typed_refs::win::HANDLE);
+            let buf_handle = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .read(reovim_state::typed_refs::buf::NUMBER);
+            let top = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .read(reovim_state::typed_refs::win::TOPLINE)
+                - 1;
             let bot = bottom - 1;
             *h.textlock() += 1;
             crate::decoration_provider::invoke_native_on_win(win_handle, buf_handle, top, bot);
@@ -430,15 +477,26 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(window: *mut c_void,
         while i < (*h.providers()).size {
             let p = provider(h, i);
             if (*p).state == ACTIVE && (*p).line != LUA_NOREF {
-                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+                let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::BUFFER);
                 if !call(
                     h,
                     i,
                     c"line",
                     (*p).line,
                     [
-                        integer(9, load::<i32>(window, WIN_HANDLE) as i64),
-                        integer(8, load::<i32>(buffer, BUF_HANDLE) as i64),
+                        integer(
+                            9,
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                .read(reovim_state::typed_refs::win::HANDLE)
+                                as i64,
+                        ),
+                        integer(
+                            8,
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                                .read(reovim_state::typed_refs::buf::NUMBER)
+                                as i64,
+                        ),
                         integer(2, row as i64),
                     ],
                     ptr::null_mut(),
@@ -474,7 +532,8 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                     i += 1;
                     continue;
                 }
-                let buffer = load::<*mut c_void>(window, WIN_BUFFER);
+                let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::BUFFER);
                 let mut result = empty_array();
                 let status = call(
                     h,
@@ -482,8 +541,18 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
                     c"range",
                     (*p).range,
                     [
-                        integer(9, load::<i32>(window, WIN_HANDLE) as i64),
-                        integer(8, load::<i32>(buffer, BUF_HANDLE) as i64),
+                        integer(
+                            9,
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                .read(reovim_state::typed_refs::win::HANDLE)
+                                as i64,
+                        ),
+                        integer(
+                            8,
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                                .read(reovim_state::typed_refs::buf::NUMBER)
+                                as i64,
+                        ),
                         integer(2, start_row as i64),
                         integer(2, start_col as i64),
                         integer(2, end_row as i64),
@@ -518,9 +587,12 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
             i += 1;
         }
         if crate::decoration_provider::has_native_on_range() {
-            let buffer = load::<*mut c_void>(window, WIN_BUFFER);
-            let win_handle = load::<i32>(window, WIN_HANDLE);
-            let buf_handle = load::<i32>(buffer, BUF_HANDLE);
+            let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .read(reovim_state::typed_refs::win::BUFFER);
+            let win_handle = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .read(reovim_state::typed_refs::win::HANDLE);
+            let buf_handle = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .read(reovim_state::typed_refs::buf::NUMBER);
             *h.textlock() += 1;
             crate::decoration_provider::invoke_native_on_range(
                 win_handle, buf_handle, start_row, start_col, end_row, end_col,
@@ -546,7 +618,12 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(buffer: *mut c_void) 
                     c"buf",
                     (*p).buffer,
                     [
-                        integer(8, load::<i32>(buffer, BUF_HANDLE) as i64),
+                        integer(
+                            8,
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                                .read(reovim_state::typed_refs::buf::NUMBER)
+                                as i64,
+                        ),
                         integer(2, *h.display_tick() as i64),
                     ],
                     ptr::null_mut(),
@@ -1020,10 +1097,15 @@ unsafe fn redraw_sign(
         if sh.flags & 128 != 0 {
             let mut window = *crate::value::window::host::first_win();
             while !window.is_null() {
-                if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
+                if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    == buffer
+                {
                     h.changed_window(window);
                 }
-                window = load(window, crate::value::window::WIN_NEXT);
+                window = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
         }
         if sh.flags & 4 != 0 {
@@ -1116,20 +1198,35 @@ unsafe fn recompute_number_width(h: &Decorations, buffer: *mut c_void, unplace: 
             let mut window = if tab == *crate::value::window::host::current_tab() {
                 *crate::value::window::host::first_win()
             } else {
-                load::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
+                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .read(reovim_state::typed_refs::tab::FIRST)
             };
             while !window.is_null() {
-                if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer
+                if reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    == buffer
                     && load::<i32>(window, h.win_min_sign_width()) == -2
-                    && (load::<i32>(window, crate::value::window::WIN_NUMBER) != 0
-                        || load::<i32>(window, crate::value::window::WIN_RELATIVENUMBER) != 0)
-                    && (unplace || load::<i32>(window, WIN_NRWIDTH_WIDTH) < 2)
+                    && (reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                        .read(reovim_state::typed_refs::win::NUMBER)
+                        != 0
+                        || reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                            .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                            != 0)
+                    && (unplace
+                        || reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                            .read(reovim_state::typed_refs::win::NRWIDTH_WIDTH)
+                            < 2)
                 {
-                    *field::<i32>(window, WIN_NRWIDTH_LINE_COUNT) = 0;
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                        .field(reovim_state::typed_refs::win::NRWIDTH_LINES) = 0;
                 }
-                window = load(window, crate::value::window::WIN_NEXT);
+                window = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
-            tab = load(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
     }
 }
@@ -1183,7 +1280,8 @@ pub unsafe extern "C" fn reovim_buf_put_decor(
 ) {
     unsafe {
         let h = &Decorations;
-        let lines = load::<i32>(buffer, crate::value::window::BUF_LINES);
+        let lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+            .read(reovim_state::typed_refs::buf::LINES);
         if decor.ext && row1 < lines {
             let mut index = decor.data.ext.sign_index;
             let end = (lines - 1).min(row2);
@@ -1240,7 +1338,8 @@ pub unsafe extern "C" fn reovim_buf_decor_remove(
     unsafe {
         let h = &Decorations;
         redraw(h, buffer, row1, row2, col1, decor);
-        let lines = load::<i32>(buffer, crate::value::window::BUF_LINES);
+        let lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+            .read(reovim_state::typed_refs::buf::LINES);
         if decor.ext && row1 < lines {
             let mut index = decor.data.ext.sign_index;
             let end = (lines - 1).min(row2);
@@ -1688,7 +1787,8 @@ pub unsafe extern "C" fn reovim_decor_redraw_reset(
         (*state).current_end = 0;
         (*state).future_begin = 0;
         (*state).new_ordering = 0;
-        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BUFFER);
         load::<usize>(tree(h, buffer), TREE_KEYS) != 0
     }
 }
@@ -1728,7 +1828,8 @@ unsafe fn redraw_start(
     state: *mut DecorState,
 ) -> bool {
     unsafe {
-        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BUFFER);
         let marks = tree(h, buffer);
         (*state).top_row = top;
         (*state).iterator_valid = true;
@@ -1788,7 +1889,8 @@ pub unsafe extern "C" fn reovim_decor_redraw_line(
         if (*state).row == -1 {
             redraw_start(h, window, row, state);
         } else if !(*state).iterator_valid {
-            let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
+            let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .read(reovim_state::typed_refs::win::BUFFER);
             crate::marktree::abi::reovim_mt_marktree_itr_get(
                 (tree(h, buffer)).cast(),
                 row,
@@ -1918,7 +2020,8 @@ unsafe fn redraw_col(
 ) -> i32 {
     // SAFETY: window is the live window being drawn and state is its DecorState, both held by the redraw caller.
     unsafe {
-        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BUFFER);
         let marks = tree(h, buffer);
         let row = (*state).row;
         let mut col_last = max_col_last;
@@ -2174,7 +2277,8 @@ unsafe fn conceal_line(h: &Decorations, window: *mut c_void, row: i32, check_cur
         {
             return false;
         }
-        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BUFFER);
         if h.meta_total(buffer, 4) == 0 {
             return reovim_decor_providers_invoke_conceal_line(window, row);
         }
@@ -2377,7 +2481,8 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
             let width = if load::<i32>(window, h.win_min_sign_width()) == -2 {
                 1
             } else {
-                load::<i32>(window, WIN_SIGN_WIDTH)
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .read(reovim_state::typed_refs::win::SIGN_WIDTH)
             };
             let length = width.min(num_text);
             let mut index = 0;
@@ -2491,7 +2596,8 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
     // SAFETY: host is the process-lifetime decoration host singleton; window, buffer and out pointers are live per the documented contract.
     unsafe {
         let h = &Decorations;
-        let buffer = load::<*mut c_void>(window, crate::value::window::WIN_BUFFER);
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .read(reovim_state::typed_refs::win::BUFFER);
         if h.meta_total(buffer, 1) == 0 {
             return 0;
         }

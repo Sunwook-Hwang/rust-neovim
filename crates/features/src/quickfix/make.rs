@@ -129,10 +129,10 @@ unsafe fn internal(cmd: i32) -> i32 {
 }
 unsafe fn run(e: *mut Exarg) {
     unsafe {
-        let local = *field::<*mut u8>(
+        let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
-            intake::BUFFER_ENCODING,
-        );
+        )
+        .field(reovim_state::typed_refs::buf::ENCODING);
         let encoding = if *local != 0 {
             local
         } else {

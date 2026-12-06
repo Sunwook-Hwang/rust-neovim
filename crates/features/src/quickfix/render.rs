@@ -6,7 +6,6 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 pub(super) const BUFFER_NAME: usize = 176;
-pub(super) const BUFFER_SHORT_NAME: usize = 168;
 const PATH_FLAGS: u32 = 1;
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
@@ -165,13 +164,17 @@ unsafe fn line(
             } else if (*e).buffer != 0 {
                 let error_buffer = value::window::reovim_buflist_findnr((*e).buffer);
                 if !error_buffer.is_null()
-                    && !(*field::<*mut u8>(error_buffer, BUFFER_NAME)).is_null()
+                    && !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(error_buffer)
+                        .field(reovim_state::typed_refs::buf::FNAME))
+                    .is_null()
                 {
                     if (*e).kind == 1 {
                         let tail = crate::paths::path_tail(*field(error_buffer, BUFFER_NAME));
                         garray::reovim_ga_concat(gap, tail);
                     } else {
-                        let short = *field::<*mut u8>(error_buffer, BUFFER_SHORT_NAME);
+                        let short =
+                            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(error_buffer)
+                                .field(reovim_state::typed_refs::buf::SFNAME);
                         if first
                             && (short.is_null()
                                 || crate::paths::reovim_path_abs_name(short, PATH_FLAGS))

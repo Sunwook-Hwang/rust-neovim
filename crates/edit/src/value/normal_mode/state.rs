@@ -463,10 +463,11 @@ unsafe fn normal_redraw(_s: *mut NormalState) {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
             }
         }
-        *field::<i64>(
+        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::normal_mode::host::current_buf(),
-            crate::value::window::BUFFER_LAST_USED,
-        ) = crate::value::window::eval_retired::reovim_buffer_current_time();
+        )
+        .field(reovim_state::typed_refs::buf::LAST_USED) =
+            crate::value::window::eval_retired::reovim_buffer_current_time();
         if !(*crate::message::host::kept()).is_null() {
             *crate::message::host::history_off() = true;
             display_kept_message();
@@ -514,10 +515,11 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
             );
             normal_check_safe_state(s);
             if load::<i32>(*crate::value::window::host::current_tab(), 164_usize) != 0
-                || load::<i32>(
+                || reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
                     *crate::value::window::host::current_tab(),
-                    crate::value::window::TAB_DIFF_INVALID,
-                ) != 0
+                )
+                .read(reovim_state::typed_refs::tab::DIFF_INVALID)
+                    != 0
             {
                 crate::value::normal_mode::retired::callbacks::update_diffs();
                 *field::<i32>(*crate::value::window::host::current_tab(), 164_usize) = 0;

@@ -65,7 +65,6 @@ pub struct MarginCache {
 }
 
 // Verified offsets and constants from the retired `drawline.c` host table.
-pub(crate) const BUFFER_TABSTOP: usize = 10696;
 pub(crate) const BUFFER_VARIABLE_TABSTOPS: usize = 10784;
 const WINDOW_FOLD_CHARS: [usize; 4] = [332, 336, 328, 324];
 pub(crate) const CURSORLINE_FLAGS: usize = 4096;
@@ -81,8 +80,6 @@ const CURSOR_NUMBER_HIGHLIGHT: i32 = 15;
 pub(crate) const ABOVE_NUMBER_HIGHLIGHT: i32 = 13;
 pub(crate) const BELOW_NUMBER_HIGHLIGHT: i32 = 14;
 const CURSORLINE_HIGHLIGHT: i32 = 56;
-const WIN_BREAKINDENT: usize = 812;
-pub(crate) const WIN_RIGHTLEFT: usize = 1008;
 pub(crate) const BREAKINDENT_SHOWBREAK: usize = 4108;
 const DIFF_CHARACTER: usize = 340;
 const DELETED_HIGHLIGHT: i32 = 32;
@@ -259,8 +256,12 @@ unsafe fn advance_color(line: *mut LineVars, column: i32) {
 }
 unsafe fn cursorline_highlight(win: *mut c_void, line: i32) -> bool {
     unsafe {
-        load::<i32>(win, crate::value::window::WIN_CURSORLINE) != 0
-            && line == load::<i32>(win, crate::screen::WIN_CURSORLINE_ROW)
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::CURSORLINE)
+            != 0
+            && line
+                == reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::CURSORLINE_ROW)
             && load::<u32>(win, CURSORLINE_FLAGS) & CURSORLINE_NUMBER_FLAG != 0
     }
 }
@@ -285,7 +286,8 @@ unsafe fn put_character(
         if *text == b'\t' {
             cells = crate::render::reovim_tabstop_padding(
                 column,
-                load(buffer, BUFFER_TABSTOP),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                    .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
                 load(buffer, BUFFER_VARIABLE_TABSTOPS),
             )
             .min(maximum);
@@ -409,10 +411,13 @@ pub(crate) unsafe fn reovim_advance_color_col(line: *mut LineVars, column: i32) 
 pub(crate) unsafe fn reovim_margin_columns_win(win: *mut c_void, left: *mut i32, right: *mut i32) {
     unsafe {
         let offset = column_offset(win);
-        let width1 = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) - offset;
+        let width1 = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+            - offset;
         let width2 = width1 + column_offset2(win);
         let cache = &raw mut retired::MARGIN_CACHE;
-        let column = load::<i32>(win, crate::value::window::WINDOW_VIRTUAL_COLUMN);
+        let column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
         if (*cache).virtual_column == column
             && (*cache).window == win
             && (*cache).width1 == width1
@@ -433,7 +438,8 @@ pub(crate) unsafe fn reovim_margin_columns_win(win: *mut c_void, left: *mut i32,
         (*cache).window = win;
         (*cache).width1 = width1;
         (*cache).width2 = width2;
-        (*cache).virtual_column = load(win, crate::value::window::WINDOW_VIRTUAL_COLUMN);
+        (*cache).virtual_column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
     }
 }
 pub(crate) unsafe fn reovim_draw_col_buf(
@@ -449,13 +455,19 @@ pub(crate) unsafe fn reovim_draw_col_buf(
         let mut text_pointer = text;
         let mut fold_columns = fold_columns;
         while text_pointer < text.add(length)
-            && (*line).offset < load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH)
+            && (*line).offset
+                < reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::VIEW_WIDTH)
         {
             let cells = put_character(
-                load(win, crate::value::window::WIN_BUFFER),
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    .cast(),
                 &mut text_pointer,
                 retired::linebuf_char().add((*line).offset as usize),
-                load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) - (*line).offset,
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                    - (*line).offset,
                 (*line).offset,
             );
             let mut attr = attr;
@@ -611,7 +623,9 @@ unsafe fn number_attribute(win: *mut c_void, line: *mut LineVars) -> i32 {
             if (*line).previous_number_attribute == -1 {
                 crate::decoration::reovim_decor_redraw_signs(
                     win,
-                    load(win, crate::value::window::WIN_BUFFER),
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::BUFFER)
+                        .cast(),
                     (*line).line - 2,
                     ptr::null_mut(),
                     ptr::null_mut(),
@@ -628,7 +642,10 @@ unsafe fn number_attribute(win: *mut c_void, line: *mut LineVars) -> i32 {
         if cursor_number(win, line) {
             return combine(window_attribute(win, CURSOR_NUMBER_HIGHLIGHT), attr);
         }
-        if load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+            != 0
+        {
             let cursor = load::<i32>(win, crate::value::window::host::win_cursor());
             if (*line).line < cursor {
                 return combine(window_attribute(win, ABOVE_NUMBER_HIGHLIGHT), attr);
@@ -648,15 +665,23 @@ pub(crate) unsafe fn reovim_get_line_number_str(
 ) {
     unsafe {
         let mut left = false;
-        let number = if load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
-            && load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) == 0
+        let number = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::NUMBER)
+            != 0
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                == 0
         {
             line
         } else {
             let relative = crate::cursor::reovim_get_cursor_rel_lnum(win, line).wrapping_abs();
             if relative == 0
-                && load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
-                && load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::NUMBER)
+                    != 0
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                    != 0
             {
                 left = true;
                 line
@@ -691,12 +716,23 @@ unsafe fn cpo_has_number_flag() -> bool {
 pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars) {
     unsafe {
         let cpo_number = cpo_has_number_flag();
-        if (load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
-            || load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0)
+        if (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::NUMBER)
+            != 0
+            || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                != 0)
             && ((*line).row == (*line).start_row + (*line).filler_lines || !cpo_number)
-            && !((cpo_number && load::<i32>(win, WIN_BREAKINDENT) == 0)
-                && load::<i32>(win, crate::value::window::WIN_SKIPCOL) > 0
-                && (*line).line == load::<i32>(win, crate::value::window::WIN_TOPLINE))
+            && !((cpo_number
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BREAKINDENT)
+                    == 0)
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::SKIPCOL)
+                    > 0
+                && (*line).line
+                    == reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::TOPLINE))
         {
             if load::<i32>(win, crate::decoration::Decorations.win_min_sign_width()) == -2
                 && (*line).sign_attributes[0].text[0] != 0
@@ -708,10 +744,16 @@ pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars)
                 let width = crate::screen::reovim_number_width(win) + 1;
                 let attr = number_attribute(win, line);
                 if (*line).row == (*line).start_row + (*line).filler_lines
-                    && (load::<i32>(win, crate::value::window::WIN_SKIPCOL) == 0
+                    && (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::SKIPCOL)
+                        == 0
                         || (*line).row > 0
-                        || (load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
-                            && load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0))
+                        || (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                            .read(reovim_state::typed_refs::win::NUMBER)
+                            != 0
+                            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                                .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                                != 0))
                 {
                     let mut buffer = [0u8; 32];
                     reovim_get_line_number_str(
@@ -720,7 +762,9 @@ pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars)
                         buffer.as_mut_ptr(),
                         buffer.len(),
                     );
-                    if load::<i32>(win, crate::value::window::WIN_SKIPCOL) > 0
+                    if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::SKIPCOL)
+                        > 0
                         && (*line).start_row == 0
                     {
                         for c in &mut buffer {
@@ -730,7 +774,10 @@ pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars)
                             *c = b'-';
                         }
                     }
-                    if load::<i32>(win, WIN_RIGHTLEFT) != 0 {
+                    if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::RIGHTLEFT)
+                        != 0
+                    {
                         let start = buffer
                             .iter()
                             .position(|&c| !matches!(c, b' ' | b'\t'))
@@ -769,8 +816,12 @@ pub(crate) unsafe fn reovim_fix_for_boguscols(line: *mut LineVars) {
 }
 pub(crate) unsafe fn reovim_get_rightmost_vcol(win: *mut c_void, columns: *const i32) -> i32 {
     unsafe {
-        let mut right = if load::<i32>(win, crate::value::window::WIN_CURSORCOLUMN) != 0 {
-            load(win, crate::value::window::WINDOW_VIRTUAL_COLUMN)
+        let mut right = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::CURSORCOLUMN)
+            != 0
+        {
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
         } else {
             0
         };
@@ -793,7 +844,8 @@ pub(crate) unsafe fn reovim_apply_cursorline_highlight(win: *mut c_void, line: *
         } else {
             if (*(*screen_host()).state() & 0x10) == 0
                 && crate::storage::buffer::reovim_buffer_type(
-                    load::<*mut c_void>(win, crate::value::window::WIN_BUFFER),
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::BUFFER),
                     2,
                 )
                 && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(win) == (*line).line
@@ -811,7 +863,9 @@ pub(crate) unsafe fn reovim_win_line_start(win: *mut c_void, line: *mut LineVars
         (*line).column = 0;
         (*line).offset = 0;
         (*line).need_linebreak = false;
-        let width = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH).max(0) as usize;
+        let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+            .max(0) as usize;
         // SAFETY: the linebufs hold `linebuf_size` >= grid width >= view width cells and
         // are three separate allocations, so none of them aliases `win` or another.
         core::slice::from_raw_parts_mut(retired::linebuf_char(), width).fill(ascii_cell(b' '));
@@ -826,10 +880,13 @@ pub(crate) unsafe fn reovim_invoke_range_next(
     offset: i32,
 ) -> i32 {
     unsafe {
-        let buffer = load::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BUFFER);
         let text = crate::value::window::eval_retired::reovim_buffer_get_line(buffer, line);
         let length = crate::value::window::eval_retired::reovim_buffer_get_line_len(
-            load(win, crate::value::window::WIN_BUFFER),
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::BUFFER)
+                .cast(),
             line,
         );
         let offset = offset.max(1);
@@ -862,8 +919,13 @@ pub(crate) unsafe fn reovim_decor_providers_setup(
     win: *mut c_void,
 ) -> i32 {
     unsafe {
-        let width = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) - column_offset(win);
-        let remaining = if load::<i32>(win, crate::value::window::WIN_WRAP) != 0 {
+        let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+            - column_offset(win);
+        let remaining = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::WRAP)
+            != 0
+        {
             let continuation = width + column_offset2(win);
             (if from_start { width } else { continuation }) + (rows - 1) * continuation
         } else {
@@ -880,7 +942,9 @@ pub(crate) unsafe fn reovim_handle_breakindent(
     gap_attribute: i32,
 ) {
     unsafe {
-        if load::<i32>(win, WIN_BREAKINDENT) != 0
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BREAKINDENT)
+            != 0
             && ((*line).row > (*line).start_row + (*line).filler_lines || (*line).need_showbreak)
         {
             let mut attr = gap_attribute;
@@ -888,7 +952,9 @@ pub(crate) unsafe fn reovim_handle_breakindent(
                 attr = combine(attr, window_attribute(win, (*line).diff_highlight));
             }
             let text = crate::value::window::eval_retired::reovim_buffer_get_line(
-                load(win, crate::value::window::WIN_BUFFER),
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    .cast(),
                 (*line).line,
             );
             let mut count = crate::value::indent::reovim_get_breakindent_win(win, text);
@@ -920,9 +986,13 @@ pub(crate) unsafe fn reovim_handle_breakindent(
                 (*line).to_column = (*line).virtual_column;
             }
         }
-        if load::<i32>(win, crate::value::window::WIN_SKIPCOL) > 0
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::SKIPCOL)
+            > 0
             && (*line).start_row == 0
-            && load::<i32>(win, crate::value::window::WIN_WRAP) != 0
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::WRAP)
+                != 0
             && load::<bool>(win, BREAKINDENT_SHOWBREAK)
         {
             (*line).need_showbreak = false;
@@ -935,7 +1005,9 @@ pub(crate) unsafe fn reovim_handle_showbreak_and_filler(
     gap_attribute: i32,
 ) {
     unsafe {
-        let remaining = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) - (*line).offset;
+        let remaining = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+            - (*line).offset;
         if (*line).filler_todo > (*line).filler_lines - (*line).virtual_line_count {
             fill_column(line, ascii_cell(b' '), remaining, 0);
         } else if (*line).filler_todo > 0 {
@@ -964,9 +1036,13 @@ pub(crate) unsafe fn reovim_handle_showbreak_and_filler(
                 (*line).to_column = (*line).virtual_column;
             }
         }
-        if load::<i32>(win, crate::value::window::WIN_SKIPCOL) == 0
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::SKIPCOL)
+            == 0
             || (*line).start_row > 0
-            || load::<i32>(win, crate::value::window::WIN_WRAP) == 0
+            || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::WRAP)
+                == 0
             || !load::<bool>(win, BREAKINDENT_SHOWBREAK)
         {
             (*line).need_showbreak = false;
@@ -1137,7 +1213,8 @@ pub(crate) unsafe fn reovim_draw_virt_text_item(
                 let cells = if *source == b'\t' {
                     crate::render::reovim_tabstop_padding(
                         virtual_column,
-                        load(buffer, BUFFER_TABSTOP),
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                            .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
                         load(buffer, BUFFER_VARIABLE_TABSTOPS),
                     )
                 } else {
@@ -1219,7 +1296,8 @@ pub(crate) unsafe fn reovim_draw_virt_text(
 ) {
     unsafe {
         let state = decoration_state();
-        let maximum = load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH);
+        let maximum = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH);
         let mut right = maximum;
         let do_eol = (*state).eol_col > -1;
         let end = (*state).current_end;
@@ -1282,7 +1360,8 @@ pub(crate) unsafe fn reovim_draw_virt_text(
                 if updated
                     && ((*range).draw_col < 0
                         || (*range).draw_col
-                            >= load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH))
+                            >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                                .read(reovim_state::typed_refs::win::VIEW_WIDTH))
                 {
                     (*range).draw_col = i32::MIN;
                 }
@@ -1337,42 +1416,62 @@ pub(crate) unsafe fn reovim_wlv_put_linebuf(
         let mut start = 0;
         let mut end = end_column;
         let mut clear_width = if clear_end {
-            load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH)
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::VIEW_WIDTH)
         } else {
             end
         };
         debug_assert!(flags & 1 == 0);
-        if load::<i32>(win, WIN_RIGHTLEFT) != 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::RIGHTLEFT)
+            != 0
+        {
             crate::grid::controller::linebuf_mirror(
                 &mut start,
                 &mut end,
                 &mut clear_width,
-                load(win, crate::value::window::WIN_VIEW_WIDTH),
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::VIEW_WIDTH),
                 &*grid_host(),
             );
             flags |= 1;
         }
         if (*line).row == 0
-            && load::<i32>(win, crate::value::window::WIN_SKIPCOL) > 0
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::SKIPCOL)
+                > 0
             && *crate::options::reovim_get_showbreak_value(win) == 0
-            && !(load::<i32>(win, crate::value::window::WIN_LIST) != 0
+            && !(reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::LIST)
+                != 0
                 && load::<u32>(win, LIST_PRECEDES) != 0)
         {
             let mut offset = 0;
-            if load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
-                && load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0
+            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::NUMBER)
+                != 0
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                    != 0
             {
-                while offset < load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH)
+                while offset
+                    < reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::VIEW_WIDTH)
                     && ascii_digit(*retired::linebuf_char().add(offset as usize))
                 {
                     offset += 1;
                 }
             }
             for _ in 0..3 {
-                if offset >= load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH) {
+                if offset
+                    >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                {
                     break;
                 }
-                if offset + 1 < load::<i32>(win, crate::value::window::WIN_VIEW_WIDTH)
+                if offset + 1
+                    < reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::VIEW_WIDTH)
                     && *retired::linebuf_char().add((offset + 1) as usize) == 0
                 {
                     *retired::linebuf_char().add((offset + 1) as usize) = ascii_cell(b' ');
@@ -1423,17 +1522,21 @@ pub(crate) unsafe fn reovim_draw_statuscol(
         let mut scratch = StatusColScratch::acquire(capacity);
         let (buffer, translated) = scratch.buffers_mut();
         buffer[0] = 0;
-        if load::<i32>(win, crate::screen::WIN_STATUSCOL_LINE_COUNT)
-            != load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT)
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::STATUSCOL_LINE_COUNT)
+            != reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::NRWIDTH_LINES)
         {
             *win.cast::<u8>()
                 .add(crate::screen::WIN_STATUSCOL_LINE_COUNT)
-                .cast::<i32>() = load(win, crate::screen::WIN_NRWIDTH_LINE_COUNT);
+                .cast::<i32>() = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::NRWIDTH_LINES);
             crate::value::expression::evaluator::vars::reovim_vars_set_number(
                 crate::statusline::status_hf::virtual_line_variable(),
                 0,
             );
-            let count = load::<i32>(win, crate::screen::WIN_NRWIDTH_LINE_COUNT);
+            let count = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::NRWIDTH_LINES);
             let width = crate::statusline::reovim_build_statuscol_str(
                 win,
                 count,
@@ -1469,7 +1572,10 @@ pub(crate) unsafe fn reovim_draw_statuscol(
             buffer.as_mut_ptr(),
             column,
         );
-        let empty = *load::<*const u8>(win, crate::value::window::WIN_STATUSCOLUMN) == 0;
+        let empty = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::STATUSCOLUMN)
+            .cast_const()
+            == 0;
         if empty || (width > (*column).width && (*column).width < MAXIMUM_STATUS_WIDTH) {
             let number_width = win.cast::<u8>().add(NUMBER_WIDTH).cast::<i32>();
             if empty {
@@ -1477,8 +1583,12 @@ pub(crate) unsafe fn reovim_draw_statuscol(
                     .add(crate::screen::WIN_NRWIDTH_LINE_COUNT)
                     .cast::<i32>() = 0;
                 *number_width = i32::from(
-                    load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
-                        || load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0,
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::NUMBER)
+                        != 0
+                        || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                            .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                            != 0,
                 ) * crate::screen::reovim_number_width(win);
             } else {
                 *number_width +=
@@ -1664,13 +1774,19 @@ pub(crate) unsafe fn reovim_get_lcs_ext(
     insecure: u32,
 ) -> u32 {
     unsafe {
-        if load::<i32>(win, crate::value::window::WIN_WRAP) != 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::WRAP)
+            != 0
+        {
             return 0;
         }
         if load::<u32>(win, wrap_flags) & insecure != 0 {
             return ascii_cell(b'>');
         }
-        if load::<i32>(win, crate::value::window::WIN_LIST) != 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::LIST)
+            != 0
+        {
             load(win, ext)
         } else {
             0

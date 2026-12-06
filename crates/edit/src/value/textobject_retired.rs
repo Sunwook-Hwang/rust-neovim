@@ -99,7 +99,6 @@ pub(crate) const FM_FORWARD: i32 = 0x02;
 
 // `win_T`, `buf_T` and `oparg_T` field offsets of the original initializer.
 pub(crate) const W_CURSOR: usize = 136;
-pub(crate) const B_ML_LINE_COUNT: usize = 8;
 pub(crate) const B_P_QE: usize = 10608;
 pub(crate) const OA_START: usize = 20;
 pub(crate) const OA_MOTION_TYPE: usize = 8;

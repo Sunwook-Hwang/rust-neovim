@@ -21,10 +21,10 @@ const MEMLINE_FLAGS: usize = 40;
 
 unsafe fn index(_h: &Host) -> *mut i32 {
     unsafe {
-        field(
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
-            crate::value::window::WIN_ARG_INDEX,
         )
+        .field(reovim_state::typed_refs::win::ARG_INDEX)
     }
 }
 unsafe fn count(h: &Host) -> i32 {
@@ -48,10 +48,10 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
         }
         if !split
             && (*entry(current_list(h), arg)).number
-                != load::<i32>(
+                != reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::value::window::host::current_buf(),
-                    crate::value::window::BUF_NUMBER,
                 )
+                .read(reovim_state::typed_refs::buf::NUMBER)
             && !reovim_check_can_set_curbuf_forceit((*e).forceit)
         {
             return;
@@ -61,14 +61,14 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
             if reovim_win_split(0, 0) == 0 {
                 return;
             }
-            *field::<i32>(
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
-                crate::value::window::WIN_SCROLLBIND,
-            ) = 0;
-            *field::<i32>(
+            )
+            .field(reovim_state::typed_refs::win::SCROLLBIND) = 0;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
-                crate::value::window::WIN_CURSORBIND,
-            ) = 0;
+            )
+            .field(reovim_state::typed_refs::win::CURSORBIND) = 0;
         } else {
             let mut other = true;
             if reovim_buf_hide(*crate::value::window::host::current_buf()) {
@@ -99,8 +99,11 @@ pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32) {
         }
         let win = *crate::value::window::host::current_win();
         let name = reovim_arglist_name(entry(current_list(h), *index(h)), h);
-        let flags = i32::from(reovim_buf_hide(load(win, crate::value::window::WIN_BUFFER)))
-            | if (*e).forceit != 0 { 8 } else { 0 };
+        let flags = i32::from(reovim_buf_hide(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::BUFFER)
+                .cast(),
+        )) | if (*e).forceit != 0 { 8 } else { 0 };
         if reovim_do_ecmd(0, name, ptr::null_mut(), e, -1, flags, win) == 0 {
             *index(h) = saved;
         } else if (*e).cmdidx != CMD_ARGDO {
@@ -174,10 +177,11 @@ pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg) {
             }
             super::reovim_arglist_unlink(current_list(h), h);
             if (*e).cmdidx == CMD_ARGGLOBAL {
-                *field(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_ALIST,
-                ) = h.global;
+                )
+                .field(reovim_state::typed_refs::win::ALIST)
+                .cast() = h.global;
             } else {
                 super::reovim_arglist_new(h);
             }
@@ -238,10 +242,10 @@ pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg) {
         reovim_maketitle();
         if *index(h) == 0
             && load::<i32>(*crate::value::window::host::current_buf(), MEMLINE_FLAGS) & 1 != 0
-            && (load::<*mut u8>(
+            && (reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
-                crate::value::window::BUFFER_FULL_NAME,
             )
+            .read(reovim_state::typed_refs::buf::FULL_NAME)
             .is_null()
                 || reusable)
         {

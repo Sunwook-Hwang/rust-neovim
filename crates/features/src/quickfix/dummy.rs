@@ -25,10 +25,10 @@ unsafe fn restore(start: *mut u8) {
             let mut e: Exarg = mem::zeroed();
             e.arg = start;
             e.cmdidx = IDS[usize::from(
-                !(*field::<*mut u8>(
+                !(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_LOCALDIR,
-                ))
+                )
+                .field(reovim_state::typed_refs::win::LOCALDIR))
                 .is_null(),
             )];
             crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
@@ -55,23 +55,29 @@ pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
         let nw = jump::BUFFER_WINDOWS;
         while *field::<i32>(b, nw) > 0 {
             let mut did = false;
-            if !(*field::<*mut c_void>(
+            if !(*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::first_win(),
-                crate::value::window::WIN_NEXT,
-            ))
+            )
+            .field(reovim_state::typed_refs::win::NEXT))
             .is_null()
             {
                 let mut p = *crate::value::window::host::first_win();
                 while !p.is_null() {
-                    if *field::<*mut c_void>(p, crate::value::window::WIN_BUFFER) == b {
+                    if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                        .field(reovim_state::typed_refs::win::BUFFER)
+                        == b
+                    {
                         did = window::reovim_win_close(p, false, false) == 1;
                         break;
                     }
-                    p = *field(p, crate::value::window::WIN_NEXT);
+                    p = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                        .field(reovim_state::typed_refs::win::NEXT)
+                        .cast();
                 }
             }
             if !did {
-                *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &= !FLAGS[0];
+                *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
                 return;
             }
         }
@@ -85,7 +91,8 @@ pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
             }
             return;
         }
-        *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &= !FLAGS[0];
+        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
     }
 }
 pub(super) unsafe fn unload(b: *mut c_void, start: *mut u8) {
@@ -113,7 +120,8 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
         crate::storage::buffer_retired::set_bufref((&raw mut original).cast(), b);
         options::reovim_buf_copy_options(b, FLAGS[2]);
         if crate::value::window::eval_retired::reovim_buffer_open_memline(b) == 1 {
-            *field::<i32>(b, crate::value::window::BUFFER_LOCKED) += 1;
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::LOCKED) += 1;
             let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
             context::reovim_autocmd_prepare(saved.as_mut_ptr(), b);
             window::reovim_setfname(
@@ -123,10 +131,10 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
                 false,
             );
             crate::storage::memline::native::check_need_swap(true);
-            *field::<i32>(
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
-                crate::value::window::BUFFER_FLAGS,
-            ) &= !FLAGS[0];
+            )
+            .field(reovim_state::typed_refs::buf::FLAGS) &= !FLAGS[0];
             let mut to_wipe: BufferReference = mem::zeroed();
             let read = crate::fileio::retired::c_readfile(
                 name,
@@ -138,13 +146,15 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
                 FLAGS[3],
                 false,
             );
-            *field::<i32>(b, crate::value::window::BUFFER_LOCKED) -= 1;
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::LOCKED) -= 1;
             if read == 1
                 && !*retired::got_int_ptr()
-                && *field::<i32>(
+                && *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::value::window::host::current_buf(),
-                    crate::value::window::BUFFER_FLAGS,
-                ) & FLAGS[1]
+                )
+                .field(reovim_state::typed_refs::buf::FLAGS)
+                    & FLAGS[1]
                     == 0
             {
                 failed = false;
@@ -161,7 +171,8 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
                 wipe(to_wipe.buffer, ptr::null_mut());
                 dispatch::reovim_autocmd_unblock();
             }
-            *field::<i32>(b, crate::value::window::BUFFER_FLAGS) |= FLAGS[0];
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::FLAGS) |= FLAGS[0];
         }
         crate::filesystem::operations::reovim_os_dirname(result, 4096usize);
         restore(start);
@@ -177,7 +188,9 @@ pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_voi
 }
 pub(super) unsafe fn swap(b: *const c_void) -> bool {
     unsafe {
-        let m = *field::<*mut MemFile>(b.cast_mut(), crate::value::window::BUFFER_MEMFILE);
+        let m = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b.cast_mut())
+            .field(reovim_state::typed_refs::buf::MEMFILE)
+            .cast::<*mut MemFile>();
         if !m.is_null() && !(*m).name.is_null() {
             let name = (*m).name;
             let n = string_len(name);
@@ -192,25 +205,30 @@ unsafe fn wipe_stack(s: *mut Stack) {
             return;
         }
         let b = window::reovim_buflist_findnr((*s).buffer);
-        if !b.is_null() && *field::<i32>(b, jump::BUFFER_WINDOWS) == 0 {
-            let null = (*field::<*mut c_void>(
+        if !b.is_null()
+            && *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::WINDOWS)
+                == 0
+        {
+            let null = (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
-                crate::value::window::WIN_BUFFER,
-            ))
+            )
+            .field(reovim_state::typed_refs::win::BUFFER))
             .is_null();
             if null {
-                *field::<*mut c_void>(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_BUFFER,
-                ) = *crate::value::window::host::current_buf();
+                )
+                .field(reovim_state::typed_refs::win::BUFFER) =
+                    *crate::value::window::host::current_buf();
             }
             window::reovim_close_buffer(ptr::null_mut(), b, FLAGS[4], false, false);
             (*s).buffer = 0;
             if null {
-                *field::<*mut c_void>(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_BUFFER,
-                ) = ptr::null_mut();
+                )
+                .field(reovim_state::typed_refs::win::BUFFER) = ptr::null_mut();
             }
         }
     }
@@ -223,13 +241,19 @@ unsafe fn free_all() {
             let mut p: *mut c_void = if tab == *crate::value::window::host::current_tab() {
                 *crate::value::window::host::first_win()
             } else {
-                *field(tab, crate::value::window::TAB_FIRST)
+                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .field(reovim_state::typed_refs::tab::FIRST)
+                    .cast()
             };
             while !p.is_null() {
                 super::reovim_qf_free_all(p);
-                p = *field(p, crate::value::window::WIN_NEXT);
+                p = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                    .field(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
-            tab = *field(tab, crate::value::window::TAB_NEXT);
+            tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .field(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
         garray::reovim_ga_clear((&raw mut retired::qfga).cast());
     }

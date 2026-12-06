@@ -2,7 +2,6 @@
 use super::{Stack, properties, retired, setters};
 use crate::value::{Callback, Dict, List as Values, Value};
 use core::{ffi::c_void, ptr};
-const WINDOW_HISTORY: usize = 1000;
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
@@ -14,7 +13,11 @@ unsafe fn location(w: *mut c_void) -> *mut Stack {
         super::reovim_qf_free_location(field(w, crate::quickfix::OFF_WIN_LL_REF));
         let slot = field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
         if (*slot).is_null() {
-            *slot = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32)
+            *slot = super::reovim_qf_alloc_stack(
+                1,
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LHISTORY) as i32,
+            )
         }
         *slot
     }
@@ -45,11 +48,16 @@ unsafe fn free(mut w: *mut c_void, s: *mut Stack) {
             (*s).current = 0;
             (*s).count = 0
         } else if !qfwin.is_null() {
-            let new = super::reovim_qf_alloc_stack(1, *field::<i64>(w, WINDOW_HISTORY) as i32);
-            (*new).buffer = *field::<i32>(
-                *field(qfwin, crate::value::window::WIN_BUFFER),
-                crate::value::window::BUF_NUMBER,
+            let new = super::reovim_qf_alloc_stack(
+                1,
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LHISTORY) as i32,
             );
+            (*new).buffer = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field(
+                qfwin,
+                crate::value::window::WIN_BUFFER,
+            ))
+            .field(reovim_state::typed_refs::buf::NUMBER);
             super::reovim_qf_free_location(field(qfwin, crate::quickfix::OFF_WIN_LL_REF));
             *field(qfwin, crate::quickfix::OFF_WIN_LL_REF) = new;
             if w != qfwin {
@@ -168,7 +176,9 @@ unsafe fn mark(id: i32) -> bool {
             let mut w = if tab == *crate::value::window::host::current_tab() {
                 *crate::value::window::host::first_win()
             } else {
-                *field(tab, crate::value::window::TAB_FIRST)
+                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .field(reovim_state::typed_refs::tab::FIRST)
+                    .cast()
             };
             while !w.is_null() {
                 let s = *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL);
@@ -181,9 +191,13 @@ unsafe fn mark(id: i32) -> bool {
                         return true;
                     }
                 }
-                w = *field(w, crate::value::window::WIN_NEXT);
+                w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
-            tab = *field(tab, crate::value::window::TAB_NEXT);
+            tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .field(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
         false
     }

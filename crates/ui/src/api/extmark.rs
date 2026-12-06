@@ -789,19 +789,23 @@ unsafe fn each_window(mut visit: impl FnMut(*mut c_void)) {
             let mut win = if tab == *crate::value::window::host::current_tab() {
                 *crate::value::window::host::first_win()
             } else {
-                *field::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
+                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .field(reovim_state::typed_refs::tab::FIRST)
             };
             while !win.is_null() {
                 visit(win);
-                win = *field::<*mut c_void>(win, crate::value::window::WIN_NEXT);
+                win = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .field(reovim_state::typed_refs::win::NEXT);
             }
-            tab = *field::<*mut c_void>(tab, crate::value::window::TAB_NEXT);
+            tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .field(reovim_state::typed_refs::tab::NEXT);
         }
     }
 }
 unsafe fn buffer_has_namespace(win: *mut c_void, ns: u32) -> bool {
     unsafe {
-        let buf = *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
+        let buf = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .field(reovim_state::typed_refs::win::BUFFER);
         let map = field::<Map>(buf, crate::extmark::NAMESPACE);
         !maps::reovim_map_ref(map, ptr::addr_of!(ns).cast(), 4, 0, 4, ptr::null_mut()).is_null()
     }
@@ -913,7 +917,11 @@ unsafe fn ns_get(ns: i64, arena: *mut Arena, err: *mut Error) -> NamespaceOption
             if has(field::<Set>(win, 48usize), ns as u32) {
                 add(
                     &mut wins,
-                    integer(*field::<i32>(win, crate::value::window::WIN_HANDLE) as i64),
+                    integer(
+                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                            .field(reovim_state::typed_refs::win::HANDLE)
+                            as i64,
+                    ),
                 );
             }
         });
@@ -1016,7 +1024,8 @@ unsafe fn set_mark(
                 alias = true;
             }
             let strict = !has(SET_STRICT) || o.strict;
-            let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES) as i64;
+            let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::LINES) as i64;
             if has(SET_END_ROW) || alias {
                 let val = o.end_row;
                 if val < 0 || (val > count && strict) {
@@ -1330,7 +1339,9 @@ unsafe fn set_mark(
             let win = (*state).window;
             if o.ephemeral
                 && !win.is_null()
-                && *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == b
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .field(reovim_state::typed_refs::win::BUFFER)
+                    == b
             {
                 let r = line as i32;
                 let c = col as i32;
@@ -1626,7 +1637,8 @@ pub unsafe fn set_diag_location_extmarks(
             }
             return false;
         }
-        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::LINES);
         if count <= 0 {
             return false;
         }
@@ -1875,11 +1887,15 @@ pub unsafe fn buf_loaded_line_count(buf: i32) -> Option<i32> {
         if b.is_null() {
             return None;
         }
-        let memfile = *field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE);
+        let memfile = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::MEMFILE);
         if memfile.is_null() {
             return None;
         }
-        Some(*field::<i32>(b, crate::api::helpers::BUFFER_LINES))
+        Some(
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::LINES),
+        )
     }
 }
 
@@ -1910,11 +1926,13 @@ pub unsafe fn resolve_lsp_ranges(
         if b.is_null() {
             return false;
         }
-        let memfile = *field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE);
+        let memfile = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::MEMFILE);
         if memfile.is_null() {
             return false;
         }
-        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::LINES);
         out_cols.clear();
         out_cols.reserve(ranges.len());
 
@@ -2007,11 +2025,13 @@ pub unsafe fn apply_semantic_tokens_batch(
             }
             return false;
         }
-        let memfile = *field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE);
+        let memfile = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::MEMFILE);
         if memfile.is_null() {
             return false;
         }
-        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::LINES);
         if count <= 0 {
             return false;
         }
@@ -2248,10 +2268,15 @@ pub unsafe fn ephemeral_decor_context(buf: i32, ns: i64) -> Option<(*mut c_void,
         let state = (&raw mut crate::startup::globals_retired::decor_state)
             .cast::<decoration::DecorState>();
         let win = (*state).window;
-        if win.is_null() || *field::<*mut c_void>(win, crate::value::window::WIN_BUFFER) != b {
+        if win.is_null()
+            || *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .field(reovim_state::typed_refs::win::BUFFER)
+                != b
+        {
             return None;
         }
-        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::LINES);
         Some((b, count))
     }
 }
@@ -2433,7 +2458,8 @@ pub unsafe fn apply_diag_show_batch(
             }
             return false;
         }
-        let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES);
+        let count = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::LINES);
         if count <= 0 {
             return false;
         }

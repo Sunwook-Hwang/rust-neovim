@@ -304,10 +304,11 @@ pub unsafe extern "C" fn reovim_do_mouse(
         if !(*tab_clicks).is_null() {
             if *mouse_grid() <= 1
                 && *mouse_row() == 0
-                && load::<i32>(
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::first_win(),
-                    crate::value::window::WIN_ROW,
-                ) > 0
+                )
+                .read(reovim_state::typed_refs::win::ROW)
+                    > 0
             {
                 if is_drag {
                     if *in_tab_line {
@@ -449,27 +450,37 @@ pub unsafe extern "C" fn reovim_do_mouse(
                 },
             );
             if global {
-                defs = load(
+                defs = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_STATUS_CLICK,
-                );
+                )
+                .read(reovim_state::typed_refs::win::STATUS_CLICK)
+                .cast();
                 col = *mouse_col();
             }
-            if statuscol && load::<i32>(w, crate::value::abi_types::WIN_RIGHTLEFT) != 0 {
-                col = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH) - col - 1;
+            if statuscol
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::RIGHTLEFT)
+                    != 0
+            {
+                col = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                    - col
+                    - 1;
             }
             if (statuscol
-                && col >= load::<usize>(w, crate::value::window::WIN_STATUSCOL_CLICK_SIZE) as i32)
+                && col
+                    >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::STATUSCOL_CLICK_SIZE)
+                        as i32)
                 || (status
                     && col
-                        >= load::<usize>(
-                            if global {
-                                *crate::value::window::host::current_win()
-                            } else {
-                                w
-                            },
-                            crate::value::window::WIN_STATUS_CLICK_SIZE,
-                        ) as i32)
+                        >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(if global {
+                            *crate::value::window::host::current_win()
+                        } else {
+                            w
+                        })
+                        .read(reovim_state::typed_refs::win::STATUS_CLICK_SIZE)
+                            as i32)
             {
                 return false;
             }
@@ -537,10 +548,11 @@ pub unsafe extern "C" fn reovim_do_mouse(
                     &mut left,
                     &mut right,
                 );
-                end.col = if load::<i32>(
+                end.col = if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_CURSWANT,
-                ) > (left + right) / 2
+                )
+                .read(reovim_state::typed_refs::win::CURSWANT)
+                    > (left + right) / 2
                 {
                     left
                 } else {
@@ -618,10 +630,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
             )
         {
             crate::command::ex_docmd_retired::do_cmdline_cmd(
-                if load::<*mut c_void>(
+                if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_LLIST,
                 )
+                .read(reovim_state::typed_refs::win::LLIST_REF)
                 .is_null()
                 {
                     c".cc"
@@ -633,10 +645,11 @@ pub unsafe extern "C" fn reovim_do_mouse(
             );
             *got_click = false;
         } else if *modifiers & 4 != 0
-            || (load::<bool>(
+            || (reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
-                crate::value::window::BUFFER_HELP,
-            ) && *modifiers & 0x60 == 0x20)
+            )
+            .read(reovim_state::typed_refs::buf::HELP)
+                && *modifiers & 0x60 == 0x20)
         {
             if *state & 0x10 != 0 {
                 input_buffer::reovim_stuffcharReadbuff(15);
@@ -737,10 +750,10 @@ pub unsafe extern "C" fn reovim_do_mouse(
                         super::word_end(position(*crate::value::window::host::current_win()));
                     }
                 }
-                *field::<i32>(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_SET_CURSWANT,
-                ) = 1;
+                )
+                .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
             }
             if is_click {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(20);
@@ -806,10 +819,10 @@ pub unsafe extern "C" fn reovim_ins_mouse(c: i32) {
                     *crate::value::window::host::current_buf(),
                     4,
                 ) {
-                    *field::<i32>(
+                    *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *crate::value::window::host::current_buf(),
-                        crate::value::window::BUF_PROMPT_INSERT,
-                    ) = 65;
+                    )
+                    .field(reovim_state::typed_refs::buf::PROMPT_INSERT) = 65;
                 }
             }
             crate::input::edit::arrow::reovim_start_arrow(

@@ -314,7 +314,9 @@ extern "C" fn reovim_diff_buf_idx(buffer: *mut c_void, buffers: &Buffers) -> i32
 
 unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) {
     unsafe {
-        let from_buffer = load(from, crate::value::window::WIN_BUFFER);
+        let from_buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
         let tab = *crate::value::window::host::current_tab();
         let src = reovim_diff_buf_idx(from_buffer, &*field(tab, tabs.buffers));
         if src == SLOTS as i32 {
@@ -327,11 +329,17 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
         let tab = *crate::value::window::host::current_tab();
         let first = load::<*const Block>(tab, tabs.first);
         let mut cur = first;
-        let line = load::<i32>(from, crate::value::window::WIN_TOPLINE);
-        let to_line = field::<i32>(to, crate::value::window::WIN_TOPLINE);
-        let to_fill = field::<i32>(to, crate::value::window::WIN_TOPFILL);
-        let to_buffer = load(to, crate::value::window::WIN_BUFFER);
-        let last = load::<i32>(to_buffer, crate::value::window::BUF_LINES);
+        let line = reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
+            .read(reovim_state::typed_refs::win::TOPLINE);
+        let to_line = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
+            .field(reovim_state::typed_refs::win::TOPLINE);
+        let to_fill = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
+            .field(reovim_state::typed_refs::win::TOPFILL);
+        let to_buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
+        let last = reovim_state::typed_refs::BufferRef::from_raw_unchecked(to_buffer)
+            .read(reovim_state::typed_refs::buf::LINES);
         *to_fill = 0;
         while let Some(block) = cur.as_ref() {
             if line <= block.line[src as usize] + block.count[src as usize] {
@@ -352,15 +360,21 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
                     buffers,
                     src,
                     dst,
-                    load(from, crate::value::window::WIN_TOPLINE),
-                    load(from, crate::value::window::WIN_TOPFILL),
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
+                        .read(reovim_state::typed_refs::win::TOPLINE),
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(from)
+                        .read(reovim_state::typed_refs::win::TOPFILL),
                     *tabs.flags & 1 != 0,
                 );
             }
         } else {
-            *to_line = last - (load::<i32>(from_buffer, crate::value::window::BUF_LINES) - line);
+            *to_line = last
+                - (reovim_state::typed_refs::BufferRef::from_raw_unchecked(from_buffer)
+                    .read(reovim_state::typed_refs::buf::LINES)
+                    - line);
         }
-        let botfill = field::<bool>(to, crate::value::abi_types::W_BOTFILL);
+        let botfill = reovim_state::typed_refs::WindowRef::from_raw_unchecked(to)
+            .field(reovim_state::typed_refs::win::BOTFILL);
         *botfill = *to_line > last;
         if *botfill {
             *to_line = last;
@@ -435,18 +449,29 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &
 
 unsafe extern "C" fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -> bool {
     unsafe {
-        let buf = load(win, crate::value::window::WIN_BUFFER);
-        if load::<i32>(win, crate::value::window::WIN_DIFF) != 0 {
+        let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::DIFF)
+            != 0
+        {
             return reovim_diff_buf_add(buf, tabs);
         }
         let mut other = *crate::value::window::host::first_win();
         while !other.is_null() {
-            if load::<*mut c_void>(other, crate::value::window::WIN_BUFFER) == buf
-                && load::<i32>(other, crate::value::window::WIN_DIFF) != 0
+            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
+                .read(reovim_state::typed_refs::win::BUFFER)
+                == buf
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
+                    .read(reovim_state::typed_refs::win::DIFF)
+                    != 0
             {
                 return true;
             }
-            other = load(other, crate::value::window::WIN_NEXT);
+            other = reovim_state::typed_refs::WindowRef::from_raw_unchecked(other)
+                .read(reovim_state::typed_refs::win::NEXT)
+                .cast();
         }
         let tab = *crate::value::window::host::current_tab();
         if let Some(slot) = tabs.slot(tab, buf) {
@@ -488,7 +513,9 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
                     );
                 }
             }
-            tab = load(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
     }
 }
@@ -503,7 +530,9 @@ pub(crate) unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &
                     diff_redraw(true);
                 }
             }
-            tab = load(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
     }
 }
@@ -515,7 +544,9 @@ pub(crate) unsafe extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: 
             if tabs.slot(tab, buffer).is_some() {
                 return true;
             }
-            tab = load(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
         false
     }
@@ -573,10 +604,12 @@ unsafe extern "C" fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) 
             };
             line = block.line[slot];
         }
-        line = line.min(load(
-            *crate::value::window::host::current_buf(),
-            crate::value::window::BUF_LINES,
-        ));
+        line = line.min(
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::window::host::current_buf(),
+            )
+            .read(reovim_state::typed_refs::buf::LINES),
+        );
         if line
             == load::<Position>(
                 *crate::value::window::host::current_win(),
@@ -643,10 +676,12 @@ unsafe extern "C" fn reovim_diff_get_corresponding_line(
 ) -> i32 {
     unsafe {
         let mapped = diff_get_corresponding_line_int(source, line, tabs);
-        mapped.min(load(
-            *crate::value::window::host::current_buf(),
-            crate::value::window::BUF_LINES,
-        ))
+        mapped.min(
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::window::host::current_buf(),
+            )
+            .read(reovim_state::typed_refs::buf::LINES),
+        )
     }
 }
 
@@ -659,13 +694,17 @@ unsafe extern "C" fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: 
             return 0;
         };
         let head = tabs.updated_head();
-        let dest = load(target, crate::value::window::WIN_BUFFER);
+        let dest = reovim_state::typed_refs::WindowRef::from_raw_unchecked(target)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
         let Some(b) = blocks(head.as_ref()).find(|b| line <= b.line[src] + b.count[src]) else {
-            return load::<i32>(dest, crate::value::window::BUF_LINES)
-                - (load::<i32>(
+            return reovim_state::typed_refs::BufferRef::from_raw_unchecked(dest)
+                .read(reovim_state::typed_refs::buf::LINES)
+                - (reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::value::window::host::current_buf(),
-                    crate::value::window::BUF_LINES,
-                ) - line);
+                )
+                .read(reovim_state::typed_refs::buf::LINES)
+                    - line);
         };
         let Some(dst) = tabs.slot(*crate::value::window::host::current_tab(), dest) else {
             return 0;
@@ -681,10 +720,15 @@ unsafe extern "C" fn reovim_diff_infold(
     tabs: &DiffTabs,
 ) -> bool {
     unsafe {
-        if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::DIFF)
+            == 0
+        {
             return false;
         }
-        let buf = load(win, crate::value::window::WIN_BUFFER);
+        let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
         let slots = &*field::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers);
         let Some(slot) = buffer_slot(slots, buf) else {
             return false;

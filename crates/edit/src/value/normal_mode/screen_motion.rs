@@ -22,8 +22,10 @@ pub(super) unsafe fn nv_screengo(
         let w = *crate::value::normal_mode::host::current_win();
         let pos = cursor();
         let want = field::<i32>(w, 148_usize);
-        let virt = field::<i32>(w, crate::cursor::WIN_VIRTCOL);
-        let width = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
+        let virt = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
+        let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH);
         let first = width - vp::reovim_win_col_off(w);
         let cont = first + vp::reovim_win_col_off2(w);
         let cont = if cont == 0 { 1 } else { cont };
@@ -80,7 +82,11 @@ pub(super) unsafe fn nv_screengo(
                 *want
             },
         );
-        if (*pos).col > 0 && load::<i32>(w, crate::value::window::WIN_WRAP) != 0 {
+        if (*pos).col > 0
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::WRAP)
+                != 0
+        {
             vp::reovim_validate_virtcol(w);
             let mut col = *virt;
             if col > first {
@@ -125,28 +131,38 @@ pub(super) unsafe fn nv_g_home_m_cmd(cap: *mut Command) {
         let oa = (*cap).operator;
         (*oa).motion = 0;
         (*oa).inclusive = false;
-        let width = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
-        let wrap = load::<i32>(w, crate::value::window::WIN_WRAP) != 0;
+        let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH);
+        let wrap = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::WRAP)
+            != 0;
         let first = width - vp::reovim_win_col_off(w);
         let mut col;
         if wrap && width != 0 {
             let cont = first + vp::reovim_win_col_off2(w);
             vp::reovim_validate_virtcol(w);
-            let virt = load::<i32>(w, crate::cursor::WIN_VIRTCOL);
+            let virt = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
             col = if virt >= first && cont > 0 {
                 (virt - first) / cont * cont + first
             } else {
                 0
             };
-            let skip = load::<i32>(w, crate::value::window::WIN_SKIPCOL);
-            if skip > 0 && (*cursor()).line == load::<i32>(w, crate::value::window::WIN_TOPLINE) {
+            let skip = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::SKIPCOL);
+            if skip > 0
+                && (*cursor()).line
+                    == reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::TOPLINE)
+            {
                 let overlap = vp::reovim_sms_marker_overlap(w, width - cont);
                 if overlap > 0 && col == skip {
                     col += overlap;
                 }
             }
         } else {
-            col = load(w, crate::value::window::WIN_LEFTCOL);
+            col = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::LEFTCOL);
         }
         if (*cap).next == i32::from(b'm') {
             col += (first
@@ -162,12 +178,15 @@ pub(super) unsafe fn nv_g_home_m_cmd(cap: *mut Command) {
             while matches!(crate::value::normal_mode::retired::gchar_cursor(), 9 | 32)
                 && crate::value::normal_mode::retired::callbacks::one_right()
             {}
-            *field::<i32>(w, crate::cursor::viewport::W_VALID) &= !2;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::VALID) &= !2;
         }
         set_curswant_later(true);
         if crate::fold::reovim_fold_any(w) != 0 {
             vp::reovim_validate_cheight(w);
-            if load::<bool>(w, crate::cursor::viewport::W_CLINE_FOLDED) {
+            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::CLINE_FOLDED)
+            {
                 vp::reovim_update_curswant_force();
             }
         }
@@ -182,16 +201,22 @@ pub(super) unsafe fn nv_g_dollar_cmd(cap: *mut Command) {
         let oa = (*cap).operator;
         (*oa).motion = 0;
         (*oa).inclusive = true;
-        let width = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
+        let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH);
         let first = width - vp::reovim_win_col_off(w);
         let pos = cursor();
         let count = (*cap).count_one;
-        if load::<i32>(w, crate::value::window::WIN_WRAP) != 0 && width != 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::WRAP)
+            != 0
+            && width != 0
+        {
             *field::<i32>(w, 148_usize) = MAXCOL;
             if count == 1 {
                 let cont = first + vp::reovim_win_col_off2(w);
                 vp::reovim_validate_virtcol(w);
-                let virt = field::<i32>(w, crate::cursor::WIN_VIRTCOL);
+                let virt = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
                 let mut col = first - 1;
                 if *virt >= first && cont != 0 {
                     col += ((*virt - first) / cont + 1) * cont;
@@ -208,7 +233,9 @@ pub(super) unsafe fn nv_g_dollar_cmd(cap: *mut Command) {
             if count > 1 {
                 (crate::value::normal_mode::retired::callbacks::cursor_down_cb)(count - 1, false);
             }
-            let end = load::<i32>(w, crate::value::window::WIN_LEFTCOL) + first;
+            let end = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::LEFTCOL)
+                + first;
             crate::value::normal_mode::retired::callbacks::col_advance(end - 1);
             if (*pos).col > 0
                 && crate::value::normal_mode::retired::utf_ptr2cells(
@@ -217,7 +244,11 @@ pub(super) unsafe fn nv_g_dollar_cmd(cap: *mut Command) {
             {
                 let mut col = 0;
                 plines::reovim_getvvcol(w, pos, ptr::null_mut(), ptr::null_mut(), &mut col);
-                if col >= load::<i32>(w, crate::value::window::WIN_LEFTCOL) + first {
+                if col
+                    >= reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::LEFTCOL)
+                        + first
+                {
                     (*pos).col -= 1;
                 }
             }
@@ -229,7 +260,8 @@ pub(super) unsafe fn nv_g_dollar_cmd(cap: *mut Command) {
                 0 | 9 | 32
             ) && crate::value::normal_mode::retired::callbacks::one_left()
             {}
-            *field::<i32>(w, crate::cursor::viewport::W_VALID) &= !2;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::VALID) &= !2;
         }
     }
 }
@@ -242,8 +274,14 @@ unsafe fn nv_scroll(cap: *mut Command) {
         (*oa).motion = 1;
         crate::value::normal_mode::retired::setpcmark();
         let pos = cursor();
-        let top = || load::<i32>(w, crate::value::window::WIN_TOPLINE);
-        let bottom = || load::<i32>(w, crate::value::window::WIN_BOTLINE);
+        let top = || {
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::TOPLINE)
+        };
+        let bottom = || {
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::BOTLINE)
+        };
         let concealed =
             || crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(w);
         let hidden =
@@ -270,11 +308,17 @@ unsafe fn nv_scroll(cap: *mut Command) {
         } else {
             let mut n = count;
             if (*cap).character == i32::from(b'M') {
-                let height = load::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
-                let mut used = load::<i32>(w, crate::value::window::WIN_TOPFILL)
+                let height = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::VIEW_HEIGHT);
+                let mut used = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::TOPFILL)
                     - plines::reovim_win_get_fill(w, top());
                 vp::reovim_validate_botline_win(w);
-                let half = (height - load::<i32>(w, crate::cursor::viewport::W_EMPTY_ROWS) + 1) / 2;
+                let half = (height
+                    - reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::EMPTY_ROWS)
+                    + 1)
+                    / 2;
                 n = 0;
                 while top() + n < line_count() {
                     if n > 0 && used + plines::reovim_win_get_fill(w, top() + n) / 2 >= half {

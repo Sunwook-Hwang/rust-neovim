@@ -42,7 +42,10 @@ unsafe fn cursor() -> *mut Position {
     unsafe { field(*retired::curwin(), retired::W_CURSOR) }
 }
 unsafe fn lines() -> i32 {
-    unsafe { load(*retired::curbuf(), retired::B_ML_LINE_COUNT) }
+    unsafe {
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+            .read(reovim_state::typed_refs::buf::LINES)
+    }
 }
 fn white(c: i32) -> bool {
     c == 32 || c == 9

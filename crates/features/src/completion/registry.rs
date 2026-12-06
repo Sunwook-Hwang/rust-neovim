@@ -65,10 +65,11 @@ pub(crate) unsafe fn local_commands() -> *mut GArray {
 }
 unsafe fn current() -> *mut GArray {
     unsafe {
-        field(
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *(&raw mut globals_retired::curbuf).cast(),
-            retired::BUF_UCMDS,
         )
+        .field(reovim_state::typed_refs::buf::USER_COMMANDS)
+        .cast()
     }
 }
 unsafe fn release_reference(reference: *mut i32) {

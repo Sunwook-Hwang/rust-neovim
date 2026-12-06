@@ -12,10 +12,14 @@ pub(super) unsafe fn matches_buffer(
 ) -> bool {
     unsafe {
         let item = entry(list, index);
-        if load::<i32>(buf, crate::value::window::BUF_NUMBER) == (*item).number {
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+            .read(reovim_state::typed_refs::buf::NUMBER)
+            == (*item).number
+        {
             return true;
         }
-        let name = load::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME);
+        let name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+            .read(reovim_state::typed_refs::buf::FULL_NAME);
         !name.is_null() && (h.full_compare)(reovim_arglist_name(item, h), name, true, true) & 1 != 0
     }
 }
@@ -23,9 +27,17 @@ pub(super) unsafe fn matches_buffer(
 pub(super) unsafe fn reovim_arglist_editing_index(win: *mut c_void, h: &Host) -> bool {
     unsafe {
         let list = list_of(win, h);
-        let index = load(win, crate::value::window::WIN_ARG_INDEX);
+        let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::ARG_INDEX);
         (0..(*list).entries.len).contains(&index)
-            && matches_buffer(list, index, load(win, crate::value::window::WIN_BUFFER), h)
+            && matches_buffer(
+                list,
+                index,
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    .cast(),
+                h,
+            )
     }
 }
 
@@ -33,7 +45,8 @@ pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
     unsafe {
         let list = list_of(win, h);
         let count = (*list).entries.len;
-        let index = load::<i32>(win, crate::value::window::WIN_ARG_INDEX);
+        let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::ARG_INDEX);
         let invalid = count > 1 && !reovim_arglist_editing_index(win, h);
         *field(win, h.win_index_invalid) = i32::from(invalid);
         if list != h.global {
@@ -47,7 +60,9 @@ pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
                 && matches_buffer(
                     list,
                     count - 1,
-                    load(win, crate::value::window::WIN_BUFFER),
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::BUFFER)
+                        .cast(),
                     h,
                 )
             {
@@ -66,15 +81,21 @@ pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
             let mut win: *mut c_void = if tp == *crate::value::window::host::current_tab() {
                 *crate::value::window::host::first_win()
             } else {
-                load(tp, crate::value::window::TAB_FIRST)
+                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tp)
+                    .read(reovim_state::typed_refs::tab::FIRST)
+                    .cast()
             };
             while !win.is_null() {
                 if list_of(win, h) == current_list(h) {
                     reovim_arglist_check_index(win, h);
                 }
-                win = load(win, crate::value::window::WIN_NEXT);
+                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
-            tp = load(tp, crate::value::window::TAB_NEXT);
+            tp = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tp)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
     }
 }
@@ -107,10 +128,10 @@ pub(super) unsafe fn reovim_arglist_dedupe(h: &Host) {
                 reovim_xfree(second.cast());
                 if duplicate {
                     delete_range(j, j + 1, h);
-                    let index = field::<i32>(
+                    let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                         *crate::value::window::host::current_win(),
-                        crate::value::window::WIN_ARG_INDEX,
-                    );
+                    )
+                    .field(reovim_state::typed_refs::win::ARG_INDEX);
                     if *index == j {
                         *index = i;
                     } else if *index > j {

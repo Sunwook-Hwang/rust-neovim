@@ -100,10 +100,11 @@ unsafe fn get_buf(id: i32, e: *mut Error) -> i32 {
         if p.is_null() {
             0
         } else {
-            read(
-                read(p, crate::value::window::WIN_BUFFER),
-                crate::value::window::BUF_NUMBER,
-            )
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(read(
+                p,
+                crate::value::window::WIN_BUFFER,
+            ))
+            .read(reovim_state::typed_refs::buf::NUMBER)
         }
     }
 }
@@ -183,10 +184,11 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
         let col = (*pos.items.add(1)).data.integer;
         if row <= 0
             || row
-                > read::<i32>(
-                    read(p, crate::value::window::WIN_BUFFER),
-                    crate::value::window::BUF_LINES,
-                ) as i64
+                > reovim_state::typed_refs::BufferRef::from_raw_unchecked(read(
+                    p,
+                    crate::value::window::WIN_BUFFER,
+                ))
+                .read(reovim_state::typed_refs::buf::LINES) as i64
         {
             range(e, c"cursor line");
             return;
@@ -201,14 +203,16 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             extra: 0,
         };
         cursor::reovim_check_cursor_col(p);
-        *field::<i32>(p, crate::value::window::WIN_SET_CURSWANT) = 1;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+            .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
         let mut saved = mem::zeroed();
         window::reovim_switch_win(&mut saved, p, ptr::null_mut(), true);
         cursor::viewport::scroll::reovim_update_topline(*crate::value::window::host::current_win());
         cursor::viewport::reovim_validate_cursor(*crate::value::window::host::current_win());
         window::reovim_restore_win(&mut saved, true);
         screen::reovim_redraw_later(p, 10i32);
-        *field::<bool>(p, crate::value::window::WIN_REDR_STATUS) = true;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+            .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
     }
 }
 unsafe fn dimension<const HEIGHT: bool>(id: i32, e: *mut Error) -> i64 {
@@ -334,8 +338,10 @@ unsafe fn get_position(id: i32, a: *mut Arena, e: *mut Error) -> Array {
         } else {
             pair(
                 a,
-                read::<i32>(p, crate::value::window::WIN_ROW) as i64,
-                read::<i32>(p, crate::value::window::WIN_COL) as i64,
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                    .read(reovim_state::typed_refs::win::ROW) as i64,
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                    .read(reovim_state::typed_refs::win::COL) as i64,
             )
         }
     }
@@ -346,10 +352,10 @@ unsafe fn get_tabpage(id: i32, e: *mut Error) -> i32 {
         if p.is_null() {
             0
         } else {
-            read(
+            reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
                 window::reovim_win_find_tabpage(p),
-                crate::value::window::TAB_HANDLE,
             )
+            .read(reovim_state::typed_refs::tab::HANDLE)
         }
     }
 }
@@ -361,7 +367,12 @@ unsafe fn get_number(id: i32, e: *mut Error) -> i64 {
         }
         let mut t = 0;
         let mut n = 0;
-        window::reovim_win_get_tabwin(read(p, crate::value::window::WIN_HANDLE), &mut t, &mut n);
+        window::reovim_win_get_tabwin(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                .read(reovim_state::typed_refs::win::HANDLE),
+            &mut t,
+            &mut n,
+        );
         n as i64
     }
 }
@@ -466,7 +477,8 @@ unsafe fn set_hl_ns(id: i32, ns: i64, e: *mut Error) {
             );
             return;
         }
-        *field::<i32>(p, crate::value::window::WIN_NS_HL) = ns as i32;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+            .field(reovim_state::typed_refs::win::HIGHLIGHT_NAMESPACE) = ns as i32;
         *field::<i32>(p, 100usize) = 1;
         screen::reovim_redraw_later(p, 40i32);
     }
@@ -490,8 +502,11 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
         if p.is_null() {
             return r;
         }
-        let b = read(p, crate::value::window::WIN_BUFFER);
-        let count = read::<i32>(b, crate::value::window::BUF_LINES);
+        let b = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
+        let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::LINES);
         let o = &*opts;
         let has = |i: usize| o.present & [1u64 << 3, 1 << 1, 1 << 5, 1 << 2, 1 << 4][i] != 0;
         let mut start = 1;
@@ -568,7 +583,9 @@ unsafe fn first(t: *mut c_void) -> *mut c_void {
         if t == *crate::value::window::host::current_tab() {
             *crate::value::window::host::first_win()
         } else {
-            read(t, crate::value::window::TAB_FIRST)
+            reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
+                .read(reovim_state::typed_refs::tab::FIRST)
+                .cast()
         }
     }
 }
@@ -582,7 +599,9 @@ unsafe fn list_wins(id: i32, a: *mut Arena, e: *mut Error) -> Array {
         let mut n = 0;
         while !p.is_null() {
             n += 1;
-            p = read(p, crate::value::window::WIN_NEXT)
+            p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                .read(reovim_state::typed_refs::win::NEXT)
+                .cast()
         }
         let mut r = helpers::reovim_api_arena_array(a, n);
         p = first(t);
@@ -590,11 +609,15 @@ unsafe fn list_wins(id: i32, a: *mut Arena, e: *mut Error) -> Array {
             r.items.add(r.size).write(Object {
                 kind: WINDOW_KIND,
                 data: ApiData {
-                    integer: read::<i32>(p, crate::value::window::WIN_HANDLE) as i64,
+                    integer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                        .read(reovim_state::typed_refs::win::HANDLE)
+                        as i64,
                 },
             });
             r.size += 1;
-            p = read(p, crate::value::window::WIN_NEXT)
+            p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                .read(reovim_state::typed_refs::win::NEXT)
+                .cast()
         }
         r
     }
@@ -615,18 +638,22 @@ unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
             return 0;
         }
         if t == *crate::value::window::host::current_tab() {
-            return read(
+            return reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
-                crate::value::window::WIN_HANDLE,
-            );
+            )
+            .read(reovim_state::typed_refs::win::HANDLE);
         }
-        let current = read::<*mut c_void>(t, crate::value::window::TAB_CURRENT);
+        let current = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
+            .read(reovim_state::typed_refs::tab::CURRENT);
         let mut p = first(t);
         while !p.is_null() {
             if p == current {
-                return read(p, crate::value::window::WIN_HANDLE);
+                return reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                    .read(reovim_state::typed_refs::win::HANDLE);
             }
-            p = read(p, crate::value::window::WIN_NEXT)
+            p = reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                .read(reovim_state::typed_refs::win::NEXT)
+                .cast()
         }
         abort()
     }
@@ -645,7 +672,8 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
         if !window::reovim_tabpage_win_valid(t, p) {
             let message = format!(
                 "Window does not belong to tabpage {}",
-                read::<i32>(t, crate::value::window::TAB_HANDLE)
+                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
+                    .read(reovim_state::typed_refs::tab::HANDLE)
             );
             error(e, message.as_bytes());
             return;
@@ -655,10 +683,17 @@ unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
             helpers::reovim_api_try_enter(&mut saved);
             window::reovim_win_goto(p);
             helpers::reovim_api_try_leave(&saved, e);
-        } else if read::<*mut c_void>(t, crate::value::window::TAB_CURRENT) != p {
-            *field::<*mut c_void>(t, crate::value::window::TAB_PREV) =
-                read(t, crate::value::window::TAB_CURRENT);
-            *field::<*mut c_void>(t, crate::value::window::TAB_CURRENT) = p;
+        } else if reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
+            .read(reovim_state::typed_refs::tab::CURRENT)
+            != p
+        {
+            *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
+                .field(reovim_state::typed_refs::tab::PREV) =
+                reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
+                    .read(reovim_state::typed_refs::tab::CURRENT)
+                    .cast();
+            *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
+                .field(reovim_state::typed_refs::tab::CURRENT) = p;
         }
     }
 }
@@ -712,7 +747,9 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
             return 0;
         }
         if window::reovim_tabpage_win_valid(t, p)
-            && read::<*mut c_void>(p, crate::value::window::WIN_BUFFER) != b
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                .read(reovim_state::typed_refs::win::BUFFER)
+                != b
         {
             let block = *crate::value::window::host::current_win() != p;
             if block {
@@ -730,7 +767,8 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
                 return 0;
             }
         }
-        read(t, crate::value::window::TAB_HANDLE)
+        reovim_state::typed_refs::TabpageRef::from_raw_unchecked(t)
+            .read(reovim_state::typed_refs::tab::HANDLE)
     }
 }
 macro_rules! export {

@@ -84,14 +84,9 @@ pub(super) const VV_FOLDLEVEL: i32 = 26;
 pub(super) const W_CURSOR: usize = 136;
 pub(super) const W_P_FDI: usize = 864;
 pub(super) const W_P_FDL: usize = 872;
-pub(super) const W_P_FML: usize = 904;
-pub(super) const W_P_FDN: usize = 912;
-pub(super) const W_P_FDT: usize = 928;
 pub(super) const W_P_FMR: usize = 936;
 /// `w_p_script_ctx[kWinOptFoldtext]`.
 pub(super) const W_P_SCRIPT_CTX_FOLDTEXT: usize = 1752;
-pub(super) const B_P_CMS: usize = 10232;
-pub(super) const B_P_MA: usize = 10584;
 pub(super) const TV_NUMBER: usize = 8;
 
 const fn s(text: &CStr) -> *const c_char {

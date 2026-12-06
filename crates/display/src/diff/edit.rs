@@ -203,7 +203,9 @@ pub unsafe extern "C" fn reovim_diff_mark_adjust(
             if let Some(slot) = tabs.slot(tab, buf) {
                 diff_mark_adjust_tp(tab, slot, Edit::new(first, last, amount, after), tabs);
             }
-            tab = load(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
     }
 }

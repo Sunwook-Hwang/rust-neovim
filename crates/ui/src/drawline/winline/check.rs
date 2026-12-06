@@ -1,12 +1,9 @@
 //! Per-character syntax/spelling application and linebreak/listchar transforms.
 use super::{
     LINE_DECO_MASK, LIST_OFFSETS, NO_PLAIN_SPELL, SPELL_COUNT, SYNTAX_ERROR, SYNTAX_OPTIONS,
-    SYNTAX_SLOW, WHITESPACE_ATTRIBUTE, WINDOW_LINEBREAK, WINDOW_SYNTAX, attribute, combine, field,
-    spell_attributes,
+    SYNTAX_SLOW, WHITESPACE_ATTRIBUTE, attribute, combine, field, spell_attributes,
 };
-use crate::drawline::{
-    BUFFER_TABSTOP, BUFFER_VARIABLE_TABSTOPS, LineVars, decoration_state, grid_host,
-};
+use crate::drawline::{BUFFER_VARIABLE_TABSTOPS, LineVars, decoration_state, grid_host};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
@@ -81,7 +78,8 @@ pub(super) unsafe fn kernel_check(
 ) {
     unsafe {
         let grid = &*grid_host();
-        let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
+        let block = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::SYNTAX);
         let mut can_spell = *field::<u32>(block, SYNTAX_OPTIONS) & NO_PLAIN_SPELL == 0;
         let column = state.position.offset_from(state.text) as i32;
         let previous_column = state.previous.offset_from(state.text);
@@ -98,16 +96,25 @@ pub(super) unsafe fn kernel_check(
                 false,
             );
             if *(&raw const globals::did_emsg).cast::<i32>() != 0 {
-                *field::<bool>(*field::<*mut c_void>(w, WINDOW_SYNTAX), SYNTAX_ERROR) = true;
+                *field::<bool>(
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::SYNTAX),
+                    SYNTAX_ERROR,
+                ) = true;
                 state.has_syntax = false;
             } else {
                 *(&raw mut globals::did_emsg).cast::<i32>() = saved_error;
             }
-            if *field::<bool>(*field::<*mut c_void>(w, WINDOW_SYNTAX), SYNTAX_SLOW) {
+            if *field::<bool>(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::SYNTAX),
+                SYNTAX_SLOW,
+            ) {
                 state.has_syntax = false;
             }
             state.text = crate::storage::memline::reovim_ml_get_impl(
-                *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::BUFFER),
                 line.line,
                 false,
             );
@@ -203,10 +210,11 @@ pub(super) unsafe fn kernel_check(
             state.base = combine(state.base, state.spell_attribute);
             line.character_attribute = combine(state.base, state.primary);
         }
-        if !(*field::<*mut c_void>(
-            *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
-            crate::value::window::BUF_TERMINAL,
+        if !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+            w,
+            crate::value::window::WIN_BUFFER,
         ))
+        .field(reovim_state::typed_refs::buf::TERMINAL))
         .is_null()
         {
             let attr = if line.virtual_column < 1024 {
@@ -217,14 +225,18 @@ pub(super) unsafe fn kernel_check(
             line.character_attribute = combine(attr, line.character_attribute);
         }
         state.saved_decoration = state.decoration;
-        if *field::<i32>(w, WINDOW_LINEBREAK) != 0
+        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::LINEBREAK)
+            != 0
             && !line.need_linebreak
             && state.cell != 0
             && !break_at(*state.position as i32)
         {
             line.need_linebreak = true;
         }
-        if *field::<i32>(w, WINDOW_LINEBREAK) != 0
+        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::LINEBREAK)
+            != 0
             && state.first_byte == state.code
             && state.code < 128
             && line.need_linebreak
@@ -258,11 +270,15 @@ pub(super) unsafe fn kernel_check(
                 }
             }
             if state.code == 9 && line.extra_count + line.column > width {
-                let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+                let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::BUFFER);
                 line.extra_count = crate::render::reovim_tabstop_padding(
                     line.virtual_column,
-                    *field::<i64>(buffer, BUFFER_TABSTOP),
-                    *field::<*const i32>(buffer, BUFFER_VARIABLE_TABSTOPS),
+                    *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                        .field(reovim_state::typed_refs::buf::TABSTOP_VALUE),
+                    *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                        .field(reovim_state::typed_refs::buf::TABSTOPS)
+                        .cast::<*const i32>(),
                 ) - 1;
             }
             line.extra_cell = super::super::ascii_cell(if offset > 0 { b'<' } else { b' ' });
@@ -271,13 +287,19 @@ pub(super) unsafe fn kernel_check(
                 if state.code == 9 {
                     super::super::reovim_fix_for_boguscols(line);
                 }
-                if *field::<i32>(w, crate::value::window::WIN_LIST) == 0 {
+                if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LIST)
+                    == 0
+                {
                     state.code = 32;
                     state.cell = super::super::ascii_cell(b' ');
                 }
             }
         }
-        if *field::<i32>(w, crate::value::window::WIN_LIST) != 0 {
+        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::LIST)
+            != 0
+        {
             state.in_multispace = state.code == 32
                 && (*state.position == b' '
                     || (state.previous > state.text && *state.previous.sub(1) == b' '));
@@ -286,7 +308,9 @@ pub(super) unsafe fn kernel_check(
             }
         }
         let column = state.position.offset_from(state.text);
-        if *field::<i32>(w, crate::value::window::WIN_LIST) != 0
+        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::LIST)
+            != 0
             && ((((state.code == 160 && state.length == 2)
                 || (state.code == 0x202f && state.length == 3))
                 && list_cell(w, 5) != 0)

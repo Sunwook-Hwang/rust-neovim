@@ -86,7 +86,8 @@ unsafe fn completion(w: *mut c_void, n: i32, current: bool) -> bool {
 }
 unsafe fn reload(w: *mut c_void, n: i32, offset: i32) -> (*mut u8, *mut u8) {
     unsafe {
-        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::BUFFER);
         let text = crate::storage::memline::reovim_ml_get_buf(buffer, n);
         (text, text.offset(offset as isize))
     }
@@ -110,8 +111,10 @@ pub(crate) unsafe fn reovim_win_line(
 ) -> i32 {
     unsafe {
         let screen = &*screen_host();
-        let width = *field::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
-        let height = *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
+        let width = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::VIEW_WIDTH);
+        let height = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::VIEW_HEIGHT);
         let current = w == *crate::value::window::host::current_win()
             && n == (*field::<Position>(
                 *crate::value::window::host::current_win(),
@@ -119,8 +122,15 @@ pub(crate) unsafe fn reovim_win_line(
             ))
             .line;
         let folded = info.level != 0 && info.lines > 0;
-        let foldtext = folded && **field::<*const u8>(w, crate::screen::WINDOW_FOLD_TEXT) != 0;
-        let wrapped = *field::<i32>(w, crate::value::window::WIN_WRAP) != 0 && !folded;
+        let foldtext = folded
+            && **reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::FOLDTEXT)
+                .cast::<*const u8>()
+                != 0;
+        let wrapped = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::WRAP)
+            != 0
+            && !folded;
         debug_assert!(start_row < end_row);
         let mut vars: LineVars = mem::zeroed();
         vars.line = n;
@@ -132,8 +142,12 @@ pub(crate) unsafe fn reovim_win_line(
         vars.showbreak_column = -1;
         vars.previous_number_attribute = -1;
         let line = ptr::addr_of_mut!(vars);
-        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-        let draw_text = !concealed && n != *field::<i32>(buffer, crate::cursor::BUF_LINES) + 1;
+        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::BUFFER);
+        let draw_text = !concealed
+            && n != *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .field(reovim_state::typed_refs::buf::LINES)
+                + 1;
         let mut preparation = prepare::State {
             extra: false,
             syntax: false,
@@ -276,10 +290,12 @@ pub(crate) unsafe fn reovim_win_line(
         let mut draw_columns = true;
         let mut left_width = 0;
         let mut column_offset = 0;
-        let terminal = *field::<*mut c_void>(
-            *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
-            crate::value::window::BUF_TERMINAL,
-        );
+        let terminal =
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+                w,
+                crate::value::window::WIN_BUFFER,
+            ))
+            .field(reovim_state::typed_refs::buf::TERMINAL);
         let terminal_attrs_guard = if !terminal.is_null() {
             let mut buf = WinlineTerminalScratch::acquire();
             retired::terminal_get_line_attributes(terminal, w, n, buf.as_mut_ptr());
@@ -292,10 +308,12 @@ pub(crate) unsafe fn reovim_win_line(
         let terminal_attrs_ptr = terminal_attrs_guard
             .as_ref()
             .map_or(ZERO_TERMINAL_ATTRS.as_ptr(), WinlineTerminalScratch::as_ptr);
-        let tree = field::<crate::marktree::Tree>(
-            *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
-            BUFFER_MARKTREE,
-        );
+        let tree = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+            w,
+            crate::value::window::WIN_BUFFER,
+        ))
+        .field(reovim_state::typed_refs::buf::MARKTREE)
+        .cast::<crate::marktree::Tree>();
         let inline = !foldtext && (*tree).meta[INLINE_META] > 0;
         let mut virtual_index = -1;
         let mut virtual_flags = 0;
@@ -420,8 +438,12 @@ pub(crate) unsafe fn reovim_win_line(
                 && (*line).low_priority_attribute == 0
                 && (*line).attribute_count == 0
                 && (*line).color_columns.is_null()
-                && *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) == 0
-                && *field::<i32>(w, crate::value::window::WIN_LIST) == 0
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::CURSORCOLUMN)
+                    == 0
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LIST)
+                    == 0
                 && multi_attribute == 0
                 && next_count == 0
                 && third_count == 0
@@ -475,7 +497,9 @@ pub(crate) unsafe fn reovim_win_line(
                 }
                 if *screen.dollar_column() >= 0
                     && current
-                    && (*line).virtual_column >= *field::<i32>(w, crate::cursor::WIN_VIRTCOL)
+                    && (*line).virtual_column
+                        >= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                            .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
                 {
                     crate::drawline::reovim_draw_virt_text(
                         w,
@@ -492,7 +516,10 @@ pub(crate) unsafe fn reovim_win_line(
                         background,
                         0,
                     );
-                    (*line).row = if *field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0 {
+                    (*line).row = if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::CURSORCOLUMN)
+                        != 0
+                    {
                         *field::<i32>(w, CURRENT_LINE_OFFSETS[0])
                             + *field::<i32>(w, CURRENT_LINE_OFFSETS[1])
                     } else {
@@ -867,7 +894,9 @@ pub(crate) unsafe fn reovim_win_line(
                 && ((*line).column <= left_width
                     || *position != 0
                     || (*line).filler_todo > 0
-                    || (*field::<i32>(w, crate::value::window::WIN_LIST) != 0
+                    || (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::LIST)
+                        != 0
                         && *field::<u32>(w, LIST_OFFSETS[7]) != 0
                         && eol_pending)
                     || ((*line).extra_count != 0

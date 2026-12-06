@@ -219,7 +219,10 @@ unsafe fn indent_size_ts(mut s: *const u8, ts: i64, vts: *mut i32) -> i32 {
 export!(reovim_indent_size_ts,indent_size_ts,(s:*const u8,ts:i64,vts:*mut i32) -> i32);
 unsafe fn get_number_indent(line: i32) -> i32 {
     unsafe {
-        if line > load::<i32>(*host::current_buf(), retired::B_ML_LINE_COUNT) {
+        if line
+            > reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .read(reovim_state::typed_refs::buf::LINES)
+        {
             return -1;
         }
         let mut pos = Position {
@@ -232,7 +235,8 @@ unsafe fn get_number_indent(line: i32) -> i32 {
         } else {
             0
         };
-        let pat = load::<*mut u8>(*host::current_buf(), retired::B_P_FLP);
+        let pat = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+            .read(reovim_state::typed_refs::buf::FORMATLIST);
         let prog = retired::vim_regcomp(pat, 1);
         if !prog.is_null() {
             let mut reg: crate::regex::Match = core::mem::zeroed();
@@ -299,11 +303,16 @@ unsafe fn briopt_check(briopt: *mut u8, w: *mut c_void) -> bool {
             }
         }
         if !w.is_null() {
-            *field::<i32>(w, retired::W_BRIOPT_SHIFT) = shift;
-            *field::<i32>(w, retired::W_BRIOPT_MIN) = min;
-            *field::<bool>(w, retired::W_BRIOPT_SBR) = sbr;
-            *field::<i32>(w, retired::W_BRIOPT_LIST) = list;
-            *field::<i32>(w, retired::W_BRIOPT_VCOL) = vcol;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BRIOPT_SHIFT) = shift;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BRIOPT_MIN) = min;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BRIOPT_SBR) = sbr;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BRIOPT_LIST) = list;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BRIOPT_VCOL) = vcol;
         }
         true
     }
@@ -399,11 +408,16 @@ thread_local! {
 unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
     // SAFETY: the current window, its buffer, and the NUL-terminated text and options are live.
     unsafe {
-        let b = load::<*mut c_void>(w, retired::W_BUFFER);
-        let effective =
-            load::<i32>(w, retired::W_VIEW_WIDTH) - host::col_off(w) + host::col_off2(w);
-        let column = load::<i32>(w, retired::W_BRIOPT_VCOL);
-        let listopt = load::<i32>(w, retired::W_BRIOPT_LIST);
+        let b = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::BUFFER);
+        let effective = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+            - host::col_off(w)
+            + host::col_off2(w);
+        let column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::BRIOPT_VCOL);
+        let listopt = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::BRIOPT_LIST);
         let flp = retired::native_edit_flp(b);
         let wopts = crate::value::mbyte::retired::reovim_width_options();
         let uhex = (*(&raw const crate::startup::globals_retired::dy_flags).cast::<u32>()
@@ -415,12 +429,16 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
             uhex,
         );
         let key = BreakindentKey {
-            buffer_number: load(b, retired::B_FNUM),
+            buffer_number: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::NUMBER),
             changedtick: retired::native_edit_tick(b),
-            tabstop: load(b, retired::B_P_TS),
+            tabstop: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
             vartabstop: load(b, retired::B_P_VTS_ARRAY),
             listopt,
-            no_tabstop: load::<i32>(w, retired::W_P_LIST) != 0
+            no_tabstop: reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::LIST)
+                != 0
                 && load::<u32>(w, retired::W_LCS_TAB) == 0,
             display_width,
         };
@@ -484,7 +502,9 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
                 cache.list = 0;
                 column
             } else {
-                cache.indent + load::<i32>(w, retired::W_BRIOPT_SHIFT)
+                cache.indent
+                    + reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::BRIOPT_SHIFT)
             };
             (indent, cache.list)
         });
@@ -492,13 +512,22 @@ unsafe fn get_breakindent_win(w: *mut c_void, line: *mut u8) -> i32 {
         if listopt > 0 {
             bri += list;
         }
-        if load::<bool>(w, retired::W_BRIOPT_SBR) {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::BRIOPT_SBR)
+        {
             bri -= retired::vim_strsize(retired::native_edit_showbreak(w));
         }
         if bri < 0 {
             0
-        } else if bri > effective - load::<i32>(w, retired::W_BRIOPT_MIN) {
-            (effective - load::<i32>(w, retired::W_BRIOPT_MIN)).max(0)
+        } else if bri
+            > effective
+                - reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::BRIOPT_MIN)
+        {
+            (effective
+                - reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::BRIOPT_MIN))
+            .max(0)
         } else {
             bri
         }
@@ -570,8 +599,12 @@ unsafe fn fix_indent() {
         if *host::paste() != 0 {
             return;
         }
-        if load::<i32>(*host::current_buf(), retired::B_P_LISP) != 0
-            && load::<i32>(*host::current_buf(), retired::B_P_AI) != 0
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+            .read(reovim_state::typed_refs::buf::LISP)
+            != 0
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .read(reovim_state::typed_refs::buf::AUTOINDENT)
+                != 0
         {
             if retired::entry_use_indentexpr_for_lisp() {
                 retired::do_c_expr_indent();
@@ -587,12 +620,14 @@ export!(reovim_fix_indent,fix_indent,() -> ());
 unsafe fn f_indent(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
     unsafe {
         let n = retired::native_edit_lnum(args);
-        (*ret).data.number =
-            if n >= 1 && n <= load::<i32>(*host::current_buf(), retired::B_ML_LINE_COUNT) {
-                i64::from(retired::entry_get_indent_lnum(n))
-            } else {
-                -1
-            };
+        (*ret).data.number = if n >= 1
+            && n <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .read(reovim_state::typed_refs::buf::LINES)
+        {
+            i64::from(retired::entry_get_indent_lnum(n))
+        } else {
+            -1
+        };
     }
 }
 export!(reovim_f_indent,f_indent,(args:*mut Value,ret:*mut Value,data:*mut c_void) -> ());
@@ -600,7 +635,10 @@ unsafe fn f_lispindent(args: *mut Value, ret: *mut Value, _data: *mut c_void) {
     unsafe {
         let pos = *cursor();
         let n = retired::native_edit_lnum(args);
-        if n >= 1 && n <= load::<i32>(*host::current_buf(), retired::B_ML_LINE_COUNT) {
+        if n >= 1
+            && n <= reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .read(reovim_state::typed_refs::buf::LINES)
+        {
             (*cursor()).line = n;
             (*ret).data.number = i64::from(retired::entry_get_lisp_indent());
             *cursor() = pos;
@@ -616,15 +654,19 @@ unsafe fn get_expr_indent() -> i32 {
         let sandbox = retired::native_edit_insecure();
         let saved = ptr::read(host::script_context());
         let pos = *cursor();
-        let want = load::<i32>(*host::current_win(), retired::W_CURSWANT);
-        let setwant = load::<i32>(*host::current_win(), retired::W_SET_CURSWANT) != 0;
+        let want = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .read(reovim_state::typed_refs::win::CURSWANT);
+        let setwant = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .read(reovim_state::typed_refs::win::SET_CURSWANT)
+            != 0;
         retired::native_edit_set_lnum(i64::from((*cursor()).line));
         if sandbox {
             *host::sandbox() += 1;
         }
         *host::textlock() += 1;
         *host::script_context() = load(*host::current_buf(), retired::B_P_SCRIPT_CTX_INDENTEXPR);
-        let expr = load::<*mut u8>(*host::current_buf(), retired::B_P_INDE);
+        let expr = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+            .read(reovim_state::typed_refs::buf::INDENTEXPR);
         let copy = duplicate(expr, garray::string_len(expr));
         let mut indent = retired::eval_to_number(copy, true) as i32;
         crate::allocation::xfree(copy.cast());
@@ -636,8 +678,10 @@ unsafe fn get_expr_indent() -> i32 {
         let state = *host::state();
         *host::state() = 0x10;
         *cursor() = pos;
-        *field::<i32>(*host::current_win(), retired::W_CURSWANT) = want;
-        *field::<i32>(*host::current_win(), retired::W_SET_CURSWANT) = i32::from(setwant);
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::CURSWANT) = want;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::SET_CURSWANT) = i32::from(setwant);
         crate::cursor::reovim_check_cursor_lnum(*host::current_win());
         crate::cursor::reovim_check_cursor_col(*host::current_win());
         *host::state() = state;
@@ -679,7 +723,10 @@ unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
                 if *s == b'\t' {
                     let pad = crate::render::reovim_tabstop_padding(
                         done,
-                        load(*host::current_buf(), retired::B_P_TS),
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *host::current_buf(),
+                        )
+                        .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
                         load(*host::current_buf(), retired::B_P_VTS_ARRAY),
                     );
                     if todo < pad {
@@ -702,10 +749,15 @@ unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
             }
             let pad = crate::render::reovim_tabstop_padding(
                 done,
-                load(*host::current_buf(), retired::B_P_TS),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                    .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
                 load(*host::current_buf(), retired::B_P_VTS_ARRAY),
             );
-            if todo >= pad && load::<i32>(*host::current_buf(), retired::B_P_ET) == 0 {
+            if todo >= pad
+                && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                    .read(reovim_state::typed_refs::buf::EXPANDTAB)
+                    == 0
+            {
                 todo -= pad;
                 indent_len += 1;
                 col += pad;
@@ -714,11 +766,17 @@ unsafe fn copy_indent(size: i32, src: *mut u8) -> bool {
                     output = output.add(1);
                 }
             }
-            if load::<i32>(*host::current_buf(), retired::B_P_ET) == 0 {
+            if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .read(reovim_state::typed_refs::buf::EXPANDTAB)
+                == 0
+            {
                 loop {
                     let pad = crate::render::reovim_tabstop_padding(
                         col,
-                        load(*host::current_buf(), retired::B_P_TS),
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *host::current_buf(),
+                        )
+                        .read(reovim_state::typed_refs::buf::TABSTOP_VALUE),
                         load(*host::current_buf(), retired::B_P_VTS_ARRAY),
                     );
                     if todo < pad {
@@ -832,9 +890,15 @@ export!(reovim_ins_try_si,ins_try_si,(c:i32) -> ());
 unsafe fn set_indent(size: i32, flags: i32) -> bool {
     unsafe {
         let b = *host::current_buf();
-        let et = load::<i32>(b, retired::B_P_ET) != 0;
-        let preserve = flags & 2 == 0 && load::<i32>(b, retired::B_P_PI) != 0;
-        let ts = load(b, retired::B_P_TS);
+        let et = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::EXPANDTAB)
+            != 0;
+        let preserve = flags & 2 == 0
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::PRESERVEINDENT)
+                != 0;
+        let ts = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::TABSTOP_VALUE);
         let vts = load(b, retired::B_P_VTS_ARRAY);
         let padding = |col| crate::render::reovim_tabstop_padding(col, ts, vts);
         let oldline = retired::native_edit_line(b, (*cursor()).line);
@@ -1255,9 +1319,12 @@ unsafe fn op_reindent(op: *mut c_void, how: unsafe extern "C" fn() -> i32, conte
             retired::native_edit_progress(count - (i + 1), true);
         }
         if *host::cmd_flags() & 0x800 == 0 {
-            *field::<Position>(*host::current_buf(), retired::B_OP_START) =
-                load(op, retired::OP_START);
-            *field::<Position>(*host::current_buf(), retired::B_OP_END) = load(op, retired::OP_END);
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .field(reovim_state::typed_refs::buf::OPERATION_START)
+                .cast::<Position>() = load(op, retired::OP_START);
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .field(reovim_state::typed_refs::buf::OPERATION_END)
+                .cast::<Position>() = load(op, retired::OP_END);
         }
     }
 }
@@ -1273,8 +1340,10 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
             );
             original_col = (*cursor()).col;
         }
-        let list = load::<i32>(*host::current_win(), retired::W_P_LIST);
-        *field::<i32>(*host::current_win(), retired::W_P_LIST) = 0;
+        let list = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .read(reovim_state::typed_refs::win::LIST);
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::LIST) = 0;
         let mut vcol = host::vcol_nolist(cursor());
         let mut start_col = (*cursor()).col;
         let mut new_col = start_col;
@@ -1308,7 +1377,8 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
         } else {
             vcol = retired::entry_get_indent_lnum((*cursor()).line) - vcol;
             let end = vcol.max(0);
-            *field::<i32>(*host::current_win(), retired::W_VIRTCOL) = end;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN) = end;
             new_col = 0;
             let line = retired::native_edit_line(*host::current_buf(), (*cursor()).line);
             vcol = 0;
@@ -1329,7 +1399,9 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
                 }
                 new_col = ci.ptr.offset_from(line) as i32;
             }
-            let virtcol = load::<i32>(*host::current_win(), retired::W_VIRTCOL);
+            let virtcol =
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                    .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN);
             if vcol != virtcol {
                 (*cursor()).col = new_col;
                 let len = (virtcol - vcol) as usize;
@@ -1342,9 +1414,11 @@ unsafe fn change_indent(typ: i32, amount: i32, round: i32, changed: bool, contex
             }
             less = i32::MAX;
         }
-        *field::<i32>(*host::current_win(), retired::W_P_LIST) = list;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::LIST) = list;
         (*cursor()).col = new_col.max(0);
-        *field::<i32>(*host::current_win(), retired::W_SET_CURSWANT) = 1;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
         host::changed_cline(*host::current_win());
         if *host::state() & 0x10 != 0 {
             if (*cursor()).line == (*host::insstart()).line && (*host::insstart()).col != 0 {
@@ -1406,8 +1480,10 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
         let mut first = 0;
         let mut last = 0;
         let mut indent_only = false;
-        let list = load::<i32>(*host::current_win(), retired::W_P_LIST);
-        *field::<i32>(*host::current_win(), retired::W_P_LIST) = 0;
+        let list = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .read(reovim_state::typed_refs::win::LIST);
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::LIST) = 0;
         let mut p = load::<*mut u8>(ex, retired::EX_ARG);
         if prefix(p, b"-indentonly") && matches!(*p.add(11), 0 | 32 | 9) {
             indent_only = true;
@@ -1452,12 +1528,20 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
                         let virtual_len = (vcol - start_vcol) as i32;
                         spaces = virtual_len;
                         let mut tabs = 0;
-                        let et = load::<i32>(*host::current_buf(), retired::B_P_ET) != 0;
+                        let et = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *host::current_buf(),
+                        )
+                        .read(reovim_state::typed_refs::buf::EXPANDTAB)
+                            != 0;
                         if !et {
                             retired::entry_tabstop_fromto(
                                 start_vcol as i32,
                                 vcol as i32,
-                                load::<i64>(*host::current_buf(), retired::B_P_TS) as i32,
+                                reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                    *host::current_buf(),
+                                )
+                                .read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
+                                    as i32,
                                 new_vts,
                                 &mut tabs,
                                 &mut spaces,
@@ -1540,7 +1624,8 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
         let new_count = retired::entry_tabstop_count(new_vts);
         if !(old_count == 0
             && new_count == 1
-            && load::<i64>(*host::current_buf(), retired::B_P_TS)
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                .read(reovim_state::typed_refs::buf::TABSTOP_VALUE)
                 == i64::from(retired::entry_tabstop_first(new_vts))
             || old_count > 0 && retired::tabstop_eq(old_vts, new_vts))
         {
@@ -1549,15 +1634,18 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
         if first != 0 {
             retired::native_edit_changed_lines(first, last + 1);
         }
-        *field::<i32>(*host::current_win(), retired::W_P_LIST) = list;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+            .field(reovim_state::typed_refs::win::LIST) = list;
         if !ts_string.is_null() {
             let old_vts: *mut i32 = load(*host::current_buf(), retired::B_P_VTS_ARRAY);
             if retired::entry_tabstop_count(old_vts) > 0 || new_count > 1 {
                 retired::native_edit_vartabs(ts_string);
-                *field::<*mut i32>(*host::current_buf(), retired::B_P_VTS_ARRAY) = new_vts;
+                *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                    .field(reovim_state::typed_refs::buf::TABSTOPS) = new_vts;
                 crate::allocation::xfree(old_vts.cast());
             } else {
-                *field::<i64>(*host::current_buf(), retired::B_P_TS) =
+                *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*host::current_buf())
+                    .field(reovim_state::typed_refs::buf::TABSTOP_VALUE) =
                     i64::from(retired::entry_tabstop_first(new_vts));
                 crate::allocation::xfree(new_vts.cast());
             }
@@ -1565,7 +1653,8 @@ unsafe fn ex_retab(ex: *mut c_void, context: *mut c_void) {
         }
         crate::cursor::reovim_coladvance(
             *host::current_win(),
-            load(*host::current_win(), retired::W_CURSWANT),
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(*host::current_win())
+                .read(reovim_state::typed_refs::win::CURSWANT),
             context,
         );
         retired::native_edit_undo_clear(*host::current_buf());

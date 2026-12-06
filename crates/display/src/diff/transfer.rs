@@ -59,10 +59,11 @@ impl Region {
             let mut empty = buffer::reovim_buffer_empty(*crate::value::window::host::current_buf());
             let mut added = 0;
             for _ in 0..self.delete {
-                empty = load::<i32>(
+                empty = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::value::window::host::current_buf(),
-                    crate::value::window::BUF_LINES,
-                ) == 1;
+                )
+                .read(reovim_state::typed_refs::buf::LINES)
+                    == 1;
                 if memline::reovim_ml_delete_current(self.first, 0) == 1 {
                     added -= 1;
                 }
@@ -72,7 +73,10 @@ impl Region {
                 let source =
                     load::<Buffers>(*crate::value::window::host::current_tab(), tabs.buffers)[from];
                 let nr = (*block).line[from] + self.skip_start + i;
-                if nr > load(source, crate::value::window::BUF_LINES) {
+                if nr
+                    > reovim_state::typed_refs::BufferRef::from_raw_unchecked(source)
+                        .read(reovim_state::typed_refs::buf::LINES)
+                {
                     break;
                 }
                 let line = xstrdup(memline::reovim_ml_get_buf(source, nr));
@@ -80,10 +84,11 @@ impl Region {
                 xfree(line.cast());
                 added += 1;
                 if empty
-                    && load::<i32>(
+                    && reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                         *crate::value::window::host::current_buf(),
-                        crate::value::window::BUF_LINES,
-                    ) == 2
+                    )
+                    .read(reovim_state::typed_refs::buf::LINES)
+                        == 2
                 {
                     empty = false;
                     memline::reovim_ml_delete_current(2, 0);
@@ -111,10 +116,12 @@ impl Region {
                 );
                 if *cursor >= self.first {
                     if *cursor >= end {
-                        *cursor = (*cursor + added).min(load(
-                            *crate::value::window::host::current_buf(),
-                            crate::value::window::BUF_LINES,
-                        ));
+                        *cursor = (*cursor + added).min(
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *crate::value::window::host::current_buf(),
+                            )
+                            .read(reovim_state::typed_refs::buf::LINES),
+                        );
                     } else if added < 0 {
                         *cursor = self.first;
                     }

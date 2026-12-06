@@ -127,7 +127,9 @@ pub(super) unsafe fn reovim_diffopt_changed(
             let mut tab = *crate::value::window::host::first_tab();
             while !tab.is_null() {
                 *field::<i32>(tab, tabs.invalid) = 1;
-                tab = load(tab, crate::value::window::TAB_NEXT);
+                tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .read(reovim_state::typed_refs::tab::NEXT)
+                    .cast();
             }
         }
         *tabs.flags = values.flags;

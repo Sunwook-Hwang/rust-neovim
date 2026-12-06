@@ -2,8 +2,6 @@
 use super::{Stack, lifecycle, properties, retired};
 use crate::value::window;
 use core::{ffi::c_void, ptr};
-const WINDOW_HISTORY: usize = 1000;
-const BUFFER_ENTRY: usize = 10168;
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
@@ -11,7 +9,10 @@ unsafe fn sync_parent(w: *mut c_void) {
     unsafe {
         let p = properties::reovim_qf_find_file_window(*field(w, crate::quickfix::OFF_WIN_LL_REF));
         if !p.is_null() {
-            *field::<i64>(p, WINDOW_HISTORY) = *field(w, WINDOW_HISTORY)
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                .field(reovim_state::typed_refs::win::LHISTORY) =
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LHISTORY)
         }
     }
 }
@@ -25,14 +26,21 @@ unsafe fn sync_reference(p: *mut c_void) {
         while !w.is_null() {
             if *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF) == s
                 && crate::storage::buffer::reovim_buffer_type(
-                    *field(w, crate::value::window::WIN_BUFFER),
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::BUFFER)
+                        .cast(),
                     2,
                 )
             {
-                *field::<i64>(w, WINDOW_HISTORY) = *field(p, WINDOW_HISTORY);
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LHISTORY) =
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                        .field(reovim_state::typed_refs::win::LHISTORY);
                 return;
             }
-            w = *field(w, crate::value::window::WIN_NEXT)
+            w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::NEXT)
+                .cast()
         }
     }
 }
@@ -50,15 +58,23 @@ unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
             let mut w = if tab == *crate::value::window::host::current_tab() {
                 *crate::value::window::host::first_win()
             } else {
-                *field(tab, crate::value::window::TAB_FIRST)
+                *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .field(reovim_state::typed_refs::tab::FIRST)
+                    .cast()
             };
             while !w.is_null() {
                 if properties::reovim_qf_is_window(w, s) != 0 {
-                    return *field(w, crate::value::window::WIN_BUFFER);
+                    return *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::BUFFER)
+                        .cast();
                 }
-                w = *field(w, crate::value::window::WIN_NEXT)
+                w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::NEXT)
+                    .cast()
             }
-            tab = *field(tab, crate::value::window::TAB_NEXT)
+            tab = *reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .field(reovim_state::typed_refs::tab::NEXT)
+                .cast()
         }
         ptr::null_mut()
     }
@@ -107,7 +123,11 @@ unsafe fn adjust(
         let mut s = *super::global();
         assert!(!s.is_null());
         let flag = if w.is_null() { 1 } else { 2 };
-        if *field::<i32>(b, BUFFER_ENTRY) & flag == 0 {
+        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::HAS_QF_ENTRY)
+            & flag
+            == 0
+        {
             return false;
         }
         if !w.is_null() {
@@ -124,7 +144,10 @@ unsafe fn adjust(
                 let mut e = l.first;
                 let mut n = 1;
                 while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
-                    if (*e).buffer == *field::<i32>(b, crate::value::window::BUF_NUMBER) {
+                    if (*e).buffer
+                        == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                            .field(reovim_state::typed_refs::buf::NUMBER)
+                    {
                         found = true;
                         if (*e).line >= first && (*e).line <= last {
                             if amount == i32::MAX {

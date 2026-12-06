@@ -223,10 +223,11 @@ unsafe fn normal_finish_command(s: *mut NormalState) {
             *crate::value::normal_mode::host::current_win(),
         );
         if (*s).toplevel
-            && load::<i32>(
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::normal_mode::host::current_win(),
-                crate::value::window::WIN_SCROLLBIND,
-            ) != 0
+            )
+            .read(reovim_state::typed_refs::win::SCROLLBIND)
+                != 0
         {
             crate::cursor::viewport::reovim_validate_cursor(
                 *crate::value::normal_mode::host::current_win(),
@@ -234,10 +235,11 @@ unsafe fn normal_finish_command(s: *mut NormalState) {
             scrollbind::do_check_scrollbind(true);
         }
         if (*s).toplevel
-            && load::<i32>(
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::normal_mode::host::current_win(),
-                crate::value::window::WIN_CURSORBIND,
-            ) != 0
+            )
+            .read(reovim_state::typed_refs::win::CURSORBIND)
+                != 0
         {
             crate::cursor::viewport::reovim_validate_cursor(
                 *crate::value::normal_mode::host::current_win(),
@@ -295,10 +297,11 @@ unsafe fn dispatch_command(s: *mut NormalState) -> bool {
         {
             return false;
         }
-        if load::<i32>(
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::normal_mode::host::current_win(),
-            crate::value::abi_types::WIN_RIGHTLEFT,
-        ) != 0
+        )
+        .read(reovim_state::typed_refs::win::RIGHTLEFT)
+            != 0
             && *crate::input::buffer::buffer_hf::key_typed()
             && *crate::input::buffer::buffer_hf::key_stuffed() == 0
             && (*crate::value::normal_mode::host::commands().add((*s).idx as usize)).flags & 0x80

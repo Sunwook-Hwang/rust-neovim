@@ -1,7 +1,5 @@
 //! Syntax-error preparation and initial color-column selection.
-use super::{
-    SYNTAX_ERROR, SYNTAX_SLOW, WINDOW_COLOR_COLUMNS, WINDOW_LINEBREAK, WINDOW_SYNTAX, field,
-};
+use super::{SYNTAX_ERROR, SYNTAX_SLOW, field};
 use crate::drawline::LineVars;
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
@@ -23,9 +21,12 @@ pub(super) unsafe fn reovim_winline_prepare(
     out: *mut State,
 ) {
     unsafe {
-        (*out).extra = *field::<i32>(w, WINDOW_LINEBREAK) != 0;
+        (*out).extra = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::LINEBREAK)
+            != 0;
         if crate::syntax::reovim_syntax_present(w) {
-            let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
+            let block = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::SYNTAX);
             if !*field::<bool>(block, SYNTAX_ERROR)
                 && !*field::<bool>(block, SYNTAX_SLOW)
                 && !foldtext
@@ -33,7 +34,8 @@ pub(super) unsafe fn reovim_winline_prepare(
                 let saved = *(&raw const globals::did_emsg).cast::<i32>();
                 *(&raw mut globals::did_emsg).cast::<i32>() = 0;
                 crate::syntax::reovim_syntax_start(w, (*line).line);
-                let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
+                let block = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::SYNTAX);
                 if *(&raw const globals::did_emsg).cast::<i32>() != 0 {
                     *field::<bool>(block, SYNTAX_ERROR) = true;
                 } else {
@@ -46,10 +48,15 @@ pub(super) unsafe fn reovim_winline_prepare(
             }
         }
         (*out).providers = crate::decoration::has_active_line_or_range_provider();
-        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::BUFFER);
         (*line).color_columns =
-            if (*field::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL)).is_null() {
-                *field::<*mut i32>(w, WINDOW_COLOR_COLUMNS)
+            if (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .field(reovim_state::typed_refs::buf::TERMINAL))
+            .is_null()
+            {
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::COLORCOLUMNS)
             } else {
                 ptr::null_mut()
             };

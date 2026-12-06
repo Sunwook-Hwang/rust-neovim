@@ -15,8 +15,6 @@ pub struct CharSize {
 }
 /// `offsetof(buf_T, b_ml.ml_line_count)`
 pub const BUF_LINES: usize = 8;
-/// `offsetof(win_T, w_virtcol)`
-pub const WIN_VIRTCOL: usize = 596;
 /// `offsetof(win_T, w_set_curswant)`
 pub(crate) const WIN_SET_CURSWANT: usize = 152;
 #[inline]
@@ -50,11 +48,6 @@ fn visual_ptr() -> *mut Position {
 const MAXCOL: i32 = 0x7fffffff;
 const W_CURSOR: usize = 136;
 const W_BUFFER: usize = 8;
-const W_VALID: usize = 540;
-const W_CURSWANT: usize = 148;
-const W_VIEW_WIDTH: usize = 504;
-const W_P_WRAP: usize = 1108;
-const W_LEFTCOL: usize = 384;
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -95,7 +88,9 @@ unsafe fn coladvance2(
         let mut col = 0i32;
         let mut head = 0;
         let more = one_more(w, wcol, crate::cursor::retired::get_ve_flags(w));
-        let b: *mut c_void = load(w, W_BUFFER);
+        let b: *mut c_void = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
         let line = crate::storage::memline::reovim_ml_get_buf(b, (*pos).line);
         let linelen = crate::storage::memline::reovim_ml_get_length(b, (*pos).line);
         let mut idx;
@@ -104,14 +99,22 @@ unsafe fn coladvance2(
             col = wcol;
             if (addspaces || finetune) && !*visual_active_ptr() {
                 let want = plines::reovim_linetabsize(w, (*pos).line) + i32::from(more);
-                *field::<i32>(w, W_CURSWANT) = if want > 0 { want - 1 } else { want };
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::CURSWANT) =
+                    if want > 0 { want - 1 } else { want };
             }
         } else {
-            let width = load::<i32>(w, W_VIEW_WIDTH) - viewport::reovim_win_col_off(w);
+            let width = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                - viewport::reovim_win_col_off(w);
             let mut csize = 0;
             if finetune
-                && load::<i32>(w, W_P_WRAP) != 0
-                && load::<i32>(w, W_VIEW_WIDTH) != 0
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::WRAP)
+                    != 0
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                    != 0
                 && wcol >= width
                 && width > 0
             {
@@ -195,7 +198,12 @@ unsafe fn coladvance2(
                 }
             } else {
                 let diff = wcol - col;
-                if diff > 0 && diff < MAXCOL - 2 * load::<i32>(w, W_VIEW_WIDTH) {
+                if diff > 0
+                    && diff
+                        < MAXCOL
+                            - 2 * reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                                .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                {
                     (*pos).extra = diff;
                 }
                 col += diff;
@@ -211,7 +219,8 @@ unsafe fn coladvance_force(wcol: i32, context: *mut c_void) -> i32 {
         let w = *current_win();
         let rc = coladvance2(w, cursor(w), true, false, wcol, context);
         if wcol == MAXCOL {
-            *field::<i32>(w, W_VALID) &= !4;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::VALID) &= !4;
         } else {
             viewport::reovim_set_valid_virtcol(w, wcol);
         }
@@ -231,9 +240,15 @@ unsafe fn coladvance(w: *mut c_void, wcol: i32, context: *mut c_void) -> i32 {
             context,
         );
         if wcol == MAXCOL || rc == 0 {
-            *field::<i32>(w, W_VALID) &= !4;
-        } else if *crate::storage::memline::reovim_ml_get_buf(load(w, W_BUFFER), (*p).line)
-            .add((*p).col as usize)
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::VALID) &= !4;
+        } else if *crate::storage::memline::reovim_ml_get_buf(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::BUFFER)
+                .cast(),
+            (*p).line,
+        )
+        .add((*p).col as usize)
             != b'\t'
         {
             viewport::reovim_set_valid_virtcol(*current_win(), wcol);
@@ -265,7 +280,8 @@ export!(reovim_get_cursor_rel_lnum,get_cursor_rel_lnum,(w:*mut c_void,line:i32) 
 unsafe fn check_cursor_lnum(w: *mut c_void) {
     unsafe {
         let p = cursor(w);
-        let count = load::<i32>(load(w, W_BUFFER), crate::cursor::BUF_LINES);
+        let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(load(w, W_BUFFER))
+            .read(reovim_state::typed_refs::buf::LINES);
         if (*p).line > count
             && !crate::fold::retired::entry_hasFolding(
                 w,
@@ -288,7 +304,9 @@ unsafe fn check_cursor_col(w: *mut c_void) {
         let oldcol = (*p).col;
         let oldadd = (*p).col.wrapping_add((*p).extra);
         let flags = crate::cursor::retired::get_ve_flags(w);
-        let b: *mut c_void = load(w, W_BUFFER);
+        let b: *mut c_void = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
         let len = crate::storage::memline::reovim_ml_get_length(b, (*p).line);
         if len == 0 {
             (*p).col = 0;
@@ -322,7 +340,8 @@ export!(reovim_check_cursor_col,check_cursor_col,(w:*mut c_void) -> ());
 unsafe fn check_visual_pos() {
     unsafe {
         let p = visual_ptr();
-        let count = load::<i32>(*current_buf(), crate::cursor::BUF_LINES);
+        let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*current_buf())
+            .read(reovim_state::typed_refs::buf::LINES);
         if (*p).line > count {
             (*p).line = count;
             (*p).col = 0;
@@ -340,26 +359,45 @@ export!(reovim_check_visual_pos,check_visual_pos,() -> ());
 unsafe fn set_leftcol(left: i32, context: *mut c_void) -> bool {
     unsafe {
         let w = *current_win();
-        if load::<i32>(w, W_LEFTCOL) == left {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::LEFTCOL)
+            == left
+        {
             return false;
         }
-        *field::<i32>(w, W_LEFTCOL) = left;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::LEFTCOL) = left;
         viewport::reovim_changed_cline_bef_curs(w);
-        let last =
-            i64::from(left + load::<i32>(w, W_VIEW_WIDTH) - viewport::reovim_win_col_off(w) - 1);
+        let last = i64::from(
+            left + reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                - viewport::reovim_win_col_off(w)
+                - 1,
+        );
         viewport::reovim_validate_virtcol(w);
         let mut moved = false;
         let siso = self::retired::get_sidescrolloff_value(w);
-        if load::<i32>(w, WIN_VIRTCOL) > (last - siso) as i32 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
+            > (last - siso) as i32
+        {
             moved = true;
             coladvance(w, (last - siso) as i32, context);
-        } else if i64::from(load::<i32>(w, WIN_VIRTCOL))
-            < i64::from(load::<i32>(w, W_LEFTCOL)) + siso
+        } else if i64::from(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::VIRTUAL_COLUMN),
+        ) < i64::from(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::LEFTCOL),
+        ) + siso
         {
             moved = true;
             coladvance(
                 w,
-                (i64::from(load::<i32>(w, W_LEFTCOL)) + siso) as i32,
+                (i64::from(
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::LEFTCOL),
+                ) + siso) as i32,
                 context,
             );
         }
@@ -368,15 +406,20 @@ unsafe fn set_leftcol(left: i32, context: *mut c_void) -> bool {
         if end > last as i32 {
             moved = true;
             coladvance(w, start - 1, context);
-        } else if start < load::<i32>(w, W_LEFTCOL) {
+        } else if start
+            < reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::LEFTCOL)
+        {
             moved = true;
             if coladvance(w, end + 1, context) == 0 {
-                *field::<i32>(w, W_LEFTCOL) = start;
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LEFTCOL) = start;
                 viewport::reovim_changed_cline_bef_curs(w);
             }
         }
         if moved {
-            *field::<i32>(w, WIN_SET_CURSWANT) = 1;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
         }
         crate::cursor::retired::redraw(w);
         moved
@@ -440,7 +483,10 @@ unsafe fn check_cursor(window: *mut c_void) {
 }
 unsafe fn check_pos(buffer: *mut c_void, position: *mut Position) {
     unsafe {
-        (*position).line = (*position).line.min(load(buffer, crate::cursor::BUF_LINES));
+        (*position).line = (*position).line.min(
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .read(reovim_state::typed_refs::buf::LINES),
+        );
         if (*position).col > 0 {
             (*position).col = (*position)
                 .col

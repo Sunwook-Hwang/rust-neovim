@@ -80,7 +80,9 @@ pub unsafe fn reovim_commands_array(buffer: *mut c_void, arena: *mut c_void) -> 
         let array: *mut crate::garray::GArray = if buffer.is_null() {
             &raw mut retired::ucmds
         } else {
-            field(buffer, retired::BUF_UCMDS)
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .field(reovim_state::typed_refs::buf::USER_COMMANDS)
+                .cast()
         };
         let mut result =
             retired::reovim_api_indirect_reovim_metadata_dictionary(arena, (*array).len as usize);
@@ -275,7 +277,9 @@ pub unsafe fn commands_count(buffer: *mut c_void) -> usize {
         let array: *mut crate::garray::GArray = if buffer.is_null() {
             &raw mut retired::ucmds
         } else {
-            field(buffer, retired::BUF_UCMDS)
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .field(reovim_state::typed_refs::buf::USER_COMMANDS)
+                .cast()
         };
         (*array).len as usize
     }
@@ -289,7 +293,9 @@ pub unsafe fn for_each_command(buffer: *mut c_void, mut f: impl FnMut(&CommandVi
         let array: *mut crate::garray::GArray = if buffer.is_null() {
             &raw mut retired::ucmds
         } else {
-            field(buffer, retired::BUF_UCMDS)
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .field(reovim_state::typed_refs::buf::USER_COMMANDS)
+                .cast()
         };
         let extra = retired::ATTRIBUTE_MASKS[4];
         let single = retired::ATTRIBUTE_MASKS[5];

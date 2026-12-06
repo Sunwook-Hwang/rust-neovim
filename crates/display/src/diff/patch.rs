@@ -123,7 +123,8 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             orig.0,
             ptr::null_mut(),
             1,
-            load(buf, crate::value::window::BUF_LINES),
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                .read(reovim_state::typed_refs::buf::LINES),
             ptr::null_mut::<c_void>(),
             false,
             false,
@@ -138,10 +139,11 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             error(6);
             return;
         }
-        let fname = load::<*const u8>(
+        let fname = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
-            crate::value::window::BUF_FNAME,
-        );
+        )
+        .read(reovim_state::typed_refs::buf::FNAME)
+        .cast_const();
         let name = (!fname.is_null()).then(|| [bytes(fname), b".new\0"].concat());
         if windows::open_patch(e, old, new.0)
             && let Some(mut name) = name

@@ -201,10 +201,10 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
             for name in [io.original.filename, io.new.filename, io.output.filename] {
                 xfree(name.cast());
             }
-            (*field::<Position>(
+            (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
-                crate::value::abi_types::W_VALID_CURSOR,
-            ))
+            )
+            .field(reovim_state::typed_refs::win::VALID_CURSOR))
             .line = 0;
         }
         if had_diffs || !(*h.first()).is_null() {

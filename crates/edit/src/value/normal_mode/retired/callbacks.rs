@@ -136,7 +136,9 @@ fn text(s: &[u8]) -> *const c_char {
 // `win_hl_attr()` from highlight.h.
 unsafe fn win_hl_attr(wp: *mut c_void, hlf: i32) -> i32 {
     unsafe {
-        let ns = *at::<*const i32>(wp, W_NS_HL_ATTR);
+        let ns = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+            .field(reovim_state::typed_refs::win::NS_HL_ATTR)
+            .cast::<*const i32>();
         let table = if !ns.is_null() && *(&raw const globals::ns_hl_fast).cast::<i32>() < 0 {
             ns
         } else {
@@ -176,12 +178,21 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn file_info(fullname
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn clear_syntax_and_redraw() {
     unsafe {
-        syn_stack_free_all((*at::<*mut c_void>(curwin(), W_S)).cast());
+        syn_stack_free_all(
+            (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+                .field(reovim_state::typed_refs::win::SYNTAX))
+            .cast(),
+        );
         // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
         let mut wp = *(&raw const globals::firstwin).cast::<*mut c_void>();
         while !wp.is_null() {
-            *at::<bool>(*at::<*mut c_void>(wp, W_S), SYN_SLOW) = false;
-            wp = *at::<*mut c_void>(wp, W_NEXT);
+            *at::<bool>(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+                    .field(reovim_state::typed_refs::win::SYNTAX),
+                SYN_SLOW,
+            ) = false;
+            wp = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+                .field(reovim_state::typed_refs::win::NEXT);
         }
         redraw_later(curwin(), UPD_CLEAR);
     }
@@ -308,7 +319,11 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn find_sent(
     unsafe { findsent(dir, count) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn modifiable() -> bool {
-    unsafe { *at::<i32>(curbuf(), B_P_MA) != 0 }
+    unsafe {
+        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
+            .field(reovim_state::typed_refs::buf::MODIFIABLE)
+            != 0
+    }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn emsg_modifiable() {
     unsafe {
@@ -339,7 +354,10 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jumplist(count: i3
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn changelist_error(count1: i32) {
     unsafe {
-        if *at::<i32>(curbuf(), B_CHANGELISTLEN) == 0 {
+        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
+            .field(reovim_state::typed_refs::buf::CHANGE_COUNT)
+            == 0
+        {
             crate::message::emsg(text(E_CHANGELIST_IS_EMPTY).cast());
         } else if count1 < 0 {
             crate::message::emsg(c"E662: At start of changelist".as_ptr().cast());
@@ -478,7 +496,12 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_all() -> bool {
     unsafe { crate::cursor::retired::get_ve_flags(curwin()) == VE_FLAG_ALL }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_changedtick_i() {
-    unsafe { *at::<i64>(curbuf(), B_LAST_CHANGEDTICK_I) = *at::<i64>(curbuf(), B_CHANGEDTICK) }
+    unsafe {
+        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
+            .field(reovim_state::typed_refs::buf::LAST_INSERT_TICK) =
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
+                .field(reovim_state::typed_refs::buf::CHANGEDTICK)
+    }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn move_to_fold_edge(first: bool) {
     unsafe {
@@ -507,7 +530,8 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn invalidate_cursorl
     unsafe {
         if win_cursorline_standout(curwin()) {
             // force redraw of cursorline
-            *at::<i32>(curwin(), W_VALID) &= !VALID_CROW;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+                .field(reovim_state::typed_refs::win::VALID) &= !VALID_CROW;
         }
     }
 }
@@ -592,7 +616,12 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn beep_esc() {
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn can_insert() -> bool {
     unsafe {
-        *at::<i32>(curbuf(), B_P_MA) != 0 || !(*at::<*mut c_void>(curbuf(), B_TERMINAL)).is_null()
+        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
+            .field(reovim_state::typed_refs::buf::MODIFIABLE)
+            != 0
+            || !(*reovim_state::typed_refs::BufferRef::from_raw_unchecked(curbuf())
+                .field(reovim_state::typed_refs::buf::TERMINAL))
+            .is_null()
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_block() -> bool {
@@ -601,7 +630,11 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_block() -> bool
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_virtcol() {
     unsafe {
         validate_virtcol(curwin());
-        coladvance(curwin(), *at::<i32>(curwin(), W_VIRTCOL));
+        coladvance(
+            curwin(),
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+                .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN),
+        );
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn visual_start_redraw() {
@@ -613,10 +646,15 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn visual_start_redra
         }
         // Only need to redraw this line, unless still need to redraw an old
         // Visual area (when 'lazyredraw' is set).
-        if *at::<i32>(curwin(), W_REDR_TYPE) < UPD_INVERTED {
+        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+            .field(reovim_state::typed_refs::win::REDRAW_TYPE)
+            < UPD_INVERTED
+        {
             let lnum = (*at::<Pos>(curwin(), 136_usize)).line;
-            *at::<i32>(curwin(), W_OLD_CURSOR_LNUM) = lnum;
-            *at::<i32>(curwin(), W_OLD_VISUAL_LNUM) = lnum;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+                .field(reovim_state::typed_refs::win::OLD_CURSOR_LNUM) = lnum;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(curwin())
+                .field(reovim_state::typed_refs::win::OLD_VISUAL_LNUM) = lnum;
         }
         redraw_curbuf_later(UPD_VALID);
     }

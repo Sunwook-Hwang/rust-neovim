@@ -45,9 +45,11 @@ static mut CACHE: Cache = Cache {
 
 unsafe fn tick(buf: *mut c_void) -> i64 {
     unsafe {
-        (*field::<Value>(buf, crate::value::window::BUFFER_TICK_VALUE))
-            .data
-            .number
+        (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+            .field(reovim_state::typed_refs::buf::TICK_VALUE)
+            .cast::<Value>())
+        .data
+        .number
     }
 }
 
@@ -75,10 +77,11 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
         if !cached
             || line != (*c).line
             || tick(*crate::value::window::host::current_buf()) != (*c).tick
-            || load::<i32>(
+            || reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
-                crate::value::window::BUF_NUMBER,
-            ) != (*c).buffer
+            )
+            .read(reovim_state::typed_refs::buf::NUMBER)
+                != (*c).buffer
             || *tabs.flags != (*c).flags
         {
             let mut status = 0;
@@ -112,10 +115,10 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
             if cached {
                 (*c).line = line;
                 (*c).tick = tick(*crate::value::window::host::current_buf());
-                (*c).buffer = load(
+                (*c).buffer = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::value::window::host::current_buf(),
-                    crate::value::window::BUF_NUMBER,
-                );
+                )
+                .read(reovim_state::typed_refs::buf::NUMBER);
                 (*c).flags = *tabs.flags;
             }
         }

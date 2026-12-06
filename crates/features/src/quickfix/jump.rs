@@ -40,20 +40,27 @@ unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
             open::reovim_qf_open_find_help()
         };
         if !p.is_null()
-            && *field::<i32>(*field(p, crate::value::window::WIN_BUFFER), BUFFER_WINDOWS) > 0
+            && *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field(
+                p,
+                crate::value::window::WIN_BUFFER,
+            ))
+            .field(reovim_state::typed_refs::buf::WINDOWS)
+                > 0
         {
             window::reovim_win_enter_ext(p, 1 | 8 | 16);
         } else {
             let mut flags = 0x20;
             if *crate::value::window::host::split_modifiers() == 0
-                && *field::<i32>(
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_WIDTH,
-                ) != *crate::value::window::host::columns()
-                && *field::<i32>(
+                )
+                .field(reovim_state::typed_refs::win::WIDTH)
+                    != *crate::value::window::host::columns()
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_WIDTH,
-                ) < 80
+                )
+                .field(reovim_state::typed_refs::win::WIDTH)
+                    < 80
             {
                 flags |= 8;
             }
@@ -64,10 +71,12 @@ unsafe fn help_window(s: *mut Stack, new: bool, opened: *mut bool) -> i32 {
                 return 0;
             }
             *opened = true;
-            if i64::from(*field::<i32>(
-                *crate::value::window::host::current_win(),
-                crate::value::window::WIN_HEIGHT,
-            )) < *retired::p_hh_ptr()
+            if i64::from(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                    *crate::value::window::host::current_win(),
+                )
+                .field(reovim_state::typed_refs::win::HEIGHT),
+            ) < *retired::p_hh_ptr()
             {
                 window::reovim_win_setheight_win(
                     *retired::p_hh_ptr() as i32,
@@ -155,10 +164,10 @@ unsafe fn goto_line(line: i32, column: i32, visual: i8, pattern: *mut u8) {
                     ))
                     .col = column - 1;
                 }
-                *field::<i32>(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_SET_CURSWANT,
-                ) = 1;
+                )
+                .field(reovim_state::typed_refs::win::SET_CURSWANT) = 1;
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
                     *crate::value::window::host::current_win(),
                 );
@@ -229,10 +238,10 @@ unsafe fn edit_buffer(
                 1,
                 1 + 2,
                 if previous
-                    == *field::<i32>(
+                    == *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                         *crate::value::window::host::current_win(),
-                        crate::value::window::WIN_HANDLE,
                     )
+                    .field(reovim_state::typed_refs::win::HANDLE)
                 {
                     *crate::value::window::host::current_win()
                 } else {
@@ -242,14 +251,16 @@ unsafe fn edit_buffer(
         } else {
             let number = (*e).buffer;
             if force == 0
-                && *field::<i32>(
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_FIXBUF,
-                ) != 0
-                && *field::<i32>(
+                )
+                .field(reovim_state::typed_refs::win::FIXBUF)
+                    != 0
+                && *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *crate::value::window::host::current_buf(),
-                    crate::value::window::BUF_NUMBER,
-                ) != number
+                )
+                .field(reovim_state::typed_refs::buf::NUMBER)
+                    != number
             {
                 if (*s).kind == 1 {
                     jump_error(3);
@@ -257,23 +268,32 @@ unsafe fn edit_buffer(
                 }
                 let p = *crate::value::window::host::prev_win();
                 if window::reovim_tabpage_win_valid(*crate::value::window::host::current_tab(), p)
-                    && *field::<i32>(p, crate::value::window::WIN_FIXBUF) == 0
-                    && !open::is_type(*field(p, crate::value::window::WIN_BUFFER), 2)
+                    && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                        .field(reovim_state::typed_refs::win::FIXBUF)
+                        == 0
+                    && !open::is_type(
+                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(p)
+                            .field(reovim_state::typed_refs::win::BUFFER)
+                            .cast(),
+                        2,
+                    )
                 {
                     window::reovim_win_goto(p);
                 }
-                if *field::<i32>(
+                if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_FIXBUF,
-                ) != 0
+                )
+                .field(reovim_state::typed_refs::win::FIXBUF)
+                    != 0
                 {
                     if window::reovim_win_split(0, 0) == 1 {
                         *opened = true;
                     }
-                    if *field::<i32>(
+                    if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                         *crate::value::window::host::current_win(),
-                        crate::value::window::WIN_FIXBUF,
-                    ) != 0
+                    )
+                    .field(reovim_state::typed_refs::win::FIXBUF)
+                        != 0
                     {
                         jump_error(3);
                         result = 0;
@@ -354,10 +374,11 @@ unsafe fn open_window(s: *mut Stack, e: *mut Entry, new: bool, opened: *mut bool
         let kind = (*l).kind;
         if (*e).kind == 1
             && (!open::is_type(
-                *field(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_BUFFER,
-                ),
+                )
+                .field(reovim_state::typed_refs::win::BUFFER)
+                .cast(),
                 0,
             ) || *crate::value::window::host::tab_modifier() != 0)
             && help_window(s, new, opened) == 0
@@ -409,10 +430,10 @@ unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, n
             (*l).index = index;
             (*l).current = e;
             let print = !buffer::reovim_qf_buffer_position(s, old_index);
-            let previous = *field::<i32>(
+            let previous = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
-                crate::value::window::WIN_HANDLE,
-            );
+            )
+            .field(reovim_state::typed_refs::win::HANDLE);
             let mut opened = false;
             let result = open_window(s, e, new, &mut opened);
             if result == 0 {

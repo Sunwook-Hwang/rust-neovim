@@ -38,10 +38,12 @@ pub(super) unsafe fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h
 
 pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, _h: &Host) {
     unsafe {
-        (*result).data.number = i64::from(load::<i32>(
-            *crate::value::window::host::current_win(),
-            crate::value::window::WIN_ARG_INDEX,
-        ));
+        (*result).data.number = i64::from(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(
+                *crate::value::window::host::current_win(),
+            )
+            .read(reovim_state::typed_refs::win::ARG_INDEX),
+        );
     }
 }
 

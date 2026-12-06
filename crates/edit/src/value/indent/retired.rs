@@ -83,45 +83,23 @@ const UPD_NOT_VALID: i32 = 40;
 const FO_Q_COMS: i32 = b'q' as i32;
 
 // `win_T`, `buf_T`, `oparg_T` and `exarg_T` field offsets of the original initializers.
-pub(super) const W_BUFFER: usize = 8;
 pub(crate) const W_CURSOR: usize = 136;
-pub(super) const W_CURSWANT: usize = 148;
-pub(super) const W_SET_CURSWANT: usize = 152;
 pub(super) const W_LCS_TAB: usize = 220;
-pub(super) const W_VIEW_WIDTH: usize = 504;
-pub(super) const W_VIRTCOL: usize = 596;
 pub(super) const W_P_BRIOPT: usize = 816;
-pub(super) const W_P_LIST: usize = 948;
-pub(super) const W_BRIOPT_MIN: usize = 4100;
-pub(super) const W_BRIOPT_SHIFT: usize = 4104;
-pub(super) const W_BRIOPT_SBR: usize = 4108;
-pub(super) const W_BRIOPT_LIST: usize = 4112;
-pub(super) const W_BRIOPT_VCOL: usize = 4116;
-pub(super) const B_FNUM: usize = 0;
 pub(crate) const B_ML_LINE_COUNT: usize = 8;
 pub(super) const B_ML_LINE_PTR: usize = 56;
 /// `changedtick_di.di_tv.vval.v_number`, read by the inline `buf_get_changedtick()`.
 const B_CHANGEDTICK: usize = 224;
-pub(super) const B_OP_START: usize = 7704;
-pub(super) const B_OP_END: usize = 7728;
 /// `b_p_script_ctx[kBufOptIndentexpr]`.
 pub(super) const B_P_SCRIPT_CTX_INDENTEXPR: usize = 9024;
 pub(crate) use crate::value::abi_types::B_P_AI;
-pub(crate) const B_P_CIN: usize = 10184;
-pub(super) const B_P_ET: usize = 10388;
-pub(super) const B_P_FLP: usize = 10432;
-pub(crate) const B_P_INDE: usize = 10488;
 pub(crate) use crate::value::abi_types::B_P_LISP;
 pub(crate) const B_P_LOP: usize = 10552;
 const B_P_MA: usize = 10584;
 pub(crate) use crate::value::abi_types::B_P_PI;
-pub(crate) const B_P_SW: usize = 10624;
-pub(crate) const B_P_SI: usize = 10640;
-pub(crate) const B_P_STS: usize = 10648;
 pub(crate) use crate::value::abi_types::B_P_TS;
 pub(crate) use crate::value::abi_types::B_P_VTS_ARRAY;
 pub(super) const B_P_LW: usize = 10944;
-pub(crate) const B_IND_HASH_COMMENT: usize = 11080;
 pub(super) const OP_START: usize = 20;
 pub(super) const OP_END: usize = 32;
 pub(super) const OP_LINE_COUNT: usize = 56;

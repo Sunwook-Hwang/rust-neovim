@@ -67,7 +67,10 @@ unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
         let _tabs = diff_tabs();
         let old = *crate::value::window::host::current_win();
         *crate::value::window::host::current_win() = win;
-        *crate::value::window::host::current_buf() = load(win, crate::value::window::WIN_BUFFER);
+        *crate::value::window::host::current_buf() =
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::BUFFER)
+                .cast();
         *field::<i32>(*crate::value::window::host::current_buf(), h.lock) += 1;
         options::reovim_set_option_value_give_err(
             h.diff_option,
@@ -81,7 +84,10 @@ unsafe extern "C" fn reovim_set_diff_option(win: *mut c_void, enable: bool) {
         );
         *field::<i32>(*crate::value::window::host::current_buf(), h.lock) -= 1;
         *crate::value::window::host::current_win() = old;
-        *crate::value::window::host::current_buf() = load(old, crate::value::window::WIN_BUFFER);
+        *crate::value::window::host::current_buf() =
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(old)
+                .read(reovim_state::typed_refs::win::BUFFER)
+                .cast();
     }
 }
 
@@ -121,19 +127,32 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
             (crate::value::window::WIN_SCROLLBIND, h.scroll),
             (crate::value::window::WIN_CURSORBIND, h.cursor),
         ] {
-            if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
+            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::DIFF)
+                == 0
+            {
                 *field::<i32>(win, saved) = load(win, current);
             }
             *field::<i32>(win, current) = 1;
         }
         if *tabs.flags & FOLLOW_WRAP == 0 {
-            if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
-                *field::<i32>(win, h.wrap) = load(win, crate::value::window::WIN_WRAP);
+            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::DIFF)
+                == 0
+            {
+                *field::<i32>(win, h.wrap) =
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::WRAP);
             }
-            *field::<i32>(win, crate::value::window::WIN_WRAP) = 0;
-            *field::<i32>(win, crate::value::window::WIN_SKIPCOL) = 0;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .field(reovim_state::typed_refs::win::WRAP) = 0;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .field(reovim_state::typed_refs::win::SKIPCOL) = 0;
         }
-        if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::DIFF)
+            == 0
+        {
             remember_text(win, crate::fold::host::method(), h.method);
         }
         let diff = OptionString {
@@ -152,25 +171,39 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
             win,
         );
 
-        if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::DIFF)
+            == 0
+        {
             *field::<i32>(win, h.enabled) = load(win, crate::fold::host::enabled());
-            *field::<i64>(win, h.level) = load(win, crate::value::window::WINDOW_FOLDLEVEL);
+            *field::<i64>(win, h.level) =
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::FOLDLEVEL);
             remember_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column);
         }
-        let column = field::<*mut u8>(win, crate::value::window::WIN_FOLDCOLUMN);
+        let column = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .field(reovim_state::typed_refs::win::FOLDCOLUMN);
         release(*column);
         let diff_foldcolumn =
             *(&raw const crate::startup::globals_retired::diff_foldcolumn).cast::<i32>();
         debug_assert!((0..=9).contains(&diff_foldcolumn));
         *column = copy_text([b'0' + diff_foldcolumn as u8, 0].as_ptr());
         *field::<i32>(win, crate::fold::host::enabled()) = 1;
-        *field::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) = 0;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .field(reovim_state::typed_refs::win::FOLDLEVEL) = 0;
         fold::reovim_fold_update_all(win);
         crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
         horizontal_scroll(true);
         *field::<i32>(win, h.saved) = 1;
         reovim_set_diff_option(win, true);
-        if add_buffer && !reovim_diff_buf_add(load(win, crate::value::window::WIN_BUFFER), tabs) {
+        if add_buffer
+            && !reovim_diff_buf_add(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    .cast(),
+                tabs,
+            )
+        {
             ((*diff_update_host().files).error)(4);
         }
         reovim_upcall_l6s_redraw_later(win, 40);
@@ -196,16 +229,24 @@ unsafe fn restore_options(win: *mut c_void) {
             }
         }
         if *tabs.flags & FOLLOW_WRAP == 0
-            && load::<i32>(win, crate::value::window::WIN_WRAP) == 0
+            && reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::WRAP)
+                == 0
             && load::<i32>(win, h.wrap) != 0
         {
-            *field::<i32>(win, crate::value::window::WIN_WRAP) = 1;
-            *field::<i32>(win, crate::value::window::WIN_LEFTCOL) = 0;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .field(reovim_state::typed_refs::win::WRAP) = 1;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .field(reovim_state::typed_refs::win::LEFTCOL) = 0;
         }
         restore_text(win, crate::fold::host::method(), h.method, c"manual");
         restore_text(win, crate::value::window::WIN_FOLDCOLUMN, h.column, c"0");
-        if load::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) == 0 {
-            *field::<i64>(win, crate::value::window::WINDOW_FOLDLEVEL) = load(win, h.level);
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::FOLDLEVEL)
+            == 0
+        {
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .field(reovim_state::typed_refs::win::FOLDLEVEL) = load(win, h.level);
         }
         if load::<i32>(win, crate::fold::host::enabled()) != 0 {
             *field::<i32>(win, crate::fold::host::enabled()) =
@@ -226,7 +267,9 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
         let mut win = *crate::value::window::host::first_win();
         while !win.is_null() {
             if if force {
-                load::<i32>(win, crate::value::window::WIN_DIFF) != 0
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::DIFF)
+                    != 0
             } else {
                 win == *crate::value::window::host::current_win()
             } {
@@ -234,14 +277,19 @@ pub(super) unsafe fn reovim_ex_diffoff(force: bool) {
                 if load::<i32>(win, diff_window_host().saved) != 0 {
                     restore_options(win);
                 }
-                *field::<i32>(win, crate::value::window::WIN_TOPFILL) = 0;
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .field(reovim_state::typed_refs::win::TOPFILL) = 0;
                 crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(win);
                 if !reovim_diff_buf_adjust(win, tabs) {
                     ((*diff_update_host().files).error)(4);
                 }
             }
-            any |= load::<i32>(win, crate::value::window::WIN_DIFF) != 0;
-            win = load(win, crate::value::window::WIN_NEXT);
+            any |= reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::DIFF)
+                != 0;
+            win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::NEXT)
+                .cast();
         }
         if force {
             reovim_diff_buf_clear(tabs);
@@ -284,10 +332,10 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
             return;
         }
         (*e).cmdidx = diff_window_host().split_command;
-        *field::<i32>(
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
-            crate::value::window::WIN_DIFF,
-        ) = 1;
+        )
+        .field(reovim_state::typed_refs::win::DIFF) = 1;
         crate::upcalls_l4_eval::reovim_upcall_l4e_do_exedit(e, old);
         if *crate::value::window::host::current_win() == old {
             return;
@@ -309,7 +357,11 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
             }
         }
         let current = *crate::value::window::host::current_win();
-        window::reovim_scroll_to_fraction(current, load(current, crate::value::window::WIN_HEIGHT));
+        window::reovim_scroll_to_fraction(
+            current,
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(current)
+                .read(reovim_state::typed_refs::win::HEIGHT),
+        );
     }
 }
 

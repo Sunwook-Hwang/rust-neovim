@@ -1075,10 +1075,12 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
         let g = field::<Grid>(w, o[1]);
         let rows = *field::<i32>(w, o[2]);
         let cols = *field::<i32>(w, o[3]);
-        let floating = *field::<bool>(w, crate::value::window::WIN_FLOATING);
+        let floating = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::FLOATING);
         let want = crate::ui::reovim_ui_has(6) || floating;
         let has = !(*g).chars.is_null();
-        let height = *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT);
+        let height = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::VIEW_HEIGHT);
         if height > *field::<i32>(w, o[4]) {
             *field::<i32>(w, o[5]) = 0;
             let lines = field::<*mut c_void>(w, o[6]);
@@ -1108,8 +1110,12 @@ unsafe fn win_grid_alloc(w: *mut c_void, h: &GridCtl) {
             (*v).col = *field::<i32>(w, o[10]);
         } else {
             (*v).target = h.default();
-            (*v).row = *field::<i32>(w, crate::value::window::WIN_ROW) + *field::<i32>(w, o[9]);
-            (*v).col = *field::<i32>(w, crate::value::window::WIN_COL) + *field::<i32>(w, o[10]);
+            (*v).row = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::ROW)
+                + *field::<i32>(w, o[9]);
+            (*v).col = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::COL)
+                + *field::<i32>(w, o[10]);
         }
         if (*h.resizing() || resized) && want {
             crate::ui::retired::ui_call_grid_resize(
@@ -1128,7 +1134,8 @@ pub(crate) unsafe fn get_win_by_grid_handle(handle: i32, _h: &GridCtl) -> *mut c
             if (*field::<Grid>(w, WIN_OFFSETS[1])).handle == handle {
                 return w;
             }
-            w = *field::<*mut c_void>(w, crate::value::window::WIN_NEXT);
+            w = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::NEXT);
         }
         ptr::null_mut()
     }

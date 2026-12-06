@@ -15,7 +15,6 @@ const IDS: [i32; 18] = [
     65, 68, 51, 233, 236, 218, 55, 69, 49, 221, 237, 217, 64, 70, 50, 232, 238, 216,
 ];
 pub(super) const EVENTS: [i32; 2] = [90, 89];
-pub(super) const BUFFER_ENCODING: usize = 10560;
 const ERRORFILE_OPTION: i32 = 86;
 unsafe fn intake_error(code: i32) {
     let msg = match code {
@@ -123,7 +122,10 @@ unsafe fn file(e: *mut Exarg) {
                 0,
             );
         }
-        let local = *field::<*mut u8>(*crate::value::window::host::current_buf(), BUFFER_ENCODING);
+        let local = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::window::host::current_buf(),
+        )
+        .field(reovim_state::typed_refs::buf::ENCODING);
         let encoding = if *local != 0 {
             local
         } else {
@@ -218,7 +220,8 @@ unsafe fn buffer(e: *mut Exarg) {
             return;
         }
         let mut title = command::reovim_qf_command_title(*(*e).cmdlinep);
-        let short = *field::<*mut u8>(b, render::BUFFER_SHORT_NAME);
+        let short = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::SFNAME);
         if !short.is_null() {
             let io = retired::iobuff_ptr();
             snprintf(

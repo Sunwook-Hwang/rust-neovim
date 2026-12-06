@@ -60,14 +60,10 @@ pub(super) const FM_BACKWARD: i32 = 0x01;
 
 // `win_T`, `buf_T` and `typval_T` field offsets of the original initializer.
 pub(super) const W_CURSOR: usize = 136;
-pub(super) const B_ML_LINE_COUNT: usize = 8;
-pub(super) const B_P_CIN: usize = 10184;
 pub(super) const B_P_CINO: usize = 10192;
 pub(super) const B_P_CINK: usize = 10200;
 pub(super) const B_P_CINW: usize = 10208;
 pub(super) const B_P_CINSD: usize = 10216;
-pub(super) const B_P_COM: usize = 10224;
-pub(super) const B_P_INDE: usize = 10488;
 pub(super) const B_P_INDK: usize = 10504;
 pub(super) const B_IND_LEVEL: usize = 10952;
 pub(super) const B_IND_OPEN_IMAG: usize = 10956;

@@ -17,7 +17,8 @@ unsafe fn indent_level(info: *mut FoldLine) {
     unsafe {
         let line = (*info).line + (*info).offset;
         let window = (*info).window;
-        let buffer = *field::<*mut c_void>(window, W_BUFFER);
+        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .field(reovim_state::typed_refs::win::BUFFER);
         let mut text = retired::ml_get_buf(buffer, line);
         while *text == b' ' || *text == b'\t' {
             text = text.add(1);
@@ -25,7 +26,11 @@ unsafe fn indent_level(info: *mut FoldLine) {
         if *text == 0
             || !retired::vim_strchr(*field(window, retired::W_P_FDI), i32::from(*text)).is_null()
         {
-            (*info).level = if line == 1 || line == *field::<i32>(buffer, B_ML_LINE_COUNT) {
+            (*info).level = if line == 1
+                || line
+                    == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                        .field(reovim_state::typed_refs::buf::LINES)
+            {
                 0
             } else {
                 -1
@@ -33,9 +38,11 @@ unsafe fn indent_level(info: *mut FoldLine) {
         } else {
             (*info).level = retired::get_indent_buf(buffer, line) / retired::get_sw_value(buffer);
         }
-        (*info).level = (*info)
-            .level
-            .min((*field::<i64>(window, retired::W_P_FDN)).max(0) as i32);
+        (*info).level = (*info).level.min(
+            (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .field(reovim_state::typed_refs::win::FOLDNESTMAX))
+            .max(0) as i32,
+        );
     }
 }
 unsafe fn expr_level(info: *mut FoldLine) {
@@ -45,7 +52,9 @@ unsafe fn expr_level(info: *mut FoldLine) {
         let current = super::host::current().cast_mut();
         *current = (*info).window;
         *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
-            *field((*info).window, W_BUFFER);
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked((*info).window)
+                .field(reovim_state::typed_refs::win::BUFFER)
+                .cast();
         retired::reovim_fold_native_set_number(retired::VV_LNUM, i64::from(line));
         (*info).start = 0;
         (*info).previous_end = (*info).end;
@@ -98,17 +107,19 @@ unsafe fn expr_level(info: *mut FoldLine) {
                 (*info).next_level = 0;
             }
             if line
-                == *field::<i32>(
+                == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-                    B_ML_LINE_COUNT,
                 )
+                .field(reovim_state::typed_refs::buf::LINES)
             {
                 (*info).next_level = 0;
             }
         }
         *current = previous;
         *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
-            *field(*current, W_BUFFER);
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current)
+                .field(reovim_state::typed_refs::win::BUFFER)
+                .cast();
     }
 }
 unsafe fn syntax_level(info: *mut FoldLine) {
@@ -117,10 +128,11 @@ unsafe fn syntax_level(info: *mut FoldLine) {
         (*info).level = retired::syn_get_foldlevel((*info).window, line);
         (*info).start = 0;
         if line
-            < *field::<i32>(
-                *field::<*mut c_void>((*info).window, W_BUFFER),
-                B_ML_LINE_COUNT,
-            )
+            < *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+                (*info).window,
+                W_BUFFER,
+            ))
+            .field(reovim_state::typed_refs::buf::LINES)
         {
             let next = retired::syn_get_foldlevel((*info).window, line + 1);
             if next > (*info).level {
@@ -177,8 +189,12 @@ unsafe fn recurse(
         let mut nested_start = start_line;
         let first_line = (*info).line;
         let mut finish = false;
-        let line_count = *field::<i32>(*field::<*mut c_void>(window, W_BUFFER), B_ML_LINE_COUNT)
-            - (*info).offset;
+        let line_count =
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+                window, W_BUFFER,
+            ))
+            .field(reovim_state::typed_refs::buf::LINES)
+                - (*info).offset;
         (*info).saved_line = (*info).line;
         while !*interrupted {
             retired::line_breakcheck();
@@ -319,12 +335,14 @@ unsafe fn recurse(
                         (*fold).top = first_line;
                         (*fold).len = bottom - first_line + 1;
                         if outer_flags == OPEN {
-                            *field::<bool>(window, W_FOLD_MANUAL) = true;
+                            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                .field(reovim_state::typed_refs::win::FOLD_MANUAL) = true;
                             (*fold).flags = OPEN;
                         } else if index <= 0 {
                             (*fold).flags = outer_flags;
                             if outer_flags != LEVEL {
-                                *field::<bool>(window, W_FOLD_MANUAL) = true;
+                                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                                    .field(reovim_state::typed_refs::win::FOLD_MANUAL) = true;
                             }
                         } else {
                             (*fold).flags = (*fold.sub(1)).flags;
@@ -453,12 +471,21 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         if retired::invalid_top != 0 {
             return;
         }
-        let buffer = *field::<*mut c_void>(window, W_BUFFER);
-        if *field::<bool>(window, W_FOLDINVALID) {
+        let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .field(reovim_state::typed_refs::win::BUFFER);
+        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+            .field(reovim_state::typed_refs::win::FOLDINVALID)
+        {
             top = 1;
-            bottom = *field::<i32>(buffer, B_ML_LINE_COUNT);
-            *field::<bool>(window, W_FOLDINVALID) = false;
-            small_maybe(field(window, W_FOLDS));
+            bottom = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                .field(reovim_state::typed_refs::buf::LINES);
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .field(reovim_state::typed_refs::win::FOLDINVALID) = false;
+            small_maybe(
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .field(reovim_state::typed_refs::win::FOLDS)
+                    .cast(),
+            );
         }
         if method(window, 0, b'd') {
             let diff_context =
@@ -470,10 +497,12 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             };
             bottom += diff_context;
         }
-        top = top.min(*field::<i32>(
-            *field::<*mut c_void>(window, W_BUFFER),
-            B_ML_LINE_COUNT,
-        ));
+        top = top.min(
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+                window, W_BUFFER,
+            ))
+            .field(reovim_state::typed_refs::buf::LINES),
+        );
         *super::host::changed() = false;
         let mut info = FoldLine {
             window,
@@ -533,7 +562,9 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             }
         }
         if matches!(getter, Getter::Syntax) {
-            let mut array = field::<GArray>(window, W_FOLDS);
+            let mut array = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .field(reovim_state::typed_refs::win::FOLDS)
+                .cast::<GArray>();
             let mut fold = ptr::null_mut::<Fold>();
             let mut depth = 0;
             let mut start = 0;
@@ -554,19 +585,30 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
         let mut start = info.line;
         let mut end = bottom;
         if start > end
-            && end < *field::<i32>(*field::<*mut c_void>(window, W_BUFFER), B_ML_LINE_COUNT)
+            && end
+                < *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+                    window, W_BUFFER,
+                ))
+                .field(reovim_state::typed_refs::buf::LINES)
         {
             end = start;
         }
         while !*super::host::interrupted() {
-            if info.line > *field::<i32>(*field::<*mut c_void>(window, W_BUFFER), B_ML_LINE_COUNT) {
+            if info.line
+                > *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+                    window, W_BUFFER,
+                ))
+                .field(reovim_state::typed_refs::buf::LINES)
+            {
                 break;
             }
             if info.line > end {
                 if !getter.extends() {
                     break;
                 }
-                let array = field::<GArray>(window, W_FOLDS);
+                let array = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                    .field(reovim_state::typed_refs::win::FOLDS)
+                    .cast::<GArray>();
                 let mut fold = ptr::null_mut();
                 if (start <= end
                     && find(array, end, &mut fold)
@@ -587,7 +629,9 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 retired::invalid_top = info.line;
                 retired::invalid_bot = end;
                 end = recurse(
-                    field(window, W_FOLDS),
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                        .field(reovim_state::typed_refs::win::FOLDS)
+                        .cast(),
                     1,
                     start,
                     &mut info,
@@ -598,7 +642,10 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 start = info.line;
             } else {
                 if info.line
-                    == *field::<i32>(*field::<*mut c_void>(window, W_BUFFER), B_ML_LINE_COUNT)
+                    == *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                        *field::<*mut c_void>(window, W_BUFFER),
+                    )
+                    .field(reovim_state::typed_refs::buf::LINES)
                 {
                     break;
                 }
@@ -607,8 +654,18 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
                 get_level(getter, &mut info);
             }
         }
-        remove(field(window, W_FOLDS), start, end);
-        if *super::host::changed() && *field::<i32>(window, W_P_FEN) != 0 {
+        remove(
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .field(reovim_state::typed_refs::win::FOLDS)
+                .cast(),
+            start,
+            end,
+        );
+        if *super::host::changed()
+            && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
+                .field(reovim_state::typed_refs::win::FOLDENABLE)
+                != 0
+        {
             super::retired::changed_window_setting(window);
         }
         if end != bottom {

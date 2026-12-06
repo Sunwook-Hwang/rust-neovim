@@ -7,7 +7,6 @@ const IDS: [i32; 32] = [
     91, 257, 59, 243, 104, 261, 67, 235, 62, 228, 66, 234, 101, 259, 44, 211, 86, 252, 102, 260,
     45, 212, 48, 57, 56, 52, 214, 223, 222, 219, 85, 251,
 ];
-const BUFFER_FLAGS: usize = 10168;
 unsafe fn navigation_error(code: i32) {
     let msg = match code {
         0 => c"E42: No Errors",
@@ -196,7 +195,13 @@ unsafe fn nearby(e: *mut Exarg) {
             return;
         }
         let flags = if command_in(&*e, 22..26) { 1 } else { 2 };
-        if *field::<i32>(*crate::value::window::host::current_buf(), BUFFER_FLAGS) & flags == 0 {
+        if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::window::host::current_buf(),
+        )
+        .field(reovim_state::typed_refs::buf::HAS_QF_ENTRY)
+            & flags
+            == 0
+        {
             navigation_error(0);
             return;
         }
@@ -221,10 +226,10 @@ unsafe fn nearby(e: *mut Exarg) {
         p.col += 1;
         let index = adjacent::reovim_qf_adjacent(
             l,
-            *field::<i32>(
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
-                crate::value::window::BUF_NUMBER,
-            ),
+            )
+            .field(reovim_state::typed_refs::buf::NUMBER),
             &mut p,
             if (*e).addr_count > 0 { (*e).line2 } else { 0 },
             direction,

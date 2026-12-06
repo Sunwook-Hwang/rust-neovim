@@ -45,7 +45,9 @@ unsafe fn find_ident_at_pos(
     flags: i32,
 ) -> usize {
     unsafe {
-        let buffer = load(win, crate::value::window::WIN_BUFFER);
+        let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BUFFER)
+            .cast();
         let line = crate::storage::memline::reovim_ml_get_buf(buffer, lnum);
         // 'iskeyword' always comes from the current buffer, even for another window.
         let chartab = field::<u64>(*crate::value::normal_mode::host::current_buf(), 5592_usize);
@@ -523,10 +525,11 @@ pub(super) unsafe fn nv_ident(cap: *mut Command) {
             skip = offset;
         } else if key == i32::from(b']') {
             command.extend_from_slice(b"tselect ");
-        } else if load::<bool>(
+        } else if reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::normal_mode::host::current_buf(),
-            crate::value::window::BUFFER_HELP,
-        ) {
+        )
+        .read(reovim_state::typed_refs::buf::HELP)
+        {
             command.extend_from_slice(b"help! ");
         } else if g {
             command.extend_from_slice(b"tjump ");

@@ -36,10 +36,11 @@ struct State {
 
 unsafe fn starting_window() -> *mut c_void {
     unsafe {
-        if load::<bool>(
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::last_win(),
-            crate::value::window::WIN_FLOATING,
-        ) {
+        )
+        .read(reovim_state::typed_refs::win::FLOATING)
+        {
             *crate::value::window::host::last_win()
         } else {
             *crate::value::window::host::first_win()
@@ -49,16 +50,26 @@ unsafe fn starting_window() -> *mut c_void {
 
 unsafe fn next_window(win: *mut c_void) -> *mut c_void {
     unsafe {
-        if load::<bool>(win, crate::value::window::WIN_FLOATING) {
-            let prev = load(win, crate::value::window::WIN_PREV);
-            if load::<bool>(prev, crate::value::window::WIN_FLOATING) {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::FLOATING)
+        {
+            let prev = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::PREV)
+                .cast();
+            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(prev)
+                .read(reovim_state::typed_refs::win::FLOATING)
+            {
                 prev
             } else {
                 *crate::value::window::host::first_win()
             }
         } else {
-            let next = load::<*mut c_void>(win, crate::value::window::WIN_NEXT);
-            if next.is_null() || load::<bool>(next, crate::value::window::WIN_FLOATING) {
+            let next = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::NEXT);
+            if next.is_null()
+                || reovim_state::typed_refs::WindowRef::from_raw_unchecked(next)
+                    .read(reovim_state::typed_refs::win::FLOATING)
+            {
                 ptr::null_mut()
             } else {
                 next
@@ -76,13 +87,18 @@ unsafe fn mark_window(
     _a: &AllCfg,
 ) -> i32 {
     unsafe {
-        let name = load::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME);
+        let name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::FULL_NAME);
         if name.is_null()
             || (!s.keep_tabs
-                && (load::<i32>(b, crate::value::window::BUF_WINDOWS) > 1
-                    || load::<i32>(win, crate::value::window::WIN_WIDTH)
+                && (reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::WINDOWS)
+                    > 1
+                    || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::WIDTH)
                         != *crate::value::window::host::columns()
-                    || (load::<bool>(win, crate::value::window::WIN_FLOATING)
+                    || (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::FLOATING)
                         && !reovim_autocmd_is_window(win))))
         {
             return s.len;
@@ -100,7 +116,8 @@ unsafe fn mark_window(
                 *slot = weight;
                 if i == 0 {
                     if !s.new_win.is_null() {
-                        *field(s.new_win, crate::value::window::WIN_ARG_INDEX) = s.len;
+                        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(s.new_win)
+                            .field(reovim_state::typed_refs::win::ARG_INDEX) = s.len;
                     }
                     s.new_win = win;
                     s.new_tab = *crate::value::window::host::current_tab();
@@ -110,7 +127,9 @@ unsafe fn mark_window(
             }
             if list_of(win, h) != s.list {
                 reovim_arglist_unlink(list_of(win, h), h);
-                *field(win, crate::value::window::WIN_ALIST) = s.list;
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .field(reovim_state::typed_refs::win::ALIST)
+                    .cast() = s.list;
                 (*s.list).refs += 1;
             }
             return index;
@@ -129,14 +148,16 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
         }
         *crate::value::window::host::tab_move_disallowed().cast_mut() += 1;
         loop {
-            let mut next_tab = load::<*mut c_void>(
+            let mut next_tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
                 *crate::value::window::host::current_tab(),
-                crate::value::window::TAB_NEXT,
-            );
+            )
+            .read(reovim_state::typed_refs::tab::NEXT);
             let mut win = starting_window();
             while !win.is_null() {
                 let mut next = next_window(win);
-                let buf = load(win, crate::value::window::WIN_BUFFER);
+                let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    .cast();
                 let weight = 1
                     + u8::from(*crate::value::window::host::current_tab() == original_tab)
                     + u8::from(
@@ -144,16 +165,21 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
                             && win == original_win,
                     );
                 let index = mark_window(s, win, buf, weight, h, a);
-                *field(win, crate::value::window::WIN_ARG_INDEX) = index;
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .field(reovim_state::typed_refs::win::ARG_INDEX) = index;
                 if index == s.len
                     && !s.keep_tabs
                     && (reovim_buf_hide(buf)
                         || s.force
-                        || load::<i32>(buf, crate::value::window::BUF_WINDOWS) > 1
+                        || reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                            .read(reovim_state::typed_refs::buf::WINDOWS)
+                            > 1
                         || !crate::value::window::eval_retired::reovim_window_buffer_changed(buf))
                 {
                     if !reovim_buf_hide(buf)
-                        && load::<i32>(buf, crate::value::window::BUF_WINDOWS) <= 1
+                        && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                            .read(reovim_state::typed_refs::buf::WINDOWS)
+                            <= 1
                         && crate::value::window::eval_retired::reovim_window_buffer_changed(buf)
                     {
                         let mut reference = MaybeUninit::<Reference>::uninit();
@@ -168,10 +194,10 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
                     }
                     if *crate::value::window::host::first_win()
                         == *crate::value::window::host::last_win()
-                        && (load::<*mut c_void>(
+                        && (reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
                             *crate::value::window::host::first_tab(),
-                            crate::value::window::TAB_NEXT,
                         )
+                        .read(reovim_state::typed_refs::tab::NEXT)
                         .is_null()
                             || s.tab == 0)
                     {
@@ -203,23 +229,31 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCf
 
 unsafe fn move_open(s: &mut State, i: i32, a: &AllCfg) -> bool {
     unsafe {
-        if load::<i32>(
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
-            crate::value::window::WIN_ARG_INDEX,
-        ) == i
+        )
+        .read(reovim_state::typed_refs::win::ARG_INDEX)
+            == i
         {
             return true;
         }
         let mut win = *crate::value::window::host::first_win();
         while !win.is_null() {
-            if load::<i32>(win, crate::value::window::WIN_ARG_INDEX) == i {
+            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::ARG_INDEX)
+                == i
+            {
                 if s.keep_tabs {
                     s.new_win = win;
                     s.new_tab = *crate::value::window::host::current_tab();
-                } else if !load::<bool>(win, crate::value::window::WIN_FLOATING) {
+                } else if !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::FLOATING)
+                {
                     let parent = |win| {
                         load::<*mut c_void>(
-                            load(win, crate::value::window::WIN_FRAME),
+                            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                                .read(reovim_state::typed_refs::win::FRAME)
+                                .cast(),
                             crate::value::window::FRAME_PARENT,
                         )
                     };
@@ -231,7 +265,9 @@ unsafe fn move_open(s: &mut State, i: i32, a: &AllCfg) -> bool {
                 }
                 break;
             }
-            win = load(win, crate::value::window::WIN_NEXT);
+            win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::NEXT)
+                .cast();
         }
         true
     }
@@ -243,9 +279,15 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
         let buf = *crate::value::window::host::current_buf();
         let tab_drop_empty = s.keep_tabs
             && reovim_buffer_empty(buf)
-            && load::<i32>(buf, crate::value::window::BUF_WINDOWS) == 1
-            && load::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME).is_null()
-            && load::<i32>(buf, crate::value::window::BUFFER_CHANGED_FLAG) == 0;
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                .read(reovim_state::typed_refs::buf::WINDOWS)
+                == 1
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                .read(reovim_state::typed_refs::buf::FULL_NAME)
+                .is_null()
+            && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                .read(reovim_state::typed_refs::buf::CHANGED)
+                == 0;
         if tab_drop_empty {
             s.use_firstwin = true;
         }
@@ -275,19 +317,20 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
                 } else {
                     *crate::value::window::host::buffer_no_leave() -= 1;
                 }
-                *field(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_ARG_INDEX,
-                ) = i;
+                )
+                .field(reovim_state::typed_refs::win::ARG_INDEX) = i;
                 if i == 0 {
                     s.new_win = *crate::value::window::host::current_win();
                     s.new_tab = *crate::value::window::host::current_tab();
                 }
                 let name = reovim_arglist_name(entry(s.list, i), h);
-                let buf = load(
+                let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_BUFFER,
-                );
+                )
+                .read(reovim_state::typed_refs::win::BUFFER)
+                .cast();
                 let hide = reovim_buf_hide(buf)
                     || crate::value::window::eval_retired::reovim_window_buffer_changed(buf);
                 reovim_do_ecmd(

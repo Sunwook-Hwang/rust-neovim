@@ -35,10 +35,16 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
         if !check_only {
             win = *crate::value::window::host::first_win();
             while !win.is_null()
-                && (load::<*mut c_void>(win, crate::value::window::WIN_BUFFER) != buf
-                    || load::<i32>(win, crate::value::window::WIN_DIFF) == 0)
+                && (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    != buf
+                    || reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::DIFF)
+                        == 0)
             {
-                win = load(win, crate::value::window::WIN_NEXT);
+                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
             if win.is_null() && *text != 0 {
                 (h.error)(0);
@@ -75,7 +81,10 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
                 && (line == i32::MAX
                     || line <= 0
                     || i64::from(line)
-                        > i64::from(load::<i32>(buf, crate::value::window::BUF_LINES)) + 1)
+                        > i64::from(
+                            reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                                .read(reovim_state::typed_refs::buf::LINES),
+                        ) + 1)
             {
                 (h.error)(1);
                 return 0;
@@ -119,7 +128,9 @@ pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32
                 {
                     *field::<i32>(tab, tabs.invalid) = 1;
                 }
-                tab = load(tab, crate::value::window::TAB_NEXT);
+                tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .read(reovim_state::typed_refs::tab::NEXT)
+                    .cast();
             }
         }
         result

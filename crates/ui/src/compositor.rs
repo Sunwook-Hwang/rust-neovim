@@ -491,8 +491,8 @@ internal!(reovim_ui_comp_mouse_focus, (row: i32, col: i32) -> *mut Grid, h, {
         let mut win = *crate::value::window::host::first_win();
         while !win.is_null() {
             let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
-            if (*grid).mouse_enabled && contains(grid, row, col, load(win, crate::value::window::WIN_ROW), load(win, crate::value::window::WIN_COL)) { return grid; }
-            win = load(win, crate::value::window::WIN_NEXT);
+            if (*grid).mouse_enabled && contains(grid, row, col, reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::ROW), reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::COL)) { return grid; }
+            win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NEXT).cast();
         }
     }
     ptr::null_mut()
@@ -505,8 +505,8 @@ internal!(reovim_ui_comp_get_grid_at_coord, (row: i32, col: i32) -> *mut Grid, h
     let mut win = *crate::value::window::host::first_win();
     while !win.is_null() {
         let grid = win.cast::<u8>().add(crate::value::window::WIN_GRID).cast::<Grid>();
-        if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) && !load::<bool>(win, crate::value::window::WIN_HIDE) { return grid; }
-        win = load(win, crate::value::window::WIN_NEXT);
+        if contains(grid, row, col, (*grid).comp_row, (*grid).comp_col) && !reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::HIDE) { return grid; }
+        win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::NEXT).cast();
     }
     h.default_grid()
 });

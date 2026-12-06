@@ -14,24 +14,12 @@ pub(crate) const WINDOW_EXTMARKS: *mut crate::decoration::NativeVec<WindowExtmar
 /// `&reovim_screen_suspended_text`
 pub(crate) const SUSPENDED_TEXT: *mut crate::decoration::VirtText =
     &raw mut crate::screen::retired::SUSPENDED_TEXT;
-/// `offsetof(win_T, w_display_tick)`
-pub(crate) const WINDOW_DISPLAY_TICK: usize = 704;
-/// `offsetof(win_T, w_filler_rows)`
-pub(crate) const WINDOW_FILLER_ROWS: usize = 616;
-/// `offsetof(win_T, w_p_fcs_chars.lastline)`
-pub(crate) const WINDOW_LASTLINE_CHARACTER: usize = 352;
 /// `HLF_AT`
 pub(crate) const AT_HIGHLIGHT: i32 = 4;
 /// `HLF_EOB`
 pub(crate) const EOB_HIGHLIGHT: i32 = 2;
 /// `offsetof(spellvars_T, spv_capcol_lnum)`
 pub(crate) const SPELL_CAPITAL_LINE: usize = 16;
-/// `offsetof(win_T, w_last_cursorline)`
-pub(crate) const WINDOW_LAST_CURSORLINE: usize = 160;
-/// `offsetof(win_T, w_last_cursor_lnum_rnu)`
-pub(crate) const WINDOW_LAST_NUMBER_CURSOR: usize = 192;
-/// `offsetof(win_T, w_redr_statuscol)`
-pub(crate) const WINDOW_REDRAW_STATUSCOLUMN: usize = 702;
 /// `kOptDyFlagLastline`
 pub(crate) const DISPLAY_LASTLINE: u32 = 1;
 /// `kOptDyFlagTruncate`
@@ -41,30 +29,12 @@ pub(crate) const DECORATION_STATE: *mut crate::decoration::DecorState =
     (&raw mut crate::startup::globals_retired::decor_state).cast();
 /// `{ offsetof(win_T, w_old_visual_mode), offsetof(win_T, w_old_cursor_lnum), offsetof(win_T, w_old_visual_lnum), offsetof(win_T, w_old_visual_col), offsetof(win_T, w_old_curswant), offsetof(win_T, w_old_cursor_fcol), offsetof(win_T, w_old_cursor_lcol) }`
 pub(crate) const OLD_VISUAL_FIELDS: [usize; 7] = [164, 168, 180, 184, 188, 172, 176];
-/// `offsetof(win_T, w_p_lbr)`
-pub(crate) const WINDOW_LINEBREAK: usize = 944;
 /// `offsetof(win_T, w_ve_flags)`
 pub(crate) const WINDOW_VIRTUALEDIT: usize = 968;
 /// `kOptVeFlagAll`
 pub(crate) const VIRTUALEDIT_ALL: u32 = 4;
 /// `kOptVeFlagBlock`
 pub(crate) const VIRTUALEDIT_BLOCK: u32 = 5;
-/// `offsetof(win_T, w_old_botfill)`
-pub(crate) const WINDOW_OLD_BOTTOM_FILL: usize = 381;
-/// `offsetof(win_T, w_old_topfill)`
-pub(crate) const WINDOW_OLD_TOP_FILL: usize = 376;
-/// `offsetof(win_T, w_upd_rows)`
-pub(crate) const WINDOW_UPDATE_ROWS: usize = 688;
-/// `offsetof(win_T, w_nrwidth)`
-pub(crate) const WIN_NUMBER_COLUMN_WIDTH: usize = 668;
-/// `offsetof(buf_T, b_mod_top)`
-pub(crate) const BUFFER_MODIFIED_TOP: usize = 276;
-/// `offsetof(buf_T, b_mod_bot)`
-pub(crate) const BUFFER_MODIFIED_BOTTOM: usize = 280;
-/// `offsetof(buf_T, b_s.b_syn_sync_linebreaks)`
-pub(crate) const BUFFER_SYNTAX_SYNC_LINEBREAKS: usize = 11948;
-/// `offsetof(win_T, w_match_head)`
-pub(crate) const WINDOW_MATCH_HEAD: usize = 9000;
 /// `offsetof(matchitem_T, mit_next)`
 pub(crate) const MATCH_NEXT: usize = 0;
 /// `offsetof(matchitem_T, mit_match.regprog)`
@@ -81,22 +51,12 @@ pub(crate) const FORBIDDEN: *const bool =
 /// `&need_maketitle`
 pub(crate) const NEED_TITLE: *mut bool =
     (&raw mut crate::startup::globals_retired::need_maketitle).cast();
-/// `offsetof(win_T, w_redraw_top)`
-pub(crate) const WIN_REDRAW_TOP: usize = 692;
-/// `offsetof(win_T, w_redraw_bot)`
-pub(crate) const WIN_REDRAW_BOT: usize = 696;
-/// `offsetof(win_T, w_grid_alloc.valid)`
-pub(crate) const WIN_GRID_VALID: usize = 10376;
 /// `FR_LEAF`
 pub(crate) const FRAME_LEAF: i32 = 0;
 /// `FR_ROW`
 pub(crate) const FRAME_ROW: i32 = 1;
 /// `&p_wmw`
 pub(crate) const MIN_WIDTH: *const i64 = (&raw const crate::startup::globals_retired::p_wmw).cast();
-/// `offsetof(win_T, w_p_nuw)`
-pub(crate) const WIN_NUMBER_WIDTH: usize = 976;
-/// `offsetof(buf_T, b_signcols.last_max)`
-pub(crate) const BUF_SIGN_LAST_MAX: usize = 12436;
 /// `&conceal_cursor_used`
 pub(crate) const CONCEAL_USED: *const bool = &raw const crate::screen::retired::conceal_cursor_used;
 /// `&p_icon`
@@ -212,8 +172,6 @@ pub(crate) const OPTION_LINES: *mut i64 =
 /// `&p_columns`
 pub(crate) const OPTION_COLUMNS: *mut i64 =
     (&raw mut crate::startup::globals_retired::p_columns).cast();
-/// `offsetof(tabpage_T, tp_ch_used)`
-pub(crate) const TAB_COMMAND_HEIGHT: usize = 72;
 /// `&reovim_screen_may_intro`
 pub(crate) const MAY_INTRO: *mut bool = &raw mut crate::screen::retired::MAY_INTRO;
 /// `&need_diff_redraw`
@@ -237,16 +195,6 @@ pub(crate) const MESSAGE_DISCOUNT: *mut i32 =
 /// `&need_wait_return`
 pub(crate) const NEED_WAIT_RETURN: *mut bool =
     (&raw mut crate::startup::globals_retired::need_wait_return).cast();
-/// `offsetof(win_T, w_nrwidth)`
-pub(crate) const WIN_CURRENT_NRWIDTH: usize = 668;
-/// `offsetof(buf_T, b_mod_set)`
-pub(crate) const BUFFER_MODIFIED: usize = 273;
-/// `offsetof(buf_T, b_mod_tick_syn)`
-pub(crate) const BUFFER_SYNTAX_TICK: usize = 312;
-/// `offsetof(buf_T, b_mod_tick_decor)`
-pub(crate) const BUFFER_DECORATION_TICK: usize = 320;
-/// `offsetof(win_T, w_p_winbl)`
-pub(crate) const WIN_BLEND: usize = 1192;
 /// `offsetof(win_T, w_ns_hl_attr)`
 pub(crate) const WIN_NAMESPACE_ATTRS: usize = 40;
 /// `&must_redraw_pum`
@@ -254,26 +202,10 @@ pub(crate) const MUST_REDRAW_POPUP: *const bool =
     (&raw const crate::startup::globals_retired::must_redraw_pum).cast();
 /// `offsetof(win_T, w_stl_cursor)`
 pub(crate) const WIN_STATUS_CURSOR: usize = 712;
-/// `offsetof(win_T, w_stl_virtcol)`
-pub(crate) const WIN_STATUS_VIRTCOL: usize = 724;
-/// `offsetof(win_T, w_stl_topline)`
-pub(crate) const WIN_STATUS_TOPLINE: usize = 728;
-/// `offsetof(win_T, w_stl_line_count)`
-pub(crate) const WIN_STATUS_LINE_COUNT: usize = 732;
-/// `offsetof(win_T, w_stl_topfill)`
-pub(crate) const WIN_STATUS_TOPFILL: usize = 736;
 /// `offsetof(win_T, w_stl_empty)`
 pub(crate) const WIN_STATUS_EMPTY: usize = 740;
-/// `offsetof(win_T, w_stl_recording)`
-pub(crate) const WIN_STATUS_RECORDING: usize = 744;
-/// `offsetof(win_T, w_stl_state)`
-pub(crate) const WIN_STATUS_STATE: usize = 748;
-/// `offsetof(win_T, w_stl_visual_mode)`
-pub(crate) const WIN_STATUS_VISUAL_MODE: usize = 752;
 /// `offsetof(win_T, w_stl_visual_pos)`
 pub(crate) const WIN_STATUS_VISUAL_POSITION: usize = 756;
-/// `offsetof(win_T, w_p_wbr)`
-pub(crate) const WIN_WINBAR: usize = 1088;
 /// `&VIsual`
 pub(crate) const VISUAL_POSITION: *const CursorPosition =
     (&raw const crate::startup::globals_retired::VIsual).cast();
@@ -303,8 +235,6 @@ pub(crate) const LINES_LEFT: *mut i32 =
 /// `&VIsual_select`
 pub(crate) const VISUAL_SELECT: *const bool =
     (&raw const crate::startup::globals_retired::VIsual_select).cast();
-/// `offsetof(win_T, w_p_arab)`
-pub(crate) const WIN_ARABIC: usize = 808;
 /// `NameBuff`
 pub(crate) const NAME_BUFFER: *mut u8 = (&raw mut crate::startup::globals_retired::NameBuff).cast();
 /// `MAXPATHL`
@@ -314,14 +244,6 @@ pub(crate) const MIN_COLUMNS: i32 = 12;
 /// `&screen_search_hl`
 pub(crate) const SEARCH_HIGHLIGHT: *mut crate::matches::Search =
     (&raw mut crate::startup::globals_retired::screen_search_hl).cast();
-/// `offsetof(win_T, w_p_fdt)`
-pub(crate) const WINDOW_FOLD_TEXT: usize = 928;
-/// `offsetof(win_T, w_botfill)`
-pub(crate) const WINDOW_BOTTOM_FILL: usize = 380;
-/// `offsetof(win_T, w_p_cocu)`
-pub(crate) const WIN_CONCEAL_CURSOR: usize = 1120;
-/// `offsetof(win_T, w_cursorline)`
-pub(crate) const WIN_CURSORLINE_ROW: usize = 156;
 /// `offsetof(win_T, w_nrwidth_width)`
 pub(crate) const WIN_NRWIDTH_WIDTH: usize = 10920;
 /// `offsetof(win_T, w_statuscol_line_count)`

@@ -105,7 +105,6 @@ pub struct Stats {
     pub log_skip: i16,
 }
 // `buf_T`, `win_T`, `memfile_T` offsets and API/UI constants.
-const BUF_HANDLE: usize = 0;
 const MODE_CAPACITY: usize = 4;
 const UPD_NOT_VALID: i32 = 40;
 const BUFFER_ACTION: i32 = 0;
@@ -115,7 +114,6 @@ const CD_GLOBAL: i32 = 2;
 const WIN_ALLOCATED_GRID: usize = 10320;
 const MAX_SCHAR: usize = 32;
 const CLEAR_REDRAW: i32 = 50;
-const BUF_TERMINAL: usize = 12480;
 const PUT_END: i32 = 2;
 const UPD_VALID: i32 = 10;
 const COMPLETE_POPUP_FLAG: u32 = 16;
@@ -416,7 +414,9 @@ unsafe fn list_buffers(arena: *mut Arena) -> Array {
         let mut b = *crate::value::window::host::first_buffer();
         while !b.is_null() {
             n += 1;
-            b = read(b, crate::value::window::BUFFER_NEXT);
+            b = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::NEXT)
+                .cast();
         }
         let mut out = helpers::reovim_api_arena_array(arena, n);
         b = *crate::value::window::host::first_buffer();
@@ -426,11 +426,15 @@ unsafe fn list_buffers(arena: *mut Arena) -> Array {
                 Object {
                     kind: 8,
                     data: ApiData {
-                        integer: read::<i32>(b, BUF_HANDLE) as i64,
+                        integer: reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                            .read(reovim_state::typed_refs::buf::NUMBER)
+                            as i64,
                     },
                 },
             );
-            b = read(b, crate::value::window::BUFFER_NEXT);
+            b = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::NEXT)
+                .cast();
         }
         out
     }
@@ -440,7 +444,9 @@ unsafe fn first_window(tab: *mut c_void) -> *mut c_void {
         if tab == *crate::value::window::host::current_tab() {
             *crate::value::window::host::first_win()
         } else {
-            read(tab, crate::value::window::TAB_FIRST)
+            reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::FIRST)
+                .cast()
         }
     }
 }
@@ -452,9 +458,13 @@ unsafe fn list_windows(arena: *mut Arena) -> Array {
             let mut win = first_window(tab);
             while !win.is_null() {
                 n += 1;
-                win = read(win, crate::value::window::WIN_NEXT);
+                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
-            tab = read(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
         let mut out = helpers::reovim_api_arena_array(arena, n);
         tab = *crate::value::window::host::first_tab();
@@ -466,13 +476,19 @@ unsafe fn list_windows(arena: *mut Arena) -> Array {
                     Object {
                         kind: 9,
                         data: ApiData {
-                            integer: read::<i32>(win, crate::value::window::WIN_HANDLE) as i64,
+                            integer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                                .read(reovim_state::typed_refs::win::HANDLE)
+                                as i64,
                         },
                     },
                 );
-                win = read(win, crate::value::window::WIN_NEXT);
+                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
-            tab = read(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
         out
     }
@@ -483,7 +499,9 @@ unsafe fn list_tabs(arena: *mut Arena) -> Array {
         let mut tab = *crate::value::window::host::first_tab();
         while !tab.is_null() {
             n += 1;
-            tab = read(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
         let mut out = helpers::reovim_api_arena_array(arena, n);
         tab = *crate::value::window::host::first_tab();
@@ -493,32 +511,41 @@ unsafe fn list_tabs(arena: *mut Arena) -> Array {
                 Object {
                     kind: 10,
                     data: ApiData {
-                        integer: read::<i32>(tab, crate::value::window::TAB_HANDLE) as i64,
+                        integer: reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                            .read(reovim_state::typed_refs::tab::HANDLE)
+                            as i64,
                     },
                 },
             );
-            tab = read(tab, crate::value::window::TAB_NEXT);
+            tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                .read(reovim_state::typed_refs::tab::NEXT)
+                .cast();
         }
         out
     }
 }
 unsafe fn get_current_buffer() -> i32 {
-    unsafe { read(*crate::value::window::host::current_buf(), BUF_HANDLE) }
+    unsafe {
+        reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::window::host::current_buf(),
+        )
+        .read(reovim_state::typed_refs::buf::NUMBER)
+    }
 }
 unsafe fn get_current_window() -> i32 {
     unsafe {
-        read(
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
-            crate::value::window::WIN_HANDLE,
         )
+        .read(reovim_state::typed_refs::win::HANDLE)
     }
 }
 unsafe fn get_current_tab() -> i32 {
     unsafe {
-        read(
+        reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
             *crate::value::window::host::current_tab(),
-            crate::value::window::TAB_HANDLE,
         )
+        .read(reovim_state::typed_refs::tab::HANDLE)
     }
 }
 unsafe fn get_context(opts: *const ContextOptions, arena: *mut Arena, err: *mut Error) -> Dict {
@@ -939,7 +966,8 @@ unsafe fn get_highlight_ns(opts: *const NamespaceOptions, err: *mut Error) -> i6
             if win.is_null() {
                 0
             } else {
-                read::<i32>(win, crate::value::window::WIN_NS_HL) as i64
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::HIGHLIGHT_NAMESPACE) as i64
             }
         } else {
             *hlcore::ns_global() as i64
@@ -1214,7 +1242,8 @@ unsafe fn set_current_buffer(id: i32, err: *mut Error) {
             BUFFER_ACTION,
             BUFFER_FIRST,
             1,
-            read(b, crate::value::window::BUF_NUMBER),
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::NUMBER),
             0,
         );
         helpers::reovim_api_try_leave(&saved, err);
@@ -1228,7 +1257,8 @@ unsafe fn set_current_window(id: i32, err: *mut Error) {
         }
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(&mut saved);
-        if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER)
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BUFFER)
             != *crate::value::window::host::current_buf()
         {
             // This is the existing input owner service, not the original API body.
@@ -1622,8 +1652,10 @@ unsafe fn paste(
         }
         if phase == -1 || phase == 1 {
             *vim_hf::paste_cancelled() = false;
-            let term =
-                read::<*mut c_void>(*crate::value::window::host::current_buf(), BUF_TERMINAL);
+            let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *crate::value::window::host::current_buf(),
+            )
+            .read(reovim_state::typed_refs::buf::TERMINAL);
             if !term.is_null() {
                 crate::terminal::retired::c_terminal_set_streamed_paste(term, true);
             }
@@ -1660,7 +1692,10 @@ unsafe fn paste(
             *vim_hf::paste_cancelled() = true;
         }
         // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
-        let term = read::<*mut c_void>(*crate::value::window::host::current_buf(), BUF_TERMINAL);
+        let term = reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+            *crate::value::window::host::current_buf(),
+        )
+        .read(reovim_state::typed_refs::buf::TERMINAL);
         if (phase == -1 || phase == 3 || *vim_hf::paste_cancelled()) && !term.is_null() {
             crate::terminal::retired::c_terminal_set_streamed_paste(term, false);
         }
@@ -1944,7 +1979,10 @@ export!(reovim_api_vim_echo,echo,(chunks:Array,history:bool,opts:*const EchoOpti
 unsafe fn redraw_status(win: *mut c_void, opts: *mut RedrawOptions, flush: *mut bool) {
     unsafe {
         if (*opts).statuscolumn
-            && *read::<*const u8>(win, crate::value::window::WIN_STATUSCOLUMN) != 0
+            && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::STATUSCOLUMN)
+                .cast_const()
+                != 0
         {
             win.byte_add(crate::screen::WIN_NRWIDTH_LINE_COUNT)
                 .cast::<i32>()
@@ -1956,7 +1994,11 @@ unsafe fn redraw_status(win: *mut c_void, opts: *mut RedrawOptions, flush: *mut 
             .cast::<crate::grid::controller::View>();
         let row = (*view).row;
         crate::grid::controller::abi::reovim_grid_win_grid_alloc(win);
-        if read::<i32>(win, crate::value::window::WIN_LINES_VALID) == 0 || (*view).row != row {
+        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::LINES_VALID)
+            == 0
+            || (*view).row != row
+        {
             *flush = true;
         }
         if (*opts).statusline || (*opts).winbar {
@@ -2033,13 +2075,16 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
             let begin_raw = (*range.items).data.integer;
             let end_raw = (*range.items.add(1)).data.integer;
             let rbuf = if !win.is_null() {
-                read(win, crate::value::window::WIN_BUFFER)
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER)
+                    .cast()
             } else if !buf.is_null() {
                 buf
             } else {
                 *crate::value::window::host::current_buf()
             };
-            let count = read::<i32>(rbuf, crate::value::window::BUF_LINES);
+            let count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(rbuf)
+                .read(reovim_state::typed_refs::buf::LINES);
             let begin = begin_raw.min(count as i64) as i32;
             let end = if end_raw == -1 {
                 count
@@ -2060,10 +2105,11 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
         let mut flush_ui = (*opts).flush;
         if (*opts).tabline {
             if *s.redraw_tabline()
-                && read::<i32>(
+                && reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::first_win(),
-                    crate::value::window::WIN_LINES_VALID,
-                ) == 0
+                )
+                .read(reovim_state::typed_refs::win::LINES_VALID)
+                    == 0
             {
                 (*opts).flush = true;
             } else {
@@ -2080,11 +2126,15 @@ unsafe fn redraw(opts: *mut RedrawOptions, err: *mut Error) {
                 let mut wp = first_window(*crate::value::window::host::current_tab());
                 while !wp.is_null() {
                     if buf.is_null()
-                        || read::<*mut c_void>(wp, crate::value::window::WIN_BUFFER) == buf
+                        || reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+                            .read(reovim_state::typed_refs::win::BUFFER)
+                            == buf
                     {
                         redraw_status(wp, opts, ptr::addr_of_mut!((*opts).flush));
                     }
-                    wp = read(wp, crate::value::window::WIN_NEXT);
+                    wp = reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+                        .read(reovim_state::typed_refs::win::NEXT)
+                        .cast();
                 }
             } else {
                 redraw_status(win, opts, ptr::addr_of_mut!((*opts).flush));
@@ -2141,18 +2191,23 @@ unsafe fn complete_set(
                     Object {
                         kind: 9,
                         data: ApiData {
-                            integer: read::<i32>(win, crate::value::window::WIN_HANDLE) as i64,
+                            integer: reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                                .read(reovim_state::typed_refs::win::HANDLE)
+                                as i64,
                         },
                     },
                 );
-                let buf = read::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
+                let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::BUFFER);
                 put(
                     &mut out,
                     c"bufnr",
                     Object {
                         kind: 8,
                         data: ApiData {
-                            integer: read::<i32>(buf, BUF_HANDLE) as i64,
+                            integer: reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                                .read(reovim_state::typed_refs::buf::NUMBER)
+                                as i64,
                         },
                     },
                 );
@@ -2225,7 +2280,12 @@ unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
                     );
                 }
                 debug_assert!(
-                    read::<i32>(read(buf, crate::value::window::BUFFER_MEMFILE), MEMFILE_FD) < 0
+                    read::<i32>(
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                            .read(reovim_state::typed_refs::buf::MEMFILE)
+                            .cast(),
+                        MEMFILE_FD
+                    ) < 0
                 );
                 buf.byte_add(BUF_SWAP_FILE).cast::<i32>().write(0);
                 buf.byte_add(BUF_MODELINE).cast::<i32>().write(0);
@@ -2233,7 +2293,8 @@ unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
             crate::value::window::eval_retired::reovim_window_block(false);
             let mut reference = window::BufferRef {
                 buffer: buf,
-                number: read(buf, crate::value::window::BUF_NUMBER),
+                number: reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                    .read(reovim_state::typed_refs::buf::NUMBER),
                 free_count: *crate::storage::buffer_retired::reovim_buffer_free_count(),
             };
             let autocmd = channel::retired::reovim_channel_autocmd;
@@ -2259,7 +2320,8 @@ unsafe fn create_buffer(listed: bool, scratch: bool, err: *mut Error) -> i32 {
             {
                 break 'create;
             }
-            result = read(buf, crate::value::window::BUF_NUMBER);
+            result = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                .read(reovim_state::typed_refs::buf::NUMBER);
         }
         helpers::reovim_api_try_leave(&saved, err);
         if result == 0 && (*err).kind == -1 {
@@ -2279,7 +2341,8 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
             return 0;
         }
         let mut may_read = true;
-        let terminal = read::<*mut c_void>(b, BUF_TERMINAL);
+        let terminal = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::TERMINAL);
         if !terminal.is_null() {
             if crate::value::window::eval_retired::reovim_buffer_terminal_running(terminal) {
                 helpers::set_error(
@@ -2287,7 +2350,8 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
                     0,
                     format!(
                         "Terminal already connected to buffer {}",
-                        read::<i32>(b, BUF_HANDLE)
+                        reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                            .read(reovim_state::typed_refs::buf::NUMBER)
                     )
                     .as_bytes(),
                 );
@@ -2313,10 +2377,12 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
         let win = *crate::value::window::host::current_win();
         let mut options = ptr::read(vim_hf::terminal_callbacks());
         options.data = ch;
-        options.width = (read::<i32>(win, crate::value::window::WIN_VIEW_WIDTH)
+        options.width = (reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIEW_WIDTH)
             - crate::cursor::viewport::reovim_win_col_off(win))
         .max(0) as u16;
-        options.height = read::<i32>(win, crate::value::window::WIN_VIEW_HEIGHT) as u16;
+        options.height = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::VIEW_HEIGHT) as u16;
         options.force_crlf =
             (*opts).present & vim_hf::terminal_bits()[1] == 0 || (*opts).force_crlf;
         let mut contents: crate::decoration::NativeVec<u8> = mem::zeroed();
@@ -2324,7 +2390,8 @@ unsafe fn open_terminal(id: i32, opts: *mut TerminalOptions, err: *mut Error) ->
             window::reovim_read_buffer_into(
                 b,
                 1,
-                read(b, crate::value::window::BUF_LINES),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::LINES),
                 ptr::addr_of_mut!(contents).cast(),
             );
         }
@@ -2427,11 +2494,16 @@ unsafe fn eval_statusline(
             helpers::set_error(err, 0, format!("unknown winid {}", opts.win).as_bytes());
             return helpers::empty_dict();
         }
-        let buf = read::<*mut c_void>(win, crate::value::window::WIN_BUFFER);
+        let buf = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::BUFFER);
         let mut line = 0;
         if opts.present & vim_hf::statusline_bits()[1] != 0 {
             line = opts.statuscol_line as i32;
-            if line <= 0 || line > read::<i32>(buf, crate::value::window::BUF_LINES) {
+            if line <= 0
+                || line
+                    > reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                        .read(reovim_state::typed_refs::buf::LINES)
+            {
                 helpers::reovim_api_api_err_invalid(
                     err,
                     c"use_statuscol_lnum".as_ptr().cast(),
@@ -2494,7 +2566,10 @@ unsafe fn eval_statusline(
                 crate::statusline::status_hf::lines(),
             ) {
                 vim_hf::statusline_groups()[2]
-            } else if read::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0 {
+            } else if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                != 0
+            {
                 if line
                     < read::<crate::value::mbyte::Position>(
                         win,
@@ -2536,7 +2611,8 @@ unsafe fn eval_statusline(
         } else if opts.tabline || (!opts.winbar && window::reovim_global_stl_height() > 0) {
             *crate::value::window::host::columns()
         } else {
-            read(win, crate::value::window::WIN_WIDTH)
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::WIDTH)
         };
         let mut out = helpers::reovim_api_arena_dict(arena, 3);
         let mut scratch = mem::MaybeUninit::<[u8; MAX_PATH_SCRATCH]>::uninit();

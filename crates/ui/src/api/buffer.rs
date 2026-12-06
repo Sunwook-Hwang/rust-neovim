@@ -81,7 +81,11 @@ unsafe fn range(e: *mut Error, name: &CStr) {
     }
 }
 unsafe fn loaded(b: *mut c_void) -> bool {
-    unsafe { !read::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE).is_null() }
+    unsafe {
+        !reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::MEMFILE)
+            .is_null()
+    }
 }
 unsafe fn ensure_loaded(id: i32, e: *mut Error) -> *mut c_void {
     unsafe {
@@ -102,7 +106,8 @@ unsafe fn count(id: i32, e: *mut Error) -> i64 {
         if b.is_null() || !loaded(b) {
             0
         } else {
-            read::<i32>(b, crate::value::window::BUF_LINES) as i64
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::LINES) as i64
         }
     }
 }
@@ -458,7 +463,8 @@ unsafe fn fix_cursor(win: *mut c_void, lo: i32, hi: i32, extra: i32) {
             }
             cursor::reovim_check_cursor_col(win);
             cursor::viewport::reovim_changed_cline_bef_curs(win);
-            *field::<i32>(win, crate::value::window::WIN_VALID) &= !64i32;
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .field(reovim_state::typed_refs::win::VALID) &= !64i32;
             cursor::viewport::scroll::reovim_update_topline(win);
         } else {
             cursor::viewport::reovim_invalidate_botline_win(win);
@@ -530,7 +536,9 @@ unsafe fn fix_columns(
             1
         };
         fix_position(
-            read(win, crate::value::window::WIN_BUFFER),
+            reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                .read(reovim_state::typed_refs::win::BUFFER)
+                .cast(),
             field(win, crate::value::window::host::win_cursor()),
             sr,
             sc,
@@ -654,7 +662,10 @@ unsafe fn set_lines(
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(&mut saved);
         // get_region_bytecount follows modifiable and undo checks in the Native flow.
-        if read::<i32>(b, crate::value::window::BUFFER_MODIFIABLE) == 0 {
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::MODIFIABLE)
+            == 0
+        {
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(b, start as i32 - 1, end as i32) == 0 {
             error(e, b"Failed to save undo information");
@@ -705,15 +716,23 @@ unsafe fn set_lines(
                     let mut win = if tab == *crate::value::window::host::current_tab() {
                         *crate::value::window::host::first_win()
                     } else {
-                        read::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
+                        reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                            .read(reovim_state::typed_refs::tab::FIRST)
                     };
                     while !win.is_null() {
-                        if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == b {
+                        if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                            .read(reovim_state::typed_refs::win::BUFFER)
+                            == b
+                        {
                             fix_cursor(win, start as i32, end as i32, extra);
                         }
-                        win = read(win, crate::value::window::WIN_NEXT);
+                        win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                            .read(reovim_state::typed_refs::win::NEXT)
+                            .cast();
                     }
-                    tab = read(tab, crate::value::window::TAB_NEXT);
+                    tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                        .read(reovim_state::typed_refs::tab::NEXT)
+                        .cast();
                 }
             }
         }
@@ -858,7 +877,10 @@ unsafe fn set_text(
         }
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(&mut saved);
-        if read::<i32>(b, crate::value::window::BUFFER_MODIFIABLE) == 0 {
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::MODIFIABLE)
+            == 0
+        {
             error(e, b"Buffer is not 'modifiable'");
         } else if undo::reovim_undo_save(b, sr as i32 - 1, er as i32 + 1) == 0 {
             error(e, b"Failed to save undo information");
@@ -911,10 +933,14 @@ unsafe fn set_text(
                 let mut win = if tab == *crate::value::window::host::current_tab() {
                     *crate::value::window::host::first_win()
                 } else {
-                    read::<*mut c_void>(tab, crate::value::window::TAB_FIRST)
+                    reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                        .read(reovim_state::typed_refs::tab::FIRST)
                 };
                 while !win.is_null() {
-                    if read::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == b {
+                    if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::BUFFER)
+                        == b
+                    {
                         let pos = read::<Position>(win, crate::value::window::host::win_cursor());
                         if pos.line >= sr as i32 && pos.line <= er as i32 {
                             fix_columns(
@@ -930,9 +956,13 @@ unsafe fn set_text(
                             fix_cursor(win, sr as i32, er as i32, extra);
                         }
                     }
-                    win = read(win, crate::value::window::WIN_NEXT);
+                    win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                        .read(reovim_state::typed_refs::win::NEXT)
+                        .cast();
                 }
-                tab = read(tab, crate::value::window::TAB_NEXT);
+                tab = reovim_state::typed_refs::TabpageRef::from_raw_unchecked(tab)
+                    .read(reovim_state::typed_refs::tab::NEXT)
+                    .cast();
             }
         }
         helpers::reovim_api_try_leave(&saved, e);
@@ -947,7 +977,11 @@ unsafe fn offset(id: i32, index: i64, e: *mut Error) -> i64 {
         if !loaded(b) {
             return -1;
         }
-        if index < 0 || index > read::<i32>(b, crate::value::window::BUF_LINES) as i64 {
+        if index < 0
+            || index
+                > reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::LINES) as i64
+        {
             invalid(e, b"Index out of bounds");
             return 0;
         }
@@ -971,7 +1005,13 @@ pub unsafe fn try_get_var(id: i32, name: String, arena: *mut Arena) -> Option<Ob
             }
             return None;
         }
-        helpers::try_dict_get_value(read(b, crate::value::window::BUFFER_VARS), name, arena)
+        helpers::try_dict_get_value(
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::VARS)
+                .cast(),
+            name,
+            arena,
+        )
     }
 }
 
@@ -982,7 +1022,9 @@ unsafe fn get_var(id: i32, name: String, arena: *mut Arena, e: *mut Error) -> Ob
             return helpers::nil();
         }
         helpers::reovim_api_dict_get_value(
-            read(b, crate::value::window::BUFFER_VARS),
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::VARS)
+                .cast(),
             name,
             arena,
             e,
@@ -994,7 +1036,9 @@ unsafe fn set_var(id: i32, name: String, value: Object, e: *mut Error) {
         let b = find(id, e);
         if !b.is_null() {
             helpers::reovim_api_dict_set_var(
-                read(b, crate::value::window::BUFFER_VARS),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::VARS)
+                    .cast(),
                 name,
                 value,
                 false,
@@ -1010,7 +1054,9 @@ unsafe fn del_var(id: i32, name: String, e: *mut Error) {
         let b = find(id, e);
         if !b.is_null() {
             helpers::reovim_api_dict_set_var(
-                read(b, crate::value::window::BUFFER_VARS),
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::VARS)
+                    .cast(),
                 name,
                 helpers::nil(),
                 true,
@@ -1137,7 +1183,8 @@ unsafe fn delete(id: i32, opts: *const DeleteOptions, e: *mut Error) {
             [4i32, 2][usize::from((*opts).unload)],
             1i32,
             1,
-            read(b, crate::value::window::BUF_NUMBER),
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::NUMBER),
             if (*opts).force {
                 crate::value::window::FORCE_BUFFER_FLAG
             } else {
@@ -1196,7 +1243,9 @@ unsafe fn del_mark(id: i32, name: String, e: *mut Error) -> bool {
             return false;
         }
         if (*m).position.line != 0
-            && (*m).number == read::<i32>(b, crate::value::window::BUF_NUMBER)
+            && (*m).number
+                == reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .read(reovim_state::typed_refs::buf::NUMBER)
         {
             helpers::reovim_api_set_mark(b, name, 0, 0, e)
         } else {
@@ -1236,7 +1285,10 @@ unsafe fn get_mark(id: i32, name: String, arena: *mut Arena, e: *mut Error) -> A
         if m.is_null() {
             return helpers::empty_array();
         }
-        let (line, col) = if (*m).number == read::<i32>(b, crate::value::window::BUF_NUMBER) {
+        let (line, col) = if (*m).number
+            == reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .read(reovim_state::typed_refs::buf::NUMBER)
+        {
             ((*m).position.line, (*m).position.col)
         } else {
             (0, 0)

@@ -92,14 +92,18 @@ unsafe fn internal_format(
         let mut leader_len: i32;
         let mut no_leader = false;
         let mut do_comments = flags & INSCHAR_DO_COM != 0;
-        let has_lbr = load::<i32>(*retired::curwin(), retired::W_P_LBR);
+        let has_lbr = reovim_state::typed_refs::WindowRef::from_raw_unchecked(*retired::curwin())
+            .read(reovim_state::typed_refs::win::LINEBREAK);
 
         // make sure win_charsize() counts correctly
-        *field::<i32>(*retired::curwin(), retired::W_P_LBR) = 0;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*retired::curwin())
+            .field(reovim_state::typed_refs::win::LINEBREAK) = 0;
 
         // When 'ai' is off we don't want a space under the cursor to be
         // deleted.  Replace it with an 'x' temporarily.
-        if load::<i32>(*retired::curbuf(), retired::B_P_AI) == 0
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+            .read(reovim_state::typed_refs::buf::AUTOINDENT)
+            == 0
             && (*retired::State()) & VREPLACE_FLAG == 0
         {
             cc = retired::gchar_cursor();
@@ -136,7 +140,11 @@ unsafe fn internal_format(
             if do_comments {
                 let line = retired::get_cursor_line_ptr();
                 leader_len = retired::get_leader_len(line, ptr::null_mut(), false, true);
-                if leader_len == 0 && load::<i32>(*retired::curbuf(), retired::B_P_CIN) != 0 {
+                if leader_len == 0
+                    && reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+                        .read(reovim_state::typed_refs::buf::CINDENT)
+                        != 0
+                {
                     // Check for a line comment after code.
                     let comment_start = retired::reovim_textformat_linecomment(line);
                     if comment_start != MAXCOL {
@@ -492,7 +500,8 @@ unsafe fn internal_format(
             retired::pchar_cursor(save_char as c_char);
         }
 
-        *field::<i32>(*retired::curwin(), retired::W_P_LBR) = has_lbr;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*retired::curwin())
+            .field(reovim_state::typed_refs::win::LINEBREAK) = has_lbr;
 
         if !format_only && haveto_redraw {
             retired::reovim_textformat_redraw_valid();
@@ -775,7 +784,8 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
         *cursor() = *retired::saved_cursor();
         (*retired::saved_cursor()).line = 0;
 
-        let lines = load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT);
+        let lines = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+            .read(reovim_state::typed_refs::buf::LINES);
         if (*cursor()).line > lines {
             // "cannot happen"
             (*cursor()).line = lines;
@@ -848,27 +858,41 @@ unsafe fn comp_textwidth(ff: bool) -> i32 {
     unsafe {
         let b = *retired::curbuf();
         let w = *retired::curwin();
-        let mut textwidth = load::<i64>(b, retired::B_P_TW) as i32;
-        let wm = load::<i64>(b, retired::B_P_WM);
+        let mut textwidth = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::TEXTWIDTH) as i32;
+        let wm = reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .read(reovim_state::typed_refs::buf::WRAPMARGIN);
         if textwidth == 0 && wm != 0 {
             // The width is the window width minus 'wrapmargin' minus all the
             // things that add to the margin.
-            textwidth = load::<i32>(w, retired::W_VIEW_WIDTH).wrapping_sub(wm as i32);
+            textwidth = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                .wrapping_sub(wm as i32);
             if b == (*retired::cmdwin_buf()) {
                 textwidth -= 1;
             }
             textwidth -= retired::reovim_textformat_fdccol();
-            textwidth -= load::<i32>(*retired::curwin(), retired::W_SCWIDTH);
+            textwidth -=
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(*retired::curwin())
+                    .read(reovim_state::typed_refs::win::SIGN_WIDTH);
 
-            if load::<i32>(*retired::curwin(), retired::W_P_NU) != 0
-                || load::<i32>(*retired::curwin(), retired::W_P_RNU) != 0
+            if reovim_state::typed_refs::WindowRef::from_raw_unchecked(*retired::curwin())
+                .read(reovim_state::typed_refs::win::NUMBER)
+                != 0
+                || reovim_state::typed_refs::WindowRef::from_raw_unchecked(*retired::curwin())
+                    .read(reovim_state::typed_refs::win::RELATIVENUMBER)
+                    != 0
             {
                 textwidth -= 8;
             }
         }
         textwidth = textwidth.max(0);
         if ff && textwidth == 0 {
-            textwidth = (load::<i32>(*retired::curwin(), retired::W_VIEW_WIDTH) - 1).min(79);
+            textwidth =
+                (reovim_state::typed_refs::WindowRef::from_raw_unchecked(*retired::curwin())
+                    .read(reovim_state::typed_refs::win::VIEW_WIDTH)
+                    - 1)
+                .min(79);
         }
         textwidth
     }
@@ -878,7 +902,9 @@ export!(reovim_comp_textwidth,comp_textwidth,(ff:bool) -> i32);
 /// Implementation of the format operator 'gq'.
 unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
     unsafe {
-        let mut old_line_count = load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT);
+        let mut old_line_count =
+            reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+                .read(reovim_state::typed_refs::buf::LINES);
 
         // Place the cursor where the "gq" or "gw" command was given, so that "u"
         // can put it back there.
@@ -900,8 +926,9 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
 
         if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
             // Set '[ mark at the start of the formatted area
-            *field::<Position>(*retired::curbuf(), retired::B_OP_START) =
-                load(oap, retired::OA_START);
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+                .field(reovim_state::typed_refs::buf::OPERATION_START)
+                .cast::<Position>() = load(oap, retired::OA_START);
         }
 
         // For "gw" remember the cursor position and put it back below (adjusted
@@ -916,17 +943,22 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
         // If the cursor was moved one line back (e.g. with "Q}") go to the next
         // line, so "." will do the next lines.
         if load::<bool>(oap, retired::OA_END_ADJUSTED)
-            && (*cursor()).line < load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT)
+            && (*cursor()).line
+                < reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+                    .read(reovim_state::typed_refs::buf::LINES)
         {
             (*cursor()).line += 1;
         }
         retired::reovim_textformat_beginline();
-        old_line_count = load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT) - old_line_count;
+        old_line_count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+            .read(reovim_state::typed_refs::buf::LINES) - old_line_count;
         retired::msgmore(old_line_count);
 
         if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
             // put '] mark on the end of the formatted area
-            *field::<Position>(*retired::curbuf(), retired::B_OP_END) = *cursor();
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+                .field(reovim_state::typed_refs::buf::OPERATION_END)
+                .cast::<Position>() = *cursor();
         }
 
         if keep_cursor {
@@ -940,8 +972,10 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
         if load::<bool>(oap, retired::OA_IS_VISUAL) {
             let mut wp = *retired::firstwin();
             while !wp.is_null() {
-                let old_cursor = field::<i32>(wp, retired::W_OLD_CURSOR_LNUM);
-                let old_visual = field::<i32>(wp, retired::W_OLD_VISUAL_LNUM);
+                let old_cursor = reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+                    .field(reovim_state::typed_refs::win::OLD_CURSOR_LNUM);
+                let old_visual = reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+                    .field(reovim_state::typed_refs::win::OLD_VISUAL_LNUM);
                 if *old_cursor != 0 {
                     // When lines have been inserted or deleted, adjust the end of
                     // the Visual area to be redrawn.
@@ -951,7 +985,9 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
                         *old_visual += old_line_count;
                     }
                 }
-                wp = load(wp, retired::W_NEXT);
+                wp = reovim_state::typed_refs::WindowRef::from_raw_unchecked(wp)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
         }
     }
@@ -1085,7 +1121,10 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
         (*cursor()).line -= 1;
         let mut count = i64::from(line_count);
         while count != 0 && !(*retired::got_int()) {
-            let lines = || load::<i32>(*retired::curbuf(), retired::B_ML_LINE_COUNT);
+            let lines = || {
+                reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
+                    .read(reovim_state::typed_refs::buf::LINES)
+            };
             // Advance to next paragraph.
             if advance {
                 (*cursor()).line += 1;
@@ -1183,10 +1222,21 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                         // indent.
                         let indent = if (*cursor()).line == first_line {
                             retired::get_indent()
-                        } else if load::<i32>(*retired::curbuf(), retired::B_P_LISP) != 0 {
+                        } else if reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                            *retired::curbuf(),
+                        )
+                        .read(reovim_state::typed_refs::buf::LISP)
+                            != 0
+                        {
                             retired::get_lisp_indent()
                         } else if retired::cindent_on() {
-                            if *load::<*const u8>(*retired::curbuf(), retired::B_P_INDE) != 0 {
+                            if *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                                *retired::curbuf(),
+                            )
+                            .read(reovim_state::typed_refs::buf::INDENTEXPR)
+                            .cast_const()
+                                != 0
+                            {
                                 retired::get_expr_indent()
                             } else {
                                 retired::get_c_indent()

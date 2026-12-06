@@ -1,11 +1,10 @@
 //! Tab expansion, end-of-line markers and visible control-character representations.
 use super::{
     LIST_OFFSETS, MAC_FORMAT, NONTEXT_ATTRIBUTE, TAB_OFFSETS, UHEX_FLAG, WHITESPACE_ATTRIBUTE,
-    WINDOW_LINEBREAK, attribute, field,
+    attribute, field,
 };
 use crate::drawline::{
-    ATTENTION_HIGHLIGHT, BUFFER_TABSTOP, BUFFER_VARIABLE_TABSTOPS, LineVars, WIN_RIGHTLEFT,
-    grid_host, screen_host,
+    ATTENTION_HIGHLIGHT, BUFFER_VARIABLE_TABSTOPS, LineVars, grid_host, screen_host,
 };
 use core::{ffi::c_void, ptr};
 
@@ -48,13 +47,18 @@ pub(super) unsafe fn kernel_special(
             return;
         }
         if state.code == 9
-            && (*field::<i32>(w, crate::value::window::WIN_LIST) == 0 || tab_cell(w, 0) != 0)
+            && (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LIST)
+                == 0
+                || tab_cell(w, 0) != 0)
         {
             let mut virtual_column = line.virtual_column;
             let mut first = tab_cell(w, 0);
             let mut middle = tab_cell(w, 1);
             let mut last = tab_cell(w, 2);
-            if *field::<i32>(w, crate::value::window::WIN_LIST) != 0
+            if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LIST)
+                != 0
                 && *field::<u32>(w, LIST_OFFSETS[6]) != 0
                 && state.position.offset_from(text) < leading as isize
             {
@@ -65,7 +69,9 @@ pub(super) unsafe fn kernel_special(
             let showbreak = crate::options::reovim_get_showbreak_value(w);
             if *showbreak != 0
                 && line.virtual_column == line.showbreak_column
-                && *field::<i32>(w, crate::value::window::WIN_WRAP) != 0
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::WRAP)
+                    != 0
             {
                 virtual_column -= crate::text_unicode::reovim_text_clusters(
                     showbreak,
@@ -75,14 +81,22 @@ pub(super) unsafe fn kernel_special(
                     crate::value::mbyte::arabic_shaping(),
                 );
             }
-            let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+            let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BUFFER);
             let mut tab_length = crate::render::reovim_tabstop_padding(
                 virtual_column,
-                *field::<i64>(buffer, BUFFER_TABSTOP),
-                *field::<*const i32>(buffer, BUFFER_VARIABLE_TABSTOPS),
+                *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                    .field(reovim_state::typed_refs::buf::TABSTOP_VALUE),
+                *reovim_state::typed_refs::BufferRef::from_raw_unchecked(buffer)
+                    .field(reovim_state::typed_refs::buf::TABSTOPS)
+                    .cast::<*const i32>(),
             ) - 1;
-            if *field::<i32>(w, WINDOW_LINEBREAK) == 0
-                || *field::<i32>(w, crate::value::window::WIN_LIST) == 0
+            if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LINEBREAK)
+                == 0
+                || *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LIST)
+                    == 0
             {
                 line.extra_count = tab_length;
             } else {
@@ -134,18 +148,25 @@ pub(super) unsafe fn kernel_special(
             let concealed = line.conceal_offset;
             super::super::reovim_fix_for_boguscols(line);
             if line.extra_count == tab_length + concealed
-                && *field::<i32>(w, crate::value::window::WIN_LIST) != 0
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LIST)
+                    != 0
                 && tab_cell(w, 0) != 0
             {
                 tab_length += concealed;
             }
-            if *field::<i32>(w, crate::value::window::WIN_LIST) != 0 {
+            if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LIST)
+                != 0
+            {
                 state.cell = if line.extra_count == 0 && last != 0 {
                     last
                 } else {
                     first
                 };
-                line.extra_cell = if *field::<i32>(w, WINDOW_LINEBREAK) != 0
+                line.extra_cell = if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::LINEBREAK)
+                    != 0
                     && !line.extra_pointer.is_null()
                     && *line.extra_pointer != 0
                 {
@@ -164,7 +185,9 @@ pub(super) unsafe fn kernel_special(
             }
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
         } else if state.cell == 0
-            && (*field::<i32>(w, crate::value::window::WIN_LIST) != 0
+            && (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LIST)
+                != 0
                 || ((line.from_column >= 0 || previous_start >= 0)
                     && line.to_column > line.virtual_column
                     && *screen.visual_mode() != 22
@@ -176,7 +199,9 @@ pub(super) unsafe fn kernel_special(
                                 crate::value::window::host::win_cursor(),
                             ))
                             .line
-                        && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL))))
+                        && line.virtual_column
+                            == *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                                .field(reovim_state::typed_refs::win::VIRTUAL_COLUMN))))
             && state.eol_pending
             && eol != 0
         {
@@ -193,7 +218,9 @@ pub(super) unsafe fn kernel_special(
                 }
                 line.extra_count = 0;
             }
-            state.cell = if *field::<i32>(w, crate::value::window::WIN_LIST) != 0
+            state.cell = if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LIST)
+                != 0
                 && *field::<u32>(w, LIST_OFFSETS[7]) > 0
             {
                 *field::<u32>(w, LIST_OFFSETS[7])
@@ -206,7 +233,8 @@ pub(super) unsafe fn kernel_special(
             line.attribute_count = 1;
             state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
         } else if state.cell != 0 {
-            let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+            let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BUFFER);
             let decoded = if state.code < 0 {
                 state.code.wrapping_neg() & 255
             } else {
@@ -227,12 +255,19 @@ pub(super) unsafe fn kernel_special(
             if line.extra_count == 0 {
                 line.extra_count = crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
             }
-            if *screen.display_flags() & UHEX_FLAG != 0 && *field::<i32>(w, WIN_RIGHTLEFT) != 0 {
+            if *screen.display_flags() & UHEX_FLAG != 0
+                && *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::RIGHTLEFT)
+                    != 0
+            {
                 crate::text::reovim_text_reverse(line.extra_pointer, ptr::null_mut());
             }
             line.extra_cell = 0;
             line.final_cell = 0;
-            if *field::<i32>(w, WINDOW_LINEBREAK) != 0 {
+            if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::LINEBREAK)
+                != 0
+            {
                 state.code = *line.extra_pointer as i32;
                 let p = super::super::reovim_get_extra_buf(line.extra_count as usize + 1);
                 ptr::write_bytes(p, b' ', line.extra_count as usize);

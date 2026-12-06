@@ -178,14 +178,15 @@ unsafe fn ft_buffer(
         }
         debug_assert!(
             *field::<i32>(
-                *field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE),
+                *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .field(reovim_state::typed_refs::buf::MEMFILE),
                 super::vim::MEMFILE_FD
             ) < 0
         );
         *field::<i32>(b, super::vim::SWAP_FILE) = 0;
         *field::<i32>(b, super::vim::MODELINE) = 0;
-        *field::<*mut u8>(b, crate::value::window::BUFFER_FILETYPE) =
-            allocation::reovim_xstrdup(ft);
+        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::FILETYPE) = allocation::reovim_xstrdup(ft);
         if !crate::value::window::eval_retired::reovim_window_has_event(EVENT_FILETYPE) {
             return b;
         }
@@ -213,12 +214,15 @@ unsafe fn wipe(b: *mut c_void) {
         window::reovim_close_windows(b, false);
         if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast())
             && b != *crate::value::window::host::current_buf()
-            && *field::<i32>(b, crate::value::window::BUF_WINDOWS) == 0
+            && *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::WINDOWS)
+                == 0
         {
             window::reovim_wipe_buffer(b, false);
         }
         if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast()) {
-            *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &=
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                .field(reovim_state::typed_refs::buf::FLAGS) &=
                 !crate::value::window::DUMMY_BUFFER_FLAG;
         }
         crate::value::window::eval_retired::reovim_window_block(false);

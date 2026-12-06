@@ -344,7 +344,8 @@ unsafe fn bottom(e: *mut Exarg) {
         }
         let w = properties::reovim_qf_find_window(s);
         if !w.is_null() {
-            let b = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+            let b = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BUFFER);
             let n = (*field::<crate::storage::memline::Lines>(
                 b,
                 crate::storage::memline::LINES_OFFSET,

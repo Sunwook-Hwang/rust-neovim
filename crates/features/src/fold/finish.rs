@@ -12,7 +12,8 @@ unsafe fn visual() {
         {
             return;
         }
-        let cursor = field::<Position>(w, retired::W_CURSOR);
+        let cursor = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::CURSOR);
         let visual = (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>();
         let a = *visual;
         let b = *cursor;
@@ -63,7 +64,13 @@ unsafe fn closed(args: *mut c_void, result: *mut c_void, end: bool) {
 pub unsafe fn closed_fold(line: i32) -> Option<(i32, i32)> {
     unsafe {
         let w = *super::host::current();
-        if line < 1 || line > *field::<i32>(*field::<*mut c_void>(w, W_BUFFER), B_ML_LINE_COUNT) {
+        if line < 1
+            || line
+                > *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+                    w, W_BUFFER,
+                ))
+                .field(reovim_state::typed_refs::buf::LINES)
+        {
             return None;
         }
         let (mut first, mut last) = (0, 0);
@@ -74,7 +81,13 @@ unsafe fn script_level(args: *mut c_void, result: *mut c_void) {
     unsafe {
         let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args.cast());
         let w = *super::host::current();
-        if line >= 1 && line <= *field::<i32>(*field::<*mut c_void>(w, W_BUFFER), B_ML_LINE_COUNT) {
+        if line >= 1
+            && line
+                <= *reovim_state::typed_refs::BufferRef::from_raw_unchecked(*field::<*mut c_void>(
+                    w, W_BUFFER,
+                ))
+                .field(reovim_state::typed_refs::buf::LINES)
+        {
             field::<i64>(result, retired::TV_NUMBER).write(reovim_fold_level(line) as i64);
         }
     }
@@ -142,7 +155,8 @@ unsafe fn put_open_tree(file: *mut c_void, w: *mut c_void, array: *mut GArray, o
                 }
             } else {
                 let depth = level(w, offset + (*f).top);
-                let limit = *field::<i64>(w, super::retired::W_P_FDL);
+                let limit = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::FOLDLEVEL);
                 if (((*f).flags == 1 && limit >= depth as i64)
                     || ((*f).flags != 1 && limit < (depth as i64)))
                     && put_open_close(file, f, offset) == 0
@@ -158,13 +172,28 @@ unsafe fn put(file: *mut c_void, w: *mut c_void) -> i32 {
     unsafe {
         if method(w, 3, b'u')
             && (reovim_put_line(file, c"silent! normal! zE".as_ptr().cast()) == 0
-                || put_tree(file, field(w, W_FOLDS), 0) == 0
+                || put_tree(
+                    file,
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::FOLDS)
+                        .cast(),
+                    0,
+                ) == 0
                 || reovim_put_line(file, c"let &fdl = &fdl".as_ptr().cast()) == 0)
         {
             return 0;
         }
-        if *field::<bool>(w, W_FOLD_MANUAL) {
-            put_open_tree(file, w, field(w, W_FOLDS), 0)
+        if *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::FOLD_MANUAL)
+        {
+            put_open_tree(
+                file,
+                w,
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .field(reovim_state::typed_refs::win::FOLDS)
+                    .cast(),
+                0,
+            )
         } else {
             1
         }

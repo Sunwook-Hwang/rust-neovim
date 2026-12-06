@@ -40,7 +40,9 @@ unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
                     continue;
                 }
                 if e.cmdidx == commands.put
-                    && load::<i32>(buf, crate::value::window::BUFFER_MODIFIABLE) == 0
+                    && reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                        .read(reovim_state::typed_refs::buf::MODIFIABLE)
+                        == 0
                 {
                     readonly = true;
                     continue;
@@ -93,10 +95,10 @@ unsafe fn include_neighbor(e: &mut Exarg, _tabs: &DiffTabs) {
     unsafe {
         let mut status = 0;
         if e.line1
-            == load::<i32>(
+            == reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                 *crate::value::window::host::current_buf(),
-                crate::value::window::BUF_LINES,
             )
+            .read(reovim_state::typed_refs::buf::LINES)
             && reovim_diff_check_with_linestatus(
                 *crate::value::window::host::current_win(),
                 e.line1,
@@ -132,13 +134,17 @@ unsafe fn finish(tabs: &DiffTabs) {
         if tabs.current_head().is_null() {
             let mut win = *crate::value::window::host::first_win();
             while !win.is_null() {
-                if load::<i32>(win, crate::value::window::WIN_DIFF) != 0
+                if reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::DIFF)
+                    != 0
                     && *load::<*const u8>(win, crate::fold::host::method()) == b'd'
                     && load::<i32>(win, crate::fold::host::enabled()) != 0
                 {
                     fold::reovim_fold_update_all(win);
                 }
-                win = load(win, crate::value::window::WIN_NEXT);
+                win = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+                    .read(reovim_state::typed_refs::win::NEXT)
+                    .cast();
             }
         }
         if *update.pending {
@@ -185,10 +191,11 @@ pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
         } else {
             (current, other)
         };
-        if load::<i32>(
+        if reovim_state::typed_refs::BufferRef::from_raw_unchecked(
             *crate::value::window::host::current_buf(),
-            crate::value::window::BUFFER_CHANGED_FLAG,
-        ) == 0
+        )
+        .read(reovim_state::typed_refs::buf::CHANGED)
+            == 0
         {
             notify::reovim_change_warning(*crate::value::window::host::current_buf(), 0);
             if tabs.slot(

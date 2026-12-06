@@ -37,10 +37,12 @@ unsafe fn free(p: *mut u8) {
 unsafe fn cleanup(base: *mut u8) {
     unsafe {
         let w = window();
-        let cms = white(*field::<*mut u8>(
-            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-            retired::B_P_CMS,
-        ));
+        let cms = white(
+            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
+                *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            )
+            .field(reovim_state::typed_refs::buf::COMMENTSTRING),
+        );
         let mut start_len = garray::string_len(cms);
         while start_len > 0 && iswhite(*cms.add(start_len - 1)) {
             start_len -= 1;
@@ -62,10 +64,13 @@ unsafe fn cleanup(base: *mut u8) {
         let mut s = base;
         while *s != 0 {
             let mut len = if (retired::foldstartmarkerlen == 0
-                || *s == **field::<*mut u8>(window(), retired::W_P_FMR))
+                || *s
+                    == **reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                        .field(reovim_state::typed_refs::win::FOLDMARKER))
                 && marker_compare(
                     s,
-                    *field::<*mut u8>(window(), retired::W_P_FMR),
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(window())
+                        .field(reovim_state::typed_refs::win::FOLDMARKER),
                     retired::foldstartmarkerlen,
                 ) == 0
             {
@@ -145,7 +150,11 @@ pub(super) unsafe fn get_text(
         if !(*state).error {
             *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = 0;
         }
-        if **field::<*const u8>(w, retired::W_P_FDT) != 0 {
+        if **reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+            .field(reovim_state::typed_refs::win::FOLDTEXT)
+            .cast::<*const u8>()
+            != 0
+        {
             let mut dashes = [b'-'; 22];
             let level = info.level.min(21);
             dashes[level as usize] = 0;
@@ -164,7 +173,9 @@ pub(super) unsafe fn get_text(
                     .cast::<crate::value::abi_types::ScriptContext>();
                 *current = w;
                 *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
-                    *field(w, W_BUFFER);
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::BUFFER)
+                        .cast();
                 *(&raw mut crate::startup::globals_retired::current_sctx)
                     .cast::<crate::value::abi_types::ScriptContext>() =
                     *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
@@ -210,7 +221,9 @@ pub(super) unsafe fn get_text(
                 }
                 *current = saved_window;
                 *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
-                    *field(*current, W_BUFFER);
+                    *reovim_state::typed_refs::WindowRef::from_raw_unchecked(*current)
+                        .field(reovim_state::typed_refs::win::BUFFER)
+                        .cast();
                 *(&raw mut crate::startup::globals_retired::current_sctx)
                     .cast::<crate::value::abi_types::ScriptContext>() = saved_context;
             }
@@ -278,10 +291,10 @@ pub(super) unsafe fn builtin(result: *mut Value) {
         let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
         if first > 0
             && last
-                <= *field::<i32>(
+                <= *reovim_state::typed_refs::BufferRef::from_raw_unchecked(
                     *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-                    B_ML_LINE_COUNT,
                 )
+                .field(reovim_state::typed_refs::buf::LINES)
         {
             let mut n = first;
             while n < last {

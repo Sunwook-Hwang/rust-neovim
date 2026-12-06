@@ -42,7 +42,11 @@ struct Host {
 }
 
 unsafe fn list_of(win: *mut c_void, _h: &Host) -> *mut ArgList {
-    unsafe { load(win, crate::value::window::WIN_ALIST) }
+    unsafe {
+        reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .read(reovim_state::typed_refs::win::ALIST)
+            .cast()
+    }
 }
 
 unsafe fn current_list(h: &Host) -> *mut ArgList {
@@ -97,7 +101,9 @@ unsafe extern "C" fn reovim_arglist_new(h: &Host) {
     unsafe {
         let win = *crate::value::window::host::current_win();
         let list = reovim_xmalloc(size_of::<ArgList>()).cast::<ArgList>();
-        *field(win, crate::value::window::WIN_ALIST) = list;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .field(reovim_state::typed_refs::win::ALIST)
+            .cast() = list;
         (*list).refs = 1;
         *h.max_id += 1;
         (*list).id = *h.max_id;
@@ -111,7 +117,8 @@ const REUSE_CURRENT: i32 = 1;
 unsafe fn set_locked(win: *mut c_void, locked: bool, h: &Host) {
     unsafe {
         *h.locked = locked;
-        *field(win, crate::value::window::WIN_LOCKED) = locked;
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .field(reovim_state::typed_refs::win::LOCKED) = locked;
     }
 }
 
@@ -215,7 +222,8 @@ unsafe extern "C" fn reovim_arglist_add_list(
         }
         set_locked(win, false, h);
         (*list_of(win, h)).entries.len += count;
-        let index = field::<i32>(win, crate::value::window::WIN_ARG_INDEX);
+        let index = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
+            .field(reovim_state::typed_refs::win::ARG_INDEX);
         if old_count > 0 && *index >= after {
             *index += count;
         }
@@ -226,7 +234,8 @@ unsafe extern "C" fn reovim_arglist_name(item: *const Entry, _h: &Host) -> *mut 
     unsafe {
         let buf = reovim_buflist_findnr((*item).number);
         if !buf.is_null() {
-            let name = load::<*mut u8>(buf, crate::value::window::BUF_FNAME);
+            let name = reovim_state::typed_refs::BufferRef::from_raw_unchecked(buf)
+                .read(reovim_state::typed_refs::buf::FNAME);
             if !name.is_null() {
                 return name;
             }

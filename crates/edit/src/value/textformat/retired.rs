@@ -188,24 +188,7 @@ pub static reovim_textformat_native_constants: [i64; 11] = [
 // `win_T`, `buf_T` and `oparg_T` field offsets of the original initializer.
 pub(super) const SCTX_SIZE: usize = 24;
 pub(super) const W_CURSOR: usize = 136;
-pub(super) const W_P_LBR: usize = 944;
-pub(super) const W_VIEW_WIDTH: usize = 504;
-pub(super) const W_SCWIDTH: usize = 672;
-pub(super) const W_P_NU: usize = 952;
-pub(super) const W_P_RNU: usize = 956;
-pub(super) const W_OLD_CURSOR_LNUM: usize = 168;
-pub(super) const W_OLD_VISUAL_LNUM: usize = 180;
-pub(super) const W_NEXT: usize = 112;
 pub(super) const B_P_FO: usize = 10424;
-pub(super) const B_P_AI: usize = 10108;
-pub(super) const B_P_CIN: usize = 10184;
-pub(super) const B_P_TW: usize = 10704;
-pub(super) const B_P_WM: usize = 10728;
-pub(super) const B_ML_LINE_COUNT: usize = 8;
-pub(super) const B_OP_START: usize = 7704;
-pub(super) const B_OP_END: usize = 7728;
-pub(super) const B_P_LISP: usize = 10544;
-pub(super) const B_P_INDE: usize = 10488;
 pub(super) const B_P_FEX: usize = 10520;
 /// `b_p_script_ctx[kBufOptFormatexpr]`.
 pub(super) const B_P_SCRIPT_CTX_FORMATEXPR: usize = 8760;

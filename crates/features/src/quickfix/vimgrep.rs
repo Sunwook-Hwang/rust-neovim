@@ -151,7 +151,8 @@ unsafe fn matches(
     unsafe {
         let pat_len = string_len(pattern).min(1024);
         let mut found = false;
-        let total_lines = *field::<i32>(b, crate::value::window::BUF_LINES);
+        let total_lines = *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+            .field(reovim_state::typed_refs::buf::LINES);
         if flags & FLAGS[0] == 0
             && total_lines >= 1024
             && *maximum > 0
@@ -201,7 +202,8 @@ unsafe fn matches(
                                     if duplicate != 0 {
                                         0
                                     } else {
-                                        *field(b, crate::value::window::BUF_NUMBER)
+                                        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                            .field(reovim_state::typed_refs::buf::NUMBER)
                                     },
                                     text,
                                     start.line.wrapping_add(line),
@@ -268,7 +270,8 @@ unsafe fn matches(
                         if duplicate != 0 {
                             0
                         } else {
-                            *field(b, crate::value::window::BUF_NUMBER)
+                            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                .field(reovim_state::typed_refs::buf::NUMBER)
                         },
                         text,
                         start.line.wrapping_add(line),
@@ -321,7 +324,8 @@ unsafe fn matches(
                         if duplicate != 0 {
                             0
                         } else {
-                            *field(b, crate::value::window::BUF_NUMBER)
+                            *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                .field(reovim_state::typed_refs::buf::NUMBER)
                         },
                         text,
                         line,
@@ -449,7 +453,9 @@ unsafe fn files(
             }
             let mut b = window::reovim_buflist_findname_exp(*(*a).names.add(i as usize));
             let using_dummy = b.is_null()
-                || (*field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE)).is_null();
+                || (*reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                    .field(reovim_state::typed_refs::buf::MEMFILE))
+                .is_null();
             if using_dummy {
                 duplicate = !b.is_null();
                 *redraw = true;
@@ -487,7 +493,8 @@ unsafe fn files(
                             & FLAGS[3]
                             == 0
                             || matches!(
-                                **field::<*mut u8>(b, crate::value::window::BUFFER_HIDDEN),
+                                **reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                    .field(reovim_state::typed_refs::buf::HIDDEN),
                                 b'u' | b'w' | b'd'
                             )
                         {
@@ -496,14 +503,16 @@ unsafe fn files(
                                 b = ptr::null_mut();
                             } else if b != *first || (*a).flags & FLAGS[2] != 0 || dummy::swap(b) {
                                 dummy::unload(b, start);
-                                *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &=
+                                *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                                    .field(reovim_state::typed_refs::buf::FLAGS) &=
                                     !dummy::FLAGS[0];
                                 b = ptr::null_mut();
                             }
                         }
                     }
                     if !b.is_null() {
-                        *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &= !dummy::FLAGS[0];
+                        *reovim_state::typed_refs::BufferRef::from_raw_unchecked(b)
+                            .field(reovim_state::typed_refs::buf::FLAGS) &= !dummy::FLAGS[0];
                         if b == *first && (*target).is_null() && !dummy::equal(start, now) {
                             let n = string_len(now) + 1;
                             *target = crate::allocation::xmalloc(n).cast();

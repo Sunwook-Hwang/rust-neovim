@@ -41,8 +41,10 @@ unsafe fn scroll(cap: *mut Command) {
             } else {
                 let w = *crate::value::window::host::current_win();
                 (*cap).count_one = if shifted {
-                    load::<i32>(w, crate::value::window::WIN_BOTLINE)
-                        - load::<i32>(w, crate::value::window::WIN_TOPLINE)
+                    reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .read(reovim_state::typed_refs::win::BOTLINE)
+                        - reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                            .read(reovim_state::typed_refs::win::TOPLINE)
                 } else {
                     *vertical as i32
                 };
@@ -54,11 +56,13 @@ unsafe fn scroll(cap: *mut Command) {
         } else {
             let w = *crate::value::window::host::current_win();
             let step = if shifted {
-                load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH)
+                reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                    .read(reovim_state::typed_refs::win::VIEW_WIDTH)
             } else {
                 *horizontal as i32
             };
-            let left = load::<i32>(w, crate::value::window::WIN_LEFTCOL)
+            let left = reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .read(reovim_state::typed_refs::win::LEFTCOL)
                 + if (*cap).argument == -2 { -step } else { step };
             super::horizontal(left.max(0));
         }
@@ -81,10 +85,10 @@ unsafe fn select_window(old: *mut c_void) -> bool {
 }
 unsafe fn restore(old: *mut c_void) {
     unsafe {
-        *field::<bool>(
+        *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
             *crate::value::window::host::current_win(),
-            crate::value::window::WIN_REDR_STATUS,
-        ) = true;
+        )
+        .field(reovim_state::typed_refs::win::REDR_STATUS) = true;
         *crate::value::window::host::current_win() = old;
         *crate::value::window::host::current_buf() = buffer(old);
     }
@@ -155,10 +159,10 @@ pub unsafe extern "C" fn reovim_mouse_tab_close(number: i32) {
             crate::value::window::reovim_find_tabpage(number)
         };
         if tab == *crate::value::window::host::current_tab() {
-            if !load::<*mut c_void>(
+            if !reovim_state::typed_refs::TabpageRef::from_raw_unchecked(
                 *crate::value::window::host::first_tab(),
-                crate::value::window::TAB_NEXT,
             )
+            .read(reovim_state::typed_refs::tab::NEXT)
             .is_null()
             {
                 crate::command::navigation::reovim_ex_close_tab(0);

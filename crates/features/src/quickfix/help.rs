@@ -20,10 +20,11 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 unsafe fn location(new: *mut bool) -> *mut Stack {
     unsafe {
         let p = if open::is_type(
-            *field(
+            *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                 *crate::value::window::host::current_win(),
-                crate::value::window::WIN_BUFFER,
-            ),
+            )
+            .field(reovim_state::typed_refs::win::BUFFER)
+            .cast(),
             0,
         ) {
             *crate::value::window::host::current_win()
@@ -258,10 +259,11 @@ unsafe fn execute(e: *mut Exarg) {
                 crate::quickfix::OFF_WIN_LL,
             );
             if !open::is_type(
-                *field(
+                *reovim_state::typed_refs::WindowRef::from_raw_unchecked(
                     *crate::value::window::host::current_win(),
-                    crate::value::window::WIN_BUFFER,
-                ),
+                )
+                .field(reovim_state::typed_refs::win::BUFFER)
+                .cast(),
                 0,
             ) || *slot == s
             {

@@ -64,7 +64,8 @@ pub(super) unsafe fn reovim_winline_fold(
             (*line).extra_cell = 0;
             (*line).final_cell = 0;
             *(*line).extra_pointer.add((*line).extra_count as usize) = 0;
-            let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
+            let buffer = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                .field(reovim_state::typed_refs::win::BUFFER);
             (*out).text = crate::storage::memline::reovim_ml_get_buf(buffer, (*line).line);
             (*out).position = (*out).text.offset(offset as isize);
         }
@@ -73,7 +74,9 @@ pub(super) unsafe fn reovim_winline_fold(
             && (*line).column < width
             && (has_foldtext
                 || (*(*out).position == 0
-                    && (*field::<i32>(w, crate::value::window::WIN_LIST) == 0
+                    && (*reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
+                        .field(reovim_state::typed_refs::win::LIST)
+                        == 0
                         || !eol_pending
                         || eol == 0)))
         {
