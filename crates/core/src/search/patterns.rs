@@ -464,49 +464,88 @@ unsafe fn find_rawstring_end(
     }
 }
 export!(reovim_find_rawstring_end,find_rawstring_end,(line:*mut u8,start:*mut crate::value::mbyte::Position,end:*mut crate::value::mbyte::Position) -> bool);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MpsMatch {
+    init: i32,
+    find: i32,
+    backwards: bool,
+}
+
+fn find_mps_in_slice(
+    pairs_bytes: &[u8],
+    init: i32,
+    switchit: bool,
+    decode_char: impl Fn(&[u8]) -> i32,
+    cluster_len: impl Fn(&[u8]) -> usize,
+) -> Option<MpsMatch> {
+    let mut pos = 0usize;
+    while pos < pairs_bytes.len() {
+        let first = decode_char(&pairs_bytes[pos..]);
+        let first_len = cluster_len(&pairs_bytes[pos..]).clamp(1, pairs_bytes.len() - pos);
+        let second_pos = pos + first_len + 1;
+        if second_pos >= pairs_bytes.len() {
+            break;
+        }
+        let other = decode_char(&pairs_bytes[second_pos..]);
+        if first == init {
+            return Some(if switchit {
+                MpsMatch {
+                    init: other,
+                    find: init,
+                    backwards: true,
+                }
+            } else {
+                MpsMatch {
+                    init,
+                    find: other,
+                    backwards: false,
+                }
+            });
+        }
+        if other == init {
+            return Some(if switchit {
+                MpsMatch {
+                    init: first,
+                    find: init,
+                    backwards: false,
+                }
+            } else {
+                MpsMatch {
+                    init,
+                    find: first,
+                    backwards: true,
+                }
+            });
+        }
+        let second_len =
+            cluster_len(&pairs_bytes[second_pos..]).clamp(1, pairs_bytes.len() - second_pos);
+        pos = second_pos + second_len;
+        if pairs_bytes.get(pos) == Some(&b',') {
+            pos += 1;
+        }
+    }
+    None
+}
+
 unsafe fn find_mps_values(init: *mut i32, find: *mut i32, backwards: *mut bool, switchit: bool) {
-    // SAFETY: Caller passes valid writable out-pointers on the main thread.
+    // SAFETY: Caller passes valid writable out-pointers on the main thread, and `pairs()` is NUL-terminated.
     unsafe {
-        let mut p = pairs();
-        while *p != 0 {
-            let first = crate::utf8::reovim_utf_ptr2char(p);
-            let second = p.add(
+        let pairs_bytes = core::ffi::CStr::from_ptr(pairs().cast()).to_bytes();
+        if let Some(m) = find_mps_in_slice(
+            pairs_bytes,
+            *init,
+            switchit,
+            |s| crate::utf8::reovim_utf_ptr2char(s.as_ptr()),
+            |s| {
                 crate::grapheme::reovim_utfc_ptr2len(
-                    p,
+                    s.as_ptr(),
                     crate::value::mbyte::retired::utf_composinglike,
                 ) as usize
-                    + 1,
-            );
-            let other = crate::utf8::reovim_utf_ptr2char(second);
-            if first == *init {
-                if switchit {
-                    *find = *init;
-                    *init = other;
-                    *backwards = true;
-                } else {
-                    *find = other;
-                    *backwards = false;
-                }
-                return;
-            }
-            if other == *init {
-                if switchit {
-                    *find = *init;
-                    *init = first;
-                    *backwards = false;
-                } else {
-                    *find = first;
-                    *backwards = true;
-                }
-                return;
-            }
-            p = second.add(crate::grapheme::reovim_utfc_ptr2len(
-                second,
-                crate::value::mbyte::retired::utf_composinglike,
-            ) as usize);
-            if *p == b',' {
-                p = p.add(1);
-            }
+            },
+        ) {
+            *init = m.init;
+            *find = m.find;
+            *backwards = m.backwards;
         }
     }
 }
@@ -4002,5 +4041,51 @@ mod tests {
         assert_eq!(&buf[..n + 1], b"  1: \0");
         let n = format_i32_padded(&mut buf, 42, 4, b"");
         assert_eq!(&buf[..n + 1], b"  42\0");
+    }
+
+    #[test]
+    fn find_mps_in_slice_matches_ascii_and_utf8_pairs_with_switchit() {
+        use super::{MpsMatch, find_mps_in_slice};
+        let utf8_char = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or_else(|| i32::from(s[0]), |c| c as i32)
+        };
+        let utf8_len = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let mps = "(:),{:},[:],\u{00ab}:\u{00bb}".as_bytes();
+        assert_eq!(
+            find_mps_in_slice(mps, i32::from(b'('), false, utf8_char, utf8_len),
+            Some(MpsMatch {
+                init: i32::from(b'('),
+                find: i32::from(b')'),
+                backwards: false,
+            })
+        );
+        assert_eq!(
+            find_mps_in_slice(mps, i32::from(b'('), true, utf8_char, utf8_len),
+            Some(MpsMatch {
+                init: i32::from(b')'),
+                find: i32::from(b'('),
+                backwards: true,
+            })
+        );
+        assert_eq!(
+            find_mps_in_slice(mps, 0x00bb, false, utf8_char, utf8_len),
+            Some(MpsMatch {
+                init: 0x00bb,
+                find: 0x00ab,
+                backwards: true,
+            })
+        );
+        assert_eq!(
+            find_mps_in_slice(mps, i32::from(b'x'), false, utf8_char, utf8_len),
+            None
+        );
     }
 }

@@ -1035,7 +1035,7 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
 });
 text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
-        let mut source = retired::tv_get_string(args);
+        let source = retired::tv_get_string(args);
         let mut one = [0u8; 65];
         let mut two = [0u8; 65];
         let from = value_string( args.add(1), one.as_mut_ptr());
@@ -1064,78 +1064,151 @@ text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
             (*ret).data.string = result;
             return;
         }
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 80,
-            data: ptr::null_mut(),
+        let source_bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
+        let from_bytes = core::ffi::CStr::from_ptr(from.cast()).to_bytes();
+        let to_bytes = core::ffi::CStr::from_ptr(to.cast()).to_bytes();
+        let Some(translated) = translate_bytes(source_bytes, from_bytes, to_bytes, |s| {
+            e.step(s.as_ptr(), true)
+        }) else {
+            (crate::value::typval_retired::reovim_value_string_error)(
+                c"E475: Invalid argument: %s".as_ptr().cast(),
+                from,
+            );
+            return;
         };
-        let mut first = true;
-        while *source != 0 {
-            let n = e.step(source, true);
-            let mut copy = source;
-            let mut copy_len = n;
-            let mut idx = 0i32;
-            let mut p = from;
-            let mut error = false;
-            while *p != 0 {
-                let len = e.step(p, true);
-                if len == n
-                    && core::slice::from_raw_parts(source, n) == core::slice::from_raw_parts(p, len)
-                {
-                    p = to;
-                    while *p != 0 {
-                        let len = e.step(p, true);
-                        let old = idx;
-                        idx -= 1;
-                        if old == 0 {
-                            copy = p;
-                            copy_len = len;
-                            break;
-                        }
-                        p = p.add(len);
-                    }
-                    if *p == 0 {
-                        error = true;
-                    }
-                    break;
-                }
-                idx += 1;
-                p = p.add(len);
-            }
-            if first && copy == source {
-                first = false;
-                p = to;
-                while *p != 0 {
-                    idx -= 1;
-                    p = p.add(e.step(p, true));
-                }
-                if idx != 0 {
-                    error = true;
-                }
-            }
-            if error {
-                (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), from);
-                garray::clear(&mut array);
-                return;
-            }
-            garray::grow(&mut array, copy_len as i32);
-            ptr::copy(copy, array.data.add(array.len as usize), copy_len);
-            array.len += copy_len as i32;
-            source = source.add(n);
+        let out = crate::allocation::xmalloc(translated.len() + 1).cast::<u8>();
+        if !translated.is_empty() {
+            ptr::copy_nonoverlapping(translated.as_ptr(), out, translated.len());
         }
-        garray::grow(&mut array, 1);
-        *array.data.add(array.len as usize) = 0;
-        array.len += 1;
-        (*ret).data.string = array.data;
+        *out.add(translated.len()) = 0;
+        (*ret).data.string = out;
     }
 });
+
+fn split_clusters<'a>(mut s: &'a [u8], step: &impl Fn(&[u8]) -> usize) -> Vec<&'a [u8]> {
+    let mut out = Vec::new();
+    while !s.is_empty() {
+        let n = step(s).clamp(1, s.len());
+        out.push(&s[..n]);
+        s = &s[n..];
+    }
+    out
+}
+
+fn translate_bytes(
+    source: &[u8],
+    from: &[u8],
+    to: &[u8],
+    step: impl Fn(&[u8]) -> usize,
+) -> Option<Vec<u8>> {
+    let from_clusters = split_clusters(from, &step);
+    let to_clusters = split_clusters(to, &step);
+    let mut out = Vec::with_capacity(source.len());
+    let mut first_unmatched = true;
+    let mut rest = source;
+    while !rest.is_empty() {
+        let n = step(rest).clamp(1, rest.len());
+        let ch = &rest[..n];
+        if let Some(idx) = from_clusters.iter().position(|&c| c == ch) {
+            let replacement = to_clusters.get(idx)?;
+            out.extend_from_slice(replacement);
+        } else {
+            if first_unmatched {
+                first_unmatched = false;
+                if from_clusters.len() != to_clusters.len() {
+                    return None;
+                }
+            }
+            out.extend_from_slice(ch);
+        }
+        rest = &rest[n..];
+    }
+    Some(out)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrimDir {
+    Both,
+    Start,
+    End,
+}
+
+impl TrimDir {
+    fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Both),
+            1 => Some(Self::Start),
+            2 => Some(Self::End),
+            _ => None,
+        }
+    }
+}
+
+fn trim_bytes<'a>(
+    input: &'a [u8],
+    mask: Option<&[u8]>,
+    dir: TrimDir,
+    code_fn: impl Fn(&[u8]) -> i32,
+    step_fn: impl Fn(&[u8]) -> usize,
+    prev_head_off: impl Fn(&[u8], usize) -> usize,
+) -> &'a [u8] {
+    let mask_codes: Vec<i32> = match mask {
+        Some(m) => {
+            let mut codes = Vec::new();
+            let mut rest = m;
+            while !rest.is_empty() {
+                codes.push(code_fn(rest));
+                let n = step_fn(rest).clamp(1, rest.len());
+                rest = &rest[n..];
+            }
+            codes
+        }
+        None => Vec::new(),
+    };
+    let matches = |s: &[u8]| -> bool {
+        let c = code_fn(s);
+        if mask.is_none() {
+            c <= 32 || c == 160
+        } else {
+            mask_codes.contains(&c)
+        }
+    };
+    let mut start = 0usize;
+    if matches!(dir, TrimDir::Both | TrimDir::Start) {
+        while start < input.len() && matches(&input[start..]) {
+            if mask.is_none() && input[start] <= 32 && input.get(start + 1).is_none_or(|&b| b < 128)
+            {
+                start += 1;
+            } else {
+                start += step_fn(&input[start..]).clamp(1, input.len() - start);
+            }
+        }
+    }
+    let mut end = input.len();
+    if matches!(dir, TrimDir::Both | TrimDir::End) {
+        while end > start {
+            if mask.is_none() && input[end - 1] < 128 {
+                if input[end - 1] > 32 {
+                    break;
+                }
+                end -= 1;
+                continue;
+            }
+            let prev = (end - 1).saturating_sub(prev_head_off(&input[start..], end - 1 - start));
+            let prev = prev.max(start);
+            if !matches(&input[prev..]) {
+                break;
+            }
+            end = prev;
+        }
+    }
+    &input[start..end]
+}
 text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let mut one = [0u8; 65];
         let mut two = [0u8; 65];
-        let mut head = value_string( args, one.as_mut_ptr());
+        let head = value_string( args, one.as_mut_ptr());
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
         if head.is_null() {
@@ -1166,48 +1239,29 @@ text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
                 }
             }
         }
-        let matches = |p: *const u8| {
-            let c = code(p);
-            if mask.is_null() {
-                c <= 32 || c == 160
-            } else {
-                let mut m = mask;
-                while *m != 0 {
-                    if code(m) == c {
-                        return true;
-                    }
-                    m = m.add(e.step(m, true));
-                }
-                false
-            }
+        let Some(trim_dir) = TrimDir::from_i32(dir) else {
+            return;
         };
-        if dir == 0 || dir == 1 {
-            while *head != 0 && matches(head) {
-                if mask.is_null() && *head <= 32 && *head.add(1) < 128 {
-                    head = head.add(1);
-                } else {
-                    head = head.add(e.step(head, true));
-                }
-            }
-        }
-        let mut tail = head.add(garray::string_len(head));
-        if dir == 0 || dir == 2 {
-            while tail > head {
-                if mask.is_null() && *tail.sub(1) < 128 {
-                    if *tail.sub(1) > 32 { break; }
-                    tail = tail.sub(1);
-                    continue;
-                }
-                let prev = tail
-                    .sub(1)
-                    .sub(crate::value::expression::evaluator::retired::hosts::utf_head_off(head, tail.sub(1)) as usize);
-                if !matches(prev) {
-                    break;
-                }
-                tail = prev;
-            }
-        }
-        (*ret).data.string = duplicate( head, tail.offset_from(head) as usize);
+        let head_bytes = core::ffi::CStr::from_ptr(head.cast()).to_bytes();
+        let mask_bytes = if mask.is_null() {
+            None
+        } else {
+            Some(core::ffi::CStr::from_ptr(mask.cast()).to_bytes())
+        };
+        let trimmed = trim_bytes(
+            head_bytes,
+            mask_bytes,
+            trim_dir,
+            |s| code(s.as_ptr()),
+            |s| e.step(s.as_ptr(), true),
+            |base, offset| {
+                crate::value::expression::evaluator::retired::hosts::utf_head_off(
+                    base.as_ptr(),
+                    base.as_ptr().add(offset),
+                ) as usize
+            },
+        );
+        (*ret).data.string = duplicate(trimmed.as_ptr(), trimmed.len());
     }
 });
 text!(vim_strsave_shellescape, (e, source: *const u8, special: bool, newline: bool) -> *mut u8, {
@@ -1991,7 +2045,10 @@ text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,option
 
 #[cfg(test)]
 mod text_safe_tests {
-    use super::{parse_decimal_i64, scanned_codepoint_length_bytes, utf16_index_bytes};
+    use super::{
+        TrimDir, parse_decimal_i64, scanned_codepoint_length_bytes, translate_bytes, trim_bytes,
+        utf16_index_bytes,
+    };
 
     #[test]
     fn scanned_codepoint_length_handles_valid_and_truncated_utf8() {
@@ -2049,5 +2106,85 @@ mod text_safe_tests {
         assert_eq!(utf16_index_bytes::<true>(raw, 0, true), 0);
         assert_eq!(utf16_index_bytes::<true>(raw, 2, true), 2);
         assert_eq!(utf16_index_bytes::<true>(raw, 3, true), 3);
+    }
+
+    #[test]
+    fn translate_bytes_handles_utf8_and_length_mismatch() {
+        let utf8_step = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        assert_eq!(
+            translate_bytes(
+                "héllo".as_bytes(),
+                "élo".as_bytes(),
+                "eLO".as_bytes(),
+                utf8_step
+            ),
+            Some(b"heLLO".to_vec())
+        );
+        assert_eq!(translate_bytes(b"abc", b"ab", b"x", utf8_step), None);
+        assert_eq!(
+            translate_bytes(b"", b"ab", b"x", utf8_step),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn trim_bytes_handles_default_whitespace_nbsp_mask_and_directions() {
+        let utf8_code = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or_else(|| i32::from(s[0]), |c| c as i32)
+        };
+        let utf8_step = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let utf8_prev_off = |base: &[u8], offset: usize| {
+            let mut i = offset;
+            while i > 0 && (base[i] & 0xC0) == 0x80 {
+                i -= 1;
+            }
+            offset - i
+        };
+        assert_eq!(
+            trim_bytes(
+                " \u{00a0}hi\t ".as_bytes(),
+                None,
+                TrimDir::Both,
+                utf8_code,
+                utf8_step,
+                utf8_prev_off
+            ),
+            b"hi"
+        );
+        assert_eq!(
+            trim_bytes(
+                b"xxhiyy",
+                Some(b"xy"),
+                TrimDir::Start,
+                utf8_code,
+                utf8_step,
+                utf8_prev_off
+            ),
+            b"hiyy"
+        );
+        assert_eq!(
+            trim_bytes(
+                b"xxhiyy",
+                Some(b"xy"),
+                TrimDir::End,
+                utf8_code,
+                utf8_step,
+                utf8_prev_off
+            ),
+            b"xxhi"
+        );
     }
 }
