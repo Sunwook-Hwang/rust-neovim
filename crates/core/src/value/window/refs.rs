@@ -174,11 +174,6 @@ pub(crate) const PENDING_FREE_BUFFER: *mut *mut c_void =
     crate::value::window::eval_retired::au_pending_free_buf
         .get()
         .cast();
-/// `&swap_exists_did_quit`
-pub(crate) const SWAP_DID_QUIT: *mut bool =
-    crate::value::window::eval_retired::swap_exists_did_quit
-        .get()
-        .cast();
 /// `reovim_buffer_skip_help_commands`
 pub(crate) const SKIP_HELP_COMMANDS: *const i32 =
     (&raw const crate::value::window::eval_retired::SKIP_HELP_COMMANDS).cast();

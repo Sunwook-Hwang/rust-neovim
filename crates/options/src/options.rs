@@ -868,7 +868,7 @@ option_cb!(reovim_did_set_pumblend, (_args:*mut OptionSet) -> *const u8, {
 option_cb!(reovim_did_set_readonly, (args:*mut OptionSet) -> *const u8, {
     let buffer=(*args).buffer;
     let readonly=BufferRef::from_raw_unchecked(buffer).read(buf::READONLY)!=0;
-    if !readonly && (*args).flags&2==0 { *READONLY_MODE=false; }
+    if !readonly && (*args).flags&2==0 { reovim_base::editor_globals::set_readonlymode(false); }
     if readonly { *BufferRef::from_raw_unchecked(buffer).field(buf::WARNED)=false; }
     lifecycle::reovim_redraw_titles();
     ptr::null()
@@ -1050,8 +1050,8 @@ option_cb!(reovim_did_set_emoji, (_args:*mut OptionSet) -> *const u8, {
     reovim_check_chars_options()
 });
 option_cb!(reovim_did_set_helpfile, (_args:*mut OptionSet) -> *const u8, {
-    if *DIDSET_VIM { crate::options::retired::vim_unsetenv_ext(c"VIM".as_ptr().cast()); }
-    if *DIDSET_RUNTIME { crate::options::retired::vim_unsetenv_ext(c"VIMRUNTIME".as_ptr().cast()); }
+    if reovim_base::editor_globals::didset_vim() { crate::options::retired::vim_unsetenv_ext(c"VIM".as_ptr().cast()); }
+    if reovim_base::editor_globals::didset_vimruntime() { crate::options::retired::vim_unsetenv_ext(c"VIMRUNTIME".as_ptr().cast()); }
     ptr::null()
 });
 option_cb!(reovim_did_set_fileformat, (args:*mut OptionSet) -> *const u8, {
@@ -3242,7 +3242,7 @@ option_cb!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, {
 export!(reovim_showoneopt, (option:*mut c_void,flags:i32) -> (), {
     let silent = *OPTION_SILENT;
     *OPTION_SILENT = false;
-    *OPTION_INFO_MESSAGE = true;
+    reovim_base::editor_globals::set_info_message(true);
     let variable = reovim_get_varp_scope_from(option,flags,*crate::value::window::host::current_buf(),*crate::value::window::host::current_win());
     let boolean = load::<i32>(option,OPTION_TYPE) == 0;
     let prefix = if boolean && (if variable == BufferRef::from_raw_unchecked(*crate::value::window::host::current_buf()).field(buf::CHANGED).cast::<c_void>() {
@@ -3257,7 +3257,7 @@ export!(reovim_showoneopt, (option:*mut c_void,flags:i32) -> (), {
         if *crate::options::host::name_buffer() != 0 { crate::options::host::message_text(crate::options::host::name_buffer(),bytes(crate::options::host::name_buffer()).len() as i32,0,false); }
     }
     *OPTION_SILENT = silent;
-    *OPTION_INFO_MESSAGE = false;
+    reovim_base::editor_globals::set_info_message(false);
 });
 export!(reovim_showoptions, (all:bool,flags:i32) -> (), {
     let mut items = Vec::with_capacity(OPTION_COUNT);
@@ -3411,10 +3411,10 @@ export!(reovim_do_set, (argument:*mut u8,flags:i32) -> i32, {
     }
     if *OPTION_SILENT && shown {
         *OPTION_SILENT = false;
-        *OPTION_INFO_MESSAGE = true;
+        reovim_base::editor_globals::set_info_message(true);
         crate::options::host::message_character(10);
         *OPTION_SILENT = true;
-        *OPTION_INFO_MESSAGE = false;
+        reovim_base::editor_globals::set_info_message(false);
     }
     1
 });

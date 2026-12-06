@@ -8,13 +8,6 @@ const RECURSIVE_ERROR_TEXT: *const u8 = c"E223: Recursive mapping".as_ptr().cast
 pub(crate) mod mr_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn no_zero_mapping() -> *const i32 {
-        crate::startup::globals_retired::no_zero_mapping
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn paste() -> *const i32 {
         crate::startup::globals_retired::p_paste
             .get()
@@ -33,12 +26,6 @@ pub(crate) mod mr_hf {
         crate::startup::globals_retired::p_mmd
             .get()
             .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub(crate) fn collect() -> *mut bool {
-        crate::startup::globals_retired::may_garbage_collect
-            .get()
             .cast()
     }
     #[inline(always)]
@@ -192,7 +179,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         let mut best_length = 0;
         let mut maximum_match = 0;
         if *crate::input::buffer::buffer_hf::no_mapping() == 0
-            && (*mr_hf::no_zero_mapping() == 0 || first != b'0' as i32)
+            && (reovim_base::editor_globals::no_zero_mapping() == 0 || first != b'0' as i32)
             && ((*t).mapped == 0 || plug || *(*t).noremap.add((*t).offset as usize) & 5 == 0)
             && !(*mr_hf::paste() != 0 && mode & 24 != 0)
             && !(mode == 0x2001 && (first == 13 || first == 32))
@@ -378,10 +365,10 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         let mut replacement;
         if expression {
             let busy = reovim_base::editor_globals::vgetc_busy();
-            let collect = *mr_hf::collect();
+            let collect = reovim_base::editor_globals::may_garbage_collect();
             let previous_error = *mr_hf::did_error();
             reovim_base::editor_globals::set_vgetc_busy(0);
-            *mr_hf::collect() = false;
+            reovim_base::editor_globals::set_may_garbage_collect(false);
             saved_keys =
                 crate::input::save_string((*selected).keys, (*selected).key_length as usize);
             if !alternate.is_null() {
@@ -403,7 +390,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                 }
             }
             reovim_base::editor_globals::set_vgetc_busy(busy);
-            *mr_hf::collect() = collect;
+            reovim_base::editor_globals::set_may_garbage_collect(collect);
         } else {
             replacement = (*selected).text;
         }

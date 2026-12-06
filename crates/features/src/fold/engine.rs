@@ -500,10 +500,7 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             );
         }
         if method(window, 0, b'd') {
-            let diff_context = *crate::startup::globals_retired::diff_context
-                .get()
-                .cast_const()
-                .cast::<i32>();
+            let diff_context = reovim_base::editor_globals::diff_context();
             top = if top > diff_context {
                 top - diff_context
             } else {

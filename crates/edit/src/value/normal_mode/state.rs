@@ -307,12 +307,12 @@ unsafe fn count_key(s: *mut NormalState, between_digits: bool) {
             *crate::input::buffer::buffer_hf::allow_keys() += 1;
         }
         if between_digits {
-            *crate::value::normal_mode::host::no_zero_mapping() += 1;
+            reovim_base::editor_globals::add_no_zero_mapping(1);
         }
         let c = buffer::reovim_plain_vgetc();
         (*s).c = crate::input::reader::language(c, true);
         if between_digits {
-            *crate::value::normal_mode::host::no_zero_mapping() -= 1;
+            reovim_base::editor_globals::add_no_zero_mapping(-1);
         }
         if (*s).ctrl_w {
             *crate::input::buffer::buffer_hf::no_mapping() -= 1;
@@ -485,10 +485,11 @@ unsafe fn normal_redraw(_s: *mut NormalState) {
             display_kept_message();
             *crate::message::host::history_off() = false;
         }
-        if *crate::message::host::file_info() && !crate::options::reovim_shortmess(i32::from(b'F'))
+        if reovim_base::editor_globals::need_fileinfo()
+            && !crate::options::reovim_shortmess(i32::from(b'F'))
         {
             crate::value::window::reovim_fileinfo(0, 1, false);
-            *crate::message::host::file_info() = false;
+            reovim_base::editor_globals::set_need_fileinfo(false);
         }
         reovim_base::editor_globals::set_emsg_on_display(false);
         *crate::message::host::did_error() = 0;
@@ -548,7 +549,7 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
             crate::value::normal_mode::retired::callbacks::finish_startup_timing();
             crate::value::window::reovim_may_make_initial_scroll_size_snapshot();
         }
-        *crate::value::normal_mode::host::may_garbage_collect() = !(*s).cmdwin && !(*s).noexmode;
+        reovim_base::editor_globals::set_may_garbage_collect(!(*s).cmdwin && !(*s).noexmode);
         crate::cursor::viewport::reovim_update_curswant();
         if reovim_base::editor_globals::exmode_active() {
             if (*s).noexmode {

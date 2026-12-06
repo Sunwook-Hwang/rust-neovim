@@ -1227,7 +1227,7 @@ export!(reovim_check_end_reg_executing,(advance:bool)->(),h,{
     }
 });
 export!(reovim_before_blocking,()->(),h,{
-    update_script(0);if *buffer_hf::collect_allowed() { host::collect(false); }
+    update_script(0);if reovim_base::editor_globals::may_garbage_collect() { host::collect(false); }
 });
 
 export!(reovim_fix_input_buffer,(buffer:*mut u8,length:i32)->i32,h,{
@@ -1445,7 +1445,7 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
 });
 
 export!(reovim_vgetc,()->i32,h,{
-    if *buffer_hf::collect_allowed() && *buffer_hf::want_collect() {host::collect(false);}
+    if reovim_base::editor_globals::may_garbage_collect() && *buffer_hf::want_collect() {host::collect(false);}
     let mut character;
     if reovim_can_get_old_char() {
         character= *buffer_hf::old_character();*buffer_hf::old_character()= -1;reovim_base::editor_globals::set_mod_mask(*buffer_hf::old_modifiers());
@@ -1489,7 +1489,7 @@ export!(reovim_vgetc,()->i32,h,{
         }
         *buffer_hf::last_get_recorded()= *buffer_hf::last_recorded();
     }
-    *buffer_hf::collect_allowed().cast_mut()=false;
+    reovim_base::editor_globals::set_may_garbage_collect(false);
     retired::reovim_on_key_append(c"".as_ptr().cast(),1);
     if host::on_key(character,*buffer_hf::on_key_bytes()) {
         if character==buffer_hf::command_keys()[0] {let command=reovim_getcmdkeycmd(0,ptr::null_mut(),0,false);crate::input::free(command.cast());}

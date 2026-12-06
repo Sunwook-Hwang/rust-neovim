@@ -1076,7 +1076,7 @@ unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool)
                         size: 0,
                     },
                 );
-                *host::command_drawn() = false;
+                reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
             }
             return;
         }
@@ -1102,7 +1102,7 @@ unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool)
         {
             display(text, length as i32, highlight, false);
         }
-        *host::file_info() = false;
+        reovim_base::editor_globals::set_need_fileinfo(false);
     }
 }
 export!(reovim_msg_ext_init_chunks,()->*mut crate::script::api_object::ApiArray, {init_chunks()});
@@ -1268,7 +1268,7 @@ unsafe fn console(text: *const u8, maximum: isize) {
                 let mut buffer = [0u8; 7];
                 let offset = usize::from(
                     *cursor == b'\n'
-                        && !*host::information()
+                        && !reovim_base::editor_globals::info_message()
                         && !*host::silent_mode()
                         && !reovim_base::editor_globals::headless_mode(),
                 );
@@ -1279,7 +1279,7 @@ unsafe fn console(text: *const u8, maximum: isize) {
                 buffer[offset + length] = 0;
                 retired::fputs(
                     buffer.as_ptr(),
-                    if *host::information() {
+                    if reovim_base::editor_globals::info_message() {
                         *host::standard_out()
                     } else {
                         *host::standard_error()
@@ -1607,7 +1607,7 @@ unsafe fn check() {
     unsafe {
         if !*host::ui_ext().add(4)
             && *host::message_row() == *host::rows() - 1
-            && *host::column() >= *host::ruler_column()
+            && *host::column() >= reovim_base::editor_globals::sc_col()
         {
             *host::wait_return() = true;
             *host::redraw_command() = true;
@@ -1663,7 +1663,7 @@ unsafe fn display(text: *const u8, mut maximum: i32, highlight: i32, recurse: bo
         let print_attr =
             crate::upcalls_l2::reovim_upcall_l2_hl_combine_attr(grid_highlight(), attr);
         validate_grid();
-        *host::command_drawn() = *host::redrawing_command();
+        reovim_base::editor_globals::set_cmdline_was_last_drawn(*host::redrawing_command());
         let mut pending = -1;
         loop {
             if *host::column() >= *host::columns() {
@@ -1854,7 +1854,7 @@ unsafe fn clear_eos() {
         if *host::message_row() < *host::rows() - 1 || *host::column() == 0 {
             reovim_base::editor_globals::set_clear_cmdline(false);
             reovim_base::editor_globals::set_mode_displayed(false);
-            *host::command_drawn() = false;
+            reovim_base::editor_globals::set_cmdline_was_last_drawn(false);
         }
     }
 }
@@ -2147,7 +2147,7 @@ unsafe fn start() {
         if *host::silent() == 0 {
             reovim_base::allocation::ops::free((*host::kept()).cast());
             *host::kept() = ptr::null_mut();
-            *host::file_info() = false;
+            reovim_base::editor_globals::set_need_fileinfo(false);
         }
         if *crate::startup::globals_retired::need_highlight_changed
             .get()
@@ -2367,7 +2367,7 @@ unsafe fn string_truncate(text: *const u8, force: bool) -> *mut u8 {
                 (*host::rows() - *host::message_row()) * *host::columns() - 1
             } else {
                 (*host::rows() - *host::message_row() - 1) * *host::columns()
-                    + *host::ruler_column()
+                    + reovim_base::editor_globals::sc_col()
                     - 1
             };
             if len > room && room > 0 {
@@ -2409,7 +2409,7 @@ unsafe fn may_truncate(force: bool, mut text: *mut u8) -> *mut u8 {
             return text;
         }
         let room = (*host::rows() - *host::command_row() - 1) * *host::columns()
-            + *host::ruler_column()
+            + reovim_base::editor_globals::sc_col()
             - 1;
         let len = crate::garray::string_len(text);
         if room > 0
@@ -2540,11 +2540,11 @@ unsafe fn message(mut text: *const u8, highlight: i32, keep: bool, multiple: boo
             && result
             && screen_size(text)
                 < (*host::rows() - *host::command_row() - 1) * *host::columns()
-                    + *host::ruler_column()
+                    + reovim_base::editor_globals::sc_col()
         {
             keep_message(text, 0);
         }
-        *host::file_info() = false;
+        reovim_base::editor_globals::set_need_fileinfo(false);
         reovim_base::allocation::ops::free(buffer.cast());
         *host::message_entered() -= 1;
         result
@@ -2764,7 +2764,7 @@ unsafe fn wait_return(redraw: i32) {
         if !(*host::kept()).is_null()
             && screen_size(*host::kept())
                 >= (*host::rows() - *host::command_row() - 1) * *host::columns()
-                    + *host::ruler_column()
+                    + reovim_base::editor_globals::sc_col()
         {
             reovim_base::allocation::ops::free((*host::kept()).cast());
             *host::kept() = ptr::null_mut();

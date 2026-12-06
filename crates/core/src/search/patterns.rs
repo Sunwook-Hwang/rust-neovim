@@ -2820,7 +2820,7 @@ unsafe fn do_search(
                             as usize
                     } else {
                         ((*retired::rows() - *retired::message_row() - 1) * *retired::columns()
-                            + *retired::showcmd_col()
+                            + reovim_base::editor_globals::sc_col()
                             - 1) as usize
                     };
                     available.max(len + offset_len + 16 + 3)

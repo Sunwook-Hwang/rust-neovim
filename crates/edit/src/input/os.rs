@@ -30,12 +30,6 @@ pub(crate) mod os_hf {
         retired::READ_STREAM.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn used_stdin() -> *mut bool {
-        crate::startup::globals_retired::used_stdin
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn loop_state() -> *mut c_void {
         crate::startup::globals_retired::main_loop
             .get()
@@ -311,7 +305,7 @@ macro_rules! export_c {
     }
 }
 export!(reovim_input_start,()->(),_h,{
-    if !*os_hf::stream_closed() {return;}*os_hf::used_stdin()=true;os_hf::stream_initialize(os_hf::loop_state(),os_hf::stream(),0);retired::reovim_os_stream_start(os_hf::stream());
+    if !*os_hf::stream_closed() {return;}reovim_base::editor_globals::set_used_stdin(true);os_hf::stream_initialize(os_hf::loop_state(),os_hf::stream(),0);retired::reovim_os_stream_start(os_hf::stream());
 });
 export!(reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
 

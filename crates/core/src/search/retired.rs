@@ -439,10 +439,6 @@ pub fn message_scrolled() -> *const i32 {
     globals::msg_scrolled.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn showcmd_col() -> *const i32 {
-    globals::sc_col.get().cast_const().cast()
-}
-#[inline(always)]
 pub fn match_position() -> *mut crate::value::mbyte::Position {
     reovim_search_match_position.get()
 }

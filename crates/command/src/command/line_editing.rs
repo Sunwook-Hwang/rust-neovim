@@ -400,7 +400,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         (*crate::startup::globals_retired::need_wait_return
             .get()
             .cast::<bool>()) = false;
-        *super::operations::no_reprint() = true;
+        reovim_base::editor_globals::set_ex_no_reprint(true);
     }
 }
 

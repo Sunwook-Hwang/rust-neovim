@@ -353,16 +353,19 @@ pub unsafe extern "C" fn diffanchors_changed(buflocal: bool) -> i32 {
 pub unsafe extern "C" fn diffopt_changed() -> i32 {
     unsafe {
         let dip = *option_variable(K_OPT_DIFFOPT, OPT_GLOBAL).cast::<*const u8>();
-        i32::from(options::reovim_diffopt_changed(
+        let mut ctx = reovim_base::editor_globals::diff_context();
+        let changed = options::reovim_diffopt_changed(
             dip,
             diff_tabs(),
-            crate::startup::globals_retired::diff_context.get().cast(),
+            &raw mut ctx,
             crate::startup::globals_retired::diff_foldcolumn
                 .get()
                 .cast(),
             LINEMATCH_LINES.get(),
             DIFF_ALGORITHM.get(),
-        ))
+        );
+        reovim_base::editor_globals::set_diff_context(ctx);
+        i32::from(changed)
     }
 }
 
@@ -423,10 +426,7 @@ pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
         super::reovim_diff_infold(
             wp,
             lnum,
-            crate::startup::globals_retired::diff_context
-                .get()
-                .cast_const()
-                .cast(),
+            &reovim_base::editor_globals::diff_context(),
             diff_tabs(),
         )
     }

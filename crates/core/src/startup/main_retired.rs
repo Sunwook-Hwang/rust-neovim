@@ -423,11 +423,7 @@ unsafe extern "C" fn event_teardown() -> bool {
 unsafe extern "C" fn reovim_exit_drain_output() {
     // SAFETY: Reading TTY flags on main thread and draining standard file descriptors 1 and 2.
     unsafe {
-        if *globals_retired::stdout_isatty
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::stdout_isatty() {
             tcdrain(1);
         }
         if *globals_retired::stderr_isatty
@@ -616,10 +612,7 @@ pub(super) unsafe fn entry_has_terminal() -> bool {
     // SAFETY: Reading TTY flags initialized during startup on the main thread.
     unsafe {
         reovim_base::editor_globals::stdin_isatty()
-            || *globals_retired::stdout_isatty
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            || reovim_base::editor_globals::stdout_isatty()
             || *globals_retired::stderr_isatty
                 .get()
                 .cast_const()

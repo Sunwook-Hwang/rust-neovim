@@ -84,8 +84,6 @@ pub(crate) const TITLE: *const i32 = crate::startup::globals_retired::p_title
     .cast();
 /// `VV_ECHOSPACE`
 pub(crate) const ECHO_SPACE_INDEX: i32 = 87;
-/// `&sc_col`
-pub(crate) const COMMAND_COLUMN: *mut i32 = crate::startup::globals_retired::sc_col.get().cast();
 /// `&ru_wid`
 pub(crate) const RULER_WIDTH: *const i32 = crate::startup::globals_retired::ru_wid
     .get()
@@ -156,11 +154,6 @@ pub(crate) const ALLOCATING_GRID: *mut bool = crate::screen::retired::ALLOCATING
 /// `&ns_hl_fast`
 pub(crate) const FAST_NAMESPACE: *mut i32 =
     crate::startup::globals_retired::ns_hl_fast.get().cast();
-/// `&cmdline_was_last_drawn`
-pub(crate) const CMDLINE_LAST_DRAWN: *mut bool =
-    crate::startup::globals_retired::cmdline_was_last_drawn
-        .get()
-        .cast();
 /// `&redraw_popupmenu`
 pub(crate) const REDRAW_POPUP: *mut bool = crate::screen::retired::redraw_popupmenu.get();
 /// `&cmdline_row`

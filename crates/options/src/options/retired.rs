@@ -31,7 +31,6 @@ pub(crate) use crate::startup::globals_retired::bkc_flags;
 use crate::startup::globals_retired::breakat_flags;
 pub(crate) use crate::startup::globals_retired::cia_flags;
 use crate::startup::globals_retired::cmdline_star;
-use crate::startup::globals_retired::cmdline_was_last_drawn;
 pub(crate) use crate::startup::globals_retired::cmdmod;
 use crate::startup::globals_retired::cmdmsg_rl;
 use crate::startup::globals_retired::cmdpreview;
@@ -40,8 +39,6 @@ pub(crate) use crate::startup::globals_retired::cot_flags;
 use crate::startup::globals_retired::current_sctx;
 use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::did_emsg;
-pub(crate) use crate::startup::globals_retired::didset_vim;
-pub(crate) use crate::startup::globals_retired::didset_vimruntime;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::emsg_off;
 use crate::startup::globals_retired::emsg_silent;
@@ -50,7 +47,6 @@ use crate::startup::globals_retired::exec_from_reg;
 use crate::startup::globals_retired::global_busy;
 use crate::startup::globals_retired::got_int;
 use crate::startup::globals_retired::highlight_match;
-pub(crate) use crate::startup::globals_retired::info_message;
 use crate::startup::globals_retired::km_startsel;
 pub(crate) use crate::startup::globals_retired::km_stopsel;
 use crate::startup::globals_retired::lines_left;
@@ -60,7 +56,6 @@ use crate::startup::globals_retired::msg_no_more;
 use crate::startup::globals_retired::msg_silent;
 pub(crate) use crate::startup::globals_retired::need_maketitle;
 use crate::startup::globals_retired::new_last_cmdline;
-use crate::startup::globals_retired::no_abbr;
 use crate::startup::globals_retired::no_mapping;
 pub(crate) use crate::startup::globals_retired::opt_bkc_values;
 pub(crate) use crate::startup::globals_retired::opt_bt_values;
@@ -168,7 +163,6 @@ use crate::startup::globals_retired::p_wmnu;
 pub(crate) use crate::startup::globals_retired::p_wmw;
 use crate::startup::globals_retired::pum_want;
 use crate::startup::globals_retired::quit_more;
-pub(crate) use crate::startup::globals_retired::readonlymode;
 use crate::startup::globals_retired::redir_off;
 use crate::startup::globals_retired::redraw_tabline;
 use crate::startup::globals_retired::redrawing_cmdline;
@@ -1945,10 +1939,6 @@ pub(super) mod host_fns {
     pub fn cmdline_redrawing() -> *mut bool {
         redrawing_cmdline.get().cast()
     }
-    #[inline(always)]
-    pub fn cmdline_was_drawn() -> *mut bool {
-        cmdline_was_last_drawn.get().cast()
-    }
     #[cfg(not(test))]
     #[inline(always)]
     pub fn unicode_property() -> crate::unicode::Property {
@@ -2030,10 +2020,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_paste_mode() -> *const i32 {
         p_paste.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_no_abbreviation() -> *const bool {
-        (no_abbr.get().cast_const()).cast()
     }
     #[inline(always)]
     pub fn cmdline_wildmode() -> *const *mut u8 {

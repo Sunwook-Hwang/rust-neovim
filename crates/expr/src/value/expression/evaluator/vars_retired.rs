@@ -801,10 +801,6 @@ pub mod var_runtime_host {
         (&raw const reovim_vars_init_seeds).cast()
     }
     #[inline(always)]
-    pub(crate) fn screen_column() -> *const i32 {
-        globals_retired::sc_col.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn completion() -> *mut VarCompletion {
         REOVIM_VARS_COMPLETION.with(core::cell::UnsafeCell::get)
     }

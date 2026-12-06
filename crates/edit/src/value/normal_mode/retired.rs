@@ -1778,10 +1778,6 @@ pub(crate) mod host_retired {
         globals::VIsual_select_reg.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn may_garbage_collect() -> *mut bool {
-        globals::may_garbage_collect.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn state() -> *mut i32 {
         globals::State.get().cast()
     }
@@ -1856,10 +1852,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn showcmd_ignored() -> *const i32 {
         (&raw const SHOWCMD_IGNORED).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn no_zero_mapping() -> *mut i32 {
-        globals::no_zero_mapping.get().cast()
     }
     #[inline(always)]
     pub(crate) fn scroll_options() -> *const *const c_char {

@@ -236,7 +236,7 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
             {
                 let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
                 *field::<i32>(curwin, host::WIN_W_ARG_IDX) = arg;
-                *globals_retired::swap_exists_did_quit.get().cast::<bool>() = false;
+                reovim_base::editor_globals::set_swap_exists_did_quit(false);
                 let name = if arg < (*args).len {
                     alist_name((*args).data.add(arg as usize * host::AENTRY_SIZE).cast())
                         .cast::<c_char>()
@@ -252,11 +252,7 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                     1,
                     curwin.cast(),
                 );
-                if *globals_retired::swap_exists_did_quit
-                    .get()
-                    .cast_const()
-                    .cast::<bool>()
-                {
+                if reovim_base::editor_globals::swap_exists_did_quit() {
                     quit_if_last();
                     let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
                     win_close(curwin.cast(), true, false);

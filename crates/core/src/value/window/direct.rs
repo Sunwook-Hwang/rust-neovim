@@ -1785,7 +1785,7 @@ pub mod host_fns {
         unsafe {
             let rows = *super::host::rows();
             *crate::message::host::message_row() = rows - 1;
-            *crate::message::host::column() = *crate::message::host::ruler_column();
+            *crate::message::host::column() = reovim_base::editor_globals::sc_col();
             crate::message::reovim_msg_clr_eos_force();
             crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
             *crate::message::host::message_row() = rows - 1;

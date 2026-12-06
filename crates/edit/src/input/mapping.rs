@@ -501,7 +501,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                     }
                 }
             }
-            if has_lhs && has_rhs && abbreviation {*host::no_abbreviation()=false;}
+            if has_lhs && has_rhs && abbreviation {reovim_base::editor_globals::set_no_abbr(false);}
             if print {host::message_start();}
             if (*args).unique && maps==buffer_maps && has_lhs && has_rhs && maptype!=1 {
                 for index in 0..if abbreviation {1} else {256} {

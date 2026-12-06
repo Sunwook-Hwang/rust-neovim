@@ -373,13 +373,6 @@ pub mod buffer_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn collect_allowed() -> *const bool {
-        (crate::startup::globals_retired::may_garbage_collect
-            .get()
-            .cast::<bool>())
-        .cast_const()
-    }
-    #[inline(always)]
     pub(crate) fn disable_available() -> *const bool {
         (&raw const crate::startup::globals_retired::test_disable_char_avail).cast::<bool>()
     }

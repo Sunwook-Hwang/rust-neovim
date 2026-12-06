@@ -3358,7 +3358,7 @@ export!(reovim_get_next_dict_tsr_completion,(kind:i32,dictionary:*mut u8,flags:i
     }
 });
 export!(reovim_ins_compl_show_filename,()->(),{
-    let lead=crate::options::retired::translate(c"match in file".as_ptr().cast());let mut space= *host::status_column()-crate::input::string_width(lead)-2;if space<=0 {return;}
+    let lead=crate::options::retired::translate(c"match in file".as_ptr().cast());let mut space= reovim_base::editor_globals::sc_col()-crate::input::string_width(lead)-2;if space<=0 {return;}
     let filename=(**host::shown()).filename;let mut start=filename;let mut end=filename;let compose=crate::value::mbyte::retired::utf_composinglike;
     while *end!=0 {
         space-=crate::value::expression::text::reovim_ptr2cells(end);

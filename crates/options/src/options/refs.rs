@@ -135,8 +135,6 @@ pub(crate) const SCREEN_ROWS: *const i32 = crate::options::retired::Rows.get().c
 /// `&starting`
 pub(crate) const STARTUP: *const i32 =
     (crate::options::retired::starting.get().cast_const()).cast();
-/// `&readonlymode`
-pub(crate) const READONLY_MODE: *mut bool = crate::options::retired::readonlymode.get().cast();
 /// `&p_mousescroll`
 pub(crate) const MOUSE_SCROLL: *mut *mut u8 = crate::options::retired::p_mousescroll.get().cast();
 /// `&p_shada`
@@ -161,14 +159,6 @@ pub(crate) const FILLCHARS_CONFLICT: *const u8 =
     crate::options::retired::E_CONFLICTS_WITH_VALUE_OF_FILLCHARS
         .as_ptr()
         .cast();
-/// `&didset_vim`
-pub(crate) const DIDSET_VIM: *const bool =
-    (crate::options::retired::didset_vim.get().cast_const()).cast();
-/// `&didset_vimruntime`
-pub(crate) const DIDSET_RUNTIME: *const bool = (crate::options::retired::didset_vimruntime
-    .get()
-    .cast_const())
-.cast();
 /// `lcs_tab`
 pub(crate) const LIST_CHAR_TABLE: *const CharEntry = crate::options::retired::LCS_TAB.0.as_ptr();
 /// `fcs_tab`
@@ -303,9 +293,6 @@ pub(crate) const BINARY_GLOBAL: *mut i32 = crate::options::retired::p_bin.get().
 pub(crate) const PASTE_GLOBALS: *const *mut i32 = crate::options::retired::PASTE_GLOBALS.0.as_ptr();
 /// `&silent_mode`
 pub(crate) const OPTION_SILENT: *mut bool = crate::options::retired::silent_mode.get().cast();
-/// `&info_message`
-pub(crate) const OPTION_INFO_MESSAGE: *mut bool =
-    crate::options::retired::info_message.get().cast();
 /// `&p_verbose`
 pub(crate) const OPTION_VERBOSE: *const i64 =
     (crate::options::retired::p_verbose.get().cast_const()).cast();

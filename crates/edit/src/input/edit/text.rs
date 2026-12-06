@@ -150,7 +150,7 @@ let mut character=character;let force=flags&1;let width=text_width(force!=0);let
    character=buffer::reovim_vpeekc();
    if character==0||special(character)||crate::utf8::lead_length(character as u8)!=1||length>=100{break;}
    if width!=0{let byte=text[length-1];column+=if byte<128{(*crate::value::expression::text::chartab().add(byte as usize)&7)as i32}else{0};if column>=width{break;}}
-   if !*super::retired::no_abbr()&&!word(character)&&word(text[length-1]as i32){break;}
+   if !reovim_base::editor_globals::no_abbr()&&!word(character)&&word(text[length-1]as i32){break;}
    character=buffer::reovim_vgetc();text[length]=character as u8;length+=1;
   }
   digraph::reovim_do_digraph(-1);digraph::reovim_do_digraph(text[length-1]as i32);text[length]=0;

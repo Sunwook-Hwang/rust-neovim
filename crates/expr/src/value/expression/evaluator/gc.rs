@@ -154,7 +154,7 @@ pub unsafe fn collect(testing: bool) -> bool {
 
 marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
  unsafe{
-  if !testing{*hosts::want_garbage_collect_ptr()=false;*hosts::may_garbage_collect_ptr()=false;*hosts::garbage_collect_at_exit_ptr()=false;}
+  if !testing{*hosts::want_garbage_collect_ptr()=false;reovim_base::editor_globals::set_may_garbage_collect(false);*hosts::garbage_collect_at_exit_ptr()=false;}
   let stack=hosts::exestack.get().cast::<GArray>();
   if (*stack).maxlen-(*stack).len>500{
    let growth=((*stack).len/2).max((*stack).growsize);

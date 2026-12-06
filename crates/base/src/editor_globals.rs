@@ -66,6 +66,21 @@ static REG_EXECUTING: AtomicI32 = AtomicI32::new(0);
 static SKIP_UPDATE_TOPLINE: AtomicBool = AtomicBool::new(false);
 static STL_SYNTAX: AtomicI32 = AtomicI32::new(0);
 static VGETC_BUSY: AtomicI32 = AtomicI32::new(0);
+static CMDLINE_WAS_LAST_DRAWN: AtomicBool = AtomicBool::new(false);
+static DIDSET_VIM: AtomicBool = AtomicBool::new(false);
+static DIDSET_VIMRUNTIME: AtomicBool = AtomicBool::new(false);
+static DIFF_CONTEXT: AtomicI32 = AtomicI32::new(6);
+static EX_NO_REPRINT: AtomicBool = AtomicBool::new(false);
+static INFO_MESSAGE: AtomicBool = AtomicBool::new(false);
+static MAY_GARBAGE_COLLECT: AtomicBool = AtomicBool::new(false);
+static NEED_FILEINFO: AtomicBool = AtomicBool::new(false);
+static NO_ABBR: AtomicBool = AtomicBool::new(true);
+static NO_ZERO_MAPPING: AtomicI32 = AtomicI32::new(0);
+static READONLYMODE: AtomicBool = AtomicBool::new(false);
+static SC_COL: AtomicI32 = AtomicI32::new(0);
+static STDOUT_ISATTY: AtomicBool = AtomicBool::new(true);
+static SWAP_EXISTS_DID_QUIT: AtomicBool = AtomicBool::new(false);
+static USED_STDIN: AtomicBool = AtomicBool::new(false);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -817,6 +832,186 @@ pub fn add_vgetc_busy(delta: i32) {
     VGETC_BUSY.fetch_add(delta, Ordering::Relaxed);
 }
 
+/// Whether the command line was the last thing drawn (`cmdline_was_last_drawn`).
+#[inline]
+pub fn cmdline_was_last_drawn() -> bool {
+    CMDLINE_WAS_LAST_DRAWN.load(Ordering::Relaxed)
+}
+
+/// Set whether the command line was the last thing drawn (`cmdline_was_last_drawn`).
+#[inline]
+pub fn set_cmdline_was_last_drawn(value: bool) {
+    CMDLINE_WAS_LAST_DRAWN.store(value, Ordering::Relaxed);
+}
+
+/// Whether `$VIM` was set by Nvim (`didset_vim`).
+#[inline]
+pub fn didset_vim() -> bool {
+    DIDSET_VIM.load(Ordering::Relaxed)
+}
+
+/// Set whether `$VIM` was set by Nvim (`didset_vim`).
+#[inline]
+pub fn set_didset_vim(value: bool) {
+    DIDSET_VIM.store(value, Ordering::Relaxed);
+}
+
+/// Whether `$VIMRUNTIME` was set by Nvim (`didset_vimruntime`).
+#[inline]
+pub fn didset_vimruntime() -> bool {
+    DIDSET_VIMRUNTIME.load(Ordering::Relaxed)
+}
+
+/// Set whether `$VIMRUNTIME` was set by Nvim (`didset_vimruntime`).
+#[inline]
+pub fn set_didset_vimruntime(value: bool) {
+    DIDSET_VIMRUNTIME.store(value, Ordering::Relaxed);
+}
+
+/// Number of context lines for diff mode (`diff_context`, default `6`).
+#[inline]
+pub fn diff_context() -> i32 {
+    DIFF_CONTEXT.load(Ordering::Relaxed)
+}
+
+/// Set number of context lines for diff mode (`diff_context`).
+#[inline]
+pub fn set_diff_context(value: i32) {
+    DIFF_CONTEXT.store(value, Ordering::Relaxed);
+}
+
+/// Whether Ex mode should suppress reprinting the current line (`ex_no_reprint`).
+#[inline]
+pub fn ex_no_reprint() -> bool {
+    EX_NO_REPRINT.load(Ordering::Relaxed)
+}
+
+/// Set whether Ex mode should suppress reprinting (`ex_no_reprint`).
+#[inline]
+pub fn set_ex_no_reprint(value: bool) {
+    EX_NO_REPRINT.store(value, Ordering::Relaxed);
+}
+
+/// Whether the current message is informational (`info_message`).
+#[inline]
+pub fn info_message() -> bool {
+    INFO_MESSAGE.load(Ordering::Relaxed)
+}
+
+/// Set whether the current message is informational (`info_message`).
+#[inline]
+pub fn set_info_message(value: bool) {
+    INFO_MESSAGE.store(value, Ordering::Relaxed);
+}
+
+/// Whether Vimscript garbage collection may run (`may_garbage_collect`).
+#[inline]
+pub fn may_garbage_collect() -> bool {
+    MAY_GARBAGE_COLLECT.load(Ordering::Relaxed)
+}
+
+/// Set whether Vimscript garbage collection may run (`may_garbage_collect`).
+#[inline]
+pub fn set_may_garbage_collect(value: bool) {
+    MAY_GARBAGE_COLLECT.store(value, Ordering::Relaxed);
+}
+
+/// Whether `fileinfo()` should be printed after redraw (`need_fileinfo`).
+#[inline]
+pub fn need_fileinfo() -> bool {
+    NEED_FILEINFO.load(Ordering::Relaxed)
+}
+
+/// Set whether `fileinfo()` should be printed (`need_fileinfo`).
+#[inline]
+pub fn set_need_fileinfo(value: bool) {
+    NEED_FILEINFO.store(value, Ordering::Relaxed);
+}
+
+/// Whether abbreviations are disabled (`no_abbr`, default `true`).
+#[inline]
+pub fn no_abbr() -> bool {
+    NO_ABBR.load(Ordering::Relaxed)
+}
+
+/// Set whether abbreviations are disabled (`no_abbr`).
+#[inline]
+pub fn set_no_abbr(value: bool) {
+    NO_ABBR.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count disabling `0` mapping (`no_zero_mapping`).
+#[inline]
+pub fn no_zero_mapping() -> i32 {
+    NO_ZERO_MAPPING.load(Ordering::Relaxed)
+}
+
+/// Increment/decrement `no_zero_mapping` by `delta`.
+#[inline]
+pub fn add_no_zero_mapping(delta: i32) {
+    NO_ZERO_MAPPING.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Whether started in read-only mode (`-R`, `readonlymode`).
+#[inline]
+pub fn readonlymode() -> bool {
+    READONLYMODE.load(Ordering::Relaxed)
+}
+
+/// Set whether started in read-only mode (`readonlymode`).
+#[inline]
+pub fn set_readonlymode(value: bool) {
+    READONLYMODE.store(value, Ordering::Relaxed);
+}
+
+/// Screen column where `'showcmd'` starts (`sc_col`).
+#[inline]
+pub fn sc_col() -> i32 {
+    SC_COL.load(Ordering::Relaxed)
+}
+
+/// Set screen column where `'showcmd'` starts (`sc_col`).
+#[inline]
+pub fn set_sc_col(value: i32) {
+    SC_COL.store(value, Ordering::Relaxed);
+}
+
+/// Whether stdout is a TTY (`stdout_isatty`, default `true`).
+#[inline]
+pub fn stdout_isatty() -> bool {
+    STDOUT_ISATTY.load(Ordering::Relaxed)
+}
+
+/// Set whether stdout is a TTY (`stdout_isatty`).
+#[inline]
+pub fn set_stdout_isatty(value: bool) {
+    STDOUT_ISATTY.store(value, Ordering::Relaxed);
+}
+
+/// Whether user chose Quit at the swap-exists prompt (`swap_exists_did_quit`).
+#[inline]
+pub fn swap_exists_did_quit() -> bool {
+    SWAP_EXISTS_DID_QUIT.load(Ordering::Relaxed)
+}
+
+/// Set whether user chose Quit at the swap-exists prompt (`swap_exists_did_quit`).
+#[inline]
+pub fn set_swap_exists_did_quit(value: bool) {
+    SWAP_EXISTS_DID_QUIT.store(value, Ordering::Relaxed);
+}
+
+/// Whether `-` (read from stdin) was used on startup (`used_stdin`).
+#[inline]
+pub fn used_stdin() -> bool {
+    USED_STDIN.load(Ordering::Relaxed)
+}
+
+/// Set whether `-` (read from stdin) was used on startup (`used_stdin`).
+#[inline]
+pub fn set_used_stdin(value: bool) {
+    USED_STDIN.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1082,5 +1277,71 @@ mod tests {
         add_vgetc_busy(1);
         assert_eq!(vgetc_busy(), 1);
         set_vgetc_busy(0);
+    }
+
+    #[test]
+    fn pillar_a7_scalar_globals_roundtrip() {
+        assert_eq!(diff_context(), 6);
+        set_diff_context(3);
+        assert_eq!(diff_context(), 3);
+        set_diff_context(6);
+
+        assert!(no_abbr());
+        set_no_abbr(false);
+        assert!(!no_abbr());
+        set_no_abbr(true);
+
+        assert!(stdout_isatty());
+        set_stdout_isatty(false);
+        assert!(!stdout_isatty());
+        set_stdout_isatty(true);
+
+        set_cmdline_was_last_drawn(true);
+        assert!(cmdline_was_last_drawn());
+        set_cmdline_was_last_drawn(false);
+
+        set_didset_vim(true);
+        assert!(didset_vim());
+        set_didset_vim(false);
+
+        set_didset_vimruntime(true);
+        assert!(didset_vimruntime());
+        set_didset_vimruntime(false);
+
+        set_ex_no_reprint(true);
+        assert!(ex_no_reprint());
+        set_ex_no_reprint(false);
+
+        set_info_message(true);
+        assert!(info_message());
+        set_info_message(false);
+
+        set_may_garbage_collect(true);
+        assert!(may_garbage_collect());
+        set_may_garbage_collect(false);
+
+        set_need_fileinfo(true);
+        assert!(need_fileinfo());
+        set_need_fileinfo(false);
+
+        add_no_zero_mapping(1);
+        assert_eq!(no_zero_mapping(), 1);
+        add_no_zero_mapping(-1);
+
+        set_readonlymode(true);
+        assert!(readonlymode());
+        set_readonlymode(false);
+
+        set_sc_col(70);
+        assert_eq!(sc_col(), 70);
+        set_sc_col(0);
+
+        set_swap_exists_did_quit(true);
+        assert!(swap_exists_did_quit());
+        set_swap_exists_did_quit(false);
+
+        set_used_stdin(true);
+        assert!(used_stdin());
+        set_used_stdin(false);
     }
 }

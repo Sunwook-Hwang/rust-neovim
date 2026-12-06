@@ -77,7 +77,7 @@ pub(super) unsafe fn handle_tag(tag: *const c_char) {
     }
     unsafe {
         let io = globals_retired::IObuff.get().cast::<u8>();
-        *globals_retired::swap_exists_did_quit.get().cast::<bool>() = false;
+        reovim_base::editor_globals::set_swap_exists_did_quit(false);
         let tag_bytes = core::ffi::CStr::from_ptr(tag).to_bytes();
         let mut cmd = Vec::with_capacity(3 + tag_bytes.len());
         cmd.extend_from_slice(b"ta ");
@@ -85,11 +85,7 @@ pub(super) unsafe fn handle_tag(tag: *const c_char) {
         crate::message::copy_bytes_to_buf(io, host::IOSIZE, &cmd);
         do_cmdline_cmd(io);
         host::startup_time_msg(c"jumping to tag".as_ptr());
-        if *globals_retired::swap_exists_did_quit
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::swap_exists_did_quit() {
             ui_call_error_exit(1);
             super::getout(1);
         }

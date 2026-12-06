@@ -1194,7 +1194,7 @@ unsafe fn read_buffer(stdin: bool, args: *mut c_void, flags: i32) -> i32 {
         (*position).line = 1;
         (*position).col = 0;
         if stdin {
-            if !*super::host::readonly_mode() && !super::host::buffer_empty(*super::host::current_buf()) {
+            if !reovim_base::editor_globals::readonlymode() && !super::host::buffer_empty(*super::host::current_buf()) {
                 super::host::mark_buffer_changed(*super::host::current_buf());
             } else if status != 0 {
                 super::host::unchanged_buffer_full(*super::host::current_buf(), false, true);
@@ -1877,7 +1877,7 @@ unsafe fn empty_curbuf(close_others: bool, force: i32, action: i32) -> i32 {
             close_buffer(ptr::null_mut(), buffer, action, false, false);
         }
         if !close_others {
-            *super::host::need_fileinfo() = false;
+            reovim_base::editor_globals::set_need_fileinfo(false);
         }
         status
     }
@@ -2025,7 +2025,7 @@ unsafe fn enter_buffer(buffer: *mut c_void) {
             open_buffer(false, ptr::null_mut(), 0);
         } else {
             if *super::host::message_silent() == 0 && !super::host::fileinfo_silent() {
-                *super::host::need_fileinfo() = true;
+                reovim_base::editor_globals::set_need_fileinfo(true);
             }
             eval_retired::reovim_buffer_check_timestamp(*super::host::current_buf());
             *field::<i32>(*super::host::current_win(), crate::value::window::WIN_TOPLINE) = 1;
@@ -2179,7 +2179,7 @@ unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
         if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT {
             super::host::cleanup_enter(cleanup);
             reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
-            *super::SWAP_DID_QUIT = true;
+            reovim_base::editor_globals::set_swap_exists_did_quit(true);
             close_buffer(*super::host::current_win(),
                 *super::host::current_buf(),
                 super::UNLOAD_BUFFER,
@@ -2257,7 +2257,7 @@ unsafe fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32)
             super::host::cleanup_enter(cleanup);
             win_close(*super::host::current_win(), true, false);
             reovim_base::editor_globals::set_swap_exists_action(previous_action);
-            *super::SWAP_DID_QUIT = true;
+            reovim_base::editor_globals::set_swap_exists_did_quit(true);
             super::host::cleanup_leave(cleanup);
         } else {
             handle_swap_exists(&mut reference);
@@ -2434,7 +2434,7 @@ unsafe fn open_buffer(stdin: bool, args: *mut c_void, mut flags: i32) -> i32 {
         let mut status = 1;
         let old_width = load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH);
         let silent = super::host::fileinfo_silent();
-        if *super::host::readonly_mode()
+        if reovim_base::editor_globals::readonlymode()
             && !load::<*mut u8>(*super::host::current_buf(), crate::value::window::BUFFER_FULL_NAME).is_null()
             && load::<i32>(*super::host::current_buf(), crate::value::window::BUFFER_FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0
         {
@@ -3202,7 +3202,7 @@ unsafe fn ex_buffer_all(args: *mut c_void) {
                     win_close(*super::host::current_win(), true, false);
                     open_windows -= 1;
                     reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
-                    *super::SWAP_DID_QUIT = true;
+                    reovim_base::editor_globals::set_swap_exists_did_quit(true);
                     super::host::cleanup_leave(cleanup.as_mut_ptr().cast());
                 } else {
                     handle_swap_exists(ptr::null_mut());

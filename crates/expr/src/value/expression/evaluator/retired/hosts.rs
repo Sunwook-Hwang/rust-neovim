@@ -67,10 +67,6 @@ pub(crate) const fn want_garbage_collect_ptr() -> *mut bool {
     globals::want_garbage_collect.get().cast()
 }
 #[inline]
-pub(crate) const fn may_garbage_collect_ptr() -> *mut bool {
-    globals::may_garbage_collect.get().cast()
-}
-#[inline]
 pub(crate) const fn garbage_collect_at_exit_ptr() -> *mut bool {
     globals::garbage_collect_at_exit.get().cast()
 }

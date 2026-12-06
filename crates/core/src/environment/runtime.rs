@@ -207,13 +207,9 @@ pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         if !path.is_null() {
             reovim_os_setenv(name, path, 1);
             if runtime {
-                *crate::startup::globals_retired::didset_vimruntime
-                    .get()
-                    .cast::<bool>() = true;
+                reovim_base::editor_globals::set_didset_vimruntime(true);
             } else {
-                *crate::startup::globals_retired::didset_vim
-                    .get()
-                    .cast::<bool>() = true;
+                reovim_base::editor_globals::set_didset_vim(true);
             }
         }
         path

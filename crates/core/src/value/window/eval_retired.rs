@@ -870,7 +870,6 @@ use crate::startup::globals_retired::default_gridview;
 use crate::startup::globals_retired::diff_need_scrollbind;
 pub(crate) use crate::startup::globals_retired::e_invarg;
 use crate::startup::globals_retired::empty_string_option;
-use crate::startup::globals_retired::ex_no_reprint;
 pub(crate) use crate::startup::globals_retired::exiting;
 use crate::startup::globals_retired::first_tabpage;
 use crate::startup::globals_retired::firstbuf;
@@ -891,7 +890,6 @@ use crate::startup::globals_retired::msg_row;
 use crate::startup::globals_retired::msg_scroll;
 use crate::startup::globals_retired::msg_scrolled;
 use crate::startup::globals_retired::msg_silent;
-use crate::startup::globals_retired::need_fileinfo;
 pub(crate) use crate::startup::globals_retired::need_maketitle;
 use crate::startup::globals_retired::need_wait_return;
 pub(crate) use crate::startup::globals_retired::no_mapping;
@@ -941,7 +939,6 @@ pub(crate) use crate::startup::globals_retired::p_wmw;
 pub(crate) use crate::startup::globals_retired::p_write;
 pub(crate) use crate::startup::globals_retired::postponed_split_tab;
 use crate::startup::globals_retired::prevwin;
-use crate::startup::globals_retired::readonlymode;
 use crate::startup::globals_retired::redraw_cmdline;
 use crate::startup::globals_retired::redraw_tabline;
 use crate::startup::globals_retired::restart_edit;
@@ -949,7 +946,6 @@ pub(crate) use crate::startup::globals_retired::secure;
 use crate::startup::globals_retired::skip_win_fix_cursor;
 pub(crate) use crate::startup::globals_retired::skip_win_fix_scroll;
 pub(crate) use crate::startup::globals_retired::starting;
-pub(crate) use crate::startup::globals_retired::swap_exists_did_quit;
 use crate::startup::globals_retired::swb_flags;
 use crate::startup::globals_retired::tabpage_move_disallowed;
 pub(crate) use crate::startup::globals_retired::tcl_flags;
@@ -1293,10 +1289,6 @@ pub mod host_fns {
         super::p_sol.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn readonly_mode() -> *const bool {
-        super::readonlymode.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn message_scroll() -> *mut i32 {
         super::msg_scroll.get().cast()
     }
@@ -1307,10 +1299,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn file_ignore_case() -> *const i32 {
         super::p_fic.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn need_fileinfo() -> *mut bool {
-        super::need_fileinfo.get().cast()
     }
     #[inline(always)]
     pub fn buffer_interrupt() -> *const bool {
@@ -1331,10 +1319,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn message_column() -> *const i32 {
         super::msg_col.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ex_no_reprint() -> *mut bool {
-        super::ex_no_reprint.get().cast()
     }
 }
 

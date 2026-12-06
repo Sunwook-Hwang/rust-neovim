@@ -1109,7 +1109,7 @@ unsafe fn buf_write(mut buffer: *mut c_void,
             start_line: 0,
             iconv: usize::MAX as *mut c_void,
         };
-        *super::host::ex_no_reprint() = true;
+        reovim_base::editor_globals::set_ex_no_reprint(true);
         if load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME).is_null()
             && reset_changed
             && whole

@@ -420,12 +420,6 @@ pub(crate) mod printing_native {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn info() -> *mut bool {
-        crate::startup::globals_retired::info_message
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn busy() -> *mut i32 {
         crate::startup::globals_retired::global_busy
             .get()

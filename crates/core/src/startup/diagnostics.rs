@@ -1,7 +1,7 @@
 //! Startup help, diagnostics, and the Lua local-config entry point.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{globals_retired, main_retired as host};
+use super::main_retired as host;
 use crate::{
     os_signal::signal_stop,
     paths::path_tail,
@@ -41,7 +41,7 @@ pub(super) unsafe fn mainerr(msg: *const c_char, arg: *const c_char, detail: *co
 pub(super) unsafe fn version() {
     unsafe {
         nlua_init(ptr::null_mut(), 0, -1);
-        *globals_retired::info_message.get().cast::<bool>() = true;
+        reovim_base::editor_globals::set_info_message(true);
         list_version();
         crate::message::msg_putchar(i32::from(b'\n'));
         reovim_base::editor_globals::set_msg_didout(false);

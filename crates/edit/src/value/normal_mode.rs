@@ -2242,7 +2242,7 @@ unsafe fn nv_event(cap: *mut c_void) {
         // Garbage collection should have been executed before blocking for events in
         // the `input_get` in `state_enter`, but we call it now to make sure that
         // `state_handle_k_event` won't be blocked.
-        *host::may_garbage_collect() = false;
+        reovim_base::editor_globals::set_may_garbage_collect(false);
         let may_restart = *host::restart_edit() != 0 || *host::restart_visual_select() != 0;
         crate::value::normal_mode::retired::callbacks::handle_k_event();
         if may_restart {

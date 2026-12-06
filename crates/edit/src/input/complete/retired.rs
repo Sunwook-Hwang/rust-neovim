@@ -883,13 +883,6 @@ pub mod host_retired {
         8
     }
     #[inline(always)]
-    pub fn status_column() -> *const i32 {
-        crate::startup::globals_retired::sc_col
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn message_history_off() -> *mut bool {
         crate::startup::globals_retired::msg_hist_off
             .get()

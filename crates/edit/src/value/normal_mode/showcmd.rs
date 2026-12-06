@@ -96,7 +96,7 @@ unsafe fn display_showcmd() {
                     0
                 } else {
                     crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                        *crate::message::host::ruler_column(),
+                        reovim_base::editor_globals::sc_col(),
                         crate::value::normal_mode::host::showcmd(),
                         -1,
                         crate::upcalls_l6_screen::reovim_upcall_l6s_screen_message_highlight(),
@@ -104,7 +104,7 @@ unsafe fn display_showcmd() {
                 };
                 let spaces = c"          ".as_ptr().cast::<u8>();
                 crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_puts(
-                    *crate::message::host::ruler_column() + width,
+                    reovim_base::editor_globals::sc_col() + width,
                     spaces.add((width as usize).min(COLS)),
                     -1,
                     crate::upcalls_l6_screen::reovim_upcall_l6s_screen_message_highlight(),

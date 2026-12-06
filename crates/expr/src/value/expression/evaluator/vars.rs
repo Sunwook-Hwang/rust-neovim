@@ -489,7 +489,7 @@ variable!(reovim_vars_init,()->(),{
     number(*indices.add(10), i64::from(i32::MAX));
     number(
         *indices.add(11),
-        i64::from((*retired::var_runtime_host::screen_column()).wrapping_sub(1)),
+        i64::from((reovim_base::editor_globals::sc_col()).wrapping_sub(1)),
     );
     #[allow(clippy::single_element_loop)]
     for index in [101_i32] {

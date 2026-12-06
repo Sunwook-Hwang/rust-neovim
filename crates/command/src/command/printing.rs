@@ -255,7 +255,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
             return;
         }
         *super::ex_cmds_retired::printing_native::silent() = false;
-        *super::ex_cmds_retired::printing_native::info() = true;
+        reovim_base::editor_globals::set_info_message(true);
         if (*super::ex_cmds_retired::printing_native::busy() == 0
             || *super::ex_cmds_retired::printing_native::need_kind())
             && first
@@ -271,7 +271,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
             crate::message::msg_putchar(i32::from(b'\n'));
             *super::ex_cmds_retired::printing_native::silent() = saved;
         }
-        *super::ex_cmds_retired::printing_native::info() = false;
+        reovim_base::editor_globals::set_info_message(false);
     }
 }
 /// # Safety
@@ -697,7 +697,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg) {
             (*position()).line = range.target;
             (*position()).col = 0;
         }
-        *super::operations::no_reprint() = true;
+        reovim_base::editor_globals::set_ex_no_reprint(true);
     }
 }
 unsafe fn separator() {

@@ -242,7 +242,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             operand = letter == b't' || index + 1 < args.len();
                         }
                         b'R' => {
-                            *globals_retired::readonlymode.get().cast::<bool>() = true;
+                            reovim_base::editor_globals::set_readonlymode(true);
                             host::scan_buffer_readonly();
                             *globals_retired::p_uc.get().cast::<i64>() = 10000;
                         }

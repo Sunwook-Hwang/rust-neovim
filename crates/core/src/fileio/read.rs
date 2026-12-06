@@ -128,8 +128,8 @@ impl Reader {
                 uses_full: self.i.name == full || self.short == full,
                 uses_short: self.i.name == short || self.short == short,
             };
-            *crate::value::window::host::ex_no_reprint() = true;
-            *crate::value::window::host::need_fileinfo() = false;
+            reovim_base::editor_globals::set_ex_no_reprint(true);
+            reovim_base::editor_globals::set_need_fileinfo(false);
             if self.short.is_null() {
                 self.short = self.i.name;
             }
@@ -220,7 +220,7 @@ impl Reader {
                 && *field::<i32>(b, crate::value::window::BUFFER_FLAGS)
                     & crate::value::window::BUFFER_CHECK_READONLY_FLAG
                     != 0;
-            if check_ro && !*crate::value::window::host::readonly_mode() {
+            if check_ro && !reovim_base::editor_globals::readonlymode() {
                 *field::<i32>(b, crate::value::window::BUFFER_READONLY) = 0;
             }
             let mut info = Stat::default();
@@ -251,7 +251,7 @@ impl Reader {
             let mut file_ro = false;
             if !self.i.buffer() && !self.i.stdin() {
                 file_ro = !self.i.newfile()
-                    || *crate::value::window::host::readonly_mode()
+                    || reovim_base::editor_globals::readonlymode()
                     || perm & 0o222 == 0
                     || reovim_os_file_is_writable(name) == 0;
                 self.i.fd = reovim_os_open(name, super::retired::O_RDONLY, 0);

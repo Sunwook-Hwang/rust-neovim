@@ -56,12 +56,6 @@ pub(crate) fn interrupted() -> *mut bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn no_reprint() -> *mut bool {
-    crate::startup::globals_retired::ex_no_reprint
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 fn magic() -> *mut i32 {
     crate::startup::globals_retired::magic_overruled
         .get()
@@ -169,7 +163,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_may_print(e: *mut Exarg) {
                 (*e).flags & 1 != 0,
                 true,
             );
-            *no_reprint() = true;
+            reovim_base::editor_globals::set_ex_no_reprint(true);
         }
     }
 }
@@ -235,7 +229,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_print(e: *mut Exarg) {
             (*cursor()).line = (*e).line2;
             super::ex_docmd_retired::beginline(id(9));
         }
-        *no_reprint() = true;
+        reovim_base::editor_globals::set_ex_no_reprint(true);
     }
 }
 unsafe fn put(e: *mut Exarg, indent: bool) {

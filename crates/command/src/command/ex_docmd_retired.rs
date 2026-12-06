@@ -1986,12 +1986,6 @@ pub(crate) mod editing_native {
         ex_pressedreturn.get()
     }
     #[inline]
-    pub(crate) fn no_reprint() -> *mut bool {
-        crate::startup::globals_retired::ex_no_reprint
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn message_row() -> *mut i32 {
         crate::startup::globals_retired::msg_row.get().cast::<i32>()
     }
@@ -2021,12 +2015,6 @@ pub(crate) mod editing_native {
     #[inline]
     pub(crate) fn pending_exmode() -> *mut bool {
         crate::startup::globals_retired::pending_exmode_active
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
-    pub(crate) fn readonly() -> *mut bool {
-        crate::startup::globals_retired::readonlymode
             .get()
             .cast::<bool>()
     }

@@ -55,14 +55,8 @@ unsafe fn ui_client_channel_id() -> u64 {
 }
 
 #[inline]
-unsafe fn used_stdin() -> bool {
-    // SAFETY: Accessed on the editor main thread during process exit.
-    unsafe {
-        *crate::startup::globals_retired::used_stdin
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
+fn used_stdin() -> bool {
+    reovim_base::editor_globals::used_stdin()
 }
 
 /// # Safety

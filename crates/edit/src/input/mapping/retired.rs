@@ -106,10 +106,6 @@ pub(crate) mod host_retired {
         expand_buffer.get()
     }
     #[inline(always)]
-    pub(crate) fn no_abbreviation() -> *mut bool {
-        globals::no_abbr.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn message_column() -> *const i32 {
         globals::msg_col.get().cast_const().cast()
     }

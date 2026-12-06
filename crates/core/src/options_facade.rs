@@ -138,13 +138,6 @@ pub mod host {
         crate::startup::globals_retired::emsg_off.get().cast()
     }
     #[inline(always)]
-    pub fn cmdline_no_abbreviation() -> *const bool {
-        crate::startup::globals_retired::no_abbr
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub fn cmdline_allow_reverse() -> *const i32 {
         crate::startup::globals_retired::p_ari
             .get()

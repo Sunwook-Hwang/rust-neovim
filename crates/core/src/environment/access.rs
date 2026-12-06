@@ -236,13 +236,9 @@ pub unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     unsafe {
         reovim_os_unsetenv(name);
         if striequal(name, c"VIM".as_ptr().cast()) {
-            *crate::startup::globals_retired::didset_vim
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_didset_vim(false);
         } else if striequal(name, c"VIMRUNTIME".as_ptr().cast()) {
-            *crate::startup::globals_retired::didset_vimruntime
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_didset_vimruntime(false);
         }
     }
 }
@@ -253,24 +249,14 @@ pub unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8
         reovim_os_setenv(name, value, 1);
         if striequal(name, c"HOME".as_ptr().cast()) {
             super::home::reovim_init_homedir();
-        } else if *crate::startup::globals_retired::didset_vim
-            .get()
-            .cast_const()
-            .cast::<bool>()
+        } else if reovim_base::editor_globals::didset_vim()
             && striequal(name, c"VIM".as_ptr().cast())
         {
-            *crate::startup::globals_retired::didset_vim
-                .get()
-                .cast::<bool>() = false;
-        } else if *crate::startup::globals_retired::didset_vimruntime
-            .get()
-            .cast_const()
-            .cast::<bool>()
+            reovim_base::editor_globals::set_didset_vim(false);
+        } else if reovim_base::editor_globals::didset_vimruntime()
             && striequal(name, c"VIMRUNTIME".as_ptr().cast())
         {
-            *crate::startup::globals_retired::didset_vimruntime
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_didset_vimruntime(false);
         }
     }
 }

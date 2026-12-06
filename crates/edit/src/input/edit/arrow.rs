@@ -42,6 +42,6 @@ let need=crate::input::edit::edit_hf::need_undo().cast_mut();
  open_fold();i32::from(!(reovim_base::editor_globals::arrow_used()||*need))
 });
 controller!(reovim_echeck_abbr,(character:i32)->bool,h,{
- if *crate::startup::globals_retired::p_paste.get().cast_const().cast::<i32>()!=0||*super::retired::no_abbr()||reovim_base::editor_globals::arrow_used(){return false;}
+ if *crate::startup::globals_retired::p_paste.get().cast_const().cast::<i32>()!=0||reovim_base::editor_globals::no_abbr()||reovim_base::editor_globals::arrow_used(){return false;}
 let position=cursor();super::super::mapping::reovim_check_abbr(character,current_line(),(*position).col,if (*position).line==(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line{(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col}else{0})
 });
