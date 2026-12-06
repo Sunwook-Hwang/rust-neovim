@@ -9,7 +9,7 @@ use crate::hashtab::{self, HashHost, HashItem, HashTable};
 
 /// `char hash_removed;`: its address (`HI_KEY_REMOVED`) marks removed hashtable items.
 #[unsafe(export_name = "hash_removed")]
-pub static mut HASH_REMOVED: u8 = 0;
+pub static HASH_REMOVED: u8 = 0;
 
 #[inline(always)]
 fn removed() -> *const u8 {

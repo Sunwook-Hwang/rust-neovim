@@ -1359,7 +1359,10 @@ static XKEYS: [[i32; 2]; 16] = [
 
 static KEYS: [i32; 6] = [-17003, -22783, -25195, -17515, -20733, 82];
 
-static mut KEY_OUTPUT: [u8; 33] = [0; 33];
+thread_local! {
+    static KEY_OUTPUT: core::cell::UnsafeCell<[u8; 33]> =
+        const { core::cell::UnsafeCell::new([0; 33]) };
+}
 
 unsafe extern "C" fn key_hash(name: *const u8, len: usize) -> i32 {
     if name.is_null() || !(2..=16).contains(&len) {
@@ -1422,7 +1425,7 @@ impl KeyHost {
     }
     #[inline(always)]
     pub(crate) fn output(&self) -> *mut u8 {
-        (&raw mut KEY_OUTPUT).cast()
+        KEY_OUTPUT.with(|buf| buf.get().cast())
     }
     #[inline(always)]
     pub(crate) unsafe fn hash(&self, s: *const u8, len: usize) -> i32 {

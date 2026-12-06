@@ -6,6 +6,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+use std::{ffi::CString, sync::Mutex};
 
 #[cfg(unix)]
 type UvUid = u32;
@@ -55,14 +56,39 @@ use crate::libc_ext::snprintf;
 #[cfg(unix)]
 use crate::libc_ext::{endpwent, getpwent, getpwnam, getpwuid, getuid, setpwent};
 
-static mut USERS: GArray = GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: 0,
-    growsize: 1,
-    data: ptr::null_mut(),
-};
-static mut INITIALIZED: bool = false;
+enum UserCache {
+    Uninit,
+    Loaded(Vec<CString>),
+    Freed,
+}
+
+static USERS_CACHE: Mutex<UserCache> = Mutex::new(UserCache::Uninit);
+
+fn collect_usernames() -> Vec<CString> {
+    let mut ga = GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize: 0,
+        growsize: 1,
+        data: ptr::null_mut(),
+    };
+    // SAFETY: `ga` is a valid local `GArray` populated and cleared before returning.
+    unsafe {
+        reovim_os_get_usernames(&raw mut ga);
+        let collected = names(&ga)
+            .iter()
+            .filter_map(|&entry| {
+                if entry.is_null() {
+                    None
+                } else {
+                    Some(CStr::from_ptr(entry.cast()).to_owned())
+                }
+            })
+            .collect();
+        ga_clear_strings(&raw mut ga);
+        collected
+    }
+}
 
 unsafe extern "C" fn reovim_add_user(users: *mut GArray, name: *mut u8, copy: bool) {
     unsafe {
@@ -219,39 +245,53 @@ pub unsafe extern "C" fn reovim_os_get_userdir(name: *const u8) -> *mut u8 {
     }
 }
 
-unsafe extern "C" fn reovim_init_users() {
-    unsafe {
-        if !INITIALIZED {
-            INITIALIZED = true;
-            reovim_os_get_usernames(&raw mut USERS);
+fn reovim_init_users() {
+    {
+        let guard = USERS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(*guard, UserCache::Uninit) {
+            return;
         }
+    }
+    // Enumerate outside the lock so OS/upcall callbacks cannot re-enter under `USERS_CACHE`.
+    let collected = collect_usernames();
+    let mut guard = USERS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(*guard, UserCache::Uninit) {
+        *guard = UserCache::Loaded(collected);
     }
 }
 
 #[allow(dead_code)]
-unsafe extern "C" fn reovim_free_users() {
-    unsafe { ga_clear_strings(&raw mut USERS) };
+fn reovim_free_users() {
+    let old = {
+        let mut guard = USERS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        core::mem::replace(&mut *guard, UserCache::Freed)
+    };
+    drop(old);
 }
 
-unsafe extern "C" fn reovim_get_users(index: i32) -> *mut u8 {
-    unsafe {
-        reovim_init_users();
-        let users = &raw const USERS;
-        names(&*users)
-            .get(index as usize)
-            .copied()
-            .unwrap_or(ptr::null_mut())
+fn reovim_get_users(index: i32) -> *mut u8 {
+    reovim_init_users();
+    let Ok(idx) = usize::try_from(index) else {
+        return ptr::null_mut();
+    };
+    let guard = USERS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    match &*guard {
+        UserCache::Loaded(entries) => entries
+            .get(idx)
+            .map_or(ptr::null_mut(), |s| s.as_ptr().cast::<u8>().cast_mut()),
+        UserCache::Uninit | UserCache::Freed => ptr::null_mut(),
     }
 }
 
-unsafe extern "C" fn reovim_match_user(name: *const u8) -> i32 {
-    unsafe {
-        reovim_init_users();
-        let prefix = CStr::from_ptr(name.cast()).to_bytes();
-        let mut result = 0;
-        let users = &raw const USERS;
-        for &entry in names(&*users) {
-            let bytes = CStr::from_ptr(entry.cast()).to_bytes();
+unsafe fn reovim_match_user(name: *const u8) -> i32 {
+    reovim_init_users();
+    // SAFETY: caller provides a valid NUL-terminated C string `name`.
+    let prefix = unsafe { CStr::from_ptr(name.cast()).to_bytes() };
+    let mut result = 0;
+    let guard = USERS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let UserCache::Loaded(entries) = &*guard {
+        for entry in entries {
+            let bytes = entry.as_bytes();
             if bytes == prefix {
                 return 2;
             }
@@ -259,8 +299,8 @@ unsafe extern "C" fn reovim_match_user(name: *const u8) -> i32 {
                 result = 1;
             }
         }
-        result
     }
+    result
 }
 
 /// # Safety
@@ -294,17 +334,18 @@ pub unsafe extern "C" fn entry_os_get_userdir(name: *const u8) -> *mut u8 {
 /// Retains Neovim's `free_users` C entry point contract.
 #[allow(dead_code)]
 pub unsafe extern "C" fn entry_free_users() {
-    unsafe { reovim_free_users() }
+    reovim_free_users();
 }
 
 /// # Safety
 /// Retains Neovim's `get_users` C entry point contract.
 pub unsafe extern "C" fn entry_get_users(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_users(idx) }
+    reovim_get_users(idx)
 }
 
 /// # Safety
 /// Retains Neovim's `match_user` C entry point contract.
 pub unsafe extern "C" fn entry_match_user(name: *const u8) -> i32 {
+    // SAFETY: caller upholds `match_user` C contract for NUL-terminated `name`.
     unsafe { reovim_match_user(name) }
 }

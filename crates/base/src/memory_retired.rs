@@ -5,6 +5,8 @@
 //! with this table, exactly as the C wrappers did (checked by
 //! `tests/core_retired_garray_memory_verify.py`).
 #![allow(non_upper_case_globals)]
+#[cfg(not(test))]
+use crate::allocation::ReusePool;
 use crate::allocation::{
     AllocationHost, Arena, Block, Compare, Get, Set, reovim_alloc_block, reovim_arena_alloc,
     reovim_arena_alloc_block, reovim_arena_allocz, reovim_arena_finish, reovim_arena_mem_free,
@@ -16,7 +18,9 @@ use crate::allocation::{
 };
 use core::ffi::c_void;
 #[cfg(not(test))]
-use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(test))]
+use std::sync::Mutex;
 
 use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
 #[cfg(not(test))]
@@ -44,37 +48,46 @@ pub static mut mem_realloc: MemRealloc = realloc;
 
 // File-scope `static` state of the retired file.
 #[cfg(not(test))]
-static mut reovim_allocation_trying: bool = false;
+static ALLOCATION_TRYING: AtomicBool = AtomicBool::new(false);
 #[cfg(not(test))]
-static mut arena_reuse_blk: *mut Block = ptr::null_mut();
-#[cfg(not(test))]
-static mut arena_reuse_blk_count: usize = 0;
+static ARENA_REUSE_POOL: Mutex<ReusePool> = Mutex::new(ReusePool::new());
 
 #[cfg(not(test))]
 #[inline(always)]
-pub(crate) fn trying_ptr() -> *mut bool {
-    &raw mut reovim_allocation_trying
+pub(crate) fn try_enter_free() -> bool {
+    !ALLOCATION_TRYING.swap(true, Ordering::AcqRel)
 }
 
 #[cfg(not(test))]
 #[inline(always)]
-pub(crate) fn reuse_ptr() -> *mut *mut Block {
-    &raw mut arena_reuse_blk
+pub(crate) fn leave_free() {
+    ALLOCATION_TRYING.store(false, Ordering::Release);
 }
 
 #[cfg(not(test))]
 #[inline(always)]
-pub(crate) fn reused_ptr() -> *mut usize {
-    &raw mut arena_reuse_blk_count
+pub(crate) fn pop_reuse_block() -> Option<*mut Block> {
+    ARENA_REUSE_POOL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pop()
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+pub(crate) fn push_reuse_block(block: *mut Block) -> bool {
+    ARENA_REUSE_POOL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(block)
 }
 
 /// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
 /// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
 #[cfg(not(test))]
 pub(crate) unsafe extern "C" fn reovim_allocation_report(size: usize) {
-    // `semsg` formats into a static buffer before `emsg` sees it; keep that lifetime.
     // Longest message: 34 + 20 digits + 8 bytes (with NUL) = 62.
-    static mut REPORT: [u8; 96] = [0; 96];
+    let mut report = [0u8; 96];
     let mut digits = [0u8; 20];
     let mut n = size as u64;
     let mut start = digits.len();
@@ -91,15 +104,13 @@ pub(crate) unsafe extern "C" fn reovim_allocation_report(size: usize) {
         &digits[start..],
         b" bytes)\0",
     ];
-    let out = (&raw mut REPORT).cast::<u8>();
     let mut len = 0;
     for part in parts {
-        // SAFETY: main thread only; the parts total at most 62 of REPORT's 96 bytes.
-        unsafe { core::ptr::copy_nonoverlapping(part.as_ptr(), out.add(len), part.len()) };
+        report[len..len + part.len()].copy_from_slice(part);
         len += part.len();
     }
-    // SAFETY: `out` holds the NUL-terminated message; main thread only.
-    unsafe { crate::upcalls::emsg(out) };
+    // SAFETY: `report` holds the NUL-terminated message and `emsg` copies synchronously.
+    unsafe { crate::upcalls::emsg(report.as_ptr()) };
 }
 
 #[unsafe(no_mangle)]
