@@ -928,12 +928,20 @@ unsafe fn compare_bytes(a: *const u8, b: *const u8, n: usize) -> i32 {
     }
 }
 
+/// Pure Safe Rust predicate for single-byte non-NUL ASCII codepoints (`1..=127`).
+/// `128` (`U+0080`) is a 2-byte UTF-8 sequence (`0xC2 0x80`) and must never take the single-byte
+/// `memchr` fast path.
+#[inline]
+pub const fn is_single_byte_ascii_codepoint(c: i32) -> bool {
+    c > 0 && c < 128
+}
+
 #[inline]
 fn find_char_in_slice(slice: &[u8], c: i32) -> Option<usize> {
     if c <= 0 {
         return None;
     }
-    if c < 128 {
+    if is_single_byte_ascii_codepoint(c) {
         return memchr::memchr(c as u8, slice);
     }
     let mut encoded = [0u8; 7];
@@ -1790,8 +1798,8 @@ unsafe fn cstrchr_known_len(s: *const u8, len: usize, c: i32) -> *mut u8 {
             }
             return ptr::null_mut();
         }
-        if c <= 128 {
-            if c <= 0 {
+        if c < 128 {
+            if !is_single_byte_ascii_codepoint(c) {
                 return ptr::null_mut();
             }
             return memchr::memchr(c as u8, slice)
@@ -5609,5 +5617,27 @@ mod rs071_simd_ic_tests {
             let kelvin = "x _\u{212A}oo_bar".as_bytes();
             assert!(f_nonalpha.line_may_match(kelvin.as_ptr(), kelvin.len(), 0));
         }
+    }
+
+    #[test]
+    fn p0_16_single_byte_ascii_codepoint_excludes_u0080() {
+        assert!(!super::is_single_byte_ascii_codepoint(-1));
+        assert!(!super::is_single_byte_ascii_codepoint(0));
+        assert!(super::is_single_byte_ascii_codepoint(1));
+        assert!(super::is_single_byte_ascii_codepoint(0x7f));
+        assert!(!super::is_single_byte_ascii_codepoint(0x80));
+        assert!(!super::is_single_byte_ascii_codepoint(0x81));
+
+        // U+0080 (UTF-8: C2 80) must not match continuation byte 0x80 in À (C3 80) or 가 (EA B0 80).
+        assert_eq!(super::find_char_in_slice("À".as_bytes(), 0x80), None);
+        assert_eq!(super::find_char_in_slice("가".as_bytes(), 0x80), None);
+        assert_eq!(
+            super::find_char_in_slice("\u{0080}".as_bytes(), 0x80),
+            Some(0)
+        );
+        assert_eq!(
+            super::find_char_in_slice("a\u{007f}b".as_bytes(), 0x7f),
+            Some(1)
+        );
     }
 }
