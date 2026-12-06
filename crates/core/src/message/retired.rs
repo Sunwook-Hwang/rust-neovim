@@ -142,7 +142,6 @@ use crate::event::multiqueue::{Event, entry_multiqueue_process_events};
 pub(super) use crate::ffi::libc_ext::{fclose, fputs};
 pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 #[cfg(not(test))]
-#[cfg(not(test))]
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
@@ -176,35 +175,47 @@ use crate::value::mbyte::retired::reovim_mb_unescape_buffer;
 pub use crate::ffi::libc_ext::fputc;
 use crate::ffi::libc_ext::{stderr, stdout};
 
-pub(super) unsafe fn reovim_api_direct_api_free_array(array: ApiArray) {
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_array(array) }
+pub(super) use crate::upcalls_l6_api::{
+    reovim_upcall_l6a_reovim_api_direct_api_free_array as reovim_api_direct_api_free_array,
+    reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo as reovim_api_indirect_reovim_message_echo,
+};
+
+#[inline]
+fn select_plural<T>(one: T, many: T, count: i32) -> T {
+    if count == 1 { one } else { many }
 }
 
-pub(super) unsafe fn reovim_api_indirect_reovim_message_echo(
-    chunks: ApiArray,
-    id: *const u8,
-    status: *const u8,
-) {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_echo(
-            chunks, id, status,
-        )
+#[inline]
+fn error_log_level_and_prefix(silent: bool) -> (i32, &'static str) {
+    if silent { (1, "(:silent) ") } else { (2, "") }
+}
+
+#[inline]
+fn delay_log_suffix(testing: bool) -> &'static str {
+    if testing {
+        " (skipped by NVIM_TEST)"
+    } else {
+        ""
     }
 }
 
 pub(super) unsafe fn multiqueue_process_events(queue: *mut c_void) {
+    // SAFETY: Caller passes a valid `MultiQueue*` pointer on the main thread.
     unsafe { entry_multiqueue_process_events(queue.cast()) }
 }
 
 pub(super) unsafe fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8 {
+    // SAFETY: Caller passes a valid (or NULL) `buf_T*` and NUL-terminated path C string.
     unsafe { home_replace_save_c(buf.cast(), src) }
 }
 
 unsafe extern "C" fn msg_semsg_event_handler(argv: *mut *mut c_void) {
+    // SAFETY: Deferred loop event handler passes valid `argv` containing the scheduled message pointer.
     unsafe { super::reovim_msg_semsg_event(argv) }
 }
 
 unsafe extern "C" fn msg_semsg_multiline_event_handler(argv: *mut *mut c_void) {
+    // SAFETY: Deferred loop event handler passes valid `argv` containing the scheduled multiline message pointer.
     unsafe { super::reovim_msg_semsg_multiline_event(argv) }
 }
 
@@ -229,10 +240,11 @@ pub(super) unsafe extern "C" fn reovim_message_plural(
     many: *const u8,
     count: i32,
 ) -> *const u8 {
-    if count == 1 { one } else { many }
+    select_plural(one, many, count)
 }
 
 pub(super) unsafe extern "C" fn reovim_message_has_progress() -> bool {
+    // SAFETY: Queries autocmd event registry on the main thread.
     unsafe { has_event(EVENT_PROGRESS) }
 }
 
@@ -240,6 +252,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_progress_event(
     source: *const u8,
     data: *mut ApiObject,
 ) {
+    // SAFETY: Caller passes valid (or NULL) `source` C string and `ApiObject*` event payload.
     unsafe {
         let _ = apply_autocmds_group(
             EVENT_PROGRESS,
@@ -260,10 +273,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
     name: *const u8,
     line: i32,
 ) {
+    let (level, prefix) = error_log_level_and_prefix(silent);
+    // SAFETY: Caller passes valid NUL-terminated C strings (or NULL `name`).
     unsafe {
-        let level = if silent { 1 } else { 2 }; // LOGLVL_DBG / LOGLVL_INF
         let text_s = crate::logging::cstr_lossy(text);
-        let prefix = if silent { "(:silent) " } else { "" };
         if !name.is_null() && line != 0 {
             let name_s = crate::logging::cstr_lossy(name);
             crate::logging::log_fmt(
@@ -289,12 +302,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_message_error_log(
 
 pub(super) unsafe extern "C-unwind" fn reovim_message_delay_log(ms: u64) {
     if cfg!(debug_assertions) {
+        // SAFETY: Reads main-thread `nvim_testing` flag and writes debug log entry.
         unsafe {
-            let suffix = if *(nvim_testing.get().cast_const().cast::<bool>()) {
-                " (skipped by NVIM_TEST)"
-            } else {
-                ""
-            };
+            let suffix = delay_log_suffix(*(nvim_testing.get().cast_const().cast::<bool>()));
             crate::logging::log_fmt(
                 1,
                 ptr::null(),
@@ -877,6 +887,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn filter_match() -> *mut crate::value::abi_types::Match {
+        // SAFETY: `cmdmod` is a static `cmdmod_T` global with `cmod_filter_regmatch` at `OFF_CMDMOD_FILTER_REGMATCH`.
         unsafe {
             super::cmdmod
                 .get()
@@ -887,6 +898,7 @@ pub mod host_fns {
     }
     #[inline(always)]
     pub(crate) fn filter_force() -> *const bool {
+        // SAFETY: `cmdmod` is a static `cmdmod_T` global with `cmod_filter_force` at `OFF_CMDMOD_FILTER_FORCE`.
         unsafe {
             super::cmdmod
                 .get()
@@ -958,6 +970,7 @@ macro_rules! msg_wrap {
         /// Arguments obey the original `src/nvim/message.c` ABI contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $c_name($($arg: $ty),*) -> $ret {
+            // SAFETY: Exported C-unwind shim forwarding validated ABI arguments to the Rust kernel.
             unsafe { super::$rust_fn($($arg),*) }
         }
     };
@@ -1062,48 +1075,40 @@ msg_wrap!(vim_dialog_yesnocancel, reovim_vim_dialog_yesnocancel, (kind: i32, tit
 msg_wrap!(wait_return, reovim_wait_return, (redraw: i32) -> ());
 
 pub mod msg {
-    use crate::message as m;
-    macro_rules! wrap {
-        ($($c:ident, $k:ident, ($($a:ident: $t:ty),*) -> $r:ty;)*) => {$(
-            /// # Safety
-            /// Arguments obey the original `src/nvim/message.c` ABI contract.
-            pub unsafe extern "C-unwind" fn $c($($a: $t),*) -> $r {
-                unsafe { m::$k($($a),*) }
-            }
-        )*};
-    }
-    wrap! {
-        do_dialog, reovim_do_dialog, (kind: i32, title: *const u8, text: *const u8, buttons: *const u8, default: i32, field: *const u8, ex_command: i32) -> i32;
-        emsg_multiline, reovim_emsg_multiline, (text: *const u8, kind: *const u8, highlight: i32, multiple: bool) -> bool;
-        give_warning, reovim_give_warning, (text: *const u8, highlight: bool, history: bool) -> ();
-        internal_error, reovim_internal_error, (where_: *const u8) -> ();
-        msg, reovim_msg, (text: *const u8, highlight: i32) -> bool;
-        msg_advance, reovim_msg_advance, (column: i32) -> ();
-        msg_clr_eos, reovim_msg_clr_eos, () -> ();
-        msg_end, reovim_msg_end, () -> bool;
-        msg_ext_set_append, reovim_msg_ext_set_append, (append: bool) -> ();
-        msg_ext_set_kind, reovim_msg_ext_set_kind, (kind: *const u8) -> ();
-        msg_outnum, reovim_msg_outnum, (number: i32) -> ();
-        msg_outtrans, reovim_msg_outtrans, (text: *const u8, highlight: i32, history: bool) -> i32;
-        msg_puts, reovim_msg_puts, (text: *const u8) -> ();
-        msg_puts_hl, reovim_msg_puts_hl, (text: *const u8, highlight: i32, history: bool) -> ();
-        msg_puts_len, reovim_msg_puts_len, (text: *const u8, length: isize, highlight: i32, history: bool) -> ();
-        msg_puts_title, reovim_msg_puts_title, (text: *const u8) -> ();
-        msg_sb_eol, reovim_msg_sb_eol, () -> ();
-        msg_scroll_flush, reovim_msg_scroll_flush, () -> ();
-        msg_start, reovim_msg_start, () -> ();
-        str2special_save, reovim_str2special_save, (text: *const u8, spaces: bool, less: bool) -> *mut u8;
-        verb_msg, reovim_verb_msg, (text: *const u8) -> i32;
-        verbose_enter, reovim_verbose_enter, () -> ();
-        verbose_enter_scroll, reovim_verbose_enter_scroll, () -> ();
-        verbose_leave, reovim_verbose_leave, () -> ();
-        verbose_leave_scroll, reovim_verbose_leave_scroll, () -> ();
-        emsg, reovim_emsg, (text: *const u8) -> bool;
-        msg_keep, reovim_msg_keep, (text: *const u8, highlight: i32, keep: bool, multiple: bool) -> bool;
-        msg_progress, reovim_msg_progress, (text: *mut u8, id: *const u8, status: *const u8, highlight: i32, history: bool, trunc: bool) -> *mut u8;
-        msg_reset_scroll, reovim_msg_reset_scroll, () -> ();
-        msg_starthere, reovim_msg_starthere, () -> ();
-        msgmore, reovim_msgmore, (n: i32) -> ();
-        trunc_string, reovim_trunc_string, (text: *const u8, output: *mut u8, room: i32, capacity: i32) -> ();
+    pub use crate::message::{
+        reovim_do_dialog as do_dialog, reovim_emsg as emsg,
+        reovim_emsg_multiline as emsg_multiline, reovim_give_warning as give_warning,
+        reovim_internal_error as internal_error, reovim_msg as msg,
+        reovim_msg_advance as msg_advance, reovim_msg_clr_eos as msg_clr_eos,
+        reovim_msg_end as msg_end, reovim_msg_ext_set_append as msg_ext_set_append,
+        reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_keep as msg_keep,
+        reovim_msg_outnum as msg_outnum, reovim_msg_outtrans as msg_outtrans,
+        reovim_msg_progress as msg_progress, reovim_msg_puts as msg_puts,
+        reovim_msg_puts_hl as msg_puts_hl, reovim_msg_puts_len as msg_puts_len,
+        reovim_msg_puts_title as msg_puts_title, reovim_msg_reset_scroll as msg_reset_scroll,
+        reovim_msg_sb_eol as msg_sb_eol, reovim_msg_scroll_flush as msg_scroll_flush,
+        reovim_msg_start as msg_start, reovim_msg_starthere as msg_starthere,
+        reovim_msgmore as msgmore, reovim_str2special_save as str2special_save,
+        reovim_trunc_string as trunc_string, reovim_verb_msg as verb_msg,
+        reovim_verbose_enter as verbose_enter, reovim_verbose_enter_scroll as verbose_enter_scroll,
+        reovim_verbose_leave as verbose_leave, reovim_verbose_leave_scroll as verbose_leave_scroll,
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_retired_pure_log_and_plural_helpers() {
+        assert_eq!(select_plural::<&[u8]>(b"1 line", b"N lines", 1), b"1 line");
+        assert_eq!(select_plural::<&[u8]>(b"1 line", b"N lines", 0), b"N lines");
+        assert_eq!(select_plural::<&[u8]>(b"1 line", b"N lines", 2), b"N lines");
+
+        assert_eq!(error_log_level_and_prefix(true), (1, "(:silent) "));
+        assert_eq!(error_log_level_and_prefix(false), (2, ""));
+
+        assert_eq!(delay_log_suffix(true), " (skipped by NVIM_TEST)");
+        assert_eq!(delay_log_suffix(false), "");
     }
 }
