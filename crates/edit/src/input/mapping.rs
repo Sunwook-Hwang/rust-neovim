@@ -114,27 +114,9 @@ pub(crate) mod host {
     pub(crate) use super::retired::host_retired::*;
     use super::*;
 
-    #[inline]
-    pub(crate) unsafe fn dict_to_value(dict: ApiDict, result: *mut Value) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value(dict, result)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn free_object(value: ApiObject) {
-        unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object(value) }
-    }
-    #[inline]
-    pub(crate) unsafe fn find_buffer(
-        handle: i32,
-        error: *mut crate::decoration::ApiError,
-    ) -> *mut c_void {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer(
-                handle, error,
-            )
-        }
-    }
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_direct_api_free_object as free_object;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_dict_to_value as dict_to_value;
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_find_buffer as find_buffer;
     #[inline]
     pub(crate) unsafe fn set_script(channel: u64) -> MappingScriptContext {
         unsafe {
@@ -143,19 +125,7 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn api_error(
-        error: *mut crate::decoration::ApiError,
-        validation: bool,
-        message: *const u8,
-        argument: *const u8,
-    ) {
-        unsafe {
-            crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error(
-                error, validation, message, argument,
-            )
-        }
-    }
+    pub(crate) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_mapping_api_error as api_error;
     #[inline]
     pub(crate) unsafe fn clear_lua(reference: *mut i32) {
         unsafe {
@@ -182,10 +152,7 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn put_end_of_line(file: *mut c_void) -> i32 {
-        unsafe { crate::ex_session::reovim_put_eol(file) }
-    }
+    pub(crate) use crate::ex_session::reovim_put_eol as put_end_of_line;
     #[inline]
     pub(crate) unsafe fn illegal_mode() {
         unsafe {
@@ -242,10 +209,7 @@ pub(crate) mod host {
     pub(crate) unsafe fn illegal_map_mode(mode: *const u8) {
         unsafe { crate::message::typed_error(illegal_mode_format(), mode, false) }
     }
-    #[inline]
-    pub(crate) unsafe fn set_character(character: i32) {
-        unsafe { crate::value::expression::evaluator::vars::reovim_vars_set_char(character) }
-    }
+    pub(crate) use crate::value::expression::evaluator::vars::reovim_vars_set_char as set_character;
     pub(crate) unsafe fn translate(text: *const u8) -> *const u8 {
         crate::input::prompt::prompt_hf::translate(text)
     }
@@ -361,15 +325,8 @@ pub(crate) mod host {
         // SAFETY: the caller supplies a live arena or null for an owned string.
         unsafe { crate::upcalls::reovim_lua_funcref_str(reference, arena.cast()) }
     }
-    #[inline]
-    pub(crate) unsafe fn retain_lua(reference: i32) -> i32 {
-        unsafe { crate::upcalls::reovim_lua_copy_ref(reference) }
-    }
-    #[inline]
-    pub(crate) unsafe fn free_lua(reference: i32) {
-        // SAFETY: caller passes a valid Lua registry reference owned by this mapping.
-        unsafe { crate::upcalls::reovim_lua_free_ref(reference) }
-    }
+    pub(crate) use crate::upcalls::reovim_lua_copy_ref as retain_lua;
+    pub(crate) use crate::upcalls::reovim_lua_free_ref as free_lua;
     #[inline]
     pub(crate) unsafe fn call_lua(
         reference: i32,
@@ -390,14 +347,8 @@ pub(crate) mod host {
             )
         }
     }
-    #[inline]
-    pub(crate) unsafe fn boolean(value: *const Value) -> i64 {
-        unsafe { crate::value::control::reovim_value_bool(value) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_error(error: *mut crate::decoration::ApiError) {
-        unsafe { crate::decoration::clear_api_error(error) }
-    }
+    pub(crate) use crate::decoration::clear_api_error as clear_error;
+    pub(crate) use crate::value::control::reovim_value_bool as boolean;
     #[inline]
     pub(crate) unsafe fn eval_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
         unsafe {
@@ -410,42 +361,15 @@ pub(crate) mod host {
         }
     }
 
-    #[inline]
-    pub(crate) unsafe fn message_kind(text: *const u8) {
-        unsafe { crate::message::reovim_msg_ext_set_kind(text) }
-    }
-    #[inline]
-    pub(crate) unsafe fn message_start() {
-        unsafe { crate::message::reovim_msg_start() }
-    }
-    #[inline]
-    pub(crate) unsafe fn filter_message(text: *const u8) -> bool {
-        unsafe { crate::message::reovim_message_filtered(text) }
-    }
-    #[inline]
-    pub(crate) unsafe fn put_character(code: i32) {
-        unsafe { crate::message::reovim_msg_putchar(code) }
-    }
-    #[inline]
-    pub(crate) unsafe fn put_string(text: *const u8) {
-        unsafe { crate::message::reovim_msg_puts(text) }
-    }
-    #[inline]
-    pub(crate) unsafe fn put_highlight(text: *const u8, highlight: i32, history: bool) {
-        unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history) }
-    }
-    #[inline]
-    pub(crate) unsafe fn put_special(text: *const u8, spaces: bool, maximum: i32) -> i32 {
-        unsafe { crate::message::reovim_msg_outtrans_special(text, spaces, maximum) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_message() {
-        unsafe { crate::message::reovim_msg_clr_eos() }
-    }
-    #[inline]
-    pub(crate) unsafe fn special_save(text: *const u8, spaces: bool, less: bool) -> *mut u8 {
-        unsafe { crate::message::reovim_str2special_save(text, spaces, less) }
-    }
+    pub(crate) use crate::message::reovim_message_filtered as filter_message;
+    pub(crate) use crate::message::reovim_msg_clr_eos as clear_message;
+    pub(crate) use crate::message::reovim_msg_ext_set_kind as message_kind;
+    pub(crate) use crate::message::reovim_msg_outtrans_special as put_special;
+    pub(crate) use crate::message::reovim_msg_putchar as put_character;
+    pub(crate) use crate::message::reovim_msg_puts as put_string;
+    pub(crate) use crate::message::reovim_msg_puts_hl as put_highlight;
+    pub(crate) use crate::message::reovim_msg_start as message_start;
+    pub(crate) use crate::message::reovim_str2special_save as special_save;
     #[inline]
     pub(crate) unsafe fn special_arena(
         text: *const u8,

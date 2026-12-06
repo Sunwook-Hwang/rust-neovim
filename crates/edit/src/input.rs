@@ -27,45 +27,15 @@ pub(crate) const EX_ARGUMENT: usize = 0;
 pub(crate) const IO_CAPACITY: usize = 1025;
 pub use crate::foundations::cmdhist_retired::input_hf;
 
-#[inline]
-pub(crate) unsafe fn first_character() -> i32 {
-    unsafe { crate::completion::boundary::reovim_get_cmdline_firstc() }
-}
-#[inline]
-pub(crate) unsafe fn list_range(text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32 {
-    unsafe { crate::completion::reovim_get_list_range(text, first, last) }
-}
-#[inline]
-pub(crate) unsafe fn check_secure() -> bool {
-    unsafe { crate::command::ex_cmds_retired::retired_check_secure() }
-}
-#[inline]
-pub(crate) unsafe fn value_string_checked(value: *const crate::value::Value) -> *const u8 {
-    unsafe { crate::value::control::reovim_value_string_checked(value) }
-}
-#[inline]
-pub(crate) unsafe fn value_string_buffer(
-    value: *const crate::value::Value,
-    buffer: *mut u8,
-) -> *const u8 {
-    unsafe { crate::value::control::reovim_value_string_buffer(value, buffer) }
-}
-#[inline]
-pub(crate) unsafe fn value_number(value: *const crate::value::Value) -> i64 {
-    unsafe { crate::value::control::reovim_value_number(value) }
-}
-#[inline]
-pub(crate) unsafe fn value_number_checked(
-    value: *const crate::value::Value,
-    error: *mut bool,
-) -> i64 {
-    unsafe { crate::value::control::reovim_value_bool_checked(value, error) }
-}
+pub(crate) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
+pub(crate) use crate::completion::boundary::reovim_get_cmdline_firstc as first_character;
+pub(crate) use crate::completion::reovim_get_list_range as list_range;
+pub(crate) use crate::value::control::reovim_value_bool_checked as value_number_checked;
+pub(crate) use crate::value::control::reovim_value_number as value_number;
+pub(crate) use crate::value::control::reovim_value_string_buffer as value_string_buffer;
+pub(crate) use crate::value::control::reovim_value_string_checked as value_string_checked;
 
-#[inline]
-pub(crate) unsafe fn set_message_kind(text: *const u8) {
-    unsafe { crate::message::reovim_msg_ext_set_kind(text) }
-}
+pub(crate) use crate::message::reovim_msg_ext_set_kind as set_message_kind;
 #[inline]
 pub(crate) unsafe fn message(text: *const u8, highlight: i32) -> bool {
     unsafe {
@@ -79,18 +49,9 @@ pub(crate) unsafe fn message(text: *const u8, highlight: i32) -> bool {
 pub(crate) unsafe fn argument_error(format: *const u8, text: *const u8) {
     unsafe { crate::message::typed_error(format, text, false) }
 }
-#[inline]
-pub(crate) unsafe fn filtered(text: *const u8) -> bool {
-    unsafe { crate::message::reovim_message_filtered(text) }
-}
-#[inline]
-pub(crate) unsafe fn put_character(code: i32) {
-    unsafe { crate::message::reovim_msg_putchar(code) }
-}
-#[inline]
-pub(crate) unsafe fn output_translated(text: *const u8, highlight: i32, history: bool) -> i32 {
-    unsafe { crate::message::reovim_msg_outtrans(text, highlight, history) }
-}
+pub(crate) use crate::message::reovim_message_filtered as filtered;
+pub(crate) use crate::message::reovim_msg_outtrans as output_translated;
+pub(crate) use crate::message::reovim_msg_putchar as put_character;
 pub(crate) unsafe fn history_title(name: *const u8) {
     unsafe {
         let mut args = [
@@ -118,36 +79,18 @@ pub(crate) unsafe fn history_title(name: *const u8) {
     }
 }
 
-#[inline]
-pub(crate) unsafe fn compile(text: *const u8, flags: i32) -> *mut Prog {
-    unsafe { crate::regex::reovim_vim_regcomp(text, flags) }
-}
+pub(crate) use crate::regex::reovim_vim_regcomp as compile;
 #[inline]
 pub(crate) unsafe fn execute(matched: *mut Match, text: *const u8, column: i32) -> bool {
     unsafe { crate::regex::reovim_vim_regexec_string(matched, text, column, false) }
 }
 
-#[inline]
-pub(crate) unsafe fn string_width(text: *const u8) -> i32 {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width(text) }
-}
-#[inline]
-pub(crate) unsafe fn string_copy(output: *mut u8, text: *const u8, size: usize) -> usize {
-    unsafe { crate::text::entry_xstrlcpy(output, text, size) }
-}
+pub(crate) use crate::text::entry_xstrlcpy as string_copy;
+pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_string_width as string_width;
 
-#[inline]
-pub(crate) unsafe fn allocate(size: usize) -> *mut c_void {
-    unsafe { crate::allocation::reovim_xmalloc(size) }
-}
-#[inline]
-pub(crate) unsafe fn free(allocation: *mut c_void) {
-    unsafe { crate::allocation::reovim_xfree(allocation) }
-}
-#[inline]
-pub(crate) unsafe fn save_string(text: *const u8, length: usize) -> *mut u8 {
-    unsafe { crate::allocation::reovim_xstrnsave(text, length) }
-}
+pub(crate) use crate::allocation::reovim_xfree as free;
+pub(crate) use crate::allocation::reovim_xmalloc as allocate;
+pub(crate) use crate::allocation::reovim_xstrnsave as save_string;
 
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $body:block) => {
