@@ -648,7 +648,7 @@ pub fn generate_options_from_lua_with_resolver(
         // flags_var
         if let Some(fv) = o.get_str("flags_varname") {
             variables.insert(fv.clone());
-            entry.insert("flags_var".into(), format!("(&raw mut {fv}).cast()"));
+            entry.insert("flags_var".into(), static_mut_ptr_expr(&fv, resolver));
         } else {
             entry.insert("flags_var".into(), "ptr::null_mut()".into());
         }
@@ -667,12 +667,7 @@ pub fn generate_options_from_lua_with_resolver(
                 entry.insert("var".into(), "ptr::null_mut()".into());
             } else if let Some(varname) = o.get_str("varname") {
                 variables.insert(varname.clone());
-                let var_expr = if varname == "p_vfile" && !resolver.mut_statics.is_empty() {
-                    "p_vfile.get().cast()".to_owned()
-                } else {
-                    format!("(&raw mut {varname}).cast()")
-                };
-                entry.insert("var".into(), var_expr);
+                entry.insert("var".into(), static_mut_ptr_expr(&varname, resolver));
             } else if immutable {
                 entry.insert(
                     "var".into(),
@@ -775,6 +770,14 @@ pub fn render_options_rs(
     )
 }
 
+fn static_mut_ptr_expr(name: &str, resolver: &super::symbol_resolver::DirectSymbolIndex) -> String {
+    if resolver.is_sync_cell_static(name) || (name == "p_vfile" && resolver.has_any_statics()) {
+        format!("{name}.get().cast()")
+    } else {
+        format!("(&raw mut {name}).cast()")
+    }
+}
+
 pub fn render_options_rs_with_resolver(
     entries: Vec<BTreeMap<String, String>>,
     variables: &BTreeSet<String>,
@@ -786,7 +789,7 @@ pub fn render_options_rs_with_resolver(
     for name in variables {
         if let Some(u) = resolver.resolve_static(name) {
             direct_uses.insert(u);
-        } else if name == "p_vfile" && !resolver.mut_statics.is_empty() {
+        } else if name == "p_vfile" && resolver.has_any_statics() {
             // `p_vfile` lives in `option_retired.rs`, the parent module of
             // `mod table` where `options_table.rs` is included (`use super::*;`).
             direct_uses.insert("use super::p_vfile;".to_owned());

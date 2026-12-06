@@ -98,3 +98,43 @@ pub struct Vector<T> {
     pub capacity: usize,
     pub items: *mut T,
 }
+
+/// Single-threaded interior-mutable wrapper for process-lifetime globals.
+///
+/// Replaces `static mut T` with `static SyncCell<T>` so taking a raw pointer
+/// via [`SyncCell::get`] does not require a `static mut` item. Layout is
+/// identical to `T` (`#[repr(transparent)]`).
+#[repr(transparent)]
+pub struct SyncCell<T>(core::cell::UnsafeCell<T>);
+
+// SAFETY: Reovim executes editor state mutations on the main thread; callers
+// dereferencing the pointer returned by `SyncCell::get()` uphold single-thread
+// / non-aliasing invariants just as they did for the retired `static mut`.
+unsafe impl<T> Sync for SyncCell<T> {}
+
+impl<T> SyncCell<T> {
+    #[inline]
+    pub const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+
+    #[inline]
+    pub const fn get(&self) -> *mut T {
+        self.0.get()
+    }
+}
+
+#[cfg(test)]
+mod sync_cell_tests {
+    use super::SyncCell;
+
+    static CELL: SyncCell<u64> = SyncCell::new(42);
+
+    #[test]
+    fn sync_cell_layout_and_const_ptr() {
+        assert_eq!(size_of::<SyncCell<u64>>(), size_of::<u64>());
+        assert_eq!(align_of::<SyncCell<u64>>(), align_of::<u64>());
+        const PTR: *mut u64 = CELL.get();
+        assert_eq!(PTR, (&raw const CELL).cast::<u64>().cast_mut());
+    }
+}

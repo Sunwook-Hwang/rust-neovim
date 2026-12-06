@@ -16,6 +16,7 @@ fn main() {
     if options_lua.is_file() {
         println!("cargo:rerun-if-changed={}", options_lua.display());
         println!("cargo:rerun-if-changed=src");
+        println!("cargo:rerun-if-changed=../base/src/globals_retired.rs");
         println!("cargo:rerun-if-changed=../core/src");
         let src = fs::read_to_string(&options_lua).expect("read options.lua");
         let plat = build_codegen::options::TargetPlatform::from_env_or_host();

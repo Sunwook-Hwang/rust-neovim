@@ -1781,7 +1781,11 @@ fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::Dire
                     format!("unsafe {{ (&raw mut OPTIONS[{index}].def_val.data).cast() }}")
                 } else {
                     variables.insert(place.to_owned());
-                    format!("(&raw mut {place}).cast()")
+                    if resolver.is_sync_cell_static(place) {
+                        format!("{place}.get().cast()")
+                    } else {
+                        format!("(&raw mut {place}).cast()")
+                    }
                 }
             }
             "opt_did_set_cb" | "opt_expand_cb" if value == "NULL" => "None".into(),

@@ -38,6 +38,7 @@ pub struct DirectSymbolIndex {
     pub fns: BTreeMap<String, FnSymbol>,
     pub mut_statics: BTreeMap<String, (String, String)>,
     pub const_statics: BTreeMap<String, (String, String)>,
+    pub sync_cell_statics: BTreeMap<String, (String, String)>,
 }
 
 impl DirectSymbolIndex {
@@ -131,10 +132,21 @@ impl DirectSymbolIndex {
         Some(sym)
     }
 
+    pub fn has_any_statics(&self) -> bool {
+        !self.mut_statics.is_empty()
+            || !self.const_statics.is_empty()
+            || !self.sync_cell_statics.is_empty()
+    }
+
+    pub fn is_sync_cell_static(&self, name: &str) -> bool {
+        self.sync_cell_statics.contains_key(name)
+    }
+
     pub fn resolve_static(&self, name: &str) -> Option<String> {
         let (mod_path, rust_name) = self
             .mut_statics
             .get(name)
+            .or_else(|| self.sync_cell_statics.get(name))
             .or_else(|| self.const_statics.get(name))?;
         if rust_name == name {
             Some(format!("use {mod_path}::{rust_name};"))
@@ -281,12 +293,18 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                         .entry(exported)
                         .or_insert_with(|| (mod_path.to_owned(), sym.to_owned()));
                 }
-            } else if let Some(sym) = try_parse_pub_const_static(trimmed) {
+            } else if let Some((sym, is_sync_cell)) =
+                try_parse_pub_const_static(trimmed, lines.get(i + 1).copied())
+            {
                 let (has_cfg, exp_name) = scan_preceding_attrs(&lines, i);
                 if !has_cfg {
                     let exported = exp_name.unwrap_or_else(|| sym.to_owned());
-                    index
-                        .const_statics
+                    let target = if is_sync_cell {
+                        &mut index.sync_cell_statics
+                    } else {
+                        &mut index.const_statics
+                    };
+                    target
                         .entry(exported)
                         .or_insert_with(|| (mod_path.to_owned(), sym.to_owned()));
                 }
@@ -523,7 +541,10 @@ fn try_parse_pub_mut_static(trimmed: &str) -> Option<&str> {
     }
 }
 
-fn try_parse_pub_const_static(trimmed: &str) -> Option<&str> {
+fn try_parse_pub_const_static<'a>(
+    trimmed: &'a str,
+    next_line: Option<&str>,
+) -> Option<(&'a str, bool)> {
     let rest = trimmed
         .strip_prefix("pub static ")
         .or_else(|| trimmed.strip_prefix("pub(crate) static "))?;
@@ -532,11 +553,21 @@ fn try_parse_pub_const_static(trimmed: &str) -> Option<&str> {
     }
     let colon = rest.find(':')?;
     let name = rest[..colon].trim();
-    if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        Some(name)
-    } else {
-        None
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
     }
+    let ty = rest[colon + 1..].trim_start();
+    let ty_head = if ty.is_empty() {
+        next_line.map_or("", str::trim_start)
+    } else {
+        ty
+    };
+    let is_sync_cell = ty_head.starts_with("SyncCell<")
+        || ty_head
+            .split('=')
+            .next()
+            .is_some_and(|lhs| lhs.contains("::SyncCell<"));
+    Some((name, is_sync_cell))
 }
 
 fn parse_fn_header(header: &str, mod_path: &str) -> Option<FnSymbol> {

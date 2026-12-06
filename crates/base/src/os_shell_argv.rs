@@ -56,8 +56,12 @@ fn tokenize_words(mut bytes: &[u8]) -> Vec<&[u8]> {
 unsafe fn shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
     // SAFETY: `p_sxq`/`p_sxe` are live editor option C strings; `cmd` is NUL-terminated.
     unsafe {
-        let p_sxq = *(&raw const crate::startup::globals_retired::p_sxq).cast::<*mut u8>();
-        let p_sxe = *(&raw const crate::startup::globals_retired::p_sxe).cast::<*mut u8>();
+        let p_sxq = *crate::startup::globals_retired::p_sxq
+            .get()
+            .cast::<*mut u8>();
+        let p_sxe = *crate::startup::globals_retired::p_sxe
+            .get()
+            .cast::<*mut u8>();
         let quote = CStr::from_ptr(p_sxq.cast()).to_bytes();
         if quote.is_empty() {
             return xstrdup(cmd);
@@ -93,7 +97,9 @@ pub unsafe extern "C" fn reovim_shell_build_argv(cmd: *const u8, extra: *const u
     // SAFETY: `p_sh`/`p_shcf` are live editor option C strings; `cmd`/`extra` are null or NUL-terminated.
     unsafe {
         let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
-        let p_shcf = *(&raw const crate::startup::globals_retired::p_shcf).cast::<*mut u8>();
+        let p_shcf = *crate::startup::globals_retired::p_shcf
+            .get()
+            .cast::<*mut u8>();
         let sh_words = tokenize_words(CStr::from_ptr(p_sh.cast()).to_bytes());
         let shcf_words = if !cmd.is_null() {
             tokenize_words(CStr::from_ptr(p_shcf.cast()).to_bytes())
