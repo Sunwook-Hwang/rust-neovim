@@ -89,13 +89,6 @@ pub mod host {
     }
 
     #[inline(always)]
-    pub(crate) fn disabled() -> *const i32 {
-        crate::startup::globals_retired::disable_fold_update
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn diff_redraw() -> *const bool {
         crate::startup::globals_retired::need_diff_redraw
             .get()
@@ -1388,7 +1381,7 @@ unsafe fn move_to(updown: bool, direction: i32, count: i32) -> i32 {
 }
 unsafe fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
     unsafe {
-        if *host::disabled() != 0
+        if reovim_base::editor_globals::disable_fold_update() != 0
             || (*host::state() & MODE_INSERT != 0 && !method(window, 0, b'i'))
             || *host::diff_redraw()
         {

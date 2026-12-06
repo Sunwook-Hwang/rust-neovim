@@ -143,21 +143,16 @@ pub(super) unsafe fn create_windows(params: *mut StartupParams) {
                 if p_fdls >= 0 {
                     *field::<i64>(curwin, host::WIN_W_P_FDL) = p_fdls;
                 }
-                *globals_retired::swap_exists_action.get().cast::<i32>() = 1;
+                reovim_base::editor_globals::set_swap_exists_action(1);
                 set_buflisted(1);
                 open_buffer(false, ptr::null_mut(), 0);
-                if *globals_retired::swap_exists_action
-                    .get()
-                    .cast_const()
-                    .cast::<i32>()
-                    == 2
-                {
+                if reovim_base::editor_globals::swap_exists_action() == 2 {
                     quit_if_last();
                     let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
                     let curwin = *globals_retired::curwin.get().cast_const().cast::<*mut u8>();
                     setfname(curbuf.cast(), ptr::null_mut(), ptr::null_mut(), false);
                     *field::<i32>(curwin, host::WIN_W_ARG_IDX) = -1;
-                    *globals_retired::swap_exists_action.get().cast::<i32>() = 0;
+                    reovim_base::editor_globals::set_swap_exists_action(0);
                 } else {
                     handle_swap_exists(ptr::null_mut());
                 }

@@ -49,10 +49,6 @@ pub(crate) const EXITING: *const bool = crate::value::window::eval_retired::exit
     .get()
     .cast_const()
     .cast();
-/// `&clear_cmdline`
-pub const CLEAR_CMDLINE: *mut bool = crate::value::window::eval_retired::clear_cmdline
-    .get()
-    .cast();
 /// `&stop_insert_mode`
 pub(crate) const STOP_INSERT: *mut bool = crate::value::window::eval_retired::stop_insert_mode
     .get()
@@ -159,11 +155,6 @@ pub(crate) const JUMP_OPTIONS: *const u32 = crate::value::window::eval_retired::
     .cast();
 /// `&p_fdls`
 pub(crate) const FOLDLEVEL_START: *const i64 = crate::value::window::eval_retired::p_fdls
-    .get()
-    .cast_const()
-    .cast();
-/// `&updating_screen`
-pub(crate) const UPDATING_SCREEN: *const bool = crate::value::window::eval_retired::updating_screen
     .get()
     .cast_const()
     .cast();

@@ -346,7 +346,8 @@ impl Reader {
                     }
                 }
             }
-            if *crate::value::window::host::swap_action() == crate::value::window::SWAP_QUIT {
+            if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT
+            {
                 if !self.i.buffer() && !self.i.stdin() {
                     close(self.i.fd);
                 }

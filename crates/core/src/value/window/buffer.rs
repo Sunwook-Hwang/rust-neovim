@@ -682,7 +682,7 @@ unsafe fn can_unload_buffer(buffer: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let mut can_unload = load::<i32>(buffer, crate::value::window::BUFFER_LOCKED) == 0;
-        if can_unload && *super::UPDATING_SCREEN {
+        if can_unload && reovim_base::editor_globals::updating_screen() {
             let mut window = *super::host::first_win();
             while !window.is_null() {
                 if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
@@ -2122,9 +2122,9 @@ unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
         let old_width = load::<i64>(*super::host::current_buf(), super::BUF_TEXTWIDTH);
         let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
         let cleanup = cleanup.as_mut_ptr().cast();
-        if *super::host::swap_action() == crate::value::window::SWAP_QUIT {
+        if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT {
             super::host::cleanup_enter(cleanup);
-            *super::host::swap_action() = super::SWAP_NONE;
+            reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
             *super::SWAP_DID_QUIT = true;
             close_buffer(*super::host::current_win(),
                 *super::host::current_buf(),
@@ -2154,7 +2154,7 @@ unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
                 }
             }
             super::host::cleanup_leave(cleanup);
-        } else if *super::host::swap_action() == super::SWAP_RECOVER {
+        } else if reovim_base::editor_globals::swap_exists_action() == super::SWAP_RECOVER {
             super::host::cleanup_enter(cleanup);
             *super::host::message_scroll() = 1;
             eval_retired::reovim_buffer_recover();
@@ -2163,14 +2163,14 @@ unsafe fn handle_swap_exists(old_buffer: *mut BufferRef) {
             do_modelines(0);
             super::host::cleanup_leave(cleanup);
         }
-        *super::host::swap_action() = super::SWAP_NONE;
+        reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
     }
 }
 export!(reovim_handle_swap_exists,handle_swap_exists,(old_buffer:*mut BufferRef)->());
 unsafe fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let previous_action = *super::host::swap_action();
+        let previous_action = reovim_base::editor_globals::swap_exists_action();
         let command = load::<i32>(args, super::EX_COMMAND_ID);
         let skip_help = core::slice::from_raw_parts(super::SKIP_HELP_COMMANDS, 6).contains(&command);
         let mut reference = BufferRef {
@@ -2178,8 +2178,8 @@ unsafe fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32)
             number: load(*super::host::current_buf(), crate::value::window::BUF_NUMBER),
             free_count: *crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_free_count(),
         };
-        if *super::host::swap_action() == super::SWAP_NONE {
-            *super::host::swap_action() = super::SWAP_DIALOG;
+        if reovim_base::editor_globals::swap_exists_action() == super::SWAP_NONE {
+            reovim_base::editor_globals::set_swap_exists_action(super::SWAP_DIALOG);
         }
         let split = *load::<*mut u8>(args, super::EX_COMMAND_NAME) == b's';
         let flags = if load::<i32>(args, super::EX_COMMAND_FORCE) != 0 {
@@ -2197,12 +2197,12 @@ unsafe fn goto_buffer(args: *mut c_void, start: i32, direction: i32, count: i32)
             count,
             flags,
         );
-        if *super::host::swap_action() == crate::value::window::SWAP_QUIT && *load::<*mut u8>(args, super::EX_COMMAND_NAME) == b's' {
+        if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT && *load::<*mut u8>(args, super::EX_COMMAND_NAME) == b's' {
             let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
             let cleanup = cleanup.as_mut_ptr().cast();
             super::host::cleanup_enter(cleanup);
             win_close(*super::host::current_win(), true, false);
-            *super::host::swap_action() = previous_action;
+            reovim_base::editor_globals::set_swap_exists_action(previous_action);
             *super::SWAP_DID_QUIT = true;
             super::host::cleanup_leave(cleanup);
         } else {
@@ -3133,21 +3133,21 @@ unsafe fn ex_buffer_all(args: *mut c_void) {
                     buffer = load(buffer, crate::value::window::BUFFER_NEXT);
                     continue;
                 }
-                *super::host::swap_action() = super::SWAP_DIALOG;
+                reovim_base::editor_globals::set_swap_exists_action(super::SWAP_DIALOG);
                 set_curbuf(buffer,
                     super::GOTO_BUFFER_ACTION,
                     *super::JUMP_OPTIONS & super::JUMP_CLEAN_FLAG == 0,
                 );
                 if !bufref_valid(&mut reference) {
-                    *super::host::swap_action() = super::SWAP_NONE;
+                    reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
                     break;
                 }
-                if *super::host::swap_action() == crate::value::window::SWAP_QUIT {
+                if reovim_base::editor_globals::swap_exists_action() == crate::value::window::SWAP_QUIT {
                     let mut cleanup = core::mem::MaybeUninit::<[usize; 16]>::uninit();
                     super::host::cleanup_enter(cleanup.as_mut_ptr().cast());
                     win_close(*super::host::current_win(), true, false);
                     open_windows -= 1;
-                    *super::host::swap_action() = super::SWAP_NONE;
+                    reovim_base::editor_globals::set_swap_exists_action(super::SWAP_NONE);
                     *super::SWAP_DID_QUIT = true;
                     super::host::cleanup_leave(cleanup.as_mut_ptr().cast());
                 } else {

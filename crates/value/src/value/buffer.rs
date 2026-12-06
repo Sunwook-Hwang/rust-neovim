@@ -31,12 +31,6 @@ fn visual_active() -> *mut bool {
     crate::startup::globals_retired::VIsual_active.get().cast()
 }
 #[inline(always)]
-fn swap_action() -> *mut i32 {
-    crate::startup::globals_retired::swap_exists_action
-        .get()
-        .cast()
-}
-#[inline(always)]
 fn emsg_off() -> *mut i32 {
     crate::startup::globals_retired::emsg_off.get().cast()
 }
@@ -263,8 +257,8 @@ unsafe fn f_bufload(a: *mut Value, _ret: *mut Value, _data: *mut c_void) {
     unsafe {
         let b = retired::native_get_arg(a);
         if !b.is_null() {
-            if *swap_action() != 4 {
-                *swap_action() = 0;
+            if reovim_base::editor_globals::swap_exists_action() != 4 {
+                reovim_base::editor_globals::set_swap_exists_action(0);
             }
             retired::native_ensure_loaded(b);
         }

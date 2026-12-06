@@ -51,12 +51,6 @@ fn motion_force() -> *mut i32 {
     crate::startup::globals_retired::motion_force.get().cast()
 }
 #[inline]
-fn disable_fold_update() -> *mut i32 {
-    crate::startup::globals_retired::disable_fold_update
-        .get()
-        .cast()
-}
-#[inline]
 fn e_invarg() -> *const u8 {
     (&raw const crate::startup::globals_retired::e_invarg).cast()
 }
@@ -1633,10 +1627,6 @@ pub(crate) mod ops_hf {
     pub(crate) use super::ins_str;
     pub(crate) use super::reovim_ops_alpha_upper as alpha_upper;
     pub(crate) use super::reovim_ops_str2nr as str2nr;
-    #[inline(always)]
-    pub(crate) fn disable_fold_update() -> *mut i32 {
-        &raw mut (*super::disable_fold_update())
-    }
     #[inline(always)]
     pub(crate) fn visual_active() -> *mut bool {
         crate::startup::globals_retired::VIsual_active

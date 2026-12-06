@@ -831,7 +831,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
         }
         if (!*crate::value::window::host::visual_active()
             && old_active
-            && *crate::value::window::host::mode_displayed())
+            && reovim_base::editor_globals::mode_displayed())
             || (*crate::value::window::host::visual_active()
                 && *showmode != 0
                 && *crate::value::window::host::message_silent() == 0

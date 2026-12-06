@@ -203,14 +203,15 @@ pub unsafe fn reovim_do_cmdline(
                 reovim_xfree(copy.cast());
                 copy = ptr::null_mut();
                 if is_function {
-                    if *normal_native::profiling() == *normal_native::ids().add(9) {
+                    if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
                         super::ex_docmd_retired::func_line_end(real_cookie);
                     }
                     if super::ex_docmd_retired::func_has_ended(real_cookie) != 0 {
                         result = 0;
                         break;
                     }
-                } else if *normal_native::profiling() == *normal_native::ids().add(9)
+                } else if reovim_base::editor_globals::do_profiling()
+                    == *normal_native::ids().add(9)
                     && equal(commandline_native::source_getter())
                 {
                     super::ex_docmd_retired::script_line_end();
@@ -248,7 +249,7 @@ pub unsafe fn reovim_do_cmdline(
                     );
                     *debug_tick = reovim_base::editor_globals::debug_tick();
                 }
-                if *normal_native::profiling() == *normal_native::ids().add(9) {
+                if reovim_base::editor_globals::do_profiling() == *normal_native::ids().add(9) {
                     if is_function {
                         super::ex_docmd_retired::func_line_start(real_cookie);
                     } else if equal(commandline_native::source_getter()) {

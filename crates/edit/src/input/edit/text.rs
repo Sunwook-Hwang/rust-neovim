@@ -210,7 +210,7 @@ text!(reovim_init_prompt,(pending_command:i32)->(),_h,{
  }
  if (*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).line!=(*prompt_start()).line||(*crate::startup::globals_retired::Insstart_orig.get().cast_const().cast::<crate::value::mbyte::Position>()).col!=(*prompt_start()).col{
   (*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).line=(*prompt_start()).line;(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col=(*prompt_start()).col;*crate::startup::globals_retired::Insstart_orig.get().cast::<crate::value::mbyte::Position>()= *(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>());
-  *crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()=(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col;*crate::input::edit::retired::Insstart_blank_vcol.get().cast::<i32>()=crate::input::edit::movement::MAX_COLUMN;*super::retired::arrow_used()=false;
+  *crate::input::edit::retired::Insstart_textlen.get().cast::<i32>()=(*(crate::startup::globals_retired::Insstart.get().cast::<crate::value::mbyte::Position>())).col;*crate::input::edit::retired::Insstart_blank_vcol.get().cast::<i32>()=crate::input::edit::movement::MAX_COLUMN;reovim_base::editor_globals::set_arrow_used(false);
  }
  if pending_command==65{crate::input::edit::lifecycle::advance(*crate::input::buffer::buffer_hf::current_window(),crate::input::edit::movement::MAX_COLUMN);}
  if (*prompt_start()).line==(*super::cursor()).line{(*super::cursor()).col=(*super::cursor()).col.max((*prompt_start()).col);}

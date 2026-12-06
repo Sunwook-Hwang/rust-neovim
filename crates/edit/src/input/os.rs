@@ -178,13 +178,6 @@ pub(crate) mod os_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn profiling() -> *const i32 {
-        crate::startup::globals_retired::do_profiling
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn blocking_events() -> *const *mut c_void {
         crate::startup::globals_retired::ch_before_blocking_events
             .get()
@@ -398,13 +391,13 @@ export!(reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column
 export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events) {return 1;}
     if milliseconds==0 && !*os_hf::eof() && crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return 0;}
-    if *os_hf::profiling()==1 && milliseconds!=0 {os_hf::profile_start();}
+    if reovim_base::editor_globals::do_profiling()==1 && milliseconds!=0 {os_hf::profile_start();}
     if (milliseconds== -1 || milliseconds>0) && events!= *crate::input::state::state_hf::events() && !*os_hf::eof() {*os_hf::blocking()=true;crate::event::multiqueue::reovim_multiqueue_process_events((*os_hf::blocking_events()).cast());}
     let mut remaining=milliseconds as i64;let mut before=if remaining>0 {os_hf::clock()} else {0};
     while !reovim_os_input_ready(events) && !*os_hf::eof() {
         os_hf::poll(os_hf::loop_state(),remaining);if remaining==0 {break;}else if remaining>0 {let now=os_hf::clock();remaining-=now.wrapping_sub(before).wrapping_div(1_000_000) as i64;before=now;if remaining<=0 {break;}}
     }
-    *os_hf::blocking()=false;if *os_hf::profiling()==1 && milliseconds!=0 {os_hf::profile_end();}
+    *os_hf::blocking()=false;if reovim_base::editor_globals::do_profiling()==1 && milliseconds!=0 {os_hf::profile_end();}
     if reovim_os_input_ready(events) {1} else if *os_hf::eof() {-1} else {0}
 });
 export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_data:*mut c_void,eof:bool)->usize,h,{

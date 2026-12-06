@@ -516,13 +516,6 @@ pub(crate) mod rh_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn mode_displayed() -> *const bool {
-        crate::startup::globals_retired::mode_displayed
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn timeout() -> *const i32 {
         crate::startup::globals_retired::p_timeout
             .get()
@@ -823,7 +816,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                             25,
                         );
                         if character == 0 {
-                            if *rh_hf::mode_displayed() {
+                            if reovim_base::editor_globals::mode_displayed() {
                                 hide_mode(true);
                                 mode_deleted = true;
                             }
@@ -987,7 +980,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
             if character == 27
                 && !mode_deleted
                 && *crate::input::buffer::buffer_hf::no_mapping() == 0
-                && *rh_hf::mode_displayed()
+                && reovim_base::editor_globals::mode_displayed()
             {
                 if (*t).length != 0 && !*crate::input::buffer::buffer_hf::key_typed() {
                     *rh_hf::redraw_command() = true;

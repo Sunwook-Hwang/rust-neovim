@@ -237,7 +237,7 @@ pub unsafe extern "C" fn reovim_insert_check(
                 .get()
                 .cast::<i32>() = 0;
         }
-        if *super::retired::arrow_used() {
+        if reovim_base::editor_globals::arrow_used() {
             (*s).count = 0;
         }
         if *crate::input::edit::retired::update_Insstart_orig
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             (*s).count = 0;
             return 0;
         }
-        if !*super::retired::arrow_used() {
+        if !reovim_base::editor_globals::arrow_used() {
             *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::SET_WANT_OFFSET)

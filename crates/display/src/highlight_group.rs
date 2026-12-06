@@ -967,7 +967,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
         } else if cursor_uses_group(id) {
             crate::upcalls_l6_ui::reovim_upcall_l6u_mode_info_set();
         }
-        if !*host::updating_screen() {
+        if !reovim_base::editor_globals::updating_screen() {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
         }
         *host::need_changed() = true;
@@ -1250,7 +1250,7 @@ unsafe fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) 
         update_script(ptr::addr_of_mut!((*group(index)).script_context));
         let after = core::slice::from_raw_parts(group(index).cast::<u8>(), before.len());
         if (did_change || after != before) && !changed_highlight {
-            if !*host::updating_screen() {
+            if !reovim_base::editor_globals::updating_screen() {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
             }
             *host::need_changed() = true;
@@ -1353,7 +1353,7 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
                 != *host::previous_attributes().add(builtin as usize)
             {
                 if builtin == host::message_group() {
-                    *host::clear_commandline() = true;
+                    reovim_base::editor_globals::set_clear_cmdline(true);
                     *host::message_blending() =
                         crate::highlight::core::syn_attr2entry(*attributes.add(builtin as usize))
                             .hl_blend
@@ -2410,7 +2410,7 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
         update_script(ptr::addr_of_mut!((*group(index)).script_context));
         let after = core::slice::from_raw_parts(group(index).cast::<u8>(), before.len());
         if (did_change || after != before) && !changed_highlight {
-            if !*host::updating_screen() {
+            if !reovim_base::editor_globals::updating_screen() {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
             }
             *host::need_changed() = true;

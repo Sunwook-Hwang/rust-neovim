@@ -383,9 +383,7 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
             update_screen();
         } else {
             redraw_statuslines();
-            if *crate::startup::globals_retired::clear_cmdline
-                .get()
-                .cast::<bool>()
+            if reovim_base::editor_globals::clear_cmdline()
                 || *crate::startup::globals_retired::redraw_cmdline
                     .get()
                     .cast::<bool>()

@@ -2496,8 +2496,8 @@ unsafe fn leaving_window(window: *mut c_void) {
         }
         *field::<i32>(buffer, crate::value::window::BUF_PROMPT_INSERT) =
             *super::host::restart_edit();
-        if *super::host::restart_edit() != 0 && *super::host::mode_displayed() {
-            *super::CLEAR_CMDLINE = true;
+        if *super::host::restart_edit() != 0 && reovim_base::editor_globals::mode_displayed() {
+            reovim_base::editor_globals::set_clear_cmdline(true);
         }
         *super::host::restart_edit() = 0;
         if *super::STATE & super::INSERT_MODE != 0 && !*super::STOP_INSERT {

@@ -408,7 +408,7 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
         let index = *super::slot_at::<i32>(stack, native::offsets(), 6);
         let flags = super::slot_at::<i32>(stack, native::offsets(), 7);
         let active = |i: i32| *flags.offset(i as isize);
-        if *native::profiling() == id(9)
+        if reovim_base::editor_globals::do_profiling() == id(9)
             && ((*e).skip == 0 || index == 0 || (index > 0 && active(index - 1) & id(10) != 0))
         {
             let mut skip = *ex_exc::errors() != 0 || *ex_exc::interrupted() || *ex_exc::thrown();

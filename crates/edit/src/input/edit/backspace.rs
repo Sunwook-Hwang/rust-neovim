@@ -65,7 +65,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 .cast::<bool>())
                 && (((*cursor()).line == 1 && (*cursor()).col == 0)
                     || (!crate::input::edit::controller::backspace_allowed(115)
-                        && ((*super::retired::arrow_used()
+                        && ((reovim_base::editor_globals::arrow_used()
                             && !crate::storage::buffer::reovim_buffer_type(buffer().cast(), 4))
                             || ((*cursor()).line
                                 == (*crate::startup::globals_retired::Insstart_orig
@@ -80,7 +80,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                                         .cast::<crate::value::mbyte::Position>())
                                     .col)))
                     || (!crate::input::edit::controller::backspace_allowed(105)
-                        && !*super::retired::arrow_used()
+                        && !reovim_base::editor_globals::arrow_used()
                         && *crate::startup::globals_retired::ai_col.get().cast::<i32>() > 0
                         && (*cursor()).col
                             <= *crate::startup::globals_retired::ai_col.get().cast::<i32>())
@@ -242,7 +242,8 @@ pub unsafe extern "C" fn reovim_ins_bs(
                         && (*cursor()).col > 0
                         && (*super::lifecycle::cursor_text().sub(1) == 9
                             || (*super::lifecycle::cursor_text().sub(1) == 32
-                                && (*inserted_space == 0 || *super::retired::arrow_used())))))
+                                && (*inserted_space == 0
+                                    || reovim_base::editor_globals::arrow_used())))))
             {
                 *inserted_space = 0;
                 let tabs = *(*crate::input::buffer::buffer_hf::current_window())

@@ -2512,7 +2512,6 @@ unsafe fn item_at_current(current: *mut i32) -> *mut StatusItem {
 export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usize, format: *mut u8,
     option: i32, scope: i32, fill: u32, maximum: i32, highlights: *mut *mut HighlightRecord,
     highlight_length: *mut usize, clicks: *mut *mut ClickRecord, statuscolumn: *mut StatusColumn) -> i32, {
-    let screen = &*status_hf::screen();
     let mut builder_guard = retired::StatusBuilderGuard::take();
     let state = builder_guard.as_ptr();
     let mut temporary = [0u8; 70];
@@ -2520,7 +2519,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let saved_forbidden = *status_hf::redraw_forbidden();
     let saved_typed_key = *status_hf::typed_key();
     let saved_errors = *status_hf::message_error_count();
-    if *screen.updating_screen() { *status_hf::redraw_forbidden() = true; }
+    if reovim_base::editor_globals::updating_screen() { *status_hf::redraw_forbidden() = true; }
     let sandbox = option != INVALID_OPTION && (crate::options::reovim_was_set_insecurely(win, option, scope) != 0);
     if *format == b'%' && *format.add(1) == b'!' {
         let win_id = reovim_state::typed_refs::WindowRef::from_raw_unchecked(win).read(reovim_state::typed_refs::win::HANDLE) as i64;

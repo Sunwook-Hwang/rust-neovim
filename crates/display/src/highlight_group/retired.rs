@@ -3323,10 +3323,6 @@ pub(super) mod host_fns {
         globals_retired::cterm_normal_fg_color.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn updating_screen() -> *const bool {
-        globals_retired::updating_screen.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn had_both() -> bool {
         HAD_BOTH.with(Cell::get)
     }
@@ -3369,10 +3365,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub(crate) fn message_group() -> i32 {
         HLF_MSG
-    }
-    #[inline(always)]
-    pub(crate) fn clear_commandline() -> *mut bool {
-        globals_retired::clear_cmdline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_blending() -> *mut bool {

@@ -108,9 +108,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
         }
         let mut last_line = lines();
         mark_adjust_nofold(first, last, last_line - last, 0, IDS[0]);
-        (*crate::startup::globals_retired::disable_fold_update
-            .get()
-            .cast::<i32>()) += 1;
+        reovim_base::editor_globals::add_disable_fold_update(1);
         crate::storage::change::views::changed_lines(
             *super::ranges::buffer(),
             last_line - count + 1,
@@ -119,9 +117,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             count,
             false,
         );
-        (*crate::startup::globals_retired::disable_fold_update
-            .get()
-            .cast::<i32>()) -= 1;
+        reovim_base::editor_globals::add_disable_fold_update(-1);
         let mut line_offset = 0;
         let mut byte_offset = 0;
         if dest >= last {
@@ -156,9 +152,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             0,
             IDS[0],
         );
-        (*crate::startup::globals_retired::disable_fold_update
-            .get()
-            .cast::<i32>()) += 1;
+        reovim_base::editor_globals::add_disable_fold_update(1);
         crate::storage::change::views::changed_lines(
             *super::ranges::buffer(),
             last_line - count + 1,
@@ -167,9 +161,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             -extra,
             false,
         );
-        (*crate::startup::globals_retired::disable_fold_update
-            .get()
-            .cast::<i32>()) -= 1;
+        reovim_base::editor_globals::add_disable_fold_update(-1);
         crate::storage::updates::buf_updates_send_changes(
             *super::ranges::buffer(),
             dest + 1,

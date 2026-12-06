@@ -122,21 +122,13 @@ pub unsafe fn select_swap(
                         }
                     }
                     if choice == 0
-                        && *crate::startup::globals_retired::swap_exists_action
-                            .get()
-                            .cast_const()
-                            .cast::<i32>()
-                            != ACTIONS[0]
+                        && reovim_base::editor_globals::swap_exists_action() != ACTIONS[0]
                         && native::has_swap_event(buffer_name, buffer)
                     {
                         choice = discovery::reovim_storage_swap_exists(buffer, name);
                     }
                     if choice == 0
-                        && *crate::startup::globals_retired::swap_exists_action
-                            .get()
-                            .cast_const()
-                            .cast::<i32>()
-                            == ACTIONS[1]
+                        && reovim_base::editor_globals::swap_exists_action() == ACTIONS[1]
                     {
                         choice = 1;
                     }
@@ -154,12 +146,7 @@ pub unsafe fn select_swap(
                             .get()
                             .cast::<bool>() = false;
                         native::flush_input();
-                        if *crate::startup::globals_retired::swap_exists_action
-                            .get()
-                            .cast_const()
-                            .cast::<i32>()
-                            != ACTIONS[0]
-                        {
+                        if reovim_base::editor_globals::swap_exists_action() != ACTIONS[0] {
                             native::dialog_tail(ptr::addr_of_mut!(message).cast(), display);
                             choice = native::swap_dialog(
                                 message.items,
@@ -178,23 +165,13 @@ pub unsafe fn select_swap(
                     }
                     match choice {
                         1 => *field::<i32>(buffer, lifecycle::B_P_RO) = 1,
-                        3 => {
-                            *crate::startup::globals_retired::swap_exists_action
-                                .get()
-                                .cast::<i32>() = ACTIONS[2]
-                        }
+                        3 => reovim_base::editor_globals::set_swap_exists_action(ACTIONS[2]),
                         4 => {
                             native::os_remove(name);
                         }
-                        5 => {
-                            *crate::startup::globals_retired::swap_exists_action
-                                .get()
-                                .cast::<i32>() = ACTIONS[3]
-                        }
+                        5 => reovim_base::editor_globals::set_swap_exists_action(ACTIONS[3]),
                         6 => {
-                            *crate::startup::globals_retired::swap_exists_action
-                                .get()
-                                .cast::<i32>() = ACTIONS[3];
+                            reovim_base::editor_globals::set_swap_exists_action(ACTIONS[3]);
                             *crate::startup::globals_retired::got_int
                                 .get()
                                 .cast::<bool>() = true;

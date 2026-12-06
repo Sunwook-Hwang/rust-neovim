@@ -378,7 +378,7 @@ unsafe fn normal_need_redraw_mode_message(s: *mut NormalState) -> bool {
             != 0
             && *crate::message::host::silent() == 0
             && (restart || same_visual_pos)
-            && (*crate::value::normal_mode::host::clear_cmdline()
+            && (reovim_base::editor_globals::clear_cmdline()
                 || *crate::message::host::redraw_command())
             && (*crate::message::host::did_out()
                 || (*crate::message::host::did_any() && *crate::message::host::scroll() != 0))
@@ -468,7 +468,7 @@ unsafe fn normal_redraw(_s: *mut NormalState) {
         } else {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
             if *crate::message::host::redraw_command()
-                || *crate::value::normal_mode::host::clear_cmdline()
+                || reovim_base::editor_globals::clear_cmdline()
                 || *crate::value::normal_mode::host::redraw_mode()
             {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
@@ -513,8 +513,10 @@ unsafe fn normal_check(state: *mut VimState) -> i32 {
         }
         *crate::message::host::quit_more() = false;
         crate::input::state::reovim_state_no_longer_safe(ptr::null());
-        if *crate::message::host::skip_redraw() || reovim_base::editor_globals::exmode_active() {
-            *crate::message::host::skip_redraw() = false;
+        if reovim_base::editor_globals::skip_redraw()
+            || reovim_base::editor_globals::exmode_active()
+        {
+            reovim_base::editor_globals::set_skip_redraw(false);
             crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
         } else if *crate::message::host::do_redraw()
             || crate::value::normal_mode::retired::callbacks::stuff_is_empty()

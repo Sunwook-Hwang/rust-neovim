@@ -356,7 +356,7 @@ pub(super) unsafe fn nv_gd(oa: *mut OperatorArguments, next: i32, this_block: i3
             crate::value::normal_mode::retired::foldOpenCursor();
         }
         if crate::value::normal_mode::retired::callbacks::show_search_count() {
-            *crate::value::normal_mode::host::clear_cmdline() = true;
+            reovim_base::editor_globals::set_clear_cmdline(true);
         }
     }
 }

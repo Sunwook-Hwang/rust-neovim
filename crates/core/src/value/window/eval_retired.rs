@@ -858,7 +858,6 @@ use crate::startup::globals_retired::autocmd_busy;
 use crate::startup::globals_retired::autocmd_no_enter;
 use crate::startup::globals_retired::autocmd_no_leave;
 use crate::startup::globals_retired::buffer_handles;
-pub(crate) use crate::startup::globals_retired::clear_cmdline;
 pub(crate) use crate::startup::globals_retired::cmdline_row;
 use crate::startup::globals_retired::cmdline_win;
 pub(crate) use crate::startup::globals_retired::cmdmod;
@@ -891,7 +890,6 @@ pub(crate) use crate::startup::globals_retired::last_chdir_reason;
 pub(crate) use crate::startup::globals_retired::lastbuf;
 pub(crate) use crate::startup::globals_retired::lastused_tabpage;
 use crate::startup::globals_retired::lastwin;
-use crate::startup::globals_retired::mode_displayed;
 pub(crate) use crate::startup::globals_retired::msg_col;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_row;
@@ -960,13 +958,11 @@ pub(crate) use crate::startup::globals_retired::skip_win_fix_scroll;
 pub(crate) use crate::startup::globals_retired::starting;
 pub(crate) use crate::startup::globals_retired::stl_syntax;
 pub(crate) use crate::startup::globals_retired::stop_insert_mode;
-use crate::startup::globals_retired::swap_exists_action;
 pub(crate) use crate::startup::globals_retired::swap_exists_did_quit;
 use crate::startup::globals_retired::swb_flags;
 use crate::startup::globals_retired::tabpage_move_disallowed;
 pub(crate) use crate::startup::globals_retired::tcl_flags;
 use crate::startup::globals_retired::topframe;
-pub(crate) use crate::startup::globals_retired::updating_screen;
 use crate::startup::globals_retired::v_dying;
 use crate::startup::globals_retired::vgetc_busy;
 use crate::startup::main_retired::getout;
@@ -1243,10 +1239,6 @@ pub mod host_fns {
         super::restart_edit.get().cast()
     }
     #[inline(always)]
-    pub fn mode_displayed() -> *const bool {
-        super::mode_displayed.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub fn diff_scrollbind() -> *mut bool {
         super::diff_need_scrollbind.get().cast()
     }
@@ -1345,10 +1337,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn visual_reselect() -> *mut i32 {
         super::VIsual_reselect.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn swap_action() -> *mut i32 {
-        super::swap_exists_action.get().cast()
     }
     #[inline(always)]
     pub fn buffer_interrupt() -> *const bool {

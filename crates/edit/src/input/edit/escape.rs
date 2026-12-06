@@ -31,7 +31,7 @@ pub unsafe extern "C" fn reovim_ins_esc(count: *mut i32, command: i32, no_move: 
                 .get()
                 .cast::<bool>() = false;
         }
-        if !*super::retired::arrow_used() {
+        if !reovim_base::editor_globals::arrow_used() {
             if !matches!(command, 114 | 118) {
                 super::super::buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast());
             }

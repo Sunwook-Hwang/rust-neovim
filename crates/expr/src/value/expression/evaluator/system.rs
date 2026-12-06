@@ -84,7 +84,7 @@ system!(tv_to_argv,reovim_system_argv,(tv:*mut Value,command:*mut *const u8,exec
 });
 system!(get_system_output_as_rettv,reovim_system_output,(args:*mut Value,ret:*mut Value,retlist:bool)->(),{
  unsafe{
-  let profiling=*crate::startup::globals_retired::do_profiling.get().cast_const().cast::<i32>()==PROFILE_YES;(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();
+  let profiling=reovim_base::editor_globals::do_profiling()==PROFILE_YES;(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();
   if crate::value::expression::evaluator::eval_host::secure(){return;}
   let mut len=0;let input=save_tv_as_string(args.add(1),&mut len,false,false);if len<0{assert!(input.is_null());return;}
   let mut executable=true;let argv=tv_to_argv(args,ptr::null_mut(),&mut executable);

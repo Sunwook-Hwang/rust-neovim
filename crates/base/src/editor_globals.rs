@@ -18,6 +18,16 @@ static MOUSE_ROW: AtomicI32 = AtomicI32::new(0);
 static MOUSE_COL: AtomicI32 = AtomicI32::new(0);
 static MOD_MASK: AtomicI32 = AtomicI32::new(0);
 static EXMODE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static DO_PROFILING: AtomicI32 = AtomicI32::new(0);
+static DISABLE_FOLD_UPDATE: AtomicI32 = AtomicI32::new(0);
+static STDIN_FD: AtomicI32 = AtomicI32::new(-1);
+static SWAP_EXISTS_ACTION: AtomicI32 = AtomicI32::new(0);
+static DEBUG_BACKTRACE_LEVEL: AtomicI32 = AtomicI32::new(0);
+static SKIP_REDRAW: AtomicBool = AtomicBool::new(false);
+static UPDATING_SCREEN: AtomicBool = AtomicBool::new(false);
+static CLEAR_CMDLINE: AtomicBool = AtomicBool::new(false);
+static MODE_DISPLAYED: AtomicBool = AtomicBool::new(false);
+static ARROW_USED: AtomicBool = AtomicBool::new(false);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -163,6 +173,126 @@ pub fn set_exmode_active(value: bool) {
     EXMODE_ACTIVE.store(value, Ordering::Relaxed);
 }
 
+/// Profiling mode flag (`do_profiling`).
+#[inline]
+pub fn do_profiling() -> i32 {
+    DO_PROFILING.load(Ordering::Relaxed)
+}
+
+/// Set profiling mode flag (`do_profiling`).
+#[inline]
+pub fn set_do_profiling(value: i32) {
+    DO_PROFILING.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count disabling fold updates (`disable_fold_update`).
+#[inline]
+pub fn disable_fold_update() -> i32 {
+    DISABLE_FOLD_UPDATE.load(Ordering::Relaxed)
+}
+
+/// Increment/decrement `disable_fold_update` by `delta`.
+#[inline]
+pub fn add_disable_fold_update(delta: i32) {
+    DISABLE_FOLD_UPDATE.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// File descriptor for reading stdin (`stdin_fd`, default `-1`).
+#[inline]
+pub fn stdin_fd() -> i32 {
+    STDIN_FD.load(Ordering::Relaxed)
+}
+
+/// Set file descriptor for reading stdin (`stdin_fd`).
+#[inline]
+pub fn set_stdin_fd(value: i32) {
+    STDIN_FD.store(value, Ordering::Relaxed);
+}
+
+/// Swap-file exists action (`swap_exists_action`).
+#[inline]
+pub fn swap_exists_action() -> i32 {
+    SWAP_EXISTS_ACTION.load(Ordering::Relaxed)
+}
+
+/// Set swap-file exists action (`swap_exists_action`).
+#[inline]
+pub fn set_swap_exists_action(value: i32) {
+    SWAP_EXISTS_ACTION.store(value, Ordering::Relaxed);
+}
+
+/// Debugger backtrace frame level (`debug_backtrace_level`).
+#[inline]
+pub fn debug_backtrace_level() -> i32 {
+    DEBUG_BACKTRACE_LEVEL.load(Ordering::Relaxed)
+}
+
+/// Set debugger backtrace frame level (`debug_backtrace_level`).
+#[inline]
+pub fn set_debug_backtrace_level(value: i32) {
+    DEBUG_BACKTRACE_LEVEL.store(value, Ordering::Relaxed);
+}
+
+/// Whether to skip the next redraw (`skip_redraw`).
+#[inline]
+pub fn skip_redraw() -> bool {
+    SKIP_REDRAW.load(Ordering::Relaxed)
+}
+
+/// Set whether to skip the next redraw (`skip_redraw`).
+#[inline]
+pub fn set_skip_redraw(value: bool) {
+    SKIP_REDRAW.store(value, Ordering::Relaxed);
+}
+
+/// Whether `update_screen` is currently executing (`updating_screen`).
+#[inline]
+pub fn updating_screen() -> bool {
+    UPDATING_SCREEN.load(Ordering::Relaxed)
+}
+
+/// Set whether `update_screen` is currently executing (`updating_screen`).
+#[inline]
+pub fn set_updating_screen(value: bool) {
+    UPDATING_SCREEN.store(value, Ordering::Relaxed);
+}
+
+/// Whether the command line needs to be cleared (`clear_cmdline`).
+#[inline]
+pub fn clear_cmdline() -> bool {
+    CLEAR_CMDLINE.load(Ordering::Relaxed)
+}
+
+/// Set whether the command line needs to be cleared (`clear_cmdline`).
+#[inline]
+pub fn set_clear_cmdline(value: bool) {
+    CLEAR_CMDLINE.store(value, Ordering::Relaxed);
+}
+
+/// Whether a mode message is currently displayed (`mode_displayed`).
+#[inline]
+pub fn mode_displayed() -> bool {
+    MODE_DISPLAYED.load(Ordering::Relaxed)
+}
+
+/// Set whether a mode message is currently displayed (`mode_displayed`).
+#[inline]
+pub fn set_mode_displayed(value: bool) {
+    MODE_DISPLAYED.store(value, Ordering::Relaxed);
+}
+
+/// Whether an arrow key was used in Insert mode (`arrow_used`).
+#[inline]
+pub fn arrow_used() -> bool {
+    ARROW_USED.load(Ordering::Relaxed)
+}
+
+/// Set whether an arrow key was used in Insert mode (`arrow_used`).
+#[inline]
+pub fn set_arrow_used(value: bool) {
+    ARROW_USED.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +349,50 @@ mod tests {
         assert!(exmode_active());
         set_exmode_active(false);
         assert!(!exmode_active());
+    }
+
+    #[test]
+    fn pillar_a3_scalar_globals_roundtrip() {
+        assert_eq!(stdin_fd(), -1);
+        set_stdin_fd(3);
+        assert_eq!(stdin_fd(), 3);
+        set_stdin_fd(-1);
+
+        set_do_profiling(1);
+        assert_eq!(do_profiling(), 1);
+        set_do_profiling(0);
+
+        add_disable_fold_update(1);
+        assert_eq!(disable_fold_update(), 1);
+        add_disable_fold_update(-1);
+        assert_eq!(disable_fold_update(), 0);
+
+        set_swap_exists_action(2);
+        assert_eq!(swap_exists_action(), 2);
+        set_swap_exists_action(0);
+
+        set_debug_backtrace_level(4);
+        assert_eq!(debug_backtrace_level(), 4);
+        set_debug_backtrace_level(0);
+
+        set_skip_redraw(true);
+        assert!(skip_redraw());
+        set_skip_redraw(false);
+
+        set_updating_screen(true);
+        assert!(updating_screen());
+        set_updating_screen(false);
+
+        set_clear_cmdline(true);
+        assert!(clear_cmdline());
+        set_clear_cmdline(false);
+
+        set_mode_displayed(true);
+        assert!(mode_displayed());
+        set_mode_displayed(false);
+
+        set_arrow_used(true);
+        assert!(arrow_used());
+        set_arrow_used(false);
     }
 }

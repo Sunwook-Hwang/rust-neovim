@@ -718,19 +718,6 @@ pub(crate) mod file_edit_native {
             .cast::<bool>()
     }
     #[inline]
-    pub(crate) fn swap_action() -> *mut i32 {
-        crate::startup::globals_retired::swap_exists_action
-            .get()
-            .cast::<i32>()
-    }
-    #[inline]
-    pub(crate) fn skip_redraw() -> *const bool {
-        crate::startup::globals_retired::skip_redraw
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn message_scrolled_ignore() -> *mut bool {
         crate::startup::globals_retired::msg_scrolled_ign
             .get()

@@ -691,7 +691,7 @@ internal!(reovim_redrawcmd, () -> (), {
     let special = command_load::<u8>(line,20);
     if special != 0 { reovim_putcmdline(special as i8,command_load(line,21)); }
     *crate::value::window::host::message_scroll() = 0;
-    *crate::options::host::skip_redraw() = false;
+    reovim_base::editor_globals::set_skip_redraw(false);
     *crate::options::host::cmdline_was_drawn() = true;
     *crate::options::host::cmdline_redrawing() = false;
 });

@@ -3505,7 +3505,7 @@ export!(reovim_ins_compl_stop,(character:i32,previous_mode:i32,result:bool)->boo
     if *host::continuation_mode()==3 {if cindent {host::cindent();cindent=false;}}
     else if !*host::autocomplete() || *host::used_match() {
         let column=(*completion_cursor()).col;if column>0 {crate::cursor::reovim_dec_cursor();}
-        if !*crate::input::buffer::buffer_hf::arrow_used() && !crate::input::edit::reovim_ins_need_undo_get() && character!=5 {crate::input::edit::text::reovim_insertchar(0,0,-1);}
+        if !reovim_base::editor_globals::arrow_used() && !crate::input::edit::reovim_ins_need_undo_get() && character!=5 {crate::input::edit::text::reovim_insertchar(0,0,-1);}
         if column>0 && *host::current_line().add((*completion_cursor()).col as usize)!=0 {crate::cursor::reovim_inc_cursor();}
     }
     let mut word=ptr::null_mut();

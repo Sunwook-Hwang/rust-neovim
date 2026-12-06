@@ -1782,10 +1782,6 @@ pub(crate) mod host_retired {
         globals::restart_edit.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn arrow_used() -> *const bool {
-        globals::arrow_used.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn ins_at_eol() -> *mut bool {
         globals::ins_at_eol.get().cast()
     }
@@ -1808,14 +1804,6 @@ pub(crate) mod host_retired {
     #[inline(always)]
     pub(crate) fn redraw_mode() -> *mut bool {
         globals::redraw_mode.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn mode_displayed() -> *const bool {
-        globals::mode_displayed.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn clear_cmdline() -> *mut bool {
-        globals::clear_cmdline.get().cast()
     }
     #[inline(always)]
     pub(crate) fn current_win() -> *mut *mut c_void {

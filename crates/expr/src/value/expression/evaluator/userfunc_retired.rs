@@ -331,10 +331,6 @@ pub mod user_host {
         globals_retired::want_garbage_collect.get().cast()
     }
     #[inline(always)]
-    pub fn backtrace() -> *mut i32 {
-        globals_retired::debug_backtrace_level.get().cast()
-    }
-    #[inline(always)]
     pub fn did_emsg() -> *const i32 {
         globals_retired::did_emsg.get().cast_const().cast()
     }
@@ -361,10 +357,6 @@ pub mod user_host {
     #[inline(always)]
     pub fn modified_error() -> *const u8 {
         c"E454: Function list was modified".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn profiling() -> *const i32 {
-        globals_retired::do_profiling.get().cast_const().cast()
     }
     #[inline(always)]
     pub fn script_id() -> *const i32 {

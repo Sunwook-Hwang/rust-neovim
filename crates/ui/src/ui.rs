@@ -201,11 +201,7 @@ pub unsafe fn refresh() {
         if *ui_hf::count() == 0 {
             return;
         }
-        if *crate::startup::globals_retired::updating_screen
-            .get()
-            .cast_const()
-            .cast::<bool>()
-        {
+        if reovim_base::editor_globals::updating_screen() {
             reovim_ui_schedule_refresh();
             return;
         }

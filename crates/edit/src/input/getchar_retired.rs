@@ -361,13 +361,6 @@ pub mod buffer_hf {
         crate::startup::globals_retired::maptick.get().cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn arrow_used() -> *const bool {
-        crate::startup::globals_retired::arrow_used
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn script_count() -> *mut i32 {
         reovim_script_count.get()
     }

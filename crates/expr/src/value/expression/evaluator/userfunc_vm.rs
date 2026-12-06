@@ -564,7 +564,7 @@ pub(super) unsafe fn try_run(fc: *mut Call, fp: *mut Function, args: *const Valu
     // SAFETY: Caller contract above; every statement runs on the editor thread between
     // `CompiledBody::begin` and `end`, with slot values cleared before returning.
     unsafe {
-        if *super::userfunc::retired::user_host::profiling() == 1
+        if reovim_base::editor_globals::do_profiling() == 1
             || *super::userfunc::retired::user_host::verbose() >= 12
             || reovim_base::editor_globals::debug_tick() != 0
             || (*fc).breakpoint != 0

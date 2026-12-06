@@ -66,14 +66,14 @@ pub unsafe extern "C" fn reovim_debug_max_backtrace(text: *mut u8) -> i32 {
 /// Backtrace pointers and stack-name ownership follow the Native debugger contract.
 pub(crate) unsafe fn reovim_debug_check_backtrace() {
     unsafe {
-        if (*retired::debug_backtrace_level()) < 0 {
-            (*retired::debug_backtrace_level()) = 0;
+        if reovim_base::editor_globals::debug_backtrace_level() < 0 {
+            reovim_base::editor_globals::set_debug_backtrace_level(0);
             retired::reovim_debugger_native_message(0, 0, ptr::null(), ptr::null());
         } else {
             let name = retired::reovim_debugger_native_stack_name();
             let maximum = reovim_debug_max_backtrace(name);
-            if (*retired::debug_backtrace_level()) > maximum {
-                (*retired::debug_backtrace_level()) = maximum;
+            if reovim_base::editor_globals::debug_backtrace_level() > maximum {
+                reovim_base::editor_globals::set_debug_backtrace_level(maximum);
                 retired::reovim_debugger_native_message(1, maximum, ptr::null(), ptr::null());
             }
             crate::allocation::xfree(name.cast());
@@ -98,8 +98,10 @@ pub(crate) unsafe fn reovim_debug_set_backtrace(arg: *const u8) {
     // SAFETY: `arg` is a valid NUL-terminated debugger argument and backtrace state is live.
     unsafe {
         let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        let slot = retired::debug_backtrace_level();
-        *slot = next_backtrace_level(*slot, bytes);
+        reovim_base::editor_globals::set_debug_backtrace_level(next_backtrace_level(
+            reovim_base::editor_globals::debug_backtrace_level(),
+            bytes,
+        ));
         reovim_debug_check_backtrace();
     }
 }
@@ -122,7 +124,10 @@ pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
                     *next = 0;
                 }
                 retired::reovim_debugger_native_message(
-                    if index == maximum.wrapping_sub(*retired::debug_backtrace_level()) {
+                    if index
+                        == maximum
+                            .wrapping_sub(reovim_base::editor_globals::debug_backtrace_level())
+                    {
                         2
                     } else {
                         3
@@ -788,20 +793,24 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                             continue;
                         }
                         9 => {
-                            (*retired::debug_backtrace_level()) =
-                                (*retired::debug_backtrace_level()).wrapping_add(1);
+                            reovim_base::editor_globals::set_debug_backtrace_level(
+                                reovim_base::editor_globals::debug_backtrace_level()
+                                    .wrapping_add(1),
+                            );
                             reovim_debug_check_backtrace();
                             continue;
                         }
                         10 => {
-                            (*retired::debug_backtrace_level()) =
-                                (*retired::debug_backtrace_level()).wrapping_sub(1);
+                            reovim_base::editor_globals::set_debug_backtrace_level(
+                                reovim_base::editor_globals::debug_backtrace_level()
+                                    .wrapping_sub(1),
+                            );
                             reovim_debug_check_backtrace();
                             continue;
                         }
                         _ => {}
                     }
-                    (*retired::debug_backtrace_level()) = 0;
+                    reovim_base::editor_globals::set_debug_backtrace_level(0);
                     break;
                 }
                 let level = *retired::debug_break_level();

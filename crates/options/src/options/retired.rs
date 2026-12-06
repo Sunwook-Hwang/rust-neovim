@@ -187,7 +187,6 @@ use crate::startup::globals_retired::search_match_endcol;
 use crate::startup::globals_retired::search_match_lines;
 pub(crate) use crate::startup::globals_retired::secure;
 pub(crate) use crate::startup::globals_retired::silent_mode;
-use crate::startup::globals_retired::skip_redraw;
 pub(crate) use crate::startup::globals_retired::spo_flags;
 pub(crate) use crate::startup::globals_retired::ssop_flags;
 pub(crate) use crate::startup::globals_retired::starting;
@@ -196,7 +195,6 @@ pub(crate) use crate::startup::globals_retired::t_colors;
 pub(crate) use crate::startup::globals_retired::tc_flags;
 use crate::startup::globals_retired::textlock;
 use crate::startup::globals_retired::typebuf;
-pub(crate) use crate::startup::globals_retired::updating_screen;
 pub(crate) use crate::startup::globals_retired::ve_flags;
 use crate::startup::globals_retired::wild_menu_showing;
 use crate::startup::globals_retired::wim_flags;
@@ -1953,10 +1951,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn message_no_more() -> *mut bool {
         msg_no_more.get().cast()
-    }
-    #[inline(always)]
-    pub fn skip_redraw() -> *mut bool {
-        (super::skip_redraw.get()).cast()
     }
     #[inline(always)]
     pub fn cmdline_redrawing() -> *mut bool {

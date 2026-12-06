@@ -113,9 +113,6 @@ pub static reovim_edit_native_callbacks: [NativeCallback; 4] = [
 ];
 
 // Globals another host already exposes; the collapsed host fields above read these.
-pub(super) fn arrow_used() -> *mut bool {
-    crate::input::buffer::buffer_hf::arrow_used().cast_mut()
-}
 pub(super) use crate::command::ex_docmd_retired::normal_native::force_restart as force_restart_edit;
 pub(super) use crate::input::buffer::buffer_hf::{
     disable_available as test_disable_char_avail, recording_register as reg_recording,

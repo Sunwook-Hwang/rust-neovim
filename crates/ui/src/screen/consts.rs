@@ -173,12 +173,6 @@ pub(crate) const ALLOCATING_GRID: *mut bool = crate::screen::retired::ALLOCATING
 /// `&ns_hl_fast`
 pub(crate) const FAST_NAMESPACE: *mut i32 =
     crate::startup::globals_retired::ns_hl_fast.get().cast();
-/// `&clear_cmdline`
-pub(crate) const CLEAR_COMMANDLINE: *mut bool =
-    crate::startup::globals_retired::clear_cmdline.get().cast();
-/// `&mode_displayed`
-pub(crate) const MODE_DISPLAYED: *mut bool =
-    crate::startup::globals_retired::mode_displayed.get().cast();
 /// `&cmdline_was_last_drawn`
 pub(crate) const CMDLINE_LAST_DRAWN: *mut bool =
     crate::startup::globals_retired::cmdline_was_last_drawn

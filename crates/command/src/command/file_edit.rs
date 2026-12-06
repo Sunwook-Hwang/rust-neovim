@@ -503,7 +503,7 @@ pub unsafe fn reovim_do_ecmd(
                 let position = *cursor();
                 topline = *super::slot_offset::<i32>(*super::ranges::window(), native::offset(14));
                 if !old_buffer {
-                    *native::swap_action() = id(9);
+                    reovim_base::editor_globals::set_swap_exists_action(id(9));
                     *super::slot_offset::<i32>(*super::ranges::buffer(), native::offset(11)) |= 2;
                     if flags & 0x40 != 0 {
                         read_flags |= id(10);
@@ -515,7 +515,7 @@ pub unsafe fn reovim_do_ecmd(
                     )) {
                         result = 0;
                     }
-                    if *native::swap_action() == id(11) {
+                    if reovim_base::editor_globals::swap_exists_action() == id(11) {
                         result = 0;
                     }
                     crate::value::window::frame::direct::handle_swap_exists((&raw mut old).cast());
@@ -622,7 +622,7 @@ pub unsafe fn reovim_do_ecmd(
             }
             *super::display::disabled() -= 1;
             redraw_inc = false;
-            if !*native::skip_redraw() {
+            if !reovim_base::editor_globals::skip_redraw() {
                 let saved = *so;
                 if topline == 0 && command.is_null() {
                     *so = 999;

@@ -1936,16 +1936,16 @@ unsafe fn op_addsub(oap: *mut c_void, prenum1: i32, g_cmd: bool) {
         // do_addsub() might trigger re-evaluation of 'foldexpr' halfway, when the
         // buffer is not completely updated yet. Postpone updating folds until before
         // the call to changed_lines().
-        *ops_hf::disable_fold_update() += 1;
+        reovim_base::editor_globals::add_disable_fold_update(1);
 
         if !*ops_hf::visual_active() {
             let mut pos = *cur;
             if ops_hf::u_save_cursor() == 0 {
-                *ops_hf::disable_fold_update() -= 1;
+                reovim_base::editor_globals::add_disable_fold_update(-1);
                 return;
             }
             change_cnt = i64::from(ops_hf::do_addsub(op_type, &raw mut pos, 0, amount));
-            *ops_hf::disable_fold_update() -= 1;
+            reovim_base::editor_globals::add_disable_fold_update(-1);
             if change_cnt != 0 {
                 crate::storage::change::retired::changed_lines(
                     *crate::startup::globals_retired::curbuf
@@ -1967,7 +1967,7 @@ unsafe fn op_addsub(oap: *mut c_void, prenum1: i32, g_cmd: bool) {
             };
 
             if ops_hf::u_save((*ostart).line - 1, (*oend).line + 1) == 0 {
-                *ops_hf::disable_fold_update() -= 1;
+                reovim_base::editor_globals::add_disable_fold_update(-1);
                 return;
             }
 
@@ -2014,7 +2014,7 @@ unsafe fn op_addsub(oap: *mut c_void, prenum1: i32, g_cmd: bool) {
                 pos.line += 1;
             }
 
-            *ops_hf::disable_fold_update() -= 1;
+            reovim_base::editor_globals::add_disable_fold_update(-1);
             if change_cnt != 0 {
                 crate::storage::change::retired::changed_lines(
                     *crate::startup::globals_retired::curbuf

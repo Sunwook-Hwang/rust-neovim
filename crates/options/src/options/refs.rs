@@ -288,11 +288,6 @@ pub(crate) const SCREEN_COLUMNS: *mut i64 = crate::options::retired::p_columns.g
 pub(crate) const SCROLL_JUMP: *mut i64 = (crate::options::retired::p_sj.get()).cast();
 /// `&p_udf`
 pub(crate) const UNDO_FILE: *const i32 = crate::options::retired::p_udf.get().cast_const().cast();
-/// `&updating_screen`
-pub(crate) const UPDATING_SCREEN: *const bool = crate::options::retired::updating_screen
-    .get()
-    .cast_const()
-    .cast();
 /// `&escape_chars`
 pub(crate) const ESCAPE_CHARACTERS: *const *mut u8 =
     (crate::options::retired::escape_chars.get().cast_const()).cast();

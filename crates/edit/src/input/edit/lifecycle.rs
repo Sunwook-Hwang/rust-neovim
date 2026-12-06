@@ -114,7 +114,7 @@ pub unsafe extern "C" fn reovim_stop_insert(end: *mut Position, escape: i32, no_
         } else {
             crate::allocation::reovim_xfree(inserted.data.cast());
         }
-        if !*super::retired::arrow_used() && !end.is_null() {
+        if !reovim_base::editor_globals::arrow_used() && !end.is_null() {
             if !*crate::input::edit::edit_hf::need_undo() && format_option(97) {
                 let saved = *cursor();
                 let mut character = 120;

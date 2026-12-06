@@ -1763,13 +1763,6 @@ pub mod normal_native {
             .cast::<bool>()
     }
     #[inline]
-    pub(crate) fn profiling() -> *const i32 {
-        crate::startup::globals_retired::do_profiling
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline]
     pub(crate) unsafe fn save_typeahead(saved: *mut crate::value::abi_types::SavedTypeahead) {
         unsafe { super::save_typeahead(saved.cast()) }
     }

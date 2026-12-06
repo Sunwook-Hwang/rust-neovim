@@ -67,15 +67,11 @@ pub(crate) use crate::value::operators::reovim_do_join as join;
 pub unsafe extern "C" fn reovim_insert_do_complete(state: *mut InsertState) {
     unsafe {
         *crate::input::edit::retired::compl_busy.get().cast::<bool>() = true;
-        *crate::startup::globals_retired::disable_fold_update
-            .get()
-            .cast::<i32>() += 1;
+        reovim_base::editor_globals::add_disable_fold_update(1);
         if complete::reovim_ins_complete((*state).character, true) == 0 {
             complete::tail::reovim_compl_status_clear();
         }
-        *crate::startup::globals_retired::disable_fold_update
-            .get()
-            .cast::<i32>() -= 1;
+        reovim_base::editor_globals::add_disable_fold_update(-1);
         *crate::input::edit::retired::compl_busy.get().cast::<bool>() = false;
         *crate::startup::globals_retired::can_si.get().cast::<bool>() = may_smart_indent();
     }
@@ -105,7 +101,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(state: *mut InsertState) 
         {
             complete::tail::reovim_ins_compl_cancel();
         }
-        if *super::retired::arrow_used() {
+        if reovim_base::editor_globals::arrow_used() {
             (*state).inserted_space = 0;
         }
         if *crate::input::edit::edit_hf::cindent()

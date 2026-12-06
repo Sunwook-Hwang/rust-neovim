@@ -217,11 +217,13 @@ pub unsafe extern "C" fn reovim_insert_enter(
             != 0
             && buffer::reovim_stuff_empty()
         {
-            *super::retired::arrow_used() = (*crate::startup::globals_retired::where_paste_started
-                .get()
-                .cast::<crate::value::mbyte::Position>())
-            .line
-                == 0;
+            reovim_base::editor_globals::set_arrow_used(
+                (*crate::startup::globals_retired::where_paste_started
+                    .get()
+                    .cast::<crate::value::mbyte::Position>())
+                .line
+                    == 0,
+            );
             *crate::startup::globals_retired::restart_edit
                 .get()
                 .cast::<i32>() = 0;
@@ -257,7 +259,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
             }
             *super::retired::ins_at_eol() = false;
         } else {
-            *super::retired::arrow_used() = false;
+            reovim_base::editor_globals::set_arrow_used(false);
         }
         *crate::startup::globals_retired::need_start_insertmode
             .get()

@@ -17,12 +17,7 @@ use core::ptr;
 
 unsafe fn check_swap_exists_action() {
     unsafe {
-        if *globals_retired::swap_exists_action
-            .get()
-            .cast_const()
-            .cast::<c_int>()
-            == 2
-        {
+        if reovim_base::editor_globals::swap_exists_action() == 2 {
             ui_call_error_exit(1);
             super::getout(1);
         }
@@ -103,7 +98,7 @@ pub(super) unsafe fn handle_tag(tag: *const c_char) {
 
 pub(super) unsafe fn read_stdin() {
     unsafe {
-        *globals_retired::swap_exists_action.get().cast::<c_int>() = 1;
+        reovim_base::editor_globals::set_swap_exists_action(1);
         *globals_retired::no_wait_return.get().cast::<c_int>() = 1;
         let didany = *globals_retired::msg_didany
             .get()

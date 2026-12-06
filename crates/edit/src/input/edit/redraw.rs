@@ -133,48 +133,15 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
             screen();
         } else {
             status();
-            if *([
-                crate::startup::globals_retired::clear_cmdline
+            if reovim_base::editor_globals::clear_cmdline()
+                || *crate::startup::globals_retired::redraw_cmdline
                     .get()
                     .cast_const()
-                    .cast::<bool>(),
-                crate::startup::globals_retired::redraw_cmdline
+                    .cast::<bool>()
+                || *crate::startup::globals_retired::redraw_mode
                     .get()
                     .cast_const()
-                    .cast::<bool>(),
-                crate::startup::globals_retired::redraw_mode
-                    .get()
-                    .cast_const()
-                    .cast::<bool>(),
-            ])[0]
-                || *([
-                    crate::startup::globals_retired::clear_cmdline
-                        .get()
-                        .cast_const()
-                        .cast::<bool>(),
-                    crate::startup::globals_retired::redraw_cmdline
-                        .get()
-                        .cast_const()
-                        .cast::<bool>(),
-                    crate::startup::globals_retired::redraw_mode
-                        .get()
-                        .cast_const()
-                        .cast::<bool>(),
-                ])[1]
-                || *([
-                    crate::startup::globals_retired::clear_cmdline
-                        .get()
-                        .cast_const()
-                        .cast::<bool>(),
-                    crate::startup::globals_retired::redraw_cmdline
-                        .get()
-                        .cast_const()
-                        .cast::<bool>(),
-                    crate::startup::globals_retired::redraw_mode
-                        .get()
-                        .cast_const()
-                        .cast::<bool>(),
-                ])[2]
+                    .cast::<bool>()
             {
                 crate::input::edit::controller::show_mode();
             }

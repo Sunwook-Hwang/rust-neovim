@@ -2607,7 +2607,7 @@ option_cb!(reovim_did_set_laststatus, (args:*mut OptionSet) -> *const u8, {
     if new == 3 && old != 3 {
         crate::value::window::reovim_frame_new_height(*crate::value::window::host::topframe(),load::<i32>(*crate::value::window::host::topframe(),crate::value::window::FRAME_HEIGHT)-STATUS_HEIGHT,false,false,false);
         crate::value::window::reovim_win_comp_pos();
-        *crate::value::window::CLEAR_CMDLINE = true;
+        reovim_base::editor_globals::set_clear_cmdline(true);
     }
     if old == 3 && new != 3 {
         crate::value::window::reovim_frame_new_height(*crate::value::window::host::topframe(),load::<i32>(*crate::value::window::host::topframe(),crate::value::window::FRAME_HEIGHT)+STATUS_HEIGHT,false,false,false);
@@ -2628,7 +2628,7 @@ option_cb!(reovim_did_set_cmdheight, (args:*mut OptionSet) -> *const u8, {
 });
 option_cb!(reovim_did_set_lines_or_columns, (args:*mut OptionSet) -> *const u8, {
     if *SCREEN_LINES != *crate::value::window::host::rows() as i64 || *SCREEN_COLUMNS != *crate::value::window::host::columns() as i64 {
-        if *UPDATING_SCREEN {
+        if reovim_base::editor_globals::updating_screen() {
             reovim_set_option_varp((*args).index,(*args).variable,OptionValue{kind:1,data:(*args).old},false);
         } else if *crate::value::window::FULL_SCREEN { crate::upcalls_l6_screen::reovim_upcall_l6s_screen_resize(*SCREEN_COLUMNS as i32,*SCREEN_LINES as i32); }
         else {

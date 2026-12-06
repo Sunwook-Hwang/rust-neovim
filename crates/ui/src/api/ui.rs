@@ -1130,9 +1130,7 @@ unsafe fn set_option(
                     helpers::set_error(e, 1, b"stdin_fd can only be used with first attached UI");
                     return;
                 }
-                *crate::startup::globals_retired::stdin_fd
-                    .get()
-                    .cast::<i32>() = value.data.integer as i32;
+                reovim_base::editor_globals::set_stdin_fd(value.data.integer as i32);
                 return;
             }
             b"stdin_tty" => {

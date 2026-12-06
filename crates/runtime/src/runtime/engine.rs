@@ -324,10 +324,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
         if timed {
             crate::upcalls_features::reovim_upcall_feat_prof_time_push(&mut relative, &mut start);
         }
-        let profiling = *crate::startup::globals_retired::do_profiling
-            .get()
-            .cast::<i32>()
-            == 1;
+        let profiling = reovim_base::editor_globals::do_profiling() == 1;
         if profiling {
             crate::upcalls_features::reovim_upcall_feat_prof_child_enter(&mut wait);
         }

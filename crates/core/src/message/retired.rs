@@ -144,20 +144,19 @@ pub(super) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
 use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
-    Columns, IObuff, Rows, State, called_emsg, capture_ga, clear_cmdline, cmd_silent, cmdline_row,
+    Columns, IObuff, Rows, State, called_emsg, capture_ga, cmd_silent, cmdline_row,
     cmdline_was_last_drawn, cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, do_redraw,
     dy_flags, e_invarg, embedded_mode, emsg_assert_fails_context, emsg_assert_fails_lnum,
     emsg_assert_fails_msg, emsg_noredir, emsg_off, emsg_on_display, emsg_severe, emsg_silent,
     emsg_skip, ex_exitval, exiting, global_busy, got_int, headless_mode, in_assert_fails,
-    info_message, keep_msg, keep_msg_hl_id, lines_left, main_loop, mode_displayed, msg_buf,
-    msg_col, msg_did_scroll, msg_didany, msg_didout, msg_ext_overwrite, msg_ext_skip_flush,
+    info_message, keep_msg, keep_msg_hl_id, lines_left, main_loop, msg_buf, msg_col,
+    msg_did_scroll, msg_didany, msg_didout, msg_ext_overwrite, msg_ext_skip_flush,
     msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos, msg_grid_scroll_discount, msg_hist_off,
     msg_no_more, msg_nowait, msg_row, msg_scroll, msg_scrolled, msg_scrolled_at_flush,
     msg_scrolled_ign, msg_silent, need_check_timestamps, need_clr_eos, need_fileinfo,
     need_wait_return, nvim_testing, on_print, p_arshape, p_ch, p_debug, p_eb, p_mopt, p_more,
     p_report, p_tbidi, p_verbose, quit_more, rdb_flags, redir_fd, redir_off, redir_reg,
     redir_vname, redraw_cmdline, redrawing_cmdline, resize_events, sc_col, silent_mode,
-    skip_redraw,
 };
 pub(super) use crate::startup::globals_retired::{e_intern2, e_notopen};
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_estack_sfile as estack_sfile;
@@ -453,14 +452,6 @@ pub mod host_fns {
         super::Columns.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn clear_command() -> *mut bool {
-        super::clear_cmdline.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn mode_displayed() -> *mut bool {
-        super::mode_displayed.get().cast()
-    }
-    #[inline(always)]
     pub fn ui_ext() -> *mut bool {
         // SAFETY: Link-time L6 ui downcall returning singleton ui_ext flag pointer.
         unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_ext() }
@@ -729,10 +720,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn confirm_used() -> *mut i32 {
         super::CONFIRM_MSG_USED.get()
-    }
-    #[inline(always)]
-    pub fn skip_redraw() -> *mut bool {
-        super::skip_redraw.get().cast()
     }
     #[inline(always)]
     pub(crate) fn resize_events() -> *const *mut c_void {

@@ -269,9 +269,9 @@ export!(reovim_start_selection,start_selection,() -> ());
 /// Clear the command line or the pending-command display after a mode ends.
 unsafe fn may_clear_cmdline() {
     unsafe {
-        if *host::mode_displayed() {
+        if reovim_base::editor_globals::mode_displayed() {
             // unshow visual mode later
-            *host::clear_cmdline() = true;
+            reovim_base::editor_globals::set_clear_cmdline(true);
         } else {
             showcmd::clear_showcmd();
         }
@@ -1601,7 +1601,7 @@ unsafe fn nv_dot(cap: *mut c_void) {
         // CTRL-O <.> in insert mode.
         if !crate::value::normal_mode::retired::callbacks::redo(
             count0(cap),
-            *host::restart_edit() != 0 && !*host::arrow_used(),
+            *host::restart_edit() != 0 && !reovim_base::editor_globals::arrow_used(),
         ) {
             clearopbeep(oap(cap));
         }
@@ -1881,8 +1881,8 @@ unsafe fn nv_normal(cap: *mut c_void) {
         let nchar = load::<i32>(cap, 16_usize);
         if nchar == CTRL_N || nchar == CTRL_G {
             clearop(oap(cap));
-            if *host::restart_edit() != 0 && *host::mode_displayed() {
-                *host::clear_cmdline() = true; // unshow mode later
+            if *host::restart_edit() != 0 && reovim_base::editor_globals::mode_displayed() {
+                reovim_base::editor_globals::set_clear_cmdline(true); // unshow mode later
             }
             *host::restart_edit() = 0;
             if reovim_base::editor_globals::cmdwin_type() != 0 {

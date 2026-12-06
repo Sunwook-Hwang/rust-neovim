@@ -249,7 +249,7 @@ pub(super) unsafe fn apply(
             let stack_length = (*crate::autocmd::registration::STACK).len;
             let saved_script = *crate::autocmd::execution::SCRIPT;
             let mut wait = MaybeUninit::<u64>::uninit();
-            if *PROFILING == 1 {
+            if reovim_base::editor_globals::do_profiling() == 1 {
                 super::retired::prof_child_enter(wait.as_mut_ptr());
             }
             let mut call = MaybeUninit::<SavedCall>::uninit();
@@ -342,7 +342,7 @@ pub(super) unsafe fn apply(
             *crate::autocmd::execution::MATCHED.cast_mut() = saved_match;
             *crate::autocmd::execution::SCRIPT = saved_script;
             super::retired::restore_funccal();
-            if *PROFILING == 1 {
+            if reovim_base::editor_globals::do_profiling() == 1 {
                 super::retired::prof_child_exit(wait.as_mut_ptr());
             }
             *KEY_TYPED = key;
@@ -473,11 +473,6 @@ pub(crate) const PENDING_WINDOW: *mut *mut c_void =
 /// `&RedrawingDisabled`
 pub(crate) const REDRAW_DISABLED: *mut i32 = crate::startup::globals_retired::RedrawingDisabled
     .get()
-    .cast();
-/// `&do_profiling`
-pub(crate) const PROFILING: *const i32 = crate::startup::globals_retired::do_profiling
-    .get()
-    .cast_const()
     .cast();
 /// `&KeyTyped`
 pub(crate) const KEY_TYPED: *mut bool = crate::startup::globals_retired::KeyTyped.get().cast();

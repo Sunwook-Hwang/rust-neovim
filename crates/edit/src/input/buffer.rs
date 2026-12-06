@@ -1121,7 +1121,8 @@ unsafe fn update_script(character: i32) {
 export!(reovim_updatescript,(character:i32)->(),h,{update_script(character);});
 unsafe fn sync_undo() {
     unsafe {
-        if (*crate::input::state::state_hf::mode() & (16 | 8) == 0 || *buffer_hf::arrow_used())
+        if (*crate::input::state::state_hf::mode() & (16 | 8) == 0
+            || reovim_base::editor_globals::arrow_used())
             && *buffer_hf::current_script() < 0
         {
             host::undo_sync(false);

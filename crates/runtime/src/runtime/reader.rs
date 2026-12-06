@@ -166,11 +166,7 @@ pub(crate) unsafe fn reovim_getsourceline(
             *breakpoint = dbg_find_breakpoint(true, load(cookie, reader.name), *source_line());
             *tick = reovim_base::editor_globals::debug_tick();
         }
-        if *crate::startup::globals_retired::do_profiling
-            .get()
-            .cast::<i32>()
-            == 1
-        {
+        if reovim_base::editor_globals::do_profiling() == 1 {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_end();
         }
         let number = field::<i32>(cookie, layout.line);
@@ -186,12 +182,7 @@ pub(crate) unsafe fn reovim_getsourceline(
             *number += 1;
             next.replace(ptr::null_mut())
         };
-        if !line.is_null()
-            && *crate::startup::globals_retired::do_profiling
-                .get()
-                .cast::<i32>()
-                == 1
-        {
+        if !line.is_null() && reovim_base::editor_globals::do_profiling() == 1 {
             crate::upcalls_features::reovim_upcall_feat_prof_script_line_start();
         }
         if !line.is_null()

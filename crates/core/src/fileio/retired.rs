@@ -152,9 +152,8 @@ pub(super) unsafe fn msg_listdo_overwrite() -> i32 {
     }
 }
 #[inline]
-pub(super) unsafe fn stdin_fd() -> i32 {
-    // SAFETY: Accessed on the editor main thread where global stdio state is initialized.
-    unsafe { *globals_retired::stdin_fd.get().cast_const().cast::<i32>() }
+pub(super) fn stdin_fd() -> i32 {
+    reovim_base::editor_globals::stdin_fd()
 }
 #[inline]
 pub(super) unsafe fn recoverymode() -> bool {
