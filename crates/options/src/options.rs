@@ -260,12 +260,12 @@ option_cb!(reovim_did_set_backspace, (args:*mut OptionSet) -> *const u8, h, {
     }
     reovim_did_set_str_generic(args)
 });
-option_cb!(reovim_did_set_backupext_or_patchmode, (_args:*mut OptionSet) -> *const u8, h, {
-    let backup = *BACKUP_EXTENSION;
-    let patch = *PATCH_EXTENSION;
-    let backup = if *backup == b'.' { backup.add(1) } else { backup };
-    let patch = if *patch == b'.' { patch.add(1) } else { patch };
-    if *backup == *patch && bytes(backup) == bytes(patch) { BACKUP_EQUAL_ERROR } else { ptr::null() }
+option_cb!(reovim_did_set_backupext_or_patchmode, (_args:*mut OptionSet) -> *const u8, _h, {
+    if parse::backup_and_patch_equal(bytes(*BACKUP_EXTENSION), bytes(*PATCH_EXTENSION)) {
+        BACKUP_EQUAL_ERROR
+    } else {
+        ptr::null()
+    }
 });
 option_cb!(reovim_did_set_breakat, (_args:*mut OptionSet) -> *const u8, h, {
     ptr::write_bytes(h.breakat_flags(), 0, 256);
@@ -285,44 +285,14 @@ option_cb!(reovim_did_set_breakindentopt, (args:*mut OptionSet) -> *const u8, h,
     ptr::null()
 });
 option_cb!(reovim_did_set_comments, (args:*mut OptionSet) -> *const u8, h, {
-    let mut text = option_text(args);
-    while *text != 0 {
-        let mut error = ptr::null();
-        while *text != 0 && *text != b':' {
-            if !b"nbsmexflrO".contains(&*text) && !(*text).is_ascii_digit() && *text != b'-' {
-                error = reovim_illegal_char((*args).error, (*args).error_capacity, *text as i32, h);
-                break;
-            }
-            text = text.add(1);
+    match parse::validate_comments(bytes(option_text(args))) {
+        Ok(()) => ptr::null(),
+        Err(parse::CommentsError::IllegalChar(ch)) => {
+            reovim_illegal_char((*args).error, (*args).error_capacity, i32::from(ch), h)
         }
-        let previous = *text;
-        text = text.add(1);
-        if previous == 0 { error = c"E524: Missing colon".as_ptr().cast(); }
-        else if matches!(*text, b',' | 0) { error = c"E525: Zero length string".as_ptr().cast(); }
-        if !error.is_null() { return error; }
-        for _ in 0..12 {
-            if matches!(*text, 0 | b',') { break; }
-            if *text == b'\\' && *text.add(1) != 0 { text = text.add(1); }
-            text = text.add(1);
-        }
-        if !matches!(*text, 0 | b',') {
-            let comma = crate::text_unicode::reovim_text_strchr(text, i32::from(b','));
-            if comma.is_null() { return ptr::null(); }
-            let mut escaped = comma;
-            while escaped > text && *escaped.sub(1) == b'\\' { escaped = escaped.sub(1); }
-            text = comma;
-            if comma.offset_from(escaped) % 2 != 0 {
-                text = comma.add(1);
-                while *text != 0 && *text != b',' {
-                    if *text == b'\\' && *text.add(1) != 0 { text = text.add(1); }
-                    text = text.add(1);
-                }
-            }
-        }
-        if *text == b',' { text = text.add(1); }
-        while *text == b' ' { text = text.add(1); }
+        Err(parse::CommentsError::MissingColon) => c"E524: Missing colon".as_ptr().cast(),
+        Err(parse::CommentsError::ZeroLength) => c"E525: Zero length string".as_ptr().cast(),
     }
-    ptr::null()
 });
 option_cb!(reovim_did_set_commentstring, (args:*mut OptionSet) -> *const u8, _h, {
     if !parse::is_valid_commentstring(bytes(option_text(args))) {
@@ -469,21 +439,11 @@ option_cb!(reovim_did_set_selection, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 option_cb!(reovim_did_set_shellpipe_redir, (args:*mut OptionSet) -> *const u8, h, {
-    let mut seen = false;
-    let mut text = (*args).new.string.data;
-    if *text != 0 && *text != b'%' {
-        text = crate::text_unicode::reovim_text_strchr(text, i32::from(b'%'));
-        if text.is_null() { return ptr::null(); }
+    if parse::is_valid_shellpipe_redir(bytes((*args).new.string.data)) {
+        ptr::null()
+    } else {
+        h.percent_error()
     }
-    while *text != 0 {
-        if *text != b'%' { text = text.add(1); continue; }
-        match *text.add(1) {
-            b'%' => { text = text.add(2); }
-            b's' if !seen => { seen = true; text = text.add(2); }
-            _ => return h.percent_error(),
-        }
-    }
-    ptr::null()
 });
 option_cb!(reovim_did_set_showbreak, (args:*mut OptionSet) -> *const u8, h, {
     let mut text = option_text(args);
@@ -3874,30 +3834,6 @@ pub use consts::*;
 pub(crate) use refs::*;
 
 impl OptionHost {
-    #[inline]
-    pub unsafe fn set_mouse(&self) {
-        // SAFETY: Caller obeys L5 cursor `setmouse` contract.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_setmouse() }
-    }
-    #[inline]
-    pub unsafe fn search_cursor_character(&self) -> i32 {
-        // SAFETY: Caller obeys L5 cursor `gchar_cursor` contract.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor() }
-    }
-    #[inline]
-    pub unsafe fn search_cursor_text(&self) -> *mut u8 {
-        // SAFETY: Caller obeys L5 cursor `get_cursor_pos_ptr` contract.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr() }
-    }
-    #[inline]
-    pub unsafe fn search_changed_line(&self, a0: *mut c_void) {
-        // SAFETY: Caller obeys L5 cursor `changed_cline_bef_curs` contract.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_cline_bef_curs(a0) }
-    }
-    pub unsafe fn search_column_advance(&self, a0: *mut c_void, a1: i32) -> i32 {
-        // SAFETY: Caller obeys L5 cursor coladvance ABI contract.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance(a0, a1) }
-    }
     #[inline]
     pub unsafe fn cmdwin_valid_window(&self, a0: *mut c_void) -> bool {
         // SAFETY: Caller passes valid window pointer; `self.windows()` is process-lifetime.

@@ -1,4 +1,5 @@
-//! Zero-overhead typed handles (`BufferRef`, `WindowRef`) over raw `buf_T*` / `win_T*` pointers.
+//! Zero-overhead typed handles (`BufferRef`, `WindowRef`, `TabpageRef`) over raw
+//! `buf_T*` / `win_T*` / `tabpage_T*` pointers.
 //!
 //! All field offsets are derived directly from the single-source-of-truth layout constants in
 //! `reovim_base::options_consts` and `crate::value::window`, pairing each offset with its tag
@@ -16,6 +17,10 @@ pub struct BufferTag;
 /// Marker tag for Neovim `win_T` pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowTag;
+
+/// Marker tag for Neovim `tabpage_T` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabpageTag;
 
 /// Zero-overhead typed non-null handle to a native editor struct (`buf_T` or `win_T`).
 ///
@@ -56,6 +61,9 @@ pub type BufferRef = TypedRef<BufferTag>;
 
 /// Typed handle to a live `win_T`.
 pub type WindowRef = TypedRef<WindowTag>;
+
+/// Typed handle to a live `tabpage_T`.
+pub type TabpageRef = TypedRef<TabpageTag>;
 
 /// Compile-time typed field descriptor pairing a byte offset with its owner tag and value type.
 pub struct FieldOffset<Tag, T> {
@@ -320,6 +328,65 @@ impl WindowRef {
     );
 }
 
+impl TabpageRef {
+    typed_getter!(opt_ref
+        /// Returns the next tabpage in the tabpage linked list (`tp_next`), if any.
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`.
+        next -> TabpageRef, tab::NEXT
+    );
+    typed_getter!(
+        /// Returns the tabpage handle (`handle`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`.
+        handle -> i32, tab::HANDLE
+    );
+    typed_getter!(opt_ref
+        /// Returns the active window of this tabpage (`tp_curwin`), if non-null.
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`.
+        current_win -> WindowRef, tab::CURRENT
+    );
+    typed_getter!(opt_ref
+        /// Returns the previous window of this tabpage (`tp_prevwin`), if non-null.
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`.
+        prev_win -> WindowRef, tab::PREV
+    );
+    typed_getter!(opt_ref
+        /// Returns the first window of this tabpage (`tp_firstwin`), if non-null.
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`.
+        first_win -> WindowRef, tab::FIRST
+    );
+    typed_getter!(opt_ref
+        /// Returns the last window of this tabpage (`tp_lastwin`), if non-null.
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`.
+        last_win -> WindowRef, tab::LAST
+    );
+    typed_getter!(
+        /// Returns the top frame pointer of this tabpage (`tp_topframe`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`.
+        frame -> *mut c_void, tab::FRAME
+    );
+    typed_getter!(
+        /// Returns the tab-local variable dict pointer (`tp_vars`).
+        ///
+        /// # Safety
+        /// `self` must point to a live `tabpage_T`.
+        vars -> *mut c_void, tab::VARS
+    );
+}
+
 /// Typed `buf_T` field offsets derived from the single-source-of-truth constants.
 pub mod buf {
     use super::{BufferTag, FieldOffset};
@@ -539,6 +606,33 @@ pub mod win {
         FieldOffset::new(oc::WINDOW_WINHL_NAMESPACE);
 }
 
+/// Typed `tabpage_T` field offsets derived from the single-source-of-truth constants.
+pub mod tab {
+    use super::{FieldOffset, TabpageTag};
+    use crate::value::window;
+    use core::ffi::c_void;
+
+    pub const HANDLE: FieldOffset<TabpageTag, i32> = FieldOffset::new(window::TAB_HANDLE);
+    pub const NEXT: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_NEXT);
+    pub const FRAME: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_FRAME);
+    pub const CURRENT: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_CURRENT);
+    pub const PREV: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_PREV);
+    pub const FIRST: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_FIRST);
+    pub const LAST: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_LAST);
+    pub const OLD_ROWS: FieldOffset<TabpageTag, i32> = FieldOffset::new(window::TAB_OLD_ROWS);
+    pub const OLD_COLUMNS: FieldOffset<TabpageTag, i32> = FieldOffset::new(window::TAB_OLD_COLUMNS);
+    pub const CH_USED: FieldOffset<TabpageTag, i64> = FieldOffset::new(window::TAB_CH_USED);
+    pub const CLOSED_PRE: FieldOffset<TabpageTag, bool> = FieldOffset::new(window::TAB_CLOSED_PRE);
+    pub const DIFF_INVALID: FieldOffset<TabpageTag, bool> =
+        FieldOffset::new(window::TAB_DIFF_INVALID);
+    pub const SNAPSHOT: FieldOffset<TabpageTag, *mut c_void> =
+        FieldOffset::new(window::TAB_SNAPSHOT);
+    pub const WINVAR: FieldOffset<TabpageTag, c_void> = FieldOffset::new(window::TAB_WINVAR);
+    pub const VARS: FieldOffset<TabpageTag, *mut c_void> = FieldOffset::new(window::TAB_VARS);
+    pub const LOCALDIR: FieldOffset<TabpageTag, *mut u8> = FieldOffset::new(window::TAB_LOCALDIR);
+    pub const PREVDIR: FieldOffset<TabpageTag, *mut u8> = FieldOffset::new(window::TAB_PREVDIR);
+}
+
 // Compile-time zero-overhead layout and niche invariants.
 const _: () = {
     assert!(core::mem::size_of::<BufferRef>() == core::mem::size_of::<*mut c_void>());
@@ -547,8 +641,12 @@ const _: () = {
     assert!(core::mem::size_of::<WindowRef>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::size_of::<Option<WindowRef>>() == core::mem::size_of::<*mut c_void>());
     assert!(core::mem::align_of::<WindowRef>() == core::mem::align_of::<*mut c_void>());
+    assert!(core::mem::size_of::<TabpageRef>() == core::mem::size_of::<*mut c_void>());
+    assert!(core::mem::size_of::<Option<TabpageRef>>() == core::mem::size_of::<*mut c_void>());
+    assert!(core::mem::align_of::<TabpageRef>() == core::mem::align_of::<*mut c_void>());
     assert!(core::mem::size_of::<FieldOffset<BufferTag, i64>>() == core::mem::size_of::<usize>());
     assert!(core::mem::size_of::<FieldOffset<WindowTag, i64>>() == core::mem::size_of::<usize>());
+    assert!(core::mem::size_of::<FieldOffset<TabpageTag, i64>>() == core::mem::size_of::<usize>());
 };
 
 #[cfg(test)]
@@ -570,13 +668,16 @@ mod tests {
     fn from_raw_null_and_roundtrip() {
         assert!(BufferRef::from_raw(core::ptr::null_mut()).is_none());
         assert!(WindowRef::from_raw(core::ptr::null_mut()).is_none());
+        assert!(TabpageRef::from_raw(core::ptr::null_mut()).is_none());
 
         let mut dummy = 0u64;
         let raw = (&raw mut dummy).cast::<c_void>();
         let bref = BufferRef::from_raw(raw).expect("non-null buffer ref");
         let wref = WindowRef::from_raw(raw).expect("non-null window ref");
+        let tref = TabpageRef::from_raw(raw).expect("non-null tabpage ref");
         assert_eq!(bref.as_ptr(), raw);
         assert_eq!(wref.as_ptr(), raw);
+        assert_eq!(tref.as_ptr(), raw);
     }
 
     #[test]
@@ -586,11 +687,15 @@ mod tests {
         let mut buf2 = vec![0u64; 1500];
         let mut win1 = vec![0u64; 1500];
         let mut win2 = vec![0u64; 1500];
+        let mut tab1 = vec![0u64; 64];
+        let mut tab2 = vec![0u64; 64];
 
         let b1 = BufferRef::from_raw(buf1.as_mut_ptr().cast()).unwrap();
         let b2 = BufferRef::from_raw(buf2.as_mut_ptr().cast()).unwrap();
         let w1 = WindowRef::from_raw(win1.as_mut_ptr().cast()).unwrap();
         let w2 = WindowRef::from_raw(win2.as_mut_ptr().cast()).unwrap();
+        let t1 = TabpageRef::from_raw(tab1.as_mut_ptr().cast()).unwrap();
+        let t2 = TabpageRef::from_raw(tab2.as_mut_ptr().cast()).unwrap();
 
         // SAFETY: Synthetic buffers are 8-byte aligned and larger than all tested field offsets.
         unsafe {
@@ -639,6 +744,25 @@ mod tests {
             assert_eq!(w1.next(), Some(w2));
             assert_eq!(w2.prev(), Some(w1));
             assert_eq!(w2.next(), None);
+
+            t1.write(tab::HANDLE, 1);
+            t1.write(tab::NEXT, t2.as_ptr());
+            t1.write(tab::CURRENT, w1.as_ptr());
+            t1.write(tab::PREV, w2.as_ptr());
+            t1.write(tab::FIRST, w1.as_ptr());
+            t1.write(tab::LAST, w2.as_ptr());
+            t1.write(tab::CH_USED, 2);
+            t1.write(tab::CLOSED_PRE, true);
+
+            assert_eq!(t1.handle(), 1);
+            assert_eq!(t1.next(), Some(t2));
+            assert_eq!(t2.next(), None);
+            assert_eq!(t1.current_win(), Some(w1));
+            assert_eq!(t1.prev_win(), Some(w2));
+            assert_eq!(t1.first_win(), Some(w1));
+            assert_eq!(t1.last_win(), Some(w2));
+            assert_eq!(t1.read(tab::CH_USED), 2);
+            assert!(t1.read(tab::CLOSED_PRE));
         }
     }
 
@@ -749,5 +873,47 @@ mod tests {
             win::BLEND.offset(),
             reovim_base::options_consts::WINDOW_BLEND
         );
+
+        assert_aligned(tab::HANDLE);
+        assert_aligned(tab::NEXT);
+        assert_aligned(tab::FRAME);
+        assert_aligned(tab::CURRENT);
+        assert_aligned(tab::PREV);
+        assert_aligned(tab::FIRST);
+        assert_aligned(tab::LAST);
+        assert_aligned(tab::OLD_ROWS);
+        assert_aligned(tab::OLD_COLUMNS);
+        assert_aligned(tab::CH_USED);
+        assert_aligned(tab::CLOSED_PRE);
+        assert_aligned(tab::DIFF_INVALID);
+        assert_aligned(tab::SNAPSHOT);
+        assert_aligned(tab::VARS);
+        assert_aligned(tab::LOCALDIR);
+        assert_aligned(tab::PREVDIR);
+
+        assert_eq!(tab::HANDLE.offset(), crate::value::window::TAB_HANDLE);
+        assert_eq!(tab::NEXT.offset(), crate::value::window::TAB_NEXT);
+        assert_eq!(tab::FRAME.offset(), crate::value::window::TAB_FRAME);
+        assert_eq!(tab::CURRENT.offset(), crate::value::window::TAB_CURRENT);
+        assert_eq!(tab::PREV.offset(), crate::value::window::TAB_PREV);
+        assert_eq!(tab::FIRST.offset(), crate::value::window::TAB_FIRST);
+        assert_eq!(tab::LAST.offset(), crate::value::window::TAB_LAST);
+        assert_eq!(tab::OLD_ROWS.offset(), crate::value::window::TAB_OLD_ROWS);
+        assert_eq!(
+            tab::OLD_COLUMNS.offset(),
+            crate::value::window::TAB_OLD_COLUMNS
+        );
+        assert_eq!(tab::CH_USED.offset(), crate::value::window::TAB_CH_USED);
+        assert_eq!(
+            tab::CLOSED_PRE.offset(),
+            crate::value::window::TAB_CLOSED_PRE
+        );
+        assert_eq!(
+            tab::DIFF_INVALID.offset(),
+            crate::value::window::TAB_DIFF_INVALID
+        );
+        assert_eq!(tab::VARS.offset(), crate::value::window::TAB_VARS);
+        assert_eq!(tab::LOCALDIR.offset(), crate::value::window::TAB_LOCALDIR);
+        assert_eq!(tab::PREVDIR.offset(), crate::value::window::TAB_PREVDIR);
     }
 }

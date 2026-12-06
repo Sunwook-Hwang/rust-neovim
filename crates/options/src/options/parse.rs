@@ -434,6 +434,97 @@ pub(super) fn is_valid_lispoptions(value: &[u8]) -> bool {
     value.is_empty() || value == b"expr:0" || value == b"expr:1"
 }
 
+/// Returns whether `'backupext'` and `'patchmode'` match after stripping a single leading `'.'`.
+pub(super) fn backup_and_patch_equal(backup: &[u8], patch: &[u8]) -> bool {
+    let backup = backup.strip_prefix(b".").unwrap_or(backup);
+    let patch = patch.strip_prefix(b".").unwrap_or(patch);
+    backup == patch
+}
+
+/// Validates `'shellpipe'` / `'shellredir'`: allows `%%` and at most one `%s`.
+pub(super) fn is_valid_shellpipe_redir(value: &[u8]) -> bool {
+    let mut seen = false;
+    let mut pos = 0;
+    while pos < value.len() {
+        if value[pos] != b'%' {
+            pos += 1;
+            continue;
+        }
+        match value.get(pos + 1).copied() {
+            Some(b'%') => pos += 2,
+            Some(b's') if !seen => {
+                seen = true;
+                pos += 2;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CommentsError {
+    IllegalChar(u8),
+    MissingColon,
+    ZeroLength,
+}
+
+/// Validates `'comments'` flag/string entries (`flags:string,...`).
+pub(super) fn validate_comments(value: &[u8]) -> Result<(), CommentsError> {
+    let mut pos = 0;
+    while pos < value.len() {
+        while pos < value.len() && value[pos] != b':' {
+            let ch = value[pos];
+            if !b"nbsmexflrO".contains(&ch) && !ch.is_ascii_digit() && ch != b'-' {
+                return Err(CommentsError::IllegalChar(ch));
+            }
+            pos += 1;
+        }
+        if pos >= value.len() {
+            return Err(CommentsError::MissingColon);
+        }
+        pos += 1;
+        if pos >= value.len() || value[pos] == b',' {
+            return Err(CommentsError::ZeroLength);
+        }
+        let mut count = 0;
+        while count < 12 && pos < value.len() && value[pos] != b',' {
+            if value[pos] == b'\\' && pos + 1 < value.len() {
+                pos += 1;
+            }
+            pos += 1;
+            count += 1;
+        }
+        if pos < value.len() && value[pos] != b',' {
+            let Some(rel_comma) = value[pos..].iter().position(|&b| b == b',') else {
+                return Ok(());
+            };
+            let comma = pos + rel_comma;
+            let mut backslashes = 0;
+            while backslashes < rel_comma && value[comma - 1 - backslashes] == b'\\' {
+                backslashes += 1;
+            }
+            pos = comma;
+            if backslashes % 2 != 0 {
+                pos += 1;
+                while pos < value.len() && value[pos] != b',' {
+                    if value[pos] == b'\\' && pos + 1 < value.len() {
+                        pos += 1;
+                    }
+                    pos += 1;
+                }
+            }
+        }
+        if pos < value.len() && value[pos] == b',' {
+            pos += 1;
+        }
+        while pos < value.len() && value[pos] == b' ' {
+            pos += 1;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +753,28 @@ mod tests {
         assert!(is_valid_lispoptions(b"expr:0"));
         assert!(is_valid_lispoptions(b"expr:1"));
         assert!(!is_valid_lispoptions(b"expr:2"));
+    }
+
+    #[test]
+    fn backup_patch_shellpipe_and_comments_validators() {
+        assert!(backup_and_patch_equal(b".bak", b"bak"));
+        assert!(backup_and_patch_equal(b"~", b"~"));
+        assert!(!backup_and_patch_equal(b".bak", b".orig"));
+
+        assert!(is_valid_shellpipe_redir(b"> %s 2>&1"));
+        assert!(is_valid_shellpipe_redir(b"100%% > %s"));
+        assert!(is_valid_shellpipe_redir(b"plain"));
+        assert!(!is_valid_shellpipe_redir(b"%s %s"));
+        assert!(!is_valid_shellpipe_redir(b"%d"));
+        assert!(!is_valid_shellpipe_redir(b"trailing%"));
+
+        assert_eq!(validate_comments(b"s1:/*,mb:*,ex:*/,://,b:#"), Ok(()));
+        assert_eq!(validate_comments(b""), Ok(()));
+        assert_eq!(
+            validate_comments(b"z://"),
+            Err(CommentsError::IllegalChar(b'z'))
+        );
+        assert_eq!(validate_comments(b"b"), Err(CommentsError::MissingColon));
+        assert_eq!(validate_comments(b"b:,://"), Err(CommentsError::ZeroLength));
     }
 }
