@@ -798,7 +798,7 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
             "values" | "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
             "values" => {
                 variables.insert(value.to_owned());
-                format!("(&raw mut {value}).cast()")
+                format!("(&raw const {value}).cast_mut().cast()")
             }
             "flags_var" | "var" => {
                 let place = value.strip_prefix('&').unwrap();
