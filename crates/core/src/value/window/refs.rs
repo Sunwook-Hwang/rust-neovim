@@ -33,12 +33,6 @@ pub(crate) const TABCLOSE_FLAGS: *const u32 = crate::value::window::eval_retired
     .get()
     .cast_const()
     .cast();
-/// `&skip_win_fix_scroll`
-pub(crate) const SKIP_SCROLL_FIX: *const bool =
-    crate::value::window::eval_retired::skip_win_fix_scroll
-        .get()
-        .cast_const()
-        .cast();
 /// `&p_spk`
 pub(crate) const SPLIT_KEEP: *const *mut u8 = crate::value::window::eval_retired::p_spk
     .get()

@@ -440,7 +440,7 @@ unsafe fn parse(ch: Channel) {
         let p = (*state(ch)).unpacker;
         while unpacker::reovim_unpacker_advance(p) {
             if (*p).kind == 3 {
-                if *retired::ui_attached() {
+                if reovim_base::editor_globals::ui_client_attached() {
                     if (*p).has_line {
                         ui_client_event_raw_line(ptr::addr_of_mut!((*p).line).cast());
                         (*p).has_line = false;

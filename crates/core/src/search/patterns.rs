@@ -2649,7 +2649,7 @@ unsafe fn do_search(
     use crate::value::mbyte::Position;
     // SAFETY: Called on the main thread with valid `oap`, `pat[..patlen]`, and optional `SearchArgs`.
     unsafe {
-        *retired::command_len() = 0;
+        reovim_base::editor_globals::set_searchcmdlen(0);
         let slot = retired::patterns();
         if (*slot).offset.line
             && core::ffi::CStr::from_ptr((*retired::cpo()).cast())
@@ -2734,7 +2734,10 @@ unsafe fn do_search(
                 let mut p = skip_expression(pat, delimiter, magic_set(), &mut copied);
                 if copied != previous {
                     let len = crate::garray::string_len(copied);
-                    *retired::command_len() += patlen.wrapping_sub(len) as i32;
+                    reovim_base::editor_globals::set_searchcmdlen(
+                        reovim_base::editor_globals::searchcmdlen()
+                            + patlen.wrapping_sub(len) as i32,
+                    );
                     pat = copied;
                     patlen = len;
                     search = copied;
@@ -2775,7 +2778,9 @@ unsafe fn do_search(
                     }
                 }
                 let consumed = p.offset_from(pat) as usize;
-                *retired::command_len() += consumed as i32;
+                reovim_base::editor_globals::set_searchcmdlen(
+                    reovim_base::editor_globals::searchcmdlen() + consumed as i32,
+                );
                 patlen = patlen.wrapping_sub(consumed);
                 pat = p;
             }

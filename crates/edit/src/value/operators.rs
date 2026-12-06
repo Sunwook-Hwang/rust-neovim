@@ -1508,7 +1508,7 @@ unsafe fn get_op_vcol(oap: *mut c_void, redo_visual_vcol: i32, initial: bool) {
         );
 
         ops_hf::vvcol(ostart, start_vcol, end_vcol);
-        if !*ops_hf::redo_visual_busy() {
+        if reovim_base::editor_globals::redo_visual_busy() == 0 {
             ops_hf::vvcol(oend, &raw mut start, &raw mut end);
 
             *start_vcol = (*start_vcol).min(start);
@@ -1531,7 +1531,7 @@ unsafe fn get_op_vcol(oap: *mut c_void, redo_visual_vcol: i32, initial: bool) {
                 *end_vcol = (*end_vcol).max(end);
                 (*cur).line += 1;
             }
-        } else if *ops_hf::redo_visual_busy() {
+        } else if reovim_base::editor_globals::redo_visual_busy() != 0 {
             *end_vcol = *start_vcol + redo_visual_vcol - 1;
         }
 
@@ -4214,7 +4214,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                 ops_hf::redo_append_cmd(cap);
             }
 
-            if *ops_hf::redo_visual_busy() {
+            if reovim_base::editor_globals::redo_visual_busy() != 0 {
                 // Redo of an operation on a Visual area. Use the same size from
                 // redo_VIsual.rv_line_count and redo_VIsual.rv_vcol.
                 *o_start = *cur();
@@ -4380,10 +4380,10 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                     .cast::<*mut c_void>(),
             ));
 
-            if *ops_hf::visual_active() || *ops_hf::redo_visual_busy() {
+            if *ops_hf::visual_active() || reovim_base::editor_globals::redo_visual_busy() != 0 {
                 get_op_vcol(oap, (*rv).rv_vcol, true);
 
-                if !*ops_hf::redo_visual_busy() && !gui_yank {
+                if reovim_base::editor_globals::redo_visual_busy() == 0 && !gui_yank {
                     // Prepare to reselect and redo Visual: this is based on the
                     // size of the Visual text
                     *ops_hf::resel_visual_mode() = *ops_hf::visual_mode();
@@ -4452,7 +4452,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                             ops_hf::prep_redo(*o_regname, 0, 0, ch(b'v'), opchar, extra_opchar, nc);
                         }
                     }
-                    if !*ops_hf::redo_visual_busy() {
+                    if reovim_base::editor_globals::redo_visual_busy() == 0 {
                         (*rv).rv_mode = *ops_hf::resel_visual_mode();
                         (*rv).rv_vcol = *ops_hf::resel_visual_vcol();
                         (*rv).rv_line_count = *ops_hf::resel_visual_line_count();
@@ -4489,7 +4489,7 @@ unsafe fn do_pending_operator(cap: *mut c_void, old_col: i32, gui_yank: bool) {
                     }
                 }
 
-                *ops_hf::redo_visual_busy() = false;
+                reovim_base::editor_globals::set_redo_visual_busy(0);
 
                 // Switch Visual off now, so screen updating does
                 // not show inverted text when the screen is redrawn.

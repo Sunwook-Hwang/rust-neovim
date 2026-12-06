@@ -399,12 +399,6 @@ pub mod exc {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub fn rethrow() -> *mut bool {
-        crate::startup::globals_retired::need_rethrow
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn try_level() -> *mut i32 {
         crate::startup::globals_retired::trylevel
             .get()

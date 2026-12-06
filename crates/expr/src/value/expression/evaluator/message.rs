@@ -60,7 +60,7 @@ message!(ex_echohl,reovim_message_highlight,(command:*mut ExCommand)->(),{unsafe
 message!(get_echo_hl_id,reovim_message_highlight_id,()->i32,{unsafe{*hosts::echo_hl_id.get()}});
 message!(last_set_msg,reovim_message_last_set,(context:parser::ScriptContext)->(),{
  unsafe{
-  if context.id==0{return;}let mut free=false;let text=hosts::get_scriptname(context,&mut free);*hosts::msg_ext_skip_verbose_ptr()=true;hosts::verbose_enter();
+  if context.id==0{return;}let mut free=false;let text=hosts::get_scriptname(context,&mut free);reovim_base::editor_globals::set_msg_ext_skip_verbose(true);hosts::verbose_enter();
   hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(c"\n\tLast set from ".as_ptr().cast()));hosts::msg_puts(text);
   if context.line>0{hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(c" line ".as_ptr().cast()));hosts::msg_outnum(context.line);}
   else if hosts::script_is_lua(context.id){hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(c" (run Nvim with -V1 for more details)".as_ptr().cast()));}

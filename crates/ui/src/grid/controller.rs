@@ -108,13 +108,6 @@ impl GridCtl {
         crate::grid::retired::reovim_grid_last_handle.get()
     }
     #[inline(always)]
-    pub(crate) fn resizing(&self) -> *const bool {
-        crate::startup::globals_retired::resizing_screen
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn message_grid(&self) -> *mut Grid {
         crate::startup::globals_retired::msg_grid.get().cast()
     }
@@ -1265,7 +1258,7 @@ pub unsafe extern "C" fn win_grid_alloc(w: *mut c_void) {
             (*v).row = win_ref.read(win_fields::ROW) + *field::<i32>(w, o[9]);
             (*v).col = win_ref.read(win_fields::COL) + *field::<i32>(w, o[10]);
         }
-        if (*GridCtl.resizing() || resized) && want {
+        if (reovim_base::editor_globals::resizing_screen() || resized) && want {
             crate::ui::retired::ui_call_grid_resize(
                 (*g).handle as i64,
                 (*g).cols as i64,

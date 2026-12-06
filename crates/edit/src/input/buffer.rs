@@ -651,7 +651,7 @@ export!(reovim_start_redo,(count:i32,old:bool)->i32,h,{
     }
     if character==118 {
         *buffer_hf::visual()= *(*buffer_hf::current_window()).cast::<u8>().add(WINDOW_CURSOR).cast::<Position>();
-        *buffer_hf::visual_active()=true;*buffer_hf::visual_select()=false;reovim_base::editor_globals::set_visual_reselect(1);*buffer_hf::redo_visual_busy()=true;
+        *buffer_hf::visual_active()=true;*buffer_hf::visual_select()=false;reovim_base::editor_globals::set_visual_reselect(1);reovim_base::editor_globals::set_redo_visual_busy(1);
         character=read_redo(false,old);
     }
     if count!=0 {
@@ -1162,7 +1162,9 @@ unsafe fn record(characters: *const u8, length: usize) {
         }
         sync_undo();
         reovim_base::editor_globals::set_debug_did_msg(0);
-        *buffer_hf::mapping_tick() = (*buffer_hf::mapping_tick()).wrapping_add(1);
+        reovim_base::editor_globals::set_maptick(
+            reovim_base::editor_globals::maptick().wrapping_add(1),
+        );
     }
 }
 export!(reovim_gotchars,(characters:*const u8,length:usize)->(),h,{record(characters,length);});

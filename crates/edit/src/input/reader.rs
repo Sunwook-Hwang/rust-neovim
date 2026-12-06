@@ -475,12 +475,6 @@ pub(crate) const SHOW_COLUMNS: i32 = 10;
 pub(crate) mod rh_hf {
     use super::*;
     #[inline(always)]
-    pub(crate) fn was_empty() -> *mut bool {
-        crate::startup::globals_retired::typebuf_was_empty
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn autoindent() -> *const bool {
         crate::startup::globals_retired::did_ai
             .get()
@@ -518,13 +512,6 @@ pub(crate) mod rh_hf {
     #[inline(always)]
     pub(crate) fn previous_normal_key() -> *mut i32 {
         super::buffer::retired::reovim_reader_previous_normal_key.get()
-    }
-    #[inline(always)]
-    pub(crate) fn pending_exmode() -> *const bool {
-        crate::startup::globals_retired::pending_exmode_active
-            .get()
-            .cast_const()
-            .cast()
     }
     #[inline(always)]
     pub(crate) fn lazy_redraw() -> *const i32 {
@@ -680,7 +667,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
         reovim_base::editor_globals::add_vgetc_busy(1);
         if advance {
             reovim_base::editor_globals::set_key_stuffed(false);
-            *rh_hf::was_empty() = false;
+            reovim_base::editor_globals::set_typebuf_was_empty(0);
         }
         buffer::reovim_init_typebuf();
         buffer::reovim_start_stuff();
@@ -822,9 +809,9 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         };
                         *rh_hf::previous_normal_key() = character;
                         if advance {
-                            *rh_hf::was_empty() = true;
+                            reovim_base::editor_globals::set_typebuf_was_empty(1);
                         }
-                        if *rh_hf::pending_exmode() {
+                        if reovim_base::editor_globals::pending_exmode_active() {
                             reovim_base::editor_globals::set_exmode_active(true);
                         }
                         (*t).no_abbreviation = 0;

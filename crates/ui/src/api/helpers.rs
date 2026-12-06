@@ -142,12 +142,6 @@ pub mod helpers_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn rethrow() -> *mut bool {
-        crate::startup::globals_retired::need_rethrow
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn emsg() -> *mut i32 {
         crate::startup::globals_retired::did_emsg
             .get()
@@ -1085,7 +1079,7 @@ unsafe fn try_enter(s: *mut TryState) {
                 messages: *helpers_hf::messages(),
                 interrupted: i32::from(*helpers_hf::interrupted()),
                 throwing: *helpers_hf::throwing(),
-                rethrow: i32::from(*helpers_hf::rethrow()),
+                rethrow: i32::from(reovim_base::editor_globals::need_rethrow()),
                 emsg: *helpers_hf::emsg(),
             },
         );
@@ -1093,7 +1087,7 @@ unsafe fn try_enter(s: *mut TryState) {
         *helpers_hf::exception() = ptr::null_mut();
         *helpers_hf::interrupted() = false;
         *helpers_hf::throwing() = false;
-        *helpers_hf::rethrow() = false;
+        reovim_base::editor_globals::set_need_rethrow(false);
         *helpers_hf::emsg() = 0;
         *helpers_hf::try_level() += 1;
     }
@@ -1123,7 +1117,7 @@ unsafe fn try_leave(s: *const TryState, err: *mut Error) {
             if release {
                 allocation::reovim_xfree(p.cast());
             }
-        } else if *helpers_hf::throwing() || *helpers_hf::rethrow() {
+        } else if *helpers_hf::throwing() || reovim_base::editor_globals::need_rethrow() {
             let exception = *helpers_hf::exception();
             let name = exception
                 .byte_add(EXCEPT_THROW_NAME)
@@ -1148,7 +1142,7 @@ unsafe fn try_leave(s: *const TryState, err: *mut Error) {
         *helpers_hf::exception() = (*s).exception;
         *helpers_hf::interrupted() = (*s).interrupted != 0;
         *helpers_hf::throwing() = (*s).throwing;
-        *helpers_hf::rethrow() = (*s).rethrow != 0;
+        reovim_base::editor_globals::set_need_rethrow((*s).rethrow != 0);
         *helpers_hf::emsg() = (*s).emsg;
     }
 }

@@ -734,7 +734,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         } else {
                             0
                         };
-                        *native::search_length() = 0;
+                        reovim_base::editor_globals::set_searchcmdlen(0);
                         let flags = if silent { id(32) } else { id(33) | id(34) };
                         if super::ex_docmd_retired::do_search(
                             ptr::null_mut(),
@@ -753,7 +753,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         }
                         line = (*cursor()).line;
                         *cursor() = saved;
-                        cmd = cmd.add(*native::search_length() as usize);
+                        cmd = cmd.add(reovim_base::editor_globals::searchcmdlen() as usize);
                     }
                 }
                 b'\\' => {

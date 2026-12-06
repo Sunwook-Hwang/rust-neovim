@@ -83,7 +83,7 @@ pub(super) unsafe fn report(
         reovim_base::allocation::ops::free(
             crate::message::host::kept().replace(ptr::null_mut()).cast(),
         );
-        *crate::message::host::scrolled_ignore() = true;
+        reovim_base::editor_globals::set_msg_scrolled_ign(true);
         let internal = source.stdin() || source.buffer();
         let mut shown = ptr::null_mut();
         if !internal {
@@ -98,6 +98,6 @@ pub(super) unsafe fn report(
         {
             reovim_set_keep_msg(shown, 0);
         }
-        *crate::message::host::scrolled_ignore() = false;
+        reovim_base::editor_globals::set_msg_scrolled_ign(false);
     }
 }

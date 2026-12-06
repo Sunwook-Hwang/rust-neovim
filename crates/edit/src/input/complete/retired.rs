@@ -953,12 +953,6 @@ pub mod host_retired {
         (&raw const ctrl_x_msgs).cast()
     }
     #[inline(always)]
-    pub fn submode_highlight() -> *mut i32 {
-        crate::startup::globals_retired::edit_submode_highl
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn highlights() -> [i32; 4] {
         [6, 26, 76, 18]
     }

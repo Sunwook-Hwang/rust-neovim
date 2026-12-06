@@ -387,7 +387,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if reovim_execute_cmd_body(&mut result, &mut e, &mut error, false) == 0 {
                 break 'command;
             }
-            if *ex_exc::rethrow() {
+            if reovim_base::editor_globals::need_rethrow() {
                 (ex_life::do_throw())(stack.cast());
             } else if *normal_native::check_stack() {
                 if crate::runtime::lines::reovim_source_finished(getter, cookie) {
@@ -406,7 +406,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     );
                 }
             }
-            *ex_exc::rethrow() = false;
+            reovim_base::editor_globals::set_need_rethrow(false);
             *normal_native::check_stack() = false;
         }
         let position = cursor();

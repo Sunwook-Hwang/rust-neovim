@@ -375,9 +375,9 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void
                     let scroll = *normal_native::scroll();
                     *normal_native::scroll() = 0;
                     crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
-                    *editing_native::pending_exmode() = true;
+                    reovim_base::editor_globals::set_pending_exmode_active(true);
                     super::ex_docmd_retired::normal_enter(false, true);
-                    *editing_native::pending_exmode() = false;
+                    reovim_base::editor_globals::set_pending_exmode_active(false);
                     *super::display::disabled() = disabled;
                     *super::buffer_commands::no_wait() = wait;
                     *normal_native::scroll() = scroll;

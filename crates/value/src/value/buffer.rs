@@ -143,10 +143,6 @@ fn cob_size() -> usize {
     retired::COB_SIZE
 }
 #[inline(always)]
-fn sync_once() -> *mut i32 {
-    crate::startup::globals_retired::u_sync_once.get().cast()
-}
-#[inline(always)]
 fn prompt_new_line() -> usize {
     11216
 }
@@ -585,8 +581,8 @@ unsafe fn f_deletebufline(
         }
         last = last.min(load::<i32>(*current_buf(), buf_lines()));
         let count = last - first + 1;
-        if *sync_once() == 2 {
-            *sync_once() = 1;
+        if reovim_base::editor_globals::u_sync_once() == 2 {
+            reovim_base::editor_globals::set_u_sync_once(1);
             retired::u_sync(true);
         }
         if retired::u_save(first - 1, last + 1) != 0 {
@@ -680,8 +676,8 @@ unsafe fn set_buffer_lines(
                 {
                     break;
                 }
-                if *sync_once() == 2 {
-                    *sync_once() = 1;
+                if reovim_base::editor_globals::u_sync_once() == 2 {
+                    reovim_base::editor_globals::set_u_sync_once(1);
                     retired::u_sync(true);
                 }
                 if !append && line_number <= load::<i32>(*current_buf(), buf_lines()) {

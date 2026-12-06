@@ -156,7 +156,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                 ) = 0;
             }
             if keep_help {
-                *super::retired::keep_help_flag_ptr() = if preview != 0 {
+                reovim_base::editor_globals::set_keep_help_flag(if preview != 0 {
                     crate::value::window::eval_retired::reovim_window_help_buffer(*slot::<
                         *mut c_void,
                     >(
@@ -168,7 +168,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                         *crate::value::window::host::current_buf(),
                         super::files::BUFFER_HELP,
                     )
-                };
+                });
             }
             if getfile == 8 {
                 getfile = crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
@@ -180,7 +180,7 @@ pub(crate) unsafe fn reovim_tag_jump(
                     force != 0,
                 );
             }
-            *super::retired::keep_help_flag_ptr() = false;
+            reovim_base::editor_globals::set_keep_help_flag(false);
             if getfile <= 0 {
                 *slot::<i32>(
                     *crate::value::window::host::current_win(),

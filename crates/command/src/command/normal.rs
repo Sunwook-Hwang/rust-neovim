@@ -110,8 +110,9 @@ pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
         *ex_exc::interrupted().cast_mut() = false;
         ptr::addr_of_mut!((*saved).thrown).write(*ex_exc::thrown());
         *ex_exc::thrown() = false;
-        ptr::addr_of_mut!((*saved).rethrow).write(i32::from(*ex_exc::rethrow()));
-        *ex_exc::rethrow() = false;
+        ptr::addr_of_mut!((*saved).rethrow)
+            .write(i32::from(reovim_base::editor_globals::need_rethrow()));
+        reovim_base::editor_globals::set_need_rethrow(false);
         ptr::addr_of_mut!((*saved).check_stack).write(i32::from(*native::check_stack()));
         *native::check_stack() = false;
         ptr::addr_of_mut!((*saved).current).write(*ex_exc::current());
@@ -131,7 +132,7 @@ pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
         *ex_exc::errors() = (*saved).errors;
         *ex_exc::interrupted().cast_mut() = (*saved).interrupted != 0;
         *ex_exc::thrown() = (*saved).thrown;
-        *ex_exc::rethrow() = (*saved).rethrow != 0;
+        reovim_base::editor_globals::set_need_rethrow((*saved).rethrow != 0);
         *native::check_stack() = (*saved).check_stack != 0;
         *ex_exc::current() = (*saved).current;
     }

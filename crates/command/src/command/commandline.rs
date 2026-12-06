@@ -513,7 +513,7 @@ pub unsafe fn reovim_do_cmdline(
             }
         }
         if *ex_exc::thrown() {
-            *ex_exc::rethrow() = true;
+            reovim_base::editor_globals::set_need_rethrow(true);
         }
         if (equal(commandline_native::source_getter())
             && reovim_base::editor_globals::ex_nesting_level()
@@ -672,10 +672,10 @@ impl CompiledBody {
     pub(crate) unsafe fn run_post(&mut self, name: *const u8) -> bool {
         unsafe {
             let stack = (&raw mut self.stack).cast::<c_void>();
-            if *ex_exc::rethrow() {
+            if reovim_base::editor_globals::need_rethrow() {
                 (ex_life::do_throw())(stack);
             }
-            *ex_exc::rethrow() = false;
+            reovim_base::editor_globals::set_need_rethrow(false);
             *normal_native::check_stack() = false;
             reovim_do_errthrow(stack, name);
             reovim_base::editor_globals::add_ex_nesting_level(-1);
@@ -769,7 +769,7 @@ impl CompiledBody {
                 }
             }
             if *ex_exc::thrown() {
-                *ex_exc::rethrow() = true;
+                reovim_base::editor_globals::set_need_rethrow(true);
             }
             if self.entered_nesting {
                 reovim_base::editor_globals::add_ex_nesting_level(-1);

@@ -942,7 +942,6 @@ use crate::startup::globals_retired::redraw_tabline;
 use crate::startup::globals_retired::restart_edit;
 pub(crate) use crate::startup::globals_retired::secure;
 use crate::startup::globals_retired::skip_win_fix_cursor;
-pub(crate) use crate::startup::globals_retired::skip_win_fix_scroll;
 pub(crate) use crate::startup::globals_retired::starting;
 use crate::startup::globals_retired::swb_flags;
 use crate::startup::globals_retired::tabpage_move_disallowed;

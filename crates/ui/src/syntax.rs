@@ -142,15 +142,7 @@ pub(crate) mod syn_hf {
         EXPAND_WHAT.with(|c| c.set(value));
     }
     #[inline(always)]
-    pub(crate) fn include_link() -> *mut i32 {
-        ptr::null_mut()
-    }
-    #[inline(always)]
     pub(crate) fn include_default() -> *mut i32 {
-        ptr::null_mut()
-    }
-    #[inline(always)]
-    pub(crate) fn include_none() -> *mut i32 {
         ptr::null_mut()
     }
     #[inline(always)]
@@ -670,27 +662,11 @@ fn empty_option() -> *mut u8 {
     }
 }
 #[inline]
-fn include_link_ptr() -> *mut i32 {
-    if syn_hf::include_link().is_null() {
-        crate::highlight_group::include_link().cast_mut()
-    } else {
-        syn_hf::include_link()
-    }
-}
-#[inline]
 fn include_default_ptr() -> *mut i32 {
     if syn_hf::include_default().is_null() {
         crate::highlight_group::include_default().cast_mut()
     } else {
         syn_hf::include_default()
-    }
-}
-#[inline]
-fn include_none_ptr() -> *mut i32 {
-    if syn_hf::include_none().is_null() {
-        crate::highlight_group::include_none().cast_mut()
-    } else {
-        syn_hf::include_none()
     }
 }
 use crate::screen::field;
@@ -4841,9 +4817,9 @@ export!(reovim_syntime_report,syntime_report,()->());
 unsafe fn reset_expand_highlight() {
     // SAFETY: `reset_expand_highlight` upholds native syntax pointer, GArray, and host lifetime invariants.
     unsafe {
-        *include_link_ptr() = 0;
+        reovim_base::editor_globals::set_include_link(0);
         *include_default_ptr() = 0;
-        *include_none_ptr() = 0;
+        reovim_base::editor_globals::set_include_none(0);
     }
 }
 export!(entry "reset_expand_highlight", entry_reset_expand_highlight, reovim_reset_expand_highlight, reset_expand_highlight,()->());
@@ -4852,7 +4828,7 @@ unsafe fn set_context_in_echohl_cmd(xp: *mut c_void, arg: *const u8) {
     unsafe {
         *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_highlight();
         *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.cast_mut();
-        *include_none_ptr() = 1;
+        reovim_base::editor_globals::set_include_none(1);
     }
 }
 export!(entry "set_context_in_echohl_cmd", entry_set_context_in_echohl_cmd, reovim_set_context_in_echohl_cmd, set_context_in_echohl_cmd,(xp:*mut c_void,arg:*const u8)->());
@@ -4919,7 +4895,7 @@ unsafe fn set_context_in_syntax_cmd(xp: *mut c_void, arg: *const u8) {
         *field::<i32>(xp, syn_hf::xp_context()) = syn_hf::expand_syntax();
         syn_hf::set_expand_what(0);
         *field::<*mut u8>(xp, syn_hf::xp_pattern()) = arg.cast_mut();
-        *include_link_ptr() = 0;
+        reovim_base::editor_globals::set_include_link(0);
         *include_default_ptr() = 0;
         let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
         match classify_syntax_cmd_context(bytes) {

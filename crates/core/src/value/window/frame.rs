@@ -1576,7 +1576,7 @@ unsafe fn win_new_screen_rows() {
         super::host::compute_cmdrow();
         *field::<i64>(*super::host::current_tab(), super::TAB_CH_USED) =
             *super::host::command_height();
-        if !*super::SKIP_SCROLL_FIX {
+        if !reovim_base::editor_globals::skip_win_fix_scroll() {
             crate::value::window::frame::reovim_win_fix_scroll(true);
         }
     }
@@ -2319,7 +2319,7 @@ unsafe fn goto_tabpage_tp(tab: *mut c_void, enter: bool, leave: bool) {
             return;
         }
         super::host::clear_keep_msg();
-        *super::SKIP_SCROLL_FIX.cast_mut() = true;
+        reovim_base::editor_globals::set_skip_win_fix_scroll(true);
         if tab != *super::host::current_tab()
             && leave_tabpage(
                 load(
@@ -2336,7 +2336,7 @@ unsafe fn goto_tabpage_tp(tab: *mut c_void, enter: bool, leave: bool) {
             };
             enter_tabpage(target, *super::host::current_buf(), enter, leave);
         }
-        *super::SKIP_SCROLL_FIX.cast_mut() = false;
+        reovim_base::editor_globals::set_skip_win_fix_scroll(false);
     }
 }
 export!(reovim_goto_tabpage_tp,goto_tabpage_tp,(tab:*mut c_void,enter:bool,leave:bool)->());

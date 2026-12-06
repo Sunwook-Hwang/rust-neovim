@@ -150,9 +150,7 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
                 items: args.as_mut_ptr(),
             },
         );
-        *crate::startup::globals_retired::ui_client_attached
-            .get()
-            .cast::<bool>() = true;
+        reovim_base::editor_globals::set_ui_client_attached(true);
         crate::profile::reovim_startup_message(c"nvim_ui_attach".as_ptr().cast(), ptr::null());
         let m = crate::api::incoming::reovim_api_direct_api_metadata();
         let metadata = m.data.dict;
@@ -498,10 +496,10 @@ macro_rules! internal {
 }
 internal!(reovim_ui_client_start_server,(exepath:*const u8,argc:usize,argv:*const *const u8)->u64,{start_server(exepath,argc,argv)});
 export!(reovim_ui_client_attach,(width:i32,height:i32,term:*const u8,rgb:bool)->(),{attach(width,height,term,rgb)});
-internal!(reovim_ui_client_detach,()->(),{crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(*crate::startup::globals_retired::ui_client_channel_id.get().cast::<u64>(),c"nvim_ui_detach".as_ptr().cast(),ApiArray{size:0,capacity:0,items:ptr::null_mut()});*crate::startup::globals_retired::ui_client_attached.get().cast::<bool>()=false;});
+internal!(reovim_ui_client_detach,()->(),{crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(*crate::startup::globals_retired::ui_client_channel_id.get().cast::<u64>(),c"nvim_ui_detach".as_ptr().cast(),ApiArray{size:0,capacity:0,items:ptr::null_mut()});reovim_base::editor_globals::set_ui_client_attached(false);});
 internal!(reovim_ui_client_run,()->!,{run()});
-export!(reovim_ui_client_stop,()->(),{*crate::startup::globals_retired::ui_client_attached.get().cast::<bool>()=false;if !crate::tui::reovim_tui_is_stopped(*crate::ui_client::retired::tui.get().cast::<*mut core::ffi::c_void>()){crate::tui::reovim_tui_stop(*crate::ui_client::retired::tui.get().cast::<*mut core::ffi::c_void>());}});
-export!(reovim_ui_client_set_size,(width:i32,height:i32)->(),{if *crate::startup::globals_retired::ui_client_attached.get().cast::<bool>() {let mut args=[integer(i64::from(width)),integer(i64::from(height))];crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(*crate::startup::globals_retired::ui_client_channel_id.get().cast::<u64>(),c"nvim_ui_try_resize".as_ptr().cast(),ApiArray{size:2,capacity:2,items:args.as_mut_ptr()});}*crate::ui_client::retired::tui_width.get().cast::<i32>()=width;*crate::ui_client::retired::tui_height.get().cast::<i32>()=height;});
+export!(reovim_ui_client_stop,()->(),{reovim_base::editor_globals::set_ui_client_attached(false);if !crate::tui::reovim_tui_is_stopped(*crate::ui_client::retired::tui.get().cast::<*mut core::ffi::c_void>()){crate::tui::reovim_tui_stop(*crate::ui_client::retired::tui.get().cast::<*mut core::ffi::c_void>());}});
+export!(reovim_ui_client_set_size,(width:i32,height:i32)->(),{if reovim_base::editor_globals::ui_client_attached(){let mut args=[integer(i64::from(width)),integer(i64::from(height))];crate::event::rpc_channel::reovim_rpc_channel_rpc_send_event(*crate::startup::globals_retired::ui_client_channel_id.get().cast::<u64>(),c"nvim_ui_try_resize".as_ptr().cast(),ApiArray{size:2,capacity:2,items:args.as_mut_ptr()});}*crate::ui_client::retired::tui_width.get().cast::<i32>()=width;*crate::ui_client::retired::tui_height.get().cast::<i32>()=height;});
 internal!(reovim_ui_client_get_redraw_handler,(name:*const u8,length:usize,error:*mut ApiError)->Handler,{let _=error;let hash=retired::ui_client_handler_hash(name,length);if hash<0{Handler{name:ptr::null(),function:None}}else{*(crate::ui_client::retired::EVENT_HANDLERS.0.as_ptr()).add(hash as usize)}});
 internal!(reovim_handle_ui_client_redraw,(channel:u64,args:ApiArray,arena:*mut crate::allocation::Arena,error:*mut ApiError)->ApiObject,{let _=(channel,args,arena);crate::api::incoming::reovim_api_indirect_reovim_ui_client_request_error(error);ApiObject{kind:0,data:ApiData{integer:0}}});
 export!(reovim_ui_client_dict2hlattrs,(d:ApiDict,rgb:bool)->HlAttrs,{attributes(d,rgb)});

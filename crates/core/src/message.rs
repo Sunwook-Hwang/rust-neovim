@@ -572,13 +572,13 @@ unsafe fn verbose_enter() {
         if **host::verbose_file() != 0 {
             *host::silent() += 1;
         }
-        if !*host::skip_verbose() {
+        if !reovim_base::editor_globals::msg_ext_skip_verbose() {
             if *host::kind() != *host::verbose_kind() {
                 *host::previous_verbose_kind() = *host::kind();
             }
             set_kind(c"verbose".as_ptr().cast());
         }
-        *host::skip_verbose() = false;
+        reovim_base::editor_globals::set_msg_ext_skip_verbose(false);
     }
 }
 unsafe fn verbose_leave() {
@@ -1085,7 +1085,10 @@ unsafe fn deliver(text: *const u8, length: isize, highlight: i32, history: bool)
         }
         let overflow =
             !*host::ui_ext().add(4) && *host::scrolled() > i32::from(*host::command_height() == 0);
-        if overflow && !*host::scrolled_ignore() && !(*text == b'\r' && *text.add(1) == 0) {
+        if overflow
+            && !reovim_base::editor_globals::msg_scrolled_ign()
+            && !(*text == b'\r' && *text.add(1) == 0)
+        {
             *host::wait_return() = true;
         }
         reovim_base::editor_globals::set_msg_didany(true);
@@ -1147,7 +1150,7 @@ unsafe fn redirecting() -> bool {
         !(*host::redirect_file()).is_null()
             || **host::verbose_file() != 0
             || reovim_base::editor_globals::redir_reg() != 0
-            || *host::redirect_variable()
+            || (reovim_base::editor_globals::redir_vname() != 0)
             || !(*host::capture()).is_null()
     }
 }
@@ -1176,7 +1179,7 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
                         1,
                         1,
                     );
-                } else if *host::redirect_variable() {
+                } else if reovim_base::editor_globals::redir_vname() != 0 {
                     crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(
                         c" ".as_ptr().cast(),
                         -1,
@@ -1206,13 +1209,13 @@ unsafe fn redirect(text: *const u8, maximum: isize) {
                 1,
             );
         }
-        if *host::redirect_variable() {
+        if reovim_base::editor_globals::redir_vname() != 0 {
             crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_redir_str(cursor, maximum as i32);
         }
         while *cursor != 0 && (maximum < 0 || (cursor.offset_from(text) as i32 as isize) < maximum)
         {
             if reovim_base::editor_globals::redir_reg() == 0
-                && !*host::redirect_variable()
+                && !(reovim_base::editor_globals::redir_vname() != 0)
                 && (*host::capture()).is_null()
                 && !(*host::redirect_file()).is_null()
             {
@@ -1402,7 +1405,7 @@ unsafe fn validate_grid() {
                 i64::from((*g).cols),
                 i64::from((*g).rows),
             );
-            *host::scrolled_flushed() = *host::scrolled();
+            reovim_base::editor_globals::set_msg_scrolled_at_flush(*host::scrolled());
             (*g).mouse_enabled = false;
             (*host::view()).target = g;
         } else if !allocate && !(*g).chars.is_null() {
@@ -1500,11 +1503,13 @@ unsafe fn scroll_flush() {
             (*g).throttled = false;
             let position_delta = *host::position_flushed() - *host::position();
             debug_assert!(position_delta >= 0);
-            let delta = (*host::scrolled() - *host::scrolled_flushed()).min((*g).rows);
+            let delta = (*host::scrolled() - reovim_base::editor_globals::msg_scrolled_at_flush())
+                .min((*g).rows);
             if position_delta > 0 {
                 position_event(*host::position(), true);
             }
-            let scroll = delta - position_delta - *host::scroll_discount();
+            let scroll =
+                delta - position_delta - reovim_base::editor_globals::msg_grid_scroll_discount();
             debug_assert!(scroll >= 0);
             if scroll > 0 && *host::position() == 0 {
                 crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_scroll(
@@ -1533,8 +1538,8 @@ unsafe fn scroll_flush() {
                 *(*g).dirty_col.add(row as usize) = 0;
             }
         }
-        *host::scrolled_flushed() = *host::scrolled();
-        *host::scroll_discount() = 0;
+        reovim_base::editor_globals::set_msg_scrolled_at_flush(*host::scrolled());
+        reovim_base::editor_globals::set_msg_grid_scroll_discount(0);
         *host::position_flushed() = *host::position();
     }
 }
@@ -1559,8 +1564,8 @@ unsafe fn reset_scroll() {
             }
         }
         *host::scrolled() = 0;
-        *host::scrolled_flushed() = 0;
-        *host::scroll_discount() = 0;
+        reovim_base::editor_globals::set_msg_scrolled_at_flush(0);
+        reovim_base::editor_globals::set_msg_grid_scroll_discount(0);
     }
 }
 export!(reovim_ui_ext_msg_set_pos,(row:i32,scrolled:bool)->(), {position_event(row,scrolled)});
@@ -2103,8 +2108,12 @@ unsafe fn more_prompt(typed: i32) -> bool {
                     }
                     while scroll > 0 && !last.is_null() {
                         if throttle() && !(*host::message_grid()).throttled {
-                            *host::scrolled_flushed() -= 1;
-                            *host::scroll_discount() += 1;
+                            reovim_base::editor_globals::set_msg_scrolled_at_flush(
+                                reovim_base::editor_globals::msg_scrolled_at_flush() - 1,
+                            );
+                            reovim_base::editor_globals::set_msg_grid_scroll_discount(
+                                reovim_base::editor_globals::msg_grid_scroll_discount() + 1,
+                            );
                         }
                         scroll_up(true, false);
                         increment_scrolled();

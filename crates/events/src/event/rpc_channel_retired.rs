@@ -46,13 +46,6 @@ pub(crate) fn resize_events_ptr() -> *mut *mut q::Queue {
     resize_events.get().cast()
 }
 #[inline(always)]
-pub(crate) fn ui_attached() -> *const bool {
-    crate::startup::globals_retired::ui_client_attached
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn ui_channel() -> *const u64 {
     crate::startup::globals_retired::ui_client_channel_id
         .get()

@@ -39,10 +39,7 @@ pub struct ColorName {
 }
 pub const COLORS_COUNT: usize = 708;
 pub(crate) use host::*;
-pub use host::{
-    colors, inactive_attributes, include_default, include_link, include_none, normal_bg,
-    user_attributes,
-};
+pub use host::{colors, inactive_attributes, include_default, normal_bg, user_attributes};
 pub(crate) mod host {
     pub use super::retired::host_fns::*;
     use super::*;
@@ -69,22 +66,8 @@ pub(crate) mod host {
         (&raw const retired::color_name_table).cast::<ColorName>()
     }
     #[inline(always)]
-    pub fn include_none() -> *const i32 {
-        crate::startup::globals_retired::include_none
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub fn include_default() -> *const i32 {
         crate::startup::globals_retired::include_default
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
-    pub fn include_link() -> *const i32 {
-        crate::startup::globals_retired::include_link
             .get()
             .cast_const()
             .cast()
@@ -553,9 +536,9 @@ pub unsafe extern "C" fn reovim_get_highlight_name_ext(
             count,
             skip_cleared,
             group_cleared,
-            *host::include_none(),
+            reovim_base::editor_globals::include_none(),
             *host::include_default(),
-            *host::include_link(),
+            reovim_base::editor_globals::include_link(),
         ) {
             HighlightCompletionEntry::Group(i) => (*group(i)).name,
             HighlightCompletionEntry::Cleared => c"".as_ptr().cast(),
@@ -1606,7 +1589,7 @@ pub unsafe extern "C" fn reovim_set_context_in_highlight_cmd(completion: *mut u8
             host::expand_highlight()
         };
         *pattern = arg.add(ctx.pattern_offset);
-        *host::include_link().cast_mut() = ctx.include_link;
+        reovim_base::editor_globals::set_include_link(ctx.include_link);
         *host::include_default().cast_mut() = i32::from(ctx.include_default);
         if ctx.list_highlights {
             list_highlight();

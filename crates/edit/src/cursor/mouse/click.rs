@@ -183,10 +183,6 @@ pub unsafe extern "C" fn reovim_do_mouse(
         let dragging = crate::startup::globals_retired::mouse_dragging
             .get()
             .cast::<i32>();
-        let past_bottom = crate::startup::globals_retired::mouse_past_bottom
-            .get()
-            .cast_const()
-            .cast::<bool>();
         let past_eol = crate::startup::globals_retired::mouse_past_eol
             .get()
             .cast_const()
@@ -656,7 +652,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
             }
             let mut reg = ptr::null_mut();
             if register::reovim_yank_register_mline(regname, &mut reg) {
-                if *past_bottom {
+                if reovim_base::editor_globals::mouse_past_bottom() {
                     dir = 1;
                 }
             } else if *past_eol {

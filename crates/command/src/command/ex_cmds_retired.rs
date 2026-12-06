@@ -694,19 +694,6 @@ pub(crate) mod file_edit_native {
             .cast::<i64>()
     }
     #[inline]
-    pub(crate) fn keep_help() -> *const bool {
-        crate::startup::globals_retired::keep_help_flag
-            .get()
-            .cast_const()
-            .cast::<bool>()
-    }
-    #[inline]
-    pub(crate) fn message_scrolled_ignore() -> *mut bool {
-        crate::startup::globals_retired::msg_scrolled_ign
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn command_window_buffer() -> *const *mut c_void {
         crate::startup::globals_retired::cmdwin_buf
             .get()

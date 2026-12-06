@@ -119,6 +119,26 @@ static POSTPONED_SPLIT_TAB: AtomicI32 = AtomicI32::new(0);
 static REDIR_REG: AtomicI32 = AtomicI32::new(0);
 static VISUAL_SELECT_EXCLU_ADJ: AtomicI32 = AtomicI32::new(0);
 static VISUAL_SELECT_REG: AtomicI32 = AtomicI32::new(0);
+static EDIT_SUBMODE_HIGHL: AtomicI32 = AtomicI32::new(0);
+static INCLUDE_LINK: AtomicI32 = AtomicI32::new(0);
+static INCLUDE_NONE: AtomicI32 = AtomicI32::new(0);
+static KEEP_HELP_FLAG: AtomicBool = AtomicBool::new(false);
+static MAPTICK: AtomicI32 = AtomicI32::new(0);
+static MOUSE_PAST_BOTTOM: AtomicBool = AtomicBool::new(false);
+static MSG_EXT_SKIP_VERBOSE: AtomicBool = AtomicBool::new(false);
+static MSG_GRID_SCROLL_DISCOUNT: AtomicI32 = AtomicI32::new(0);
+static MSG_SCROLLED_AT_FLUSH: AtomicI32 = AtomicI32::new(0);
+static MSG_SCROLLED_IGN: AtomicBool = AtomicBool::new(false);
+static NEED_RETHROW: AtomicBool = AtomicBool::new(false);
+static PENDING_EXMODE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static REDIR_VNAME: AtomicI32 = AtomicI32::new(0);
+static REDO_VISUAL_BUSY: AtomicI32 = AtomicI32::new(0);
+static RESIZING_SCREEN: AtomicBool = AtomicBool::new(false);
+static SEARCHCMDLEN: AtomicI32 = AtomicI32::new(0);
+static SKIP_WIN_FIX_SCROLL: AtomicBool = AtomicBool::new(false);
+static TYPEBUF_WAS_EMPTY: AtomicI32 = AtomicI32::new(0);
+static U_SYNC_ONCE: AtomicI32 = AtomicI32::new(0);
+static UI_CLIENT_ATTACHED: AtomicBool = AtomicBool::new(false);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -1512,6 +1532,246 @@ pub fn set_visual_select_reg(value: i32) {
     VISUAL_SELECT_REG.store(value, Ordering::Relaxed);
 }
 
+/// Highlight attribute for Insert-mode submode (`edit_submode_highl`).
+#[inline]
+pub fn edit_submode_highl() -> i32 {
+    EDIT_SUBMODE_HIGHL.load(Ordering::Relaxed)
+}
+
+/// Set `edit_submode_highl`.
+#[inline]
+pub fn set_edit_submode_highl(value: i32) {
+    EDIT_SUBMODE_HIGHL.store(value, Ordering::Relaxed);
+}
+
+/// Include-link highlight flag (`include_link`).
+#[inline]
+pub fn include_link() -> i32 {
+    INCLUDE_LINK.load(Ordering::Relaxed)
+}
+
+/// Set `include_link`.
+#[inline]
+pub fn set_include_link(value: i32) {
+    INCLUDE_LINK.store(value, Ordering::Relaxed);
+}
+
+/// Include-none highlight flag (`include_none`).
+#[inline]
+pub fn include_none() -> i32 {
+    INCLUDE_NONE.load(Ordering::Relaxed)
+}
+
+/// Set `include_none`.
+#[inline]
+pub fn set_include_none(value: i32) {
+    INCLUDE_NONE.store(value, Ordering::Relaxed);
+}
+
+/// Whether to keep `bt=help` flag when loading a buffer (`keep_help_flag`).
+#[inline]
+pub fn keep_help_flag() -> bool {
+    KEEP_HELP_FLAG.load(Ordering::Relaxed)
+}
+
+/// Set `keep_help_flag`.
+#[inline]
+pub fn set_keep_help_flag(value: bool) {
+    KEEP_HELP_FLAG.store(value, Ordering::Relaxed);
+}
+
+/// Mapping tick counter (`maptick`).
+#[inline]
+pub fn maptick() -> i32 {
+    MAPTICK.load(Ordering::Relaxed)
+}
+
+/// Set `maptick`.
+#[inline]
+pub fn set_maptick(value: i32) {
+    MAPTICK.store(value, Ordering::Relaxed);
+}
+
+/// Whether mouse click was past the bottom line (`mouse_past_bottom`).
+#[inline]
+pub fn mouse_past_bottom() -> bool {
+    MOUSE_PAST_BOTTOM.load(Ordering::Relaxed)
+}
+
+/// Set `mouse_past_bottom`.
+#[inline]
+pub fn set_mouse_past_bottom(value: bool) {
+    MOUSE_PAST_BOTTOM.store(value, Ordering::Relaxed);
+}
+
+/// Whether ext_messages skips verbose output (`msg_ext_skip_verbose`).
+#[inline]
+pub fn msg_ext_skip_verbose() -> bool {
+    MSG_EXT_SKIP_VERBOSE.load(Ordering::Relaxed)
+}
+
+/// Set `msg_ext_skip_verbose`.
+#[inline]
+pub fn set_msg_ext_skip_verbose(value: bool) {
+    MSG_EXT_SKIP_VERBOSE.store(value, Ordering::Relaxed);
+}
+
+/// Message grid scroll discount (`msg_grid_scroll_discount`).
+#[inline]
+pub fn msg_grid_scroll_discount() -> i32 {
+    MSG_GRID_SCROLL_DISCOUNT.load(Ordering::Relaxed)
+}
+
+/// Set `msg_grid_scroll_discount`.
+#[inline]
+pub fn set_msg_grid_scroll_discount(value: i32) {
+    MSG_GRID_SCROLL_DISCOUNT.store(value, Ordering::Relaxed);
+}
+
+/// `msg_scrolled` value recorded at last flush (`msg_scrolled_at_flush`).
+#[inline]
+pub fn msg_scrolled_at_flush() -> i32 {
+    MSG_SCROLLED_AT_FLUSH.load(Ordering::Relaxed)
+}
+
+/// Set `msg_scrolled_at_flush`.
+#[inline]
+pub fn set_msg_scrolled_at_flush(value: i32) {
+    MSG_SCROLLED_AT_FLUSH.store(value, Ordering::Relaxed);
+}
+
+/// Whether to ignore `msg_scrolled` (`msg_scrolled_ign`).
+#[inline]
+pub fn msg_scrolled_ign() -> bool {
+    MSG_SCROLLED_IGN.load(Ordering::Relaxed)
+}
+
+/// Set `msg_scrolled_ign`.
+#[inline]
+pub fn set_msg_scrolled_ign(value: bool) {
+    MSG_SCROLLED_IGN.store(value, Ordering::Relaxed);
+}
+
+/// Whether a pending exception needs to be rethrown (`need_rethrow`).
+#[inline]
+pub fn need_rethrow() -> bool {
+    NEED_RETHROW.load(Ordering::Relaxed)
+}
+
+/// Set `need_rethrow`.
+#[inline]
+pub fn set_need_rethrow(value: bool) {
+    NEED_RETHROW.store(value, Ordering::Relaxed);
+}
+
+/// Whether Ex mode activation is pending (`pending_exmode_active`).
+#[inline]
+pub fn pending_exmode_active() -> bool {
+    PENDING_EXMODE_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Set `pending_exmode_active`.
+#[inline]
+pub fn set_pending_exmode_active(value: bool) {
+    PENDING_EXMODE_ACTIVE.store(value, Ordering::Relaxed);
+}
+
+/// Whether `:redir` is redirecting to a variable (`redir_vname`).
+#[inline]
+pub fn redir_vname() -> i32 {
+    REDIR_VNAME.load(Ordering::Relaxed)
+}
+
+/// Set `redir_vname`.
+#[inline]
+pub fn set_redir_vname(value: i32) {
+    REDIR_VNAME.store(value, Ordering::Relaxed);
+}
+
+/// Whether redoing a Visual-mode command (`redo_VIsual_busy`).
+#[inline]
+pub fn redo_visual_busy() -> i32 {
+    REDO_VISUAL_BUSY.load(Ordering::Relaxed)
+}
+
+/// Set `redo_VIsual_busy`.
+#[inline]
+pub fn set_redo_visual_busy(value: i32) {
+    REDO_VISUAL_BUSY.store(value, Ordering::Relaxed);
+}
+
+/// Whether screen resize is currently in progress (`resizing_screen`).
+#[inline]
+pub fn resizing_screen() -> bool {
+    RESIZING_SCREEN.load(Ordering::Relaxed)
+}
+
+/// Set `resizing_screen`.
+#[inline]
+pub fn set_resizing_screen(value: bool) {
+    RESIZING_SCREEN.store(value, Ordering::Relaxed);
+}
+
+/// Length of the last search command (`searchcmdlen`).
+#[inline]
+pub fn searchcmdlen() -> i32 {
+    SEARCHCMDLEN.load(Ordering::Relaxed)
+}
+
+/// Set `searchcmdlen`.
+#[inline]
+pub fn set_searchcmdlen(value: i32) {
+    SEARCHCMDLEN.store(value, Ordering::Relaxed);
+}
+
+/// Whether to skip `win_fix_scroll` (`skip_win_fix_scroll`).
+#[inline]
+pub fn skip_win_fix_scroll() -> bool {
+    SKIP_WIN_FIX_SCROLL.load(Ordering::Relaxed)
+}
+
+/// Set `skip_win_fix_scroll`.
+#[inline]
+pub fn set_skip_win_fix_scroll(value: bool) {
+    SKIP_WIN_FIX_SCROLL.store(value, Ordering::Relaxed);
+}
+
+/// Whether typebuf was empty before reading (`typebuf_was_empty`).
+#[inline]
+pub fn typebuf_was_empty() -> i32 {
+    TYPEBUF_WAS_EMPTY.load(Ordering::Relaxed)
+}
+
+/// Set `typebuf_was_empty`.
+#[inline]
+pub fn set_typebuf_was_empty(value: i32) {
+    TYPEBUF_WAS_EMPTY.store(value, Ordering::Relaxed);
+}
+
+/// One-shot undo sync state (`u_sync_once`).
+#[inline]
+pub fn u_sync_once() -> i32 {
+    U_SYNC_ONCE.load(Ordering::Relaxed)
+}
+
+/// Set `u_sync_once`.
+#[inline]
+pub fn set_u_sync_once(value: i32) {
+    U_SYNC_ONCE.store(value, Ordering::Relaxed);
+}
+
+/// Whether a UI client is attached (`ui_client_attached`).
+#[inline]
+pub fn ui_client_attached() -> bool {
+    UI_CLIENT_ATTACHED.load(Ordering::Relaxed)
+}
+
+/// Set `ui_client_attached`.
+#[inline]
+pub fn set_ui_client_attached(value: bool) {
+    UI_CLIENT_ATTACHED.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2007,5 +2267,88 @@ mod tests {
         set_visual_select_reg(b'"' as i32);
         assert_eq!(visual_select_reg(), b'"' as i32);
         set_visual_select_reg(0);
+    }
+
+    #[test]
+    fn pillar_a10_scalar_globals_roundtrip() {
+        set_edit_submode_highl(5);
+        assert_eq!(edit_submode_highl(), 5);
+        set_edit_submode_highl(0);
+
+        set_include_link(1);
+        assert_eq!(include_link(), 1);
+        set_include_link(0);
+
+        set_include_none(1);
+        assert_eq!(include_none(), 1);
+        set_include_none(0);
+
+        set_keep_help_flag(true);
+        assert!(keep_help_flag());
+        set_keep_help_flag(false);
+
+        set_maptick(42);
+        assert_eq!(maptick(), 42);
+        set_maptick(0);
+
+        set_mouse_past_bottom(true);
+        assert!(mouse_past_bottom());
+        set_mouse_past_bottom(false);
+
+        set_msg_ext_skip_verbose(true);
+        assert!(msg_ext_skip_verbose());
+        set_msg_ext_skip_verbose(false);
+
+        set_msg_grid_scroll_discount(3);
+        assert_eq!(msg_grid_scroll_discount(), 3);
+        set_msg_grid_scroll_discount(0);
+
+        set_msg_scrolled_at_flush(2);
+        assert_eq!(msg_scrolled_at_flush(), 2);
+        set_msg_scrolled_at_flush(0);
+
+        set_msg_scrolled_ign(true);
+        assert!(msg_scrolled_ign());
+        set_msg_scrolled_ign(false);
+
+        set_need_rethrow(true);
+        assert!(need_rethrow());
+        set_need_rethrow(false);
+
+        set_pending_exmode_active(true);
+        assert!(pending_exmode_active());
+        set_pending_exmode_active(false);
+
+        set_redir_vname(1);
+        assert_eq!(redir_vname(), 1);
+        set_redir_vname(0);
+
+        set_redo_visual_busy(1);
+        assert_eq!(redo_visual_busy(), 1);
+        set_redo_visual_busy(0);
+
+        set_resizing_screen(true);
+        assert!(resizing_screen());
+        set_resizing_screen(false);
+
+        set_searchcmdlen(7);
+        assert_eq!(searchcmdlen(), 7);
+        set_searchcmdlen(0);
+
+        set_skip_win_fix_scroll(true);
+        assert!(skip_win_fix_scroll());
+        set_skip_win_fix_scroll(false);
+
+        set_typebuf_was_empty(1);
+        assert_eq!(typebuf_was_empty(), 1);
+        set_typebuf_was_empty(0);
+
+        set_u_sync_once(2);
+        assert_eq!(u_sync_once(), 2);
+        set_u_sync_once(0);
+
+        set_ui_client_attached(true);
+        assert!(ui_client_attached());
+        set_ui_client_attached(false);
     }
 }

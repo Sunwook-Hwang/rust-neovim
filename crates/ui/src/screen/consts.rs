@@ -163,10 +163,6 @@ pub(crate) const COMMAND_ROW: *const i32 = crate::startup::globals_retired::cmdl
     .cast();
 /// `&msg_grid_invalid`
 pub(crate) const MESSAGE_GRID_INVALID: *mut bool = crate::screen::retired::msg_grid_invalid.get();
-/// `&resizing_screen`
-pub(crate) const RESIZING_SCREEN: *mut bool = crate::startup::globals_retired::resizing_screen
-    .get()
-    .cast();
 /// `&resizing_autocmd`
 pub(crate) const RESIZING_AUTOCMD: *mut bool = crate::screen::retired::resizing_autocmd.get();
 /// `&p_ch`
@@ -191,16 +187,6 @@ pub(crate) const MESSAGE_DID_SCROLL: *mut bool =
 /// `&msg_scrolled`
 pub(crate) const MESSAGE_SCROLLED: *mut i32 =
     crate::startup::globals_retired::msg_scrolled.get().cast();
-/// `&msg_scrolled_at_flush`
-pub(crate) const MESSAGE_SCROLLED_FLUSH: *mut i32 =
-    crate::startup::globals_retired::msg_scrolled_at_flush
-        .get()
-        .cast();
-/// `&msg_grid_scroll_discount`
-pub(crate) const MESSAGE_DISCOUNT: *mut i32 =
-    crate::startup::globals_retired::msg_grid_scroll_discount
-        .get()
-        .cast();
 /// `&need_wait_return`
 pub(crate) const NEED_WAIT_RETURN: *mut bool = crate::startup::globals_retired::need_wait_return
     .get()
@@ -247,12 +233,6 @@ pub(crate) const EDIT_SUBMODE_PRE: *const *mut u8 =
 /// `&edit_submode_extra`
 pub(crate) const EDIT_SUBMODE_EXTRA: *const *mut u8 =
     crate::startup::globals_retired::edit_submode_extra
-        .get()
-        .cast_const()
-        .cast();
-/// `&edit_submode_highl`
-pub(crate) const EDIT_SUBMODE_HIGHLIGHT: *const i32 =
-    crate::startup::globals_retired::edit_submode_highl
         .get()
         .cast_const()
         .cast();

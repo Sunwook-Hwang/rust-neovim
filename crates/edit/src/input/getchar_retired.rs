@@ -259,12 +259,6 @@ pub mod buffer_hf {
             .cast::<bool>()
     }
     #[inline(always)]
-    pub(crate) fn redo_visual_busy() -> *mut bool {
-        crate::startup::globals_retired::redo_VIsual_busy
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn type_buffer() -> *mut TypeBuffer {
         crate::startup::globals_retired::typebuf
             .get()
@@ -330,10 +324,6 @@ pub mod buffer_hf {
     #[inline(always)]
     pub(crate) fn recording_state() -> *mut RecordingState {
         reovim_recording_state.get()
-    }
-    #[inline(always)]
-    pub(crate) fn mapping_tick() -> *mut i32 {
-        crate::startup::globals_retired::maptick.get().cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn script_count() -> *mut i32 {

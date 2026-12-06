@@ -45,9 +45,6 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
     unsafe {
         let st = super::retired::reovim_mouse_jump_state.get();
         let drag_window = super::retired::dragwin.get();
-        let past_bottom = crate::startup::globals_retired::mouse_past_bottom
-            .get()
-            .cast::<bool>();
         let past_eol = crate::startup::globals_retired::mouse_past_eol
             .get()
             .cast::<bool>();
@@ -68,7 +65,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
             reovim_base::editor_globals::mouse_grid(),
         );
         let keep = flags & 1 != 0;
-        *past_bottom = false;
+        reovim_base::editor_globals::set_mouse_past_bottom(false);
         *past_eol = false;
         if flags & 0x20 != 0 {
             if !(*drag_window).is_null() && (*st).dragged == 0 {
@@ -450,7 +447,7 @@ pub unsafe extern "C" fn reovim_jump_to_mouse(
         check_grid(&mut screen_col, &mut fold_flags);
         let w = *crate::value::window::host::current_win();
         if compose(w, &mut row, &mut col, &mut (*position(w)).line) {
-            *past_bottom = true;
+            reovim_base::editor_globals::set_mouse_past_bottom(true);
         }
         if flags & 2 != 0 && !*crate::value::window::host::visual_active() {
             *crate::value::window::host::visual() = old_cursor;

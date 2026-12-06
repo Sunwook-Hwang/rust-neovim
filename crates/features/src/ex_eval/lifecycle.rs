@@ -238,7 +238,7 @@ pub unsafe extern "C-unwind" fn reovim_discard_current_exception() {
             reovim_discard_exception((*exc::current()).cast(), false);
         }
         *exc::thrown() = false;
-        *exc::rethrow() = false;
+        reovim_base::editor_globals::set_need_rethrow(false);
     }
 }
 unsafe fn throwpoint(ex: *mut Exception) {
@@ -305,7 +305,7 @@ pub unsafe extern "C-unwind" fn reovim_do_errthrow(stack: *mut c_void, command: 
         } else if !stack.is_null() {
             (life::do_throw())(stack);
         } else {
-            *exc::rethrow() = true;
+            reovim_base::editor_globals::set_need_rethrow(true);
         }
         **exc::messages() = ptr::null_mut();
     }

@@ -119,11 +119,15 @@ pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
 /// Native globals and cleanup storage obey enter_cleanup; exception ownership transfers to cleanup.
 pub unsafe extern "C-unwind" fn reovim_enter_cleanup(cleanup: *mut Cleanup) {
     unsafe {
-        if *exc::errors() != 0 || *exc::interrupted() || *exc::thrown() || *exc::rethrow() {
+        if *exc::errors() != 0
+            || *exc::interrupted()
+            || *exc::thrown()
+            || reovim_base::editor_globals::need_rethrow()
+        {
             (*cleanup).pending = i32::from(*exc::errors() != 0)
                 | (i32::from(*exc::interrupted()) << 1)
-                | (i32::from(*exc::thrown() | *exc::rethrow()) << 2);
-            if *exc::thrown() || *exc::rethrow() {
+                | (i32::from(*exc::thrown() | reovim_base::editor_globals::need_rethrow()) << 2);
+            if *exc::thrown() || reovim_base::editor_globals::need_rethrow() {
                 (*cleanup).exception = (*exc::current()).cast();
                 *exc::current() = ptr::null_mut();
             } else {
@@ -133,7 +137,7 @@ pub unsafe extern "C-unwind" fn reovim_enter_cleanup(cleanup: *mut Cleanup) {
                     *exc::cause_abort() = false;
                 }
             }
-            *exc::rethrow() = false;
+            reovim_base::editor_globals::set_need_rethrow(false);
             *exc::thrown() = false;
             *exc::interrupted().cast_mut() = false;
             *exc::errors() = 0;
@@ -153,7 +157,7 @@ pub unsafe extern "C-unwind" fn reovim_leave_cleanup(cleanup: *mut Cleanup) {
         if pending == 0 {
             return;
         }
-        if reovim_aborting() || *exc::rethrow() {
+        if reovim_aborting() || reovim_base::editor_globals::need_rethrow() {
             if pending & 4 != 0 {
                 reovim_discard_exception((*cleanup).exception, false);
             } else {
@@ -176,7 +180,7 @@ pub unsafe extern "C-unwind" fn reovim_leave_cleanup(cleanup: *mut Cleanup) {
                 *exc::interrupted().cast_mut() = true;
             }
             if pending & 4 != 0 {
-                *exc::rethrow() = true;
+                reovim_base::editor_globals::set_need_rethrow(true);
             }
             reovim_report_resume_pending(
                 pending,

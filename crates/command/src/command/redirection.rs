@@ -78,11 +78,6 @@ fn file() -> *mut *mut c_void {
         .get()
         .cast::<*mut c_void>()
 }
-fn variable() -> *mut bool {
-    crate::startup::globals_retired::redir_vname
-        .get()
-        .cast::<bool>()
-}
 fn off() -> *mut bool {
     crate::startup::globals_retired::redir_off
         .get()
@@ -129,9 +124,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_close_redirection() {
             *file() = ptr::null_mut();
         }
         reovim_base::editor_globals::set_redir_reg(0);
-        if *variable() {
+        if reovim_base::editor_globals::redir_vname() != 0 {
             super::ex_docmd_retired::var_redir_stop();
-            *variable() = false;
+            reovim_base::editor_globals::set_redir_vname(0);
         }
     }
 }
@@ -202,7 +197,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
             } => {
                 reovim_cmd_close_redirection();
                 if super::ex_docmd_retired::var_redir_start(arg.add(name_offset), append) == 1 {
-                    *variable() = true;
+                    reovim_base::editor_globals::set_redir_vname(1);
                 }
             }
             RedirTarget::Invalid => {
@@ -212,7 +207,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg) {
                 );
             }
         }
-        if !(*file()).is_null() || reovim_base::editor_globals::redir_reg() != 0 || *variable() {
+        if !(*file()).is_null()
+            || reovim_base::editor_globals::redir_reg() != 0
+            || reovim_base::editor_globals::redir_vname() != 0
+        {
             *off() = false;
         }
     }

@@ -91,10 +91,6 @@ pub(crate) const fn autocmd_match_ptr() -> *mut *mut u8 {
 pub(crate) const fn provider_call_nesting_ptr() -> *mut i32 {
     globals::provider_call_nesting.get().cast()
 }
-#[inline]
-pub(crate) const fn msg_ext_skip_verbose_ptr() -> *mut bool {
-    globals::msg_ext_skip_verbose.get().cast()
-}
 
 pub(crate) use crate::os_shell::argv::entry_shell_argv_to_str as shell_argv_to_str;
 pub(crate) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;

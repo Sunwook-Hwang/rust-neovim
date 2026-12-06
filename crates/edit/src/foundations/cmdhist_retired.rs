@@ -21,7 +21,7 @@ const IOSIZE: usize = 1024 + 1;
 const HIST_COUNT: usize = 5;
 
 use crate::startup::globals_retired::{
-    Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, got_int, maptick, p_hi,
+    Columns, IObuff, cmdmod, e_trailing_arg, e_val_too_large, got_int, p_hi,
 };
 
 /// `static histentry_T *(history[HIST_COUNT])` of the retired `cmdhist.c`.
@@ -122,10 +122,6 @@ pub mod input_hf {
     #[inline(always)]
     pub(crate) fn last_mapping_tick() -> *mut i32 {
         last_maptick.get()
-    }
-    #[inline(always)]
-    pub(crate) fn mapping_tick() -> *const i32 {
-        maptick.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn command_flags() -> *const i32 {

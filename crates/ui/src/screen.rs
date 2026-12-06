@@ -1290,10 +1290,10 @@ screen_export!(reovim_screenclear, () -> (), h, { clear_screen(h); });
 pub(crate) use reovim_screenclear as clear;
 
 screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
-    if reovim_base::editor_globals::updating_screen() || *RESIZING_SCREEN || reovim_cmdline_number_prompt(crate::message::host::command_mode()) { return; }
+    if reovim_base::editor_globals::updating_screen() || reovim_base::editor_globals::resizing_screen() || reovim_cmdline_number_prompt(crate::message::host::command_mode()) { return; }
     if width < 0 || height < 0 { return; }
     if *h.state() == 0x2001 || *h.state() == 0x4000 { *h.state().cast_mut() = 0x4000; return; }
-    *RESIZING_SCREEN = true;
+    reovim_base::editor_globals::set_resizing_screen(true);
     *h.rows().cast_mut() = height; *h.columns().cast_mut() = width;
     check_size(crate::value::window::reovim_min_rows_for_all_tabpages(),MIN_COLUMNS,h);
     if !*crate::ui::ui_hf::extensions().add(4) {
@@ -1350,7 +1350,7 @@ screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
         }
         crate::ui::reovim_ui_flush();
     }
-    *RESIZING_SCREEN = false;
+    reovim_base::editor_globals::set_resizing_screen(false);
 });
 
 screen_export!(reovim_update_screen, () -> i32, h, {
@@ -1363,7 +1363,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
     *h.must_redraw() = 0; reovim_base::editor_globals::set_updating_screen(true);
     *DISPLAY_TICK = (*DISPLAY_TICK).wrapping_add(1);
     if crate::grid::controller::abi::reovim_grid_schar_cache_clear_if_full() { kind = kind.max(50); }
-    if *MESSAGE_DID_SCROLL { *MESSAGE_DID_SCROLL = false; *MESSAGE_SCROLLED_FLUSH = 0; }
+    if *MESSAGE_DID_SCROLL { *MESSAGE_DID_SCROLL = false; reovim_base::editor_globals::set_msg_scrolled_at_flush(0); }
     if kind >= 50 || !(*h.default_grid()).valid { crate::compositor::reovim_ui_comp_set_screen_valid(false); }
     if *MESSAGE_SCROLLED != 0 || *MESSAGE_GRID_INVALID {
         reovim_base::editor_globals::set_clear_cmdline(true);
@@ -1396,7 +1396,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
         crate::message::reovim_msg_grid_set_pos(*h.rows() - *COMMAND_HEIGHT as i32, false);
         *MESSAGE_GRID_INVALID = false;
         if invalidated { crate::compositor::reovim_ui_comp_set_screen_valid(true); }
-        *MESSAGE_SCROLLED = 0; *MESSAGE_SCROLLED_FLUSH = 0; *MESSAGE_DISCOUNT = 0; *NEED_WAIT_RETURN = false;
+        *MESSAGE_SCROLLED = 0; reovim_base::editor_globals::set_msg_scrolled_at_flush(0); reovim_base::editor_globals::set_msg_grid_scroll_discount(0); *NEED_WAIT_RETURN = false;
     }
     crate::value::window::reovim_win_ui_flush(true); crate::completion::reovim_compute_cmdrow();
     let mut highlights_changed = false;
@@ -1564,7 +1564,7 @@ screen_export!(reovim_showmode, () -> i32, h, {
                     }
                     if !(*EDIT_SUBMODE_EXTRA).is_null() {
                         crate::message::reovim_msg_puts_hl(c" ".as_ptr().cast(), highlight, false);
-                        let extra_highlight = if *EDIT_SUBMODE_HIGHLIGHT < HIGHLIGHT_COUNT { *EDIT_SUBMODE_HIGHLIGHT } else { highlight };
+                        let extra_highlight = if reovim_base::editor_globals::edit_submode_highl() < HIGHLIGHT_COUNT { reovim_base::editor_globals::edit_submode_highl() } else { highlight };
                         crate::message::reovim_msg_puts_hl(*EDIT_SUBMODE_EXTRA, extra_highlight, false);
                     }
                 }

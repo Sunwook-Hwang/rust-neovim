@@ -73,7 +73,7 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
             reovim_msg_putchar(i32::from(b'\r'));
         }
         *crate::message::host::scroll() = scroll;
-        *crate::message::host::scrolled_ignore() = true;
+        reovim_base::editor_globals::set_msg_scrolled_ign(true);
         if *text == 0 {
             reovim_msg_progress(
                 crate::message::host::io_buffer(),
@@ -88,7 +88,7 @@ pub(super) unsafe fn message(buf: *mut c_void, name: *const u8, text: *const u8)
             reovim_msg_outtrans(msg, 0, false);
         }
         reovim_msg_clr_eos();
-        *crate::message::host::scrolled_ignore() = false;
+        reovim_base::editor_globals::set_msg_scrolled_ign(false);
     }
 }
 

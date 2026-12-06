@@ -51,7 +51,7 @@ export!(reovim_free_global_msglist,()->(),{
 export!(reovim_exception_state_save,(state:*mut ExceptionState)->(),{
     (*state).current= *exc::current();
     (*state).thrown= *exc::thrown();
-    (*state).rethrow= *exc::rethrow();
+    (*state).rethrow= reovim_base::editor_globals::need_rethrow();
     (*state).try_level= *exc::try_level();
     (*state).errors= *exc::errors();
 });
@@ -59,12 +59,12 @@ export!(reovim_exception_state_restore,(state:*const ExceptionState)->(),{
     if *exc::thrown() {(exc::handle_throw())();}
     *exc::current()=(*state).current;
     *exc::thrown()=(*state).thrown;
-    *exc::rethrow()=(*state).rethrow;
+    reovim_base::editor_globals::set_need_rethrow((*state).rethrow);
     *exc::try_level()=(*state).try_level;
     *exc::errors()=(*state).errors;
 });
 export!(reovim_exception_state_clear,()->(),{
-    *exc::current()=ptr::null_mut();*exc::thrown()=false;*exc::rethrow()=false;*exc::try_level()=0;*exc::errors()=0;
+    *exc::current()=ptr::null_mut();*exc::thrown()=false;reovim_base::editor_globals::set_need_rethrow(false);*exc::try_level()=0;*exc::errors()=0;
 });
 unsafe fn stack_field<T>(stack: *mut c_void, index: usize) -> *mut T {
     unsafe {

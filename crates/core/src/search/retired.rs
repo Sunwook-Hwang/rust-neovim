@@ -419,10 +419,6 @@ pub fn match_endcol() -> *mut i32 {
     globals::search_match_endcol.get().cast()
 }
 #[inline(always)]
-pub fn command_len() -> *mut i32 {
-    globals::searchcmdlen.get().cast()
-}
-#[inline(always)]
 pub fn rows() -> *const i32 {
     globals::Rows.get().cast_const().cast()
 }

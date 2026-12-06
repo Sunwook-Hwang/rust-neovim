@@ -36,9 +36,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
             .cast::<i32>() += 1;
         if name == 61 {
             let saved = *cursor();
-            *crate::startup::globals_retired::u_sync_once
-                .get()
-                .cast::<i32>() = 2;
+            reovim_base::editor_globals::set_u_sync_once(2);
             name = register::reovim_get_expr_register();
             *cursor() = saved;
             crate::input::edit::text::check_cursor(
@@ -75,16 +73,10 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
         *crate::startup::globals_retired::no_u_sync
             .get()
             .cast::<i32>() -= 1;
-        if *crate::startup::globals_retired::u_sync_once
-            .get()
-            .cast::<i32>()
-            == 1
-        {
+        if reovim_base::editor_globals::u_sync_once() == 1 {
             *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
         }
-        *crate::startup::globals_retired::u_sync_once
-            .get()
-            .cast::<i32>() = 0;
+        reovim_base::editor_globals::set_u_sync_once(0);
         if redraw || buffer::reovim_stuff_empty() {
             super::ui::reovim_edit_unputchar();
         }

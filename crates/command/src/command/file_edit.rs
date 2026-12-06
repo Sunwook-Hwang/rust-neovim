@@ -413,7 +413,7 @@ pub unsafe fn reovim_do_ecmd(
             *super::display::disabled() += 1;
             redraw_inc = true;
             let buffer = *super::ranges::buffer();
-            if flags & 2 != 0 || *native::keep_help() {
+            if flags & 2 != 0 || reovim_base::editor_globals::keep_help_flag() {
                 super::ex_cmds_retired::prepare_help_buffer();
             } else if !super::ex_cmds_retired::bt_help(*super::ranges::buffer()) {
                 crate::value::window::frame::direct::set_buflisted(1);
@@ -606,11 +606,11 @@ pub unsafe fn reovim_do_ecmd(
                 }
                 crate::message::reovim_msg_start();
                 *normal_native::scroll() = saved;
-                *native::message_scrolled_ignore() = true;
+                reovim_base::editor_globals::set_msg_scrolled_ign(true);
                 if !super::ex_cmds_retired::shortmess(id(18)) {
                     super::ex_cmds_retired::fileinfo_unwind(0, 1, false);
                 }
-                *native::message_scrolled_ignore() = false;
+                reovim_base::editor_globals::set_msg_scrolled_ign(false);
             }
             *super::slot_offset::<i64>(*super::ranges::buffer(), native::offset(18)) =
                 crate::os_time::reovim_os_time() as i64;

@@ -1917,13 +1917,8 @@ pub(crate) mod parser_native {
     pub(crate) use super::check_cursor;
     pub(crate) use super::mark_get;
     pub(crate) const MARK_NUMBER_OFFSET: usize = 12;
-    pub(crate) use super::skip_regexp;
-    pub(crate) fn search_length() -> *mut i32 {
-        crate::startup::globals_retired::searchcmdlen
-            .get()
-            .cast::<i32>()
-    }
     pub(crate) use super::msg as message;
+    pub(crate) use super::skip_regexp;
 }
 
 pub(crate) mod editing_native {
@@ -1966,12 +1961,6 @@ pub(crate) mod editing_native {
             .get()
             .cast_const()
             .cast::<i32>()
-    }
-    #[inline]
-    pub(crate) fn pending_exmode() -> *mut bool {
-        crate::startup::globals_retired::pending_exmode_active
-            .get()
-            .cast::<bool>()
     }
     pub(crate) unsafe fn can_set_buffer(forceit: i32) -> bool {
         unsafe {

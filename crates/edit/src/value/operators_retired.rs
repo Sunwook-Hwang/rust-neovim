@@ -1652,12 +1652,6 @@ pub(crate) mod ops_hf {
             .cast::<i32>()
     }
     #[inline(always)]
-    pub(crate) fn redo_visual_busy() -> *mut bool {
-        crate::startup::globals_retired::redo_VIsual_busy
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn selection() -> *const *const u8 {
         crate::startup::globals_retired::p_sel
             .get()

@@ -387,7 +387,7 @@ export!(reovim_add_to_history, (kind:i32,string:*const u8,length:usize,in_mappin
     let number = input_hf::numbers().add(kind as usize);
     let table = *input_hf::history().add(kind as usize);
     if kind == 1 && in_mapping {
-        if *input_hf::mapping_tick() == *input_hf::last_mapping_tick() && *index >= 0 {
+        if reovim_base::editor_globals::maptick() == *input_hf::last_mapping_tick() && *index >= 0 {
             free_entry(table.add(*index as usize));
             *number -= 1;
             *index -= 1;
@@ -407,7 +407,7 @@ export!(reovim_add_to_history, (kind:i32,string:*const u8,length:usize,in_mappin
     *number += 1;
     (*entry).number = *number;
     filter_insert(kind, filter_key(kind, CStr::from_ptr((*entry).string.cast()).to_bytes(), separator));
-    if kind == 1 && in_mapping { *input_hf::last_mapping_tick() = *input_hf::mapping_tick(); }
+    if kind == 1 && in_mapping { *input_hf::last_mapping_tick() = reovim_base::editor_globals::maptick(); }
 });
 
 unsafe fn newest_number(kind: i32) -> i32 {
@@ -515,7 +515,7 @@ export!(reovim_del_history_idx, (kind:i32,number:i32) -> i32, {
     let newest = *input_hf::indices().add(kind as usize);
     let table = *input_hf::history().add(kind as usize);
     free_entry(table.add(index as usize));
-    if kind == 1 && *input_hf::mapping_tick() == *input_hf::last_mapping_tick() && index == newest { *input_hf::last_mapping_tick() = -1; }
+    if kind == 1 && reovim_base::editor_globals::maptick() == *input_hf::last_mapping_tick() && index == newest { *input_hf::last_mapping_tick() = -1; }
     while index != newest {
         let next = (index+1) % *input_hf::length();
         *table.add(index as usize) = *table.add(next as usize);
