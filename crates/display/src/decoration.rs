@@ -2663,6 +2663,29 @@ pub unsafe extern "C" fn reovim_decor_redraw_signs(
         }
     }
 }
+/// Pure Safe Rust update of the 9-bucket signcolumn width histogram and maximum.
+fn update_signcol_histogram(
+    histogram: &mut [i32; 9],
+    maximum: &mut i32,
+    counts: &[i32],
+    add: i32,
+    clear: i32,
+) {
+    for &count in counts {
+        let previous = 9.min(count - add);
+        if clear != -1 && previous > 0 {
+            histogram[(previous - 1) as usize] -= 1;
+        }
+        let width = 9.min(count);
+        if clear != 1 && width > 0 {
+            histogram[(width - 1) as usize] += 1;
+            if width > *maximum {
+                *maximum = width;
+            }
+        }
+    }
+}
+
 /// # Safety
 /// Buffer and host reference native sign counters and marktree storage.
 pub unsafe extern "C" fn reovim_buf_signcols_count_range(
@@ -2722,21 +2745,9 @@ pub unsafe extern "C" fn reovim_buf_signcols_count_range(
                 SIGN_TEXT_FILTER.as_ptr(),
             );
         }
-        let histogram = field::<i32>(buffer, h.buf_sign_count());
-        let maximum = field::<i32>(buffer, h.buf_sign_max());
-        for count in counts {
-            let previous = 9.min(count - add);
-            if clear != -1 && previous > 0 {
-                *histogram.add((previous - 1) as usize) -= 1;
-            }
-            let width = 9.min(count);
-            if clear != 1 && width > 0 {
-                *histogram.add((width - 1) as usize) += 1;
-                if width > *maximum {
-                    *maximum = width;
-                }
-            }
-        }
+        let histogram = &mut *field::<[i32; 9]>(buffer, h.buf_sign_count());
+        let maximum = &mut *field::<i32>(buffer, h.buf_sign_max());
+        update_signcol_histogram(histogram, maximum, &counts, add, clear);
     }
 }
 /// # Safety
@@ -2818,18 +2829,21 @@ pub unsafe extern "C" fn reovim_decor_virt_lines(
         count
     }
 }
-unsafe fn string_object(text: *const u8) -> ApiObject {
-    unsafe {
-        ApiObject {
-            kind: 4,
-            data: ApiData {
-                string: ApiString {
-                    data: text.cast_mut(),
-                    size: core::ffi::CStr::from_ptr(text.cast()).count_bytes(),
-                },
+#[inline]
+fn string_object_cstr(text: &core::ffi::CStr) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: ApiString {
+                data: text.as_ptr().cast_mut().cast(),
+                size: text.count_bytes(),
             },
-        }
+        },
     }
+}
+
+unsafe fn string_object(text: *const u8) -> ApiObject {
+    unsafe { string_object_cstr(core::ffi::CStr::from_ptr(text.cast())) }
 }
 fn boolean(value: bool) -> ApiObject {
     ApiObject {
@@ -3591,5 +3605,26 @@ mod layout_tests {
         insert_active_range_index(&mut indices, 2, 2, keys[2], |i| keys[i as usize]);
         insert_active_range_index(&mut indices, 3, 3, keys[3], |i| keys[i as usize]);
         assert_eq!(indices, [3, 0, 2, 1]);
+    }
+
+    #[test]
+    fn update_signcol_histogram_updates_buckets_and_maximum() {
+        let mut hist = [0i32; 9];
+        let mut max = 0i32;
+        update_signcol_histogram(&mut hist, &mut max, &[1, 2, 12], 1, -1);
+        assert_eq!(hist[0], 1);
+        assert_eq!(hist[1], 1);
+        assert_eq!(hist[8], 1);
+        assert_eq!(max, 9);
+
+        update_signcol_histogram(&mut hist, &mut max, &[2], 1, 0);
+        assert_eq!(hist[0], 0);
+        assert_eq!(hist[1], 2);
+    }
+
+    #[test]
+    fn string_object_cstr_sets_kind_and_byte_length() {
+        let obj = string_object_cstr(c"right");
+        assert_eq!(obj.kind, 4);
     }
 }
