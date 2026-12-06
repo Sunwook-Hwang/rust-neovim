@@ -30,44 +30,48 @@ const OFF_EA_CMDIDX: usize = 64;
 const OFF_EA_FORCEIT: usize = 76;
 const OFF_EA_LINE2: usize = 88;
 
-/// Check the 'mkspellmem' value "start,increment,added" and store its three limits.
-unsafe fn check_msm() -> i32 {
-    unsafe {
-        let mut p = *p_msm_ptr();
-        // start value: number of blocks, given in Kbyte
-        if !(*p).is_ascii_digit() {
-            return FAIL;
-        }
-        let start = affix::getdigits_int(&mut p).wrapping_mul(10) / (SBLOCKSIZE / 102);
-        if *p != b',' {
-            return FAIL;
-        }
-        p = p.add(1);
-        // increment: number of blocks, given in Kbyte
-        if !(*p).is_ascii_digit() {
-            return FAIL;
-        }
-        let incr = affix::getdigits_int(&mut p).wrapping_mul(102) / (SBLOCKSIZE / 10);
-        if *p != b',' {
-            return FAIL;
-        }
-        p = p.add(1);
-        // added: number of words, given in thousands
-        if !(*p).is_ascii_digit() {
-            return FAIL;
-        }
-        let added = affix::getdigits_int(&mut p).wrapping_mul(1024);
-        if *p != 0 {
-            return FAIL;
-        }
-        if start == 0 || incr == 0 || added == 0 || incr > start {
-            return FAIL;
-        }
-        *compress_start.get() = start;
-        *compress_inc.get() = incr;
-        *compress_added.get() = added;
-        OK
+/// Pure Safe Rust parsed limits for the `'mkspellmem'` option (`start,increment,added`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MkspellMemLimits {
+    pub start: i32,
+    pub incr: i32,
+    pub added: i32,
+}
+
+/// Pure Safe Rust parser and validator for `'mkspellmem'` (`"start,increment,added"`).
+pub fn parse_mkspellmem(input: &[u8]) -> Option<MkspellMemLimits> {
+    if !input.first().is_some_and(u8::is_ascii_digit) {
+        return None;
     }
+    let (start_kb, used1) = affix::parse_signed_digits(input);
+    let start = start_kb.wrapping_mul(10) / (SBLOCKSIZE / 102);
+    let rest = input.get(used1..)?;
+    if rest.first() != Some(&b',') {
+        return None;
+    }
+    let rest = &rest[1..];
+    if !rest.first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let (incr_kb, used2) = affix::parse_signed_digits(rest);
+    let incr = incr_kb.wrapping_mul(102) / (SBLOCKSIZE / 10);
+    let rest = rest.get(used2..)?;
+    if rest.first() != Some(&b',') {
+        return None;
+    }
+    let rest = &rest[1..];
+    if !rest.first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let (added_k, used3) = affix::parse_signed_digits(rest);
+    let added = added_k.wrapping_mul(1024);
+    if used3 != rest.len() {
+        return None;
+    }
+    if start == 0 || incr == 0 || added == 0 || incr > start {
+        return None;
+    }
+    Some(MkspellMemLimits { start, incr, added })
 }
 /// Reload every loaded language that uses the spell file `fname`.
 pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
@@ -151,8 +155,17 @@ unsafe fn ex_mkspell(eap: *mut c_void) {
 /// # Safety
 /// Live `'mkspellmem'` option string is NUL-terminated.
 pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
-    // SAFETY: reads process-lifetime `'mkspellmem'` option string.
-    unsafe { check_msm() }
+    // SAFETY: reads process-lifetime `'mkspellmem'` option string and updates spell compression limits.
+    unsafe {
+        let input = core::ffi::CStr::from_ptr((*p_msm_ptr()).cast()).to_bytes();
+        let Some(limits) = parse_mkspellmem(input) else {
+            return FAIL;
+        };
+        *compress_start.get() = limits.start;
+        *compress_inc.get() = limits.incr;
+        *compress_added.get() = limits.added;
+        OK
+    }
 }
 /// # Safety
 /// `eap` is a live `exarg_T`.
@@ -163,4 +176,27 @@ pub unsafe extern "C-unwind" fn reovim_spell_command_ex_spell(eap: *mut c_void) 
 /// `eap` is a live `exarg_T`.
 pub unsafe extern "C-unwind" fn reovim_spell_command_ex_mkspell(eap: *mut c_void) {
     unsafe { ex_mkspell(eap) }
+}
+
+#[cfg(test)]
+mod spell_commands_safe_tests {
+    use super::{MkspellMemLimits, parse_mkspellmem};
+
+    #[test]
+    fn parse_mkspellmem_validates_default_and_invalid_values() {
+        assert_eq!(
+            parse_mkspellmem(b"460000,2000,500"),
+            Some(MkspellMemLimits {
+                start: 460000 * 10 / (super::SBLOCKSIZE / 102),
+                incr: 2000 * 102 / (super::SBLOCKSIZE / 10),
+                added: 500 * 1024,
+            })
+        );
+        assert_eq!(parse_mkspellmem(b""), None);
+        assert_eq!(parse_mkspellmem(b"abc,2000,500"), None);
+        assert_eq!(parse_mkspellmem(b"460000,2000"), None);
+        assert_eq!(parse_mkspellmem(b"460000,2000,500,1"), None);
+        assert_eq!(parse_mkspellmem(b"0,2000,500"), None);
+        assert_eq!(parse_mkspellmem(b"100,200000,500"), None);
+    }
 }

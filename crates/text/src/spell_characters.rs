@@ -48,10 +48,7 @@ pub struct Table {
     pub fold: [u8; 256],
     pub capitals: [u8; 256],
 }
-unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
-    // SAFETY: caller guarantees `p` is a valid buffer/window pointer and `offset` is within bounds.
-    unsafe { p.cast::<u8>().add(offset).cast_mut().cast() }
-}
+use crate::spell_dictionary::field;
 pub unsafe fn syntax(w: *const c_void) -> *mut c_void {
     // SAFETY: caller guarantees `w` is a live window pointer.
     unsafe { *field(w, OFF_W_S) }
