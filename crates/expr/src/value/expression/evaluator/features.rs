@@ -5,7 +5,6 @@ use super::*;
 const PROVIDER: *const provider::ProviderHost = &raw const reovim_provider_host;
 const UNIX: bool = cfg!(unix);
 const STARTING: *const i32 = starting.get().cast_const().cast();
-const STDIN_TTY: *const bool = stdin_isatty.get().cast_const().cast();
 const STDOUT_TTY: *const bool = stdout_isatty.get().cast_const().cast();
 const WINDOW: *const *mut c_void = curwin.get().cast_const().cast();
 const SHELL_ERROR: i32 = 6;
@@ -174,7 +173,7 @@ pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
                 funcs_retired::native::has_nvim_version(name.add(5).cast())
             }
             FeatureQuery::VimStarting => *STARTING != 0,
-            FeatureQuery::TtyIn => *STDIN_TTY,
+            FeatureQuery::TtyIn => reovim_base::editor_globals::stdin_isatty(),
             FeatureQuery::TtyOut => *STDOUT_TTY,
             FeatureQuery::MultiByteEncoding => true,
             FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),

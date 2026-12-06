@@ -326,7 +326,7 @@ unsafe fn dispatch_command(s: *mut NormalState) -> bool {
             return false;
         }
         if (*s).ca.character != *crate::value::normal_mode::host::keys().add(K_IGNORE) {
-            *crate::message::host::did_out() = false;
+            reovim_base::editor_globals::set_msg_didout(false);
             *crate::message::host::column() = 0;
         }
         (*s).old_pos = *cursor();

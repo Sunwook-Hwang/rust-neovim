@@ -67,10 +67,10 @@ ui!(reovim_display_dollar,(column:i32)->(),h,{
 let column=column.max(0);
  if !crate::input::edit::text::redrawing(){return;}let saved=(*cursor()).col;(*cursor()).col=column;
  let line=super::arrow::current_line();(*cursor()).col-=crate::value::mbyte::reovim_utf_head_off(line,line.add(column as usize));
- columns(window().cast(),0);if *window().add(COLUMN).cast::<i32>()<*window().add(WIDTH).cast::<i32>(){reovim_edit_putchar(36,false);*crate::startup::globals_retired::dollar_vcol.get().cast::<i32>()= *window().add(VIRTUAL_COLUMN).cast::<i32>();}(*cursor()).col=saved;
+ columns(window().cast(),0);if *window().add(COLUMN).cast::<i32>()<*window().add(WIDTH).cast::<i32>(){reovim_edit_putchar(36,false);reovim_base::editor_globals::set_dollar_vcol(*window().add(VIRTUAL_COLUMN).cast::<i32>());}(*cursor()).col=saved;
 });
 ui!(reovim_undisplay_dollar,()->(),_h,{
- if *crate::startup::globals_retired::dollar_vcol.get().cast::<i32>()<0{return;}*crate::startup::globals_retired::dollar_vcol.get().cast::<i32>()= -1;crate::input::edit::arrow::redraw_line(window().cast(),(*cursor()).line);
+ if reovim_base::editor_globals::dollar_vcol()<0{return;}reovim_base::editor_globals::set_dollar_vcol(-1);crate::input::edit::arrow::redraw_line(window().cast(),(*cursor()).line);
 });
 ui!(reovim_get_nolist_virtcol,()->i32,_h,{
 let buf= *window().add(WINDOW_BUFFER).cast::<*mut u8>();

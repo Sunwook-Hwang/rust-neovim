@@ -173,12 +173,6 @@ pub(crate) const COMMAND_ROW: *const i32 = crate::startup::globals_retired::cmdl
     .get()
     .cast_const()
     .cast();
-/// `&msg_didany`
-pub(crate) const MESSAGE_DIDANY: *mut bool =
-    crate::startup::globals_retired::msg_didany.get().cast();
-/// `&msg_didout`
-pub(crate) const MESSAGE_DIDOUT: *mut bool =
-    crate::startup::globals_retired::msg_didout.get().cast();
 /// `&msg_grid_invalid`
 pub(crate) const MESSAGE_GRID_INVALID: *mut bool = crate::screen::retired::msg_grid_invalid.get();
 /// `&resizing_screen`

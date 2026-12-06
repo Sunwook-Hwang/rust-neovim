@@ -234,7 +234,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             taglen = i32::MAX;
         }
         if *crate::message::host::column() == 0 {
-            *crate::message::host::did_out() = false;
+            reovim_base::editor_globals::set_msg_didout(false);
         }
         crate::message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast());
         crate::message::reovim_msg_start();

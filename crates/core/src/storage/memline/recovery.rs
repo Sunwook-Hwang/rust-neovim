@@ -161,9 +161,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 }
             }
             native::recovery_kind(1);
-            *crate::startup::globals_retired::msg_ext_skip_flush
-                .get()
-                .cast::<bool>() = true;
+            reovim_base::editor_globals::set_msg_ext_skip_flush(true);
             crate::environment::home::home_replace_c(
                 ptr::null(),
                 (*file).name,
@@ -189,9 +187,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 );
             }
             native::recovery_message(9, native::NameBuff.get().cast::<u8>(), ptr::null_mut());
-            *crate::startup::globals_retired::msg_ext_skip_flush
-                .get()
-                .cast::<bool>() = false;
+            reovim_base::editor_globals::set_msg_ext_skip_flush(false);
             let mut original = lifecycle::FileStat::default();
             let mut swap = lifecycle::FileStat::default();
             let full = *field::<*mut u8>(*super::current(), lifecycle::B_FFNAME);
@@ -451,9 +447,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 .get()
                 .cast_const()
                 .cast::<bool>();
-            *crate::startup::globals_retired::msg_ext_skip_flush
-                .get()
-                .cast::<bool>() = !got_int;
+            reovim_base::editor_globals::set_msg_ext_skip_flush(!got_int);
             *crate::startup::globals_retired::recoverymode
                 .get()
                 .cast::<bool>() = false;
@@ -492,9 +486,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             }
             native::recovery_redraw();
         }
-        *crate::startup::globals_retired::msg_ext_skip_flush
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_msg_ext_skip_flush(false);
         allocation::reovim_xfree(used.cast());
         *crate::startup::globals_retired::recoverymode
             .get()

@@ -2,10 +2,6 @@
 use super::*;
 pub(crate) use crate::value::abi_types::W_BOTFILL;
 #[inline]
-fn dollar_column_ptr() -> *mut i32 {
-    crate::startup::globals_retired::dollar_vcol.get().cast()
-}
-#[inline]
 fn side_scroll_ptr() -> *const i64 {
     crate::startup::globals_retired::p_ss
         .get()
@@ -2561,7 +2557,7 @@ unsafe fn update_top(w: *mut c_void) {
                 .read(reovim_state::typed_refs::win::TOPFILL)
                 != old_fill
         {
-            *dollar_column_ptr() = -1;
+            reovim_base::editor_globals::set_dollar_vcol(-1);
             redraw(w, 10);
             if reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
                 .read(reovim_state::typed_refs::win::SMOOTHSCROLL)
@@ -2610,8 +2606,8 @@ unsafe fn columns(w: *mut c_void, may_scroll: bool) {
                 &mut end,
             );
         }
-        if start > *dollar_column_ptr() {
-            *dollar_column_ptr() = -1;
+        if start > reovim_base::editor_globals::dollar_vcol() {
+            reovim_base::editor_globals::set_dollar_vcol(-1);
         }
         let mut extra = col_off(w);
         *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)

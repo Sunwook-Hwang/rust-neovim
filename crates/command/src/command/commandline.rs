@@ -110,7 +110,7 @@ pub unsafe fn reovim_do_cmdline(
                 // `private_messages` leaves scope, and unwinding command nesting/debug/silent state.
                 unsafe {
                     if self.inc_nesting {
-                        *super::execution::nesting() -= 1;
+                        reovim_base::editor_globals::add_ex_nesting_level(-1);
                     }
                     if self.restore_debug {
                         reovim_restore_debug(self.saved_debug);
@@ -160,9 +160,10 @@ pub unsafe fn reovim_do_cmdline(
         let equal = |wanted| reovim_cmd_getline_equal(raw, cookie, wanted);
         let mut is_function = equal(normal_native::function_getter());
         if is_function
-            && *super::execution::nesting() == super::ex_docmd_retired::func_level(real_cookie)
+            && reovim_base::editor_globals::ex_nesting_level()
+                == super::ex_docmd_retired::func_level(real_cookie)
         {
-            *super::execution::nesting() += 1;
+            reovim_base::editor_globals::add_ex_nesting_level(1);
             cmdline_cleanup.inc_nesting = true;
         }
         if is_function {
@@ -271,7 +272,7 @@ pub unsafe fn reovim_do_cmdline(
                         );
                         did_block = true;
                     }
-                    *normal_native::did_out() = true;
+                    reovim_base::editor_globals::set_msg_didout(true);
                 }
                 next = if let Some(get) = getter {
                     get(b':' as i32, cookie, indent, true)
@@ -327,8 +328,8 @@ pub unsafe fn reovim_do_cmdline(
             let previous_count = count;
             count += 1;
             if previous_count == 0 && flags & 2 == 0 && *commandline_native::recursive() == 0 {
-                output_before = *normal_native::did_out();
-                *commandline_native::did_any() = false;
+                output_before = reovim_base::editor_globals::msg_didout();
+                reovim_base::editor_globals::set_msg_didany(false);
                 super::ex_docmd_retired::msg_start();
                 *normal_native::scroll() = 1;
                 *commandline_native::no_wait() += 1;
@@ -515,10 +516,10 @@ pub unsafe fn reovim_do_cmdline(
             *ex_exc::rethrow() = true;
         }
         if (equal(commandline_native::source_getter())
-            && *super::execution::nesting()
+            && reovim_base::editor_globals::ex_nesting_level()
                 > crate::runtime::lines::reovim_source_level(real_cookie))
             || (equal(normal_native::function_getter())
-                && *super::execution::nesting()
+                && reovim_base::editor_globals::ex_nesting_level()
                     > super::ex_docmd_retired::func_level(real_cookie) + 1)
         {
             if !*ex_exc::thrown() {
@@ -526,11 +527,12 @@ pub unsafe fn reovim_do_cmdline(
             }
         } else {
             if equal(normal_native::function_getter()) {
-                *super::execution::nesting() -= 1;
+                reovim_base::editor_globals::add_ex_nesting_level(-1);
             }
             if (equal(commandline_native::source_getter())
                 || equal(normal_native::function_getter()))
-                && *super::execution::nesting() < *commandline_native::debug_level()
+                && reovim_base::editor_globals::ex_nesting_level()
+                    < *commandline_native::debug_level()
             {
                 super::ex_docmd_retired::reovim_commandline_debug(commandline_error_text(
                     if equal(commandline_native::source_getter()) {
@@ -562,9 +564,11 @@ pub unsafe fn reovim_do_cmdline(
                     && *ex_exc::errors() == 0)
             {
                 *commandline_native::need_wait() = false;
-                *commandline_native::did_any() = false;
+                reovim_base::editor_globals::set_msg_didany(false);
             } else if *commandline_native::need_wait() {
-                *normal_native::did_out() |= output_before;
+                reovim_base::editor_globals::set_msg_didout(
+                    reovim_base::editor_globals::msg_didout() | output_before,
+                );
                 commandline_native::wait_return(0);
             }
         }
@@ -630,8 +634,10 @@ impl CompiledBody {
                 *ex_exc::messages() = body.saved_messages;
                 return None;
             }
-            if *super::execution::nesting() == super::ex_docmd_retired::func_level(cookie) {
-                *super::execution::nesting() += 1;
+            if reovim_base::editor_globals::ex_nesting_level()
+                == super::ex_docmd_retired::func_level(cookie)
+            {
+                reovim_base::editor_globals::add_ex_nesting_level(1);
                 body.entered_nesting = true;
             }
             if *commandline_native::recursive() == 0 {
@@ -655,7 +661,7 @@ impl CompiledBody {
     pub(crate) unsafe fn run_pre(&mut self) {
         unsafe {
             *commandline_native::recursive() += 1;
-            *super::execution::nesting() += 1;
+            reovim_base::editor_globals::add_ex_nesting_level(1);
         }
     }
 
@@ -672,7 +678,7 @@ impl CompiledBody {
             *ex_exc::rethrow() = false;
             *normal_native::check_stack() = false;
             reovim_do_errthrow(stack, name);
-            *super::execution::nesting() -= 1;
+            reovim_base::editor_globals::add_ex_nesting_level(-1);
             *commandline_native::recursive() -= 1;
             if *ex_exc::errors() != 0
                 && !*ex_exc::force_abort()
@@ -766,7 +772,7 @@ impl CompiledBody {
                 *ex_exc::rethrow() = true;
             }
             if self.entered_nesting {
-                *super::execution::nesting() -= 1;
+                reovim_base::editor_globals::add_ex_nesting_level(-1);
             }
             *ex_exc::messages() = self.saved_messages;
             *commandline_native::did_endif() = false;

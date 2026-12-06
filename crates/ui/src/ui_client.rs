@@ -113,12 +113,7 @@ unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool) {
             &mut opts,
             &mut size,
             c"stdin_tty",
-            boolean(
-                *crate::startup::globals_retired::stdin_isatty
-                    .get()
-                    .cast_const()
-                    .cast::<bool>(),
-            ),
+            boolean(reovim_base::editor_globals::stdin_isatty()),
         );
         put(
             &mut opts,

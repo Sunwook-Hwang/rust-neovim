@@ -39,12 +39,6 @@ pub(super) fn debug_break_level() -> *mut i32 {
         .cast()
 }
 #[inline]
-pub(super) fn ex_nesting_level() -> *mut i32 {
-    crate::startup::globals_retired::ex_nesting_level
-        .get()
-        .cast()
-}
-#[inline]
 pub(super) fn got_int() -> *mut bool {
     crate::startup::globals_retired::got_int.get().cast()
 }

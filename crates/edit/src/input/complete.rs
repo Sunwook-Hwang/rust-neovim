@@ -2654,7 +2654,7 @@ export!(reovim_ins_compl_show_pum,()->(),{
         for index in 0..*host::popup_count() {let text=(*(*host::popup_array()).add(index as usize)).text;if text==(**host::shown()).text.data || text==(**host::shown()).display[0] {current=index;break;}}
     }
     if (*host::popup_array()).is_null() {if *host::started() && host::has_changed_event() {reovim_trigger_complete_changed_event(current);}return;}
-    *host::dollar_column()= -1;    let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();let column=(*cursor).col;(*cursor).col= *host::column();*host::selected().cast_mut()=current;
+    reovim_base::editor_globals::set_dollar_vcol(-1);    let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();let column=(*cursor).col;(*cursor).col= *host::column();*host::selected().cast_mut()=current;
     host::display_popup(*host::popup_array(),*host::popup_count(),current,changed,0);
     let cursor=(*crate::input::buffer::buffer_hf::current_window()).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();(*cursor).col=column;
     if *host::started() && *host::current()!= *host::shown() {*host::current()= *host::shown();}
@@ -3592,7 +3592,7 @@ export!(reovim_ins_compl_show_statusmsg,()->(),{
         else if (**host::current()).next==(**host::current()).previous {*host::extra_submode()=crate::options::retired::translate(c"The only match".as_ptr().cast()).cast_mut();*host::submode_highlight()=host::highlights()[2];(**host::current()).number=1;}
         else {
             if (**host::current()).number== -1 {reovim_ins_compl_update_sequence_numbers();}
-            if (**host::current()).number!= -1 {host::format_reference((**host::current()).number,*host::matches());*host::extra_submode()=host::match_reference();*host::submode_highlight()=host::highlights()[3];if *host::dollar_column()>=0 {host::cursor_columns(*crate::input::buffer::buffer_hf::current_window(),0);}}
+            if (**host::current()).number!= -1 {host::format_reference((**host::current()).number,*host::matches());*host::extra_submode()=host::match_reference();*host::submode_highlight()=host::highlights()[3];if reovim_base::editor_globals::dollar_vcol()>=0 {host::cursor_columns(*crate::input::buffer::buffer_hf::current_window(),0);}}
         }
     }
     reovim_base::editor_globals::set_redraw_mode(true);

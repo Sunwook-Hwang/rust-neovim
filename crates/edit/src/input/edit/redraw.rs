@@ -144,9 +144,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool) {
             }
         }
         crate::input::edit::controller::set_cursor();
-        *crate::startup::globals_retired::emsg_on_display
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_emsg_on_display(false);
     }
 }
 

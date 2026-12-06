@@ -747,12 +747,6 @@ pub mod host_retired {
         [64, 256, 32, 1]
     }
     #[inline(always)]
-    pub fn dollar_column() -> *mut i32 {
-        crate::startup::globals_retired::dollar_vcol
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn autocomplete_delay() -> *const i64 {
         crate::startup::globals_retired::p_acl
             .get()

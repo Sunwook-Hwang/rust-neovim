@@ -90,10 +90,6 @@ pub(crate) mod host {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn normal_sp() -> *mut i32 {
-        crate::startup::globals_retired::normal_sp.get().cast()
-    }
-    #[inline(always)]
     pub fn normal_cterm_bg() -> *mut i32 {
         crate::startup::globals_retired::cterm_normal_bg_color
             .get()
@@ -956,10 +952,10 @@ pub unsafe extern "C" fn reovim_set_hl_group(
             *host::normal_cterm_bg() = (*g).cterm_bg;
             let changed = *host::normal_bg_mut() != (*g).rgb_bg
                 || *host::normal_fg_mut() != (*g).rgb_fg
-                || *host::normal_sp() != (*g).rgb_sp;
+                || reovim_base::editor_globals::normal_sp() != (*g).rgb_sp;
             *host::normal_fg_mut() = (*g).rgb_fg;
             *host::normal_bg_mut() = (*g).rgb_bg;
-            *host::normal_sp() = (*g).rgb_sp;
+            reovim_base::editor_globals::set_normal_sp((*g).rgb_sp);
             if changed {
                 reovim_highlight_attr_set_all();
             }
@@ -1223,7 +1219,7 @@ unsafe fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) 
                 ptr::addr_of_mut!((*g).rgb_sp_index),
             );
             if normal {
-                *host::normal_sp() = (*group(index)).rgb_sp;
+                reovim_base::editor_globals::set_normal_sp((*group(index)).rgb_sp);
             }
         }
         if entry.flags & init_tables::FLAG_HAS_BLEND != 0 {
@@ -2048,7 +2044,7 @@ pub unsafe extern "C" fn restore_terminal_colors() {
     unsafe {
         *host::normal_fg_mut() = -1;
         *host::normal_bg_mut() = -1;
-        *host::normal_sp() = -1;
+        reovim_base::editor_globals::set_normal_sp(-1);
         *host::normal_cterm_fg() = 0;
         *host::normal_cterm_bg() = 0;
     }
@@ -2370,7 +2366,7 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
                             match key_bytes {
                                 b"GUIFG" => *host::normal_fg_mut() = (*g).rgb_fg,
                                 b"GUIBG" => *host::normal_bg_mut() = (*g).rgb_bg,
-                                _ => *host::normal_sp() = (*g).rgb_sp,
+                                _ => reovim_base::editor_globals::set_normal_sp((*g).rgb_sp),
                             }
                         }
                     }

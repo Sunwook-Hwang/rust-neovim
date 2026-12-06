@@ -76,12 +76,6 @@ pub(crate) fn need_title() -> *const bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn message_output() -> *mut bool {
-    crate::startup::globals_retired::msg_didout
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn message_column() -> *mut i32 {
     crate::startup::globals_retired::msg_col.get().cast::<i32>()
 }
@@ -171,7 +165,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg) {
         }
         *self::disabled() = disabled;
         *self::lazy() = lazy;
-        *self::message_output() = false;
+        reovim_base::editor_globals::set_msg_didout(false);
         *self::message_column() = 0;
         *self::wait_return() = false;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();

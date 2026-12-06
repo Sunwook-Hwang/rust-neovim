@@ -1733,7 +1733,6 @@ pub struct SavedRedo {
 pub struct UserRuntime {
     depth: *mut i32,
     max_depth: *const i64,
-    nesting: *mut i32,
     redraw_disabled: *mut i32,
     try_level: *const i32,
     no_wait: *mut i32,
@@ -1788,7 +1787,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         *r.depth+=1;crate::search::patterns::retired::entry_save_search_patterns();let mut redo=core::mem::MaybeUninit::<SavedRedo>::uninit();let saved_redo=!retired::ins_compl_active();
         if saved_redo{retired::saveRedobuff(redo.as_mut_ptr().cast());}
         (*fp).calls+=1;crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();let fc=create_funccal(fp,result);
-        (*fc).level= *r.nesting;(*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),0);(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
+        (*fc).level= reovim_base::editor_globals::ex_nesting_level();(*fc).breakpoint=retired::reovim_userfunc_find_breakpoint(name(fp),0);(*fc).debug_tick= reovim_base::editor_globals::debug_tick();
         garray::reovim_ga_init(ptr::addr_of_mut!((*fc).functions),size_of::<*mut Function>() as i32,1);
         let lambda=prefix(name(fp),b"<lambda>");let mut fixed=0;
         reovim_init_var_dict(ptr::addr_of_mut!((*fc).locals),ptr::addr_of_mut!((*fc).local_scope).cast(),2);
@@ -1861,7 +1860,7 @@ function!(call_user_func,reovim_user_call_user_func,(fp:*mut Function,count:i32,
         let context=ptr::read(fn_host::script_context());ptr::copy_nonoverlapping(ptr::addr_of!((*fp).script),fn_host::script_context().cast_mut(),1);
         let saved_error=*fn_host::did_emsg();*fn_host::did_emsg().cast_mut()=0;
         if failed_default && ((*fp).flags&1!=0 || *r.try_level>0){*fn_host::did_emsg().cast_mut()=1;}
-        else if lambda{let mut expression=(*(*fp).lines.data.cast::<*mut u8>()).add(7);*r.nesting+=1;let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(&mut expression,result,&mut eval);*r.nesting-=1;}
+        else if lambda{let mut expression=(*(*fp).lines.data.cast::<*mut u8>()).add(7);reovim_base::editor_globals::add_ex_nesting_level(1);let mut eval=EvalArg::parsing();eval.flags=1;reovim_eval1(&mut expression,result,&mut eval);reovim_base::editor_globals::add_ex_nesting_level(-1);}
         else if !vm::try_run(fc,fp,args){retired::reovim_userfunc_run_lines(fc);}
         handle_defer_one(*fn_host::current());*r.redraw_disabled-=1;
         if (*fn_host::did_emsg()!=0 && (*fp).flags&1!=0) || (*result).kind==UNKNOWN{crate::value::typval_retired::entry_tv_clear(result);(*result).kind=NUMBER;(*result).data.number= -1;}

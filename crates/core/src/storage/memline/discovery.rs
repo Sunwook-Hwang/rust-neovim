@@ -230,9 +230,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
         } else {
             filename
         };
-        *crate::startup::globals_retired::msg_ext_skip_flush
-            .get()
-            .cast::<bool>() = true;
+        reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         if listing {
             native::recovery_start();
         }
@@ -366,9 +364,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                 native::FreeWild(found, files);
             }
         }
-        *crate::startup::globals_retired::msg_ext_skip_flush
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_msg_ext_skip_flush(false);
         allocation::reovim_xfree(directory.cast());
         allocation::reovim_xfree(temp.cast());
         total

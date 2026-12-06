@@ -145,12 +145,11 @@ use crate::grapheme::utf8proc_grapheme_break_stateful;
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 use crate::startup::globals_retired::{
     Columns, IObuff, Rows, State, called_emsg, capture_ga, cmdline_row, cmdline_was_last_drawn,
-    cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, dy_flags, e_invarg, embedded_mode,
+    cmdmod, cmdmsg_rl, default_grid, did_emsg, did_wait_return, dy_flags, e_invarg,
     emsg_assert_fails_context, emsg_assert_fails_lnum, emsg_assert_fails_msg, emsg_noredir,
-    emsg_off, emsg_on_display, emsg_severe, emsg_silent, emsg_skip, ex_exitval, exiting,
-    global_busy, got_int, headless_mode, in_assert_fails, info_message, keep_msg, keep_msg_hl_id,
-    lines_left, main_loop, msg_buf, msg_col, msg_did_scroll, msg_didany, msg_didout,
-    msg_ext_overwrite, msg_ext_skip_flush, msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos,
+    emsg_off, emsg_severe, emsg_silent, emsg_skip, ex_exitval, exiting, global_busy, got_int,
+    in_assert_fails, info_message, keep_msg, keep_msg_hl_id, lines_left, main_loop, msg_buf,
+    msg_col, msg_did_scroll, msg_ext_overwrite, msg_ext_skip_verbose, msg_grid_adj, msg_grid_pos,
     msg_grid_scroll_discount, msg_hist_off, msg_no_more, msg_nowait, msg_row, msg_scroll,
     msg_scrolled, msg_scrolled_at_flush, msg_scrolled_ign, msg_silent, need_check_timestamps,
     need_clr_eos, need_fileinfo, need_wait_return, nvim_testing, on_print, p_arshape, p_ch,
@@ -482,10 +481,6 @@ pub mod host_fns {
         super::MSG_EXT_LAST_HL_ID.get()
     }
     #[inline(always)]
-    pub(crate) fn skip_flush() -> *mut bool {
-        super::msg_ext_skip_flush.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn overwrite() -> *mut bool {
         super::msg_ext_overwrite.get().cast()
     }
@@ -516,18 +511,6 @@ pub mod host_fns {
     #[inline(always)]
     pub fn wait_return() -> *mut bool {
         super::need_wait_return.get().cast()
-    }
-    #[inline(always)]
-    pub fn did_any() -> *mut bool {
-        super::msg_didany.get().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn embedded() -> *const bool {
-        super::embedded_mode.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn headless() -> *const bool {
-        super::headless_mode.get().cast_const().cast()
     }
     #[inline(always)]
     pub(crate) fn default_grid() -> *const crate::value::abi_types::ScreenGrid {
@@ -592,10 +575,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn standard_error() -> *const *mut c_void {
         &raw const super::stderr
-    }
-    #[inline(always)]
-    pub fn did_out() -> *mut bool {
-        super::msg_didout.get().cast()
     }
     #[inline(always)]
     pub(crate) fn message_grid() -> *mut crate::value::abi_types::ScreenGrid {
@@ -725,10 +704,6 @@ pub mod host_fns {
     #[inline(always)]
     pub(crate) fn exiting() -> *const bool {
         super::exiting.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn error_displayed() -> *mut bool {
-        super::emsg_on_display.get().cast()
     }
     #[inline(always)]
     pub fn error_silent() -> *const i32 {

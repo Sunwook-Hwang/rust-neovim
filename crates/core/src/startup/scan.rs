@@ -160,9 +160,9 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                                 host::scan_api_info();
                                 host::os_exit(0);
                             } else if exact(c"headless") {
-                                *globals_retired::headless_mode.get().cast::<bool>() = true;
+                                reovim_base::editor_globals::set_headless_mode(true);
                             } else if exact(c"embed") {
-                                *globals_retired::embedded_mode.get().cast::<bool>() = true;
+                                reovim_base::editor_globals::set_embedded_mode(true);
                             } else if let Some(name) =
                                 [c"listen", c"server", c"cmd", c"startuptime"]
                                     .into_iter()
@@ -317,7 +317,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
                             b't' => p.tagname = value,
                             b'i' => host::scan_set_string(host::K_OPT_SHADAFILE, value),
                             b'l' => {
-                                *globals_retired::headless_mode.get().cast::<bool>() = true;
+                                reovim_base::editor_globals::set_headless_mode(true);
                                 *globals_retired::silent_mode.get().cast::<bool>() = true;
                                 *globals_retired::p_verbose.get().cast::<i64>() = 1;
                                 p.no_swap_file = 1;
@@ -359,10 +359,7 @@ pub(super) unsafe fn command_line_scan(params: *mut StartupParams) {
             }
             index += 1;
         }
-        if *globals_retired::embedded_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
+        if reovim_base::editor_globals::embedded_mode()
             && (*globals_retired::silent_mode
                 .get()
                 .cast_const()

@@ -440,12 +440,6 @@ pub(crate) mod printing_native {
         global_need_beginline.get()
     }
     #[inline(always)]
-    pub(crate) fn did_out() -> *mut bool {
-        crate::startup::globals_retired::msg_didout
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub(crate) fn message_col() -> *const i32 {
         crate::startup::globals_retired::msg_col
             .get()

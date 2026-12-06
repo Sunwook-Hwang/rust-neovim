@@ -429,9 +429,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
             argument = ptr::null_mut();
         }
         message_kind(c"list_cmd".as_ptr().cast());
-        *crate::startup::globals_retired::msg_ext_skip_flush
-            .get()
-            .cast::<bool>() = true;
+        reovim_base::editor_globals::set_msg_ext_skip_flush(true);
         title();
         for index in -1..39 {
             if *crate::input::input_hf::interrupted() {
@@ -570,9 +568,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void) {
             put_string(c"\n  c  \"=   ".as_ptr().cast());
             super::reovim_dis_msg(expression, false);
         }
-        *crate::startup::globals_retired::msg_ext_skip_flush
-            .get()
-            .cast::<bool>() = false;
+        reovim_base::editor_globals::set_msg_ext_skip_flush(false);
     }
 }
 

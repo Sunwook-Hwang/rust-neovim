@@ -987,7 +987,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             .get()
                                             .cast::<bool>()) = false;
                                         reovim_xfree(prompt.cast());
-                                        *normal_native::did_out() = false;
+                                        reovim_base::editor_globals::set_msg_didout(false);
                                         gotocmdline(true);
                                         (*crate::startup::globals_retired::p_lz
                                             .get()

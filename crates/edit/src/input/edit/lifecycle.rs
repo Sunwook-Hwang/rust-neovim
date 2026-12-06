@@ -271,12 +271,13 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o() {
         } else {
             73
         };
-        *super::retired::ins_at_eol() =
+        reovim_base::editor_globals::set_ins_at_eol(
             if virtual_active(*crate::input::buffer::buffer_hf::current_window()) {
                 false
             } else {
                 cursor_character() == 0
-            };
+            },
+        );
     }
 }
 
@@ -314,14 +315,10 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32) -> bool {
         let result = crate::storage::change::open::reovim_change_open_line(
             1,
             if format_option(114) { 2 } else { 0 },
-            *crate::startup::globals_retired::old_indent
-                .get()
-                .cast::<i32>(),
+            reovim_base::editor_globals::old_indent(),
             ptr::null_mut(),
         );
-        *crate::startup::globals_retired::old_indent
-            .get()
-            .cast::<i32>() = 0;
+        reovim_base::editor_globals::set_old_indent(0);
         *crate::input::edit::edit_hf::cindent() = true;
         crate::input::edit::arrow::open_fold();
         result

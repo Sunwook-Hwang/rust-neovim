@@ -179,10 +179,7 @@ pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
         if h.unix_platform
             && starting
             && read::<bool>(tui, h.out_isatty)
-            && !*crate::startup::globals_retired::stdin_isatty
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            && !reovim_base::editor_globals::stdin_isatty()
         {
             for tty_mode in [0, 2] {
                 let ret = legacy::set_tty_mode(tui.byte_add(h.output_handle), tty_mode);

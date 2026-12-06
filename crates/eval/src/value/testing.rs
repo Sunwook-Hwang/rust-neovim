@@ -103,7 +103,7 @@ pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i3
             result = 1;
         }
         (*retired::suppress_errthrow()) = false;
-        (*retired::emsg_on_display()) = false;
+        reovim_base::editor_globals::set_emsg_on_display(false);
         result
     }
 }
@@ -814,7 +814,7 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         (*retired::msg_col()) = 0;
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
         (*retired::need_wait_return()) = false;
-        (*retired::emsg_on_display()) = false;
+        reovim_base::editor_globals::set_emsg_on_display(false);
         retired::msg_reset_scroll();
         (*retired::lines_left()) = *retired::Rows();
         crate::allocation::xfree((*retired::emsg_assert_fails_msg()).cast());

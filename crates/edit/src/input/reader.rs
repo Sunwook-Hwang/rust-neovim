@@ -53,10 +53,6 @@ pub(crate) mod mr_hf {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn message_didout() -> *mut bool {
-        crate::startup::globals_retired::msg_didout.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn message_row() -> *mut i32 {
         crate::startup::globals_retired::msg_row.get().cast()
     }
@@ -402,7 +398,7 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                     crate::input::free(replacement.cast());
                     replacement = crate::input::save_string([128u8, 253, 53, 0].as_ptr(), 3);
                     if *crate::input::state::state_hf::mode() & 8 != 0 {
-                        *mr_hf::message_didout() = true;
+                        reovim_base::editor_globals::set_msg_didout(true);
                         *mr_hf::message_row() = (*mr_hf::message_row()).max(*mr_hf::command_row());
                         redraw_command();
                     }

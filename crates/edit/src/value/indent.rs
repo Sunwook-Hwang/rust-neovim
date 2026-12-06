@@ -50,10 +50,6 @@ mod host {
         crate::startup::globals_retired::trylevel.get().cast()
     }
     #[inline(always)]
-    pub(super) fn old_indent() -> *mut i32 {
-        crate::startup::globals_retired::old_indent.get().cast()
-    }
-    #[inline(always)]
     pub(super) fn ai_col() -> *mut i32 {
         crate::startup::globals_retired::ai_col.get().cast()
     }
@@ -1012,7 +1008,9 @@ unsafe fn ins_try_si(c: i32) {
             }
         }
         if (*cursor()).col > 0 && *host::can_si() && c == 35 && inindent(0) {
-            *host::old_indent() = retired::entry_get_indent_lnum((*cursor()).line);
+            reovim_base::editor_globals::set_old_indent(retired::entry_get_indent_lnum(
+                (*cursor()).line,
+            ));
             set_indent(0, 1);
         }
         *host::ai_col() = (*host::ai_col()).min((*cursor()).col);

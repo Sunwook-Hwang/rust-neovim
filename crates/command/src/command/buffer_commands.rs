@@ -88,19 +88,6 @@ pub(crate) fn message_col() -> *mut i32 {
     crate::startup::globals_retired::msg_col.get().cast::<i32>()
 }
 #[inline(always)]
-pub(crate) fn message_out() -> *mut bool {
-    crate::startup::globals_retired::msg_didout
-        .get()
-        .cast::<bool>()
-}
-#[inline(always)]
-pub(crate) fn message_any() -> *const bool {
-    crate::startup::globals_retired::msg_didany
-        .get()
-        .cast_const()
-        .cast::<bool>()
-}
-#[inline(always)]
 pub(crate) fn no_wait() -> *mut i32 {
     crate::startup::globals_retired::no_wait_return
         .get()
@@ -575,7 +562,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_changed_any(hidden: bool, unlo
             if *get_busy() > 0 {
                 *message_row() = *command_row();
                 *message_col() = 0;
-                *message_out() = false;
+                reovim_base::editor_globals::set_msg_didout(false);
             }
             let emitted =
                 if !super::read_at::<*mut c_void>(found, offsets(), 5).is_null()
@@ -593,7 +580,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_changed_any(hidden: bool, unlo
                     };
                     buffer_message(3, name)
                 };
-            if emitted && *message_any() {
+            if emitted && reovim_base::editor_globals::msg_didany() {
                 let saved = *no_wait();
                 *no_wait() = 0;
                 crate::message::reovim_wait_return(0);

@@ -64,21 +64,12 @@ unsafe fn edit_stdin_params(parmp: *mut params::StartupParams) -> bool {
         let p = &*parmp;
         edit_stdin(
             p.had_stdin_file,
-            *globals_retired::headless_mode
-                .get()
-                .cast_const()
-                .cast::<bool>(),
-            *globals_retired::embedded_mode
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::headless_mode(),
+            reovim_base::editor_globals::embedded_mode(),
             reovim_base::editor_globals::stdin_fd(),
             reovim_base::editor_globals::exmode_active(),
             p.input_istext,
-            *globals_retired::stdin_isatty
-                .get()
-                .cast_const()
-                .cast::<bool>(),
+            reovim_base::editor_globals::stdin_isatty(),
             p.edit_type,
             p.scriptin,
         )
@@ -124,7 +115,7 @@ unsafe fn init_startuptime(argc: c_int, argv: *const *const c_char) {
 
 unsafe fn check_and_set_isatty() {
     unsafe {
-        *globals_retired::stdin_isatty.get().cast::<bool>() = main_retired::os_isatty(0);
+        reovim_base::editor_globals::set_stdin_isatty(main_retired::os_isatty(0));
         *globals_retired::stdout_isatty.get().cast::<bool>() = main_retired::os_isatty(1);
         *globals_retired::stderr_isatty.get().cast::<bool>() = main_retired::os_isatty(2);
         main_retired::startup_time_msg(c"window checked".as_ptr());

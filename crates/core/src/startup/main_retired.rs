@@ -615,10 +615,7 @@ pub(super) unsafe fn entry_has_files() -> bool {
 pub(super) unsafe fn entry_has_terminal() -> bool {
     // SAFETY: Reading TTY flags initialized during startup on the main thread.
     unsafe {
-        *globals_retired::stdin_isatty
-            .get()
-            .cast_const()
-            .cast::<bool>()
+        reovim_base::editor_globals::stdin_isatty()
             || *globals_retired::stdout_isatty
                 .get()
                 .cast_const()

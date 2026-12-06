@@ -139,7 +139,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
             } else {
                 if (*s).character == 15 {
                     super::lifecycle::reovim_ins_ctrl_o();
-                    *super::retired::ins_at_eol() = false;
+                    reovim_base::editor_globals::set_ins_at_eol(false);
                     (*s).no_move = true;
                 }
                 (*s).count = 0;

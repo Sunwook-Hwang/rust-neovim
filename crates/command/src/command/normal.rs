@@ -53,7 +53,7 @@ pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bo
     unsafe {
         ptr::addr_of_mut!((*saved).scroll).write(*native::scroll());
         ptr::addr_of_mut!((*saved).restart).write(*native::restart());
-        ptr::addr_of_mut!((*saved).did_out).write(*native::did_out());
+        ptr::addr_of_mut!((*saved).did_out).write(reovim_base::editor_globals::msg_didout());
         ptr::addr_of_mut!((*saved).state).write(*native::state());
         ptr::addr_of_mut!((*saved).finish).write(*native::finish());
         ptr::addr_of_mut!((*saved).count).write(*native::count());
@@ -80,7 +80,9 @@ pub unsafe extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
         *native::count() = (*saved).count;
         *native::register() = (*saved).register;
         *native::pending_register() = (*saved).pending_register;
-        *native::did_out() |= (*saved).did_out;
+        reovim_base::editor_globals::set_msg_didout(
+            reovim_base::editor_globals::msg_didout() | (*saved).did_out,
+        );
         *native::state() = (*saved).state;
         super::ex_docmd_retired::ui_cursor_shape();
     }

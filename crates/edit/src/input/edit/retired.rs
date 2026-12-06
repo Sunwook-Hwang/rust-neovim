@@ -121,7 +121,7 @@ pub(super) use crate::options::host::{
     cmdline_allow_reverse as p_ari, cmdline_no_abbreviation as no_abbr,
     keymodel_start as km_startsel,
 };
-pub(super) use crate::value::normal_mode::host::{ins_at_eol, smarttab as p_sta};
+pub(super) use crate::value::normal_mode::host::smarttab as p_sta;
 pub(super) use crate::value::window::host::{command_height as p_ch, start_of_line as p_sol};
 
 // C entry points of the retired file.

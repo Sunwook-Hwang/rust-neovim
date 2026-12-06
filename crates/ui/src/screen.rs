@@ -32,13 +32,6 @@ impl Screen {
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn dollar_column(&self) -> *const i32 {
-        crate::startup::globals_retired::dollar_vcol
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn must_redraw(&self) -> *mut i32 {
         crate::startup::globals_retired::must_redraw.get().cast()
     }
@@ -1274,8 +1267,8 @@ unsafe fn clear_screen(h: &Screen) {
         *h.message_row() = *COMMAND_ROW;
         *h.message_col() = 0;
         crate::message::reovim_msg_reset_scroll();
-        *MESSAGE_DIDANY = false;
-        *MESSAGE_DIDOUT = false;
+        reovim_base::editor_globals::set_msg_didany(false);
+        reovim_base::editor_globals::set_msg_didout(false);
         if retired::reovim_screen_message_highlight() > 0
             && crate::message::reovim_msg_use_grid()
             && !(*h.message_grid()).chars.is_null()
@@ -1602,7 +1595,7 @@ screen_export!(reovim_showmode, () -> i32, h, {
         if reovim_base::editor_globals::reg_recording() != 0 && (*h.edit_submode()).is_null() { recording_mode(h, highlight); need_clear = true; }
         reovim_base::editor_globals::set_mode_displayed(true);
         if need_clear || reovim_base::editor_globals::clear_cmdline() || reovim_base::editor_globals::redraw_mode() { crate::message::reovim_msg_clr_eos(); }
-        *MESSAGE_DIDOUT = false;
+        reovim_base::editor_globals::set_msg_didout(false);
         length = *h.message_col(); *h.message_col() = 0;
         *MESSAGE_NO_MORE = false; *LINES_LEFT = saved_lines; *NEED_WAIT_RETURN = saved_wait;
     } else if reovim_base::editor_globals::clear_cmdline() && *MESSAGE_SILENT == 0 { crate::message::reovim_msg_clr_cmdline(); }
@@ -2421,7 +2414,7 @@ pub unsafe extern "C" fn reovim_win_update_modified_scroll(
         let mut destination = index;
         let mut current_line = line;
         while current_line < *modified_bottom {
-            if *h.dollar_column() >= 0
+            if reovim_base::editor_globals::dollar_vcol() >= 0
                 && win == *crate::value::window::host::current_win()
                 && old_cursor_height > 0
                 && current_line == load::<i32>(win, crate::value::window::host::win_cursor())
@@ -2849,7 +2842,7 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                     > reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                         .read(reovim_state::typed_refs::win::VIEW_HEIGHT)
                 {
-                    if *h.dollar_column() == -1 || !cursor_line {
+                    if reovim_base::editor_globals::dollar_vcol() == -1 || !cursor_line {
                         let size =
                             crate::cursor::plines::reovim_plines_win(win, state.line, true) as u16;
                         (*window_lines(h, win).add(state.index as usize)).rows = size;
@@ -2857,7 +2850,7 @@ pub unsafe extern "C" fn reovim_win_update_rows(
                     state.index += 1;
                     break;
                 }
-                if *h.dollar_column() == -1 || !cursor_line {
+                if reovim_base::editor_globals::dollar_vcol() == -1 || !cursor_line {
                     (*window_lines(h, win).add(state.index as usize)).rows =
                         (state.row - state.start_row) as u16;
                 }
@@ -3123,7 +3116,8 @@ pub unsafe extern "C" fn reovim_win_update_bottom(
                         return true;
                     }
                 }
-            } else if *h.dollar_column() == -1 || win != *crate::value::window::host::current_win()
+            } else if reovim_base::editor_globals::dollar_vcol() == -1
+                || win != *crate::value::window::host::current_win()
             {
                 *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                     .field(reovim_state::typed_refs::win::BOTLINE) = state.line;
@@ -3371,7 +3365,9 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
             );
             index += 1;
         }
-        if *h.dollar_column() == -1 || win != *crate::value::window::host::current_win() {
+        if reovim_base::editor_globals::dollar_vcol() == -1
+            || win != *crate::value::window::host::current_win()
+        {
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)
                 .field(reovim_state::typed_refs::win::VALID) |= 32;
             *reovim_state::typed_refs::WindowRef::from_raw_unchecked(win)

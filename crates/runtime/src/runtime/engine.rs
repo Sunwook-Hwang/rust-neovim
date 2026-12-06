@@ -312,9 +312,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
         cookie.breakpoint = dbg_find_breakpoint(true, name, 0);
         cookie.filename = name;
         cookie.tick = reovim_base::editor_globals::debug_tick();
-        cookie.level = *crate::startup::globals_retired::ex_nesting_level
-            .get()
-            .cast::<i32>();
+        cookie.level = reovim_base::editor_globals::ex_nesting_level();
 
         let timed = !(*crate::startup::globals_retired::time_fd
             .get()
@@ -476,16 +474,11 @@ pub(crate) unsafe fn reovim_do_source_ext(
         let post = !*crate::startup::globals_retired::got_int
             .get()
             .cast::<bool>();
-        if saved_break_level
-            > *crate::startup::globals_retired::ex_nesting_level
-                .get()
-                .cast::<i32>()
+        if saved_break_level > reovim_base::editor_globals::ex_nesting_level()
             && *crate::startup::globals_retired::debug_break_level
                 .get()
                 .cast::<i32>()
-                == *crate::startup::globals_retired::ex_nesting_level
-                    .get()
-                    .cast::<i32>()
+                == reovim_base::editor_globals::ex_nesting_level()
         {
             *crate::startup::globals_retired::debug_break_level
                 .get()

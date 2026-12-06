@@ -46,12 +46,6 @@ pub(super) fn suppress_errthrow() -> *mut bool {
 pub(super) fn emsg_silent() -> *mut i32 {
     crate::startup::globals_retired::emsg_silent.get().cast()
 }
-#[inline]
-pub(super) fn emsg_on_display() -> *mut bool {
-    crate::startup::globals_retired::emsg_on_display
-        .get()
-        .cast()
-}
 #[allow(non_snake_case)]
 #[inline]
 pub(super) fn IObuff() -> *mut [u8; IOSIZE] {

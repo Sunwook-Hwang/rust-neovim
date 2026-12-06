@@ -1757,7 +1757,7 @@ unsafe fn nv_home(cap: *mut c_void) {
             nv_pipe(cap);
         }
         // Don't move cursor past eol (only necessary in a one-character line).
-        *host::ins_at_eol() = false;
+        reovim_base::editor_globals::set_ins_at_eol(false);
     }
 }
 export!(reovim_nv_home,nv_home,(cap:*mut c_void) -> ());
@@ -1832,7 +1832,7 @@ unsafe fn nv_beginline(cap: *mut c_void) {
             crate::value::normal_mode::retired::foldOpenCursor();
         }
         // Don't move cursor past eol (only necessary in a one-character line).
-        *host::ins_at_eol() = false;
+        reovim_base::editor_globals::set_ins_at_eol(false);
     }
 }
 export!(reovim_nv_beginline,nv_beginline,(cap:*mut c_void) -> ());

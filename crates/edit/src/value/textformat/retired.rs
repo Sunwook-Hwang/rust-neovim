@@ -105,14 +105,6 @@ pub(super) fn Insstart() -> *mut Position {
     crate::startup::globals_retired::Insstart.get().cast()
 }
 #[inline]
-pub(super) fn replace_offset() -> *mut i32 {
-    crate::startup::globals_retired::replace_offset.get().cast()
-}
-#[inline]
-pub(super) fn old_indent() -> *mut i32 {
-    crate::startup::globals_retired::old_indent.get().cast()
-}
-#[inline]
 pub(super) fn did_ai() -> *mut bool {
     crate::startup::globals_retired::did_ai.get().cast()
 }

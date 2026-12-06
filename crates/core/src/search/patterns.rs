@@ -1004,11 +1004,13 @@ unsafe fn showmatch(c: i32) {
             .cast::<u8>()
             .add(SEARCHHOST_WIN_VIRTCOL)
             .cast::<i32>();
-        if *retired::dollar_col() >= 0 && *retired::dollar_col() == *virtcol {
-            *retired::dollar_col() = -1;
+        if reovim_base::editor_globals::dollar_vcol() >= 0
+            && reovim_base::editor_globals::dollar_vcol() <= *virtcol
+        {
+            reovim_base::editor_globals::set_dollar_vcol(-1);
         }
         *virtcol += 1;
-        let dollar = *retired::dollar_col();
+        let dollar = reovim_base::editor_globals::dollar_vcol();
         let state = *retired::state();
         *retired::state() = 0x6010;
         cursor_shape();
@@ -1022,7 +1024,7 @@ unsafe fn showmatch(c: i32) {
         let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
         crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
         flush();
-        *retired::dollar_col() = dollar;
+        reovim_base::editor_globals::set_dollar_vcol(dollar);
         let mut p = *retired::cpo();
         while *p != 0 && *p != b'm' {
             p = p.add(1);

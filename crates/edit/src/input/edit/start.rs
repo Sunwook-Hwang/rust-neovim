@@ -227,7 +227,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
                 *crate::input::buffer::buffer_hf::current_window(),
             );
             crate::input::edit::redraw::cursor_want();
-            if (*super::retired::ins_at_eol()
+            if (reovim_base::editor_globals::ins_at_eol()
                 && (*cursor()).line == *crate::input::edit::retired::o_lnum.get().cast::<i32>())
                 || *(*crate::input::buffer::buffer_hf::current_window())
                     .cast::<u8>()
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
                     }
                 }
             }
-            *super::retired::ins_at_eol() = false;
+            reovim_base::editor_globals::set_ins_at_eol(false);
         } else {
             reovim_base::editor_globals::set_arrow_used(false);
         }
@@ -308,9 +308,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
         if !inserted.data.is_null() {
             crate::allocation::reovim_xfree(inserted.data.cast());
         }
-        *crate::startup::globals_retired::old_indent
-            .get()
-            .cast::<i32>() = 0;
+        reovim_base::editor_globals::set_old_indent(0);
         loop {
             crate::input::state::reovim_state_enter(core::ptr::addr_of_mut!((*s).state));
             if super::escape::reovim_ins_esc(
@@ -321,7 +319,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
                 break;
             }
         }
-        if *super::retired::ins_at_eol() {
+        if reovim_base::editor_globals::ins_at_eol() {
             *crate::input::edit::retired::o_lnum.get().cast::<i32>() = (*cursor()).line;
         }
         crate::input::edit::redraw::clear_popup();

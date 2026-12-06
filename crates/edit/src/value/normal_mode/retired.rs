@@ -1778,10 +1778,6 @@ pub(crate) mod host_retired {
         globals::restart_edit.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn ins_at_eol() -> *mut bool {
-        globals::ins_at_eol.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn visual_select_reg() -> *mut i32 {
         globals::VIsual_select_reg.get().cast()
     }

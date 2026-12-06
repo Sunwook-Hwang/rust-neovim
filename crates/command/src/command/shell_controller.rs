@@ -77,7 +77,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
         super::ex_cmds_retired::ui_cursor_goto(*native::message_row(), *native::message_col());
         crate::os_shell::reovim_call_shell(cmd, flags, ptr::null_mut());
         if *native::message_silent() == 0 {
-            *super::ex_cmds_retired::printing_native::did_out() = true;
+            reovim_base::editor_globals::set_msg_didout(true);
         }
         *native::did_timestamps() = false;
         *native::need_timestamps() = true;

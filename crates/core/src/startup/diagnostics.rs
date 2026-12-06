@@ -44,7 +44,7 @@ pub(super) unsafe fn version() {
         *globals_retired::info_message.get().cast::<bool>() = true;
         list_version();
         crate::message::msg_putchar(i32::from(b'\n'));
-        *globals_retired::msg_didout.get().cast::<bool>() = false;
+        reovim_base::editor_globals::set_msg_didout(false);
     }
 }
 

@@ -13,13 +13,6 @@ pub(crate) mod edit_hf {
         super::retired::replace_stack.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn offset() -> *const i32 {
-        crate::startup::globals_retired::replace_offset
-            .get()
-            .cast_const()
-            .cast()
-    }
-    #[inline(always)]
     pub(crate) fn last() -> *mut ApiString {
         super::retired::last_insert.get().cast()
     }
@@ -64,7 +57,7 @@ unsafe fn buffer() -> *mut u8 {
     unsafe { *crate::input::state::state_hf::buffer() as *mut u8 }
 }
 
-export!(reovim_replace_push,(text:*const u8,length:usize)->(),h,{let v=&mut *edit_hf::stack();let offset=*edit_hf::offset() as usize;if v.size<offset{return;}let needed=v.size+length;if v.capacity<needed{let mut capacity=needed.wrapping_sub(1);for shift in [1,2,4,8,16]{capacity|=capacity>>shift;}capacity=capacity.wrapping_add(1);v.capacity=capacity;v.items=crate::allocation::reovim_xrealloc(v.items.cast(),capacity).cast();}let p=v.items.add(v.size-offset);if offset!=0{ptr::copy(p,p.add(length),offset);}ptr::copy_nonoverlapping(text,p,length);v.size+=length;});
+export!(reovim_replace_push,(text:*const u8,length:usize)->(),h,{let v=&mut *edit_hf::stack();let offset=reovim_base::editor_globals::replace_offset() as usize;if v.size<offset{return;}let needed=v.size+length;if v.capacity<needed{let mut capacity=needed.wrapping_sub(1);for shift in [1,2,4,8,16]{capacity|=capacity>>shift;}capacity=capacity.wrapping_add(1);v.capacity=capacity;v.items=crate::allocation::reovim_xrealloc(v.items.cast(),capacity).cast();}let p=v.items.add(v.size-offset);if offset!=0{ptr::copy(p,p.add(length),offset);}ptr::copy_nonoverlapping(text,p,length);v.size+=length;});
 export!(reovim_replace_push_nul,()->(),h,{reovim_replace_push(c"".as_ptr().cast(),1);});
 export!(reovim_replace_pop_if_nul,()->i32,h,{let v=&mut *edit_hf::stack();let ch=if v.size==0{-1}else{*v.items.add(v.size-1) as i32};if ch==0{v.size-=1;}ch});
 export!(reovim_replace_join,(offset:i32)->(),h,{let mut offset=offset;let v=&mut *edit_hf::stack();let mut i=v.size;while i>0{i-=1;if *v.items.add(i)==0{let old=offset;offset=offset.wrapping_sub(1);if old<=0{v.size-=1;if i<v.size{ptr::copy(v.items.add(i+1),v.items.add(i),v.size-i);}return;}}}});

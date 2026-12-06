@@ -315,7 +315,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(s: *mut InsertState) -> i32 {
                     ) & crate::input::edit::motion::ONEMORE
                         != 0
                     {
-                        *super::retired::ins_at_eol() = false;
+                        reovim_base::editor_globals::set_ins_at_eol(false);
                         (*s).no_move = true;
                     }
                     (*s).count = 0;

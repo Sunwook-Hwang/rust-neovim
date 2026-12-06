@@ -110,14 +110,6 @@ pub mod channel_hf {
         globals_retired::exiting.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn headless() -> *const bool {
-        globals_retired::headless_mode.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn embedded() -> *const bool {
-        globals_retired::embedded_mode.get().cast_const().cast()
-    }
-    #[inline(always)]
     pub(crate) fn ui_channel() -> *const u64 {
         globals_retired::ui_client_channel_id
             .get()
@@ -1409,7 +1401,9 @@ pub(crate) unsafe fn from_connection(watcher: *mut c_void) {
 pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const u8) -> u64 {
     // SAFETY: Main thread; `error` is a valid out-pointer and `out` transfers ownership on success.
     unsafe {
-        if !*channel_hf::headless() && !*channel_hf::embedded() {
+        if !reovim_base::editor_globals::headless_mode()
+            && !reovim_base::editor_globals::embedded_mode()
+        {
             *error = c"can only be opened in headless mode".as_ptr().cast();
             return 0;
         }
@@ -1422,7 +1416,7 @@ pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const 
         let mut input = 0;
         let mut output = 1;
         if WINDOWS {
-            if *channel_hf::embedded() && retired::console_noop(0, 0) != 0 {
+            if reovim_base::editor_globals::embedded_mode() && retired::console_noop(0, 0) != 0 {
                 input = retired::fd_duplicate(0);
                 retired::console_noop(1, input as isize);
                 output = retired::fd_duplicate(1);
@@ -1441,7 +1435,7 @@ pub(crate) unsafe fn from_stdio(rpc_mode: bool, out: Reader, error: *mut *const 
                 retired::console_noop(9, 0);
                 retired::console_noop(10, 0);
             }
-        } else if *channel_hf::embedded() {
+        } else if reovim_base::editor_globals::embedded_mode() {
             input = retired::fd_duplicate(0);
             output = retired::fd_duplicate(1);
             retired::fd_redirect(2, 1);

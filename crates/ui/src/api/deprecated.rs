@@ -625,9 +625,7 @@ unsafe fn write_char(v: *mut NativeVec<u8>, c: u8, error: bool) {
                 crate::message::reovim_msg((*v).items, 0);
             }
             if *crate::message::host::silent() == 0 {
-                *crate::startup::globals_retired::msg_didout
-                    .get()
-                    .cast::<bool>() = true;
+                reovim_base::editor_globals::set_msg_didout(true);
             }
             (*v).size = 0;
             // Reload after the message callback; reentrant writes may have grown the vector.

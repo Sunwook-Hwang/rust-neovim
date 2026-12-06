@@ -1135,9 +1135,7 @@ unsafe fn set_option(
             }
             b"stdin_tty" => {
                 if (*ui).channel == CHAN_STDIO {
-                    *crate::startup::globals_retired::stdin_isatty
-                        .get()
-                        .cast::<bool>() = value.data.boolean;
+                    reovim_base::editor_globals::set_stdin_isatty(value.data.boolean);
                 }
                 (*ui).stdin_tty = value.data.boolean;
                 return;

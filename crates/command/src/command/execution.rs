@@ -49,11 +49,6 @@ fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_command_execution_ids[i]
 }
 // Native globals formerly reached through ExecutionHost; casts match the retired initializer.
-pub(super) fn nesting() -> *mut i32 {
-    crate::startup::globals_retired::ex_nesting_level
-        .get()
-        .cast::<i32>()
-}
 pub(super) fn syntax_error() -> *mut bool {
     crate::startup::globals_retired::did_emsg_syntax
         .get()
@@ -88,7 +83,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         let mut e: Exarg = core::mem::zeroed();
         e.line1 = 1;
         e.line2 = 1;
-        *nesting() += 1;
+        reovim_base::editor_globals::add_ex_nesting_level(1);
         let raw_getter = getter.map_or(ptr::null(), |g| g as *const c_void);
         if *super::lifecycle::quit_more() != 0
             && !reovim_cmd_getline_equal(raw_getter, cookie, normal_native::function_getter())
@@ -448,7 +443,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
         if !e.nextcmd.is_null() && *e.nextcmd == 0 {
             e.nextcmd = ptr::null_mut();
         }
-        *nesting() -= 1;
+        reovim_base::editor_globals::add_ex_nesting_level(-1);
         reovim_xfree(e.cmdline_tofree.cast());
         e.nextcmd
     }

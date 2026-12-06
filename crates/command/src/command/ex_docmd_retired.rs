@@ -1643,12 +1643,6 @@ pub mod normal_native {
             .cast::<i32>()
     }
     #[inline]
-    pub(crate) fn did_out() -> *mut bool {
-        crate::startup::globals_retired::msg_didout
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
     pub(crate) fn state() -> *mut i32 {
         crate::startup::globals_retired::State.get().cast::<i32>()
     }
@@ -2105,12 +2099,6 @@ pub(crate) mod commandline_native {
     #[inline]
     pub(crate) fn need_wait() -> *mut bool {
         crate::startup::globals_retired::need_wait_return
-            .get()
-            .cast::<bool>()
-    }
-    #[inline]
-    pub(crate) fn did_any() -> *mut bool {
-        crate::startup::globals_retired::msg_didany
             .get()
             .cast::<bool>()
     }

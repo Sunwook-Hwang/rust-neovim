@@ -370,7 +370,7 @@ unsafe fn internal_format(
             if (*retired::State()) & VREPLACE_FLAG != 0 {
                 orig_col = startcol; // Will start backspacing from here
             } else {
-                (*retired::replace_offset()) = startcol - end_foundcol;
+                reovim_base::editor_globals::set_replace_offset(startcol - end_foundcol);
             }
 
             // adjust startcol for spaces that will be deleted and
@@ -424,12 +424,12 @@ unsafe fn internal_format(
                 if flags & INSCHAR_COM_LIST != 0 {
                     second_indent
                 } else {
-                    *retired::old_indent()
+                    reovim_base::editor_globals::old_indent()
                 },
                 &raw mut did_do_comment,
             );
             if flags & INSCHAR_COM_LIST == 0 {
-                (*retired::old_indent()) = 0;
+                reovim_base::editor_globals::set_old_indent(0);
             }
 
             // If a comment leader was inserted, may also do this on a following
@@ -438,7 +438,7 @@ unsafe fn internal_format(
                 no_leader = false;
             }
 
-            (*retired::replace_offset()) = 0;
+            reovim_base::editor_globals::set_replace_offset(0);
             if first_line {
                 if flags & INSCHAR_COM_LIST == 0 {
                     // This section is for auto-wrap of numeric lists.  When not

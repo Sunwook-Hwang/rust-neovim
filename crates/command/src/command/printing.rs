@@ -523,7 +523,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
     unsafe {
         let original = buffer();
         crate::command::ex_docmd_retired::setpcmark();
-        *super::ex_cmds_retired::printing_native::did_out() = true;
+        reovim_base::editor_globals::set_msg_didout(true);
         reovim_base::editor_globals::set_sub_nsubs(0);
         reovim_base::editor_globals::set_sub_nlines(0);
         *super::ex_cmds_retired::printing_native::need_kind() = true;
@@ -552,7 +552,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8) {
         if *super::ex_cmds_retired::printing_native::message_col() == 0
             && *super::ex_cmds_retired::printing_native::scrolled() == 0
         {
-            *super::ex_cmds_retired::printing_native::did_out() = false;
+            reovim_base::editor_globals::set_msg_didout(false);
         }
         if !reovim_sub_message(false) && buffer() == original {
             crate::message::reovim_msgmore(super::ranges::lines() - old_count);

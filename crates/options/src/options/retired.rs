@@ -44,7 +44,6 @@ pub(crate) use crate::startup::globals_retired::didset_vim;
 pub(crate) use crate::startup::globals_retired::didset_vimruntime;
 use crate::startup::globals_retired::empty_string_option;
 use crate::startup::globals_retired::emsg_off;
-use crate::startup::globals_retired::emsg_on_display;
 use crate::startup::globals_retired::emsg_silent;
 pub(crate) use crate::startup::globals_retired::escape_chars;
 use crate::startup::globals_retired::exec_from_reg;
@@ -56,8 +55,6 @@ use crate::startup::globals_retired::km_startsel;
 pub(crate) use crate::startup::globals_retired::km_stopsel;
 use crate::startup::globals_retired::lines_left;
 use crate::startup::globals_retired::magic_overruled;
-use crate::startup::globals_retired::msg_didany;
-use crate::startup::globals_retired::msg_didout;
 use crate::startup::globals_retired::msg_grid_adj;
 use crate::startup::globals_retired::msg_no_more;
 use crate::startup::globals_retired::msg_silent;
@@ -2056,10 +2053,6 @@ pub(super) mod host_fns {
         COMPLETION_COMMAND_IDS.as_ptr()
     }
     #[inline(always)]
-    pub fn completion_message_didany() -> *mut bool {
-        msg_didany.get().cast()
-    }
-    #[inline(always)]
     pub fn search_address_offsets() -> *const usize {
         SEARCH_ADDRESS_OFFSETS.as_ptr()
     }
@@ -2128,10 +2121,6 @@ pub(super) mod host_fns {
         allow_keys.get().cast()
     }
     #[inline(always)]
-    pub fn cmdline_error_displayed() -> *mut bool {
-        emsg_on_display.get().cast()
-    }
-    #[inline(always)]
     pub fn cmdline_delete_keys() -> *const i32 {
         CMDLINE_DELETE_KEYS.as_ptr()
     }
@@ -2174,10 +2163,6 @@ pub(super) mod host_fns {
     #[inline(always)]
     pub fn cmdline_register_executing() -> *const bool {
         (exec_from_reg.get().cast_const()).cast()
-    }
-    #[inline(always)]
-    pub fn cmdline_message_didout() -> *mut bool {
-        msg_didout.get().cast()
     }
     #[inline(always)]
     pub fn cmdline_input_options_error() -> *const u8 {

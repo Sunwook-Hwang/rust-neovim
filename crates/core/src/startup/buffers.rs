@@ -100,10 +100,7 @@ pub(super) unsafe fn read_stdin() {
     unsafe {
         reovim_base::editor_globals::set_swap_exists_action(1);
         *globals_retired::no_wait_return.get().cast::<c_int>() = 1;
-        let didany = *globals_retired::msg_didany
-            .get()
-            .cast_const()
-            .cast::<bool>();
+        let didany = reovim_base::editor_globals::msg_didany();
         let curbuf = *globals_retired::curbuf.get().cast_const().cast::<*mut u8>();
         if !(*curbuf.add(host::BUF_B_FFNAME).cast::<*mut c_char>()).is_null() {
             let stdin = buflist_new(ptr::null_mut(), ptr::null_mut(), 0, 2);
@@ -151,7 +148,7 @@ pub(super) unsafe fn read_stdin() {
             }
         }
         *globals_retired::no_wait_return.get().cast::<c_int>() = 0;
-        *globals_retired::msg_didany.get().cast::<bool>() = didany;
+        reovim_base::editor_globals::set_msg_didany(didany);
         host::startup_time_msg(c"reading stdin".as_ptr());
         check_swap_exists_action();
     }

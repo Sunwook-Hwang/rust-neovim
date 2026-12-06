@@ -485,17 +485,13 @@ pub unsafe extern "C" fn reovim_ins_bs(
             .cast::<*const u8>();
         while *opt != 0 {
             if *opt == b'v' {
-                if *crate::startup::globals_retired::dollar_vcol
-                    .get()
-                    .cast::<i32>()
-                    == -1
-                {
-                    *crate::startup::globals_retired::dollar_vcol
-                        .get()
-                        .cast::<i32>() = *(*crate::input::buffer::buffer_hf::current_window())
-                        .cast::<u8>()
-                        .add(crate::input::edit::ui::VIRTUAL_COLUMN)
-                        .cast::<i32>();
+                if reovim_base::editor_globals::dollar_vcol() == -1 {
+                    reovim_base::editor_globals::set_dollar_vcol(
+                        *(*crate::input::buffer::buffer_hf::current_window())
+                            .cast::<u8>()
+                            .add(crate::input::edit::ui::VIRTUAL_COLUMN)
+                            .cast::<i32>(),
+                    );
                 }
                 break;
             }

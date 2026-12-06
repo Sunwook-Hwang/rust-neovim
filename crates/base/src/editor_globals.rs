@@ -39,6 +39,19 @@ static STOP_INSERT_MODE: AtomicBool = AtomicBool::new(false);
 static CMD_SILENT: AtomicBool = AtomicBool::new(false);
 static FULL_SCREEN: AtomicBool = AtomicBool::new(false);
 static NO_SMARTCASE: AtomicBool = AtomicBool::new(false);
+static DOLLAR_VCOL: AtomicI32 = AtomicI32::new(-1);
+static EMBEDDED_MODE: AtomicBool = AtomicBool::new(false);
+static EMSG_ON_DISPLAY: AtomicBool = AtomicBool::new(false);
+static EX_NESTING_LEVEL: AtomicI32 = AtomicI32::new(0);
+static HEADLESS_MODE: AtomicBool = AtomicBool::new(false);
+static INS_AT_EOL: AtomicBool = AtomicBool::new(false);
+static MSG_DIDANY: AtomicBool = AtomicBool::new(false);
+static MSG_DIDOUT: AtomicBool = AtomicBool::new(false);
+static MSG_EXT_SKIP_FLUSH: AtomicBool = AtomicBool::new(false);
+static NORMAL_SP: AtomicI32 = AtomicI32::new(-1);
+static OLD_INDENT: AtomicI32 = AtomicI32::new(0);
+static REPLACE_OFFSET: AtomicI32 = AtomicI32::new(0);
+static STDIN_ISATTY: AtomicBool = AtomicBool::new(true);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -442,6 +455,174 @@ pub fn set_no_smartcase(value: bool) {
     NO_SMARTCASE.store(value, Ordering::Relaxed);
 }
 
+/// Virtual column of `$` in `cpo` `$` mode (`dollar_vcol`, default `-1`).
+#[inline]
+pub fn dollar_vcol() -> i32 {
+    DOLLAR_VCOL.load(Ordering::Relaxed)
+}
+
+/// Set virtual column of `$` (`dollar_vcol`).
+#[inline]
+pub fn set_dollar_vcol(value: i32) {
+    DOLLAR_VCOL.store(value, Ordering::Relaxed);
+}
+
+/// Whether running in `--embed` mode (`embedded_mode`).
+#[inline]
+pub fn embedded_mode() -> bool {
+    EMBEDDED_MODE.load(Ordering::Relaxed)
+}
+
+/// Set whether running in `--embed` mode (`embedded_mode`).
+#[inline]
+pub fn set_embedded_mode(value: bool) {
+    EMBEDDED_MODE.store(value, Ordering::Relaxed);
+}
+
+/// Whether an error message is currently on display (`emsg_on_display`).
+#[inline]
+pub fn emsg_on_display() -> bool {
+    EMSG_ON_DISPLAY.load(Ordering::Relaxed)
+}
+
+/// Set whether an error message is currently on display (`emsg_on_display`).
+#[inline]
+pub fn set_emsg_on_display(value: bool) {
+    EMSG_ON_DISPLAY.store(value, Ordering::Relaxed);
+}
+
+/// Ex command nesting depth (`ex_nesting_level`).
+#[inline]
+pub fn ex_nesting_level() -> i32 {
+    EX_NESTING_LEVEL.load(Ordering::Relaxed)
+}
+
+/// Increment/decrement `ex_nesting_level` by `delta`.
+#[inline]
+pub fn add_ex_nesting_level(delta: i32) {
+    EX_NESTING_LEVEL.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Whether running in `--headless` mode (`headless_mode`).
+#[inline]
+pub fn headless_mode() -> bool {
+    HEADLESS_MODE.load(Ordering::Relaxed)
+}
+
+/// Set whether running in `--headless` mode (`headless_mode`).
+#[inline]
+pub fn set_headless_mode(value: bool) {
+    HEADLESS_MODE.store(value, Ordering::Relaxed);
+}
+
+/// Whether Insert mode started at end of line (`ins_at_eol`).
+#[inline]
+pub fn ins_at_eol() -> bool {
+    INS_AT_EOL.load(Ordering::Relaxed)
+}
+
+/// Set whether Insert mode started at end of line (`ins_at_eol`).
+#[inline]
+pub fn set_ins_at_eol(value: bool) {
+    INS_AT_EOL.store(value, Ordering::Relaxed);
+}
+
+/// Whether any message was output (`msg_didany`).
+#[inline]
+pub fn msg_didany() -> bool {
+    MSG_DIDANY.load(Ordering::Relaxed)
+}
+
+/// Set whether any message was output (`msg_didany`).
+#[inline]
+pub fn set_msg_didany(value: bool) {
+    MSG_DIDANY.store(value, Ordering::Relaxed);
+}
+
+/// Whether a message was output on the current line (`msg_didout`).
+#[inline]
+pub fn msg_didout() -> bool {
+    MSG_DIDOUT.load(Ordering::Relaxed)
+}
+
+/// Set whether a message was output on the current line (`msg_didout`).
+#[inline]
+pub fn set_msg_didout(value: bool) {
+    MSG_DIDOUT.store(value, Ordering::Relaxed);
+}
+
+/// Whether ext_messages should skip flushing (`msg_ext_skip_flush`).
+#[inline]
+pub fn msg_ext_skip_flush() -> bool {
+    MSG_EXT_SKIP_FLUSH.load(Ordering::Relaxed)
+}
+
+/// Set whether ext_messages should skip flushing (`msg_ext_skip_flush`).
+#[inline]
+pub fn set_msg_ext_skip_flush(value: bool) {
+    MSG_EXT_SKIP_FLUSH.store(value, Ordering::Relaxed);
+}
+
+/// Normal-mode stack pointer (`normal_sp`, default `-1`).
+#[inline]
+pub fn normal_sp() -> i32 {
+    NORMAL_SP.load(Ordering::Relaxed)
+}
+
+/// Set normal-mode stack pointer (`normal_sp`).
+#[inline]
+pub fn set_normal_sp(value: i32) {
+    NORMAL_SP.store(value, Ordering::Relaxed);
+}
+
+/// Increment/decrement `normal_sp` by `delta`.
+#[inline]
+pub fn add_normal_sp(delta: i32) {
+    NORMAL_SP.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Previous line indent for Insert mode (`old_indent`).
+#[inline]
+pub fn old_indent() -> i32 {
+    OLD_INDENT.load(Ordering::Relaxed)
+}
+
+/// Set previous line indent for Insert mode (`old_indent`).
+#[inline]
+pub fn set_old_indent(value: i32) {
+    OLD_INDENT.store(value, Ordering::Relaxed);
+}
+
+/// Replace-mode undo offset (`replace_offset`).
+#[inline]
+pub fn replace_offset() -> i32 {
+    REPLACE_OFFSET.load(Ordering::Relaxed)
+}
+
+/// Set replace-mode undo offset (`replace_offset`).
+#[inline]
+pub fn set_replace_offset(value: i32) {
+    REPLACE_OFFSET.store(value, Ordering::Relaxed);
+}
+
+/// Increment/decrement `replace_offset` by `delta`.
+#[inline]
+pub fn add_replace_offset(delta: i32) {
+    REPLACE_OFFSET.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Whether stdin is a TTY (`stdin_isatty`, default `true`).
+#[inline]
+pub fn stdin_isatty() -> bool {
+    STDIN_ISATTY.load(Ordering::Relaxed)
+}
+
+/// Set whether stdin is a TTY (`stdin_isatty`).
+#[inline]
+pub fn set_stdin_isatty(value: bool) {
+    STDIN_ISATTY.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -590,5 +771,63 @@ mod tests {
         set_no_smartcase(true);
         assert!(no_smartcase());
         set_no_smartcase(false);
+    }
+
+    #[test]
+    fn pillar_a5_scalar_globals_roundtrip() {
+        assert_eq!(dollar_vcol(), -1);
+        set_dollar_vcol(10);
+        assert_eq!(dollar_vcol(), 10);
+        set_dollar_vcol(-1);
+
+        assert_eq!(normal_sp(), -1);
+        add_normal_sp(1);
+        assert_eq!(normal_sp(), 0);
+        set_normal_sp(-1);
+
+        assert!(stdin_isatty());
+        set_stdin_isatty(false);
+        assert!(!stdin_isatty());
+        set_stdin_isatty(true);
+
+        set_embedded_mode(true);
+        assert!(embedded_mode());
+        set_embedded_mode(false);
+
+        set_emsg_on_display(true);
+        assert!(emsg_on_display());
+        set_emsg_on_display(false);
+
+        add_ex_nesting_level(2);
+        assert_eq!(ex_nesting_level(), 2);
+        add_ex_nesting_level(-2);
+
+        set_headless_mode(true);
+        assert!(headless_mode());
+        set_headless_mode(false);
+
+        set_ins_at_eol(true);
+        assert!(ins_at_eol());
+        set_ins_at_eol(false);
+
+        set_msg_didany(true);
+        assert!(msg_didany());
+        set_msg_didany(false);
+
+        set_msg_didout(true);
+        assert!(msg_didout());
+        set_msg_didout(false);
+
+        set_msg_ext_skip_flush(true);
+        assert!(msg_ext_skip_flush());
+        set_msg_ext_skip_flush(false);
+
+        set_old_indent(4);
+        assert_eq!(old_indent(), 4);
+        set_old_indent(0);
+
+        add_replace_offset(3);
+        assert_eq!(replace_offset(), 3);
+        set_replace_offset(0);
     }
 }

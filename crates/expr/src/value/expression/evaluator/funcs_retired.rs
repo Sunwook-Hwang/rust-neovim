@@ -152,7 +152,6 @@ pub mod native {
     pub(crate) use crate::startup::globals_retired::reg_recorded;
     pub(crate) use crate::startup::globals_retired::skip_update_topline;
     pub(crate) use crate::startup::globals_retired::starting;
-    pub(crate) use crate::startup::globals_retired::stdin_isatty;
     pub(crate) use crate::startup::globals_retired::stdout_isatty;
     pub(crate) use crate::startup::globals_retired::virtual_op;
     pub(crate) use crate::startup::globals_retired::windowsVersion;

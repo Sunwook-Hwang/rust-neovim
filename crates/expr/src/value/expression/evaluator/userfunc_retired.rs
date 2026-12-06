@@ -96,7 +96,6 @@ thread_local! {
         core::cell::UnsafeCell::new(UserRuntime {
             depth: ptr::null_mut(),
             max_depth: globals_retired::p_mfd.get().cast_const().cast(),
-            nesting: globals_retired::ex_nesting_level.get().cast(),
             redraw_disabled: globals_retired::RedrawingDisabled.get().cast(),
             try_level: globals_retired::trylevel.get().cast_const().cast(),
             no_wait: globals_retired::no_wait_return.get().cast(),

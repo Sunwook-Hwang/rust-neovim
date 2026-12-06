@@ -391,10 +391,6 @@ pub fn matchtime() -> *const i64 {
     globals::p_mat.get().cast_const().cast()
 }
 #[inline(always)]
-pub fn dollar_col() -> *mut i32 {
-    globals::dollar_vcol.get().cast()
-}
-#[inline(always)]
 pub fn state() -> *mut i32 {
     globals::State.get().cast()
 }

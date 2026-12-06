@@ -233,7 +233,9 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
                 retired::debug_skipped_name_set(name);
                 retired::debug_breakpoint_name_set(ptr::null_mut());
             }
-        } else if (*retired::ex_nesting_level()) <= (*retired::debug_break_level()) {
+        } else if (reovim_base::editor_globals::ex_nesting_level())
+            <= (*retired::debug_break_level())
+        {
             if (*command).skip == 0 {
                 reovim_debug_loop((*command).command);
             } else {
@@ -764,11 +766,14 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                 if last_cmd != 0 {
                     match last_cmd {
                         1 => (*retired::debug_break_level()) = -1,
-                        2 => (*retired::debug_break_level()) = *retired::ex_nesting_level(),
+                        2 => {
+                            (*retired::debug_break_level()) =
+                                reovim_base::editor_globals::ex_nesting_level()
+                        }
                         3 => (*retired::debug_break_level()) = 9999,
                         4 => {
                             (*retired::debug_break_level()) =
-                                (*retired::ex_nesting_level()).wrapping_sub(1);
+                                (reovim_base::editor_globals::ex_nesting_level()).wrapping_sub(1);
                         }
                         5 => {
                             (*retired::got_int()) = true;

@@ -658,10 +658,7 @@ pub unsafe extern "C" fn get_colors_force(mut attrs: HlAttrs) -> HlAttrs {
                 .get()
                 .cast_const()
                 .cast::<i32>(),
-            *crate::startup::globals_retired::normal_sp
-                .get()
-                .cast_const()
-                .cast::<i32>(),
+            reovim_base::editor_globals::normal_sp(),
             **crate::startup::globals_retired::p_bg
                 .get()
                 .cast_const()

@@ -110,7 +110,6 @@ pub(crate) unsafe fn reovim_win_line(
     check_size: *mut c_void,
 ) -> i32 {
     unsafe {
-        let screen = &*screen_host();
         let width = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
             .field(reovim_state::typed_refs::win::VIEW_WIDTH);
         let height = *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)
@@ -427,7 +426,7 @@ pub(crate) unsafe fn reovim_win_line(
                 && !folded
                 && !foldtext
                 && !highlights.cursorline_screen
-                && *screen.dollar_column() < 0
+                && reovim_base::editor_globals::dollar_vcol() < 0
                 && (!current || cursor_done)
                 && !concealing
                 && syntax_flags == 0
@@ -495,7 +494,7 @@ pub(crate) unsafe fn reovim_win_line(
                 {
                     crate::drawline::reovim_apply_cursorline_highlight(w, line);
                 }
-                if *screen.dollar_column() >= 0
+                if reovim_base::editor_globals::dollar_vcol() >= 0
                     && current
                     && (*line).virtual_column
                         >= *reovim_state::typed_refs::WindowRef::from_raw_unchecked(w)

@@ -158,10 +158,7 @@ unsafe fn prespawn_tui_server(params: *mut Params) -> bool {
         early::resolve_exepath(exename, &mut exepath, true);
         *globals_retired::ui_client_forward_stdin
             .get()
-            .cast::<bool>() = !*globals_retired::stdin_isatty
-            .get()
-            .cast_const()
-            .cast::<bool>();
+            .cast::<bool>() = !reovim_base::editor_globals::stdin_isatty();
         let channel = ui_client_start_server(exepath.as_ptr().cast(), argc, (*params).argv.cast());
         if channel == 0 {
             return false;
@@ -209,12 +206,7 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
 
 unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
     unsafe {
-        if *globals_retired::embedded_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            && !host::entry_stdio_channel()
-        {
+        if reovim_base::editor_globals::embedded_mode() && !host::entry_stdio_channel() {
             std::process::abort();
         }
         let fname = if host::entry_has_files() {
@@ -228,17 +220,11 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
             .cast::<bool>()
             && fname.is_null()
         {
-            *globals_retired::headless_mode.get().cast::<bool>() = true;
+            reovim_base::editor_globals::set_headless_mode(true);
         }
         let builtin = host::entry_has_terminal()
-            && !*globals_retired::headless_mode
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            && !*globals_retired::embedded_mode
-                .get()
-                .cast_const()
-                .cast::<bool>()
+            && !reovim_base::editor_globals::headless_mode()
+            && !reovim_base::editor_globals::embedded_mode()
             && !*globals_retired::silent_mode
                 .get()
                 .cast_const()
@@ -262,10 +248,7 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params) -> *mut c_char {
         {
             *globals_retired::ui_client_forward_stdin
                 .get()
-                .cast::<bool>() = !*globals_retired::stdin_isatty
-                .get()
-                .cast_const()
-                .cast::<bool>();
+                .cast::<bool>() = !reovim_base::editor_globals::stdin_isatty();
             let channel = ui_client_start_server(
                 host::entry_program_path().cast(),
                 (*params).argc as usize,
@@ -320,12 +303,7 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         }
         host::entry_set_message_row();
         default_grid_alloc();
-        set_init_2(
-            *globals_retired::headless_mode
-                .get()
-                .cast_const()
-                .cast::<bool>(),
-        );
+        set_init_2(reovim_base::editor_globals::headless_mode());
         host::startup_time_msg(c"inits 2".as_ptr());
         *globals_retired::msg_scroll.get().cast::<i32>() = 1;
         *globals_retired::no_wait_return.get().cast::<i32>() = 1;
@@ -333,10 +311,7 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         ui_comp_syn_init();
         host::startup_time_msg(c"init highlight".as_ptr());
         *globals_retired::debug_break_level.get().cast::<i32>() = (*params).use_debug_break_level;
-        if !*globals_retired::stdin_isatty
-            .get()
-            .cast_const()
-            .cast::<bool>()
+        if !reovim_base::editor_globals::stdin_isatty()
             && !(*params).input_istext
             && *globals_retired::silent_mode
                 .get()
@@ -346,14 +321,8 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         {
             input_start();
         }
-        let remote = *globals_retired::embedded_mode
-            .get()
-            .cast_const()
-            .cast::<bool>()
-            && !*globals_retired::headless_mode
-                .get()
-                .cast_const()
-                .cast::<bool>();
+        let remote = reovim_base::editor_globals::embedded_mode()
+            && !reovim_base::editor_globals::headless_mode();
         if remote {
             host::startup_time_msg(c"waiting for UI".as_ptr());
             remote_ui_wait_for_attach();
@@ -524,13 +493,9 @@ unsafe fn enter(params: *mut Params, remote: bool) {
             *globals_retired::msg_scroll.get().cast::<i32>() = 1;
             let ok = nlua_exec_file((*params).luaf.cast());
             host::startup_time_msg(c"executing Lua -l script".as_ptr());
-            if *globals_retired::msg_didout
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            {
+            if reovim_base::editor_globals::msg_didout() {
                 crate::message::msg_putchar(i32::from(b'\n'));
-                *globals_retired::msg_didout.get().cast::<bool>() = false;
+                reovim_base::editor_globals::set_msg_didout(false);
             }
             super::getout(i32::from(!ok));
         }

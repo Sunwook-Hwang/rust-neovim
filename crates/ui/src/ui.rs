@@ -1268,10 +1268,7 @@ unsafe fn may_set_colors() {
                             .get()
                             .cast_const()
                             .cast::<i32>(),
-                        crate::startup::globals_retired::normal_sp
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::normal_sp(),
                         crate::startup::globals_retired::cterm_normal_fg_color
                             .get()
                             .cast_const()
@@ -1292,10 +1289,7 @@ unsafe fn may_set_colors() {
                             .get()
                             .cast_const()
                             .cast::<i32>(),
-                        crate::startup::globals_retired::normal_sp
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::normal_sp(),
                         crate::startup::globals_retired::cterm_normal_fg_color
                             .get()
                             .cast_const()
@@ -1316,10 +1310,7 @@ unsafe fn may_set_colors() {
                             .get()
                             .cast_const()
                             .cast::<i32>(),
-                        crate::startup::globals_retired::normal_sp
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::normal_sp(),
                         crate::startup::globals_retired::cterm_normal_fg_color
                             .get()
                             .cast_const()
@@ -1340,10 +1331,7 @@ unsafe fn may_set_colors() {
                             .get()
                             .cast_const()
                             .cast::<i32>(),
-                        crate::startup::globals_retired::normal_sp
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::normal_sp(),
                         crate::startup::globals_retired::cterm_normal_fg_color
                             .get()
                             .cast_const()
@@ -1364,10 +1352,7 @@ unsafe fn may_set_colors() {
                             .get()
                             .cast_const()
                             .cast::<i32>(),
-                        crate::startup::globals_retired::normal_sp
-                            .get()
-                            .cast_const()
-                            .cast::<i32>(),
+                        &reovim_base::editor_globals::normal_sp(),
                         crate::startup::globals_retired::cterm_normal_fg_color
                             .get()
                             .cast_const()

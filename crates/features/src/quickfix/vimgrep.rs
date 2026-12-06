@@ -105,7 +105,7 @@ unsafe fn display(name: *mut u8) {
             crate::allocation::xfree(p.cast());
         }
         crate::message::reovim_msg_clr_eos();
-        *crate::message::host::did_out() = false;
+        reovim_base::editor_globals::set_msg_didout(false);
         *crate::message::host::nowait() = true;
         *crate::message::host::column() = 0;
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
