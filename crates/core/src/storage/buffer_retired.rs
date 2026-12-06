@@ -204,13 +204,19 @@ pub use frame::{
 ///
 /// # Safety
 /// Pinned C contract of `buflist_list`.
-pub use frame::reovim_buflist_list as buflist_list;
+pub unsafe extern "C" fn buflist_list(args: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T*` on the main thread.
+    unsafe { frame::reovim_buflist_list(args) }
+}
 
 /// Ex command handler discovered by `build_codegen/ex_cmds.rs`.
 ///
 /// # Safety
 /// Pinned C contract of `ex_buffer_all`.
-pub use frame::reovim_ex_buffer_all as ex_buffer_all;
+pub unsafe extern "C" fn ex_buffer_all(args: *mut c_void) {
+    // SAFETY: Caller passes a valid `exarg_T*` on the main thread.
+    unsafe { frame::reovim_ex_buffer_all(args) }
+}
 
 #[cfg(test)]
 mod tests {
