@@ -28,7 +28,7 @@ use reovim_base::{
     garray::{self, GArray},
     hashtab::{self, HashItem, HashTable},
     hashtab_retired::HASH_REMOVED as hash_removed,
-    text_unicode, utf8,
+    utf8,
 };
 
 const PFX_FLAGS: i32 = -256;
@@ -614,7 +614,10 @@ pub unsafe fn in_list(flagtype: i32, afflist: *mut u8, flag: u32) -> bool {
     unsafe {
         match flagtype {
             AFT_CHAR => {
-                return !text_unicode::reovim_text_strchr(afflist, flag as i32).is_null();
+                return crate::spell_characters::utf8_contains_codepoint(
+                    core::ffi::CStr::from_ptr(afflist.cast()).to_bytes(),
+                    flag as i32,
+                );
             }
             AFT_CAPLONG | AFT_LONG => {
                 let mut p = afflist;
@@ -1361,8 +1364,14 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                     while *p != 0 {
                         let c = char_adv(&mut p);
                         if ((*map).len > 0
-                            && !text_unicode::reovim_text_strchr((*map).data, c).is_null())
-                            || !text_unicode::reovim_text_strchr(p, c).is_null()
+                            && crate::spell_characters::utf8_contains_codepoint(
+                                core::ffi::CStr::from_ptr((*map).data.cast()).to_bytes(),
+                                c,
+                            ))
+                            || crate::spell_characters::utf8_contains_codepoint(
+                                core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+                                c,
+                            )
                         {
                             message(M_MAP_DUPLICATE, fname, lnum, ptr::null());
                         }

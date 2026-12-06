@@ -152,7 +152,8 @@ unsafe fn is_word(p: *const u8, w: *const c_void) -> bool {
                 *mid.add(c as usize)
             } else {
                 let m = *field::<*const u8>(s, OFF_B_SPELL_ISMW_MB);
-                !m.is_null() && !text_unicode::reovim_text_strchr(m, c).is_null()
+                !m.is_null()
+                    && utf8_contains_codepoint(core::ffi::CStr::from_ptr(m.cast()).to_bytes(), c)
             } {
                 next = p.add(l);
             }
@@ -186,7 +187,8 @@ unsafe fn wide_word(p: *const i32, w: *const c_void) -> bool {
             *field::<bool>(s, OFF_B_SPELL_ISMW).add(*p as usize)
         } else {
             let m = *field::<*const u8>(s, OFF_B_SPELL_ISMW_MB);
-            !m.is_null() && !text_unicode::reovim_text_strchr(m, *p).is_null()
+            !m.is_null()
+                && utf8_contains_codepoint(core::ffi::CStr::from_ptr(m.cast()).to_bytes(), *p)
         };
         let next = if mid { p.add(1) } else { p };
         if *next > 255 {
@@ -569,3 +571,41 @@ export!(reovim_spell_make_case,make_case,(p:*mut u8,b:*mut u8,f:i32)->());
 export!(reovim_spell_word_end,word_end,(p:*mut u8,w:*mut c_void)->*mut u8);
 export!(reovim_spell_valid_language,valid_language,(p:*const u8)->bool);
 export!(reovim_spell_valid_file,valid_file,(p:*const u8)->bool);
+
+/// Pure Safe Rust check for whether `codepoint` (`> 0`) appears in UTF-8 byte slice `haystack`
+/// (equivalent to `vim_strchr(haystack, codepoint) != NULL`).
+pub fn utf8_contains_codepoint(haystack: &[u8], codepoint: i32) -> bool {
+    if codepoint <= 0 {
+        return false;
+    }
+    if codepoint < 128 {
+        return haystack.contains(&(codepoint as u8));
+    }
+    let Ok(ch) = char::try_from(codepoint as u32) else {
+        return false;
+    };
+    let mut buf = [0u8; 4];
+    let needle = ch.encode_utf8(&mut buf).as_bytes();
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[cfg(test)]
+mod spell_characters_safe_tests {
+    use super::utf8_contains_codepoint;
+
+    #[test]
+    fn utf8_contains_codepoint_matches_ascii_and_multibyte_chars() {
+        let s = "abcé한🦀".as_bytes();
+        assert!(utf8_contains_codepoint(s, i32::from(b'a')));
+        assert!(utf8_contains_codepoint(s, i32::from(b'c')));
+        assert!(utf8_contains_codepoint(s, 'é' as i32));
+        assert!(utf8_contains_codepoint(s, '한' as i32));
+        assert!(utf8_contains_codepoint(s, '🦀' as i32));
+        assert!(!utf8_contains_codepoint(s, i32::from(b'z')));
+        assert!(!utf8_contains_codepoint(s, '글' as i32));
+        assert!(!utf8_contains_codepoint(s, 0));
+        assert!(!utf8_contains_codepoint(s, -1));
+        assert!(!utf8_contains_codepoint(s, 0xD800));
+        assert!(!utf8_contains_codepoint(b"", i32::from(b'a')));
+    }
+}

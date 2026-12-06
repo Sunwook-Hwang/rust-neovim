@@ -25,7 +25,7 @@ use reovim_base::{
     garray::{self, GArray},
     grapheme::{self, utf8proc_grapheme_break_stateful},
     hash::reovim_hash_hash,
-    hashtab, render, text, text_unicode, unicode,
+    hashtab, render, text, unicode,
 };
 
 const BUF_SIZE: usize = 12752;
@@ -324,7 +324,10 @@ unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
             } else {
                 let (c, len) = character_length(s);
                 length = len as i32;
-                if text_unicode::reovim_text_strchr((*p).sl_syllable, c).is_null() {
+                if !characters::utf8_contains_codepoint(
+                    core::ffi::CStr::from_ptr((*p).sl_syllable.cast()).to_bytes(),
+                    c,
+                ) {
                     skip = false;
                 } else if !skip {
                     count += 1;

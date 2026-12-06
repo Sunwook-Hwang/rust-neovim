@@ -213,3 +213,25 @@ pub(super) unsafe fn register(l: *mut State) {
         handle::register_metatable(l, KIND, &[(c"start", start), (c"stop", stop)]);
     }
 }
+
+#[cfg(test)]
+mod signal_safe_tests {
+    use super::{signal_name, signal_number};
+
+    #[test]
+    fn signal_number_and_name_roundtrip() {
+        let sigint = signal_number(c"sigint").expect("sigint exists");
+        assert_eq!(signal_name(sigint), Some(c"sigint"));
+        #[cfg(unix)]
+        {
+            assert_eq!(signal_number(c"sigiot"), Some(6));
+            let sigterm = signal_number(c"sigterm").expect("sigterm exists");
+            assert_eq!(signal_name(sigterm), Some(c"sigterm"));
+        }
+        assert_eq!(signal_number(c"signotreal"), None);
+        assert_eq!(signal_number(c""), None);
+        assert_eq!(signal_name(0), None);
+        assert_eq!(signal_name(-1), None);
+        assert_eq!(signal_name(999), None);
+    }
+}
