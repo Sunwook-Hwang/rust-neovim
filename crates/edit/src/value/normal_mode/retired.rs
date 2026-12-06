@@ -1762,10 +1762,6 @@ pub(crate) mod host_retired {
         globals::got_int.get().cast()
     }
     #[inline(always)]
-    pub(crate) fn restart_visual_select() -> *mut i32 {
-        globals::restart_VIsual_select.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn fdo_ids() -> *const i32 {
         (&raw const FDO_IDS).cast()
     }

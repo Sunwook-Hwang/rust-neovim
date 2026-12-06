@@ -228,7 +228,7 @@ unsafe fn local_number(pattern: *const u8, size: i32) -> i32 {
         };
         match parse_buflocal_ref(slice) {
             BuflocalRef::Current => *field(*CURRENT_BUFFER, BUFFER_NUMBER),
-            BuflocalRef::Autocmd => *AUTOCMD_BUFFER,
+            BuflocalRef::Autocmd => reovim_base::editor_globals::autocmd_bufnr(),
             BuflocalRef::Number(n) => n,
             BuflocalRef::Invalid => 0,
         }
@@ -374,11 +374,6 @@ pub(crate) const CURRENT_BUFFER: *const *mut c_void = crate::startup::globals_re
 pub(crate) const BUFFER_NUMBER: usize = 0;
 /// `offsetof(buf_T, handle)`
 pub(crate) const BUFFER_HANDLE: usize = 0;
-/// `&autocmd_bufnr`
-pub(crate) const AUTOCMD_BUFFER: *const i32 = crate::startup::globals_retired::autocmd_bufnr
-    .get()
-    .cast_const()
-    .cast();
 
 #[cfg(test)]
 mod tests {

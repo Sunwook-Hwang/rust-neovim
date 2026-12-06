@@ -4,7 +4,6 @@ use self::capture_funcs_retired::*;
 use super::*;
 const MESSAGE_SILENT: *mut i32 = msg_silent.get().cast();
 const ERROR_SILENT: *mut i32 = emsg_silent.get().cast();
-const ERROR_NO_REDIRECT: *mut bool = emsg_noredir.get().cast();
 const REDIRECT_OFF: *mut bool = redir_off.get().cast();
 const CAPTURE: *mut *mut GArray = capture_ga.get().cast();
 const COLUMN: *mut i32 = msg_col.get().cast();
@@ -18,7 +17,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
     unsafe {
         let saved_message = *MESSAGE_SILENT;
         let saved_error = *ERROR_SILENT;
-        let saved_no_redirect = *ERROR_NO_REDIRECT;
+        let saved_no_redirect = reovim_base::editor_globals::emsg_noredir();
         let saved_redirect = *REDIRECT_OFF;
         let saved_capture = *CAPTURE;
         let saved_column = *COLUMN;
@@ -40,7 +39,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
             }
             if bytes == b"silent!" {
                 *ERROR_SILENT = 1;
-                *ERROR_NO_REDIRECT = true;
+                reovim_base::editor_globals::set_emsg_noredir(true);
             }
         } else {
             *MESSAGE_SILENT += 1;
@@ -75,7 +74,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_common(
         }
         *MESSAGE_SILENT = saved_message;
         *ERROR_SILENT = saved_error;
-        *ERROR_NO_REDIRECT = saved_no_redirect;
+        reovim_base::editor_globals::set_emsg_noredir(saved_no_redirect);
         *REDIRECT_OFF = saved_redirect;
         *COLUMN = if echo { 0 } else { saved_column };
         garray::reovim_ga_append(*CAPTURE, 0);

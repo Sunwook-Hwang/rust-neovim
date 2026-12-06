@@ -1230,7 +1230,6 @@ pub struct CompletionRuntime {
     pub may_expand: *mut bool,
     pub want_active: *const bool,
     pub want_item: *const i32,
-    pub search_first: *mut i32,
 }
 export!(reovim_cmdline_pum_create, (line:*mut c_void,xp:*mut c_void,matches:*mut *mut u8,count:i32,show_tail:bool,no_select:bool) -> (), {
     let state = &*crate::completion::retired::reovim_completion_runtime();
@@ -1427,7 +1426,7 @@ export!(reovim_set_expand_context, (xp:*mut c_void) -> (), {
         *field::<i32>(xp,crate::options::EXPAND_SEARCH_DIRECTION) = if character == 47 { 1 } else { -1 };
         *field::<*mut u8>(xp,crate::options::EXPAND_PATTERN) = command_load(line,0);
         *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) = command_load::<i32>(line,3) as usize;
-        *state.search_first = 0;
+        reovim_base::editor_globals::set_search_first_line(0);
         return;
     }
     if !matches!(character,58 | 62 | 61) && command_load::<i32>(line,13) == 0 {
@@ -2108,13 +2107,12 @@ export!(reovim_ExpandFromContext, (xp:*mut c_void,pattern:*mut u8,matches:*mut *
 
 export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mut *mut *mut u8,count:*mut i32) -> i32, {
     let exact = *crate::options::host::wildoption_flags() & crate::options::COMPLETION_EXACT_TEXT != 0;
-    let state = &*crate::completion::retired::reovim_completion_runtime();
-    let has_range = *state.search_first != 0;
+    let has_range = reovim_base::editor_globals::search_first_line() != 0;
     *matches = ptr::null_mut(); *count = 0;
     if pattern.is_null() || *pattern == 0 { return 0; }
     let length = bytes(pattern).len();
     let zero = crate::value::mbyte::Position{line:0,col:0,extra:0};
-    let mut position = if has_range { crate::value::mbyte::Position{line:*state.search_first,..zero} }
+    let mut position = if has_range { crate::value::mbyte::Position{line:reovim_base::editor_globals::search_first_line(),..zero} }
         else { *crate::completion::retired::reovim_completion_search_origin() };
     let mut previous = zero;
     let mut end = zero;
@@ -2130,7 +2128,7 @@ export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mu
         *crate::options::host::completion_message_silent() -= 1;
         *crate::options::host::completion_error_off() -= 1;
         if found == 0 { break; }
-        if has_range && (position.line < *state.search_first || position.line > *crate::options::host::completion_search_last()) { break; }
+        if has_range && (position.line < reovim_base::editor_globals::search_first_line() || position.line > *crate::options::host::completion_search_last()) { break; }
         if started && ((direction == 1 && (position.line,position.col) <= (previous.line,previous.col))
             || (direction == -1 && (previous.line,previous.col) <= (position.line,position.col))) {
             if looped { break; }
@@ -2571,7 +2569,7 @@ internal!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Posit
 
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     *skip = 0; *length = command_load(line,2);
-    *(*crate::completion::retired::reovim_completion_runtime()).search_first = 0;
+    reovim_base::editor_globals::set_search_first_line(0);
     *crate::options::host::completion_search_last().cast_mut() = i32::MAX;
     let mut command_storage = core::mem::MaybeUninit::<[usize;64]>::uninit();
     let ex = command_storage.as_mut_ptr().cast::<c_void>();
@@ -2628,11 +2626,11 @@ internal!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Posit
     let offsets = crate::options::host::search_address_offsets();
     if load::<i32>(ex,*offsets.add(2)) > 0 {
         let first = load::<i32>(ex,*offsets); let last = load::<i32>(ex,*offsets.add(1));
-        *(*crate::completion::retired::reovim_completion_runtime()).search_first = first.min(last);
+        reovim_base::editor_globals::set_search_first_line(first.min(last));
         *crate::options::host::completion_search_last().cast_mut() = first.max(last);
     } else if *command == b's' && *command.add(1) != b'o' {
         let row = load::<crate::value::mbyte::Position>(*crate::value::window::host::current_win(),crate::value::window::host::win_cursor()).line;
-        *(*crate::completion::retired::reovim_completion_runtime()).search_first = row; *crate::options::host::completion_search_last().cast_mut() = row;
+        reovim_base::editor_globals::set_search_first_line(row); *crate::options::host::completion_search_last().cast_mut() = row;
     }
     *field::<crate::value::mbyte::Position>(*crate::value::window::host::current_win(),crate::value::window::host::win_cursor()) = saved;
     true
@@ -2640,7 +2638,7 @@ internal!(reovim_parse_pattern_and_range, (start:*mut crate::value::mbyte::Posit
 internal!(reovim_do_incsearch_highlighting, (first:i32,delimiter:*mut i32,state:*mut c_void,skip:*mut i32,length:*mut i32) -> bool, {
     *skip = 0; *length = command_load(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),2);
     if *crate::options::host::search_incremental() == 0 || reovim_base::editor_globals::cmd_silent() { return false; }
-    *(*crate::completion::retired::reovim_completion_runtime()).search_first = 0; *crate::options::host::completion_search_last().cast_mut() = i32::MAX;
+    reovim_base::editor_globals::set_search_first_line(0); *crate::options::host::completion_search_last().cast_mut() = i32::MAX;
     if first == b'/' as i32 || first == b'?' as i32 { *delimiter = first; return true; }
     if first != b':' as i32 { return false; }
     *crate::options::host::completion_error_off() += 1;
@@ -2685,7 +2683,7 @@ internal!(reovim_finish_incsearch_highlighting, (escaped:bool,state:*mut c_void,
     }
     restore_search_view(state);
     *crate::options::host::search_highlight_match() = false;
-    *(*crate::completion::retired::reovim_completion_runtime()).search_first = 0; *crate::options::host::completion_search_last().cast_mut() = i32::MAX;
+    reovim_base::editor_globals::set_search_first_line(0); *crate::options::host::completion_search_last().cast_mut() = i32::MAX;
     *crate::options::host::magic_override().cast_mut() = load(state,*offsets.add(4));
     crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(*crate::value::window::host::current_win());
     crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all();
@@ -2724,7 +2722,7 @@ internal!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*mut 
     let mut next = *command_load::<*mut u8>(line,0).add((skip+length) as usize);
     let last_pattern = length == 0 && skip > 0 && *command_load::<*mut u8>(line,0).add((skip-1) as usize) == next;
     if length != 0 || last_pattern { crate::options::host::search_busy_start(); crate::options::host::completion_ui_flush(); }
-    let first_line = *(*crate::completion::retired::reovim_completion_runtime()).search_first;
+    let first_line = reovim_base::editor_globals::search_first_line();
     let line_count = load::<i32>(*crate::value::window::host::current_buf(),crate::options::COMPLETION_LINE_COUNT);
     if first_line == 0 { *field::<crate::value::mbyte::Position>(*crate::value::window::host::current_win(),crate::value::window::host::win_cursor()) = load(state,*offsets); }
     else {
@@ -2736,7 +2734,7 @@ internal!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*mut 
     if length != 0 || last_pattern {
         let mut flags = 0x10 | 0x80 | 0x800;
         if *crate::options::host::search_highlight_option() == 0 { flags |= 0x400; }
-        if *(*crate::completion::retired::reovim_completion_runtime()).search_first != 0 { flags |= 0x100; }
+        if reovim_base::editor_globals::search_first_line() != 0 { flags |= 0x100; }
         let mut time = crate::profile_retired::profile_setlimit(500);
         let mut extra = crate::search::patterns::SearchArgs{stop_line:0,time:&mut time,timed_out:0,wrapped:0};
         *command_load::<*mut u8>(line,0).add((skip+length) as usize) = 0;
@@ -2745,7 +2743,7 @@ internal!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*mut 
         *crate::options::host::completion_error_off() -= 1;
         *command_load::<*mut u8>(line,0).add((skip+length) as usize) = next;
         let cursor = load::<crate::value::mbyte::Position>(*crate::value::window::host::current_win(),crate::value::window::host::win_cursor());
-        if cursor.line < *(*crate::completion::retired::reovim_completion_runtime()).search_first || cursor.line > *crate::options::host::completion_search_last() {
+        if cursor.line < reovim_base::editor_globals::search_first_line() || cursor.line > *crate::options::host::completion_search_last() {
             found = 0; *field::<crate::value::mbyte::Position>(*crate::value::window::host::current_win(),crate::value::window::host::win_cursor()) = load(state,*offsets);
         }
         if *crate::options::host::completion_interrupt() { crate::options::host::completion_peek_character(); *crate::options::host::completion_interrupt() = false; found = 0; }

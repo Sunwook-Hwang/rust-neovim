@@ -747,7 +747,7 @@ unsafe extern "C" fn close_event(argv: *mut *mut c_void) {
             read::<bool>(ch, retired::CHANNEL_DETACH),
             is_ui,
             ui_reattached,
-            *retired::ui_error_exit(),
+            reovim_base::editor_globals::ui_client_error_exit(),
         ) {
             proc::exit_on_closed_native(0);
         }

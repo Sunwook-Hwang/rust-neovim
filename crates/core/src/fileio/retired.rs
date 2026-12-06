@@ -142,14 +142,8 @@ pub(crate) unsafe fn p_ccv() -> *mut u8 {
     unsafe { *globals_retired::p_ccv.get().cast_const().cast::<*mut u8>() }
 }
 #[inline]
-pub(super) unsafe fn msg_listdo_overwrite() -> i32 {
-    // SAFETY: Accessed on the editor main thread where global message state is initialized.
-    unsafe {
-        *globals_retired::msg_listdo_overwrite
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
+pub(super) fn msg_listdo_overwrite() -> i32 {
+    reovim_base::editor_globals::msg_listdo_overwrite()
 }
 #[inline]
 pub(super) fn stdin_fd() -> i32 {
@@ -486,10 +480,6 @@ pub(super) fn no_check_timestamps_ptr() -> *const i32 {
 
 pub(super) fn did_check_timestamps_ptr() -> *mut bool {
     globals_retired::did_check_timestamps.get().cast()
-}
-
-pub(super) fn need_check_timestamps_ptr() -> *mut bool {
-    globals_retired::need_check_timestamps.get().cast()
 }
 
 pub(super) fn already_warned_ptr() -> *mut bool {

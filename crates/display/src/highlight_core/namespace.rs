@@ -269,7 +269,7 @@ pub unsafe extern "C" fn hl_check_ns() -> bool {
                 *super::active_attributes() = attrs;
             }
         }
-        *super::need_changed() = true;
+        reovim_base::editor_globals::set_need_highlight_changed(true);
         true
     }
 }

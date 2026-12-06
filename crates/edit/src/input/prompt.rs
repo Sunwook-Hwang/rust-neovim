@@ -182,13 +182,9 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8) -> i32 {
 /// Buffer and event services obey Native input_get/fix-input contracts, including its length update order.
 pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
     unsafe {
-        let saved = *crate::startup::globals_retired::mapped_ctrl_c
-            .get()
-            .cast::<i32>();
+        let saved = reovim_base::editor_globals::mapped_ctrl_c();
         reovim_base::editor_globals::set_mod_mask(0);
-        *crate::startup::globals_retired::mapped_ctrl_c
-            .get()
-            .cast::<i32>() = 0;
+        reovim_base::editor_globals::set_mapped_ctrl_c(0);
         let mut bytes = ptr::null_mut::<u8>();
         let mut capacity = 150;
         let mut length = 0;
@@ -255,9 +251,7 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void) -> i32 {
             break crate::utf8::reovim_utf_ptr2char(bytes);
         };
         allocation::reovim_xfree(bytes.cast());
-        *crate::startup::globals_retired::mapped_ctrl_c
-            .get()
-            .cast::<i32>() = saved;
+        reovim_base::editor_globals::set_mapped_ctrl_c(saved);
         let mut m = reovim_base::editor_globals::mod_mask();
         let merged = buffer::reovim_merge_modifiers(character, &raw mut m);
         reovim_base::editor_globals::set_mod_mask(m);

@@ -33,12 +33,6 @@ pub(super) use crate::regex::entry_vim_regexec_prog as vim_regexec_prog;
 pub(super) use crate::regex::entry_vim_regfree as vim_regfree;
 
 #[inline]
-pub(super) fn debug_break_level() -> *mut i32 {
-    crate::startup::globals_retired::debug_break_level
-        .get()
-        .cast()
-}
-#[inline]
 pub(super) fn got_int() -> *mut bool {
     crate::startup::globals_retired::got_int.get().cast()
 }

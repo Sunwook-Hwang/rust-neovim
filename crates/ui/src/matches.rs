@@ -88,10 +88,6 @@ pub(crate) fn redraw_time() -> *const i64 {
     retired::p_rdt.get().cast_const().cast()
 }
 #[inline(always)]
-pub(crate) fn first_line() -> *const i32 {
-    retired::search_first_line.get().cast_const().cast()
-}
-#[inline(always)]
 pub(crate) fn last_line() -> *const i32 {
     retired::search_last_line.get().cast_const().cast()
 }
@@ -322,7 +318,9 @@ pub unsafe fn next_search_hl(
     unsafe {
         let before = *called_error();
         let mut matched = 0;
-        if (n < *first_line() || n > *last_line()) && item.is_null() {
+        if (n < reovim_base::editor_globals::search_first_line() || n > *last_line())
+            && item.is_null()
+        {
             (*s).line = 0;
             return;
         }

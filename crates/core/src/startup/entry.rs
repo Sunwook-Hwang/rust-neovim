@@ -310,7 +310,7 @@ unsafe fn prepare_screen(params: *mut Params) -> bool {
         init_highlight(true, false);
         ui_comp_syn_init();
         host::startup_time_msg(c"init highlight".as_ptr());
-        *globals_retired::debug_break_level.get().cast::<i32>() = (*params).use_debug_break_level;
+        reovim_base::editor_globals::set_debug_break_level((*params).use_debug_break_level);
         if !reovim_base::editor_globals::stdin_isatty()
             && !(*params).input_istext
             && *globals_retired::silent_mode

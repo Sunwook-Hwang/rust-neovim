@@ -670,7 +670,7 @@ unsafe fn nv_ctrlo(cap: *mut c_void) {
             *host::visual_select() = false;
             crate::value::normal_mode::retired::may_trigger_modechanged();
             crate::value::normal_mode::retired::callbacks::show_mode();
-            *host::restart_visual_select() = 2; // restart Select mode later
+            reovim_base::editor_globals::set_restart_visual_select(2); // restart Select mode later
         } else {
             *count1(cap) = -*count1(cap);
             crate::value::normal_mode::retired::nv_pcmark(cap);
@@ -2243,7 +2243,8 @@ unsafe fn nv_event(cap: *mut c_void) {
         // the `input_get` in `state_enter`, but we call it now to make sure that
         // `state_handle_k_event` won't be blocked.
         reovim_base::editor_globals::set_may_garbage_collect(false);
-        let may_restart = *host::restart_edit() != 0 || *host::restart_visual_select() != 0;
+        let may_restart =
+            *host::restart_edit() != 0 || reovim_base::editor_globals::restart_visual_select() != 0;
         crate::value::normal_mode::retired::callbacks::handle_k_event();
         if may_restart {
             // Tricky: if restart_edit was set before the handler we are in ctrl-o mode,

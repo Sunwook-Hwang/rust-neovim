@@ -715,7 +715,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool) -> i32 {
                         let local_control = *(*super::mapping::host::current_buffer() as *mut u8)
                             .add(super::os::BUFFER_MAPPED_OFFSET)
                             .cast::<i32>();
-                        if (*super::os::os_hf::mapped_control_c() | local_control)
+                        if (reovim_base::editor_globals::mapped_ctrl_c() | local_control)
                             & state::reovim_get_real_state()
                             != 0
                         {

@@ -569,7 +569,7 @@ unsafe fn exit_event(argv: *mut *mut c_void, _h: &Host) {
         }
         if !*proc_host::proc_hf::exiting() {
             if *proc_host::proc_hf::ui_channel() != 0 {
-                *proc_host::proc_hf::ui_status() = status;
+                reovim_base::editor_globals::set_ui_client_exit_status(status);
                 super::libuv_proc::retired::reovim_proc_os_exit(status);
             } else {
                 assert!(status == 0);

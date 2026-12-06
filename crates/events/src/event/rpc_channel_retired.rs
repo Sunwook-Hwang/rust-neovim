@@ -59,10 +59,3 @@ pub(crate) fn ui_channel() -> *const u64 {
         .cast_const()
         .cast::<u64>()
 }
-#[inline(always)]
-pub(crate) fn ui_error_exit() -> *const i32 {
-    crate::startup::globals_retired::ui_client_error_exit
-        .get()
-        .cast_const()
-        .cast::<i32>()
-}

@@ -65,10 +65,6 @@ pub(super) fn p_cpo_ptr() -> *mut *mut u8 {
 pub(super) fn curwin_ptr() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }
-#[inline]
-pub(super) fn emsg_skip_ptr() -> *mut i32 {
-    crate::startup::globals_retired::emsg_skip.get().cast()
-}
 // Only its address is taken (`source_getter_identity`).
 pub(super) use crate::runtime::retired::c_getsourceline as getsourceline;
 

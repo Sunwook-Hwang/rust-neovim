@@ -371,9 +371,7 @@ pub unsafe extern "C" fn connect_event(args: *mut *mut c_void) {
         if *err != 0 {
             retired::reovim_ui_client_log(1, address, err, 0);
             reovim_base::allocation::ops::free(address.cast());
-            *crate::startup::globals_retired::ui_client_exit_status
-                .get()
-                .cast::<i32>() = 1;
+            reovim_base::editor_globals::set_ui_client_exit_status(1);
             retired::os_exit(1);
         }
         *crate::startup::globals_retired::ui_client_channel_id
@@ -514,6 +512,6 @@ internal!(reovim_ui_client_event_connect,(args:ApiArray)->(),{if args.size<1 || 
 internal!(reovim_channel_connect_event,(args:*mut *mut c_void)->(),{connect_event(args)});
 export!(reovim_ui_client_event_restart,(args:ApiArray)->(),{crate::api::incoming::reovim_api_direct_api_free_array(*crate::ui_client::retired::restart_args.get().cast::<crate::decoration::ApiArray>());*crate::ui_client::retired::restart_args.get().cast::<crate::decoration::ApiArray>()=crate::api::incoming::reovim_api_direct_copy_array(args,ptr::null_mut());*crate::ui_client::retired::restart_pending.get().cast::<bool>()=true;});
 export!(reovim_ui_client_attach_to_restarted_server,()->(),{restart()});
-export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),{if args.size<1 || (*args.items).kind!=2 {retired::reovim_ui_client_log(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;}*crate::startup::globals_retired::ui_client_error_exit.get().cast::<i32>()=(*args.items).data.integer as i32;});
+export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),{if args.size<1 || (*args.items).kind!=2 {retired::reovim_ui_client_log(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;}reovim_base::editor_globals::set_ui_client_error_exit((*args.items).data.integer as i32);});
 internal!(reovim_ui_client_free_all_mem,()->(),{crate::tui::reovim_tui_free_all_mem(*crate::ui_client::retired::tui.get().cast::<*mut core::ffi::c_void>());reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_char.get().cast::<*mut u32>()).cast());reovim_base::allocation::ops::free((*crate::startup::globals_retired::grid_line_buf_attr.get().cast::<*mut i32>()).cast());});
 pub use self::connect_event as reovim_channel_connect_callback;

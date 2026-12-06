@@ -153,7 +153,6 @@ static RUNTIME: Runtime = Runtime(CompletionRuntime {
         .cast_const()
         .wrapping_byte_add(core::mem::offset_of!(PumWant, item))
         .cast(),
-    search_first: globals_retired::search_first_line.get().cast(),
 });
 
 // `static` getters of the retired file are imported directly above.

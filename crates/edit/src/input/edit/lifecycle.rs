@@ -258,9 +258,7 @@ pub unsafe extern "C" fn reovim_ins_start_select(character: i32) -> bool {
 /// Native restart flags and current window must be valid for insert mode.
 pub unsafe extern "C" fn reovim_ins_ctrl_o() {
     unsafe {
-        *(crate::startup::globals_retired::restart_VIsual_select
-            .get()
-            .cast::<i32>()) = 0;
+        reovim_base::editor_globals::set_restart_visual_select(0);
         let mode = *crate::input::state::state_hf::mode();
         *crate::startup::globals_retired::restart_edit
             .get()

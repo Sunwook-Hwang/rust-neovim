@@ -328,8 +328,8 @@ function!(cleanup_function_call,reovim_user_cleanup_function_call,(fc:*mut Call)
         if free {free_funccal(fc);}
         else {
             (*fc).caller= *fn_host::previous();*fn_host::previous()=fc;
-            if *fn_host::want_gc() {*fn_host::made_copy()=0;}
-            else {*fn_host::made_copy()+=1;if *fn_host::made_copy() >= (4096*1024/size_of::<Call>()) as i32 {*fn_host::made_copy()=0;*fn_host::want_gc()=true;}}
+            if reovim_base::editor_globals::want_garbage_collect() {*fn_host::made_copy()=0;}
+            else {*fn_host::made_copy()+=1;if *fn_host::made_copy() >= (4096*1024/size_of::<Call>()) as i32 {*fn_host::made_copy()=0;reovim_base::editor_globals::set_want_garbage_collect(true);}}
         }
     }
 });
@@ -1308,7 +1308,7 @@ function!(ex_return,reovim_user_ex_return,(command:*mut ExCommand)->(),{
         let arg=(*command).arg;let mut returning=false;
         if (*fn_host::current()).is_null(){(crate::value::typval_retired::reovim_value_message)(c"E133: :return not inside a function".as_ptr().cast());return;}
         let mut context=EvalArg::parsing();context.flags=if (*command).skip!=0{0}else{1};
-        if (*command).skip!=0{*super::eval_host::emsg_skip()+=1;}
+        if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(1);}
         (*command).next=ptr::null_mut();let mut result=core::mem::MaybeUninit::<Value>::uninit();
         if !matches!(*arg,0|b'|'|b'\n') && reovim_eval0(arg,result.as_mut_ptr(),command.cast(),&mut context)!=0{
             if (*command).skip==0{returning=do_return(command.cast(),false,true,result.as_mut_ptr().cast());}
@@ -1317,7 +1317,7 @@ function!(ex_return,reovim_user_ex_return,(command:*mut ExCommand)->(),{
             retired::update_force_abort();if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){returning=do_return(command.cast(),false,true,ptr::null_mut());}
         }
         if returning{(*command).next=ptr::null_mut();}else if (*command).next.is_null(){(*command).next=super::eval_host::next_command(arg);}
-        if (*command).skip!=0{*super::eval_host::emsg_skip()-=1;}
+        if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(-1);}
         reovim_clear_evalarg(&mut context,command.cast());
     }
 });
@@ -1364,9 +1364,9 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
         let mut cursor=(*command).arg;
         let mut context=EvalArg::parsing();reovim_fill_evalarg_from_eap(&mut context,command.cast(),(*command).skip!=0);
         if (*command).skip!=0{
-            let mut result=core::mem::MaybeUninit::<Value>::uninit();*super::eval_host::emsg_skip()+=1;
+            let mut result=core::mem::MaybeUninit::<Value>::uninit();reovim_base::editor_globals::add_emsg_skip(1);
             if reovim_eval0((*command).arg,result.as_mut_ptr(),command.cast(),&mut context)!=0{crate::value::typval_retired::entry_tv_clear(result.as_mut_ptr());}
-            *super::eval_host::emsg_skip()-=1;reovim_clear_evalarg(&mut context,command.cast());return;
+            reovim_base::editor_globals::add_emsg_skip(-1);reovim_clear_evalarg(&mut context,command.cast());return;
         }
         let mut dict=core::mem::MaybeUninit::<FunctionDict>::uninit();let dp=dict.as_mut_ptr();let mut partial=ptr::null_mut();
         let owned=trans_function_name(&mut cursor,false,1,dp,&mut partial);
@@ -1387,7 +1387,7 @@ function!(ex_call,reovim_user_ex_call,(command:*mut ExCommand)->(),{
             };
             if (!crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() || *fn_host::thrown()) && (!failed || (*(*command).stack.cast::<ConditionalStack>()).try_level>0){
                 if !super::eval_host::ends_command(i32::from(*cursor)){
-                    if !failed && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){*fn_host::severe()=true;(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::trailing_arg(),cursor);}
+                    if !failed && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting(){reovim_base::editor_globals::set_emsg_severe(1);(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::trailing_arg(),cursor);}
                 }else{(*command).next=super::eval_host::next_command(cursor);}
             }
             reovim_clear_evalarg(&mut context,command.cast());

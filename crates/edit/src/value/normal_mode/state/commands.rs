@@ -252,17 +252,17 @@ unsafe fn normal_finish_command(s: *mut NormalState) {
                 && (*s).old_mapped_len == 0
         };
         if (*s).oa.operation == OP_NOP
-            && (resume_edit() || *crate::value::normal_mode::host::restart_visual_select() == 1)
+            && (resume_edit() || reovim_base::editor_globals::restart_visual_select() == 1)
             && (*s).ca.result & CA_COMMAND_BUSY == 0
             && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
             && (*s).oa.register == 0
         {
-            if *crate::value::normal_mode::host::restart_visual_select() == 1 {
+            if reovim_base::editor_globals::restart_visual_select() == 1 {
                 *crate::value::normal_mode::host::visual_select() = true;
                 *crate::value::normal_mode::host::visual_select_reg() = 0;
                 crate::value::normal_mode::retired::may_trigger_modechanged();
                 crate::value::normal_mode::retired::callbacks::show_mode();
-                *crate::value::normal_mode::host::restart_visual_select() = 0;
+                reovim_base::editor_globals::set_restart_visual_select(0);
             }
             if resume_edit() {
                 crate::value::normal_mode::retired::edit(
@@ -272,8 +272,8 @@ unsafe fn normal_finish_command(s: *mut NormalState) {
                 );
             }
         }
-        if *crate::value::normal_mode::host::restart_visual_select() == 2 {
-            *crate::value::normal_mode::host::restart_visual_select() = 1;
+        if reovim_base::editor_globals::restart_visual_select() == 2 {
+            reovim_base::editor_globals::set_restart_visual_select(1);
         }
         reovim_base::editor_globals::set_opcount((*s).ca.operator_count);
     }
@@ -383,8 +383,8 @@ pub(super) unsafe fn normal_execute(state: *mut VimState, key: i32) -> i32 {
                 || (*s).c == crate::value::normal_mode::KEYPAD_ENTER as i32)
         {
             let len = buffer::reovim_ins_char_typebuf(
-                *crate::input::buffer::buffer_hf::original_character(),
-                *crate::input::buffer::buffer_hf::original_modifiers(),
+                reovim_base::editor_globals::vgetc_char(),
+                reovim_base::editor_globals::vgetc_mod_mask(),
                 true,
             );
             if *crate::input::buffer::buffer_hf::key_typed() {

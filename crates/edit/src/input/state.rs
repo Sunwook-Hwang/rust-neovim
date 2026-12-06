@@ -173,7 +173,7 @@ unsafe fn mode_string(buffer: *mut u8) {
                 push((*state_hf::visual_mode() + 115 - 118) as u8);
             } else {
                 push(*state_hf::visual_mode() as u8);
-                if *state_hf::restart_visual_select() != 0 {
+                if reovim_base::editor_globals::restart_visual_select() != 0 {
                     push(b's');
                 }
             }

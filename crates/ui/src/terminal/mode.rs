@@ -239,9 +239,9 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
             .get()
             .cast::<i32>();
         *STATE = 0x80;
-        *crate::startup::globals_retired::mapped_ctrl_c
-            .get()
-            .cast::<i32>() |= 0x80;
+        reovim_base::editor_globals::set_mapped_ctrl_c(
+            reovim_base::editor_globals::mapped_ctrl_c() | 0x80,
+        );
         *crate::startup::globals_retired::RedrawingDisabled
             .get()
             .cast::<i32>() = 0;

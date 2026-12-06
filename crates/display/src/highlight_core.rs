@@ -118,12 +118,6 @@ pub(crate) fn ns_active() -> *mut i32 {
     crate::startup::globals_retired::ns_hl_active.get().cast()
 }
 #[inline(always)]
-pub(crate) fn need_changed() -> *mut bool {
-    crate::startup::globals_retired::need_highlight_changed
-        .get()
-        .cast()
-}
-#[inline(always)]
 pub(crate) fn current_window() -> *mut *mut c_void {
     crate::startup::globals_retired::curwin.get().cast()
 }

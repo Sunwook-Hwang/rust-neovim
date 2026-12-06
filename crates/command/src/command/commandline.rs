@@ -532,7 +532,7 @@ pub unsafe fn reovim_do_cmdline(
             if (equal(commandline_native::source_getter())
                 || equal(normal_native::function_getter()))
                 && reovim_base::editor_globals::ex_nesting_level()
-                    < *commandline_native::debug_level()
+                    < reovim_base::editor_globals::debug_break_level()
             {
                 super::ex_docmd_retired::reovim_commandline_debug(commandline_error_text(
                     if equal(commandline_native::source_getter()) {

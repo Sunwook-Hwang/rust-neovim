@@ -1334,7 +1334,7 @@ export!(reovim_check_simplify_modifier,(maximum:i32)->i32,h,{
         if *text==128 && *text.add(1)==252 {
             let mut modifier= *text.add(2) as i32;let character= *text.add(3) as i32;let merged=reovim_merge_modifiers(character,&mut modifier);
             if merged!=character {
-                if offset==0 {*buffer_hf::original_character()=character;*buffer_hf::original_modifiers()= *text.add(2) as i32;}
+                if offset==0 {reovim_base::editor_globals::set_vgetc_char(character);reovim_base::editor_globals::set_vgetc_mod_mask(*text.add(2) as i32);}
                 let mut encoded=[0u8;6];let length=if merged<0 {encoded[0]=128;encoded[1]=merged.wrapping_neg() as u8;encoded[2]=(merged.wrapping_neg() as u32>>8) as u8;3} else {crate::unicode::reovim_utf_char2bytes(merged,encoded.as_mut_ptr())};
                 let result=if modifier==0 {reovim_put_string_in_typebuf(offset,4,encoded.as_mut_ptr(),length)} else {*text.add(2)=modifier as u8;reovim_put_string_in_typebuf(offset+3,1,encoded.as_mut_ptr(),length)};
                 return if result==0 {-1} else {length};
@@ -1445,13 +1445,13 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
 });
 
 export!(reovim_vgetc,()->i32,h,{
-    if reovim_base::editor_globals::may_garbage_collect() && *buffer_hf::want_collect() {host::collect(false);}
+    if reovim_base::editor_globals::may_garbage_collect() && reovim_base::editor_globals::want_garbage_collect() {host::collect(false);}
     let mut character;
     if reovim_can_get_old_char() {
         character= *buffer_hf::old_character();*buffer_hf::old_character()= -1;reovim_base::editor_globals::set_mod_mask(*buffer_hf::old_modifiers());
         reovim_base::editor_globals::set_mouse_grid(*buffer_hf::old_mouse_grid());reovim_base::editor_globals::set_mouse_row(*buffer_hf::old_mouse_row());reovim_base::editor_globals::set_mouse_col(*buffer_hf::old_mouse_column());
     } else {
-        reovim_base::editor_globals::set_mod_mask(0);*buffer_hf::original_modifiers()=0;*buffer_hf::original_character()=0;
+        reovim_base::editor_globals::set_mod_mask(0);reovim_base::editor_globals::set_vgetc_mod_mask(0);reovim_base::editor_globals::set_vgetc_char(0);
         *buffer_hf::last_recorded()-= *buffer_hf::last_get_recorded();
         loop {
             let modified= reovim_base::editor_globals::mod_mask()!=0;if modified {*buffer_hf::no_mapping()+=1;*buffer_hf::allow_keys()+=1;}
@@ -1478,7 +1478,7 @@ export!(reovim_vgetc,()->i32,h,{
                 if *buffer_hf::on_key_size()>=old_length as usize {*buffer_hf::on_key_size()-=old_length as usize;}
                 continue;
             }
-            if *buffer_hf::original_character()==0 {*buffer_hf::original_modifiers()= reovim_base::editor_globals::mod_mask();*buffer_hf::original_character()=character;}
+            if reovim_base::editor_globals::vgetc_char()==0 {reovim_base::editor_globals::set_vgetc_mod_mask(reovim_base::editor_globals::mod_mask());reovim_base::editor_globals::set_vgetc_char(character);}
             let group=if buffer_hf::home_keys()[..2].contains(&character) {Some(buffer_hf::home_keys())} else if buffer_hf::end_keys()[..2].contains(&character) {Some(buffer_hf::end_keys())} else {None};
             if let Some(keys)=group {
                 if reovim_base::editor_globals::mod_mask()==buffer_hf::modifier_flags()[1] {character=keys[2];reovim_base::editor_globals::set_mod_mask(0);}

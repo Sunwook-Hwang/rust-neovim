@@ -480,13 +480,6 @@ pub mod life {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn debug() -> *const i32 {
-        crate::startup::globals_retired::debug_break_level
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub fn silent() -> *mut i32 {
         crate::startup::globals_retired::msg_silent
             .get()

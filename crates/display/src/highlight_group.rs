@@ -40,8 +40,8 @@ pub struct ColorName {
 pub const COLORS_COUNT: usize = 708;
 pub(crate) use host::*;
 pub use host::{
-    colors, inactive_attributes, include_default, include_link, include_none, need_changed,
-    normal_bg, normal_cterm_bg, user_attributes,
+    colors, inactive_attributes, include_default, include_link, include_none, normal_bg,
+    normal_cterm_bg, user_attributes,
 };
 pub(crate) mod host {
     pub use super::retired::host_fns::*;
@@ -92,12 +92,6 @@ pub(crate) mod host {
     #[inline(always)]
     pub fn normal_cterm_bg() -> *mut i32 {
         crate::startup::globals_retired::cterm_normal_bg_color
-            .get()
-            .cast()
-    }
-    #[inline(always)]
-    pub fn need_changed() -> *mut bool {
-        crate::startup::globals_retired::need_highlight_changed
             .get()
             .cast()
     }
@@ -966,7 +960,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
         if !reovim_base::editor_globals::updating_screen() {
             crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
         }
-        *host::need_changed() = true;
+        reovim_base::editor_globals::set_need_highlight_changed(true);
     }
 }
 
@@ -1043,7 +1037,7 @@ unsafe fn apply_init_link(entry: &init_tables::InitLink, force: bool, init: bool
                 update_script(ptr::addr_of_mut!((*g).script_context));
                 (*g).cleared = false;
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
-                *host::need_changed() = true;
+                reovim_base::editor_globals::set_need_highlight_changed(true);
             }
         }
     }
@@ -1249,7 +1243,7 @@ unsafe fn apply_init_def(entry: &init_tables::InitDef, force: bool, init: bool) 
             if !reovim_base::editor_globals::updating_screen() {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
             }
-            *host::need_changed() = true;
+            reovim_base::editor_globals::set_need_highlight_changed(true);
         }
     }
 }
@@ -1321,7 +1315,7 @@ pub unsafe extern "C" fn reovim_highlight_changed() {
     unsafe {
         let mut status = -1;
         let mut inactive_status = 0;
-        *host::need_changed() = false;
+        reovim_base::editor_globals::set_need_highlight_changed(false);
         let attributes = host::highlight_attrs().cast_mut();
         *attributes = 0;
         for builtin in 1..host::builtin_count() {
@@ -2133,7 +2127,7 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
                         update_script(ptr::addr_of_mut!((*g).script_context));
                         (*g).cleared = false;
                         crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(35);
-                        *host::need_changed() = true;
+                        reovim_base::editor_globals::set_need_highlight_changed(true);
                     }
                 }
             }
@@ -2409,7 +2403,7 @@ pub unsafe extern "C-unwind" fn highlight_command(mut line: *const u8, force: bo
             if !reovim_base::editor_globals::updating_screen() {
                 crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(40);
             }
-            *host::need_changed() = true;
+            reovim_base::editor_globals::set_need_highlight_changed(true);
         }
     }
 }

@@ -26,7 +26,7 @@ unsafe fn copy_z(source: *const u8, dest: *mut u8) {
 }
 unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
     unsafe {
-        if *life::verbose() < 13 && *life::debug() <= 0 {
+        if *life::verbose() < 13 && reovim_base::editor_globals::debug_break_level() <= 0 {
             return;
         }
         let silent = *life::silent();
@@ -35,22 +35,22 @@ unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool) {
         } else {
             ptr::null_mut()
         };
-        if *life::debug() > 0 {
+        if reovim_base::editor_globals::debug_break_level() > 0 {
             *life::silent() = 0;
         } else {
             (life::verbose_enter())();
         }
         *life::no_wait() += 1;
-        if *life::debug() > 0 || **life::verbose_file() == 0 {
+        if reovim_base::editor_globals::debug_break_level() > 0 || **life::verbose_file() == 0 {
             *life::scroll() = 1;
         }
         (life::emit())((life::text())(kind), (*ex).value);
         (life::puts())(c"\n".as_ptr().cast());
-        if *life::debug() > 0 || **life::verbose_file() == 0 {
+        if reovim_base::editor_globals::debug_break_level() > 0 || **life::verbose_file() == 0 {
             *life::command_row() = *life::message_row();
         }
         *life::no_wait() -= 1;
-        if *life::debug() > 0 {
+        if reovim_base::editor_globals::debug_break_level() > 0 {
             *life::silent() = silent;
         } else {
             (life::verbose_leave())();

@@ -236,9 +236,7 @@ pub(crate) unsafe fn reovim_do_source_ext(
         assert_eq!(size_of::<Cookie>(), h.cookie_size);
         assert_eq!(offset_of!(Cookie, conversion), h.conv_offset);
         let mut cookie: Cookie = core::mem::zeroed();
-        let saved_break_level = *crate::startup::globals_retired::debug_break_level
-            .get()
-            .cast::<i32>();
+        let saved_break_level = reovim_base::editor_globals::debug_break_level();
         let mut name = if fname.is_null() {
             debug_assert!(text.is_null());
             super::commands::reovim_do_source_buffer_init(
@@ -475,14 +473,12 @@ pub(crate) unsafe fn reovim_do_source_ext(
             .get()
             .cast::<bool>();
         if saved_break_level > reovim_base::editor_globals::ex_nesting_level()
-            && *crate::startup::globals_retired::debug_break_level
-                .get()
-                .cast::<i32>()
+            && reovim_base::editor_globals::debug_break_level()
                 == reovim_base::editor_globals::ex_nesting_level()
         {
-            *crate::startup::globals_retired::debug_break_level
-                .get()
-                .cast::<i32>() += 1;
+            reovim_base::editor_globals::set_debug_break_level(
+                reovim_base::editor_globals::debug_break_level() + 1,
+            );
         }
         *crate::startup::globals_retired::current_sctx
             .get()

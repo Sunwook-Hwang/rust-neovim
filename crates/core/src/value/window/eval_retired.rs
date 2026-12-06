@@ -629,7 +629,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
                     .as_ptr()
                     .cast(),
             ));
-            *v_dying.get().cast::<i32>() = 2;
+            reovim_base::editor_globals::set_v_dying(2);
             getout(2);
         } else {
             emsg(reovim_text_gettext(
@@ -950,7 +950,6 @@ use crate::startup::globals_retired::swb_flags;
 use crate::startup::globals_retired::tabpage_move_disallowed;
 pub(crate) use crate::startup::globals_retired::tcl_flags;
 use crate::startup::globals_retired::topframe;
-use crate::startup::globals_retired::v_dying;
 use crate::startup::main_retired::getout;
 #[cfg(feature = "exitfree")]
 use crate::startup::shutdown::exitfree::entered_free_all_mem;

@@ -142,9 +142,7 @@ pub unsafe extern "C" fn reovim_os_exit(
         let client_id = ui_client_channel_id();
         let client_status = if client_id != 0 {
             ui_client_stop();
-            *crate::startup::globals_retired::ui_client_exit_status
-                .get()
-                .cast::<i32>()
+            reovim_base::editor_globals::ui_client_exit_status()
         } else {
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
             ui_call_stop();

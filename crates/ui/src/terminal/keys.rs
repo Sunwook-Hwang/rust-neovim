@@ -301,12 +301,8 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
             return false;
         }
         let len = ins_char_typebuf(
-            *crate::startup::globals_retired::vgetc_char
-                .get()
-                .cast::<i32>(),
-            *crate::startup::globals_retired::vgetc_mod_mask
-                .get()
-                .cast::<i32>(),
+            reovim_base::editor_globals::vgetc_char(),
+            reovim_base::editor_globals::vgetc_mod_mask(),
             true,
         );
         if *crate::startup::globals_retired::KeyTyped

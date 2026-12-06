@@ -69,12 +69,6 @@ pub(crate) fn did_check() -> *mut bool {
         .cast()
 }
 #[inline(always)]
-pub(crate) fn need_check() -> *mut bool {
-    crate::startup::globals_retired::need_check_timestamps
-        .get()
-        .cast()
-}
-#[inline(always)]
 pub(crate) fn version() -> *const *mut u8 {
     crate::value::abi_types::Versions.get().cast_const().cast()
 }
@@ -568,7 +562,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_sync_all(
                     {
                         reovim_storage_preserve(b, false, fsync);
                         *did_check() = false;
-                        *need_check() = true;
+                        reovim_base::editor_globals::set_need_check_timestamps(true);
                     }
                 }
                 if (*(*line_state(b)).file).dirty == 1 {

@@ -29,7 +29,7 @@ iteration!(eval_for_line,reovim_iteration_eval,(arg:*const u8,error:*mut bool,co
   if expr.is_null(){return fi.cast();}
   let expr=crate::text::reovim_text_skipwhite(expr);
   if *expr!=b'i' || *expr.add(1)!=b'n' || !matches!(*expr.add(2),0|b' '|b'\t'){super::retired::hosts::reovim_iteration_diagnostic(0);return fi.cast();}
-  if skip{*super::retired::hosts::emsg_skip_ptr()+=1;}
+  if skip{reovim_base::editor_globals::add_emsg_skip(1);}
   let expr=crate::text::reovim_text_skipwhite(expr.add(2));let mut tv=core::mem::MaybeUninit::<Value>::uninit();let tv=tv.as_mut_ptr();
   if reovim_eval0(expr,tv,command,context)==1{
    *error=false;
@@ -42,7 +42,7 @@ iteration!(eval_for_line,reovim_iteration_eval,(arg:*const u8,error:*mut bool,co
     }
    }
   }
-  if skip{*super::retired::hosts::emsg_skip_ptr()-=1;}fi.cast()
+  if skip{reovim_base::editor_globals::add_emsg_skip(-1);}fi.cast()
  }
 });
 iteration!(next_for_item,reovim_iteration_next,(state:*mut c_void,arg:*mut u8)->bool,{

@@ -53,7 +53,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
             return 0;
         }
         if focus != 0 && *retired::did_check_timestamps_ptr() {
-            *retired::need_check_timestamps_ptr() = true;
+            reovim_base::editor_globals::set_need_check_timestamps(true);
             return 0;
         }
         if !crate::upcalls_l5_input::reovim_upcall_l5i_buf_stuff_empty()
@@ -66,7 +66,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
             ) > 0
             || *retired::allbuf_lock_ptr() > 0
         {
-            *retired::need_check_timestamps_ptr() = true;
+            reovim_base::editor_globals::set_need_check_timestamps(true);
             return 0;
         }
         *crate::value::window::host::no_wait_return() += 1;
@@ -87,7 +87,7 @@ pub unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
             b = *field::<*mut c_void>(b, crate::value::window::BUFFER_NEXT);
         }
         *crate::value::window::host::no_wait_return() -= 1;
-        *retired::need_check_timestamps_ptr() = false;
+        reovim_base::editor_globals::set_need_check_timestamps(false);
         if *crate::message::host::wait_return() && did == 2 {
             message::reovim_msg_puts(c"\n".as_ptr().cast());
             crate::upcalls_l6_ui::reovim_upcall_l6u_flush();

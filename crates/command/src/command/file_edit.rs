@@ -595,7 +595,7 @@ pub unsafe fn reovim_do_ecmd(
             if old_buffer && !auto_buffer {
                 let saved = *normal_native::scroll();
                 if super::ex_cmds_retired::shortmess(id(17))
-                    && *super::buffer_commands::overwrite() == 0
+                    && reovim_base::editor_globals::msg_listdo_overwrite() == 0
                     && !*super::buffer_commands::exiting()
                     && *crate::ex_eval::retired::life::verbose() == 0
                 {

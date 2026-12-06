@@ -594,8 +594,11 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
             if maptype==1 {
                 if !did_it {if !round_simplified {result=2;}}
                 else if *lhs==3 {
-                    let target=if maps==buffer_maps {buffer.cast::<u8>().add(BUFFER_CONTROL_C).cast()} else {host::mapped_control_c()};
-                    *target &= !mode;
+                    if maps==buffer_maps {
+                        *buffer.cast::<u8>().add(BUFFER_CONTROL_C).cast::<i32>() &= !mode;
+                    } else {
+                        reovim_base::editor_globals::set_mapped_ctrl_c(reovim_base::editor_globals::mapped_ctrl_c() & !mode);
+                    }
                 }
                 continue;
             }
@@ -687,10 +690,11 @@ export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations
     let entry=crate::input::allocate(core::mem::size_of::<MapBlock>()).cast::<MapBlock>();
     ptr::write_bytes(entry,0,1);
     if *keys==3 {
-        let target=if maps==buffer.cast::<u8>().add(BUFFER_MAPS).cast() {
-            buffer.cast::<u8>().add(BUFFER_CONTROL_C).cast::<i32>()
-        } else {host::mapped_control_c()};
-        *target|=mode;
+        if maps==buffer.cast::<u8>().add(BUFFER_MAPS).cast() {
+            *buffer.cast::<u8>().add(BUFFER_CONTROL_C).cast::<i32>() |= mode;
+        } else {
+            reovim_base::editor_globals::set_mapped_ctrl_c(reovim_base::editor_globals::mapped_ctrl_c() | mode);
+        }
     }
     let length=CStr::from_ptr(keys.cast()).count_bytes();
     (*entry).keys=crate::input::save_string(keys,length);

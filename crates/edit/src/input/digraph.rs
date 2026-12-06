@@ -736,10 +736,10 @@ export!(reovim_get_keymap_str,(window:*mut c_void,format:*mut u8,output:*mut u8,
     if *buffer.cast::<u8>().add(retired::B_P_IMINSERT).cast::<i64>() !=1 {return 0;}
     let old_buffer= *retired::curbuf_ptr();let old_window= *retired::curwin_ptr();
     *retired::curbuf_ptr()=buffer;(*retired::curwin_ptr())=window;
-    (*retired::emsg_skip_ptr())+=1;
+    reovim_base::editor_globals::add_emsg_skip(1);
     let mut expression= *b"b:keymap_name\0";
     let evaluated=evaluate_string(expression.as_mut_ptr(),false,false);
-    (*retired::emsg_skip_ptr())-=1;
+    reovim_base::editor_globals::add_emsg_skip(-1);
     *retired::curbuf_ptr()=old_buffer;(*retired::curwin_ptr())=old_window;
     let mut name=evaluated;
     if name.is_null() || *name==0 {

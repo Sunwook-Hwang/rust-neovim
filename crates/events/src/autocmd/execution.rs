@@ -391,7 +391,10 @@ unsafe fn callback(ac: &CallbackSnapshot, apc: *const ActiveCommand) -> bool {
             );
             put(c"file", string((*apc).original_file));
             put(c"match", string(*MATCHED));
-            put(c"buf", integer(*NUMBER as i64));
+            put(
+                c"buf",
+                integer(reovim_base::editor_globals::autocmd_bufnr() as i64),
+            );
             if !(*apc).data.is_null() {
                 put(c"data", *(*apc).data);
             }
@@ -594,11 +597,6 @@ pub(crate) const STACK_NAME: usize = 8;
 pub(crate) const STACK_INFO: usize = 24;
 /// `&autocmd_match`
 pub(crate) const MATCHED: *const *mut u8 = crate::startup::globals_retired::autocmd_match
-    .get()
-    .cast_const()
-    .cast();
-/// `&autocmd_bufnr`
-pub(crate) const NUMBER: *const i32 = crate::startup::globals_retired::autocmd_bufnr
     .get()
     .cast_const()
     .cast();

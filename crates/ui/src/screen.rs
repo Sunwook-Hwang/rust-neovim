@@ -1400,7 +1400,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
     }
     crate::value::window::reovim_win_ui_flush(true); crate::completion::reovim_compute_cmdrow();
     let mut highlights_changed = false;
-    if *crate::highlight_group::need_changed() { crate::highlight_group::reovim_highlight_changed(); highlights_changed = true; }
+    if reovim_base::editor_globals::need_highlight_changed() { crate::highlight_group::reovim_highlight_changed(); highlights_changed = true; }
     if kind == 50 {
         clear_screen(h); crate::completion::reovim_cmdline_screen_cleared();
         if *crate::ui::ui_hf::extensions().add(4) { retired::ui_call_msg_clear(); }

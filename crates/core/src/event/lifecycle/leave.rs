@@ -121,14 +121,14 @@ pub unsafe extern "C" fn reovim_getout(mut status: i32) -> i32 {
         }
         invoke_all_defer();
         hash_debug_results();
-        if *crate::startup::globals_retired::v_dying.get().cast::<i32>() <= 1 {
+        if reovim_base::editor_globals::v_dying() <= 1 {
             leave_buffers();
             vim_leave(true);
         }
         if reovim_exit_shada_enabled() {
             shada_write_file(core::ptr::null(), false);
         }
-        if *crate::startup::globals_retired::v_dying.get().cast::<i32>() <= 1 {
+        if reovim_base::editor_globals::v_dying() <= 1 {
             vim_leave(false);
         }
         profile_dump();

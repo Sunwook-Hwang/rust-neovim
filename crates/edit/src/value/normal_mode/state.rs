@@ -239,7 +239,7 @@ unsafe fn normal_check_stuff_buffer(_s: *mut NormalState) {
     unsafe {
         if buffer::reovim_stuff_empty() {
             *crate::value::normal_mode::host::did_timestamps() = false;
-            if *crate::message::host::need_timestamps() {
+            if reovim_base::editor_globals::need_check_timestamps() {
                 crate::fileio::retired::c_check_timestamps(0);
             }
             if *crate::input::state::state_hf::wait_return() {
@@ -481,9 +481,9 @@ unsafe fn normal_redraw(_s: *mut NormalState) {
         .field(reovim_state::typed_refs::buf::LAST_USED) =
             crate::value::window::eval_retired::reovim_buffer_current_time();
         if !(*crate::message::host::kept()).is_null() {
-            *crate::message::host::history_off() = true;
+            reovim_base::editor_globals::set_msg_hist_off(true);
             display_kept_message();
-            *crate::message::host::history_off() = false;
+            reovim_base::editor_globals::set_msg_hist_off(false);
         }
         if reovim_base::editor_globals::need_fileinfo()
             && !crate::options::reovim_shortmess(i32::from(b'F'))

@@ -55,18 +55,6 @@ pub(crate) unsafe fn called_emsg() -> i32 {
     unsafe { *globals::called_emsg.get().cast_const().cast::<i32>() }
 }
 #[inline]
-pub(crate) const fn emsg_severe_ptr() -> *mut bool {
-    globals::emsg_severe.get().cast()
-}
-#[inline]
-pub(crate) const fn emsg_skip_ptr() -> *mut i32 {
-    globals::emsg_skip.get().cast()
-}
-#[inline]
-pub(crate) const fn want_garbage_collect_ptr() -> *mut bool {
-    globals::want_garbage_collect.get().cast()
-}
-#[inline]
 pub(crate) const fn garbage_collect_at_exit_ptr() -> *mut bool {
     globals::garbage_collect_at_exit.get().cast()
 }
@@ -102,10 +90,6 @@ pub(crate) const fn autocmd_match_ptr() -> *mut *mut u8 {
 #[inline]
 pub(crate) const fn autocmd_fname_full_ptr() -> *mut bool {
     globals::autocmd_fname_full.get().cast()
-}
-#[inline]
-pub(crate) const fn autocmd_bufnr_ptr() -> *mut i32 {
-    globals::autocmd_bufnr.get().cast()
 }
 #[inline]
 pub(crate) const fn provider_call_nesting_ptr() -> *mut i32 {

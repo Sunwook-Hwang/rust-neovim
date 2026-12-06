@@ -59,12 +59,6 @@ pub mod proc_hf {
             .get()
             .cast()
     }
-    #[inline(always)]
-    pub fn ui_status() -> *mut i32 {
-        crate::startup::globals_retired::ui_client_exit_status
-            .get()
-            .cast()
-    }
 }
 pub unsafe fn native_host() -> &'static Host {
     &0

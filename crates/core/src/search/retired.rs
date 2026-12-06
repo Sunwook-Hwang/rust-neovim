@@ -169,7 +169,7 @@ pub(super) unsafe fn reovim_path_ui(kind: i32, text: *mut u8) {
             8 => crate::message::reovim_msg_puts(c"  (Already listed)".as_ptr().cast()),
             9 => crate::message::reovim_msg_puts(c"  NOT FOUND".as_ptr().cast()),
             10 => {
-                *globals::msg_hist_off.get().cast::<bool>() = true;
+                reovim_base::editor_globals::set_msg_hist_off(true);
                 let buf = globals::IObuff.get().cast::<u8>();
                 crate::message::format_to_buf(
                     buf,

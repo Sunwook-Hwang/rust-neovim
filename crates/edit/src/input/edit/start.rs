@@ -61,11 +61,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
                 -1,
             );
             super::controller::reovim_ins_apply_autocmds(ENTER_EVENT);
-            if *crate::startup::globals_retired::need_highlight_changed
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            {
+            if reovim_base::editor_globals::need_highlight_changed() {
                 highlight();
             }
             let current = *cursor();

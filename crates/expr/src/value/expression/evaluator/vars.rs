@@ -854,7 +854,7 @@ unsafe fn unletlock(
                         && !super::eval_host::ends_command(i32::from(*end)))
                 {
                     if !end.is_null() {
-                        *retired::var_runtime_host::severe() = true;
+                        reovim_base::editor_globals::set_emsg_severe(1);
                         (crate::value::typval_retired::reovim_value_string_error)(
                             super::eval_host::trailing_arg(),
                             end,
@@ -957,7 +957,7 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     }
     expr = whitespace(expr);
     if (*command).skip != 0 {
-        *super::eval_host::emsg_skip() += 1;
+        reovim_base::editor_globals::add_emsg_skip(1);
     }
     let mut context = EvalArg::parsing();
     reovim_fill_evalarg_from_eap(
@@ -967,7 +967,7 @@ variable!(reovim_vars_ex_let,(command:*mut userfunc::ExCommand)->(),{
     );
     let result = reovim_eval0(expr, &mut value, command.cast(), &mut context);
     if (*command).skip != 0 {
-        *super::eval_host::emsg_skip() -= 1;
+        reovim_base::editor_globals::add_emsg_skip(-1);
     }
     reovim_clear_evalarg(&mut context, command.cast());
     if (*command).skip == 0 && result != 0 {
@@ -1297,7 +1297,7 @@ unsafe fn list_arguments(
                 arg = reovim_find_name_end(arg, ptr::null_mut(), ptr::null_mut(), 3);
                 if !matches!(*arg, b' ' | b'\t') && !super::eval_host::ends_command(i32::from(*arg))
                 {
-                    *retired::var_runtime_host::severe() = true;
+                    reovim_base::editor_globals::set_emsg_severe(1);
                     (crate::value::typval_retired::reovim_value_string_error)(
                         super::eval_host::trailing_arg(),
                         arg,
@@ -1311,7 +1311,7 @@ unsafe fn list_arguments(
                 let length = reovim_get_name_len(&mut arg, &mut owned, true, true);
                 if length <= 0 {
                     if length < 0 && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
-                        *retired::var_runtime_host::severe() = true;
+                        reovim_base::editor_globals::set_emsg_severe(1);
                         (crate::value::typval_retired::reovim_value_string_error)(super::eval_host::invarg(), arg);
                         break;
                     }

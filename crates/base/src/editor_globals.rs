@@ -81,6 +81,24 @@ static SC_COL: AtomicI32 = AtomicI32::new(0);
 static STDOUT_ISATTY: AtomicBool = AtomicBool::new(true);
 static SWAP_EXISTS_DID_QUIT: AtomicBool = AtomicBool::new(false);
 static USED_STDIN: AtomicBool = AtomicBool::new(false);
+static AUTOCMD_BUFNR: AtomicI32 = AtomicI32::new(0);
+static DEBUG_BREAK_LEVEL: AtomicI32 = AtomicI32::new(-1);
+static EMSG_NOREDIR: AtomicBool = AtomicBool::new(false);
+static EMSG_SEVERE: AtomicI32 = AtomicI32::new(0);
+static EMSG_SKIP: AtomicI32 = AtomicI32::new(0);
+static MAPPED_CTRL_C: AtomicI32 = AtomicI32::new(0);
+static MSG_HIST_OFF: AtomicBool = AtomicBool::new(false);
+static MSG_LISTDO_OVERWRITE: AtomicI32 = AtomicI32::new(0);
+static NEED_CHECK_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
+static NEED_HIGHLIGHT_CHANGED: AtomicBool = AtomicBool::new(true);
+static RESTART_VISUAL_SELECT: AtomicI32 = AtomicI32::new(0);
+static SEARCH_FIRST_LINE: AtomicI32 = AtomicI32::new(0);
+static UI_CLIENT_ERROR_EXIT: AtomicI32 = AtomicI32::new(-1);
+static UI_CLIENT_EXIT_STATUS: AtomicI32 = AtomicI32::new(0);
+static V_DYING: AtomicI32 = AtomicI32::new(0);
+static VGETC_CHAR: AtomicI32 = AtomicI32::new(0);
+static VGETC_MOD_MASK: AtomicI32 = AtomicI32::new(0);
+static WANT_GARBAGE_COLLECT: AtomicBool = AtomicBool::new(false);
 
 /// Number of substitutions performed by the last `:substitute` / spell-replace.
 #[inline]
@@ -1012,6 +1030,228 @@ pub fn set_used_stdin(value: bool) {
     USED_STDIN.store(value, Ordering::Relaxed);
 }
 
+/// Buffer number currently being processed by an autocmd (`autocmd_bufnr`).
+#[inline]
+pub fn autocmd_bufnr() -> i32 {
+    AUTOCMD_BUFNR.load(Ordering::Relaxed)
+}
+
+/// Set buffer number currently being processed by an autocmd (`autocmd_bufnr`).
+#[inline]
+pub fn set_autocmd_bufnr(value: i32) {
+    AUTOCMD_BUFNR.store(value, Ordering::Relaxed);
+}
+
+/// Debugger break nesting level (`debug_break_level`, default `-1`).
+#[inline]
+pub fn debug_break_level() -> i32 {
+    DEBUG_BREAK_LEVEL.load(Ordering::Relaxed)
+}
+
+/// Set debugger break nesting level (`debug_break_level`).
+#[inline]
+pub fn set_debug_break_level(value: i32) {
+    DEBUG_BREAK_LEVEL.store(value, Ordering::Relaxed);
+}
+
+/// Whether error messages should not be redirected (`emsg_noredir`).
+#[inline]
+pub fn emsg_noredir() -> bool {
+    EMSG_NOREDIR.load(Ordering::Relaxed)
+}
+
+/// Set whether error messages should not be redirected (`emsg_noredir`).
+#[inline]
+pub fn set_emsg_noredir(value: bool) {
+    EMSG_NOREDIR.store(value, Ordering::Relaxed);
+}
+
+/// Whether the next error message is severe (`emsg_severe`).
+#[inline]
+pub fn emsg_severe() -> i32 {
+    EMSG_SEVERE.load(Ordering::Relaxed)
+}
+
+/// Set whether the next error message is severe (`emsg_severe`).
+#[inline]
+pub fn set_emsg_severe(value: i32) {
+    EMSG_SEVERE.store(value, Ordering::Relaxed);
+}
+
+/// Nesting count for skipping error messages (`emsg_skip`).
+#[inline]
+pub fn emsg_skip() -> i32 {
+    EMSG_SKIP.load(Ordering::Relaxed)
+}
+
+/// Set nesting count for skipping error messages (`emsg_skip`).
+#[inline]
+pub fn set_emsg_skip(value: i32) {
+    EMSG_SKIP.store(value, Ordering::Relaxed);
+}
+
+/// Adjust `emsg_skip` by `delta`.
+#[inline]
+pub fn add_emsg_skip(delta: i32) {
+    EMSG_SKIP.fetch_add(delta, Ordering::Relaxed);
+}
+
+/// Whether CTRL-C is mapped in the current mode (`mapped_ctrl_c`).
+#[inline]
+pub fn mapped_ctrl_c() -> i32 {
+    MAPPED_CTRL_C.load(Ordering::Relaxed)
+}
+
+/// Set whether CTRL-C is mapped in the current mode (`mapped_ctrl_c`).
+#[inline]
+pub fn set_mapped_ctrl_c(value: i32) {
+    MAPPED_CTRL_C.store(value, Ordering::Relaxed);
+}
+
+/// Whether message history recording is temporarily disabled (`msg_hist_off`).
+#[inline]
+pub fn msg_hist_off() -> bool {
+    MSG_HIST_OFF.load(Ordering::Relaxed)
+}
+
+/// Set whether message history recording is temporarily disabled (`msg_hist_off`).
+#[inline]
+pub fn set_msg_hist_off(value: bool) {
+    MSG_HIST_OFF.store(value, Ordering::Relaxed);
+}
+
+/// Whether `:bufdo`/`:argdo`/etc. should overwrite the previous message (`msg_listdo_overwrite`).
+#[inline]
+pub fn msg_listdo_overwrite() -> i32 {
+    MSG_LISTDO_OVERWRITE.load(Ordering::Relaxed)
+}
+
+/// Set `msg_listdo_overwrite`.
+#[inline]
+pub fn set_msg_listdo_overwrite(value: i32) {
+    MSG_LISTDO_OVERWRITE.store(value, Ordering::Relaxed);
+}
+
+/// Whether file timestamps need checking (`need_check_timestamps`).
+#[inline]
+pub fn need_check_timestamps() -> bool {
+    NEED_CHECK_TIMESTAMPS.load(Ordering::Relaxed)
+}
+
+/// Set whether file timestamps need checking (`need_check_timestamps`).
+#[inline]
+pub fn set_need_check_timestamps(value: bool) {
+    NEED_CHECK_TIMESTAMPS.store(value, Ordering::Relaxed);
+}
+
+/// Whether highlight groups changed and need notification (`need_highlight_changed`, default `true`).
+#[inline]
+pub fn need_highlight_changed() -> bool {
+    NEED_HIGHLIGHT_CHANGED.load(Ordering::Relaxed)
+}
+
+/// Set `need_highlight_changed`.
+#[inline]
+pub fn set_need_highlight_changed(value: bool) {
+    NEED_HIGHLIGHT_CHANGED.store(value, Ordering::Relaxed);
+}
+
+/// Whether to restart Visual/Select mode after Insert (`restart_VIsual_select`).
+#[inline]
+pub fn restart_visual_select() -> i32 {
+    RESTART_VISUAL_SELECT.load(Ordering::Relaxed)
+}
+
+/// Set `restart_VIsual_select`.
+#[inline]
+pub fn set_restart_visual_select(value: i32) {
+    RESTART_VISUAL_SELECT.store(value, Ordering::Relaxed);
+}
+
+/// First line for search highlighting (`search_first_line`).
+#[inline]
+pub fn search_first_line() -> i32 {
+    SEARCH_FIRST_LINE.load(Ordering::Relaxed)
+}
+
+/// Set `search_first_line`.
+#[inline]
+pub fn set_search_first_line(value: i32) {
+    SEARCH_FIRST_LINE.store(value, Ordering::Relaxed);
+}
+
+/// Error exit code for UI client (`ui_client_error_exit`, default `-1`).
+#[inline]
+pub fn ui_client_error_exit() -> i32 {
+    UI_CLIENT_ERROR_EXIT.load(Ordering::Relaxed)
+}
+
+/// Set `ui_client_error_exit`.
+#[inline]
+pub fn set_ui_client_error_exit(value: i32) {
+    UI_CLIENT_ERROR_EXIT.store(value, Ordering::Relaxed);
+}
+
+/// Exit status for UI client (`ui_client_exit_status`).
+#[inline]
+pub fn ui_client_exit_status() -> i32 {
+    UI_CLIENT_EXIT_STATUS.load(Ordering::Relaxed)
+}
+
+/// Set `ui_client_exit_status`.
+#[inline]
+pub fn set_ui_client_exit_status(value: i32) {
+    UI_CLIENT_EXIT_STATUS.store(value, Ordering::Relaxed);
+}
+
+/// `v:dying` level (`v_dying`).
+#[inline]
+pub fn v_dying() -> i32 {
+    V_DYING.load(Ordering::Relaxed)
+}
+
+/// Set `v:dying` level (`v_dying`).
+#[inline]
+pub fn set_v_dying(value: i32) {
+    V_DYING.store(value, Ordering::Relaxed);
+}
+
+/// Last character read by `vgetc()` (`vgetc_char`).
+#[inline]
+pub fn vgetc_char() -> i32 {
+    VGETC_CHAR.load(Ordering::Relaxed)
+}
+
+/// Set `vgetc_char`.
+#[inline]
+pub fn set_vgetc_char(value: i32) {
+    VGETC_CHAR.store(value, Ordering::Relaxed);
+}
+
+/// Modifier mask for the last character read by `vgetc()` (`vgetc_mod_mask`).
+#[inline]
+pub fn vgetc_mod_mask() -> i32 {
+    VGETC_MOD_MASK.load(Ordering::Relaxed)
+}
+
+/// Set `vgetc_mod_mask`.
+#[inline]
+pub fn set_vgetc_mod_mask(value: i32) {
+    VGETC_MOD_MASK.store(value, Ordering::Relaxed);
+}
+
+/// Whether garbage collection has been requested (`want_garbage_collect`).
+#[inline]
+pub fn want_garbage_collect() -> bool {
+    WANT_GARBAGE_COLLECT.load(Ordering::Relaxed)
+}
+
+/// Set `want_garbage_collect`.
+#[inline]
+pub fn set_want_garbage_collect(value: bool) {
+    WANT_GARBAGE_COLLECT.store(value, Ordering::Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1343,5 +1583,84 @@ mod tests {
         set_used_stdin(true);
         assert!(used_stdin());
         set_used_stdin(false);
+    }
+
+    #[test]
+    fn pillar_a8_scalar_globals_roundtrip() {
+        assert_eq!(debug_break_level(), -1);
+        set_debug_break_level(2);
+        assert_eq!(debug_break_level(), 2);
+        set_debug_break_level(-1);
+
+        assert!(need_highlight_changed());
+        set_need_highlight_changed(false);
+        assert!(!need_highlight_changed());
+        set_need_highlight_changed(true);
+
+        assert_eq!(ui_client_error_exit(), -1);
+        set_ui_client_error_exit(1);
+        assert_eq!(ui_client_error_exit(), 1);
+        set_ui_client_error_exit(-1);
+
+        set_autocmd_bufnr(42);
+        assert_eq!(autocmd_bufnr(), 42);
+        set_autocmd_bufnr(0);
+
+        set_emsg_noredir(true);
+        assert!(emsg_noredir());
+        set_emsg_noredir(false);
+
+        set_emsg_severe(1);
+        assert_eq!(emsg_severe(), 1);
+        set_emsg_severe(0);
+
+        add_emsg_skip(1);
+        assert_eq!(emsg_skip(), 1);
+        add_emsg_skip(-1);
+        assert_eq!(emsg_skip(), 0);
+
+        set_mapped_ctrl_c(1);
+        assert_eq!(mapped_ctrl_c(), 1);
+        set_mapped_ctrl_c(0);
+
+        set_msg_hist_off(true);
+        assert!(msg_hist_off());
+        set_msg_hist_off(false);
+
+        set_msg_listdo_overwrite(1);
+        assert_eq!(msg_listdo_overwrite(), 1);
+        set_msg_listdo_overwrite(0);
+
+        set_need_check_timestamps(true);
+        assert!(need_check_timestamps());
+        set_need_check_timestamps(false);
+
+        set_restart_visual_select(1);
+        assert_eq!(restart_visual_select(), 1);
+        set_restart_visual_select(0);
+
+        set_search_first_line(10);
+        assert_eq!(search_first_line(), 10);
+        set_search_first_line(0);
+
+        set_ui_client_exit_status(2);
+        assert_eq!(ui_client_exit_status(), 2);
+        set_ui_client_exit_status(0);
+
+        set_v_dying(1);
+        assert_eq!(v_dying(), 1);
+        set_v_dying(0);
+
+        set_vgetc_char(b'x' as i32);
+        assert_eq!(vgetc_char(), b'x' as i32);
+        set_vgetc_char(0);
+
+        set_vgetc_mod_mask(4);
+        assert_eq!(vgetc_mod_mask(), 4);
+        set_vgetc_mod_mask(0);
+
+        set_want_garbage_collect(true);
+        assert!(want_garbage_collect());
+        set_want_garbage_collect(false);
     }
 }

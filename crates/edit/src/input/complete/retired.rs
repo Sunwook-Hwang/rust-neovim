@@ -883,12 +883,6 @@ pub mod host_retired {
         8
     }
     #[inline(always)]
-    pub fn message_history_off() -> *mut bool {
-        crate::startup::globals_retired::msg_hist_off
-            .get()
-            .cast::<bool>()
-    }
-    #[inline(always)]
     pub fn redraw_command_line() -> *mut bool {
         crate::startup::globals_retired::redraw_cmdline
             .get()

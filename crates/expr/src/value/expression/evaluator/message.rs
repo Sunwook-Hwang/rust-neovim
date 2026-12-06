@@ -16,7 +16,7 @@ macro_rules! message {
 message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
  unsafe{
   let mut arg=(*command).arg;let mut start=true;let mut clear=true;let before=*hosts::did_emsg_ptr();let called=hosts::called_emsg();
-  let mut context=EvalArg::parsing();reovim_fill_evalarg_from_eap(&mut context,command.cast(),(*command).skip!=0);if (*command).skip!=0{*super::eval_host::emsg_skip()+=1;}
+  let mut context=EvalArg::parsing();reovim_fill_evalarg_from_eap(&mut context,command.cast(),(*command).skip!=0);if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(1);}
   while !matches!(*arg,0|b'|'|b'\n') && !*crate::value::host::got_int(){
    *super::eval_host::need_clear_eos()=true;let previous=arg;let mut ret=core::mem::MaybeUninit::<Value>::uninit();
    if reovim_eval1(&mut arg,ret.as_mut_ptr(),&mut context)==0{if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && *hosts::did_emsg_ptr()==before && hosts::called_emsg()==called{(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::invexpr(),previous);}*super::eval_host::need_clear_eos()=false;break;}*super::eval_host::need_clear_eos()=false;
@@ -28,14 +28,14 @@ message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
    crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
   }
   (*command).next=super::eval_host::next_command(arg);reovim_clear_evalarg(&mut context,command.cast());hosts::msg_ext_set_append(false);
-  if (*command).skip!=0{*super::eval_host::emsg_skip()-=1;}else{if hosts::reovim_message_has_messages() && matches!(*(*command).arg,0|b'|'|b'\n'){hosts::reovim_message_empty();}else if clear{hosts::msg_clr_eos();}
+  if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(-1);}else{if hosts::reovim_message_has_messages() && matches!(*(*command).arg,0|b'|'|b'\n'){hosts::reovim_message_empty();}else if clear{hosts::msg_clr_eos();}
 if (*command).index==COMMANDS[0]{hosts::reovim_message_end();}}
  }
 });
 message!(ex_execute,reovim_message_execute,(command:*mut ExCommand)->(),{
  unsafe{
   let mut arg=(*command).arg;let mut result=1;let mut array=GArray{len:0,maxlen:0,itemsize:1,growsize:80,data:ptr::null_mut()};
-  if (*command).skip!=0{*super::eval_host::emsg_skip()+=1;}
+  if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(1);}
   while !matches!(*arg,0|b'|'|b'\n'){
    let mut ret=core::mem::MaybeUninit::<Value>::uninit();result=reovim_eval1_emsg(&mut arg,ret.as_mut_ptr(),command.cast());if result==0{break;}
    if (*command).skip==0{
@@ -52,7 +52,7 @@ message!(ex_execute,reovim_message_execute,(command:*mut ExCommand)->(),{
    else if (*command).index==COMMANDS[4]{let saved=*hosts::did_emsg_ptr();hosts::reovim_message_error(array.data);if !*crate::startup::globals_retired::force_abort.get().cast_const().cast::<bool>(){*hosts::did_emsg_ptr()=saved;}}
    else if (*command).index==COMMANDS[2]{hosts::reovim_message_execute_line(array.data,command.cast());}
   }
-  crate::garray::reovim_ga_clear(&mut array);if (*command).skip!=0{*super::eval_host::emsg_skip()-=1;}(*command).next=super::eval_host::next_command(arg);
+  crate::garray::reovim_ga_clear(&mut array);if (*command).skip!=0{reovim_base::editor_globals::add_emsg_skip(-1);}(*command).next=super::eval_host::next_command(arg);
  }
 });
 // SAFETY: command is the live ExCommand passed by the ex dispatcher, and echo_hl_id is a host global touched only on the main thread.

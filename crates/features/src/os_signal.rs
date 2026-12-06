@@ -199,7 +199,7 @@ fn signal_name(signum: i32) -> &'static CStr {
 unsafe fn deadly_signal(signum: i32) -> ! {
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
-        *crate::startup::globals_retired::v_dying.get().cast::<i32>() = 1;
+        reovim_base::editor_globals::set_v_dying(1);
         let name = signal_name(signum);
         crate::logging::log_fmt(
             2,

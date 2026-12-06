@@ -134,10 +134,6 @@ pub(crate) mod syn_hf {
         SYN_CMDLINEP.with(|c| c.set(value));
     }
     #[inline(always)]
-    pub(crate) fn emsg_skip() -> *mut i32 {
-        globals_retired::emsg_skip.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn expand_what() -> i32 {
         EXPAND_WHAT.with(Cell::get)
     }
@@ -4668,7 +4664,7 @@ unsafe fn ex_syntax(args: *mut c_void) {
         }
         let name = syn_hf::strndup(arg, end.offset_from(arg) as usize);
         if command_skipped(args) {
-            *syn_hf::emsg_skip() += 1;
+            reovim_base::editor_globals::add_emsg_skip(1);
         }
         let mut i = 0;
         while i < reovim_syntax_subcommand_count() {
@@ -4686,7 +4682,7 @@ unsafe fn ex_syntax(args: *mut c_void) {
         }
         crate::allocation::xfree(name.cast());
         if command_skipped(args) {
-            *syn_hf::emsg_skip() -= 1;
+            reovim_base::editor_globals::add_emsg_skip(-1);
         }
     }
 }

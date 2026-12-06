@@ -71,13 +71,6 @@ pub(crate) mod os_hf {
             .cast::<i64>()
     }
     #[inline(always)]
-    pub(crate) fn mapped_control_c() -> *const i32 {
-        crate::startup::globals_retired::mapped_ctrl_c
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn interrupt_control_c() -> *mut bool {
         crate::startup::globals_retired::ctrl_c_interrupts
             .get()
@@ -434,7 +427,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
 
     let current= *crate::input::complete::host::current_buffer();
     let mapped= *current.cast::<u8>().add(BUFFER_MAPPED_OFFSET).cast::<i32>();
-    if (*os_hf::mapped_control_c() | mapped) & super::state::reovim_get_real_state()!=0 {*os_hf::interrupt_control_c()=false;}
+    if (reovim_base::editor_globals::mapped_ctrl_c() | mapped) & super::state::reovim_get_real_state()!=0 {*os_hf::interrupt_control_c()=false;}
     let mut result;
     if milliseconds>=0 {result=reovim_inbuf_poll(milliseconds,events);if result==0 {return 0;}}
     else {

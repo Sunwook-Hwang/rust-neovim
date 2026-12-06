@@ -154,7 +154,7 @@ pub unsafe fn collect(testing: bool) -> bool {
 
 marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
  unsafe{
-  if !testing{*hosts::want_garbage_collect_ptr()=false;reovim_base::editor_globals::set_may_garbage_collect(false);*hosts::garbage_collect_at_exit_ptr()=false;}
+  if !testing{reovim_base::editor_globals::set_want_garbage_collect(false);reovim_base::editor_globals::set_may_garbage_collect(false);*hosts::garbage_collect_at_exit_ptr()=false;}
   let stack=hosts::exestack.get().cast::<GArray>();
   if (*stack).maxlen-(*stack).len>500{
    let growth=((*stack).len/2).max((*stack).growsize);
@@ -210,7 +210,7 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
 
 marking!(f_garbagecollect,reovim_f_garbagecollect,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
- unsafe{let _=ret;*hosts::want_garbage_collect_ptr()=true;if (*args).kind!=UNKNOWN && crate::value::reovim_tv_get_number_chk(args,ptr::null_mut())==1{*hosts::garbage_collect_at_exit_ptr()=true;}}
+ unsafe{let _=ret;reovim_base::editor_globals::set_want_garbage_collect(true);if (*args).kind!=UNKNOWN && crate::value::reovim_tv_get_number_chk(args,ptr::null_mut())==1{*hosts::garbage_collect_at_exit_ptr()=true;}}
 });
 
 pub mod direct {

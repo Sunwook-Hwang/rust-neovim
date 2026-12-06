@@ -66,7 +66,7 @@ provider!(eval_call_provider,reovim_provider_call,(key:*mut u8,method:*mut u8,ar
   let stack = hosts::exestack.get().cast_const().cast::<GArray>();
   let key_bytes=std::ffi::CStr::from_ptr(key.cast()).to_bytes();
   let mut buffer=[0u8;256];let len=format_provider_name(&mut buffer,b"provider#",key_bytes,b"#Call");let saved=*scope;
-  *scope=CallerScope{script:*script,entry:*(*stack).data.cast::<StackEntry>().add(((*stack).len-1) as usize),filename:*hosts::autocmd_fname_ptr(),pattern:*hosts::autocmd_match_ptr(),full:*hosts::autocmd_fname_full_ptr(),buffer:*hosts::autocmd_bufnr_ptr(),call:userfunc::reovim_user_get_current_funccal().cast()};
+  *scope=CallerScope{script:*script,entry:*(*stack).data.cast::<StackEntry>().add(((*stack).len-1) as usize),filename:*hosts::autocmd_fname_ptr(),pattern:*hosts::autocmd_match_ptr(),full:*hosts::autocmd_fname_full_ptr(),buffer:reovim_base::editor_globals::autocmd_bufnr(),call:userfunc::reovim_user_get_current_funccal().cast()};
   let mut entry=core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();userfunc::reovim_user_save_funccal(entry.as_mut_ptr());*hosts::provider_call_nesting_ptr()+=1;
   let mut args=[Value{kind:STRING,lock:0,data:Payload{string:method}},Value{kind:LIST,lock:0,data:Payload{list:arguments}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
   if !arguments.is_null(){(*arguments).refs+=1;}

@@ -586,10 +586,6 @@ pub mod eval_host_fns {
         globals_retired::p_ic.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn emsg_skip() -> *mut i32 {
-        globals_retired::emsg_skip.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn textlock() -> *mut i32 {
         globals_retired::textlock.get().cast()
     }
@@ -843,10 +839,6 @@ pub mod var_runtime_host {
     #[inline(always)]
     pub(crate) fn invalid_argument() -> *const u8 {
         c"E474: Invalid argument".as_ptr().cast()
-    }
-    #[inline(always)]
-    pub(crate) fn severe() -> *mut bool {
-        globals_retired::emsg_severe.get().cast()
     }
     #[inline(always)]
     pub(crate) fn lvalue() -> *const lvalue::LValueHost {

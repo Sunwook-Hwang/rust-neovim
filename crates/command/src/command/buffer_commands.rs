@@ -94,12 +94,6 @@ pub(crate) fn interrupted() -> *const bool {
         .cast::<bool>()
 }
 #[inline(always)]
-pub(crate) fn overwrite() -> *mut i32 {
-    crate::startup::globals_retired::msg_listdo_overwrite
-        .get()
-        .cast::<i32>()
-}
-#[inline(always)]
 pub(crate) fn previous_window() -> *const *mut c_void {
     crate::startup::globals_retired::prevwin
         .get()
@@ -849,7 +843,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
             }
         }
         let mut save_ei = ptr::null_mut();
-        *overwrite() += 1;
+        reovim_base::editor_globals::set_msg_listdo_overwrite(
+            reovim_base::editor_globals::msg_listdo_overwrite() + 1,
+        );
         if (*e).cmdidx != id(4) && (*e).cmdidx != id(5) {
             save_ei = crate::autocmd::dispatch::reovim_autocmd_disable_event(
                 c",Syntax".as_ptr().cast_mut().cast(),
@@ -1026,7 +1022,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
             }
             reovim_base::editor_globals::set_listcmd_busy(false);
         }
-        *overwrite() -= 1;
+        reovim_base::editor_globals::set_msg_listdo_overwrite(
+            reovim_base::editor_globals::msg_listdo_overwrite() - 1,
+        );
         if !save_ei.is_null() {
             crate::autocmd::dispatch::reovim_autocmd_restore_event(save_ei);
             let mut b = *super::ranges::first_buffer();

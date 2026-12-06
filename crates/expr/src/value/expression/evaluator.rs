@@ -1333,7 +1333,7 @@ evaluation!(eval_to_bool, reovim_eval_to_bool, (e, arg: *mut u8, error: *mut boo
         let mut context = EvalArg::parsing();
         fill_evalarg_from_eap(e, &mut context, command, skip);
         if skip {
-            *eval_host::emsg_skip() += 1;
+            reovim_base::editor_globals::add_emsg_skip(1);
         }
         let result = if simple {
             eval0_simple_funccal(e, arg, ret.as_mut_ptr(), command, &mut context)
@@ -1347,7 +1347,7 @@ evaluation!(eval_to_bool, reovim_eval_to_bool, (e, arg: *mut u8, error: *mut boo
             clear_value(ret.as_mut_ptr());
         }
         if skip {
-            *eval_host::emsg_skip() -= 1;
+            reovim_base::editor_globals::add_emsg_skip(-1);
         }
         clear_evalarg(e, &mut context, command);
         boolean
@@ -1387,7 +1387,7 @@ evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e, arg: *mut u8, c
         let mut context = EvalArg::parsing();
         fill_evalarg_from_eap(e, &mut context, command, skip);
         if skip {
-            *eval_host::emsg_skip() += 1;
+            reovim_base::editor_globals::add_emsg_skip(1);
         }
         let result = eval0(e, arg, ret.as_mut_ptr(), command, &mut context);
         let string = if result == 0 || skip {
@@ -1401,7 +1401,7 @@ evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e, arg: *mut u8, c
             s
         };
         if skip {
-            *eval_host::emsg_skip() -= 1;
+            reovim_base::editor_globals::add_emsg_skip(-1);
         }
         clear_evalarg(e, &mut context, command);
         string

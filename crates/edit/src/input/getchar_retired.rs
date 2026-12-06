@@ -432,18 +432,6 @@ pub mod buffer_hf {
         no_reduce_keys.get().cast_const()
     }
     #[inline(always)]
-    pub(crate) fn original_character() -> *mut i32 {
-        crate::startup::globals_retired::vgetc_char
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn original_modifiers() -> *mut i32 {
-        crate::startup::globals_retired::vgetc_mod_mask
-            .get()
-            .cast::<i32>()
-    }
-    #[inline(always)]
     pub(crate) fn show_commands() -> *const i32 {
         crate::startup::globals_retired::p_sc
             .get()
@@ -485,13 +473,6 @@ pub mod buffer_hf {
                 .get()
                 .cast::<bool>(),
         ]
-    }
-    #[inline(always)]
-    pub(crate) fn want_collect() -> *const bool {
-        crate::startup::globals_retired::want_garbage_collect
-            .get()
-            .cast_const()
-            .cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn last_get_recorded() -> *mut usize {

@@ -90,10 +90,6 @@ pub(crate) mod host_retired {
         globals::current_sctx.get().cast_const().cast()
     }
     #[inline(always)]
-    pub(crate) fn mapped_control_c() -> *mut i32 {
-        globals::mapped_ctrl_c.get().cast()
-    }
-    #[inline(always)]
     pub(crate) fn expansion_modes() -> *mut i32 {
         expand_mapmodes.get()
     }

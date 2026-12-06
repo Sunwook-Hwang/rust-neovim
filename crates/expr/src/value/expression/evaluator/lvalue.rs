@@ -116,7 +116,7 @@ lvalue!(get_lval,reovim_lvalue_get,(name:*mut u8,result:*mut Value,lp:*mut LValu
         if !start.is_null(){
             if unlet && !matches!(*cursor,b' '|b'\t'|b'['|b'.') && !super::eval_host::ends_command(i32::from(*cursor)){hosts::reovim_lvalue_diagnostic(9,cursor,0);return ptr::null_mut();}
             (*lp).expanded=reovim_make_expanded_name(name,start.cast_mut(),end.cast_mut(),cursor);(*lp).name=(*lp).expanded;
-            if (*lp).expanded.is_null(){if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && flags&2==0{*hosts::emsg_severe_ptr()=true;hosts::reovim_lvalue_diagnostic(10,name,0);return ptr::null_mut();}(*lp).len=0;}
+            if (*lp).expanded.is_null(){if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && flags&2==0{reovim_base::editor_globals::set_emsg_severe(1);hosts::reovim_lvalue_diagnostic(10,name,0);return ptr::null_mut();}(*lp).len=0;}
             else{(*lp).len=garray::string_len((*lp).name);}
         }else{(*lp).name=name;(*lp).len=cursor.offset_from(name) as usize;}
         if !matches!(*cursor,b'['|b'.') || (*lp).name.is_null(){return cursor;}

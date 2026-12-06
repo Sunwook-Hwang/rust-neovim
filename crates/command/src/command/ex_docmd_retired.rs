@@ -1515,12 +1515,6 @@ pub mod filename_native {
             .get()
             .cast::<bool>()
     }
-    pub(crate) fn autocmd_buffer() -> *const i32 {
-        crate::startup::globals_retired::autocmd_bufnr
-            .get()
-            .cast_const()
-            .cast::<i32>()
-    }
     pub(crate) fn autocmd_match() -> *const *mut u8 {
         crate::startup::globals_retired::autocmd_match
             .get()
@@ -1949,11 +1943,6 @@ pub(crate) mod parser_native {
     pub(crate) fn pressed_return() -> *mut bool {
         ex_pressedreturn.get()
     }
-    pub(crate) fn message_skip() -> *mut i32 {
-        crate::startup::globals_retired::emsg_skip
-            .get()
-            .cast::<i32>()
-    }
     pub(crate) fn ex_getter() -> *const c_void {
         getexline as *const c_void
     }
@@ -2073,13 +2062,6 @@ pub(crate) mod commandline_native {
         crate::startup::globals_retired::need_wait_return
             .get()
             .cast::<bool>()
-    }
-    #[inline]
-    pub(crate) fn debug_level() -> *const i32 {
-        crate::startup::globals_retired::debug_break_level
-            .get()
-            .cast_const()
-            .cast::<i32>()
     }
     #[inline]
     pub(crate) fn repeat() -> *mut *mut u8 {

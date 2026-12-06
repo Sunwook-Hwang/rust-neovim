@@ -159,10 +159,10 @@ pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
 /// Ex command storage and execution retain the Native nesting state.
 pub(crate) unsafe fn reovim_debug_command(command: *mut ExCommand) {
     unsafe {
-        let saved = *retired::debug_break_level();
-        (*retired::debug_break_level()) = 9999;
+        let saved = reovim_base::editor_globals::debug_break_level();
+        reovim_base::editor_globals::set_debug_break_level(9999);
         retired::do_cmdline_cmd((*command).arg.cast());
-        (*retired::debug_break_level()) = saved;
+        reovim_base::editor_globals::set_debug_break_level(saved);
     }
 }
 
@@ -234,7 +234,7 @@ pub(crate) unsafe fn reovim_debug_check_breakpoint(command: *mut ExCommand) {
                 retired::debug_breakpoint_name_set(ptr::null_mut());
             }
         } else if (reovim_base::editor_globals::ex_nesting_level())
-            <= (*retired::debug_break_level())
+            <= reovim_base::editor_globals::debug_break_level()
         {
             if (*command).skip == 0 {
                 reovim_debug_loop((*command).command);
@@ -717,11 +717,11 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                 saved_ignore = reovim_base::editor_globals::ignore_script();
                 reovim_base::editor_globals::set_ignore_script(true);
             }
-            let level = *retired::debug_break_level();
-            (*retired::debug_break_level()) = -1;
+            let level = reovim_base::editor_globals::debug_break_level();
+            reovim_base::editor_globals::set_debug_break_level(-1);
             crate::allocation::xfree(line.cast());
             line = retired::reovim_debugger_native_prompt();
-            (*retired::debug_break_level()) = level;
+            reovim_base::editor_globals::set_debug_break_level(level);
             if typeahead_saved {
                 crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_typeahead(
                     typeahead.as_mut_ptr().cast(),
@@ -765,23 +765,21 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                 let last_cmd = retired::debug_last_command_get();
                 if last_cmd != 0 {
                     match last_cmd {
-                        1 => (*retired::debug_break_level()) = -1,
-                        2 => {
-                            (*retired::debug_break_level()) =
-                                reovim_base::editor_globals::ex_nesting_level()
-                        }
-                        3 => (*retired::debug_break_level()) = 9999,
-                        4 => {
-                            (*retired::debug_break_level()) =
-                                (reovim_base::editor_globals::ex_nesting_level()).wrapping_sub(1);
-                        }
+                        1 => reovim_base::editor_globals::set_debug_break_level(-1),
+                        2 => reovim_base::editor_globals::set_debug_break_level(
+                            reovim_base::editor_globals::ex_nesting_level(),
+                        ),
+                        3 => reovim_base::editor_globals::set_debug_break_level(9999),
+                        4 => reovim_base::editor_globals::set_debug_break_level(
+                            reovim_base::editor_globals::ex_nesting_level().wrapping_sub(1),
+                        ),
                         5 => {
                             (*retired::got_int()) = true;
-                            (*retired::debug_break_level()) = -1;
+                            reovim_base::editor_globals::set_debug_break_level(-1);
                         }
                         6 => {
                             (*retired::got_int()) = true;
-                            (*retired::debug_break_level()) = 9999;
+                            reovim_base::editor_globals::set_debug_break_level(9999);
                             retired::debug_last_command_set(3);
                         }
                         7 => {
@@ -818,10 +816,10 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
                     reovim_base::editor_globals::set_debug_backtrace_level(0);
                     break;
                 }
-                let level = *retired::debug_break_level();
-                (*retired::debug_break_level()) = -1;
+                let level = reovim_base::editor_globals::debug_break_level();
+                reovim_base::editor_globals::set_debug_break_level(-1);
                 retired::reovim_debugger_native_execute_line(line, DOCMD_FLAGS);
-                (*retired::debug_break_level()) = level;
+                reovim_base::editor_globals::set_debug_break_level(level);
             }
             (*retired::lines_left()) = (*retired::Rows()).wrapping_sub(1);
         }

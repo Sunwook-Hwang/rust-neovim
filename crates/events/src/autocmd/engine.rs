@@ -161,7 +161,7 @@ pub(super) unsafe fn apply(
             }
             let saved_fname = *FILENAME;
             let saved_full = *FILENAME_FULL;
-            let saved_number = *crate::autocmd::execution::NUMBER;
+            let saved_number = reovim_base::editor_globals::autocmd_bufnr();
             let saved_match = *crate::autocmd::execution::MATCHED;
             let saved_busy = *BUSY;
             let saved_nested = *crate::autocmd::execution::NESTED;
@@ -187,11 +187,11 @@ pub(super) unsafe fn apply(
             let mut short_src = ptr::null_mut();
             let mut full = ptr::null_mut();
             *FILENAME_FULL = false;
-            *crate::autocmd::execution::NUMBER.cast_mut() = if buf.is_null() {
+            reovim_base::editor_globals::set_autocmd_bufnr(if buf.is_null() {
                 0
             } else {
                 *field::<i32>(buf, super::BUFFER_NUMBER)
-            };
+            });
             if fname.is_null() || *fname == 0 {
                 fname = if buf.is_null() {
                     ptr::null_mut()
@@ -285,7 +285,7 @@ pub(super) unsafe fn apply(
                 group,
                 event,
                 script: core::mem::zeroed(),
-                buffer: *crate::autocmd::execution::NUMBER,
+                buffer: reovim_base::editor_globals::autocmd_bufnr(),
                 data: ptr::null_mut(),
                 next: ptr::null_mut(),
             };
@@ -340,7 +340,7 @@ pub(super) unsafe fn apply(
             reovim_base::array_host::free((*FILENAME).cast());
             *FILENAME = saved_fname;
             *FILENAME_FULL = saved_full;
-            *crate::autocmd::execution::NUMBER.cast_mut() = saved_number;
+            reovim_base::editor_globals::set_autocmd_bufnr(saved_number);
             *crate::autocmd::execution::MATCHED.cast_mut() = saved_match;
             *crate::autocmd::execution::SCRIPT = saved_script;
             super::retired::restore_funccal();

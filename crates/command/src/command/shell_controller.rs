@@ -80,7 +80,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32)
             reovim_base::editor_globals::set_msg_didout(true);
         }
         *native::did_timestamps() = false;
-        *native::need_timestamps() = true;
+        reovim_base::editor_globals::set_need_check_timestamps(true);
         *native::message_row() = *super::ex_cmds_retired::printing_native::rows() - 1;
         *native::message_col() = 0;
         crate::autocmd::apply_autocmds(
@@ -340,7 +340,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
             crate::os_shell::reovim_call_shell(command, id(7) | shell_flags, ptr::null_mut());
             reovim_xfree(command.cast());
             *native::did_timestamps() = false;
-            *native::need_timestamps() = true;
+            reovim_base::editor_globals::set_need_check_timestamps(true);
             crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck();
             *super::operations::interrupted() = false;
             if output {

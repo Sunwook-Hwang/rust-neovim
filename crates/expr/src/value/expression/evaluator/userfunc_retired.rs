@@ -326,10 +326,6 @@ pub mod user_host {
         REOVIM_FUNCCAL_MADE_COPY.with(core::cell::UnsafeCell::get)
     }
     #[inline(always)]
-    pub fn want_gc() -> *mut bool {
-        globals_retired::want_garbage_collect.get().cast()
-    }
-    #[inline(always)]
     pub fn did_emsg() -> *const i32 {
         globals_retired::did_emsg.get().cast_const().cast()
     }
@@ -368,10 +364,6 @@ pub mod user_host {
     #[inline(always)]
     pub fn thrown() -> *const bool {
         globals_retired::did_throw.get().cast_const().cast()
-    }
-    #[inline(always)]
-    pub fn severe() -> *mut bool {
-        globals_retired::emsg_severe.get().cast()
     }
     #[inline(always)]
     pub fn key_typed() -> *const bool {

@@ -533,9 +533,9 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 let mut p = (*e).arg;
                 while !matches!(*p, 0 | b'|' | b'\n') {
                     let before = p;
-                    *native::message_skip() += 1;
+                    reovim_base::editor_globals::add_emsg_skip(1);
                     super::ex_docmd_retired::skip_expr((&raw mut p).cast(), ptr::null_mut());
-                    *native::message_skip() -= 1;
+                    reovim_base::editor_globals::add_emsg_skip(-1);
                     if p == before {
                         p = p.add(1);
                     }

@@ -137,7 +137,7 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
             }
         };
         let saved = *life::silent();
-        if *life::debug() > 0 {
+        if reovim_base::editor_globals::debug_break_level() > 0 {
             *life::silent() = 0;
         }
         *life::no_wait() += 1;
@@ -146,7 +146,7 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
         (life::puts())(c"\n".as_ptr().cast());
         *life::command_row() = *life::message_row();
         *life::no_wait() -= 1;
-        if *life::debug() > 0 {
+        if reovim_base::editor_globals::debug_break_level() > 0 {
             *life::silent() = saved;
         }
         if pending == 24 {
@@ -158,12 +158,12 @@ pub unsafe extern "C-unwind" fn reovim_report_pending(
 }
 unsafe fn report_action(action: i32, pending: i32, value: *mut c_void) {
     unsafe {
-        if *life::verbose() >= 14 || *life::debug() > 0 {
-            if *life::debug() <= 0 {
+        if *life::verbose() >= 14 || reovim_base::editor_globals::debug_break_level() > 0 {
+            if reovim_base::editor_globals::debug_break_level() <= 0 {
                 (life::verbose_enter())();
             }
             reovim_report_pending(action, pending, value);
-            if *life::debug() <= 0 {
+            if reovim_base::editor_globals::debug_break_level() <= 0 {
                 (life::verbose_leave())();
             }
         }

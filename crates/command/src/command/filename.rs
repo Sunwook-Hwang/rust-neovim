@@ -536,14 +536,14 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                     result = super::ex_docmd_retired::path_try_shorten_fname(result);
                 }
                 11 => {
-                    if *native::autocmd_buffer() <= 0 {
+                    if reovim_base::editor_globals::autocmd_bufnr() <= 0 {
                         *error = filename_error_text(2);
                         return ptr::null_mut();
                     }
                     format_number(
                         number.as_mut_ptr(),
                         number.len(),
-                        *native::autocmd_buffer(),
+                        reovim_base::editor_globals::autocmd_bufnr(),
                         false,
                     );
                     result = number.as_mut_ptr();

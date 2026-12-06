@@ -276,11 +276,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             *crate::startup::globals_retired::did_check_timestamps
                 .get()
                 .cast::<bool>() = false;
-            if *crate::startup::globals_retired::need_check_timestamps
-                .get()
-                .cast_const()
-                .cast::<bool>()
-            {
+            if reovim_base::editor_globals::need_check_timestamps() {
                 crate::input::edit::retired::reovim_insert_timestamps(0);
             }
         }
