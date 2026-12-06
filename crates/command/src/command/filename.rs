@@ -158,12 +158,8 @@ unsafe fn format_number(out: *mut u8, size: usize, value: i32, script: bool) {
         format_number_slice(dst, value, script);
     }
 }
-use native::id;
-unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
-    // SAFETY: Caller passes a live host object matching the offset table entry `i`.
-    unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
-}
 use super::ranges::cur_buffer as buf;
+use native::id;
 unsafe fn free(p: *mut u8) {
     // SAFETY: `p` is null or allocated by `reovim_xmalloc`.
     unsafe { reovim_xfree(p.cast()) }
@@ -202,8 +198,8 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
 ) -> i32 {
     // SAFETY: `xp` is a live `expand_T` with valid `pattern >= line` pointers into the command line.
     unsafe {
-        let pattern = *slot::<*mut u8>(xp, 0);
-        let line = *slot::<*mut u8>(xp, 1);
+        let pattern = *super::slot_at::<*mut u8>(xp, native::offsets(), 0);
+        let line = *super::slot_at::<*mut u8>(xp, native::offsets(), 1);
         if pattern > line && *pattern.sub(1) == b'=' {
             let end = pattern.sub(1);
             let len = end.offset_from(line) as usize;
@@ -218,7 +214,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_argopt(
             super::ex_docmd_retired::ExpandGeneric(pat, xp, regex, matches, count, getter, false);
             return 1;
         }
-        if *slot::<usize>(xp, 2) == 2 && prefix(pattern, b"ff") {
+        if *super::slot_at::<usize>(xp, native::offsets(), 2) == 2 && prefix(pattern, b"ff") {
             *matches = reovim_xmalloc(mem::size_of::<*mut u8>()).cast();
             *count = 1;
             **matches = duplicate(c"fileformat=".as_ptr().cast());
@@ -326,7 +322,8 @@ pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
         if (grep || (*e).cmdidx == id(4) || (*e).cmdidx == id(5))
             && native::grep_internal((*e).cmdidx) == 0
         {
-            let local = *slot::<*mut u8>(buf(), if grep { 3 } else { 4 });
+            let local =
+                *super::slot_at::<*mut u8>(buf(), native::offsets(), if grep { 3 } else { 4 });
             let program = if *local == 0 {
                 if grep {
                     *native::grep_program()
@@ -405,7 +402,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         } else {
             match spec {
                 0 => {
-                    result = *slot::<*mut u8>(buf(), 5);
+                    result = *super::slot_at::<*mut u8>(buf(), native::offsets(), 5);
                     if result.is_null() {
                         result = c"".as_ptr().cast_mut().cast();
                         valid = 0;
@@ -458,7 +455,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                             if !line.is_null() {
                                 *line = id(10);
                             }
-                            result = *slot::<*mut u8>(b, 5);
+                            result = *super::slot_at::<*mut u8>(b, native::offsets(), 5);
                             if result.is_null() {
                                 result = c"".as_ptr().cast_mut().cast();
                                 valid = 0;
@@ -852,8 +849,8 @@ unsafe fn list_len(list: *const List) -> i32 {
 /// Callback selection borrows current buffer/global option storage.
 pub unsafe extern "C" fn reovim_find_callback() -> *mut Callback {
     unsafe {
-        if **slot::<*mut u8>(buf(), 6) != 0 {
-            slot::<Callback>(buf(), 7)
+        if **super::slot_at::<*mut u8>(buf(), native::offsets(), 6) != 0 {
+            super::slot_at::<Callback>(buf(), native::offsets(), 7)
         } else {
             native::find_callback()
         }
@@ -974,21 +971,24 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
 /// Native optset field offsets identify live option storage; callback cleanup preserves scope semantics.
 pub unsafe extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
     unsafe {
-        let b = *slot::<*mut c_void>(args, 8);
-        let flags = *slot::<i32>(args, 9);
+        let b = *super::slot_at::<*mut c_void>(args, native::offsets(), 8);
+        let flags = *super::slot_at::<i32>(args, native::offsets(), 9);
         let status = if flags & id(36) != 0 {
-            native::set_callback(*slot::<*mut u8>(b, 6), slot::<Callback>(b, 7))
+            native::set_callback(
+                *super::slot_at::<*mut u8>(b, native::offsets(), 6),
+                super::slot_at::<Callback>(b, native::offsets(), 7),
+            )
         } else {
             let status = native::set_callback(*native::find_option(), native::find_callback());
             if flags & id(37) == 0 {
-                native::free_callback(slot::<Callback>(b, 7));
+                native::free_callback(super::slot_at::<Callback>(b, native::offsets(), 7));
             }
             status
         };
         if status == 0 {
             return filename_error_text(13);
         }
-        let var = (*slot::<*mut c_void>(args, 10)).cast::<*mut u8>();
+        let var = (*super::slot_at::<*mut c_void>(args, native::offsets(), 10)).cast::<*mut u8>();
         let name = super::ex_docmd_retired::get_scriptlocal_funcname(*var);
         if !name.is_null() {
             free_string_option(*var);

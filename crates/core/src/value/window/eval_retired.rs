@@ -713,10 +713,7 @@ pub unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> i32 {
     // SAFETY: Caller passes a live `buf_T*`.
     unsafe { autowrite(buffer, false) }
 }
-pub unsafe extern "C" fn reovim_buffer_messages_ui() -> bool {
-    // SAFETY: Queries UI capability flag on the main thread.
-    unsafe { ui_has(UI_MESSAGES) }
-}
+pub use crate::upcalls_l6_ui::ui_has_messages as reovim_buffer_messages_ui;
 pub use terminal_running as reovim_buffer_terminal_running;
 pub(crate) unsafe extern "C" fn reovim_buffer_list_format_time(
     text: *mut u8,

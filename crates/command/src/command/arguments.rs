@@ -17,11 +17,8 @@ pub(crate) fn ids() -> *const i32 {
 pub(crate) fn dollar() -> *mut u8 {
     super::ex_docmd_retired::dollar_command.get().cast()
 }
-pub(super) unsafe fn field<T>(e: *mut c_void, i: usize) -> *mut T {
-    unsafe { e.cast::<u8>().add(*self::offsets().add(i)).cast() }
-}
 unsafe fn arg(e: *mut c_void) -> *mut u8 {
-    unsafe { *field(e, 0) }
+    unsafe { *super::slot_at(e, self::offsets(), 0) }
 }
 fn space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
@@ -300,8 +297,9 @@ pub unsafe extern "C" fn reovim_cmd_getargcmd(pp: *mut *mut u8) -> *mut u8 {
 pub unsafe extern "C" fn reovim_cmd_get_flags(e: *mut c_void) {
     unsafe {
         while let Some(flag) = parse_cmd_flag(*arg(e)) {
-            *field::<i32>(e, 4) |= flag;
-            *field::<*mut u8>(e, 0) = reovim_text_skipwhite(arg(e).add(1));
+            *super::slot_at::<i32>(e, self::offsets(), 4) |= flag;
+            *super::slot_at::<*mut u8>(e, self::offsets(), 0) =
+                reovim_text_skipwhite(arg(e).add(1));
         }
     }
 }
@@ -309,7 +307,7 @@ pub unsafe extern "C" fn reovim_cmd_get_flags(e: *mut c_void) {
 /// Native command IDs and writable argument slot are valid.
 pub unsafe extern "C" fn reovim_cmd_parse_bang(e: *const c_void, pp: *mut *mut u8) -> bool {
     unsafe {
-        let id = *field::<i32>(e.cast_mut(), 1);
+        let id = *super::slot_at::<i32>(e.cast_mut(), self::offsets(), 1);
         if **pp == b'!' && !core::slice::from_raw_parts(self::ids().add(1), 3).contains(&id) {
             *pp = (*pp).add(1);
             true
@@ -322,25 +320,27 @@ pub unsafe extern "C" fn reovim_cmd_parse_bang(e: *const c_void, pp: *mut *mut u
 /// Register callbacks preserve ownership of the duplicated expression string.
 pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(e: *mut c_void) {
     unsafe {
-        let id = *field::<i32>(e, 1);
-        if *field::<u32>(e, 2) & 0x200 != 0
+        let id = *super::slot_at::<i32>(e, self::offsets(), 1);
+        if *super::slot_at::<u32>(e, self::offsets(), 2) & 0x200 != 0
             && *arg(e) != 0
             && (id >= 0 || *arg(e) != b'=')
-            && !(*field::<u32>(e, 2) & 0x400 != 0 && (*arg(e)).is_ascii_digit())
+            && !(*super::slot_at::<u32>(e, self::offsets(), 2) & 0x400 != 0
+                && (*arg(e)).is_ascii_digit())
             && super::ex_docmd_retired::valid_yank_reg(
                 i32::from(*arg(e) as i8),
                 id >= 0 && id != *self::ids().add(4) && id != *self::ids().add(5),
             )
         {
-            *field::<i32>(e, 5) = i32::from(*arg(e));
-            *field::<*mut u8>(e, 0) = arg(e).add(1);
+            *super::slot_at::<i32>(e, self::offsets(), 5) = i32::from(*arg(e));
+            *super::slot_at::<*mut u8>(e, self::offsets(), 0) = arg(e).add(1);
             if *arg(e).sub(1) == b'=' && *arg(e) != 0 {
-                if *field::<i32>(e, 3) == 0 {
+                if *super::slot_at::<i32>(e, self::offsets(), 3) == 0 {
                     super::ex_docmd_retired::set_expr_line(reovim_xstrdup(arg(e)));
                 }
-                *field::<*mut u8>(e, 0) = arg(e).add(CStr::from_ptr(arg(e).cast()).count_bytes());
+                *super::slot_at::<*mut u8>(e, self::offsets(), 0) =
+                    arg(e).add(CStr::from_ptr(arg(e).cast()).count_bytes());
             }
-            *field::<*mut u8>(e, 0) = reovim_text_skipwhite(arg(e));
+            *super::slot_at::<*mut u8>(e, self::offsets(), 0) = reovim_text_skipwhite(arg(e));
         }
     }
 }
@@ -353,7 +353,7 @@ pub unsafe extern "C" fn reovim_cmd_get_bad_opt(p: *const u8, e: *mut c_void) ->
         let Some(value) = parse_bad_opt(bytes) else {
             return 0;
         };
-        *field::<i32>(e, 11) = value;
+        *super::slot_at::<i32>(e, self::offsets(), 11) = value;
         1
     }
 }
@@ -394,24 +394,24 @@ pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
         if bytes.starts_with(b"bin") || bytes.starts_with(b"nobin") {
             if bytes[0] == b'n' {
                 p = p.add(2);
-                *field::<i32>(e, 6) = 2;
+                *super::slot_at::<i32>(e, self::offsets(), 6) = 2;
             } else {
-                *field::<i32>(e, 6) = 1;
+                *super::slot_at::<i32>(e, self::offsets(), 6) = 1;
             }
             if !reovim_cmd_checkforcmd(&mut p, c"binary".as_ptr().cast(), 3) {
                 return 0;
             }
-            *field::<*mut u8>(e, 0) = reovim_text_skipwhite(p);
+            *super::slot_at::<*mut u8>(e, self::offsets(), 0) = reovim_text_skipwhite(p);
             return 1;
         }
         if bytes.starts_with(b"edit") && !bytes.get(4).is_some_and(u8::is_ascii_alphabetic) {
-            *field::<i32>(e, 7) = 1;
-            *field::<*mut u8>(e, 0) = reovim_text_skipwhite(p.add(4));
+            *super::slot_at::<i32>(e, self::offsets(), 7) = 1;
+            *super::slot_at::<*mut u8>(e, self::offsets(), 0) = reovim_text_skipwhite(p.add(4));
             return 1;
         }
         if bytes.first() == Some(&b'p') && !bytes.get(1).is_some_and(u8::is_ascii_alphabetic) {
-            *field::<i32>(e, 8) = 1;
-            *field::<*mut u8>(e, 0) = reovim_text_skipwhite(p.add(1));
+            *super::slot_at::<i32>(e, self::offsets(), 8) = 1;
+            *super::slot_at::<*mut u8>(e, self::offsets(), 0) = reovim_text_skipwhite(p.add(1));
             return 1;
         }
         let Some((eq_offset, opt_kind)) = parse_value_argopt(bytes) else {
@@ -423,25 +423,34 @@ pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
             ValueArgOpt::Encoding => 10,
             ValueArgOpt::Bad => 11,
         };
-        let index = p.offset_from(*field::<*mut u8>(e, 12)) as i32;
+        let index = p.offset_from(*super::slot_at::<*mut u8>(e, self::offsets(), 12)) as i32;
         if kind != 11 {
-            *field::<i32>(e, kind) = index;
+            *super::slot_at::<i32>(e, self::offsets(), kind) = index;
         }
         p = reovim_cmd_skip_arg(p, false);
-        *field::<*mut u8>(e, 0) = reovim_text_skipwhite(p);
+        *super::slot_at::<*mut u8>(e, self::offsets(), 0) = reovim_text_skipwhite(p);
         *p = 0;
         if kind == 9 {
-            let start = (*field::<*mut u8>(e, 12)).add(*field::<i32>(e, 9) as usize);
+            let start = (*super::slot_at::<*mut u8>(e, self::offsets(), 12))
+                .add(*super::slot_at::<i32>(e, self::offsets(), 9) as usize);
             if !is_valid_fileformat(CStr::from_ptr(start.cast()).to_bytes()) {
                 return 0;
             }
-            *field::<i32>(e, 9) =
-                i32::from(*(*field::<*mut u8>(e, 12)).add(*field::<i32>(e, 9) as usize));
+            *super::slot_at::<i32>(e, self::offsets(), 9) =
+                i32::from(
+                    *(*super::slot_at::<*mut u8>(e, self::offsets(), 12))
+                        .add(*super::slot_at::<i32>(e, self::offsets(), 9) as usize),
+                );
         } else if kind == 10 {
-            let q = (*field::<*mut u8>(e, 12)).add(*field::<i32>(e, 10) as usize);
+            let q = (*super::slot_at::<*mut u8>(e, self::offsets(), 12))
+                .add(*super::slot_at::<i32>(e, self::offsets(), 10) as usize);
             let q_len = CStr::from_ptr(q.cast()).count_bytes();
             core::slice::from_raw_parts_mut(q, q_len).make_ascii_lowercase();
-        } else if reovim_cmd_get_bad_opt((*field::<*mut u8>(e, 12)).add(index as usize), e) == 0 {
+        } else if reovim_cmd_get_bad_opt(
+            (*super::slot_at::<*mut u8>(e, self::offsets(), 12)).add(index as usize),
+            e,
+        ) == 0
+        {
             return 0;
         }
         1

@@ -30,9 +30,7 @@ pub(super) use crate::upcalls_l4_display::{
 };
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str as set_vim_var_string;
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_fixthisline as fixthisline;
-pub(super) use crate::upcalls_l6_ui::{
-    reovim_upcall_l6u_active as ui_active, reovim_upcall_l6u_has as ui_has,
-};
+pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_active as ui_active;
 pub(super) use crate::value::mbyte::retired::{
     mb_adjust_cursor, mb_prevptr, utf_composinglike, utf_head_off, utf_iscomposing_first,
     utfc_ptr2len,
@@ -42,7 +40,6 @@ pub(super) use crate::value::mbyte::retired::{
 pub(super) const EVENT_FILECHANGEDRO: i32 = 51;
 pub(super) const HLF_W: i32 = 26;
 pub(super) const VV_WARNINGMSG: i32 = 4;
-pub(super) const K_UI_MESSAGES: i32 = 4;
 pub(super) const K_MT_META_INLINE: usize = 0;
 pub(super) const K_MT_META_LINES: usize = 1;
 
@@ -111,10 +108,7 @@ pub(super) unsafe extern "C" fn active() -> bool {
     // SAFETY: Queries UI active state on the main thread.
     unsafe { ui_active() != 0 }
 }
-pub(super) unsafe extern "C" fn external_messages() -> bool {
-    // SAFETY: Queries UI `K_UI_MESSAGES` capability flag on the main thread.
-    unsafe { ui_has(K_UI_MESSAGES) }
-}
+pub(super) use crate::upcalls_l6_ui::ui_has_messages as external_messages;
 pub(super) unsafe extern "C" fn has_folding(window: *mut c_void) -> bool {
     // SAFETY: Caller passes a live `win_T*` on the main thread.
     unsafe { hasAnyFolding(window) != 0 }

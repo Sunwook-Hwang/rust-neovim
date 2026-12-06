@@ -1,5 +1,5 @@
 //! Built-in and user-command lookup retains Native table ordering and abbreviations.
-use super::arguments::{field, reovim_cmd_one_letter};
+use super::arguments::reovim_cmd_one_letter;
 pub use crate::ex_cmds_table::Definition;
 use crate::{
     allocation::reovim_xstrdup,
@@ -123,7 +123,7 @@ pub(crate) fn match_modifier_name(input: &[u8], mod_name: &[u8], minimum: i32) -
 }
 
 unsafe fn command(e: *mut c_void) -> *mut u8 {
-    unsafe { *field(e, 12) }
+    unsafe { super::read_at(e, super::arguments::offsets(), 12) }
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
@@ -133,7 +133,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
 ) -> *mut u8 {
     unsafe {
         let mut p = command(e);
-        if reovim_cmd_one_letter(p, field(e, 1)) != 0 {
+        if reovim_cmd_one_letter(p, super::slot_at(e, super::arguments::offsets(), 1)) != 0 {
             p = p.add(1);
             if !full.is_null() {
                 *full = 1;
@@ -142,7 +142,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
             let cmd_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
             let (scanned_len, lookup_len, extra_flags) = scan_ex_cmd_token(cmd_bytes);
             p = p.add(scanned_len);
-            *field::<i32>(e, 4) |= extra_flags;
+            *super::slot_at::<i32>(e, super::arguments::offsets(), 4) |= extra_flags;
             let length = lookup_len as i32;
             let first = *command(e);
             let index = if first.is_ascii_lowercase() {
@@ -163,13 +163,15 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
             } else {
                 *self::ids().add(1)
             };
-            *field::<i32>(e, 1) = index;
+            *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = index;
             assert!(index >= 0);
             if length == 3 && cmd_bytes.starts_with(b"def") {
-                *field::<i32>(e, 1) = self::count();
+                *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = self::count();
             }
-            while *field::<i32>(e, 1) < self::count() {
-                let entry = self::commands().add(*field::<i32>(e, 1) as usize);
+            while *super::slot_at::<i32>(e, super::arguments::offsets(), 1) < self::count() {
+                let entry =
+                    self::commands()
+                        .add(*super::slot_at::<i32>(e, super::arguments::offsets(), 1) as usize);
                 let entry_name = core::ffi::CStr::from_ptr((*entry).name.cast()).to_bytes();
                 if matches_c_prefix(entry_name, cmd_bytes, length as usize) {
                     if !full.is_null() && *(*entry).name.add(length as usize) == 0 {
@@ -177,16 +179,18 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                     }
                     break;
                 }
-                *field::<i32>(e, 1) += 1;
+                *super::slot_at::<i32>(e, super::arguments::offsets(), 1) += 1;
             }
-            if *field::<i32>(e, 1) == self::count() && (*command(e)).is_ascii_uppercase() {
+            if *super::slot_at::<i32>(e, super::arguments::offsets(), 1) == self::count()
+                && (*command(e)).is_ascii_uppercase()
+            {
                 while (*p).is_ascii_alphanumeric() {
                     p = p.add(1);
                 }
                 p = reovim_find_ucmd(e, p, full, ptr::null_mut(), ptr::null_mut());
             }
             if p == command(e) {
-                *field::<i32>(e, 1) = self::count();
+                *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = self::count();
             }
         }
         p
@@ -204,25 +208,28 @@ pub unsafe extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_voi
                 return status;
             }
         }
-        *field::<*const u8>(e, 12) = if matches!(*name, b'2' | b'3') {
-            name.add(1)
-        } else {
-            name
-        };
-        *field::<i32>(e, 1) = 0;
-        *field::<i32>(e, 4) = 0;
+        *super::slot_at::<*const u8>(e, super::arguments::offsets(), 12) =
+            if matches!(*name, b'2' | b'3') {
+                name.add(1)
+            } else {
+                name
+            };
+        *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = 0;
+        *super::slot_at::<i32>(e, super::arguments::offsets(), 4) = 0;
         let mut full = 0;
         let p = reovim_cmd_find_ex_command(e, &mut full);
         if p.is_null() {
             return 3;
         }
-        if (*name).is_ascii_digit() && *field::<i32>(e, 1) != *self::ids().add(2) {
+        if (*name).is_ascii_digit()
+            && *super::slot_at::<i32>(e, super::arguments::offsets(), 1) != *self::ids().add(2)
+        {
             return 0;
         }
         if *reovim_text_skipwhite(p) != 0 {
             return 0;
         }
-        if *field::<i32>(e, 1) == self::count() {
+        if *super::slot_at::<i32>(e, super::arguments::offsets(), 1) == self::count() {
             0
         } else if full != 0 {
             2
@@ -295,10 +302,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_is_ni(index: i32) -> bool {
 pub unsafe extern "C-unwind" fn reovim_cmd_after_range(e: *mut c_void) -> *mut u8 {
     unsafe {
         let saved = command(e);
-        *field::<*mut u8>(e, 12) =
+        *super::slot_at::<*mut u8>(e, super::arguments::offsets(), 12) =
             super::reovim_ex_range(saved, ptr::null_mut(), self::expand_nothing());
         let p = reovim_cmd_find_ex_command(e, ptr::null_mut());
-        *field::<*mut u8>(e, 12) = saved;
+        *super::slot_at::<*mut u8>(e, super::arguments::offsets(), 12) = saved;
         p
     }
 }
@@ -317,15 +324,16 @@ pub unsafe extern "C-unwind" fn reovim_cmd_fullcommand(
             name = name.add(1);
         }
         name = super::reovim_ex_range(name, ptr::null_mut(), self::expand_nothing());
-        *field::<*mut u8>(e, 12) = if matches!(*name, b'2' | b'3') {
-            name.add(1)
-        } else {
-            name
-        };
-        *field::<i32>(e, 1) = 0;
-        *field::<i32>(e, 4) = 0;
+        *super::slot_at::<*mut u8>(e, super::arguments::offsets(), 12) =
+            if matches!(*name, b'2' | b'3') {
+                name.add(1)
+            } else {
+                name
+            };
+        *super::slot_at::<i32>(e, super::arguments::offsets(), 1) = 0;
+        *super::slot_at::<i32>(e, super::arguments::offsets(), 4) = 0;
         let p = reovim_cmd_find_ex_command(e, ptr::null_mut());
-        let index = *field::<i32>(e, 1);
+        let index = *super::slot_at::<i32>(e, super::arguments::offsets(), 1);
         if p.is_null() || index == self::count() {
             return;
         }

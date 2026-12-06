@@ -241,12 +241,6 @@ unsafe fn format_duplicate(
 unsafe fn is_help_buffer(b: *mut c_void) -> bool {
     unsafe { crate::storage::buffer::reovim_buffer_type(b, 0) }
 }
-unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
-    unsafe { *p.cast::<u8>().add(*offsets().add(i)).cast::<T>() }
-}
-unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(*offsets().add(i)).cast() }
-}
 fn id(i: usize) -> i32 {
     self::retired::reovim_help_ids[i]
 }
@@ -500,23 +494,24 @@ pub unsafe extern "C" fn reovim_help_cleanup(count: i32, files: *mut *mut u8) {
 /// Current option/buffer globals are refreshed after each option callback.
 pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer() {
     unsafe {
-        *slot::<bool>(buffer(), 8) = true;
+        *super::slot_at::<bool>(buffer(), offsets(), 8) = true;
         retired::reovim_help_native_set_option(id(3), c"help".as_ptr().cast(), id(6), 0);
         let keyword = c"!-~,^*,^|,^\",192-255".as_ptr().cast();
         let current_isk =
-            core::ffi::CStr::from_ptr(field::<*const u8>(buffer(), 9).cast()).to_bytes();
+            core::ffi::CStr::from_ptr(super::read_at::<*const u8>(buffer(), offsets(), 9).cast())
+                .to_bytes();
         if current_isk != b"!-~,^*,^|,^\",192-255" {
             retired::reovim_help_native_set_option(id(4), keyword, id(6), 0);
             crate::options::reovim_check_buf_options(buffer());
             crate::value::expression::text::reovim_buf_init_chartab(buffer(), false);
         }
         retired::reovim_help_native_set_option(id(5), c"manual".as_ptr().cast(), id(6), 0);
-        *slot::<i64>(buffer(), 10) = 8;
-        *slot::<i32>(window(), 11) = 0;
-        *slot::<i32>(buffer(), 12) = 0;
-        *slot::<i32>(buffer(), 13) = 0;
+        *super::slot_at::<i64>(buffer(), offsets(), 10) = 8;
+        *super::slot_at::<i32>(window(), offsets(), 11) = 0;
+        *super::slot_at::<i32>(buffer(), offsets(), 12) = 0;
+        *super::slot_at::<i32>(buffer(), offsets(), 13) = 0;
         for index in 14..=22 {
-            *slot::<i32>(window(), index) = 0;
+            *super::slot_at::<i32>(window(), offsets(), index) = 0;
         }
         crate::value::window::frame::direct::set_buflisted(0);
     }
@@ -549,7 +544,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg) {
     unsafe {
         let mut w = *super::ranges::first_window();
         while !w.is_null() {
-            if is_help_buffer(field(w, 0)) {
+            if is_help_buffer(super::read_at(w, offsets(), 0)) {
                 crate::value::window::frame::direct::win_close(w, false, (*e).forceit != 0);
                 return;
             }
@@ -644,19 +639,24 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
         let mut empty = 0;
         let mut alt = 0;
         let mut proceed = true;
-        if !is_help_buffer(field(window(), 0)) || *modifier_tab() != 0 {
+        if !is_help_buffer(super::read_at(window(), offsets(), 0)) || *modifier_tab() != 0 {
             let mut target = ptr::null_mut();
             if *modifier_tab() == 0 {
                 let mut w = *super::ranges::first_window();
                 while !w.is_null() {
-                    if is_help_buffer(field(w, 0)) && !field::<bool>(w, 1) && field::<bool>(w, 2) {
+                    if is_help_buffer(super::read_at(w, offsets(), 0))
+                        && !super::read_at::<bool>(w, offsets(), 1)
+                        && super::read_at::<bool>(w, offsets(), 2)
+                    {
                         target = w;
                         break;
                     }
                     w = super::ranges::read(w, 5);
                 }
             }
-            if !target.is_null() && field::<i32>(field(target, 0), 3) > 0 {
+            if !target.is_null()
+                && super::read_at::<i32>(super::read_at(target, offsets(), 0), offsets(), 3) > 0
+            {
                 crate::command::ex_docmd_retired::win_enter(target, true);
             } else {
                 // Upstream opens 'helpfile' (`os_fopen(p_hf, READBIN)`) and closes it again: a
@@ -679,15 +679,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                 } else {
                     n = id(7);
                     if *modifier_split() == 0
-                        && field::<i32>(window(), 4) != *columns()
-                        && field::<i32>(window(), 4) < 80
+                        && super::read_at::<i32>(window(), offsets(), 4) != *columns()
+                        && super::read_at::<i32>(window(), offsets(), 4) < 80
                     {
                         n |= if *split_below() != 0 { id(8) } else { id(9) };
                     }
                     if retired::win_split(0, n) == 0 {
                         proceed = false;
                     } else {
-                        if i64::from(field::<i32>(window(), 5)) < *height() {
+                        if i64::from(super::read_at::<i32>(window(), offsets(), 5)) < *height() {
                             crate::value::window::control::reovim_win_setheight(*height() as i32);
                         }
                         alt = super::ranges::read(buffer(), 3);
@@ -701,7 +701,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
                             ptr::null_mut(),
                         );
                         if *modifier_flags() & id(12) == 0 {
-                            *slot::<i32>(window(), 6) = alt;
+                            *super::slot_at::<i32>(window(), offsets(), 6) = alt;
                         }
                         empty = super::ranges::read(buffer(), 3);
                     }
@@ -714,12 +714,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
             retired::do_tag(tag, id(13), 1, 0, true);
             if empty != 0 && super::ranges::read::<i32>(buffer(), 3) != empty {
                 let b = crate::value::window::frame::direct::buflist_findnr(empty);
-                if !b.is_null() && field::<i32>(b, 3) == 0 {
+                if !b.is_null() && super::read_at::<i32>(b, offsets(), 3) == 0 {
                     crate::value::window::reovim_wipe_buffer(b, true);
                 }
             }
-            if alt != 0 && field::<i32>(window(), 6) == empty && *modifier_flags() & id(12) == 0 {
-                *slot::<i32>(window(), 6) = alt;
+            if alt != 0
+                && super::read_at::<i32>(window(), offsets(), 6) == empty
+                && *modifier_flags() & id(12) == 0
+            {
+                *super::slot_at::<i32>(window(), offsets(), 6) = alt;
             }
         }
         reovim_xfree(tag.cast());

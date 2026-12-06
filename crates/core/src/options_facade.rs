@@ -398,6 +398,7 @@ pub mod retired {
         // SAFETY: Caller passes a valid NUL-terminated string pointer.
         unsafe { up::reovim_upcall_opt_ret_rem_backslash(a0) }
     }
+    pub use crate::xmalloc_u8 as xmalloc;
     pub use up::reovim_upcall_opt_ret_sb_text_start_cmdline as sb_text_start_cmdline;
     pub use up::reovim_upcall_opt_ret_set_context_for_expression as set_context_for_expression;
     pub use up::reovim_upcall_opt_ret_set_context_in_autocmd as set_context_in_autocmd;
@@ -412,8 +413,4 @@ pub mod retired {
     pub use up::reovim_upcall_opt_ret_viml_parser_destroy as viml_parser_destroy;
     pub use up::reovim_upcall_opt_ret_viml_pexpr_free_ast as viml_pexpr_free_ast;
     pub use up::reovim_upcall_opt_ret_viml_pexpr_parse as viml_pexpr_parse;
-    pub unsafe extern "C" fn xmalloc(a0: usize) -> *mut u8 {
-        // SAFETY: Allocates `a0` bytes via the editor allocator.
-        unsafe { up::reovim_upcall_opt_ret_xmalloc(a0) }
-    }
 }

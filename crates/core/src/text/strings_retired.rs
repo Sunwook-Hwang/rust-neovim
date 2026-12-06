@@ -17,10 +17,7 @@ unsafe extern "C" fn rem_backslash_c(s: *const u8) -> bool {
     unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_rem_backslash(s) }
 }
 
-unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
-    // SAFETY: Delegates to Neovim's xmalloc allocator for `size` bytes.
-    unsafe { crate::allocation::xmalloc(size).cast() }
-}
+use crate::xmalloc_u8 as alloc_u8;
 
 pub(crate) use crate::value::mbyte::retired::utf_ptr2cells as format_cells;
 

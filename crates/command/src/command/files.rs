@@ -54,12 +54,9 @@ fn pressed_return() -> *mut bool {
 unsafe fn recover(checkext: bool) {
     unsafe { crate::storage::memline::native::ml_recover(checkext) }
 }
+use super::ranges::cur_buffer as buffer;
 use crate::command::ex_cmds_retired::retired_check_fname as check_name;
 use crate::storage::memline::native::ml_get as line;
-unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
-    unsafe { *p.cast::<u8>().add(*offsets().add(i)).cast::<T>() }
-}
-use super::ranges::cur_buffer as buffer;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_file_ids[i]
 }
@@ -119,7 +116,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg) {
 /// File/undo/line services retain Native reentry and returned buffer lifetime contracts.
 pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
     unsafe {
-        let empty = field::<i32>(buffer(), 0) & id(6) != 0;
+        let empty = super::read_at::<i32>(buffer(), offsets(), 0) & id(6) != 0;
         if (*e).usefilter != 0 {
             super::ex_docmd_retired::do_bang(1, e, false, false, true);
             return;
@@ -132,8 +129,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg) {
                 return;
             }
             crate::fileio::read::readfile(
-                field(buffer(), 1),
-                field(buffer(), 2),
+                super::read_at(buffer(), offsets(), 1),
+                super::read_at(buffer(), offsets(), 2),
                 (*e).line2,
                 0,
                 i32::MAX,
@@ -192,8 +189,8 @@ pub unsafe extern "C" fn reovim_ex_other_file(number: i32, name: *mut u8) -> boo
         if *name == 0 {
             return false;
         }
-        let short = field::<*mut u8>(buffer(), 4);
-        if !field::<bool>(buffer(), 5) && !short.is_null() && *short != 0 {
+        let short = super::read_at::<*mut u8>(buffer(), offsets(), 4);
+        if !super::read_at::<bool>(buffer(), offsets(), 5) && !short.is_null() && *short != 0 {
             return super::ex_docmd_retired::path_fnamecmp(name, short) != 0;
         }
         super::ex_docmd_retired::otherfile(name)
@@ -227,10 +224,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg) {
 pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg) {
     unsafe {
         let m = read::<*mut c_void>(buffer(), 2);
-        if m.is_null() || field::<*mut u8>(m, 3).is_null() {
+        if m.is_null() || super::read_at::<*mut u8>(m, offsets(), 3).is_null() {
             crate::message::smsg_bytes(0, b"No swap file");
         } else {
-            crate::command::ex_docmd_retired::msg(field(m, 3), 0);
+            crate::command::ex_docmd_retired::msg(super::read_at(m, offsets(), 3), 0);
         }
     }
 }

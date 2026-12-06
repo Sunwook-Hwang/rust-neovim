@@ -27,9 +27,7 @@ pub(crate) use crate::grapheme::utf8proc_grapheme_break_stateful;
 use crate::message::emsg;
 pub(crate) use crate::text::case_compare::strncasecmp;
 
-pub(crate) unsafe extern "C" fn xmalloc(size: usize) -> *mut u8 {
-    unsafe { crate::allocation::xmalloc(size).cast() }
-}
+pub(crate) use reovim_state::xmalloc_u8 as xmalloc;
 
 pub(crate) use crate::upcalls::{api_new_luaref, nlua_is_deferred_safe};
 /// `nlua_funcref_str()` with the untyped arena pointer the tables and callers use.
@@ -774,9 +772,7 @@ pub(crate) unsafe extern "C" fn reovim_message_end() {
         msg_end();
     }
 }
-pub(crate) unsafe extern "C" fn reovim_message_has_messages() -> bool {
-    unsafe { ui_has(K_UI_MESSAGES) }
-}
+pub(crate) use crate::upcalls_l6_ui::ui_has_messages as reovim_message_has_messages;
 pub(crate) unsafe extern "C" fn reovim_message_error(text: *const u8) -> bool {
     unsafe { emsg_multiline(text, c"echoerr".as_ptr().cast(), HLF_E, true) }
 }

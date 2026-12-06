@@ -107,9 +107,6 @@ pub(crate) fn exiting() -> *mut bool {
 pub(crate) unsafe fn check_cursor(wp: *mut c_void) {
     unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(wp.cast()) }
 }
-unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(*self::offsets().add(i)).cast() }
-}
 use super::ranges::cur_window as window;
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_display_ids[i]
@@ -119,7 +116,7 @@ fn id(i: usize) -> i32 {
 pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
     unsafe {
         if (*e).forceit != 0 {
-            let p = field::<Position>(window(), 0);
+            let p = super::slot_at::<Position>(window(), self::offsets(), 0);
             if (*p).line == 0 {
                 (*p).line = 1;
             }
@@ -139,7 +136,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg) {
             if (*e).cmdidx == id(0) {
                 *self::restart() = i32::from(b'i');
             }
-            *field::<i32>(window(), 1) = 0;
+            *super::slot_at::<i32>(window(), self::offsets(), 1) = 0;
         }
         if *self::visual() {
             crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
@@ -247,7 +244,7 @@ pub unsafe extern "C" fn reovim_update_topline_cursor() {
     unsafe {
         self::check_cursor(window());
         super::ex_docmd_retired::update_topline(window());
-        if *field::<i32>(window(), 2) == 0 {
+        if *super::slot_at::<i32>(window(), self::offsets(), 2) == 0 {
             super::ex_docmd_retired::validate_cursor(window());
         }
         super::ex_docmd_retired::update_curswant();

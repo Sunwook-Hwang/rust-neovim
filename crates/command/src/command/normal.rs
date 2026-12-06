@@ -45,11 +45,8 @@ pub struct DebugState {
     pub check_stack: i32,
     pub current: *mut c_void,
 }
-use native::id;
-unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
-}
 use super::ranges::cur_window as win;
+use native::id;
 /// # Safety
 /// Saved storage is uninitialized but aligned; active fields are filled before typeahead service reads them.
 pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {
@@ -209,7 +206,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
 /// Range and character callbacks retain Native cursor, trailing special-byte and recursive Normal semantics.
 pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
     unsafe {
-        if !(*slot::<*mut c_void>(*super::ranges::buffer(), 0)).is_null()
+        if !(*super::slot_at::<*mut c_void>(*super::ranges::buffer(), native::offsets(), 0))
+            .is_null()
             && *native::state() & id(2) != 0
         {
             emsg(
@@ -331,12 +329,12 @@ pub unsafe extern "C" fn reovim_ex_syncbind() {
         let old = (*cursor()).line;
         crate::command::ex_docmd_retired::setpcmark();
         let mut top = 1;
-        if *slot::<i32>(win(), 1) != 0 {
+        if *super::slot_at::<i32>(win(), native::offsets(), 1) != 0 {
             top = super::ex_docmd_retired::get_vtopline(win());
             let mut w = *super::ranges::first_window();
             while !w.is_null() {
-                let b = *slot::<*mut c_void>(w, 3);
-                if *slot::<i32>(w, 1) != 0 && !b.is_null() {
+                let b = *super::slot_at::<*mut c_void>(w, native::offsets(), 3);
+                if *super::slot_at::<i32>(w, native::offsets(), 1) != 0 && !b.is_null() {
                     let y = super::ex_docmd_retired::plines_m_win_fill(w, 1, read(b, 4))
                         - super::ex_docmd_retired::get_scrolloff_value(win()) as i32;
                     top = top.min(y);
@@ -347,21 +345,21 @@ pub unsafe extern "C" fn reovim_ex_syncbind() {
         }
         let mut w = *super::ranges::first_window();
         while !w.is_null() {
-            if *slot::<i32>(w, 1) != 0 {
+            if *super::slot_at::<i32>(w, native::offsets(), 1) != 0 {
                 let y = top - super::ex_docmd_retired::get_vtopline(w);
                 if y > 0 {
                     super::ex_docmd_retired::scrollup(w, y, true);
                 } else {
                     super::ex_docmd_retired::scrolldown(w, -y, 1);
                 }
-                *slot::<i32>(w, 4) = top;
+                *super::slot_at::<i32>(w, native::offsets(), 4) = top;
                 redraw_later(w, id(8));
                 super::ex_docmd_retired::cursor_correct(w);
-                *slot::<bool>(w, 5) = true;
+                *super::slot_at::<bool>(w, native::offsets(), 5) = true;
             }
             w = read(w, 5);
         }
-        if *slot::<i32>(win(), 1) != 0 {
+        if *super::slot_at::<i32>(win(), native::offsets(), 1) != 0 {
             *native::synced() = true;
             super::ex_docmd_retired::checkpcmark();
             if old != (*cursor()).line {
@@ -407,8 +405,8 @@ pub unsafe extern "C" fn reovim_ex_profile_command(
     cookie: *mut c_void,
 ) {
     unsafe {
-        let index = *slot::<i32>(stack, 6);
-        let flags = slot::<i32>(stack, 7);
+        let index = *super::slot_at::<i32>(stack, native::offsets(), 6);
+        let flags = super::slot_at::<i32>(stack, native::offsets(), 7);
         let active = |i: i32| *flags.offset(i as isize);
         if *native::profiling() == id(9)
             && ((*e).skip == 0 || index == 0 || (index > 0 && active(index - 1) & id(10) != 0))

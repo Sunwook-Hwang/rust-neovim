@@ -68,19 +68,22 @@ pub unsafe fn empty(q: *mut c_void) -> bool {
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_lifecycle_ids[i]
 }
-unsafe fn field<T: Copy>(p: *mut c_void, i: usize) -> T {
-    unsafe { *p.cast::<u8>().add(*self::offsets().add(i)).cast::<T>() }
-}
 use super::ranges::cur_buffer as buffer;
 use super::ranges::cur_window as window;
 unsafe fn arguments() -> i32 {
-    unsafe { field(field(window(), 0), 1) }
+    unsafe {
+        super::read_at(
+            super::read_at(window(), self::offsets(), 0),
+            self::offsets(),
+            1,
+        )
+    }
 }
 /// # Safety
 /// Current argument-list and confirmation state remain live across dialogs.
 pub unsafe extern "C-unwind" fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
     unsafe {
-        let n = arguments() - field::<i32>(window(), 2) - 1;
+        let n = arguments() - super::read_at::<i32>(window(), self::offsets(), 2) - 1;
         if !force
             && only_one_window()
             && arguments() > 1
@@ -91,7 +94,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_more(message: bool, force: bool
             if message {
                 if (*super::buffer_commands::confirm() != 0
                     || *super::buffer_commands::modifier_flags() & id(0) != 0)
-                    && !field::<*mut u8>(buffer(), 3).is_null()
+                    && !super::read_at::<*mut u8>(buffer(), self::offsets(), 3).is_null()
                 {
                     return i32::from(
                         super::ex_docmd_retired::reovim_lifecycle_confirm_more(n) == 2,
@@ -123,12 +126,19 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
         if *super::ex_docmd_retired::get_vim_var_str(id(1)) == 0 {
             set_vim_var_string(id(1), c"quit".as_ptr().cast(), 4);
         }
-        apply_autocmds(id(2), ptr::null(), ptr::null(), false, field(w, 4));
+        apply_autocmds(
+            id(2),
+            ptr::null(),
+            ptr::null(),
+            false,
+            super::read_at(w, self::offsets(), 4),
+        );
         if !crate::command::ex_docmd_retired::win_valid(w)
             || super::ex_docmd_retired::curbuf_locked()
             || {
-                let b = field::<*mut c_void>(w, 4);
-                field::<i32>(b, 5) == 1 && field::<i32>(b, 6) > 0
+                let b = super::read_at::<*mut c_void>(w, self::offsets(), 4);
+                super::read_at::<i32>(b, self::offsets(), 5) == 1
+                    && super::read_at::<i32>(b, self::offsets(), 6) > 0
             }
         {
             set_vim_var_string(id(1), ptr::null(), -1);
@@ -138,7 +148,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
             apply_autocmds(id(3), ptr::null(), ptr::null(), false, buffer());
             if !crate::command::ex_docmd_retired::win_valid(w)
                 || super::ex_docmd_retired::curbuf_locked()
-                || (field::<i32>(buffer(), 5) == 1 && field::<i32>(buffer(), 6) > 0)
+                || (super::read_at::<i32>(buffer(), self::offsets(), 5) == 1
+                    && super::read_at::<i32>(buffer(), self::offsets(), 6) > 0)
             {
                 set_vim_var_string(id(1), ptr::null(), -1);
                 return true;
@@ -166,7 +177,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(e: *mut Exarg) -> i32
 /// # Safety
 /// Current buffer flags use Native BF_DUMMY and expression mapping lock state.
 pub unsafe extern "C" fn reovim_cmd_expression_locked() -> bool {
-    unsafe { *self::mapping_lock() > 0 && field::<i32>(buffer(), 7) & id(6) == 0 }
+    unsafe {
+        *self::mapping_lock() > 0
+            && super::read_at::<i32>(buffer(), self::offsets(), 7) & id(6) == 0
+    }
 }
 /// # Safety
 /// Suspend callbacks observe completed autowrite and original UI notification order.

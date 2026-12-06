@@ -50,7 +50,6 @@ const EVENT_BUFREADPOST: i32 = 13;
 /// `EVENT_BUFWINENTER`
 const EVENT_BUFWINENTER: i32 = 16;
 /// `kUIMessages`
-const UI_MESSAGES: i32 = 4;
 /// `FLUSH_TYPEAHEAD`
 const FLUSH_TYPEAHEAD: i32 = 1;
 /// `VIM_WARNING`
@@ -696,10 +695,7 @@ pub(super) unsafe extern "C-unwind" fn swap_multiline(out: *mut c_void) {
     }
 }
 
-pub(super) unsafe extern "C" fn recovery_external() -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { ui_has(UI_MESSAGES) }
-}
+pub(super) use crate::upcalls_l6_ui::ui_has_messages as recovery_external;
 pub(super) unsafe extern "C-unwind" fn recovery_choose() -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {

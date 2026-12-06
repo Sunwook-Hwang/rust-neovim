@@ -17,6 +17,18 @@ type U = *const u8;
 type B = bool;
 type I = i64;
 type N = i32;
+
+/// UI capability index for `kUIMessages`.
+pub const K_UI_MESSAGES: i32 = 4;
+
+/// Queries whether the active UI handles `kUIMessages` externally.
+///
+/// # Safety
+/// Must be called on the editor main thread with initialized UI capabilities.
+pub unsafe extern "C" fn ui_has_messages() -> bool {
+    // SAFETY: Caller upholds main-thread UI initialization invariant.
+    unsafe { reovim_upcall_l6u_has(K_UI_MESSAGES) }
+}
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     pub fn reovim_upcall_l6u_init();

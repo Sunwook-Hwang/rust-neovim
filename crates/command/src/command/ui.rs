@@ -75,9 +75,6 @@ fn cquit_exit_status(addr_count: i32, line2: i32, default_status: i32) -> i32 {
     }
 }
 use native::id;
-unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
-}
 fn empty_error() -> ApiError {
     ApiError {
         kind: -1,
@@ -105,11 +102,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
             return;
         }
         let mut error = empty_error();
-        native::detach(*slot::<u64>(channel, 0), true, &mut error);
+        native::detach(
+            *super::slot_at::<u64>(channel, native::offsets(), 0),
+            true,
+            &mut error,
+        );
         api_clear_error((&mut error as *mut ApiError).cast());
         let mut error = empty_error();
         super::ex_docmd_retired::reovim_api_direct_remote_ui_disconnect(
-            *slot::<u64>(channel, 0),
+            *super::slot_at::<u64>(channel, native::offsets(), 0),
             &mut error,
             true,
         );
@@ -120,7 +121,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
         }
         let mut message = ptr::null();
         let closed = super::ex_docmd_retired::reovim_channel_close_native(
-            *slot::<u64>(channel, 0),
+            *super::slot_at::<u64>(channel, native::offsets(), 0),
             id(0),
             &mut message,
         );
@@ -131,7 +132,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg) {
         if cfg!(windows) {
             super::ex_docmd_retired::reovim_ui_command_console();
         }
-        super::ex_docmd_retired::reovim_ui_command_log(*slot::<u64>(channel, 0));
+        super::ex_docmd_retired::reovim_ui_command_log(*super::slot_at::<u64>(
+            channel,
+            native::offsets(),
+            0,
+        ));
     }
 }
 /// # Safety
@@ -236,7 +241,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
         super::ex_docmd_retired::msg_start();
         *native::scroll() = 1;
         let last = if crate::command::ex_docmd_retired::valid_tabpage(*native::last_tab()) {
-            *slot::<*mut c_void>(*native::last_tab(), 1)
+            *super::slot_at::<*mut c_void>(*native::last_tab(), native::offsets(), 1)
         } else {
             ptr::null_mut()
         };
@@ -263,13 +268,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
             let mut w = if tab == *super::ranges::tab() {
                 *super::ranges::first_window()
             } else {
-                *slot::<*mut c_void>(tab, 2)
+                *super::slot_at::<*mut c_void>(tab, native::offsets(), 2)
             };
             while !w.is_null() {
                 if *native::interrupted() {
                     break;
                 }
-                if !*slot::<bool>(w, 3) || *slot::<bool>(w, 4) {
+                if !*super::slot_at::<bool>(w, native::offsets(), 3)
+                    || *super::slot_at::<bool>(w, native::offsets(), 4)
+                {
                     w = read(w, 5);
                     continue;
                 }
@@ -279,7 +286,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
                     w == last,
                 )));
                 msg_putchar(32);
-                let b = *slot::<*mut c_void>(w, 5);
+                let b = *super::slot_at::<*mut c_void>(w, native::offsets(), 5);
                 msg_putchar(i32::from(tab_buffer_marker(
                     super::ex_cmds_retired::bufIsChanged(b),
                 )));
@@ -295,7 +302,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs() {
                 } else {
                     native::home_replace(
                         b,
-                        *slot::<*mut u8>(b, 6),
+                        *super::slot_at::<*mut u8>(b, native::offsets(), 6),
                         crate::command::ex_docmd_retired::filename_native::io(),
                         crate::command::ex_docmd_retired::filename_native::IO_SIZE,
                         true,

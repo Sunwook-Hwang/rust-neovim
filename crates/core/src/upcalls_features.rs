@@ -614,77 +614,24 @@ pub unsafe extern "C" fn did_set_cedit(args: *mut crate::options::OptionSet) -> 
     unsafe { reovim_upcall_feat_cmp_did_set_cedit(args.cast()) }
 }
 
-/// Direct-symbol table wrapper for `ex_cmds_defs.rs` (`:tags`), resolved via `reovim_upcall_feat_tag_do_tags`.
-pub unsafe extern "C-unwind" fn do_tags(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI; signature checked in `upcall_checks_features`.
-    unsafe { reovim_upcall_feat_tag_do_tags(eap) }
-}
-
-/// Direct-symbol table wrappers for `ex_cmds_defs.rs` quickfix commands.
-pub unsafe extern "C-unwind" fn ex_cbelow(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cbelow(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_cbottom(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cbottom(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_cbuffer(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cbuffer(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_cc(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cc(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_cclose(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cclose(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_cexpr(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cexpr(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_cfile(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cfile(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_cnext(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cnext(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_copen(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_copen(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_cwindow(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_cwindow(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_helpgrep(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_helpgrep(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_make(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_make(eap) }
-}
-pub unsafe extern "C-unwind" fn ex_vimgrep(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_ex_vimgrep(eap) }
-}
-pub unsafe extern "C-unwind" fn qf_age(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_qf_age(eap) }
-}
-pub unsafe extern "C-unwind" fn qf_history(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_qf_history(eap) }
-}
-pub unsafe extern "C-unwind" fn qf_list(eap: *mut c_void) {
-    // SAFETY: Caller obeys `ex_cmds_defs.rs` command table ABI.
-    unsafe { reovim_upcall_feat_qf_qf_list(eap) }
-}
+/// Direct-symbol table re-exports for `ex_cmds_defs.rs` (`:tags` and quickfix commands).
+pub use self::reovim_upcall_feat_qf_ex_cbelow as ex_cbelow;
+pub use self::reovim_upcall_feat_qf_ex_cbottom as ex_cbottom;
+pub use self::reovim_upcall_feat_qf_ex_cbuffer as ex_cbuffer;
+pub use self::reovim_upcall_feat_qf_ex_cc as ex_cc;
+pub use self::reovim_upcall_feat_qf_ex_cclose as ex_cclose;
+pub use self::reovim_upcall_feat_qf_ex_cexpr as ex_cexpr;
+pub use self::reovim_upcall_feat_qf_ex_cfile as ex_cfile;
+pub use self::reovim_upcall_feat_qf_ex_cnext as ex_cnext;
+pub use self::reovim_upcall_feat_qf_ex_copen as ex_copen;
+pub use self::reovim_upcall_feat_qf_ex_cwindow as ex_cwindow;
+pub use self::reovim_upcall_feat_qf_ex_helpgrep as ex_helpgrep;
+pub use self::reovim_upcall_feat_qf_ex_make as ex_make;
+pub use self::reovim_upcall_feat_qf_ex_vimgrep as ex_vimgrep;
+pub use self::reovim_upcall_feat_qf_qf_age as qf_age;
+pub use self::reovim_upcall_feat_qf_qf_history as qf_history;
+pub use self::reovim_upcall_feat_qf_qf_list as qf_list;
+pub use self::reovim_upcall_feat_tag_do_tags as do_tags;
 
 #[cfg(test)]
 pub use test_stubs::*;

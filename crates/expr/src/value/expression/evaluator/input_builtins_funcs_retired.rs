@@ -41,9 +41,7 @@ pub(crate) const K_UI_MESSAGES: i32 = 4;
 pub(crate) const TASAVE_SIZE: i32 = 192;
 
 /// `ui_has(kUIMessages)`.
-pub unsafe extern "C" fn reovim_evaluator_input_messages() -> bool {
-    unsafe { ui_has(K_UI_MESSAGES) }
-}
+pub use crate::upcalls_l6_ui::ui_has_messages as reovim_evaluator_input_messages;
 
 funcs_retired::builtin_wrappers!(@nohost;
     f_feedkeys => super::reovim_f_feedkeys,

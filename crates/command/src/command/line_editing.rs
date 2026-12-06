@@ -23,9 +23,6 @@ use super::ex_cmds_retired::{
     check_cursor_lnum, foldMoveRange, get_cursor_pos_ptr, get_digraph_for_char, get_fileformat,
     get_indent_lnum, mark_adjust_nofold, transchar_nonprint, utf_iscomposing_first, vim_isprintc,
 };
-unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(OFFSETS[i]).cast() }
-}
 
 unsafe fn move_folds(first: i32, last: i32, dest: i32) {
     unsafe {
@@ -34,13 +31,15 @@ unsafe fn move_folds(first: i32, last: i32, dest: i32) {
             let mut win = if tab == *super::ranges::tab() {
                 *super::ranges::first_window()
             } else {
-                *field::<*mut c_void>(tab, 0)
+                *super::slot_at::<*mut c_void>(tab, OFFSETS.as_ptr(), 0)
             };
             while !win.is_null() {
-                if *field::<*mut c_void>(win, 1) == *super::ranges::buffer() {
+                if *super::slot_at::<*mut c_void>(win, OFFSETS.as_ptr(), 1)
+                    == *super::ranges::buffer()
+                {
                     foldMoveRange(
                         win,
-                        field::<crate::garray::GArray>(win, 2),
+                        super::slot_at::<crate::garray::GArray>(win, OFFSETS.as_ptr(), 2),
                         first,
                         last,
                         dest,
@@ -129,8 +128,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             mark_adjust_nofold(last + 1, dest, -count, 0, IDS[0]);
             move_folds(first, last, dest);
             if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-                (*field::<Position>(*super::ranges::buffer(), 3)).line = dest - count + 1;
-                (*field::<Position>(*super::ranges::buffer(), 4)).line = dest;
+                (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 3)).line =
+                    dest - count + 1;
+                (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 4)).line =
+                    dest;
             }
             line_offset = -count;
             byte_offset = -extent;
@@ -138,13 +139,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             mark_adjust_nofold(dest + 1, first - 1, count, 0, IDS[0]);
             move_folds(dest + 1, first - 1, last);
             if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-                (*field::<Position>(*super::ranges::buffer(), 3)).line = dest + 1;
-                (*field::<Position>(*super::ranges::buffer(), 4)).line = dest + count;
+                (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 3)).line =
+                    dest + 1;
+                (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 4)).line =
+                    dest + count;
             }
         }
         if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-            (*field::<Position>(*super::ranges::buffer(), 3)).col = 0;
-            (*field::<Position>(*super::ranges::buffer(), 4)).col = 0;
+            (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 3)).col = 0;
+            (*super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 4)).col = 0;
         }
         mark_adjust_nofold(
             last_line - count + 1,
@@ -251,12 +254,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         let mut undo = false;
         let mut line = (*e).line2;
         let mut indent = 0;
-        let mut empty = *field::<i32>(*super::ranges::buffer(), 5) & IDS[4] != 0;
+        let mut empty =
+            *super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 5) & IDS[4] != 0;
         if (*e).forceit != 0 {
-            let ai = field::<i32>(*super::ranges::buffer(), 6);
+            let ai = super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6);
             *ai = i32::from(*ai == 0);
         }
-        if (*e).cmdidx != IDS[5] && *field::<i32>(*super::ranges::buffer(), 6) != 0 && line > 0 {
+        if (*e).cmdidx != IDS[5]
+            && *super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6) != 0
+            && line > 0
+        {
             *append_indent.get() = get_indent_lnum(line);
         }
         if (*e).cmdidx != IDS[6] {
@@ -266,7 +273,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             line = 0;
         }
         *normal_native::state() = IDS[7];
-        if *field::<i64>(*super::ranges::buffer(), 7) == i64::from(IDS[8]) {
+        if *super::slot_at::<i64>(*super::ranges::buffer(), OFFSETS.as_ptr(), 7)
+            == i64::from(IDS[8])
+        {
             *normal_native::state() |= IDS[9];
         }
         loop {
@@ -274,7 +283,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
             (*crate::startup::globals_retired::need_wait_return
                 .get()
                 .cast::<bool>()) = false;
-            if *field::<i32>(*super::ranges::buffer(), 6) != 0 {
+            if *super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6) != 0 {
                 if *append_indent.get() >= 0 {
                     indent = *append_indent.get();
                     *append_indent.get() = -1;
@@ -371,12 +380,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         *normal_native::state() = IDS[11];
         super::ex_docmd_retired::ui_cursor_shape();
         if (*e).forceit != 0 {
-            let ai = field::<i32>(*super::ranges::buffer(), 6);
+            let ai = super::slot_at::<i32>(*super::ranges::buffer(), OFFSETS.as_ptr(), 6);
             *ai = i32::from(*ai == 0);
         }
         if *super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
-            let start = field::<Position>(*super::ranges::buffer(), 3);
-            let end = field::<Position>(*super::ranges::buffer(), 4);
+            let start = super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 3);
+            let end = super::slot_at::<Position>(*super::ranges::buffer(), OFFSETS.as_ptr(), 4);
             (*start).line = if (*e).line2 < lines() {
                 (*e).line2 + 1
             } else {

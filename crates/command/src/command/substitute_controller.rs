@@ -152,10 +152,6 @@ unsafe fn sub_error(kind: i32, text: *const u8, length: i32) {
     }
 }
 
-unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(OFFSETS[i]).cast() }
-}
-
 unsafe fn expression(s: *const u8) -> bool {
     unsafe { *s == b'\\' && *s.add(1) == b'=' }
 }
@@ -301,7 +297,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 return 0;
             }
             sub = reovim_xstrdup((*substitution_native::replacement()).sub);
-            endcolumn = *field::<i32>(*super::ranges::window(), 0) == IDS[5];
+            endcolumn =
+                *super::slot_at::<i32>(*super::ranges::window(), OFFSETS.as_ptr(), 0) == IDS[5];
         }
         if !sub.is_null()
             && reovim_sub_join_lines(e, pat, patlen, sub, command, namespace <= 0, keep)
@@ -707,7 +704,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             .get()
                             .cast_const()
                             .cast::<i64>())
-                    || line <= *field::<i32>(*super::ranges::window(), 1))
+                    || line
+                        <= *super::slot_at::<i32>(*super::ranges::window(), OFFSETS.as_ptr(), 1))
             {
                 let mut nmatch = reovim_vim_regexec_multi(
                     m,
@@ -795,7 +793,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 let mut typed = 0;
                                 let saved_state = *normal_native::state();
                                 (*cursor()).col = (*m).start[0].col;
-                                if *field::<i32>(*super::ranges::window(), 3) != 0 {
+                                if *super::slot_at::<i32>(
+                                    *super::ranges::window(),
+                                    OFFSETS.as_ptr(),
+                                    3,
+                                ) != 0
+                                {
                                     do_check_cursorbind();
                                 }
                                 if core::ffi::CStr::from_ptr(
@@ -835,7 +838,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         );
                                         (*cursor()).col = (*m).start[0].col;
                                         if (*FLAGS.get()).do_number
-                                            || *field::<i32>(*super::ranges::window(), 4) != 0
+                                            || *super::slot_at::<i32>(
+                                                *super::ranges::window(),
+                                                OFFSETS.as_ptr(),
+                                                4,
+                                            ) != 0
                                         {
                                             let width =
                                             crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(
@@ -882,8 +889,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             .get()
                                             .cast::<i32>())
                                             != 0;
-                                        let fold = *field::<i32>(*super::ranges::window(), 5);
-                                        *field::<i32>(*super::ranges::window(), 5) = 0;
+                                        let fold = *super::slot_at::<i32>(
+                                            *super::ranges::window(),
+                                            OFFSETS.as_ptr(),
+                                            5,
+                                        );
+                                        *super::slot_at::<i32>(
+                                            *super::ranges::window(),
+                                            OFFSETS.as_ptr(),
+                                            5,
+                                        ) = 0;
                                         let disabled = *super::display::disabled();
                                         *super::display::disabled() = 0;
                                         (*crate::startup::globals_retired::p_lz
@@ -943,7 +958,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             *super::ranges::window(),
                                             IDS[8],
                                         );
-                                        *field::<i32>(*super::ranges::window(), 5) = fold;
+                                        *super::slot_at::<i32>(
+                                            *super::ranges::window(),
+                                            OFFSETS.as_ptr(),
+                                            5,
+                                        ) = fold;
                                         let sub_bytes =
                                             core::slice::from_raw_parts(sub, string_len(sub));
                                         let mut prompt_buf =
@@ -1057,10 +1076,18 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                             }
                             if namespace <= 0 || has_delimiter {
                                 let line_start = line;
-                                let saved_modifiable = *field::<i32>(*super::ranges::buffer(), 2);
+                                let saved_modifiable = *super::slot_at::<i32>(
+                                    *super::ranges::buffer(),
+                                    OFFSETS.as_ptr(),
+                                    2,
+                                );
                                 let saved_sandbox = *dispatch_native::sandbox();
                                 if (*FLAGS.get()).do_count {
-                                    *field::<i32>(*super::ranges::buffer(), 2) = 0;
+                                    *super::slot_at::<i32>(
+                                        *super::ranges::buffer(),
+                                        OFFSETS.as_ptr(),
+                                        2,
+                                    ) = 0;
                                     *dispatch_native::sandbox() += 1;
                                 }
                                 let saved_flags = ptr::read(FLAGS.get().cast_const());
@@ -1076,7 +1103,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
                                 ptr::write(FLAGS.get(), saved_flags);
                                 if sublen == 0 || reovim_aborting() || (*FLAGS.get()).do_count {
-                                    *field::<i32>(*super::ranges::buffer(), 2) = saved_modifiable;
+                                    *super::slot_at::<i32>(
+                                        *super::ranges::buffer(),
+                                        OFFSETS.as_ptr(),
+                                        2,
+                                    ) = saved_modifiable;
                                     *dispatch_native::sandbox() = saved_sandbox;
                                     break 'replace;
                                 }
@@ -1365,7 +1396,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 line += 1;
             }
         }
-        *field::<isize>(*super::ranges::buffer(), 8) = 0;
+        *super::slot_at::<isize>(*super::ranges::buffer(), OFFSETS.as_ptr(), 8) = 0;
         if first_changed != 0 {
             let delta = lines() - old_count;
             crate::storage::change::views::changed_lines(
@@ -1390,8 +1421,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
         }
         if *super::ex_cmds_retired::printing_native::substitutions() > start_substitutions {
             if (*dispatch_native::modifiers()).flags & IDS[12] == 0 {
-                let start = field::<crate::value::mbyte::Position>(*super::ranges::buffer(), 6);
-                let end = field::<crate::value::mbyte::Position>(*super::ranges::buffer(), 7);
+                let start = super::slot_at::<crate::value::mbyte::Position>(
+                    *super::ranges::buffer(),
+                    OFFSETS.as_ptr(),
+                    6,
+                );
+                let end = super::slot_at::<crate::value::mbyte::Position>(
+                    *super::ranges::buffer(),
+                    OFFSETS.as_ptr(),
+                    7,
+                );
                 (*start).line = (*e).line1;
                 (*end).line = line2;
                 (*start).col = 0;

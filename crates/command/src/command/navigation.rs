@@ -169,9 +169,6 @@ unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_ex_navigation_ids[i]
 }
-unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(*self::offsets().add(i)).cast() }
-}
 unsafe fn window_number(mut n: i32) -> *mut c_void {
     unsafe {
         let mut p = *super::ranges::first_window();
@@ -323,7 +320,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg) {
     unsafe {
         let mut p = *super::ranges::first_window();
         while !p.is_null() {
-            if *field::<i32>(p, 0) != 0 {
+            if *super::slot_at::<i32>(p, self::offsets(), 0) != 0 {
                 super::ex_docmd_retired::ex_win_close((*e).forceit, p, ptr::null_mut());
                 break;
             }
@@ -373,10 +370,18 @@ pub unsafe extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg) {
         };
         let arg_bytes = CStr::from_ptr((*e).arg.cast()).to_bytes();
         if *self::split() & id(15) != 0 {
-            let n = compute_resize_target(arg_bytes, *field::<i32>(p, 2), *self::columns());
+            let n = compute_resize_target(
+                arg_bytes,
+                *super::slot_at::<i32>(p, self::offsets(), 2),
+                *self::columns(),
+            );
             super::ex_docmd_retired::win_setwidth_win(n, p);
         } else {
-            let n = compute_resize_target(arg_bytes, *field::<i32>(p, 3), *self::rows() - 1);
+            let n = compute_resize_target(
+                arg_bytes,
+                *super::slot_at::<i32>(p, self::offsets(), 3),
+                *self::rows() - 1,
+            );
             super::ex_docmd_retired::win_setheight_win(n, p);
         }
     }
@@ -409,7 +414,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg) {
             return;
         }
         let p = selected(e);
-        if !*field::<bool>(p, 1) && super::ex_docmd_retired::window_layout_locked(id(4)) {
+        if !*super::slot_at::<bool>(p, self::offsets(), 1)
+            && super::ex_docmd_retired::window_layout_locked(id(4))
+        {
             return;
         }
         crate::value::window::frame::direct::win_close(p, false, (*e).forceit != 0);
@@ -546,25 +553,25 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(tab: *mut c_void, forc
             return;
         }
         super::ex_docmd_retired::trigger_tabclosedpre(tab);
-        *field::<bool>(tab, 6) = true;
+        *super::slot_at::<bool>(tab, self::offsets(), 6) = true;
         let mut done = 0;
         loop {
             done += 1;
             if done >= 1000 {
                 break;
             }
-            let p = *field::<*mut c_void>(tab, 5);
+            let p = *super::slot_at::<*mut c_void>(tab, self::offsets(), 5);
             super::ex_docmd_retired::ex_win_close(force, p, tab);
             if !super::ex_docmd_retired::valid_tabpage(tab) {
                 break;
             }
-            if *field::<*mut c_void>(tab, 5) == p {
+            if *super::slot_at::<*mut c_void>(tab, self::offsets(), 5) == p {
                 done = 1000;
                 break;
             }
         }
         if done >= 1000 {
-            *field::<bool>(tab, 6) = false;
+            *super::slot_at::<bool>(tab, self::offsets(), 6) = false;
         }
     }
 }
@@ -576,9 +583,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
             return;
         }
         super::ex_docmd_retired::trigger_tabclosedpre(*super::ranges::tab());
-        *field::<bool>(*super::ranges::tab(), 6) = true;
+        *super::slot_at::<bool>(*super::ranges::tab(), self::offsets(), 6) = true;
         let saved = *super::ranges::tab();
-        while *field::<bool>(*super::ranges::window(), 1) {
+        while *super::slot_at::<bool>(*super::ranges::window(), self::offsets(), 1) {
             super::ex_docmd_retired::ex_win_close(force, *super::ranges::window(), ptr::null_mut());
         }
         if *super::ranges::first_window() != *self::last_window() {
@@ -588,7 +595,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_tab(force: i32) {
             super::ex_docmd_retired::ex_win_close(force, *super::ranges::window(), ptr::null_mut());
         }
         if *super::ranges::tab() == saved {
-            *field::<bool>(*super::ranges::tab(), 6) = false;
+            *super::slot_at::<bool>(*super::ranges::tab(), self::offsets(), 6) = false;
         }
     }
 }
@@ -649,7 +656,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg) {
             let mut tab = *super::ranges::first_tab();
             let mut stop = false;
             while !tab.is_null() {
-                if *field::<*mut c_void>(tab, 4) != *self::topframe() {
+                if *super::slot_at::<*mut c_void>(tab, self::offsets(), 4) != *self::topframe() {
                     reovim_ex_close_other_tab(tab, (*e).forceit);
                     if super::ex_docmd_retired::valid_tabpage(tab) {
                         stop = true;

@@ -3517,10 +3517,7 @@ pub(crate) unsafe fn match_col(a0: *mut crate::value::mbyte::Position) -> i32 {
     }
 }
 
-unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
-    // SAFETY: `xmalloc` allocates `size` bytes via the editor allocator.
-    unsafe { crate::allocation::xmalloc(size).cast() }
-}
+use crate::xmalloc_u8 as alloc_u8;
 
 use reovim_storage::filesystem_buffered::errno_ptr;
 
@@ -3772,11 +3769,7 @@ unsafe fn search_error(kind: i32, pattern: *const u8) {
 }
 use crate::message::reovim_messaging as messaging;
 use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
-#[inline]
-unsafe fn external_messages() -> bool {
-    // SAFETY: Called on the editor main thread with initialized UI capabilities.
-    unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(4) }
-}
+use crate::upcalls_l6_ui::ui_has_messages as external_messages;
 #[inline]
 unsafe fn command_ui(step: i32, text: *mut u8) {
     // SAFETY: Called on the main thread; `text` is a valid NUL-terminated string when `step == 2`.

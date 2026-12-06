@@ -3,6 +3,15 @@
 
 pub use memchr;
 pub use reovim_base::allocation;
+
+/// Allocates `size` bytes via `xmalloc` and returns a `*mut u8` pointer.
+///
+/// # Safety
+/// Delegates to the editor allocator; caller owns the returned buffer and must free it with `xfree`.
+pub unsafe extern "C" fn xmalloc_u8(size: usize) -> *mut u8 {
+    // SAFETY: `xmalloc` allocates `size` bytes via the editor allocator.
+    unsafe { allocation::xmalloc(size).cast() }
+}
 pub mod autocmd_facade;
 pub use autocmd_facade as autocmd;
 pub use reovim_base::codec;
