@@ -17,7 +17,7 @@ macro_rules! export {
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
-        #[unsafe(no_mangle)]
+        #[allow(non_snake_case)]
         pub unsafe extern "C" fn $symbol($($arg: $ty),*) -> $ret {
             unsafe { $kernel($($arg),*) }
         }

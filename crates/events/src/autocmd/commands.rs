@@ -341,7 +341,7 @@ unsafe fn context(xp: *mut c_void, mut arg: *mut u8, doautocmd: bool) -> *mut u8
 macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
 /// # Safety
 /// Host and mutable Native argument/expand storage follow original command contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
+pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret {unsafe{($body)()}}
 };}
 export!(reovim_autocmd_show_event,(group:i32,event:i32,text:*const u8)->(),||show(group,event,text));
 export!(reovim_autocmd_show_all,(group:i32,text:*const u8)->(),||show_all(group,text));

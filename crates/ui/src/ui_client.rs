@@ -431,7 +431,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native-owned UI-client storage and existing RPC/TUI/OS contracts remain valid.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
+pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
  };
 }
 macro_rules! internal {
@@ -439,7 +439,7 @@ macro_rules! internal {
  /// # Safety
  /// Native-owned UI-client storage and existing RPC/TUI/OS contracts remain valid.
  #[allow(unused_unsafe)]
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
+ pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
  };
 }
 internal!(reovim_ui_client_start_server,(exepath:*const u8,argc:usize,argv:*const *const u8)->u64,{start_server(exepath,argc,argv)});

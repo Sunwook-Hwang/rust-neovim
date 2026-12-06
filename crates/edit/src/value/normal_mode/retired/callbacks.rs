@@ -38,7 +38,6 @@ const SEARCHIT_ARG_SIZE: usize = 24;
 const SEARCHIT_ARG_WRAPPED: usize = 20;
 
 /// Offsets used above, in this order, for the verification test.
-#[unsafe(no_mangle)]
 pub static reovim_normal_native_layout: [usize; 16] = [
     W_S,
     W_NEXT,
@@ -90,7 +89,6 @@ const OBJECT_ARRAY: i32 = 5;
 const FDO_FLAG_BLOCK: u32 = 2;
 
 /// Constants used above, in this order, for the verification test.
-#[unsafe(no_mangle)]
 pub static reovim_normal_native_constants: [i64; 28] = [
     GETF_SETMARK_ALT as i64,
     DT_POP as i64,

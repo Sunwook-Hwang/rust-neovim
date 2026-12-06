@@ -51,10 +51,8 @@ const EXPAND_CONTEXTS: [i32; 4] = [35, 2, 19, 0];
 // Globals and file-scope state of the retired file.
 
 /// `proftime_T reovim_profile_wait_time;` (`prof_wait_time`).
-#[unsafe(no_mangle)]
 pub static mut reovim_profile_wait_time: u64 = 0;
 /// `proftime_T reovim_profile_input_wait_time;` (`wait_time`).
-#[unsafe(no_mangle)]
 pub static mut reovim_profile_input_wait_time: u64 = 0;
 /// `static char reovim_profile_message_buffer[50];`
 pub(crate) static mut message_buffer: [u8; 50] = [0; 50];

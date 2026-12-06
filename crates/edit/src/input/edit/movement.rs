@@ -81,8 +81,7 @@ macro_rules! movement {
  ($name:ident,($($arg:ident:$typ:ty),*),$h:ident,$body:block)=>{
  /// # Safety
  /// Native insert state and motion services follow the original window movement contract.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$typ),*){unsafe{$body}}
+ pub unsafe fn $name($($arg:$typ),*){unsafe{$body}}
  };
 }
 movement!(reovim_ins_left, (), _h, {

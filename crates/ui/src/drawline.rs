@@ -1594,7 +1594,6 @@ pub unsafe extern "C" fn reovim_render_layout_margincache(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_linevars(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<LineVars>(),

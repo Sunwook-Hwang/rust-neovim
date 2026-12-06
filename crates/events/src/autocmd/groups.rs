@@ -334,8 +334,7 @@ macro_rules! export {
     ($symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
         /// # Safety
         /// Host and editor-owned storage follow the Native group lifetime contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{($body)()}}
+        pub unsafe fn $symbol($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{($body)()}}
     };
 }
 export!(reovim_autocmd_group_map_delete,(id:i32,text:*const u8)->(),||map_delete(id,text));

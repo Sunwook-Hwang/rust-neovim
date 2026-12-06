@@ -55,7 +55,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Host points to actual editor state; input pointers follow the Native lifetime contract.
- #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
 export!(reovim_autocmd_has_event,(event:i32)->bool,h,{has_event(event)});

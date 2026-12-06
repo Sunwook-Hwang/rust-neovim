@@ -35,7 +35,6 @@ use crate::upcalls_l6_grid::reovim_upcall_l6g_grid_line_start as grid_line_start
 
 pub use crate::value::abi_types::{Versions, longVersion};
 
-#[unsafe(no_mangle)]
 pub static mut version_buildtype: *mut u8 = c"Build type: Release".as_ptr().cast_mut().cast();
 
 #[repr(transparent)]
@@ -182,12 +181,10 @@ pub unsafe extern "C" fn has_nvim_version(version_str: *const c_char) -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn min_vim_version() -> c_int {
     super::reovim_min_vim_version()
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn highest_patch() -> c_int {
     super::reovim_highest_patch()
 }

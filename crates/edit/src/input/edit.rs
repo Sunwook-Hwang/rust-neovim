@@ -54,8 +54,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Input state, buffer offsets and ownership obey the Native insert-mode contract.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
+ pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
  };
 }
 unsafe fn cursor() -> *mut Position {

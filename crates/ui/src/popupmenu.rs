@@ -2461,8 +2461,7 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:block) => {
         /// # Safety
         /// Popup state, Native objects and output storage obey the original popupmenu contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+        pub unsafe fn $name($($arg:$ty),*) -> $ret {
             unsafe { $body }
         }
     };

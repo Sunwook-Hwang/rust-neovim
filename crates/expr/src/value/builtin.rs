@@ -19,7 +19,6 @@ macro_rules! builtin {
         /// # Safety
         /// Native argument slots and result remain valid throughout the builtin call.
         #[allow(unused_unsafe)]
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($args: *mut Value, $ret: *mut Value) {
             unsafe { $body }
         }

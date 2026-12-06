@@ -1664,7 +1664,6 @@ pub struct Callback(*const ());
 unsafe impl Sync for Callback {}
 /// The ported static C functions (76) then the host callbacks (106),
 /// in this order, for `tests/normal_retired_normal_verify.py`.
-#[unsafe(no_mangle)]
 pub static reovim_normal_native_callbacks: [Callback; 182] = [
     Callback(normal_execute as *const ()),
     Callback(normal_check as *const ()),

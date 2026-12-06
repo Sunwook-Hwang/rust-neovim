@@ -32,13 +32,9 @@ pub type MemFree = unsafe extern "C" fn(*mut c_void);
 
 // The ON build compiles memory.c with `UNIT_TESTING` (nvim_bin, LuaJIT builds), which routes
 // `malloc`/`calloc`/`realloc`/`free` through these replaceable hooks for the unit tests.
-#[unsafe(no_mangle)]
 pub static mut mem_malloc: MemMalloc = malloc;
-#[unsafe(no_mangle)]
 pub static mut mem_free: MemFree = free;
-#[unsafe(no_mangle)]
 pub static mut mem_calloc: MemCalloc = calloc;
-#[unsafe(no_mangle)]
 pub static mut mem_realloc: MemRealloc = realloc;
 
 // File-scope `static` state of the retired file.

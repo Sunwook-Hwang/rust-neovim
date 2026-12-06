@@ -1485,7 +1485,6 @@ macro_rules! export_c {
         /// # Safety
         /// Host and arguments follow the original Native API's layout and ownership contract.
         #[allow(clippy::too_many_arguments)]
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
             unsafe { $kernel($($arg),*) }
         }
@@ -1559,7 +1558,7 @@ macro_rules! handles {
     ($name:ident,$kind:expr) => {
         /// # Safety
         /// Host/current handle/error pointers follow the original Native API.
-        pub unsafe extern "C" fn $name(id: i32, e: *mut Error) -> *mut c_void {
+        pub unsafe fn $name(id: i32, e: *mut Error) -> *mut c_void {
             unsafe { handle(id, $kind, e) }
         }
     };

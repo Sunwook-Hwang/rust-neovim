@@ -444,7 +444,6 @@ pub unsafe fn equals(p: *const u8, text: &[u8]) -> bool {
 }
 /// # Safety
 /// pp and its terminated input are readable; pp is writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_char_adv(pp: *mut *const u8) -> i32 {
     // SAFETY: the original decoding boundary is readable.
     unsafe {
@@ -878,7 +877,6 @@ fn unquote_into(bytes: &[u8], prefix: usize, out: &mut [u8]) {
 
 /// # Safety
 /// p has n readable bytes, including any embedded NUL; allocator returns host-owned output.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_unquote(
     p: *const u8,
     n: usize,

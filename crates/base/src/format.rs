@@ -22,8 +22,7 @@ const fn format_types() -> [i8; 256] {
     }
     table
 }
-#[unsafe(no_mangle)]
-pub static reovim_format_types: [i8; 256] = format_types();
+pub static REOVIM_FORMAT_TYPES: [i8; 256] = format_types();
 
 fn classify_format_spec(mut modifier: u8, mut spec: u8) -> i32 {
     match spec {
@@ -73,12 +72,11 @@ fn classify_format_spec(mut modifier: u8, mut spec: u8) -> i32 {
 
 /// # Safety
 /// p points at a terminated format substring.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_format_type(p: *const u8) -> i32 {
     // SAFETY: modifier lookahead follows non-NUL h/l/z bytes.
     let (modifier, spec) = unsafe {
         if !matches!(*p, b'h' | b'l' | b'z') {
-            return i32::from(reovim_format_types[*p as usize]);
+            return i32::from(REOVIM_FORMAT_TYPES[*p as usize]);
         }
         let mut p = p;
         let mut modifier = *p;
@@ -91,7 +89,6 @@ pub unsafe extern "C" fn reovim_text_format_type(p: *const u8) -> i32 {
     };
     classify_format_spec(modifier, spec)
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_text_infinity(
     positive: bool,
     spec: std::ffi::c_char,
@@ -113,7 +110,6 @@ pub extern "C" fn reovim_text_infinity(
 /// # Safety
 /// pp addresses the first format-width digit and is writable; value is a disjoint
 /// writable output. Source is terminated and max is MAX_ALLOWED_STRING_WIDTH.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_format_uint(
     pp: *mut *const u8,
     value: *mut u32,
@@ -164,8 +160,8 @@ mod tests {
             assert_eq!(reovim_text_format_type(c"s".as_ptr().cast()), 11);
             assert_eq!(reovim_text_format_type(c"f".as_ptr().cast()), 12);
             assert_eq!(reovim_text_format_type(c"q".as_ptr().cast()), -1);
-            assert_eq!(reovim_format_types[b'd' as usize], 0);
-            assert_eq!(reovim_format_types[b's' as usize], 11);
+            assert_eq!(REOVIM_FORMAT_TYPES[b'd' as usize], 0);
+            assert_eq!(REOVIM_FORMAT_TYPES[b's' as usize], 11);
         }
     }
 

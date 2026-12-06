@@ -133,7 +133,6 @@ pub unsafe extern "C" fn reovim_unpacker_key_error(
 
 /// # Safety
 /// Same contract as the C `unpack`.
-#[unsafe(export_name = "unpack")]
 pub unsafe extern "C" fn unpack(
     data: *const u8,
     size: usize,

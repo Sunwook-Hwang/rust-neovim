@@ -94,8 +94,7 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:expr) => {
         /// # Safety
         /// Host and editor-owned storage obey the Native autocommand lifetime contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name($($arg:$ty,)* _h:*const core::ffi::c_void) -> $ret {
+        pub unsafe fn $name($($arg:$ty,)* _h:*const core::ffi::c_void) -> $ret {
             unsafe { ($body)() }
         }
     };

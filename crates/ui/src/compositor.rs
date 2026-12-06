@@ -377,8 +377,8 @@ macro_rules! export {
     ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Native compositor state is live; arguments obey the native UI contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe fn $name($($arg: $ty),*) -> $ret {
             unsafe { let $h = &Compositor; $body }
         }
     };
@@ -387,7 +387,8 @@ macro_rules! internal {
     ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Native compositor state is live; arguments obey the native UI contract.
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe fn $name($($arg: $ty),*) -> $ret {
             unsafe { let $h = &Compositor; $body }
         }
     };
@@ -599,7 +600,6 @@ internal!(reovim_debug_delay, (lines: i64) -> (), h, { debug_delay(h, lines); })
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_grid(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<Grid>(),

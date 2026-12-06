@@ -69,8 +69,7 @@ macro_rules! export {
         /// # Safety
         /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
         #[allow(clippy::too_many_arguments)]
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
+        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
             unsafe { $kernel($($arg),*) }
         }
     };
@@ -80,8 +79,7 @@ macro_rules! export_abi {
         /// # Safety
         /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
         #[allow(clippy::too_many_arguments)]
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $symbol($($arg:$ty),*) -> $ret {
+        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
             unsafe { $kernel($($arg),*) }
         }
     };

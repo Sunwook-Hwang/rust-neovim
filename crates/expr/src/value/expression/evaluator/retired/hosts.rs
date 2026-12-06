@@ -435,7 +435,6 @@ pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
 
 pub static reovim_parser_host: u8 = 0;
 
-#[unsafe(no_mangle)]
 pub static reovim_continuation_host: Shared<[P; 3]> = Shared([
     &raw const reovim_parser_host as P,
     &raw const crate::value::expression::evaluator::vars::retired::reovim_variable_host as P,
@@ -525,7 +524,6 @@ pub(crate) unsafe extern "C" fn reovim_lvalue_invalid_blob(value: i64) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_lvalue_host: u8 = 0;
 
 // --- reovim_iteration_host --------------------------------------------------------------
@@ -539,11 +537,9 @@ pub(crate) unsafe extern "C" fn reovim_iteration_diagnostic(code: i32) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_iteration_host: u8 = 0;
 
 // --- reovim_gc_host ---------------------------------------------------------------------
-#[unsafe(no_mangle)]
 pub static reovim_gc_host: u8 = 0;
 
 /// `aucmd_win_vec` (a `kvec_t(aucmdwin_T)`), read through its Rust definition.
@@ -623,7 +619,6 @@ pub(crate) unsafe extern "C" fn reovim_timer_due_cb(watcher: *mut c_void, data: 
 pub static reovim_timer_host: u8 = 0;
 
 // --- reovim_prompt_host -----------------------------------------------------------------
-#[unsafe(no_mangle)]
 pub static reovim_prompt_host: u8 = 0;
 
 // --- reovim_system_host -----------------------------------------------------------------
@@ -791,5 +786,4 @@ pub(crate) unsafe extern "C" fn reovim_message_execute_line(text: *const u8, com
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_message_host: u8 = 0;

@@ -8,7 +8,6 @@
 use crate::hashtab::{self, HashItem, HashTable};
 
 /// `char hash_removed;`: its address (`HI_KEY_REMOVED`) marks removed hashtable items.
-#[unsafe(export_name = "hash_removed")]
 pub static HASH_REMOVED: u8 = 0;
 
 #[inline(always)]
@@ -45,7 +44,6 @@ pub unsafe fn entry_hash_unlock(table: *mut HashTable) {
 }
 
 /// Retains Neovim's `_hash_key_removed` C entry point (used by the unit tests' FFI).
-#[unsafe(export_name = "_hash_key_removed")]
 pub extern "C" fn entry_hash_key_removed() -> *const u8 {
     removed()
 }

@@ -1526,7 +1526,8 @@ unsafe extern "C" fn free_bytes(p: *mut c_void) {
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native channel/stream/value layouts and deferred callback lifetimes match the host.
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
+ #[allow(clippy::too_many_arguments)]
+ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
 }}
 export!(reovim_channel_channel_teardown,teardown,()->());
 export!(reovim_channel_channel_free_all_mem,free_all,()->());
@@ -1557,7 +1558,7 @@ export!(reovim_channel_channel_all_info,all_info,(arena:*mut Arena)->Array);
 macro_rules! native_export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native arguments/layout and deferred callbacks obey the statically registered channel host.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe{$kernel($($arg,)*native_host())}}
+pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe{$kernel($($arg,)*native_host())}}
 }}
 native_export!(reovim_channel_find_native,find,(id:u64)->Channel);
 native_export!(reovim_channel_incref_native,incref,(ch:Channel)->());

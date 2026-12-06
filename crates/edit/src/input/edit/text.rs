@@ -94,8 +94,7 @@ macro_rules! text {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Native insert services and key buffers obey the original literal/replay contract.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
+ pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
  };
 }
 text!(reovim_insert_special,(character:i32,allow_modifiers:i32,literal:i32)->(),h,{

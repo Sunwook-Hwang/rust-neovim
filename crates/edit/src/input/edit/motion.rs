@@ -61,8 +61,7 @@ macro_rules! motion {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Native window, line storage and folding services obey their original motion contracts.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
+ pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
  };
 }
 motion!(reovim_beginline,(flags:i32)->(),_h,{

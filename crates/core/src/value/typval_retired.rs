@@ -23,7 +23,6 @@ const NUMBUFLEN: usize = 65;
 
 pub static mut tv_in_free_unref_items: bool = false;
 
-#[unsafe(no_mangle)]
 pub static mut reovim_dictionary_number_buffer: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
 
 static mut reovim_value_equal_count: i32 = 0;

@@ -188,8 +188,7 @@ macro_rules! convert {
     ($symbol:ident,($state:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block) => {
         /// # Safety
         /// Lua stack, Native allocator and error/reference services are live.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol($state:*mut State $(,$arg:$ty)*)->$ret {
+        pub unsafe fn $symbol($state:*mut State $(,$arg:$ty)*)->$ret {
             $body
         }
     };

@@ -372,9 +372,8 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
         /// # Safety
         /// Storage and arguments satisfy the corresponding native register contract.
-        #[unsafe(no_mangle)]
         #[allow(unused_unsafe)]
-        pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret {
+        pub unsafe fn $name($($arg:$typ),*)->$ret {
             unsafe {$body}
         }
     };

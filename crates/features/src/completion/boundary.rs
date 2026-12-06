@@ -16,8 +16,8 @@ macro_rules! internal_boundary {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$body:block)=>{
         /// # Safety
         /// Native borrowed line/view/value storage and callbacks retain their contracts.
-        #[allow(unused_variables)]
-        pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret {
+        #[allow(non_snake_case, unused_variables)]
+        pub unsafe fn $name($($arg:$typ),*)->$ret {
             #[allow(unused_unsafe)]
             unsafe {$body}
         }
@@ -27,9 +27,8 @@ macro_rules! boundary {
     ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$body:block)=>{
         /// # Safety
         /// Native borrowed line/view/value storage and callbacks retain their contracts.
-        #[unsafe(no_mangle)]
-        #[allow(unused_variables)]
-        pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret {
+        #[allow(non_snake_case, unused_variables)]
+        pub unsafe fn $name($($arg:$typ),*)->$ret {
             #[allow(unused_unsafe)]
             unsafe {$body}
         }

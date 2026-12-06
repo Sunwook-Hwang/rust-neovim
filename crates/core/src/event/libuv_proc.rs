@@ -120,12 +120,12 @@ pub(crate) unsafe fn handle_process_exited(handle: *mut c_void, status: i64, sig
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native backend/layout, environment and process callback lifetime match the static descriptor.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg: $ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
+pub unsafe fn $name($($arg: $ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
 }}
 macro_rules! internal{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native backend/layout, environment and process callback lifetime match the static descriptor.
- pub unsafe extern "C" fn $name($($arg: $ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
+ pub unsafe fn $name($($arg: $ty),*)->$ret{unsafe{$kernel($($arg,)*&0)}}
 }}
 export!(reovim_event_libuv_proc_libuv_proc_stdio,stdio,(p:*mut c_void,index:i32,parent:*mut c_void,readable:bool,overlapped:bool,create:bool,to_close:*mut i32)->());
 internal!(reovim_event_libuv_proc_libuv_proc_spawn,spawn,(p:*mut c_void)->i32);

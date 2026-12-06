@@ -1154,7 +1154,7 @@ macro_rules! core_export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Live Native UI state and its existing service contracts remain valid.
- #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
+pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
  };
 }
 core_export!(reovim_do_autocmd_uienter_all,()->(),{let mut i=0;while i<*ui_hf::count() {retired::do_autocmd_uienter((*client(i)).channel,true);i+=1;}});
@@ -1225,7 +1225,6 @@ unsafe fn excessive_errors(namespace: u32) {
 
 /// # Safety
 /// Output has capacity writable usize elements; Native callback storage shares this layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_event_callback_layout(
     out: *mut usize,
     capacity: usize,

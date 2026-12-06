@@ -4,8 +4,7 @@ macro_rules! control {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block) => {
  /// # Safety
  /// Window/frame pointers, shared globals and callback order obey the pinned Native contract.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {
+ pub unsafe fn $name($($arg:$ty),*)->$ret {
   unsafe {$body}
  }
  };

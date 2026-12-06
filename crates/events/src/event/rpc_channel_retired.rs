@@ -273,7 +273,6 @@ pub unsafe extern "C" fn rpc_send_event(id: u64, name: *const u8, args: Array) -
 ///
 /// # Safety
 /// Arguments follow the C `rpc_send_call` contract.
-#[unsafe(export_name = "rpc_send_call")]
 pub unsafe extern "C" fn rpc_send_call(
     id: u64,
     method_name: *const u8,

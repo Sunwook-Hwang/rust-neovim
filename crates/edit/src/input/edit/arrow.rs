@@ -21,8 +21,7 @@ macro_rules! controller {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Insert/undo globals and current buffer/window services obey the Native controller contract.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
+ pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
  };
 }
 controller!(reovim_check_spell_redraw,()->(),_h,{

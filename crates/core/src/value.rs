@@ -100,11 +100,9 @@ pub struct Blob {
 }
 
 /// Head of list of all dictionaries (retires `eval/gc.c`).
-#[unsafe(export_name = "gc_first_dict")]
 pub static mut GC_FIRST_DICT: *mut Dict = ptr::null_mut();
 
 /// Head of list of all lists (retires `eval/gc.c`).
-#[unsafe(export_name = "gc_first_list")]
 pub static mut GC_FIRST_LIST: *mut List = ptr::null_mut();
 /// `TV_CSTRING` / `TV_TRANSLATE` name-length sentinels (formerly `ValueHost` fields).
 pub const TV_CSTRING: usize = (-2isize) as usize;
@@ -168,7 +166,7 @@ macro_rules! kernel {
         pub unsafe fn $name($($arg: $ty),*) -> $ret $body
         /// # Safety
         /// Arguments follow the pinned C contract.
-        pub unsafe extern "C" fn $export($($arg: $ty),*) -> $ret {
+        pub unsafe fn $export($($arg: $ty),*) -> $ret {
             unsafe { $name($($arg),*) }
         }
     };

@@ -226,7 +226,7 @@ unsafe fn flag(value: *mut bool, command: *mut *mut u8, pattern: *const u8, size
 macro_rules! metadata {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
 /// # Safety
 /// Native metadata, option storage and arguments obey their original bounded/NUL contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*_h:*const core::ffi::c_void)->$ret{unsafe{$body}}
+pub unsafe fn $name($($arg:$ty,)*_h:*const core::ffi::c_void)->$ret{unsafe{$body}}
 };}
 metadata!(reovim_autocmd_event_parse,(source:*const u8,end:*mut *mut u8)->i32,{parse(source,end)});
 metadata!(reovim_autocmd_event_string,(s:ApiString)->i32,{lookup(s.data,s.size)});

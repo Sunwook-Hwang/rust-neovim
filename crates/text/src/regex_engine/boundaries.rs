@@ -5,7 +5,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$r:ident,$body:block)=>{
  /// # Safety
  /// Host and inputs follow the Native program,state and callback lifetime contracts.
- #[unsafe(no_mangle)] #[allow(unused_unsafe)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+#[allow(unused_unsafe)] pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
 export!(reovim_regex_bt_multi,(matched:*mut MultiMatch,win:*mut c_void,buf:*mut c_void,line:i32,col:i32,time:*mut u64,timeout:*mut i32)->i32,r,{

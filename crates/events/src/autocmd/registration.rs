@@ -469,8 +469,7 @@ macro_rules! export {
         /// # Safety
         /// Host, terminated strings and editor-owned storage follow Native registration contracts.
         #[allow(clippy::too_many_arguments)]
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{($body)()}}
+        pub unsafe fn $symbol($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{($body)()}}
     };
 }
 export!(reovim_autocmd_register,(id:i64,event:i32,text:*const u8,length:i32,group:i32,once:bool,nested:bool,desc:*const u8,command:*const u8,callback:*mut Callback)->i32,||register(id,event,text,length,group,once,nested,desc,command,callback));

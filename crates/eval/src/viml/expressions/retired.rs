@@ -18,7 +18,6 @@ const fn s(text: &'static core::ffi::CStr) -> *const u8 {
 }
 
 /// `east_node_type_tab`, indexed by `ExprASTNodeType`.
-#[unsafe(no_mangle)]
 pub static east_node_type_tab: Names<39> = Names([
     s(c"Missing"),
     s(c"OpMissing"),
@@ -62,7 +61,6 @@ pub static east_node_type_tab: Names<39> = Names([
 ]);
 
 /// `eltkn_cmp_type_tab`, indexed by `ExprComparisonType`.
-#[unsafe(no_mangle)]
 pub static eltkn_cmp_type_tab: Names<5> = Names([
     s(c"Equal"),
     s(c"Matches"),
@@ -72,12 +70,10 @@ pub static eltkn_cmp_type_tab: Names<5> = Names([
 ]);
 
 /// `expr_asgn_type_tab`, indexed by `ExprAssignmentType`.
-#[unsafe(no_mangle)]
 pub static expr_asgn_type_tab: Names<4> =
     Names([s(c"Plain"), s(c"Add"), s(c"Subtract"), s(c"Concat")]);
 
 /// `ccs_tab`, indexed by `ExprCaseCompareStrategy` (0, '#' and '?'); other slots are NULL.
-#[unsafe(no_mangle)]
 pub static ccs_tab: Names<{ b'?' as usize + 1 }> = {
     let mut names = [ptr::null(); b'?' as usize + 1];
     names[0] = s(c"UseOption");

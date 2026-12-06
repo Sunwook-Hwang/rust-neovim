@@ -154,8 +154,7 @@ macro_rules! export {
         /// # Safety
         /// Native arguments and storage must satisfy the original input contract.
         #[allow(unused_unsafe)]
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg:$typ),*) -> $ret {
+        pub unsafe fn $name($($arg:$typ),*) -> $ret {
             unsafe { $body }
         }
     };

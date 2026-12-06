@@ -11,7 +11,8 @@ use crate::{
 macro_rules! callback {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Borrowed arguments, Native global owners and returned allocations obey the original API contract.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+#[allow(non_snake_case)]
+pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 callback!(reovim_api_direct_api_free_string,(value:String)->(),{helpers::reovim_api_api_free_string(value)});
 callback!(reovim_api_direct_api_free_array,(value:Array)->(),{helpers::reovim_api_api_free_array(value)});

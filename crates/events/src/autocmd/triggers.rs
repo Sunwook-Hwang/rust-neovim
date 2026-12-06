@@ -24,7 +24,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Host and inputs follow the canonical Native state and callback lifetime contracts.
- #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*_h:*const core::ffi::c_void)->$ret{unsafe{$body}}
+pub unsafe fn $name($($arg:$ty,)*_h:*const core::ffi::c_void)->$ret{unsafe{$body}}
  };
 }
 export!(reovim_autocmd_resume,(_argv:*mut *mut c_void)->(),{

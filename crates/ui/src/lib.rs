@@ -58,7 +58,7 @@ pub mod upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l6g_tui_tinput_layout")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
-        (&raw const tuir::reovim_tinput_layout).cast()
+        (&raw const tuir::REOVIM_TINPUT_LAYOUT).cast()
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_enable_extended_underline")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline(

@@ -24,9 +24,6 @@ const ROUND: [u32; 64] = [
 ];
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
-#[unsafe(no_mangle)]
-pub static reovim_sha_host: u8 = 0;
-
 fn sha256_compress(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut words = [0u32; 64];
     for (word, &chunk) in words[..16].iter_mut().zip(block.as_chunks::<4>().0) {

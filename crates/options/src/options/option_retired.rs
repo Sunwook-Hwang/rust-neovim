@@ -151,7 +151,7 @@ static EXPAND_OPTION_FLAGS: SyncCell<i32> = SyncCell::new(0);
 static EXPAND_OPTION_APPEND: SyncCell<bool> = SyncCell::new(false);
 
 /// `char *p_vfile = empty_string_option;` ('verbosefile' before options are initialized).
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static p_vfile: SyncCell<*mut u8> = SyncCell::new((&raw mut empty_string_option).cast());
 
 /// kOptBackupdir, kOptViewdir, kOptDirectory, kOptUndodir, kOptRuntimepath, kOptPackpath,

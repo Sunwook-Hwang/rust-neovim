@@ -122,7 +122,6 @@ struct MarkView {
 }
 
 /// Struct offsets and constants the callback bodies use, for tests/eval_retired_window_verify.py.
-#[unsafe(no_mangle)]
 pub static reovim_eval_window_native_layout: [usize; 17] = [
     CMOD_FLAGS,
     CMOD_SPLIT,
@@ -142,7 +141,6 @@ pub static reovim_eval_window_native_layout: [usize; 17] = [
     size_of::<*mut c_void>(),
     size_of::<i64>(),
 ];
-#[unsafe(no_mangle)]
 pub static reovim_eval_window_native_constants: [i64; 18] = [
     UI_MESSAGES as i64,
     UI_MULTIGRID as i64,
@@ -673,7 +671,6 @@ pub(crate) unsafe extern "C" fn reovim_write_store_file_info(
 }
 
 /// The ported callbacks in eval/window.c source order, for tests/eval_retired_window_verify.py.
-#[unsafe(no_mangle)]
 pub static reovim_eval_window_native_callbacks: SyncCallbacks = SyncCallbacks([
     reovim_window_aucmd as *const c_void,
     reovim_window_block as *const c_void,

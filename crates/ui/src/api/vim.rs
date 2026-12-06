@@ -846,14 +846,12 @@ unsafe fn proc_info(pid: i64, arena: *mut Arena, err: *mut Error) -> Object {
 macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
     /// # Safety
     /// Host layouts and arguments follow the original editor API ownership contract.
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
+    pub unsafe fn $name($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
 }}
 macro_rules! export_c {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
     /// # Safety
     /// Host layouts and arguments follow the original editor API ownership contract.
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
+    pub unsafe fn $name($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
 }}
 export!(reovim_api_vim_get_var,get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object);
 export!(reovim_api_vim_set_var,set_var,(name:String,o:Object,err:*mut Error)->());
@@ -2691,7 +2689,7 @@ macro_rules! api_entry {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty
     /// # Safety
     /// Retains the Neovim API entry point contract of the retired api/vim.c.
     #[allow(non_snake_case)]
-    pub unsafe extern "C" fn $fn($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
+    pub unsafe fn $fn($($arg:$ty),*)->$ret { unsafe {$kernel($($arg),*)} }
 }}
 macro_rules! api_entry_export {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
     /// # Safety
@@ -2800,7 +2798,7 @@ macro_rules! native_callback {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*
 macro_rules! native_callback_export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
     /// # Safety
     /// Terminal retains the canonical registered API host and channel lifetime.
-    #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty),*) { unsafe {$kernel($($arg),*)} }
+pub unsafe extern "C" fn $name($($arg:$ty),*) { unsafe {$kernel($($arg),*)} }
 }}
 native_callback!(reovim_api_vim_term_pause_native,term_pause,(pause:bool,ch:*mut c_void));
 native_callback_export!(reovim_api_vim_term_write_native,term_write,(bytes:*const u8,size:usize,ch:*mut c_void));

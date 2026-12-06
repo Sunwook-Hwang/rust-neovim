@@ -816,7 +816,8 @@ macro_rules! export {
         /// # Safety
         /// Arguments and borrowed host state obey the original C function contract.
         #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C" fn $symbol($($arg: $ty),*) -> $ret {
+        pub unsafe fn $symbol($($arg: $ty),*) -> $ret {
+            // SAFETY: Caller upholds the NFA regex engine ABI contract.
             unsafe { $kernel($($arg),*) }
         }
     };

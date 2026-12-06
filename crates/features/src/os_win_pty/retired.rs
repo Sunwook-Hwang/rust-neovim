@@ -14,7 +14,6 @@ use super::process::{
 // - `PtyProc { Proc proc; uint16_t width, height; conpty_t *conpty; HANDLE finish_wait; HANDLE proc_handle; }`:
 //   width=2344, height=2346, conpty=2352, finish_wait=2360, proc_handle=2368, size=2376
 // - `UV_RUN_ONCE` = 1, `UV_ENOSYS` = -4054 (Windows `UV__ENOSYS` in `uv/errno.h`)
-#[unsafe(no_mangle)]
 pub static reovim_win_pty: Layout = Layout {
     size: 2376,          // sizeof(PtyProc)
     width: 2344,         // offsetof(PtyProc, width)

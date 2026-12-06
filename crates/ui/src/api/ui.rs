@@ -925,12 +925,12 @@ unsafe fn event(ui: *mut RemoteUi, name: *mut u8, args: Array) {
 macro_rules! export {($symbol:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Actual Native UI/argument storage and immutable Host remain valid through the call.
- pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
+ pub unsafe fn $symbol($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
 };}
 macro_rules! export_c {($symbol:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Actual Native UI/argument storage and immutable Host remain valid through the call.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
+pub unsafe fn $symbol($($arg:$ty),*)->$ret{unsafe{$f($($arg),*)}}
 };}
 export!(reovim_api_ui_dyn16,dynamic,(buf:*mut *mut u8)->*mut u8);
 export!(reovim_api_ui_small,small,(buf:*mut *mut u8,p:*const u8,n:usize)->());

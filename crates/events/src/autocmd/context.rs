@@ -456,7 +456,7 @@ unsafe fn deferred(argv: *mut *mut c_void) {
 macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Host/editor pointers and saved frames follow Native window/buffer/deferred lifetimes.
- #[allow(clippy::too_many_arguments)]#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ #[allow(clippy::too_many_arguments)]pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 export!(reovim_autocmd_is_window,(win:*mut c_void)->bool,h,{is_window(win)});
 export!(reovim_autocmd_prepare,(save:*mut AutoCommandSave,buf:*mut c_void)->(),h,{prepare(save,buf)});

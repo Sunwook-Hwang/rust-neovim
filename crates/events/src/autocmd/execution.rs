@@ -463,7 +463,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Host/editor states and input pointers follow Native active autocommand lifetime rules.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{$body}}
+pub unsafe fn $name($($arg:$ty,)*_h:*const c_void)->$ret{unsafe{$body}}
  };
 }
 export!(reovim_autocmd_next,(apc:*mut ActiveCommand)->(),{next(apc)});

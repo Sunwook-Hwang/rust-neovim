@@ -173,7 +173,6 @@ pub(crate) fn main_loop_at(offset: usize) -> *mut c_void {
 // File-scope state of the retired file.
 
 /// `lua_State *active_lstate = NULL;`
-#[unsafe(no_mangle)]
 pub static mut active_lstate: *mut State = ptr::null_mut();
 pub(crate) use crate::script::lua_abi::{global_lstate, in_fast_callback};
 pub(crate) static mut in_script: bool = false;

@@ -41,7 +41,6 @@ pub(super) const BRAILLE_SPACE: u32 = if cfg!(target_endian = "big") {
 // File-scope state of the retired file.
 pub(super) static mut composed_uis: i32 = 0;
 /// `kvec_t(ScreenGrid *) layers` (non-static in C).
-#[unsafe(no_mangle)]
 pub static mut layers: Layers = Layers {
     size: 0,
     capacity: 0,

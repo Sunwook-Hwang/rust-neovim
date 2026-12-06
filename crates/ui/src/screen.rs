@@ -789,8 +789,7 @@ macro_rules! screen_export {
     ($name:ident, ($($arg:ident : $ty:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Host and window/frame/grid pointers obey the native redraw contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub unsafe fn $name($($arg: $ty),*) -> $ret {
             unsafe { #[allow(unused_variables)] let $h = &Screen; $body }
         }
     };
@@ -2800,7 +2799,6 @@ pub unsafe extern "C" fn reovim_win_update(win: *mut c_void) {
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_updaterows(
     out: *mut usize,
     capacity: usize,
@@ -2839,7 +2837,6 @@ pub unsafe extern "C" fn reovim_render_layout_updaterows(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_foldinfo(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<FoldInfo>(),
@@ -2861,7 +2858,6 @@ pub unsafe extern "C" fn reovim_render_layout_foldinfo(out: *mut usize, capacity
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_windowline(
     out: *mut usize,
     capacity: usize,
@@ -2888,7 +2884,6 @@ pub unsafe extern "C" fn reovim_render_layout_windowline(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_spellvars(out: *mut usize, capacity: usize) -> usize {
     let values = [
         core::mem::size_of::<SpellVars>(),
@@ -2912,7 +2907,6 @@ pub unsafe extern "C" fn reovim_render_layout_spellvars(out: *mut usize, capacit
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_windowextmark(
     out: *mut usize,
     capacity: usize,

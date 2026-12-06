@@ -223,8 +223,7 @@ macro_rules! stdlib {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Lua state, native layouts, handles and callbacks must remain live.
- #[unsafe(no_mangle)]
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
 unsafe fn regex(state: *mut State) -> *mut *mut c_void {

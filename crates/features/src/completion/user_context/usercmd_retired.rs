@@ -293,7 +293,6 @@ unsafe impl Sync for Address {}
 // File-scope data of the retired file.
 
 /// `garray_T ucmds = { 0, 0, sizeof(ucmd_T), 4, NULL };`
-#[unsafe(no_mangle)]
 pub static mut ucmds: GArray = GArray {
     len: 0,
     maxlen: 0,

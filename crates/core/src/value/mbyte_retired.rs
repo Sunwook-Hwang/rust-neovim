@@ -166,7 +166,6 @@ const IDX_MACROMAN: i32 = 57;
 unsafe impl Sync for Encoding {}
 unsafe impl Sync for Alias {}
 
-#[unsafe(no_mangle)]
 pub static utf8len_tab: [u8; 256] = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0?
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 1?
@@ -186,7 +185,6 @@ pub static utf8len_tab: [u8; 256] = [
     4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 1, 1, // F?
 ];
 
-#[unsafe(no_mangle)]
 pub static utf8len_tab_zero: [u8; 256] = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0?
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 1?
@@ -353,7 +351,6 @@ static ENC_ALIAS_TABLE: [Alias; 64] = [
     },
 ];
 
-#[unsafe(no_mangle)]
 pub static mut reovim_mb_unescape_buffer: [u8; 6] = [0; 6];
 
 static mut CW_TABLE: *mut CellInterval = ptr::null_mut();
@@ -727,7 +724,6 @@ pub unsafe extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
     crate::utf8proc::raw_property_bits(c)
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_unicode_property(c: i32) -> u32 {
     crate::utf8proc::unicode_property_bits(c)
 }
@@ -756,12 +752,10 @@ pub unsafe extern "C" fn utf_ptr2cells(p_in: *const u8) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_ptr2CharInfo_impl(p: *const u8, len: usize) -> i32 {
     unsafe { reovim_utf_ptr2char_info(p, len) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_ptr2cells_len(p: *const u8, size: i32) -> i32 {
     unsafe {
         if size <= 0 || *p < 0x80 {
@@ -849,7 +843,6 @@ pub unsafe extern "C" fn utf_composinglike(
     unsafe { *p2 == 0xcc && *p2.add(1) == 0x81 }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_iscomposing(c1: i32, c2: i32, state: *mut i32) -> bool {
     unsafe {
         grapheme::reovim_iscomposing(
@@ -986,12 +979,10 @@ pub unsafe extern "C" fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn utf_char2len(c: i32) -> i32 {
     reovim_text_charlen(c)
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
     unsafe {
         if c < 0x80 {

@@ -13,9 +13,8 @@ macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        #[unsafe(no_mangle)]
-        #[allow(unused_unsafe)]
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
+        #[allow(non_snake_case, unused_unsafe, clippy::too_many_arguments)]
+        pub unsafe fn $symbol($($arg:$ty),*) -> $ret {
             unsafe { $kernel($($arg),*) }
         }
     };

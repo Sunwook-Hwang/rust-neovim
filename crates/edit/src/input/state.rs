@@ -93,8 +93,7 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
         /// # Safety
         /// Native state, buffers and callbacks must satisfy the original state contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg:$typ),*) -> $ret {
+        pub unsafe fn $name($($arg:$typ),*) -> $ret {
             unsafe { $body }
         }
     };

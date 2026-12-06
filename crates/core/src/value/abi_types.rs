@@ -471,7 +471,6 @@ pub struct ExCleanup {
 }
 
 #[allow(non_upper_case_globals)]
-#[unsafe(no_mangle)]
 pub static mut exestack: crate::garray::GArray = crate::garray::GArray {
     len: 0,
     maxlen: 0,
@@ -481,7 +480,6 @@ pub static mut exestack: crate::garray::GArray = crate::garray::GArray {
 };
 
 #[allow(non_upper_case_globals)]
-#[unsafe(no_mangle)]
 pub static mut script_items: crate::garray::GArray = crate::garray::GArray {
     len: 0,
     maxlen: 0,
@@ -491,7 +489,6 @@ pub static mut script_items: crate::garray::GArray = crate::garray::GArray {
 };
 
 #[allow(non_upper_case_globals)]
-#[unsafe(no_mangle)]
 pub static mut Versions: [*mut u8; 5] = [
     c"8.1".as_ptr().cast_mut().cast(),
     c"8.2".as_ptr().cast_mut().cast(),
@@ -501,7 +498,6 @@ pub static mut Versions: [*mut u8; 5] = [
 ];
 
 #[allow(non_upper_case_globals)]
-#[unsafe(no_mangle)]
 pub static mut longVersion: *mut u8 = c"NVIM v0.12.5".as_ptr().cast_mut().cast();
 
 #[repr(C)]
@@ -524,12 +520,10 @@ pub struct VarNames<const N: usize>(pub [*const u8; N]);
 unsafe impl<const N: usize> Sync for VarNames<N> {}
 
 #[allow(non_upper_case_globals)]
-#[unsafe(no_mangle)]
 pub static encode_bool_var_names: VarNames<2> =
     VarNames([c"v:false".as_ptr().cast(), c"v:true".as_ptr().cast()]);
 
 #[allow(non_upper_case_globals)]
-#[unsafe(no_mangle)]
 pub static encode_special_var_names: VarNames<1> = VarNames([c"v:null".as_ptr().cast()]);
 
 #[allow(non_upper_case_globals)]

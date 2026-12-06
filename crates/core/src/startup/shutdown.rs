@@ -313,7 +313,6 @@ pub(crate) unsafe fn reovim_free_all_mem() {
 pub(crate) mod exitfree {
     use crate::startup::shutdown::reovim_free_all_mem;
 
-    #[unsafe(no_mangle)]
     pub static mut entered_free_all_mem: bool = false;
 
     /// Free everything that we allocated (`EXITFREE` builds only).

@@ -111,7 +111,6 @@ unsafe extern "C" fn reovim_pty_wtermsig(s: i32) -> i32 {
 unsafe impl Sync for PtyConfig {}
 unsafe impl Sync for SpawnConfig {}
 
-#[unsafe(export_name = "reovim_unix_pty")]
 pub static reovim_unix_pty: PtyConfig = PtyConfig {
     size: 1472,
     fd: 1468,

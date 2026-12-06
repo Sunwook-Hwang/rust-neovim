@@ -325,7 +325,6 @@ pub(crate) fn function_arguments() -> *mut GArray {
 
 unsafe impl Sync for RetiredUserTable {}
 unsafe impl Sync for UserRuntime {}
-#[unsafe(export_name = "reovim_user_host")]
 pub static reovim_user_host: RetiredUserTable = RetiredUserTable {
     arguments: &raw mut funcargs,
 };

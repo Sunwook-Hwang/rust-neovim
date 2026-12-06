@@ -1005,14 +1005,12 @@ pub unsafe extern "C" fn entry_spell_check_msm() -> i32 {
 
 /// # Safety
 /// Matches C `ex_mkspell` ABI contract.
-#[unsafe(export_name = "ex_mkspell")]
 pub unsafe extern "C-unwind" fn entry_ex_mkspell(eap: *mut c_void) {
     unsafe { commands::reovim_spell_command_ex_mkspell(eap) }
 }
 
 /// # Safety
 /// Matches C `ex_spell` ABI contract.
-#[unsafe(export_name = "ex_spell")]
 pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut c_void) {
     unsafe { commands::reovim_spell_command_ex_spell(eap) }
 }

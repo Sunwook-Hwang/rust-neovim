@@ -9,14 +9,14 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$s:ident,$body:block)=>{
  /// # Safety
  /// Host addresses and inputs obey the canonical Native slot and ownership contracts.
- #[allow(unused_unsafe)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+ #[allow(unused_unsafe)] pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
 macro_rules! export_abi {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$s:ident,$body:block)=>{
  /// # Safety
  /// Host addresses and inputs obey the canonical Native slot and ownership contracts.
- #[unsafe(no_mangle)] #[allow(unused_unsafe)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+#[allow(unused_unsafe)] pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
  };
 }
 export!(reovim_search_get_compiled,()->*mut u8,_h,s,{*super::retired::pattern()});

@@ -39,7 +39,6 @@ const M: u8 = 1;
 const C: u8 = 2;
 
 /// `cursorentry_T shape_table[SHAPE_IDX_COUNT]` of the retired `cursor_shape.c`.
-#[unsafe(no_mangle)]
 pub static mut shape_table: [Entry; 18] = [
     row(c"normal", 700, 400, 250, c"n", C + M),
     row(c"visual", 700, 400, 250, c"v", C + M),

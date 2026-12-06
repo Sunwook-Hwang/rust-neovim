@@ -461,8 +461,8 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $_h:ident, $body:block) => {
         /// # Safety
         /// Native mapping tables and arguments satisfy the original mapping contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg:$typ),*) -> $ret {
+        #[allow(non_snake_case, clippy::too_many_arguments)]
+        pub unsafe fn $name($($arg:$typ),*) -> $ret {
             unsafe { $body }
         }
     };

@@ -494,7 +494,7 @@ unsafe fn method(window: *mut c_void, index: usize, character: u8) -> bool {
 macro_rules! export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Actual Native fold/window storage and allocator obey their original contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 export!(reovim_fold_clone,(from:*mut GArray,to:*mut GArray)->(),{clone_tree(from,to)});
 export!(reovim_fold_find,(array:*const GArray,line:i32,result:*mut *mut Fold)->bool,{find(array,line,result)});
@@ -669,7 +669,7 @@ unsafe fn manual_window(
 macro_rules! control_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native storage, option widths and callbacks obey their original contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 control_export!(reovim_fold_check_update,(window:*mut c_void)->(),{check_update(window)});
 control_export!(reovim_fold_check_small,(window:*mut c_void,fold:*mut Fold,offset:i32)->(),{check_small(window,fold,offset)});
@@ -873,7 +873,7 @@ unsafe fn repeat(position: Position, count: i32, opening: bool) {
 macro_rules! query_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Actual Native window cache, positions and service storage obey their original contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 query_export!(reovim_fold_cache_entry,(window:*mut c_void,line:i32)->i32,{cached_line(window,line)});
 query_export!(reovim_fold_has_window,(window:*mut c_void,line:i32,first:*mut i32,last:*mut i32,cache:bool,info:*mut FoldInfo)->bool,{has_fold(window,line,first,last,cache,info)});
@@ -1334,7 +1334,7 @@ unsafe fn update_folds(window: *mut c_void, top: i32, bottom: i32) {
 macro_rules! mutation_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native fold storage, live window ownership and callback state follow the original contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+pub unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
 mutation_export!(reovim_fold_create,(window:*mut c_void,start:Position,end:Position)->(),{create_fold(window,start,end)});
 mutation_export!(reovim_fold_delete,(window:*mut c_void,start:i32,end:i32,recursive:i32,visual:bool)->(),{delete_fold(window,start,end,recursive!=0,visual)});

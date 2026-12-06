@@ -3,7 +3,7 @@ use super::*;
 macro_rules! native {($name:ident,($($arg:ident:$ty:ty),*),$body:block)=>{
 /// # Safety
 /// Native arguments and the canonical Native host storage remain live during the callback.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*){unsafe{$body}}
+pub unsafe fn $name($($arg:$ty),*){unsafe{$body}}
 };}
 native!(reovim_fold_native_update,(window:*mut c_void,top:i32,bottom:i32),{update_folds(window,top,bottom)});
 native!(reovim_fold_native_create_markers,(window:*mut c_void,start:Position,end:Position),{create_markers(window,start,end)});

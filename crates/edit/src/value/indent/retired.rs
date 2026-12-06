@@ -367,7 +367,6 @@ pub struct Callback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for Callback {}
 /// The ported static callbacks, in this order, for `tests/text_retired_indent_verify.py`.
-#[unsafe(no_mangle)]
 pub static reovim_indent_native_callbacks: [Callback; 32] = [
     Callback(native_message as *const ()),
     Callback(native_message_arg as *const ()),

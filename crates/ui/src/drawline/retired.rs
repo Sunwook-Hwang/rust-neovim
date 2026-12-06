@@ -34,7 +34,6 @@ pub struct WinExtmark {
 }
 
 // Placeholder symbol kept for `statusline/retired.rs` (`StatusHost.lines`).
-#[unsafe(no_mangle)]
 pub static reovim_line_host: super::LineDeps = super::LineDeps {};
 
 // File-scope state of the retired file.

@@ -7,13 +7,10 @@ use super::imp::{
     reovim_os_has_conpty_working,
 };
 
-#[unsafe(no_mangle)]
 pub static mut pCreatePseudoConsole: Option<Create> = None;
 
-#[unsafe(no_mangle)]
 pub static mut pResizePseudoConsole: Option<Resize> = None;
 
-#[unsafe(no_mangle)]
 pub static mut pClosePseudoConsole: Option<Close> = None;
 
 // 64-bit Windows (`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`) layout:
@@ -21,7 +18,6 @@ pub static mut pClosePseudoConsole: Option<Close> = None;
 // - `STARTUPINFOEXW` is 112 bytes with `lpAttributeList` at offset 104
 // - `conpty_t { HPCON pty; STARTUPINFOEXW si_ex; }` is 120 bytes with `si_ex` at offset 8
 //   and `si_ex.lpAttributeList` at offset 112.
-#[unsafe(no_mangle)]
 pub static reovim_conpty_layout: Layout = Layout {
     size: 120,         // sizeof(conpty_t)
     startup: 8,        // offsetof(conpty_t, si_ex)

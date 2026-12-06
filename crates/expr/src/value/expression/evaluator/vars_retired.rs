@@ -828,8 +828,6 @@ pub mod eval_host_fns {
 
 }
 
-
-#[unsafe(export_name = "reovim_variable_host")]
 pub static reovim_variable_host: RetiredVariableTable = RetiredVariableTable {
     indices: (&raw const reovim_variable_indices).cast(),
     redir_name: &raw mut redir_varname,

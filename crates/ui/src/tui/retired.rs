@@ -222,8 +222,7 @@ pub struct TInputLayout {
 }
 unsafe impl Sync for TInputLayout {}
 
-#[unsafe(no_mangle)]
-pub static reovim_tinput_layout: TInputLayout = TInputLayout {
+pub static REOVIM_TINPUT_LAYOUT: TInputLayout = TInputLayout {
     paste: offset_of!(TermInput, paste),
     tk: offset_of!(TermInput, tk),
     key_buffer: offset_of!(TermInput, key_buffer),

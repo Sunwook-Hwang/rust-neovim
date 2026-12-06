@@ -302,15 +302,14 @@ macro_rules! export {
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
         /// # Safety
         /// Storage, streams and arguments obey the pinned native input contract.
-        pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
+        pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
     }
 }
 macro_rules! export_c {
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$_h:ident,$body:block)=>{
         /// # Safety
         /// Storage, streams and arguments obey the pinned native input contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
+        pub unsafe fn $name($($arg:$ty),*)->$ret {unsafe {$body}}
     }
 }
 export!(reovim_input_start,()->(),_h,{

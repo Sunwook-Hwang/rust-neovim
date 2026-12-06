@@ -44,7 +44,6 @@ unsafe fn scan<const KIND: u8, const SEEK: bool, const BOUNDED: bool>(
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skipwhite")]
 pub unsafe extern "C" fn entry_skipwhite(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<0, false, false>(p, usize::MAX) }
@@ -58,7 +57,6 @@ pub unsafe fn entry_skipwhite_len(p: *const u8, n: usize) -> *mut u8 {
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skipdigits")]
 pub unsafe extern "C" fn entry_skipdigits(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<1, false, false>(p, usize::MAX) }
@@ -100,7 +98,6 @@ pub unsafe fn entry_skiptohex(p: *const u8) -> *mut u8 {
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
-#[unsafe(export_name = "skiptowhite")]
 pub unsafe extern "C" fn entry_skiptowhite(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<0, true, false>(p, usize::MAX) }
@@ -974,14 +971,12 @@ const FP_KINDS: [i32; 5] = [-1, -2, 0, 2, 1];
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "xfpclassify")]
 pub unsafe extern "C" fn entry_xfpclassify(d: f64) -> i32 {
     FP_KINDS[number_class_index(d)]
 }
 
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
-#[unsafe(export_name = "xctz")]
 pub unsafe extern "C" fn entry_xctz(x: u64) -> i32 {
     reovim_number_ctz(x)
 }

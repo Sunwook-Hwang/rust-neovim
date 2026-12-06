@@ -4,7 +4,6 @@
 ///
 /// # Safety
 /// `key` must point to readable memory through its first NUL byte.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_hash(mut key: *const u8) -> usize {
     // SAFETY: the caller guarantees a readable NUL-terminated key.
     unsafe {
@@ -26,7 +25,6 @@ pub unsafe extern "C" fn reovim_hash_hash(mut key: *const u8) -> usize {
 /// # Safety
 /// For nonzero `len`, `key` must point to at least `len` readable bytes in one
 /// allocation. For zero `len`, no pointer is dereferenced.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_hash_len(key: *const u8, len: usize) -> usize {
     if len == 0 {
         return 0;

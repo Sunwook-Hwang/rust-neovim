@@ -251,7 +251,6 @@ pub struct NativeCallback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for the retirement test.
-#[unsafe(no_mangle)]
 pub static reovim_buffer_native_callbacks: [NativeCallback; 35] = [
     NativeCallback(native_find_nr as *const ()),
     NativeCallback(native_find_name as *const ()),

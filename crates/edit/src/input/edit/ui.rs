@@ -59,8 +59,7 @@ macro_rules! ui {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Current window, saved insert display state and grid services follow the Native contracts.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
+ pub unsafe fn $name($($arg:$typ),*)->$ret{unsafe{$body}}
  };
 }
 ui!(reovim_edit_putchar,(character:i32,highlight:bool)->(),_h,{

@@ -55,7 +55,6 @@ pub static mut VIsual_select_exclu_adj: Align8<4> = Align8([0; 4]);
 pub static mut VIsual_select_reg: Align8<4> = Align8([0; 4]);
 pub static mut ai_col: Align8<4> = Align8([0; 4]);
 pub static mut allbuf_lock: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut allow_keys: Align8<4> = Align8([0; 4]);
 pub static mut arena_alloc_count: Align8<8> = Align8([0; 8]);
 pub static mut arg_had_last: Align8<1> = Align8([0; 1]);
@@ -108,12 +107,10 @@ pub static mut check_cstack: Align8<2> = Align8([0; 2]);
 pub static mut cia_flags: Align8<4> = Align8([0; 4]);
 pub static mut clear_cmdline: Align8<1> = Align8([0; 1]);
 pub static mut cmd_silent: Align8<1> = Align8([0; 1]);
-#[unsafe(no_mangle)]
 pub static mut cmdline_row: Align8<4> = Align8([0; 4]);
 pub static mut cmdline_star: Align8<4> = Align8([0; 4]);
 pub static mut cmdline_was_last_drawn: Align8<1> = Align8([0; 1]);
 pub static mut cmdline_win: Align8<8> = Align8([0; 8]);
-#[unsafe(no_mangle)]
 pub static mut cmdmod: Align8<248> = Align8([0; 248]);
 pub static mut cmdmsg_rl: Align8<1> = Align8([0; 1]);
 #[unsafe(no_mangle)]
@@ -163,7 +160,6 @@ pub static mut deferred_events: Align8<8> = Align8([0; 8]);
 pub static mut did_ai: Align8<4> = Align8([0; 4]);
 pub static mut did_check_timestamps: Align8<2> = Align8([0; 2]);
 pub static mut did_cursorhold: Align8<8> = Align8([1, 0, 0, 0, 0, 0, 0, 0]);
-#[unsafe(no_mangle)]
 pub static mut did_emsg: Align8<4> = Align8([0; 4]);
 pub static mut did_emsg_syntax: Align8<1> = Align8([0; 1]);
 pub static mut did_endif: Align8<4> = Align8([0; 4]);
@@ -172,7 +168,6 @@ pub static mut did_si: Align8<1> = Align8([0; 1]);
 pub static mut did_source_packages: Align8<4> = Align8([0; 4]);
 pub static mut did_swapwrite_msg: Align8<3> = Align8([0; 3]);
 pub static mut did_syncbind: Align8<1> = Align8([0; 1]);
-#[unsafe(no_mangle)]
 pub static mut did_throw: Align8<1> = Align8([0; 1]);
 pub static mut did_wait_return: Align8<1> = Align8([0; 1]);
 pub static mut didset_vim: Align8<1> = Align8([0; 1]);
@@ -997,7 +992,6 @@ pub static mut emsg_noredir: Align8<1> = Align8([0; 1]);
 pub static mut emsg_off: Align8<4> = Align8([0; 4]);
 pub static mut emsg_on_display: Align8<1> = Align8([0; 1]);
 pub static mut emsg_severe: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut emsg_silent: Align8<4> = Align8([0; 4]);
 pub static mut emsg_skip: Align8<4> = Align8([0; 4]);
 pub static mut end_comment_pending: Align8<4> = Align8([0; 4]);
@@ -1069,7 +1063,6 @@ pub static global_opt_idx: Align8<1056> = Align8([
     1, 0, 0, 116, 1, 0, 0, 117, 1, 0, 0,
 ]);
 pub static mut globaldir: Align8<8> = Align8([0; 8]);
-#[unsafe(no_mangle)]
 pub static mut got_int: Align8<1> = Align8([0; 1]);
 pub static mut grid_line_buf_attr: Align8<8> = Align8([0; 8]);
 pub static mut grid_line_buf_char: Align8<8> = Align8([0; 8]);
@@ -1198,7 +1191,6 @@ pub static mut linebuf_vcol: Align8<8> = Align8([0; 8]);
 pub static mut lines_left: Align8<4> = Align8([255, 255, 255, 255]);
 pub static mut listcmd_busy: Align8<1> = Align8([0; 1]);
 pub static mut magic_overruled: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut main_loop: Align8<1928> = Align8([0; 1928]);
 pub static mut mapped_ctrl_c: Align8<4> = Align8([0; 4]);
 pub static mut maptick: Align8<4> = Align8([0; 4]);
@@ -1238,7 +1230,6 @@ pub static mut msg_nowait: Align8<2> = Align8([0; 2]);
 pub static msg_qflist: MutPtr = cstr_mut(b"[Quickfix List]\0");
 pub static mut msg_row: Align8<4> = Align8([0; 4]);
 pub static mut msg_scroll: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut msg_scrolled: Align8<4> = Align8([0; 4]);
 pub static mut msg_scrolled_at_flush: Align8<4> = Align8([0; 4]);
 pub static mut msg_scrolled_ign: Align8<1> = Align8([0; 1]);
@@ -1256,7 +1247,6 @@ pub static mut need_highlight_changed: Align8<1> = Align8([1]);
 pub static mut need_maketitle: Align8<4> = Align8([1, 0, 0, 0]);
 pub static mut need_rethrow: Align8<1> = Align8([0; 1]);
 pub static mut need_start_insertmode: Align8<7> = Align8([0; 7]);
-#[unsafe(no_mangle)]
 pub static mut need_wait_return: Align8<1> = Align8([0; 1]);
 pub static mut new_last_cmdline: Align8<8> = Align8([0; 8]);
 // The real `handle_T` storage, exported for plugin `ffi.cdef` readers (statuscol.nvim).
@@ -1275,13 +1265,10 @@ pub static no_lines_msg: Align8<24> = Align8([
 pub static mut no_mapping: Align8<4> = Align8([0; 4]);
 pub static mut no_smartcase: Align8<1> = Align8([0; 1]);
 pub static mut no_u_sync: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut no_wait_return: Align8<4> = Align8([0; 4]);
 pub static mut no_zero_mapping: Align8<4> = Align8([0; 4]);
 pub static noargs: Align8<24> = Align8([0; 24]);
-#[unsafe(no_mangle)]
 pub static mut normal_bg: Align8<4> = Align8([255, 255, 255, 255]);
-#[unsafe(no_mangle)]
 pub static mut normal_fg: Align8<4> = Align8([255, 255, 255, 255]);
 pub static mut normal_sp: Align8<4> = Align8([255, 255, 255, 255]);
 pub static mut ns_hl_active: Align8<8> = Align8([0; 8]);
@@ -1773,7 +1760,6 @@ pub static p_ai: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static mut p_ambw: Align8<8> = Align8([0; 8]);
 pub static mut p_ar: Align8<4> = Align8([0; 4]);
 pub static mut p_ari: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut p_arshape: Align8<4> = Align8([0; 4]);
 pub static mut p_aw: Align8<4> = Align8([0; 4]);
 pub static mut p_awa: Align8<4> = Align8([0; 4]);
@@ -1851,7 +1837,6 @@ pub static p_fex: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_ff: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static mut p_ffs: Align8<8> = Align8([0; 8]);
 pub static mut p_ffu: Align8<8> = Align8([0; 8]);
-#[unsafe(no_mangle)]
 pub static mut p_fic: Align8<4> = Align8([0; 4]);
 pub static p_fixeol: SyncCell<Align8<4>> = SyncCell::new(Align8([0; 4]));
 pub static p_flp: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -2016,7 +2001,6 @@ pub static p_sxq: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static p_syn: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
 pub static mut p_tags: Align8<8> = Align8([0; 8]);
 pub static mut p_tal: Align8<8> = Align8([0; 8]);
-#[unsafe(no_mangle)]
 pub static mut p_tbidi: Align8<4> = Align8([0; 4]);
 pub static mut p_tbs: Align8<4> = Align8([0; 4]);
 pub static p_tc: SyncCell<Align8<8>> = SyncCell::new(Align8([0; 8]));
@@ -2163,7 +2147,6 @@ pub static mut swap_exists_action: Align8<4> = Align8([0; 4]);
 pub static mut swap_exists_did_quit: Align8<4> = Align8([0; 4]);
 pub static mut swb_flags: Align8<4> = Align8([0; 4]);
 pub static sys_menu: Align8<8> = Align8([0; 8]);
-#[unsafe(no_mangle)]
 pub static mut t_colors: Align8<4> = Align8([0, 1, 0, 0]);
 pub static mut tab_page_click_defs: Align8<8> = Align8([0; 8]);
 pub static mut tab_page_click_defs_size: Align8<8> = Align8([0; 8]);
@@ -2181,7 +2164,6 @@ pub static top_bot_msg: Align8<37> = Align8([
 ]);
 pub static mut topframe: Align8<8> = Align8([0; 8]);
 pub static mut tpf_flags: Align8<4> = Align8([0; 4]);
-#[unsafe(no_mangle)]
 pub static mut trylevel: Align8<4> = Align8([0; 4]);
 pub static mut tslua_query_parse_count: Align8<8> = Align8([0; 8]);
 pub static mut typebuf: Align8<48> = Align8([0; 48]);
@@ -2189,7 +2171,6 @@ pub static mut typebuf_was_empty: Align8<4> = Align8([0; 4]);
 pub static mut typebuf_was_filled: Align8<3> = Align8([0; 3]);
 pub static mut u_sync_once: Align8<4> = Align8([0; 4]);
 pub static mut ui_client_attached: Align8<1> = Align8([0; 1]);
-#[unsafe(no_mangle)]
 pub static mut ui_client_channel_id: Align8<8> = Align8([0; 8]);
 pub static mut ui_client_error_exit: Align8<4> = Align8([255, 255, 255, 255]);
 pub static mut ui_client_exit_status: Align8<4> = Align8([0; 4]);
@@ -2253,7 +2234,6 @@ pub static mut p_ssl: i32 = 0;
 pub static mut p_csl: *mut u8 = ptr::null_mut();
 
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 pub static mut psepc: core::ffi::c_char = b'\\' as core::ffi::c_char;
 
 #[cfg(windows)]

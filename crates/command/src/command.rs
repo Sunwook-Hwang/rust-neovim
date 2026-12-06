@@ -16,14 +16,12 @@ unsafe fn colon_white(mut p: *const u8, leading: bool) -> *mut u8 {
 }
 /// # Safety
 /// p is readable through NUL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_colon_white(p: *const u8, leading: bool) -> *mut u8 {
     // SAFETY: the host supplies a terminated command line.
     unsafe { colon_white(p, leading) }
 }
 /// # Safety
 /// p is terminated; ctx is null or a writable, disjoint completion context.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ex_range(mut p: *const u8, ctx: *mut i32, nothing: i32) -> *mut u8 {
     // SAFETY: escaped and delimiter probes stop on NUL; output updates retain C's order.
     unsafe {
