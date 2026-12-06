@@ -700,31 +700,35 @@ unsafe fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
     }
 }
 export!(reovim_buflist_findname_exp,buflist_findname_exp,(filename:*mut u8)->*mut c_void);
+/// Pure Safe Rust descending timestamp comparator for `buf_time_compare`.
+#[inline]
+fn compare_buf_last_used(first: i64, second: i64) -> i32 {
+    match first.cmp(&second) {
+        core::cmp::Ordering::Equal => 0,
+        core::cmp::Ordering::Greater => -1,
+        core::cmp::Ordering::Less => 1,
+    }
+}
+
 unsafe fn buf_time_compare(first: *const c_void, second: *const c_void) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         let first = load::<i64>(*first.cast::<*mut c_void>(), crate::value::window::BUFFER_LAST_USED);
         let second = load::<i64>(*second.cast::<*mut c_void>(), crate::value::window::BUFFER_LAST_USED);
-        match first.cmp(&second) {
-            core::cmp::Ordering::Equal => 0,
-            core::cmp::Ordering::Greater => -1,
-            core::cmp::Ordering::Less => 1,
-        }
+        compare_buf_last_used(first, second)
     }
 }
 export!(reovim_buf_time_compare,buf_time_compare,(first:*const c_void,second:*const c_void)->i32);
 unsafe fn buflist_slash_adjust() {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
-        let mut buffer = *super::host::first_buffer();
-        while !buffer.is_null() {
+        for buffer in reovim_base::typed_refs::BufferIter::from_raw(*super::host::first_buffer()) {
             for offset in [crate::value::window::BUFFER_FULL_NAME, crate::value::window::BUF_SFNAME] {
-                let name = load::<*mut u8>(buffer, offset);
+                let name = load::<*mut u8>(buffer.as_ptr(), offset);
                 if !name.is_null() {
                     super::host::slash_adjust(name);
                 }
             }
-            buffer = load(buffer, crate::value::window::BUFFER_NEXT);
         }
     }
 }
@@ -732,16 +736,14 @@ export!(reovim_buflist_slash_adjust,buflist_slash_adjust,()->());
 unsafe fn can_unload_buffer(buffer: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
+        let target_buf = BufHandle::from_raw(buffer);
         let mut can_unload = load::<i32>(buffer, crate::value::window::BUFFER_LOCKED) == 0;
-        if can_unload && reovim_base::editor_globals::updating_screen() {
-            let mut window = *super::host::first_win();
-            while !window.is_null() {
-                if load::<*mut c_void>(window, crate::value::window::WIN_BUFFER) == buffer {
-                    can_unload = false;
-                    break;
-                }
-                window = load(window, crate::value::window::WIN_NEXT);
-            }
+        if can_unload
+            && reovim_base::editor_globals::updating_screen()
+            && reovim_base::typed_refs::WindowIter::from_raw(*super::host::first_win())
+                .any(|w| w.as_live().buffer().map(|b| b.raw()) == target_buf)
+        {
+            can_unload = false;
         }
         if can_unload && load::<bool>(buffer, crate::value::window::BUFFER_SAVING) {
             can_unload = false;
@@ -4220,5 +4222,9 @@ mod buffer_layout_tests {
 
         assert_eq!(calc_percentage(50, 100), 50);
         assert_eq!(calc_percentage(2_000_000, 4_000_000), 50);
+
+        assert_eq!(super::compare_buf_last_used(10, 10), 0);
+        assert_eq!(super::compare_buf_last_used(20, 10), -1);
+        assert_eq!(super::compare_buf_last_used(10, 20), 1);
     }
 }

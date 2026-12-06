@@ -1069,6 +1069,27 @@ unsafe fn reset_lnums() {
 }
 export!(reovim_reset_lnums,reset_lnums,()->());
 
+/// Pure Safe Rust selection of the alternate tabpage when closing the current tabpage.
+fn alt_tabpage_live<'a>(
+    cur: reovim_base::typed_refs::LiveTabpage<'a>,
+    first: reovim_base::typed_refs::LiveTabpage<'a>,
+    prefer_left: bool,
+) -> reovim_base::typed_refs::LiveTabpage<'a> {
+    if let Some(next) = cur.next()
+        && (!prefer_left || cur == first)
+    {
+        return next;
+    }
+    let mut tab = first;
+    while let Some(next) = tab.next() {
+        if next == cur {
+            break;
+        }
+        tab = next;
+    }
+    tab
+}
+
 unsafe fn alt_tabpage() -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -1077,59 +1098,76 @@ unsafe fn alt_tabpage() -> *mut c_void {
         {
             return *super::host::lastused_tab();
         }
-        let next = load::<*mut c_void>(*super::host::current_tab(), crate::value::window::TAB_NEXT);
-        if !next.is_null()
-            && (*super::TABCLOSE_FLAGS & super::TABCLOSE_LEFT == 0
-                || *super::host::current_tab() == *super::host::first_tab())
-        {
-            return next;
-        }
-        let mut tab = *super::host::first_tab();
-        while load::<*mut c_void>(tab, crate::value::window::TAB_NEXT)
-            != *super::host::current_tab()
-        {
-            tab = load(tab, crate::value::window::TAB_NEXT);
-        }
-        tab
+        let Some(cur) = reovim_base::typed_refs::LiveTabpage::from_raw(*super::host::current_tab())
+        else {
+            return ptr::null_mut();
+        };
+        let Some(first) = reovim_base::typed_refs::LiveTabpage::from_raw(*super::host::first_tab())
+        else {
+            return ptr::null_mut();
+        };
+        alt_tabpage_live(
+            cur,
+            first,
+            *super::TABCLOSE_FLAGS & super::TABCLOSE_LEFT != 0,
+        )
+        .as_ptr()
     }
 }
 export!(reovim_alt_tabpage,alt_tabpage,()->*mut c_void);
+
+/// Pure Safe Rust selection of the alternate sibling frame when closing `frame`.
+fn win_altframe_live<'a>(
+    frame: LiveFrame<'a>,
+    split_below: bool,
+    split_right: bool,
+    is_fixed: impl Fn(LiveFrame<'a>, bool) -> bool,
+) -> Option<LiveFrame<'a>> {
+    let previous = frame.prev();
+    let next = frame.next();
+    let (Some(previous), Some(next)) = (previous, next) else {
+        return previous.or(next);
+    };
+    let parent_layout = frame.parent().and_then(LiveFrame::layout);
+    let row = parent_layout == Some(FrameLayout::Row);
+    let column = parent_layout == Some(FrameLayout::Col);
+    let (target, other) = if (column && split_below) || (row && split_right) {
+        (previous, next)
+    } else {
+        (next, previous)
+    };
+    let swap = is_fixed(target, !row) && !is_fixed(other, !row);
+    Some(if swap { other } else { target })
+}
 
 unsafe fn win_altframe(win: *mut c_void, tab: *mut c_void) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
         if one_window(win, tab) {
-            return load(
-                load(alt_tabpage(), crate::value::window::TAB_CURRENT),
-                crate::value::window::WIN_FRAME,
-            );
+            return reovim_base::typed_refs::LiveTabpage::from_raw(alt_tabpage())
+                .and_then(|tp| tp.current_win())
+                .and_then(|w| w.frame())
+                .map_or(ptr::null_mut(), LiveFrame::as_ptr);
         }
-        let frame = load::<*mut c_void>(win, crate::value::window::WIN_FRAME);
-        let previous = load::<*mut c_void>(frame, super::FRAME_PREV);
-        let next = load::<*mut c_void>(frame, crate::value::window::FRAME_NEXT);
-        if previous.is_null() {
-            return next;
-        }
-        if next.is_null() {
-            return previous;
-        }
-        let parent = load::<*mut c_void>(frame, crate::value::window::FRAME_PARENT);
-        let row = !parent.is_null() && load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 1;
-        let column =
-            !parent.is_null() && load::<u8>(parent, crate::value::window::FRAME_LAYOUT) == 2;
-        let (target, other) = if (column && *super::host::split_below() != 0)
-            || (row && *super::host::split_right() != 0)
-        {
-            (previous, next)
-        } else {
-            (next, previous)
+        let Some(live_win) = reovim_base::typed_refs::LiveWindow::from_raw(win) else {
+            return ptr::null_mut();
         };
-        let swap = if row {
-            fixed_frame::<false>(target) && !fixed_frame::<false>(other)
-        } else {
-            fixed_frame::<true>(target) && !fixed_frame::<true>(other)
+        let Some(frame) = live_win.frame() else {
+            return ptr::null_mut();
         };
-        if swap { other } else { target }
+        win_altframe_live(
+            frame,
+            *super::host::split_below() != 0,
+            *super::host::split_right() != 0,
+            |fr, vertical| {
+                if vertical {
+                    fixed_frame::<true>(fr.as_ptr())
+                } else {
+                    fixed_frame::<false>(fr.as_ptr())
+                }
+            },
+        )
+        .map_or(ptr::null_mut(), LiveFrame::as_ptr)
     }
 }
 export!(reovim_win_altframe,win_altframe,(win:*mut c_void,tab:*mut c_void)->*mut c_void);
