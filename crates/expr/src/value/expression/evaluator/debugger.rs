@@ -182,8 +182,7 @@ pub(crate) unsafe fn reovim_debug_update_expression() {
 pub(crate) unsafe fn reovim_debug_eval(entry: *const Entry) -> *mut Value {
     unsafe {
         (*retired::emsg_off()) = (*retired::emsg_off()).wrapping_add(1);
-        let result =
-            parser::reovim_eval_expr_ext((*entry).name, ptr::null_mut(), false);
+        let result = parser::reovim_eval_expr_ext((*entry).name, ptr::null_mut(), false);
         (*retired::emsg_off()) = (*retired::emsg_off()).wrapping_sub(1);
         result
     }
@@ -306,8 +305,7 @@ pub(crate) unsafe fn reovim_debug_find(
                         replace_value_text(retired::debug_newval_ptr(), (*entry).value);
                         changed = true;
                     } else {
-                        if reovim_typval_compare(current, (*entry).value, 9, false)
-                            == 1
+                        if reovim_typval_compare(current, (*entry).value, 9, false) == 1
                             && (*current).data.number == 0
                         {
                             changed = true;
@@ -430,8 +428,7 @@ pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32
         if here {
             (*entry).line = retired::reovim_debugger_native_cursor_line();
         } else if array != retired::prof_ga_ptr() && (*text).is_ascii_digit() {
-            (*entry).line =
-                super::super::text::reovim_getdigits_int32(&mut text, true, 0);
+            (*entry).line = super::super::text::reovim_getdigits_int32(&mut text, true, 0);
             text = crate::text::reovim_text_skipwhite(text);
         } else {
             (*entry).line = 0;

@@ -286,10 +286,7 @@ fn build_index_from_ascii_snapshot(job: BgJob) -> (usize, BufferWordIndex) {
 
 /// Fast main-thread read-only byte snapshot of an ASCII-only buffer for background indexing.
 /// Returns `None` if the buffer contains any non-ASCII byte (so caller uses main-thread `build_index`).
-unsafe fn snapshot_ascii_lines(
-    buf: *mut c_void,
-    line_count: i32,
-) -> Option<Vec<u8>> {
+unsafe fn snapshot_ascii_lines(buf: *mut c_void, line_count: i32) -> Option<Vec<u8>> {
     use crate::storage::memline::{self, DataBlock, MASK};
     // SAFETY: Caller guarantees live main-thread `buf` and `ml`.
     unsafe {
@@ -766,8 +763,7 @@ where
                 let job_key = (key, fnum, changedtick, chartab_hash(&chartab));
                 if !cache.inflight.contains(&job_key) {
                     // SAFETY: main-thread read-only snapshot of `buf`'s `DataBlock`s.
-                    if let Some(packed_lines) = unsafe { snapshot_ascii_lines(buf, line_count) }
-                    {
+                    if let Some(packed_lines) = unsafe { snapshot_ascii_lines(buf, line_count) } {
                         cache.inflight.insert(job_key);
                         let _ = bg_sender().send(BgJob {
                             key,
@@ -784,8 +780,7 @@ where
                 }
             }
             // SAFETY: main-thread `buf`, `curbuf`, `ml`, `crate::value::expression::text::chartab()`.
-            let Some(new_idx) =
-                (unsafe { build_index(buf, curbuf, fnum, changedtick, chartab) })
+            let Some(new_idx) = (unsafe { build_index(buf, curbuf, fnum, changedtick, chartab) })
             else {
                 return false;
             };

@@ -832,10 +832,7 @@ export!(reovim_recursive_regmatch, recursive_regmatch, (state: *mut State, pim: 
 /// # Safety
 /// The state graph remains valid throughout traversal.
 #[allow(dead_code)]
-pub unsafe extern "C" fn reovim_match_follows(
-    state: *const State,
-    depth: i32,
-) -> bool {
+pub unsafe extern "C" fn reovim_match_follows(state: *const State, depth: i32) -> bool {
     unsafe { match_follows(state, depth) }
 }
 
@@ -934,19 +931,13 @@ unsafe fn failure_chance(state: *mut State, depth: i32) -> i32 {
 /// # Safety
 /// The state graph obeys the original compiler's traversal contract.
 #[allow(dead_code)]
-pub unsafe extern "C" fn reovim_nfa_max_width(
-    state: *mut State,
-    depth: i32,
-) -> i32 {
+pub unsafe extern "C" fn reovim_nfa_max_width(state: *mut State, depth: i32) -> i32 {
     unsafe { nfa_max_width(state, depth) }
 }
 /// # Safety
 /// The state graph obeys the original executor's traversal contract.
 #[allow(dead_code)]
-pub unsafe extern "C" fn reovim_failure_chance(
-    state: *mut State,
-    depth: i32,
-) -> i32 {
+pub unsafe extern "C" fn reovim_failure_chance(state: *mut State, depth: i32) -> i32 {
     unsafe { failure_chance(state, depth) }
 }
 
@@ -1037,9 +1028,7 @@ unsafe fn bracket_error(message: *const u8) -> i32 {
     unsafe {
         message_arg(
             message,
-            if *reg_magic() == 4 { c"" } else { c"\\" }
-                .as_ptr()
-                .cast(),
+            if *reg_magic() == 4 { c"" } else { c"\\" }.as_ptr().cast(),
         );
         *rc_did_emsg() = true;
     }
@@ -1183,11 +1172,7 @@ unsafe fn check_char_class(cls: i32, c: i32) -> i32 {
 }
 export!(reovim_check_char_class, check_char_class, (cls: i32, c: i32) -> i32);
 mod execution;
-unsafe fn nfa_recognize_char_class(
-    start: *mut u8,
-    end: *const u8,
-    extra: i32,
-) -> i32 {
+unsafe fn nfa_recognize_char_class(start: *mut u8, end: *const u8, extra: i32) -> i32 {
     unsafe {
         if *end != b']' {
             return 0;
@@ -1482,11 +1467,7 @@ pub(super) unsafe fn nfa_regcomp(expr: *mut u8, flags: i32) -> *mut Prog {
 /// Collect the exact ASCII first-byte bitmask required by every non-empty path
 /// from `start`. Returns `false` if any branch can match empty, newline, non-ASCII,
 /// negated/special classes, or exceeds recursion depth.
-unsafe fn collect_first_bytes(
-    start: *mut State,
-    depth: i32,
-    mask: &mut u128,
-) -> bool {
+unsafe fn collect_first_bytes(start: *mut State, depth: i32, mask: &mut u128) -> bool {
     if depth > 8 {
         return false;
     }
@@ -1642,13 +1623,11 @@ unsafe fn post2nfa(postfix: *mut i32, end: *mut i32, calculate: i32) -> *mut Sta
                             if greedy { e.start } else { ptr::null_mut() },
                             if greedy { ptr::null_mut() } else { e.start }
                         );
-                        let out = list1(
-                            if greedy {
-                                ptr::addr_of_mut!((*s).out1)
-                            } else {
-                                ptr::addr_of_mut!((*s).out)
-                            },
-                        );
+                        let out = list1(if greedy {
+                            ptr::addr_of_mut!((*s).out1)
+                        } else {
+                            ptr::addr_of_mut!((*s).out)
+                        });
                         if op == NFA_STAR || op == NFA_STAR_NONGREEDY {
                             patch(e.out, s);
                             push!(s, out);
@@ -2119,30 +2098,26 @@ unsafe fn percent_atom(saved_start: i32) -> i32 {
                             (NFA_VCOL, NFA_VCOL_LT, NFA_VCOL_GT)
                         }
                     };
-                    emit(
-                        if cmp == 60 {
-                            lt
-                        } else if cmp == 62 {
-                            gt
-                        } else {
-                            eq
-                        },
-                    );
+                    emit(if cmp == 60 {
+                        lt
+                    } else if cmp == 62 {
+                        gt
+                    } else {
+                        eq
+                    });
                     if number >= i64::from(limit) {
                         message(c"E951: \\% value too large".as_ptr().cast());
                         return 0;
                     }
                     emit(number as i32);
                 } else if no_Magic(c) == 39 && number == 0 {
-                    emit(
-                        if cmp == 60 {
-                            NFA_MARK_LT
-                        } else if cmp == 62 {
-                            NFA_MARK_GT
-                        } else {
-                            NFA_MARK
-                        },
-                    );
+                    emit(if cmp == 60 {
+                        NFA_MARK_LT
+                    } else if cmp == 62 {
+                        NFA_MARK_GT
+                    } else {
+                        NFA_MARK
+                    });
                     let mark = getchr();
                     emit(mark);
                 } else {
@@ -2346,13 +2321,11 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
             emit(NFA_CONCAT);
         }
         *regparse() = end.add(cluster(end));
-        emit(
-            if negated {
-                NFA_END_NEG_COLL
-            } else {
-                NFA_END_COLL
-            },
-        );
+        emit(if negated {
+            NFA_END_NEG_COLL
+        } else {
+            NFA_END_COLL
+        });
         if extra == 31 {
             emit(if *reg_string() != 0 { 10 } else { NFA_NEWL });
             emit(NFA_OR);

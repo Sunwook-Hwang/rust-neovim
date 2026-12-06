@@ -333,10 +333,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 continue;
                             }
                             *matched() = 1;
-                            copy_sub(
-                                &raw mut (*submatch).normal,
-                                &raw mut (*thread).subs.normal,
-                            );
+                            copy_sub(&raw mut (*submatch).normal, &raw mut (*thread).subs.normal);
                             if (*rex()).zgroups != 0 {
                                 copy_sub(
                                     &raw mut (*submatch).syntax,
@@ -366,10 +363,7 @@ pub(super) unsafe fn nfa_regmatch(
                             if c != NFA_END_INVISIBLE_NEG {
                                 copy_sub(&raw mut (*m).normal, &raw mut (*thread).subs.normal);
                                 if (*rex()).zgroups != 0 {
-                                    copy_sub(
-                                        &raw mut (*m).syntax,
-                                        &raw mut (*thread).subs.syntax,
-                                    );
+                                    copy_sub(&raw mut (*m).syntax, &raw mut (*thread).subs.syntax);
                                 }
                             }
                             *matched() = 1;
@@ -422,8 +416,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     Location {
                                         pos: Pos {
                                             line: (*rex()).line_number,
-                                            col: (*rex()).input.offset_from((*rex()).line)
-                                                as i32,
+                                            col: (*rex()).input.offset_from((*rex()).line) as i32,
                                         },
                                     }
                                 } else {
@@ -597,8 +590,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 } else {
                                     current == (*item).c
                                         || ((*rex()).ic
-                                            && literal_fold(current)
-                                                == literal_fold((*item).c))
+                                            && literal_fold(current) == literal_fold((*item).c))
                                 };
                                 if found {
                                     matched = positive;
@@ -700,15 +692,12 @@ pub(super) unsafe fn nfa_regmatch(
                             } else {
                                 (*rex()).win
                             };
-                            let buffer = *win
-                                .cast::<u8>()
-                                .add(window_buffer())
-                                .cast::<*mut c_void>();
+                            let buffer =
+                                *win.cast::<u8>().add(window_buffer()).cast::<*mut c_void>();
                             let mut found = false;
                             if op == 1 && col - 1 > (*state).val && col > 100 {
-                                let ts =
-                                    (*buffer.cast::<u8>().add(buffer_tabstop()).cast::<i64>())
-                                        .max(4);
+                                let ts = (*buffer.cast::<u8>().add(buffer_tabstop()).cast::<i64>())
+                                    .max(4);
                                 found = col as i64 > (*state).val as i64 * ts;
                             }
                             if !found {
@@ -760,8 +749,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     pos.col
                                 };
                                 let expected = if pos.line == line {
-                                    let current =
-                                        (*rex()).input.offset_from((*rex()).line) as i32;
+                                    let current = (*rex()).input.offset_from((*rex()).line) as i32;
                                     if col == current {
                                         NFA_MARK
                                     } else if col < current {
@@ -782,11 +770,8 @@ pub(super) unsafe fn nfa_regmatch(
                         }
                         NFA_CURSOR => {
                             if !(*rex()).win.is_null() {
-                                let cursor = (*rex())
-                                    .win
-                                    .cast::<u8>()
-                                    .add(window_cursor())
-                                    .cast::<Pos>();
+                                let cursor =
+                                    (*rex()).win.cast::<u8>().add(window_cursor()).cast::<Pos>();
                                 if (*rex()).line_number + (*rex()).first == (*cursor).line
                                     && (*rex()).input.offset_from((*rex()).line) as i32
                                         == (*cursor).col
@@ -808,8 +793,7 @@ pub(super) unsafe fn nfa_regmatch(
                         | NFA_ZSTART => {}
                         _ => {
                             let found = c == current
-                                || ((*rex()).ic
-                                    && literal_fold(c) == literal_fold(current));
+                                || ((*rex()).ic && literal_fold(c) == literal_fold(current));
                             if found {
                                 if !(*rex()).icombine {
                                     clen = if *(*rex()).input == 0 {
@@ -904,8 +888,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     if skip_to_start((*prog).first, &mut col) == 0 {
                                         break;
                                     }
-                                    (*rex()).input =
-                                        (*rex()).line.offset((col - clen) as isize);
+                                    (*rex()).input = (*rex()).line.offset((col - clen) as isize);
                                 } else {
                                     let c = utf8::reovim_utf_ptr2char(
                                         (*rex()).input.offset(clen as isize),
@@ -928,8 +911,7 @@ pub(super) unsafe fn nfa_regmatch(
                                     (*m).normal.positions.single[0].start =
                                         (*rex()).input.offset(clen as isize);
                                 }
-                                if addstate(next, (*start).out, m, ptr::null_mut(), clen)
-                                    .is_null()
+                                if addstate(next, (*start).out, m, ptr::null_mut(), clen).is_null()
                                 {
                                     *matched() = -1;
                                     break 'execute;

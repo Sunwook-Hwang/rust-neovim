@@ -360,10 +360,7 @@ pub unsafe fn reovim_hash_add_item_full(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_hash_remove_full(
-    table: *mut HashTable,
-    item: *mut HashItem,
-) {
+pub unsafe fn reovim_hash_remove_full(table: *mut HashTable, item: *mut HashItem) {
     unsafe {
         reovim_hash_remove(table, item, host::removed());
         reovim_hash_may_resize(table, 0);
@@ -418,7 +415,7 @@ pub unsafe fn debug_results() {}
 
 #[cfg(test)]
 mod inline_compare_tests {
-    
+
     use super::*;
 
     /// Lookups match libc `strncmp(item, key, len) == 0 && item[len] == NUL` for keys that differ

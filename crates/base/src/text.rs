@@ -496,7 +496,6 @@ pub fn reovim_number_trim(x: i64) -> i32 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(export_name = "xstrchrnul")]
 pub unsafe extern "C" fn entry_xstrchrnul(p: *const u8, c: std::ffi::c_char) -> *mut u8 {
     let c = c as u8;
     // SAFETY: caller supplies a readable NUL-terminated byte string.
@@ -630,7 +629,6 @@ pub use entry_xstpncpy as reovim_text_stpncpy;
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(export_name = "xstrlcpy")]
 pub unsafe extern "C" fn entry_xstrlcpy(dst: *mut u8, src: *const u8, n: usize) -> usize {
     // SAFETY: caller supplies `n` writable bytes at `dst` and disjoint NUL-terminated `src`.
     unsafe {
@@ -648,7 +646,6 @@ pub use entry_xstrlcpy as reovim_text_strlcpy;
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
-#[unsafe(export_name = "xstrlcat")]
 pub unsafe extern "C" fn entry_xstrlcat(dst: *mut u8, src: *const u8, n: usize) -> usize {
     // SAFETY: caller supplies `n` writable bytes at `dst` and NUL-terminated `src`.
     unsafe {
@@ -1021,11 +1018,7 @@ pub unsafe fn reovim_vim_strnicmp(left: *const u8, right: *const u8, maximum: us
 }
 /// # Safety
 /// The source is terminated and the native allocator satisfies ownership.
-pub unsafe fn reovim_save_upper(
-    text: *const u8,
-    length: usize,
-    bounded: bool,
-) -> *mut u8 {
+pub unsafe fn reovim_save_upper(text: *const u8, length: usize, bounded: bool) -> *mut u8 {
     unsafe {
         let size = if bounded {
             length

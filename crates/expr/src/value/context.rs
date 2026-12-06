@@ -323,12 +323,9 @@ pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
 /// Direct C entry point for `ctx_to_dict`.
 pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> ApiDict {
     unsafe {
-        let items = allocation::reovim_arena_alloc(
-            arena,
-            5 * core::mem::size_of::<ApiPair>(),
-            true,
-        )
-        .cast::<ApiPair>();
+        let items =
+            allocation::reovim_arena_alloc(arena, 5 * core::mem::size_of::<ApiPair>(), true)
+                .cast::<ApiPair>();
         let fields = [
             (c"regs", (*ctx).regs),
             (c"jumps", (*ctx).jumps),

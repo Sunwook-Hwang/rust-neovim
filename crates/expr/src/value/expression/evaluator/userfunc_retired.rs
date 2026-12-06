@@ -24,7 +24,8 @@ use crate::value::expression::evaluator::debugger::retired::entry_has_profiling 
 /// `get_sourced_lnum()`: the getter keeps the C ABI of the command line reader.
 pub(super) unsafe fn get_sourced_lnum(
     fgetline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
-    cookie: *mut c_void) -> i32 {
+    cookie: *mut c_void,
+) -> i32 {
     // SAFETY: "C" and "C-unwind" function pointers share one call ABI.
     unsafe {
         crate::runtime::retired::c_get_sourced_lnum(
@@ -32,7 +33,8 @@ pub(super) unsafe fn get_sourced_lnum(
                 Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
                 Option<crate::upcalls_l4_eval::Getter>,
             >(fgetline),
-            cookie)
+            cookie,
+        )
     }
 }
 pub(super) use crate::message::retired::msg::trunc_string;
@@ -129,7 +131,8 @@ pub(super) unsafe extern "C" fn reovim_userfunc_undefined(name: *mut u8) -> bool
             name,
             name,
             true,
-            ptr::null_mut())
+            ptr::null_mut(),
+        )
     }
 }
 
@@ -173,7 +176,8 @@ pub unsafe extern "C-unwind" fn reovim_userfunc_get_func_line_unwind(
     c: i32,
     cookie: *mut c_void,
     indent: i32,
-    do_concat: bool) -> *mut u8 {
+    do_concat: bool,
+) -> *mut u8 {
     unsafe { entry_get_func_line(c, cookie, indent, do_concat) }
 }
 
@@ -183,14 +187,16 @@ pub(super) unsafe extern "C" fn reovim_userfunc_run_lines(fc: *mut Call) {
             ptr::null_mut(),
             Some(reovim_userfunc_get_func_line_unwind),
             fc.cast(),
-            DOCMD_FUNC_FLAGS);
+            DOCMD_FUNC_FLAGS,
+        );
     }
 }
 
 pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
     code: i32,
     text: *const u8,
-    number: i64) {
+    number: i64,
+) {
     unsafe {
         let name = reovim_userfunc_source_name();
         use crate::message::{FormatArg, smsg_fmt};
@@ -205,19 +211,22 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
                 smsg_fmt(
                     0,
                     c"%s returning #%lld".as_ptr().cast(),
-                    &[FormatArg::Str(name), FormatArg::Signed(number)]);
+                    &[FormatArg::Str(name), FormatArg::Signed(number)],
+                );
             }
             3 => {
                 smsg_fmt(
                     0,
                     c"%s returning %s".as_ptr().cast(),
-                    &[FormatArg::Str(name), FormatArg::Str(text)]);
+                    &[FormatArg::Str(name), FormatArg::Str(text)],
+                );
             }
             4 => {
                 smsg_fmt(
                     0,
                     c"continuing in %s".as_ptr().cast(),
-                    &[FormatArg::Str(name)]);
+                    &[FormatArg::Str(name)],
+                );
             }
             _ => {}
         }
@@ -279,14 +288,9 @@ pub(super) unsafe extern "C-unwind" fn typval_exec_lua_callable(
     lua_ref: i32,
     argc: i32,
     argv: *mut Value,
-    rettv: *mut Value) -> i32 {
-    unsafe {
-        crate::upcalls::reovim_lua_typval_callable(
-            lua_ref,
-            argc,
-            argv,
-            rettv)
-    }
+    rettv: *mut Value,
+) -> i32 {
+    unsafe { crate::upcalls::reovim_lua_typval_callable(lua_ref, argc, argv, rettv) }
 }
 
 pub(super) unsafe extern "C-unwind" fn nlua_typval_call(
@@ -294,15 +298,9 @@ pub(super) unsafe extern "C-unwind" fn nlua_typval_call(
     len: usize,
     args: *mut Value,
     argcount: i32,
-    ret_tv: *mut Value) {
-    unsafe {
-        crate::upcalls::reovim_lua_typval_call(
-            str_arg,
-            len,
-            args,
-            argcount,
-            ret_tv)
-    }
+    ret_tv: *mut Value,
+) {
+    unsafe { crate::upcalls::reovim_lua_typval_call(str_arg, len, args, argcount, ret_tv) }
 }
 
 pub(super) unsafe extern "C" fn update_force_abort() {
@@ -344,9 +342,7 @@ pub mod def_host_fns {
     pub fn number() -> *mut i32 {
         REOVIM_USERFUNC_NUMBER.with(core::cell::UnsafeCell::get)
     }
-
 }
-
 
 pub mod user_host {
     use super::*;
@@ -484,9 +480,7 @@ pub mod user_host {
     pub fn lvalue() -> *const lvalue::LValueHost {
         reovim_lvalue_host()
     }
-
 }
-
 
 macro_rules! uf_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

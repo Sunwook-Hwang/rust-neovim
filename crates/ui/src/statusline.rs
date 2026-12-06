@@ -166,7 +166,7 @@ pub(crate) mod status_hf {
         unsafe { retired::reovim_status_global_attribute(group) }
     }
     #[inline(always)]
-    pub(crate) fn builder() -> *mut retired::StatusBuilder {
+    pub(super) fn builder() -> *mut retired::StatusBuilder {
         retired::builder_ptr()
     }
     #[inline(always)]
@@ -234,10 +234,10 @@ pub(crate) mod status_hf {
                 pos,
                 core::ptr::null_mut(),
                 a1,
-                core::ptr::null_mut())
+                core::ptr::null_mut(),
+            )
         }
     }
-
 }
 
 // Native status buffers advance by the returned byte count; this operation
@@ -266,7 +266,8 @@ unsafe fn shorten_directory(text: *mut u8) {
             status_hf::path_alpha(),
             crate::options::retired::utf8proc_grapheme_break_stateful,
             *crate::options::host::arabic_shape() != 0
-                && *crate::options::host::terminal_bidi() == 0);
+                && *crate::options::host::terminal_bidi() == 0,
+        );
     }
 }
 unsafe fn set_window_id(id: i64) {
@@ -277,7 +278,8 @@ unsafe fn set_window_id(id: i64) {
             name.as_ptr().cast(),
             name.to_bytes().len(),
             &mut number_value(id),
-            false);
+            false,
+        );
     }
 }
 unsafe fn reset_option(index: i32, scope: i32) {
@@ -289,9 +291,7 @@ unsafe fn reset_option(index: i32, scope: i32) {
 }
 unsafe fn duplicate_bytes(text: *const u8, length: usize) -> *mut u8 {
     // SAFETY: Caller passes a readable byte slice of `length` bytes and live allocator host.
-    unsafe {
-        crate::allocation::reovim_xmemdupz(text.cast(), length).cast()
-    }
+    unsafe { crate::allocation::reovim_xmemdupz(text.cast(), length).cast() }
 }
 unsafe fn text_width(text: *const u8, limit: i32) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 string and live options host.
@@ -304,7 +304,8 @@ unsafe fn text_width(text: *const u8, limit: i32) -> i32 {
             crate::options::host::unicode_property(),
             crate::options::retired::utf8proc_grapheme_break_stateful,
             *crate::options::host::arabic_shape() != 0
-                && *crate::options::host::terminal_bidi() == 0)
+                && *crate::options::host::terminal_bidi() == 0,
+        )
     }
 }
 pub(crate) unsafe fn string_width(text: *const u8) -> i32 {
@@ -318,17 +319,15 @@ pub(crate) unsafe fn cluster_cells(text: *const u8) -> i32 {
         crate::unicode::reovim_unicode_ptr2cells(
             text,
             &widths,
-            crate::options::host::unicode_property())
+            crate::options::host::unicode_property(),
+        )
     }
 }
 unsafe fn character_cells(text: *const u8) -> i32 {
     // SAFETY: Caller passes a valid NUL-terminated UTF-8 string; `chartab` has 256 entries.
     unsafe {
         if *text < 128 {
-            i32::from(
-                *crate::value::expression::text::chartab()
-                    .add(*text as usize)
-                    & 7)
+            i32::from(*crate::value::expression::text::chartab().add(*text as usize) & 7)
         } else {
             cluster_cells(text)
         }
@@ -367,7 +366,8 @@ unsafe fn format_values(
     output: *mut u8,
     capacity: usize,
     format: *const u8,
-    args: &mut [crate::value::Value]) -> i32 {
+    args: &mut [crate::value::Value],
+) -> i32 {
     // SAFETY: Caller passes writable `output` of `capacity` bytes and valid format/args.
     unsafe {
         crate::format::output::reovim_vsnprintf_typval(
@@ -375,7 +375,8 @@ unsafe fn format_values(
             capacity,
             format,
             ptr::null_mut(),
-            args.as_mut_ptr())
+            args.as_mut_ptr(),
+        )
     }
 }
 fn format_decimal_slice(value: i64, trailing_comma: bool, out: &mut [u8]) -> i32 {
@@ -433,7 +434,8 @@ unsafe fn format_number(
     width: i32,
     number: i32,
     exponent: i32,
-    abbreviated: bool) -> usize {
+    abbreviated: bool,
+) -> usize {
     // SAFETY: Caller passes writable `output` of `capacity` bytes and a valid format string.
     unsafe {
         // Only the nonnegative numeric status item branch reaches this helper;
@@ -1164,7 +1166,8 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
     highlight_length: *mut usize,
     click_records: *mut ClickRecord,
     clicks: *mut *mut ClickRecord,
-    separators: *mut i32) -> i32 {
+    separators: *mut i32,
+) -> i32 {
     // SAFETY: Caller satisfies the statusline postprocess buffer and pointer ABI contracts.
     unsafe {
         let mut width = string_width(out);
@@ -1196,15 +1199,15 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     }
                     truncation = truncation.add(crate::grapheme::reovim_utfc_ptr2len(
                         truncation,
-                        crate::value::mbyte::retired::utf_composinglike) as usize);
+                        crate::value::mbyte::retired::utf_composinglike,
+                    ) as usize);
                 }
                 for index in start..*count + start {
                     if (*items.add(index as usize)).start > truncation {
                         for later in index..*count + start {
                             let item = items.add(later as usize);
                             if (*item).kind == 9 {
-                                crate::allocation::reovim_xfree(
-                                    (*item).command.cast());
+                                crate::allocation::reovim_xfree((*item).command.cast());
                                 (*item).command = ptr::null_mut();
                             }
                         }
@@ -1222,13 +1225,15 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     width -= character_cells(truncation.add(removed));
                     removed += crate::grapheme::reovim_utfc_ptr2len(
                         truncation.add(removed),
-                        crate::value::mbyte::retired::utf_composinglike) as usize;
+                        crate::value::mbyte::retired::utf_composinglike,
+                    ) as usize;
                 }
                 let truncation_end = truncation.add(removed);
                 ptr::copy(
                     truncation_end,
                     truncation.add(1),
-                    end.offset_from(truncation_end) as usize + 1);
+                    end.offset_from(truncation_end) as usize + 1,
+                );
                 end = end.sub(removed - 1);
                 *truncation = b'<';
                 for index in item_index..*count + start {
@@ -1364,7 +1369,8 @@ pub unsafe extern "C" fn reovim_stl_close_group(
     items: *mut StatusItem,
     group: i32,
     current: i32,
-    fill: u32) {
+    fill: u32,
+) {
     // SAFETY: Caller satisfies the statusline group-closing buffer and item array contracts.
     unsafe {
         let mut begin = (*items.add(group as usize)).start;
@@ -1416,13 +1422,15 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                 length -= character_cells(begin.add(removed)) as isize;
                 removed += crate::grapheme::reovim_utfc_ptr2len(
                     begin.add(removed),
-                    crate::value::mbyte::retired::utf_composinglike) as usize;
+                    crate::value::mbyte::retired::utf_composinglike,
+                ) as usize;
             }
             *begin = b'<';
             ptr::copy(
                 begin.add(removed),
                 begin.add(1),
-                (*output).offset_from(begin.add(removed)) as usize);
+                (*output).offset_from(begin.add(removed)) as usize,
+            );
             *output = (*output).sub(removed).add(1);
             minimum = minimum.min(maximum);
             loop {
@@ -1460,7 +1468,8 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                 ptr::copy(
                     begin,
                     begin.add(bytes),
-                    (*output).offset_from(begin) as usize);
+                    (*output).offset_from(begin) as usize,
+                );
                 *output = (*output).add(bytes);
                 for index in group + 1..current {
                     let item = items.add(index as usize);
@@ -1493,7 +1502,8 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
     depth: *mut i32,
     evaluation_depth: *mut i32,
     capture_clicks: bool,
-    prefix: *mut ItemPrefix) -> i32 {
+    prefix: *mut ItemPrefix,
+) -> i32 {
     // SAFETY: Caller satisfies the statusline prefix-parsing pointer contracts.
     unsafe {
         (*prefix).minimum = 0;
@@ -1507,10 +1517,8 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
             *format = (*format).add(1);
         }
         if (**format).is_ascii_digit() {
-            (*prefix).minimum = crate::value::expression::text::reovim_getdigits_int(
-                format,
-                false,
-                0);
+            (*prefix).minimum =
+                crate::value::expression::text::reovim_getdigits_int(format, false, 0);
         }
         if **format == b'*' {
             let item = items.add(*current as usize);
@@ -1574,10 +1582,8 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
         if **format == b'.' {
             *format = (*format).add(1);
             if (**format).is_ascii_digit() {
-                (*prefix).maximum = crate::value::expression::text::reovim_getdigits_int(
-                    format,
-                    false,
-                    50);
+                (*prefix).maximum =
+                    crate::value::expression::text::reovim_getdigits_int(format, false, 50);
             }
         }
         (*prefix).minimum = (*prefix).minimum.min(50) * if left { -1 } else { 1 };
@@ -1638,7 +1644,8 @@ pub unsafe extern "C" fn reovim_stl_output_item(
     previous_flag: *mut bool,
     previous_item: *mut bool,
     fill: u32,
-    value: *const ItemValue) -> bool {
+    value: *const ItemValue,
+) -> bool {
     // SAFETY: Caller satisfies the statusline item-output pointer contracts.
     unsafe {
         let v = &*value;
@@ -1667,7 +1674,8 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                     width -= character_cells(text);
                     text = text.add(crate::grapheme::reovim_utfc_ptr2len(
                         text,
-                        crate::value::mbyte::retired::utf_composinglike) as usize);
+                        crate::value::mbyte::retired::utf_composinglike,
+                    ) as usize);
                 }
                 if *output >= output_end {
                     return false;
@@ -1771,7 +1779,8 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                     0,
                     number,
                     exponent,
-                    true)
+                    true,
+                )
             } else {
                 format_number(
                     *output,
@@ -1780,7 +1789,8 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                     minimum,
                     number,
                     0,
-                    false)
+                    false,
+                )
             };
             *output = (*output).add(written);
         } else {
@@ -1819,7 +1829,8 @@ pub unsafe extern "C" fn reovim_stl_expression(
     text: *mut *mut u8,
     flag: *mut bool,
     depth: *mut i32,
-    sandbox: bool) -> bool {
+    sandbox: bool,
+) -> bool {
     // SAFETY: Caller upholds all pointer and lifetime invariants documented on `reovim_stl_expression`.
     unsafe {
         stl_expression(
@@ -1836,7 +1847,8 @@ pub unsafe extern "C" fn reovim_stl_expression(
             flag,
             depth,
             sandbox,
-            None)
+            None,
+        )
     }
 }
 
@@ -1862,7 +1874,8 @@ unsafe fn stl_expression(
     flag: *mut bool,
     depth: *mut i32,
     sandbox: bool,
-    defer_unlet: Option<&mut bool>) -> bool {
+    defer_unlet: Option<&mut bool>,
+) -> bool {
     // SAFETY: Caller guarantees valid native window, format, and output pointers.
     unsafe {
         let block_start = (*format).sub(1);
@@ -1893,17 +1906,27 @@ unsafe fn stl_expression(
         format_count(
             temporary,
             70,
-            load::<i32>(*crate::value::window::host::current_buf(), crate::value::window::BUF_NUMBER));
+            load::<i32>(
+                *crate::value::window::host::current_buf(),
+                crate::value::window::BUF_NUMBER,
+            ),
+        );
         crate::value::expression::evaluator::vars::reovim_vars_internal_string(
             c"g:actual_curbuf".as_ptr().cast(),
-            temporary);
+            temporary,
+        );
         format_count(
             temporary,
             70,
-            load::<i32>(*crate::value::window::host::current_win(), crate::value::window::WIN_HANDLE));
+            load::<i32>(
+                *crate::value::window::host::current_win(),
+                crate::value::window::WIN_HANDLE,
+            ),
+        );
         crate::value::expression::evaluator::vars::reovim_vars_internal_string(
             c"g:actual_curwin".as_ptr().cast(),
-            temporary);
+            temporary,
+        );
         let saved_buffer = *crate::value::window::host::current_buf();
         let saved_window = *crate::value::window::host::current_win();
         let saved_visual = *crate::value::window::host::visual_active();
@@ -1913,14 +1936,14 @@ unsafe fn stl_expression(
             *crate::value::window::host::visual_active() = false;
         }
         *text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(
-            *output,
-            sandbox,
-            false);
+            *output, sandbox, false,
+        );
         *crate::value::window::host::current_win() = saved_window;
         *crate::value::window::host::current_buf() = saved_buffer;
         *crate::value::window::host::visual_active() = saved_visual;
         let defer_ok = if let Some(dirty) = defer_unlet {
-            if crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet() {
+            if crate::value::expression::evaluator::vars::global_actual_cur_needs_immediate_unlet()
+            {
                 *dirty = false;
                 false
             } else {
@@ -1934,11 +1957,13 @@ unsafe fn stl_expression(
             crate::value::expression::evaluator::parser::reovim_do_unlet(
                 c"g:actual_curbuf".as_ptr().cast(),
                 15,
-                true);
+                true,
+            );
             crate::value::expression::evaluator::parser::reovim_do_unlet(
                 c"g:actual_curwin".as_ptr().cast(),
                 15,
-                true);
+                true,
+            );
         }
         if !(*text).is_null() && **text != 0 {
             let mut digits = *text;
@@ -1967,9 +1992,9 @@ unsafe fn stl_expression(
             let parsed = block_start.offset_from(*used_format) as usize;
             let text_length = byte_length(*text);
             let format_length = byte_length(*format);
-            let new_format = crate::allocation::reovim_xmalloc(
-                parsed + text_length + format_length + 3)
-            .cast::<u8>();
+            let new_format =
+                crate::allocation::reovim_xmalloc(parsed + text_length + format_length + 3)
+                    .cast::<u8>();
             ptr::copy_nonoverlapping(*used_format, new_format, parsed);
             ptr::copy_nonoverlapping(*text, new_format.add(parsed), text_length);
             let end = new_format.add(parsed + text_length);
@@ -1978,8 +2003,7 @@ unsafe fn stl_expression(
             ptr::copy_nonoverlapping(*format, end.add(2), format_length);
             *end.add(2 + format_length) = 0;
             if *used_format != original_format {
-                crate::allocation::reovim_xfree(
-                    (*used_format).cast());
+                crate::allocation::reovim_xfree((*used_format).cast());
             }
             crate::allocation::reovim_xfree((*text).cast());
             *text = ptr::null_mut();
@@ -2005,7 +2029,8 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
     option_index: i32,
     byte_value: i32,
     empty_line: bool,
-    value: *mut ItemValue) -> i32 {
+    value: *mut ItemValue,
+) -> i32 {
     // SAFETY: Caller satisfies the statusline basic-value pointer contracts.
     unsafe {
         let screen = &*status_hf::screen();
@@ -2017,7 +2042,11 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                 v.fillable = false;
                 let special = crate::value::window::reovim_buf_spname(buffer);
                 if !special.is_null() {
-                    crate::text::reovim_text_strlcpy(status_hf::name_buffer(), special, NAME_CAPACITY);
+                    crate::text::reovim_text_strlcpy(
+                        status_hf::name_buffer(),
+                        special,
+                        NAME_CAPACITY,
+                    );
                 } else {
                     let name = load::<*const u8>(
                         buffer,
@@ -2025,19 +2054,26 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                             BUFFER_FULLNAME
                         } else {
                             crate::value::window::BUF_FNAME
-                        });
+                        },
+                    );
                     retired::reovim_status_home_replace(
                         buffer,
                         name,
                         status_hf::name_buffer(),
                         NAME_CAPACITY,
-                        true);
+                        true,
+                    );
                 }
                 crate::value::expression::text::reovim_trans_characters(
                     status_hf::name_buffer(),
-                    NAME_CAPACITY as i32);
+                    NAME_CAPACITY as i32,
+                );
                 v.text = if v.option == b't' {
-                    crate::paths::reovim_path_tail(status_hf::name_buffer(), status_hf::path_flags(), status_hf::path_alpha())
+                    crate::paths::reovim_path_tail(
+                        status_hf::name_buffer(),
+                        status_hf::path_flags(),
+                        status_hf::path_alpha(),
+                    )
                 } else {
                     status_hf::name_buffer()
                 };
@@ -2066,7 +2102,8 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
             b'p' => {
                 v.number = crate::value::window::reovim_calc_percentage(
                     *cursor as i64,
-                    load::<i32>(buffer, crate::value::window::BUF_LINES) as i64)
+                    load::<i32>(buffer, crate::value::window::BUF_LINES) as i64,
+                )
             }
             b'P' => {
                 crate::value::window::reovim_get_rel_pos(win, temporary, 70);
@@ -2084,9 +2121,7 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
             b'a' => {
                 v.fillable = false;
                 *temporary = 0;
-                if crate::value::window::reovim_append_arg_number(win, temporary, 70)
-                    > 0
-                {
+                if crate::value::window::reovim_append_arg_number(win, temporary, 70) > 0 {
                     v.text = temporary;
                 }
             }
@@ -2096,7 +2131,8 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                     win,
                     c"<%s>".as_ptr().cast_mut().cast(),
                     temporary,
-                    70) > 0
+                    70,
+                ) > 0
                 {
                     v.text = temporary;
                 }
@@ -2111,7 +2147,8 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                     buffer,
                     *cursor,
                     ptr::null_mut(),
-                    false);
+                    false,
+                );
                 v.number = if load::<i32>(buffer, BUFFER_MEMLINE_FLAGS) & 1 != 0 || offset < 0 {
                     0
                 } else {
@@ -2131,9 +2168,7 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                 v.number = byte_value;
                 if v.number == 10 {
                     v.number = 0;
-                } else if v.number == 13
-                    && crate::options::reovim_get_fileformat(buffer) == 2
-                {
+                } else if v.number == 13 && crate::options::reovim_get_fileformat(buffer) == 2 {
                     v.number = 10;
                 }
             }
@@ -2197,14 +2232,16 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
             b'q' => {
                 if crate::storage::buffer::reovim_buffer_type(buffer, 2) {
                     v.text = retired::reovim_status_quickfix_name(
-                        !load::<*mut c_void>(win, crate::value::window::WIN_LLIST_REF).is_null());
+                        !load::<*mut c_void>(win, crate::value::window::WIN_LLIST_REF).is_null(),
+                    );
                 }
             }
             b'm' | b'M' => {
                 v.flag = true;
                 let flags = i32::from(v.option == b'M')
                     + i32::from(
-                        crate::value::window::eval_retired::reovim_window_buffer_changed(buffer)) * 2
+                        crate::value::window::eval_retired::reovim_window_buffer_changed(buffer),
+                    ) * 2
                     + i32::from(load::<i32>(buffer, crate::value::window::BUFFER_MODIFIABLE) == 0)
                         * 4;
                 v.text = match flags {
@@ -2228,7 +2265,8 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                     (*item).start = output;
                     (*item).minimum = -crate::highlight_group::reovim_syn_name2id_len(
                         begin,
-                        (*format).offset_from(begin) as usize);
+                        (*format).offset_from(begin) as usize,
+                    );
                     *current += 1;
                     *format = (*format).add(1);
                 }
@@ -2250,7 +2288,8 @@ pub unsafe extern "C" fn reovim_stl_special_value(
     _items: *mut StatusItem,
     current: *mut i32,
     line_number: *mut i32,
-    value: *mut ItemValue) {
+    value: *mut ItemValue,
+) {
     // SAFETY: Caller satisfies the statusline special-value pointer contracts.
     unsafe {
         let v = &mut *value;
@@ -2260,7 +2299,8 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 && (load::<i32>(win, crate::value::window::WIN_NUMBER) != 0
                     || load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0)
                 && crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                    status_hf::virtual_line_variable()) == 0
+                    status_hf::virtual_line_variable(),
+                ) == 0
             {
                 if load::<i32>(win, crate::screen::WIN_MAX_SIGN_WIDTH) == -2
                     && (*(*column).signs).text[0] != 0
@@ -2268,13 +2308,15 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                     draw_sign = true;
                 } else {
                     let relative = crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                        status_hf::relative_line_variable()) as i32;
+                        status_hf::relative_line_variable(),
+                    ) as i32;
                     let number = load::<i32>(win, crate::value::window::WIN_NUMBER) != 0;
                     let relative_number =
                         load::<i32>(win, crate::value::window::WIN_RELATIVENUMBER) != 0;
                     v.number = if !relative_number || (number && relative == 0) {
                         crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                            status_hf::line_variable()) as i32
+                            status_hf::line_variable(),
+                        ) as i32
                     } else {
                         relative
                     };
@@ -2318,7 +2360,8 @@ pub unsafe extern "C" fn reovim_stl_special_value(
         }
         v.fold_sign = *current;
         *line_number = crate::value::expression::evaluator::vars::reovim_vars_get_number(
-            status_hf::line_variable()) as i32;
+            status_hf::line_variable(),
+        ) as i32;
         if fold_width > 0 {
             let mut folds = [0u32; 9];
             crate::drawline::reovim_fill_foldcolumn(
@@ -2328,13 +2371,18 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 0,
                 fold_width,
                 crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                    status_hf::virtual_line_variable()) < 0,
+                    status_hf::virtual_line_variable(),
+                ) < 0,
                 ptr::null_mut(),
                 (*column).fold_columns.as_mut_ptr(),
-                folds.as_mut_ptr());
+                folds.as_mut_ptr(),
+            );
             (*item_at_current(current)).minimum =
-                -if crate::drawline::reovim_use_cursor_line_highlight(win, *line_number, status_hf::lines())
-                {
+                -if crate::drawline::reovim_use_cursor_line_highlight(
+                    win,
+                    *line_number,
+                    status_hf::lines(),
+                ) {
                     crate::drawline::CURSOR_FOLD_HIGHLIGHT
                 } else {
                     crate::drawline::FOLD_HIGHLIGHT
@@ -2354,11 +2402,13 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 let highlight = (*sign).highlight;
                 if text[0] != 0
                     && crate::value::expression::evaluator::vars::reovim_vars_get_number(
-                        status_hf::virtual_line_variable()) == 0
+                        status_hf::virtual_line_variable(),
+                    ) == 0
                 {
                     length += crate::signs::abi::reovim_sign_describe_sign_text(
                         temporary.add(length),
-                        text.as_mut_ptr());
+                        text.as_mut_ptr(),
+                    );
                     (*item).minimum = -if (*column).sign_cursorline != 0 {
                         (*column).sign_cursorline
                     } else {
@@ -2539,7 +2589,8 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
 #[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_builderstate(
     out: *mut usize,
-    capacity: usize) -> usize {
+    capacity: usize,
+) -> usize {
     let values = [
         core::mem::size_of::<BuilderState>(),
         core::mem::align_of::<BuilderState>(),
@@ -2566,7 +2617,8 @@ pub unsafe extern "C" fn reovim_render_layout_builderstate(
 #[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_itemprefix(
     out: *mut usize,
-    capacity: usize) -> usize {
+    capacity: usize,
+) -> usize {
     let values = [
         core::mem::size_of::<ItemPrefix>(),
         core::mem::align_of::<ItemPrefix>(),
@@ -2618,7 +2670,8 @@ pub unsafe extern "C" fn reovim_render_layout_itemvalue(out: *mut usize, capacit
 #[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_statusitem(
     out: *mut usize,
-    capacity: usize) -> usize {
+    capacity: usize,
+) -> usize {
     let values = [
         core::mem::size_of::<StatusItem>(),
         core::mem::align_of::<StatusItem>(),
@@ -2643,7 +2696,8 @@ pub unsafe extern "C" fn reovim_render_layout_statusitem(
 #[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_clickdefinition(
     out: *mut usize,
-    capacity: usize) -> usize {
+    capacity: usize,
+) -> usize {
     let values = [
         core::mem::size_of::<ClickDefinition>(),
         core::mem::align_of::<ClickDefinition>(),
@@ -2666,7 +2720,8 @@ pub unsafe extern "C" fn reovim_render_layout_clickdefinition(
 #[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_clickrecord(
     out: *mut usize,
-    capacity: usize) -> usize {
+    capacity: usize,
+) -> usize {
     let values = [
         core::mem::size_of::<ClickRecord>(),
         core::mem::align_of::<ClickRecord>(),
@@ -2688,7 +2743,8 @@ pub unsafe extern "C" fn reovim_render_layout_clickrecord(
 #[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_highlightrecord(
     out: *mut usize,
-    capacity: usize) -> usize {
+    capacity: usize,
+) -> usize {
     let values = [
         core::mem::size_of::<HighlightRecord>(),
         core::mem::align_of::<HighlightRecord>(),
@@ -2711,7 +2767,8 @@ pub unsafe extern "C" fn reovim_render_layout_highlightrecord(
 #[cfg(test)]
 pub unsafe extern "C" fn reovim_render_layout_statuscolumn(
     out: *mut usize,
-    capacity: usize) -> usize {
+    capacity: usize,
+) -> usize {
     let values = [
         core::mem::size_of::<StatusColumn>(),
         core::mem::align_of::<StatusColumn>(),
@@ -2731,8 +2788,6 @@ pub unsafe extern "C" fn reovim_render_layout_statuscolumn(
     }
     values.len()
 }
-
-
 
 pub mod retired;
 

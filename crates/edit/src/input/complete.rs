@@ -178,7 +178,8 @@ unsafe fn compl_index_insert_text(entry: *mut Match) {
 unsafe fn compl_index_fuzzy_insert_after(
     first: *mut Match,
     score: i32,
-    entry: *mut Match) -> *mut Match {
+    entry: *mut Match,
+) -> *mut Match {
     COMPL_INDEX.with_borrow_mut(|idx| {
         if !idx.fuzzy_valid {
             idx.fuzzy_tails.clear();
@@ -489,8 +490,8 @@ pub struct NextState {
 }
 pub type Compare = unsafe extern "C" fn(*const c_void, *const c_void) -> i32;
 pub(crate) mod host {
-    use super::*;
     pub use super::retired::host_retired::*;
+    use super::*;
 
     #[inline]
     pub(crate) unsafe fn spell_start(col: i32) -> i32 {
@@ -505,10 +506,7 @@ pub(crate) mod host {
     #[inline]
     pub(crate) unsafe fn has_changed_event() -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_has_event(
-                completion_events()[0])
-        }
+        unsafe { crate::autocmd::dispatch::reovim_autocmd_has_event(completion_events()[0]) }
     }
     #[inline]
     pub(crate) unsafe fn display_popup(
@@ -516,7 +514,8 @@ pub(crate) mod host {
         count: i32,
         selected: i32,
         changed: bool,
-        cmdline: i32) {
+        cmdline: i32,
+    ) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             let _scratch = core::mem::MaybeUninit::<[u64; 128]>::uninit();
@@ -525,18 +524,18 @@ pub(crate) mod host {
                 count,
                 selected,
                 changed,
-                cmdline);
+                cmdline,
+            );
         }
     }
     #[inline]
     pub(crate) unsafe fn expand_dictionary(
         mut name: *mut u8,
         count: *mut i32,
-        files: *mut *mut *mut u8) -> i32 {
+        files: *mut *mut *mut u8,
+    ) -> i32 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::paths::native::expand_wildcards(1, &mut name, count, files, 0x02 | 0x20)
-        }
+        unsafe { crate::paths::native::expand_wildcards(1, &mut name, count, files, 0x02 | 0x20) }
     }
     #[inline]
     pub(crate) unsafe fn spell_dump(pat: *mut u8, ic: i32, dir: *mut i32, dumpflags: i32) {
@@ -587,7 +586,8 @@ pub(crate) mod host {
     pub(crate) unsafe fn spelling_completion(
         cap: i32,
         pat: *mut u8,
-        matches: *mut *mut *mut u8) -> i32 {
+        matches: *mut *mut *mut u8,
+    ) -> i32 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe { crate::spell::incoming::reovim_spell_expand_direct(cap, pat, matches) }
     }
@@ -595,7 +595,8 @@ pub(crate) mod host {
     pub(crate) unsafe fn expand_files(
         mut pattern: *mut u8,
         count: *mut i32,
-        matches: *mut *mut *mut u8) -> i32 {
+        matches: *mut *mut *mut u8,
+    ) -> i32 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             crate::paths::native::expand_wildcards(
@@ -603,7 +604,8 @@ pub(crate) mod host {
                 &mut pattern,
                 count,
                 matches,
-                0x02 | 0x01 | 0x08 | 0x20)
+                0x02 | 0x01 | 0x08 | 0x20,
+            )
         }
     }
     #[inline]
@@ -619,21 +621,16 @@ pub(crate) mod host {
                 completion_set_next,
                 completion_previous,
                 completion_set_previous,
-                compare)
+                compare,
+            )
             .cast()
         }
     }
 
-
     #[inline]
     pub(crate) unsafe fn deleted_lines(line: i32, count: i32) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::storage::change::reovim_change_line_marks(
-                line,
-                count,
-                true)
-        }
+        unsafe { crate::storage::change::reovim_change_line_marks(line, count, true) }
     }
     #[inline]
     pub(crate) unsafe fn expand_lua_pattern(expansion: *mut c_void) {
@@ -644,13 +641,13 @@ pub(crate) mod host {
     pub(crate) unsafe fn callback_number(
         callback: *mut Callback,
         count: i32,
-        args: *mut Value) -> i64 {
+        args: *mut Value,
+    ) -> i64 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             crate::value::expression::evaluator::userfunc::reovim_user_callback_call_retnr(
-                callback,
-                count,
-                args)
+                callback, count, args,
+            )
         }
     }
     #[inline]
@@ -659,7 +656,8 @@ pub(crate) mod host {
         position: *mut crate::value::mbyte::Position,
         direction: i32,
         pattern: *mut u8,
-        length: usize) -> i32 {
+        length: usize,
+    ) -> i32 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             crate::search::patterns::reovim_searchit(
@@ -673,7 +671,8 @@ pub(crate) mod host {
                 1,
                 host::search_options(),
                 host::last_pattern(),
-                ptr::null_mut())
+                ptr::null_mut(),
+            )
         }
     }
     #[inline]
@@ -689,7 +688,8 @@ pub(crate) mod host {
         row: i32,
         start: i32,
         end: i32,
-        marks: *mut c_void) {
+        marks: *mut c_void,
+    ) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             crate::upcalls_l4_display::reovim_upcall_l4d_em_splice_delete(
@@ -700,7 +700,8 @@ pub(crate) mod host {
                 end,
                 marks.cast(),
                 true,
-                extmark_undo())
+                extmark_undo(),
+            )
         }
     }
     #[inline]
@@ -709,7 +710,8 @@ pub(crate) mod host {
         direction: i32,
         size: usize,
         kind: i32,
-        silent: bool) {
+        silent: bool,
+    ) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             crate::search::patterns::reovim_find_pattern_in_path(
@@ -724,7 +726,8 @@ pub(crate) mod host {
                 1,
                 maximum_line(),
                 false,
-                silent)
+                silent,
+            )
         }
     }
     #[inline]
@@ -740,7 +743,8 @@ pub(crate) mod host {
                         number: index as i64,
                     },
                 },
-                false)
+                false,
+            )
         }
     }
     #[inline]
@@ -762,7 +766,8 @@ pub(crate) mod host {
                 io_capacity() as usize,
                 c"%s %s%s".as_ptr().cast(),
                 args.as_mut_ptr(),
-                false);
+                false,
+            );
         }
     }
     #[inline]
@@ -783,7 +788,8 @@ pub(crate) mod host {
                 match_reference_capacity(),
                 completion_formats()[if count > 0 { 1 } else { 2 }],
                 args.as_mut_ptr(),
-                true);
+                true,
+            );
         }
     }
     #[inline]
@@ -801,8 +807,7 @@ pub(crate) mod host {
             let name = field::<*mut u8>(buffer, buffer_name_offset());
             let short = field::<*mut u8>(buffer, buffer_scan_offsets()[4]);
             let name = if name.is_null() {
-                crate::value::window::reovim_buf_spname(
-                    buffer)
+                crate::value::window::reovim_buf_spname(buffer)
             } else if short.is_null() {
                 name
             } else {
@@ -818,7 +823,8 @@ pub(crate) mod host {
         unsafe {
             let mut args = [
                 completion_string((crate::input::prompt::prompt_hf::translate)(
-                    completion_formats()[5])),
+                    completion_formats()[5],
+                )),
                 completion_unknown(),
             ];
             scan_format(c"%s".as_ptr().cast(), args.as_mut_ptr());
@@ -829,7 +835,8 @@ pub(crate) mod host {
         size: usize,
         format: *const u8,
         args: *mut Value,
-        translate: bool) {
+        translate: bool,
+    ) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             let format = if translate {
@@ -842,28 +849,24 @@ pub(crate) mod host {
                 size,
                 format,
                 ptr::null_mut(),
-                args);
+                args,
+            );
         }
     }
     unsafe fn scan_format(format: *const u8, args: *mut Value) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            format_into(
-                io_buffer(),
-                io_capacity() as usize,
-                format,
-                args,
-                true);
+            format_into(io_buffer(), io_capacity() as usize, format, args, true);
             crate::message::reovim_msg_progress(
                 io_buffer(),
                 c"completion".as_ptr().cast(),
                 c"running".as_ptr().cast(),
                 highlights()[3],
                 false,
-                true);
+                true,
+            );
         }
     }
-
 
     #[inline]
     pub(crate) unsafe fn indentation() -> i32 {
@@ -873,34 +876,26 @@ pub(crate) mod host {
             crate::value::indent::reovim_indent_size_ts(
                 current_line(),
                 ptr::read_unaligned(b.add(crate::value::indent::retired::B_P_TS).cast()),
-                ptr::read_unaligned(b.add(crate::value::indent::retired::B_P_VTS_ARRAY).cast()))
+                ptr::read_unaligned(b.add(crate::value::indent::retired::B_P_VTS_ARRAY).cast()),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn case_insensitive(pattern: *mut u8) -> i32 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            crate::search::patterns::reovim_ignorecase_opt(
-                pattern,
-                *ignore_case(),
-                *smart_case())
+            crate::search::patterns::reovim_ignorecase_opt(pattern, *ignore_case(), *smart_case())
         }
     }
     #[inline]
     pub(crate) unsafe fn preview_window() -> *mut c_void {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::value::window::reovim_win_float_find_preview(
-            )
-        }
+        unsafe { crate::value::window::reovim_win_float_find_preview() }
     }
     #[inline]
     pub(crate) unsafe fn undo_allowed(buffer: *mut c_void) -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::storage::undo::reovim_undo_allowed(
-                buffer)
-        }
+        unsafe { crate::storage::undo::reovim_undo_allowed(buffer) }
     }
     #[inline]
     pub(crate) unsafe fn escape(text: *const u8, escapes: *const u8) -> *mut u8 {
@@ -913,8 +908,10 @@ pub(crate) mod host {
                 false,
                 crate::options::retired::rem_backslash,
                 crate::options::retired::utf8proc_grapheme_break_stateful,
-                *crate::options::host::arabic_shape() != 0 && *crate::options::host::terminal_bidi() == 0,
-                crate::options::retired::xmalloc)
+                *crate::options::host::arabic_shape() != 0
+                    && *crate::options::host::terminal_bidi() == 0,
+                crate::options::retired::xmalloc,
+            )
         }
     }
     #[inline]
@@ -961,11 +958,13 @@ pub(crate) mod host {
         pattern: *mut u8,
         length: *mut i32,
         position: *mut crate::value::mbyte::Position,
-        score: *mut i32) -> bool {
+        score: *mut i32,
+    ) -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_str_in_line(
-                text, pattern, length, position, score)
+                text, pattern, length, position, score,
+            )
         }
     }
     #[inline]
@@ -978,11 +977,13 @@ pub(crate) mod host {
         start: *mut crate::value::mbyte::Position,
         length: *mut i32,
         text: *mut *mut u8,
-        score: *mut i32) -> bool {
+        score: *mut i32,
+    ) -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_search_for_match(
-                buffer, position, pattern, direction, start, length, text, score)
+                buffer, position, pattern, direction, start, length, text, score,
+            )
         }
     }
     #[inline]
@@ -990,17 +991,15 @@ pub(crate) mod host {
         buffer: *mut c_void,
         position: *mut crate::value::mbyte::Position,
         direction: i32,
-        pattern: *mut u8) -> i32 {
+        pattern: *mut u8,
+    ) -> i32 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
             crate::search::patterns::reovim_search_for_exact_line(
-                buffer,
-                position,
-                direction,
-                pattern)
+                buffer, position, direction, pattern,
+            )
         }
     }
-
 
     unsafe fn position() -> *mut crate::value::mbyte::Position {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
@@ -1019,12 +1018,21 @@ pub(crate) mod host {
     #[inline]
     pub(crate) unsafe fn identifier(c: i32) -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe { crate::text::reovim_text_chartab(c, crate::value::expression::text::chartab(), 32, false) }
+        unsafe {
+            crate::text::reovim_text_chartab(
+                c,
+                crate::value::expression::text::chartab(),
+                32,
+                false,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn filename(c: i32) -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe { crate::text::reovim_text_chartab(c, crate::value::expression::text::chartab(), 64, true) }
+        unsafe {
+            crate::text::reovim_text_chartab(c, crate::value::expression::text::chartab(), 64, true)
+        }
     }
     #[inline]
     pub(crate) unsafe fn separator(c: i32) -> bool {
@@ -1045,7 +1053,8 @@ pub(crate) mod host {
                     .cast::<u8>()
                     .add(crate::input::edit::text::KEYWORD_OFFSET)
                     .cast(),
-                crate::input::edit::reovim_input_unicode_property)
+                crate::input::edit::reovim_input_unicode_property,
+            )
         }
     }
     #[inline]
@@ -1058,15 +1067,14 @@ pub(crate) mod host {
                     .cast::<u8>()
                     .add(crate::input::edit::text::KEYWORD_OFFSET)
                     .cast(),
-                crate::input::edit::reovim_input_unicode_property)
+                crate::input::edit::reovim_input_unicode_property,
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn current_line() -> *mut u8 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::storage::memline::reovim_ml_get((*position()).line)
-        }
+        unsafe { crate::storage::memline::reovim_ml_get((*position()).line) }
     }
     #[inline]
     pub(crate) unsafe fn internal_error(where_: *const u8) {
@@ -1087,14 +1095,11 @@ pub(crate) mod host {
     pub(crate) unsafe fn dictionary_string(
         dict: *const Dict,
         key: *const u8,
-        save: bool) -> *mut u8 {
+        save: bool,
+    ) -> *mut u8 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            crate::value::reovim_tv_dict_get_string(
-                dict,
-                key,
-                save,
-                dictionary_number_buffer())
+            crate::value::reovim_tv_dict_get_string(dict, key, save, dictionary_number_buffer())
         }
     }
     #[inline]
@@ -1113,7 +1118,8 @@ pub(crate) mod host {
         unsafe {
             crate::value::expression::evaluator::reovim_set_vim_var_dict(
                 completed_item_index(),
-                dict)
+                dict,
+            )
         }
     }
     #[inline]
@@ -1126,7 +1132,8 @@ pub(crate) mod host {
                     ptr::null_mut(),
                     ptr::null_mut(),
                     false,
-                    *current_buffer());
+                    *current_buffer(),
+                );
             } else {
                 crate::input::edit::controller::reovim_ins_apply_autocmds(completion_events()[1]);
             }
@@ -1143,7 +1150,8 @@ pub(crate) mod host {
         unsafe {
             crate::value::window::reovim_tabpage_win_valid(
                 *crate::value::window::host::current_tab(),
-                window.cast_mut())
+                window.cast_mut(),
+            )
         }
     }
     #[inline]
@@ -1153,7 +1161,8 @@ pub(crate) mod host {
             crate::paths::reovim_path_tail(
                 text,
                 crate::value::abi_types::PATH_FLAGS,
-                crate::ffi::libc_ext::isalpha)
+                crate::ffi::libc_ext::isalpha,
+            )
         }
     }
     #[inline]
@@ -1161,14 +1170,11 @@ pub(crate) mod host {
         text: *mut u8,
         length: i32,
         buffer: *mut u8,
-        capacity: i32) -> *mut u8 {
+        capacity: i32,
+    ) -> *mut u8 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            crate::value::expression::text::reovim_str_foldcase(
-                text,
-                length,
-                buffer,
-                capacity)
+            crate::value::expression::text::reovim_str_foldcase(text, length, buffer, capacity)
         }
     }
     #[inline]
@@ -1185,9 +1191,7 @@ pub(crate) mod host {
     pub(crate) unsafe fn line_length() -> i32 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            crate::storage::memline::reovim_ml_get_length(
-                *current_buffer(),
-                (*position()).line)
+            crate::storage::memline::reovim_ml_get_length(*current_buffer(), (*position()).line)
         }
     }
     #[inline]
@@ -1204,9 +1208,7 @@ pub(crate) mod host {
     pub(crate) unsafe fn redraw_valid(window: *mut c_void) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                window,
-                redraw_valid_kind())
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, redraw_valid_kind())
         }
     }
     #[inline]
@@ -1230,11 +1232,7 @@ pub(crate) mod host {
     #[inline]
     pub(crate) unsafe fn message_delay(milliseconds: u64, ignore: bool) {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::message::reovim_msg_delay(
-                milliseconds,
-                ignore)
-        }
+        unsafe { crate::message::reovim_msg_delay(milliseconds, ignore) }
     }
     #[inline]
     pub(crate) unsafe fn clear_command_line() {
@@ -1252,17 +1250,13 @@ pub(crate) mod host {
     pub(crate) unsafe fn done_pre_event() {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
         unsafe {
-            crate::input::edit::controller::reovim_ins_apply_autocmds(
-                completion_events()[2]);
+            crate::input::edit::controller::reovim_ins_apply_autocmds(completion_events()[2]);
         }
     }
     #[inline]
     pub(crate) unsafe fn in_indent(extra: i32) -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::value::indent::reovim_inindent(
-                extra)
-        }
+        unsafe { crate::value::indent::reovim_inindent(extra) }
     }
     #[inline]
     pub(crate) unsafe fn show_mode() -> i32 {
@@ -1272,9 +1266,7 @@ pub(crate) mod host {
     #[inline]
     pub(crate) unsafe fn buffer_line(buffer: *mut c_void, line: i32) -> *mut u8 {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::storage::memline::reovim_ml_get_impl(buffer, line, false)
-        }
+        unsafe { crate::storage::memline::reovim_ml_get_impl(buffer, line, false) }
     }
     #[inline]
     pub(crate) unsafe fn buffer_line_length(buffer: *mut c_void, line: i32) -> i32 {
@@ -1289,38 +1281,27 @@ pub(crate) mod host {
     #[inline]
     pub(crate) unsafe fn buffer_valid(buffer: *mut c_void) -> bool {
         // SAFETY: `CompleteHost` FFI call; caller guarantees valid native editor state and pointers.
-        unsafe {
-            crate::value::window::reovim_buf_valid(
-                buffer)
-        }
+        unsafe { crate::value::window::reovim_buf_valid(buffer) }
     }
-
 
     #[inline]
     pub(crate) unsafe fn changed_line(a0: *mut c_void) {
         // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-        unsafe {
-            crate::cursor::viewport::reovim_changed_cline_bef_curs(a0)
-        }
+        unsafe { crate::cursor::viewport::reovim_changed_cline_bef_curs(a0) }
     }
     #[inline]
     pub(crate) unsafe fn validate_cursor(a0: *mut c_void) {
         // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-        unsafe {
-            crate::cursor::viewport::reovim_validate_cursor(a0)
-        }
+        unsafe { crate::cursor::viewport::reovim_validate_cursor(a0) }
     }
     #[inline]
     pub(crate) unsafe fn cursor_columns(a0: *mut c_void, a1: i32) {
         // SAFETY: Native completion pointers and offsets are valid for the active editor state.
         unsafe {
             let _v = ();
-            crate::cursor::viewport::scroll::reovim_curs_columns(
-                a0,
-                a1)
+            crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1)
         }
     }
-
 }
 #[repr(C)]
 pub struct Source {
@@ -1376,10 +1357,6 @@ fn completion_unknown() -> Value {
         data: crate::value::Payload { number: 0 },
     }
 }
-
-
-
-
 
 use crate::ffi::libc_ext::{atoi, fclose, strncmp};
 macro_rules! export {
@@ -1639,7 +1616,12 @@ export!(reovim_ins_compl_update_sequence_numbers,()->(),{
 
 unsafe fn local_callback(buffer: *mut c_void, index: usize) -> *mut Callback {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe { buffer.cast::<u8>().add(host::callback_offsets()[index]).cast() }
+    unsafe {
+        buffer
+            .cast::<u8>()
+            .add(host::callback_offsets()[index])
+            .cast()
+    }
 }
 unsafe fn local_function(buffer: *mut c_void, index: usize) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
@@ -1685,24 +1667,25 @@ export!(reovim_set_buflocal_cpt_callbacks,(buffer:*mut c_void)->(),{
     if buffer.is_null() || *host::cached_count()==0 {return;}
     reovim_copy_cpt_callbacks(buffer.cast::<u8>().add(host::buffer_callbacks_offset()).cast(),buffer.cast::<u8>().add(host::buffer_callback_count_offset()).cast(),*host::cached_callbacks(),*host::cached_count());
 });
-unsafe fn set_function(
-    args: *mut crate::options::OptionSet,
-    index: usize) -> *const u8 {
+unsafe fn set_function(args: *mut crate::options::OptionSet, index: usize) -> *const u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let buffer = (*args).buffer;
         let result = if (*args).flags & 2 != 0 {
             crate::options::reovim_option_set_callback_func(
                 (*args).new.string.data,
-                local_callback(buffer, index))
+                local_callback(buffer, index),
+            )
         } else {
             let result = crate::options::reovim_option_set_callback_func(
                 (*args).new.string.data,
-                host::global_callbacks()[index]);
+                host::global_callbacks()[index],
+            );
             if result == 1 && (*args).flags & 1 == 0 {
                 reovim_copy_global_to_buflocal_cb(
                     host::global_callbacks()[index],
-                    local_callback(buffer, index));
+                    local_callback(buffer, index),
+                );
             }
             result
         };
@@ -1908,7 +1891,9 @@ unsafe fn advance_cluster(text: *mut u8) -> *mut u8 {
             0,
             false,
             crate::options::retired::utf8proc_grapheme_break_stateful,
-            *crate::options::host::arabic_shape() != 0 && *crate::options::host::terminal_bidi() == 0) as usize)
+            *crate::options::host::arabic_shape() != 0
+                && *crate::options::host::terminal_bidi() == 0,
+        ) as usize)
     }
 }
 export!(reovim_ins_compl_longest_match,(entry:*mut Match)->(),{
@@ -2285,7 +2270,8 @@ unsafe fn preinsert_longest() -> bool {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         *host::autocomplete()
-            && completion_flags() & (host::longest_flag() | host::preinsert() | retired::host_retired::fuzzy())
+            && completion_flags()
+                & (host::longest_flag() | host::preinsert() | retired::host_retired::fuzzy())
                 == host::longest_flag()
     }
 }
@@ -2304,7 +2290,9 @@ unsafe fn preinsert_effect() -> bool {
 }
 unsafe fn need_restart() -> bool {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe { *host::was_interrupted() || (matches!(*host::mode(), 12 | 13) && *host::refresh_always()) }
+    unsafe {
+        *host::was_interrupted() || (matches!(*host::mode(), 12 | 13) && *host::refresh_always())
+    }
 }
 export!(reovim_ins_compl_addleader,(character:i32)->(),{
     if preinsert_effect() {reovim_ins_compl_delete(false);}
@@ -2804,9 +2792,7 @@ unsafe fn compl_line_matches_at_word_end(expected: ApiString) -> bool {
             return true;
         }
         let next_ptr = host::current_line().add(cur_col as usize);
-        !crate::value::expression::text::reovim_vim_iswordp_buf(
-            next_ptr,
-            *host::current_buffer())
+        !crate::value::expression::text::reovim_vim_iswordp_buf(next_ptr, *host::current_buffer())
     }
 }
 export!(reovim_ins_compl_refresh_always,()->bool,{matches!(*host::mode(),12|13) && *host::refresh_always()});
@@ -3380,18 +3366,11 @@ export!(reovim_get_next_tag_completion,()->(),{
 
 unsafe fn previous_character(line: *mut u8, text: *mut u8) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        text.sub(
-            crate::value::mbyte::reovim_utf_head_off(line, text.sub(1))
-                as usize
-                + 1)
-    }
+    unsafe { text.sub(crate::value::mbyte::reovim_utf_head_off(line, text.sub(1)) as usize + 1) }
 }
 unsafe fn word_pointer(text: *const u8) -> bool {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        crate::value::expression::text::reovim_vim_iswordp_buf(text, *host::current_buffer())
-    }
+    unsafe { crate::value::expression::text::reovim_vim_iswordp_buf(text, *host::current_buffer()) }
 }
 unsafe fn copy_pattern(text: *const u8, size: usize) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
@@ -3617,7 +3596,7 @@ export!(reovim_ins_complete,(character:i32,enable_popup:bool)->i32,{
     let count=reovim_ins_compl_next(true,reovim_ins_compl_key2count(character),insert);
     if *host::autocomplete() {*host::time_expired()=false;}
     if count>1 {*host::matches()=count;}*host::current()= *host::shown();*host::direction().cast_mut()= *host::shown_direction();
-    
+
     if *host::interrupted() && *crate::input::state::state_hf::global_busy()==0 {super::buffer::reovim_vgetc();*host::interrupted().cast_mut()=false;}
     let no_matches=(**host::first()).next== *host::first();
     if no_matches && (*host::length()>1 || *host::continuation() & 1!=0 || (*host::mode()!=0 && !matches!(*host::mode(),262|263))) {*host::continuation().cast_mut() &= !4;}
@@ -3995,7 +3974,8 @@ export!(reovim_ins_compl_get_exp,(initial:*mut crate::value::mbyte::Position)->i
 pub unsafe extern "C" fn reovim_sort_filename_indices(
     indices: *mut i32,
     length: usize,
-    scores: *const i32) {
+    scores: *const i32,
+) {
     if length < 2 {
         return;
     }
@@ -4071,7 +4051,11 @@ unsafe fn completion_flags() -> u32 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let local = field::<u32>(*host::current_buffer(), host::local_flags_offset());
-        if local != 0 { local } else { *host::global_flags() }
+        if local != 0 {
+            local
+        } else {
+            *host::global_flags()
+        }
     }
 }
 pub mod retired;
@@ -4088,8 +4072,6 @@ unsafe fn clear_extmarks() {
         });
     }
 }
-
-
 
 #[cfg(test)]
 mod common_prefix_tests {

@@ -39,8 +39,7 @@ pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
                 }
                 super::apply::undo_apply(true, event);
             } else {
-                if (*field::<*mut Header>(b, B_U_CURHEAD)).is_null() || reovim_undo_level(b) <= 0
-                {
+                if (*field::<*mut Header>(b, B_U_CURHEAD)).is_null() || reovim_undo_level(b) <= 0 {
                     crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
                     if left == count - 1 {
                         retired::reovim_undo_native_replay_message(1);
@@ -76,7 +75,11 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
                 retired::set_undo_undoes(false);
             }
         } else {
-            retired::set_undo_undoes(if vi { !retired::get_undo_undoes() } else { true });
+            retired::set_undo_undoes(if vi {
+                !retired::get_undo_undoes()
+            } else {
+                true
+            });
         }
         undo_do(count, false, true);
     }

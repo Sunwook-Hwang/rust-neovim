@@ -818,7 +818,6 @@ pub unsafe fn reovim_text_reverse_clusters(
 }
 /// # Safety
 /// p is terminated; the return pointer is null or aliases p.
-#[unsafe(export_name = "vim_strchr")]
 pub unsafe extern "C" fn entry_vim_strchr(p: *const u8, c: i32) -> *mut u8 {
     // SAFETY: encoded needle is at most six bytes; candidate comparisons stop at NUL.
     unsafe {

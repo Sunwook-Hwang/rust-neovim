@@ -82,12 +82,7 @@ fn handle_x_keys(c: i32) -> i32 {
     }
     c
 }
-unsafe fn extract_modifiers(
-    mut c: i32,
-    mods: *mut i32,
-    simplify: bool,
-    did: *mut bool,
-) -> i32 {
+unsafe fn extract_modifiers(mut c: i32, mods: *mut i32, simplify: bool, did: *mut bool) -> i32 {
     // SAFETY: `mods` is a valid writable pointer; `did` is null or writable.
     unsafe {
         let mut m = *mods;
@@ -363,7 +358,8 @@ unsafe fn find_special_key(
             } else {
                 (
                     1,
-                    grapheme::reovim_utfc_ptr2len(dash.add(1), retired::host::compose_fn()) as usize,
+                    grapheme::reovim_utfc_ptr2len(dash.add(1), retired::host::compose_fn())
+                        as usize,
                 )
             };
             if mods != 0 && *dash.add(n + 1) == b'>' {
@@ -486,9 +482,15 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             {
                 if left >= 5 && ascii_prefix(src, b"<SID>") {
                     if sid_arg < 0 || (sid_arg == 0 && *retired::host::sid() <= 0) {
-                        retired::host::message(c"E81: Using <SID> not in a script context".as_ptr().cast());
+                        retired::host::message(
+                            c"E81: Using <SID> not in a script context".as_ptr().cast(),
+                        );
                     } else {
-                        let sid = if sid_arg == 0 { *retired::host::sid() } else { sid_arg };
+                        let sid = if sid_arg == 0 {
+                            *retired::host::sid()
+                        } else {
+                            sid_arg
+                        };
                         *out.add(n) = 128;
                         *out.add(n + 1) = 253;
                         *out.add(n + 2) = key(5) as u8;
@@ -500,7 +502,8 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                         continue;
                     }
                 }
-                let added = trans_special(&mut src,
+                let added = trans_special(
+                    &mut src,
                     left,
                     out.add(n),
                     1 | if flags & 8 != 0 { 0 } else { 8 },
@@ -517,7 +520,10 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                 let (size, value) = if left >= 8 && ascii_prefix(src, b"<Leader>") {
                     (8, retired::host::variable(c"g:mapleader".as_ptr().cast()))
                 } else if left >= 13 && ascii_prefix(src, b"<LocalLeader>") {
-                    (13, retired::host::variable(c"g:maplocalleader".as_ptr().cast()))
+                    (
+                        13,
+                        retired::host::variable(c"g:maplocalleader".as_ptr().cast()),
+                    )
                 } else {
                     (0, ptr::null_mut())
                 };
@@ -553,8 +559,12 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
             }
             src = from.add(i);
             // A bounded API string may contain NUL: consume it instead of stalling.
-            let count =
-                grapheme::reovim_utfc_ptr2len_len(src, (len - i) as i32, retired::host::compose_fn()).max(1);
+            let count = grapheme::reovim_utfc_ptr2len_len(
+                src,
+                (len - i) as i32,
+                retired::host::compose_fn(),
+            )
+            .max(1);
             for _ in 0..count {
                 let c = *from.add(i);
                 if c == 128 {

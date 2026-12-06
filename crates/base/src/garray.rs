@@ -61,101 +61,101 @@ mod ops {
 
     const ALIGN: usize = 16;
 
-        #[inline(always)]
-        pub(super) unsafe fn ga_alloc(size: usize) -> *mut c_void {
-            let layout = Layout::from_size_align(size.max(1), ALIGN).unwrap();
-            // SAFETY: non-zero aligned layout in test allocator.
-            let ptr = unsafe { alloc(layout) };
-            assert!(!ptr.is_null());
-            ALLOCS.lock().unwrap().insert(ptr as usize, layout);
-            ptr.cast()
-        }
+    #[inline(always)]
+    pub(super) unsafe fn ga_alloc(size: usize) -> *mut c_void {
+        let layout = Layout::from_size_align(size.max(1), ALIGN).unwrap();
+        // SAFETY: non-zero aligned layout in test allocator.
+        let ptr = unsafe { alloc(layout) };
+        assert!(!ptr.is_null());
+        ALLOCS.lock().unwrap().insert(ptr as usize, layout);
+        ptr.cast()
+    }
 
-        #[inline(always)]
-        pub(super) unsafe fn ga_realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-            if ptr.is_null() {
-                // SAFETY: delegates to `ga_alloc` for null pointer.
-                return unsafe { ga_alloc(size) };
-            }
-            let new_size = size.max(1);
-            let mut map = ALLOCS.lock().unwrap();
-            let old_layout = map
-                .remove(&(ptr as usize))
-                .expect("unknown allocation in test_realloc");
-            // SAFETY: `ptr` was allocated with `old_layout` by `ga_alloc`.
-            let new_ptr = unsafe { realloc(ptr.cast(), old_layout, new_size) };
-            assert!(!new_ptr.is_null());
-            let new_layout = Layout::from_size_align(new_size, ALIGN).unwrap();
-            map.insert(new_ptr as usize, new_layout);
-            new_ptr.cast()
+    #[inline(always)]
+    pub(super) unsafe fn ga_realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
+        if ptr.is_null() {
+            // SAFETY: delegates to `ga_alloc` for null pointer.
+            return unsafe { ga_alloc(size) };
         }
+        let new_size = size.max(1);
+        let mut map = ALLOCS.lock().unwrap();
+        let old_layout = map
+            .remove(&(ptr as usize))
+            .expect("unknown allocation in test_realloc");
+        // SAFETY: `ptr` was allocated with `old_layout` by `ga_alloc`.
+        let new_ptr = unsafe { realloc(ptr.cast(), old_layout, new_size) };
+        assert!(!new_ptr.is_null());
+        let new_layout = Layout::from_size_align(new_size, ALIGN).unwrap();
+        map.insert(new_ptr as usize, new_layout);
+        new_ptr.cast()
+    }
 
-        #[inline(always)]
-        pub(super) unsafe fn ga_free(ptr: *mut c_void) {
-            if ptr.is_null() {
-                return;
-            }
-            FREES.fetch_add(1, Ordering::Relaxed);
-            let layout = ALLOCS
-                .lock()
-                .unwrap()
-                .remove(&(ptr as usize))
-                .expect("unknown allocation in test_free");
-            // SAFETY: `ptr` was allocated with `layout` by `ga_alloc`/`ga_realloc`.
-            unsafe { dealloc(ptr.cast(), layout) };
+    #[inline(always)]
+    pub(super) unsafe fn ga_free(ptr: *mut c_void) {
+        if ptr.is_null() {
+            return;
         }
+        FREES.fetch_add(1, Ordering::Relaxed);
+        let layout = ALLOCS
+            .lock()
+            .unwrap()
+            .remove(&(ptr as usize))
+            .expect("unknown allocation in test_free");
+        // SAFETY: `ptr` was allocated with `layout` by `ga_alloc`/`ga_realloc`.
+        unsafe { dealloc(ptr.cast(), layout) };
+    }
 
-        #[inline(always)]
-        pub(super) unsafe fn ga_sort(strings: *mut *mut u8, count: i32) {
-            if count <= 1 || strings.is_null() {
-                return;
-            }
-            // SAFETY: `strings` holds `count` valid NUL-terminated string pointers.
-            unsafe {
-                let slice = core::slice::from_raw_parts_mut(strings, count as usize);
-                slice.sort_by(|&a, &b| {
-                    CStr::from_ptr(a.cast())
-                        .to_bytes()
-                        .cmp(CStr::from_ptr(b.cast()).to_bytes())
-                });
-            }
+    #[inline(always)]
+    pub(super) unsafe fn ga_sort(strings: *mut *mut u8, count: i32) {
+        if count <= 1 || strings.is_null() {
+            return;
         }
+        // SAFETY: `strings` holds `count` valid NUL-terminated string pointers.
+        unsafe {
+            let slice = core::slice::from_raw_parts_mut(strings, count as usize);
+            slice.sort_by(|&a, &b| {
+                CStr::from_ptr(a.cast())
+                    .to_bytes()
+                    .cmp(CStr::from_ptr(b.cast()).to_bytes())
+            });
+        }
+    }
 
-        #[inline(always)]
-        pub(super) unsafe fn ga_compare(a: *const u8, b: *const u8) -> i32 {
-            // SAFETY: `a` and `b` are valid NUL-terminated C strings.
-            let (sa, sb) = unsafe {
-                (
-                    CStr::from_ptr(a.cast()).to_bytes(),
-                    CStr::from_ptr(b.cast()).to_bytes(),
-                )
-            };
-            if !IGNORECASE.load(Ordering::Relaxed) {
-                match sa.cmp(sb) {
-                    core::cmp::Ordering::Less => -1,
-                    core::cmp::Ordering::Equal => 0,
-                    core::cmp::Ordering::Greater => 1,
+    #[inline(always)]
+    pub(super) unsafe fn ga_compare(a: *const u8, b: *const u8) -> i32 {
+        // SAFETY: `a` and `b` are valid NUL-terminated C strings.
+        let (sa, sb) = unsafe {
+            (
+                CStr::from_ptr(a.cast()).to_bytes(),
+                CStr::from_ptr(b.cast()).to_bytes(),
+            )
+        };
+        if !IGNORECASE.load(Ordering::Relaxed) {
+            match sa.cmp(sb) {
+                core::cmp::Ordering::Less => -1,
+                core::cmp::Ordering::Equal => 0,
+                core::cmp::Ordering::Greater => 1,
+            }
+        } else {
+            let mut i = 0;
+            while i < sa.len() && i < sb.len() {
+                let x = sa[i].to_ascii_lowercase();
+                let y = sb[i].to_ascii_lowercase();
+                if x != y {
+                    return i32::from(x) - i32::from(y);
                 }
-            } else {
-                let mut i = 0;
-                while i < sa.len() && i < sb.len() {
-                    let x = sa[i].to_ascii_lowercase();
-                    let y = sb[i].to_ascii_lowercase();
-                    if x != y {
-                        return i32::from(x) - i32::from(y);
-                    }
-                    i += 1;
-                }
-                let x = if i < sa.len() { sa[i] } else { 0 };
-                let y = if i < sb.len() { sb[i] } else { 0 };
-                i32::from(x) - i32::from(y)
+                i += 1;
             }
+            let x = if i < sa.len() { sa[i] } else { 0 };
+            let y = if i < sb.len() { sb[i] } else { 0 };
+            i32::from(x) - i32::from(y)
         }
+    }
 
-        #[inline(always)]
-        pub(super) unsafe fn ga_warn(_kind: i32, _a: usize, _b: usize) {
-            WARNINGS.fetch_add(1, Ordering::Relaxed);
-        }
+    #[inline(always)]
+    pub(super) unsafe fn ga_warn(_kind: i32, _a: usize, _b: usize) {
+        WARNINGS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 #[inline]
@@ -236,8 +236,7 @@ pub unsafe fn reovim_ga_grow(gap: *mut GArray, mut n: i32) {
         let new_maxlen = (*gap).len + n;
         let new_size = (*gap).itemsize as usize * new_maxlen as usize;
         let old_size = (*gap).itemsize as usize * (*gap).maxlen as usize;
-        let p = ops::ga_realloc((*gap).data.cast(), new_size)
-            .cast::<u8>();
+        let p = ops::ga_realloc((*gap).data.cast(), new_size).cast::<u8>();
         ptr::write_bytes(p.add(old_size), 0, new_size - old_size);
         (*gap).maxlen = new_maxlen;
         (*gap).data = p;
@@ -288,11 +287,7 @@ pub unsafe fn reovim_ga_set_growsize(gap: *mut GArray, growsize: i32) {
 }
 /// # Safety
 /// host/gap are live; gap is not an allocated array requiring destruction.
-pub unsafe fn reovim_ga_init(
-    gap: *mut GArray,
-    itemsize: i32,
-    growsize: i32,
-) {
+pub unsafe fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
     // SAFETY: initialization writes the fields without inspecting uninitialized state.
     unsafe {
         (*gap).data = ptr::null_mut();
@@ -328,10 +323,7 @@ pub unsafe fn reovim_ga_remove_duplicate_strings(gap: *mut GArray) {
 }
 /// # Safety
 /// gap contains live terminated strings; sep is terminated, host allocation never returns NULL.
-pub unsafe fn reovim_ga_concat_strings(
-    gap: *const GArray,
-    sep: *const u8,
-) -> *mut u8 {
+pub unsafe fn reovim_ga_concat_strings(gap: *const GArray, sep: *const u8) -> *mut u8 {
     // SAFETY: length calculation reserves all copies and one terminator.
     unsafe {
         let nelem = (*gap).len as usize;
@@ -372,11 +364,7 @@ pub unsafe fn reovim_ga_concat_strings(
 /// # Safety
 /// s is readable for len bytes and disjoint; all lengths fit C's int metadata.
 #[inline]
-pub unsafe fn reovim_ga_concat_len(
-    gap: *mut GArray,
-    s: *const u8,
-    len: usize,
-) {
+pub unsafe fn reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
     // SAFETY: s is readable for len bytes, disjoint from the array's allocation.
     unsafe {
         if len == 0 {
@@ -411,10 +399,7 @@ pub unsafe fn reovim_ga_append(gap: *mut GArray, c: u8) {
 }
 /// # Safety
 /// host/gap are valid; item_size matches allocated slot capacity and lengths fit C.
-pub unsafe fn reovim_ga_append_via_ptr(
-    gap: *mut GArray,
-    item_size: usize,
-) -> *mut u8 {
+pub unsafe fn reovim_ga_append_via_ptr(gap: *mut GArray, item_size: usize) -> *mut u8 {
     // SAFETY: preserves C's warning and offset semantics even on mismatched item sizes.
     unsafe {
         if item_size as i32 != (*gap).itemsize {
@@ -479,7 +464,7 @@ mod tests {
     #[test]
     fn direct_wrappers_handle_string_dedup_concat_and_clear_strings() {
         unsafe {
-                        let mut ga = GArray {
+            let mut ga = GArray {
                 len: 0,
                 maxlen: 0,
                 itemsize: 0,
@@ -634,7 +619,7 @@ mod tests {
 
             // 3. ga_concat_strings, ga_remove_duplicate_strings (case-sensitive & ignorecase),
             //    free accounting, pointer ownership, and ga_clear_strings.
-                        for trial in 0..300 {
+            for trial in 0..300 {
                 let n = (next_random() % 64) as usize;
                 let ic = trial % 2 == 1;
                 ops::IGNORECASE.store(ic, Ordering::Relaxed);

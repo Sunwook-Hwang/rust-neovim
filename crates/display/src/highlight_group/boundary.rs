@@ -6,8 +6,7 @@ pub unsafe extern "C" fn reovim_group_free_highlight() {
     unsafe {
         garray::reovim_ga_clear(super::groups());
         super::retired::clear_highlight_unames();
-        let memory =
-            crate::allocation::reovim_arena_finish(super::retired::highlight_arena_ptr());
+        let memory = crate::allocation::reovim_arena_finish(super::retired::highlight_arena_ptr());
         crate::allocation::reovim_arena_mem_free(memory);
     }
 }
@@ -17,6 +16,7 @@ pub unsafe extern "C" fn reovim_group_get_highlight_name(
     expand: *mut c_void,
     index: i32,
 ) -> *mut u8 {
+    // SAFETY: Caller supplies a valid completion expand pointer and index.
     unsafe { reovim_get_highlight_name_ext(expand, index, true).cast_mut() }
 }
 /// # Safety

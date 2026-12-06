@@ -146,10 +146,12 @@ pub mod host {
     }
     #[inline]
     pub(crate) unsafe fn wrong_func(dict: *mut Dict, tv: *mut Value, name: *const u8) -> i32 {
+        // SAFETY: Caller passes valid dict, typval, and NUL-terminated name pointers.
         unsafe { crate::value::control::reovim_value_dict_wrong_name(dict, tv, name) }
     }
     #[inline]
     pub(crate) unsafe fn valid_name(key: *const u8) -> bool {
+        // SAFETY: Caller passes a valid NUL-terminated variable name pointer.
         unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_valid_varname(key) }
     }
     #[inline]

@@ -60,8 +60,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
             } else if top < new_line {
                 let mut i = 0;
                 while i < new_size && i < old_size {
-                    let old =
-                        memline::reovim_ml_get_impl(current(), top + 1 + i, false);
+                    let old = memline::reovim_ml_get_impl(current(), top + 1 + i, false);
                     if CStr::from_ptr((*(*entry).lines.add(i as usize)).cast())
                         != CStr::from_ptr(old.cast())
                     {
@@ -82,10 +81,8 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 && old_size == new_size
                 && !crate::large_file::is_active(current())
             {
-                let array = allocation::reovim_xmalloc(
-                    size_of::<*mut u8>() * old_size as usize,
-                )
-                .cast::<*mut u8>();
+                let array = allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
+                    .cast::<*mut u8>();
                 for i in 0..old_size {
                     let line = top + 1 + i;
                     *array.add(i as usize) = reovim_undo_copy_line(current(), line);
@@ -102,10 +99,9 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 array
             } else {
                 let array = if old_size > 0 {
-                    let array = allocation::reovim_xmalloc(
-                        size_of::<*mut u8>() * old_size as usize,
-                    )
-                    .cast::<*mut u8>();
+                    let array =
+                        allocation::reovim_xmalloc(size_of::<*mut u8>() * old_size as usize)
+                            .cast::<*mut u8>();
                     if old_size > 1 {
                         for i in 0..old_size {
                             let line = top + 1 + i;
@@ -114,12 +110,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                         if old_size >= (*state(current())).count {
                             empty = true;
                         }
-                        memline::reovim_ml_delete_range(
-                            current(),
-                            top + 1,
-                            old_size,
-                            0,
-                        );
+                        memline::reovim_ml_delete_range(current(), top + 1, old_size, 0);
                     } else {
                         let line = top + 1;
                         *array = reovim_undo_copy_line(current(), line);

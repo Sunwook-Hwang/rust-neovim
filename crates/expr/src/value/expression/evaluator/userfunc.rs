@@ -7,8 +7,6 @@ use core::mem::{offset_of, size_of};
 #[path = "userfunc_vm.rs"]
 mod vm;
 
-pub struct UserFunctionHost(pub u8);
-
 // The upstream flag layout ends at FC_LUAREF (0x800). Preserve Function's ABI
 // by reusing its registry handle field and tagging the two other engines here.
 
@@ -17,63 +15,77 @@ unsafe fn argument_error(code: i32, arg: *const u8) {
         match code {
             0 => (crate::value::typval_retired::reovim_value_string_error)(
                 c"E125: Illegal argument: %s".as_ptr().cast(),
-                arg),
+                arg,
+            ),
             1 => (crate::value::typval_retired::reovim_value_string_error)(
                 c"E853: Duplicate argument name: %s".as_ptr().cast(),
-                arg),
+                arg,
+            ),
             2 => (crate::value::typval_retired::reovim_value_message)(
                 c"E989: Non-default argument follows default argument"
                     .as_ptr()
-                    .cast()),
+                    .cast(),
+            ),
             3 => {
                 crate::message::semsg_fmt(
                     crate::value::typval_retired::reovim_value_translate(
                         c"E1068: No white space allowed before '%s': %s"
                             .as_ptr()
-                            .cast()),
+                            .cast(),
+                    ),
                     &[
                         crate::message::FormatArg::Str(c",".as_ptr().cast()),
                         crate::message::FormatArg::Str(arg),
-                    ]);
+                    ],
+                );
             }
             4 => (crate::value::typval_retired::reovim_value_string_error)(
                 super::eval_host::invarg(),
-                arg),
+                arg,
+            ),
             5 => (crate::value::typval_retired::reovim_value_string_error)(
                 c"E193: %s not inside a function".as_ptr().cast(),
-                c"defer".as_ptr().cast()),
+                c"defer".as_ptr().cast(),
+            ),
             6 => (crate::value::typval_retired::reovim_value_message)(
-                c"E129: Function name required".as_ptr().cast()),
+                c"E129: Function name required".as_ptr().cast(),
+            ),
             7 => (crate::value::typval_retired::reovim_value_message)(
-                c"E718: Funcref required".as_ptr().cast()),
+                c"E718: Funcref required".as_ptr().cast(),
+            ),
             8 => (crate::value::typval_retired::reovim_value_message)(
-                c"E81: Using <SID> not in a script context".as_ptr().cast()),
+                c"E81: Using <SID> not in a script context".as_ptr().cast(),
+            ),
             9 => (crate::value::typval_retired::reovim_value_string_error)(
                 c"E128: Function name must start with a capital or \"s:\": %s"
                     .as_ptr()
                     .cast(),
-                arg),
+                arg,
+            ),
             10 => (crate::value::typval_retired::reovim_value_string_error)(
                 c"E884: Function name cannot contain a colon: %s"
                     .as_ptr()
                     .cast(),
-                arg),
+                arg,
+            ),
             11 => (crate::value::typval_retired::reovim_value_string_error)(
                 super::eval_host::invexpr(),
-                arg),
+                arg,
+            ),
             12 => (crate::value::typval_retired::reovim_value_message)(
                 c"E1300: Cannot use a partial with dictionary for :defer"
                     .as_ptr()
-                    .cast()),
+                    .cast(),
+            ),
             _ => {}
         }
     }
 }
 unsafe fn end_warning(arg: *const u8) {
     unsafe {
-        let mh = ();
         let format = crate::value::typval_retired::reovim_value_translate(
-            c"W22: Text found after :endfunction: %s".as_ptr().cast());
+            c"W22: Text found after :endfunction: %s".as_ptr().cast(),
+        );
         let mut values = [
             Value {
                 kind: STRING,
@@ -97,14 +109,15 @@ unsafe fn end_warning(arg: *const u8) {
             crate::message::host::io_capacity(),
             format,
             ptr::null_mut(),
-            values.as_mut_ptr());
+            values.as_mut_ptr(),
+        );
         crate::message::reovim_swmsg(true);
     }
 }
 #[path = "userfunc_retired.rs"]
 pub mod retired;
-pub(crate) use retired::user_host as fn_host;
 pub(crate) use retired::def_host_fns as def_host;
+pub(crate) use retired::user_host as fn_host;
 
 macro_rules! function {
     ($name:ident, $symbol:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:block) => {
@@ -113,6 +126,7 @@ macro_rules! function {
         /// # Safety
         /// Native objects and host services obey the pinned user-function contract.
         pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller satisfies the user-function ABI contract.
             unsafe { $name($($arg),*) }
         }
     };
@@ -122,6 +136,7 @@ macro_rules! function {
         /// # Safety
         /// Native objects and host services obey the pinned user-function contract.
         pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*) -> $ret {
+            // SAFETY: Caller satisfies the user-function ABI contract.
             unsafe { $name($($arg),*) }
         }
     };
@@ -133,7 +148,8 @@ unsafe fn find_item(key: *const u8) -> *mut HashItem {
             (*fn_host::table()).array,
             (*fn_host::table()).mask,
             key,
-            crate::hashtab::removed())
+            crate::hashtab::removed(),
+        )
     }
 }
 #[inline]
@@ -738,9 +754,7 @@ function!(invoke_all_defer,reovim_user_invoke_all_defer,()->(),{
 });
 
 pub unsafe fn invoke_all_defer_native() {
-    unsafe {
-        reovim_user_invoke_all_defer()
-    }
+    unsafe { reovim_user_invoke_all_defer() }
 }
 function!(call_user_func_check,reovim_user_call_user_func_check,(fp:*mut Function,count:i32,args:*mut Value,result:*mut Value,execution:*mut FuncExec,selfdict:*mut Dict)->i32,{
     unsafe {
@@ -905,9 +919,7 @@ function!(register_luafunc,reovim_user_register_luafunc,(lua:i32)->*mut u8,{
 
 /// # Safety
 /// The user-function host is initialized and this function takes ownership of `id`.
-pub unsafe fn register_script_ref(
-    engine: crate::script::ScriptEngine,
-    id: i32) -> *mut u8 {
+pub unsafe fn register_script_ref(engine: crate::script::ScriptEngine, id: i32) -> *mut u8 {
     // SAFETY: allocation and insertion use the editor thread's live function table.
     unsafe {
         let key = get_lambda_name();
@@ -919,7 +931,11 @@ pub unsafe fn register_script_ref(
             crate::script::ScriptEngine::Lua => 0x800,
         };
         (*fp).calls = 0;
-        ptr::copy_nonoverlapping(fn_host::script_context(), ptr::addr_of_mut!((*fp).script), 1);
+        ptr::copy_nonoverlapping(
+            fn_host::script_context(),
+            ptr::addr_of_mut!((*fp).script),
+            1,
+        );
         (*fp).lua_ref = id;
         crate::hashtab::reovim_hash_add(fn_host::table(), name(fp));
         name(fp)
@@ -1349,10 +1365,7 @@ unsafe fn body_white(key: *const u8) -> *mut u8 {
     unsafe { crate::text::reovim_text_skipwhite(key) }
 }
 #[inline]
-unsafe fn body_command(
-    p: *mut *mut u8,
-    key: &core::ffi::CStr,
-    min: i32) -> bool {
+unsafe fn body_command(p: *mut *mut u8, key: &core::ffi::CStr, min: i32) -> bool {
     // SAFETY: `p` points to a live command cursor and `key` is a NUL-terminated static literal.
     unsafe {
         crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_checkforcmd(p, key.as_ptr().cast(), min)
@@ -1708,7 +1721,8 @@ unsafe fn argument_slot(
     fc: *mut Call,
     index: &mut usize,
     key: *const u8,
-    len: usize) -> *mut DictItem {
+    len: usize,
+) -> *mut DictItem {
     unsafe {
         if *index < 12 && len <= 20 {
             let item = ptr::addr_of_mut!((*fc).fixed)

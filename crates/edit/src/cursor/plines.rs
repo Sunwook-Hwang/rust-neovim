@@ -41,16 +41,7 @@ const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
 // The production `fold` callback is a C relay (`hasFoldingWin`) to this Rust owner.
 // Line heights are computed for every window line, so they call it directly.
 unsafe fn has_fold(w: *mut c_void, n: i32, first: *mut i32, last: *mut i32, cache: bool) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_has_window(
-            w,
-            n,
-            first,
-            last,
-            cache,
-            ptr::null_mut(),
-        )
-    }
+    unsafe { crate::fold::reovim_fold_has_window(w, n, first, last, cache, ptr::null_mut()) }
 }
 macro_rules! export {
     ($name:ident, ($($arg:ident:$ty:ty),*) -> $ret:ty, $body:block) => {
@@ -96,12 +87,7 @@ unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
         )
     }
 }
-pub(crate) unsafe fn init(
-    ctx: *mut Context,
-    w: *mut c_void,
-    n: i32,
-    text: *mut u8,
-) -> bool {
+pub(crate) unsafe fn init(ctx: *mut Context, w: *mut c_void, n: i32, text: *mut u8) -> bool {
     unsafe {
         // The iterator remains uninitialized when there is no inline text, as in C.
         (*ctx).window = w;
@@ -113,8 +99,7 @@ pub(crate) unsafe fn init(
         (*ctx).indent_width = i32::MIN;
         (*ctx).tabstop = load::<i32>(w, W_P_LIST) == 0 || load::<i32>(w, W_P_LCS_TAB1) != 0;
         if n > 0 {
-            let tree =
-                field::<crate::marktree::Tree>(buffer(w), crate::decoration::BUF_MARKTREE);
+            let tree = field::<crate::marktree::Tree>(buffer(w), crate::decoration::BUF_MARKTREE);
             if crate::marktree::abi::reovim_mt_marktree_itr_get_filter(
                 tree,
                 n - 1,
@@ -230,12 +215,7 @@ unsafe fn indent(ctx: *mut Context, sbr: *mut u8) -> i32 {
         (*ctx).indent_width
     }
 }
-pub(crate) unsafe fn regular(
-    ctx: *mut Context,
-    cur: *const u8,
-    vcol: i32,
-    ch: i32,
-) -> CharSize {
+pub(crate) unsafe fn regular(ctx: *mut Context, cur: *const u8, vcol: i32, ch: i32) -> CharSize {
     unsafe { regular_impl::<false>(ctx, cur, vcol, ch, 0) }
 }
 unsafe fn regular_impl<const DECODED: bool>(
@@ -341,8 +321,7 @@ unsafe fn regular_impl<const DECODED: bool>(
             let sbr = self::retired::get_showbreak_value(w);
             if *sbr != 0 || load::<i32>(w, W_P_BRI) != 0 {
                 let view = load::<i32>(w, crate::value::window::WIN_VIEW_WIDTH);
-                let (mut prev_off, off2) =
-                    crate::cursor::viewport::col_offsets(w);
+                let (mut prev_off, off2) = crate::cursor::viewport::col_offsets(w);
                 let width2 = view - prev_off + off2;
                 let mut wcol = vcol + prev_off;
                 let max_head = (*ctx).maximum_head;
@@ -488,7 +467,8 @@ pub(crate) unsafe fn size_decoded(
 ) -> CharSize {
     unsafe {
         if fast_type {
-            fast_impl::<true>((*ctx).window,
+            fast_impl::<true>(
+                (*ctx).window,
                 ci.ptr,
                 (*ctx).tabstop,
                 col,
@@ -500,12 +480,7 @@ pub(crate) unsafe fn size_decoded(
         }
     }
 }
-unsafe fn linesize(
-    ctx: *mut Context,
-    fast_type: bool,
-    mut column: i32,
-    limit: i32,
-) -> i32 {
+unsafe fn linesize(ctx: *mut Context, fast_type: bool, mut column: i32, limit: i32) -> i32 {
     unsafe {
         if fast_type {
             let w = (*ctx).window;
@@ -618,11 +593,7 @@ thread_local! {
 }
 
 #[inline]
-unsafe fn vcol_cache_key(
-    w: *mut c_void,
-    lnum: i32,
-    tabstop: bool,
-) -> Option<VcolCacheKey> {
+unsafe fn vcol_cache_key(w: *mut c_void, lnum: i32, tabstop: bool) -> Option<VcolCacheKey> {
     // SAFETY: `w` is a live window pointer on the main thread.
     unsafe {
         let b = buffer(w);
@@ -747,7 +718,8 @@ pub(crate) unsafe fn vcol(
                         char_size = CharSize { width: 1, head: 0 };
                     } else {
                         ci = crate::render::char_info(p);
-                        char_size = fast_impl::<true>(w,
+                        char_size = fast_impl::<true>(
+                            w,
                             ci.ptr,
                             (*ctx).tabstop,
                             col,
@@ -764,7 +736,8 @@ pub(crate) unsafe fn vcol(
                     continue;
                 }
                 let step_ci = crate::render::char_info(p);
-                let step_size = fast_impl::<true>(w,
+                let step_size = fast_impl::<true>(
+                    w,
                     step_ci.ptr,
                     (*ctx).tabstop,
                     col,
@@ -852,12 +825,7 @@ pub(crate) unsafe fn vvcol(
         let mut add = (*pos).extra;
         let mut endadd = 0;
         let text = line(w, (*pos).line);
-        if (*pos).col
-            < crate::storage::memline::reovim_ml_get_length(
-                buffer(w),
-                (*pos).line,
-            )
-        {
+        if (*pos).col < crate::storage::memline::reovim_ml_get_length(buffer(w), (*pos).line) {
             let p = text.add((*pos).col as usize);
             let c = crate::utf8::reovim_utf_ptr2char(p);
             if c != 9 && self::retired::vim_isprintc(c) {
@@ -945,9 +913,7 @@ unsafe fn nofold_limited(w: *mut c_void, n: i32, limit_lines: Option<i32>) -> i3
         }
         let width2 = width + crate::cursor::viewport::reovim_win_col_off2(w);
         let mut col = if fast_type {
-            let line_len =
-                crate::storage::memline::reovim_ml_get_length(buffer(w), n)
-                    as usize;
+            let line_len = crate::storage::memline::reovim_ml_get_length(buffer(w), n) as usize;
             let max_col_opt = limit_lines.and_then(|ml| {
                 if ml <= 0 || width2 <= 0 {
                     None

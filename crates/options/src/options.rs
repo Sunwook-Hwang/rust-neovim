@@ -7,7 +7,6 @@ use crate::value::abi_types::PopupItem;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 
-
 // Module declarations stay at file depth 0 so the build-time symbol resolver
 // (`build_codegen/symbol_resolver.rs`) reaches these submodules.
 pub use reovim_base::options_consts as consts;
@@ -96,7 +95,8 @@ unsafe fn string_flags(
     value: *const u8,
     values: *const *const u8,
     output: *mut u32,
-    list: bool) -> i32 {
+    list: bool,
+) -> i32 {
     unsafe {
         let mut remaining = bytes(value);
         let iterate_empty = remaining.is_empty() && !list;
@@ -577,10 +577,7 @@ option_cb!(reovim_did_set_spelloptions, (args:*mut OptionSet) -> *const u8, {
     }
     ptr::null()
 });
-unsafe fn set_variable_tabstops(
-    args: *mut OptionSet,
-    offset: usize,
-    fold: bool) -> *const u8 {
+unsafe fn set_variable_tabstops(args: *mut OptionSet, offset: usize, fold: bool) -> *const u8 {
     unsafe {
         let value = option_text(args);
         let slot = field::<*mut i32>((*args).buffer, offset);
@@ -664,9 +661,7 @@ export!(reovim_optval_copy, (value:OptionValue) -> OptionValue, {
 });
 /// # Safety
 /// String values borrow `size` readable bytes, as in the native `optval_equal` contract.
-pub(crate) unsafe fn reovim_optval_equal(
-    left: OptionValue,
-    right: OptionValue) -> bool {
+pub(crate) unsafe fn reovim_optval_equal(left: OptionValue, right: OptionValue) -> bool {
     unsafe {
         if left.kind != right.kind {
             return false;
@@ -1889,17 +1884,20 @@ unsafe fn option_index(option: *mut c_void) -> i32 {
 }
 pub unsafe fn option_variable(index: i32, flags: i32) -> *mut c_void {
     unsafe {
-        option_scope_variable(lifecycle::reovim_get_option(index),
+        option_scope_variable(
+            lifecycle::reovim_get_option(index),
             flags,
             *crate::value::window::host::current_buf(),
             *crate::value::window::host::current_win(),
-            Some(index))
+            Some(index),
+        )
     }
 }
 unsafe fn local_option_pointer(
     entry: &LocalOptionField,
     buffer: *mut c_void,
-    window: *mut c_void) -> *mut c_void {
+    window: *mut c_void,
+) -> *mut c_void {
     unsafe {
         let object = match entry.owner {
             1 => buffer,
@@ -1922,7 +1920,8 @@ unsafe fn option_effective_variable(
     option: *mut c_void,
     buffer: *mut c_void,
     window: *mut c_void,
-    known_index: Option<i32>) -> *mut c_void {
+    known_index: Option<i32>,
+) -> *mut c_void {
     unsafe {
         let global: *mut c_void = load(option, OPTION_VAR);
         let default = field::<OptionValue>(option, OPTION_DEFAULT);
@@ -1936,8 +1935,9 @@ unsafe fn option_effective_variable(
         let entry = &*LOCAL_OPTION_FIELDS.add(index as usize);
         let local = local_option_pointer(entry, buffer, window);
         if local.is_null() {
-            crate::message::reovim_iemsg(
-                crate::options::retired::translate(c"E356: get_varp ERROR".as_ptr().cast()));
+            crate::message::reovim_iemsg(crate::options::retired::translate(
+                c"E356: get_varp ERROR".as_ptr().cast(),
+            ));
             return BufferRef::from_raw_unchecked(buffer)
                 .field(buf::WRAPMARGIN)
                 .cast::<c_void>();
@@ -1959,7 +1959,8 @@ unsafe fn option_scope_variable(
     flags: i32,
     buffer: *mut c_void,
     window: *mut c_void,
-    known_index: Option<i32>) -> *mut c_void {
+    known_index: Option<i32>,
+) -> *mut c_void {
     unsafe {
         let scopes = load::<u8>(option, OPTION_SCOPES);
         if flags & 1 != 0 && scopes != 1 {
@@ -3678,9 +3679,9 @@ pub use consts::*;
 pub(crate) use refs::*;
 
 pub mod host {
-    use super::*;
     pub use super::direct::host_fns::*;
     pub use super::retired::host_fns::*;
+    use super::*;
 
     #[inline]
     pub unsafe fn cmdwin_valid_window(a0: *mut c_void) -> bool {
@@ -3692,7 +3693,6 @@ pub mod host {
         // SAFETY: Caller passes valid window pointer; `super::host::windows()` is process-lifetime.
         unsafe { crate::value::window::control::last_window(a0) }
     }
-
 }
 
 /// Retired `tests/options_layout.c` (OptVal/String) and `tests/options_equal_bench.c` contracts.

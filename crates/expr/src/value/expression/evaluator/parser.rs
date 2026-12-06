@@ -1,6 +1,6 @@
 //! Recursive expression dispatch and literal/subscript parsing stay in Rust.
-use super::*;
 use super::vars::retired::var_host_fns as var_host;
+use super::*;
 pub use crate::value::abi_types::SavedEvent;
 pub use crate::value::expr_types::{
     ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
@@ -21,17 +21,20 @@ unsafe fn dict_key_error(_e: &EvaluatorFrame, len: isize, key: *const u8) {
                 crate::value::typval_retired::reovim_value_translate(
                     c"E716: Key not present in Dictionary: \"%.*s\""
                         .as_ptr()
-                        .cast()),
+                        .cast(),
+                ),
                 &[
                     crate::message::FormatArg::Unsigned(len as u64),
                     crate::message::FormatArg::Str(key),
-                ]);
+                ],
+            );
         } else {
             (crate::value::typval_retired::reovim_value_string_error)(
                 c"E716: Key not present in Dictionary: \"%s\""
                     .as_ptr()
                     .cast(),
-                key);
+                key,
+            );
         }
     }
 }
@@ -42,7 +45,7 @@ macro_rules! parser {
     };
 }
 #[inline]
-unsafe fn is_lua_partial(e: &EvaluatorFrame, value: *const Value) -> bool {
+unsafe fn is_lua_partial(_e: &EvaluatorFrame, value: *const Value) -> bool {
     // SAFETY: the partial identity is read only after its tagged union member is active.
     unsafe { (*value).kind == PARTIAL && eval_host::is_lua_partial((*value).data.pointer.cast()) }
 }
@@ -1039,14 +1042,18 @@ parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
     }
 });
 #[inline]
-unsafe fn string_value(e: &EvaluatorFrame, tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
+unsafe fn string_value(_e: &EvaluatorFrame, tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
     unsafe {
         let s = value_string(tv, buf.as_mut_ptr());
-        if s.is_null() { crate::value::host::empty() } else { s }
+        if s.is_null() {
+            crate::value::host::empty()
+        } else {
+            s
+        }
     }
 }
 #[inline]
-unsafe fn append(e: &EvaluatorFrame, array: *mut GArray, source: *const u8, len: usize) {
+unsafe fn append(_e: &EvaluatorFrame, array: *mut GArray, source: *const u8, len: usize) {
     unsafe {
         if len == 0 {
             return;
@@ -1980,7 +1987,8 @@ unsafe fn encode_read_single(
     state: *mut ListReader,
     output: *mut u8,
     capacity: usize,
-    read: *mut usize) -> i32 {
+    read: *mut usize,
+) -> i32 {
     unsafe {
         let mut used = 0usize;
         while used < capacity {
@@ -2103,7 +2111,8 @@ parser!(encode_vim_list_to_buf, (e, list:*const List, len_out:*mut usize, buffer
 unsafe fn encode_result<const KIND: i32>(
     e: &EvaluatorFrame,
     tv: *mut Value,
-    len: *mut usize) -> *mut u8 {
+    len: *mut usize,
+) -> *mut u8 {
     unsafe {
         let mut array = GArray {
             len: 0,
@@ -2128,7 +2137,8 @@ unsafe fn encode_result<const KIND: i32>(
                 ptr::addr_of_mut!(array).cast(),
                 tv,
                 label.as_ptr().cast(),
-                KIND);
+                KIND,
+            );
             if KIND == 2 {
                 if result == 0 {
                     garray::clear(&mut array);
@@ -2742,12 +2752,14 @@ parser_export!(f_slice,reovim_f_slice,(args:*mut Value,ret:*mut Value)->());
 pub unsafe extern "C" fn reovim_encode_blob_write(
     data: *mut c_void,
     buffer: *const u8,
-    length: usize) -> i32 {
+    length: usize,
+) -> i32 {
     unsafe {
         crate::garray::reovim_ga_concat_len(
             ptr::addr_of_mut!((*data.cast::<Blob>()).array),
             buffer,
-            length);
+            length,
+        );
         length as i32
     }
 }
@@ -2758,7 +2770,8 @@ pub(super) unsafe fn encode_messagepack(
     e: &EvaluatorFrame,
     packer: *mut PackerBuffer,
     value: *mut Value,
-    label: *const u8) -> i32 {
+    label: *const u8,
+) -> i32 {
     unsafe { encoding::encode(e, packer.cast(), value, label, 3) }
 }
 

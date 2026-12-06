@@ -388,10 +388,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_script_dict(id: i32) -> *mut Di
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_resolve_context() {
-    unsafe {
-        crate::upcalls::reovim_lua_set_sctx(
-            (&raw mut globals_retired::current_sctx).cast())
-    }
+    unsafe { crate::upcalls::reovim_lua_set_sctx((&raw mut globals_retired::current_sctx).cast()) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_new_script(sid: *mut i32) {
@@ -424,7 +421,8 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_lua_callback(ref_id: i32) -> bo
             },
             1,
             ptr::null_mut(),
-            ptr::null_mut());
+            ptr::null_mut(),
+        );
         rv.kind == 1 && rv.data.boolean
     }
 }
@@ -449,7 +447,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
     text: *const u8,
     len: usize,
     argvars: *mut Value,
-    rettv: *mut Value) {
+    rettv: *mut Value,
+) {
     unsafe {
         crate::upcalls::reovim_lua_typval_eval(
             ApiString {
@@ -457,56 +456,43 @@ pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
                 size: len,
             },
             argvars,
-            rettv)
+            rettv,
+        )
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_json_decode(
     buf: *const u8,
     buf_len: usize,
-    rettv: *mut Value) -> i32 {
-    unsafe {
-        crate::value::decode::json::reovim_json_decode(
-            buf,
-            buf_len,
-            rettv)
-    }
+    rettv: *mut Value,
+) -> i32 {
+    unsafe { crate::value::decode::json::reovim_json_decode(buf, buf_len, rettv) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_unpack_value(
     buf: *mut *const u8,
     len: *mut usize,
-    rettv: *mut Value) -> i32 {
-    unsafe {
-        crate::value::decode::msgpack::reovim_mpack_unpack(
-            buf,
-            len,
-            rettv)
-    }
+    rettv: *mut Value,
+) -> i32 {
+    unsafe { crate::value::decode::msgpack::reovim_mpack_unpack(buf, len, rettv) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_parse_value(
     parser: *mut MpackParser,
     buf: *mut *const u8,
-    len: *mut usize) -> i32 {
-    unsafe {
-        crate::value::decode::msgpack::reovim_mpack_parse(
-            parser.cast(),
-            buf,
-            len)
-    }
+    len: *mut usize,
+) -> i32 {
+    unsafe { crate::value::decode::msgpack::reovim_mpack_parse(parser.cast(), buf, len) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_parser_error_free(parser: *mut MpackParser) {
-    unsafe {
-        crate::value::decode::msgpack::reovim_mpack_error_free(
-            parser.cast())
-    }
+    unsafe { crate::value::decode::msgpack::reovim_mpack_error_free(parser.cast()) }
 }
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_function_completion(
     xp: *mut c_void,
-    idx: i32) -> *mut u8 {
+    idx: i32,
+) -> *mut u8 {
     unsafe { get_function_name(xp, idx) }
 }
 
@@ -518,7 +504,8 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_item_lock(
     tv: *mut Value,
     deep: i32,
     lock: bool,
-    check_refcount: bool) {
+    check_refcount: bool,
+) {
     unsafe { crate::value::typval_retired::entry_tv_item_lock(tv, deep, lock, check_refcount) }
 }
 
@@ -536,7 +523,8 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_option_func(opt_idx: i32) -> bo
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_value_buffer(
     tv: *const Value,
-    curtab_only: bool) -> *mut c_void {
+    curtab_only: bool,
+) -> *mut c_void {
     unsafe { tv_get_buf(tv.cast_mut(), i32::from(curtab_only)) }
 }
 
@@ -600,9 +588,7 @@ pub mod var_host_fns {
     pub(crate) fn prefix_capacity() -> *mut usize {
         &raw mut varnamebuflen
     }
-
 }
-
 
 unsafe impl Sync for RetiredVariableTable {}
 
@@ -825,7 +811,6 @@ pub mod eval_host_fns {
     pub(crate) fn buffer_not_loaded() -> *const u8 {
         c"E681: Buffer is not loaded".as_ptr().cast()
     }
-
 }
 
 pub static reovim_variable_host: RetiredVariableTable = RetiredVariableTable {
@@ -882,7 +867,6 @@ pub mod var_runtime_host {
         (&raw const globals_retired::sc_col).cast()
     }
     #[inline(always)]
-    #[inline(always)]
     pub(crate) fn completion() -> *mut VarCompletion {
         REOVIM_VARS_COMPLETION.with(core::cell::UnsafeCell::get)
     }
@@ -934,9 +918,7 @@ pub mod var_runtime_host {
     pub(crate) fn lvalue() -> *const lvalue::LValueHost {
         reovim_lvalue_host()
     }
-
 }
-
 
 /// # Safety
 /// Retains the GC script count bridge of the retired `eval/vars.c`.

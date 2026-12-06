@@ -29,14 +29,14 @@ use crate::{
     allocation::Arena,
     autocmd::apply_autocmds,
     decoration::{ApiDict, ApiError, ApiString},
-    garray::{GArray},
+    garray::GArray,
     highlight::HlAttrs,
     script::api_object::UiArena,
     startup::globals_retired,
     upcalls_l4_eval::reovim_upcall_l4e_source_runtime_vim_lua as c_source_runtime_vim_lua,
     upcalls_l6_ui::reovim_upcall_l6u_c_hl_group_set as ui_call_hl_group_set,
-    value::abi_types::exestack,
     value::abi_types::ScriptContext,
+    value::abi_types::exestack,
 };
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
@@ -3609,9 +3609,7 @@ pub(super) mod host_fns {
     pub(crate) fn command_error_texts() -> *const *const u8 {
         reovim_highlight_command_error_texts.as_ptr().cast()
     }
-
 }
-
 
 // All 31 non-static C entry points of `highlight_group.c`.
 
@@ -3664,12 +3662,7 @@ pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
 pub unsafe extern "C" fn set_hl_group(id: i32, attrs: HlAttrs, dict: *const u8, link_id: i32) {
     // SAFETY: Caller passes a valid group ID and optional dict pointer.
     unsafe {
-        reovim_set_hl_group(
-            id,
-            attrs,
-            dict,
-            link_id,
-        );
+        reovim_set_hl_group(id, attrs, dict, link_id);
     }
 }
 
@@ -3696,14 +3689,7 @@ pub unsafe extern "C" fn ns_get_hl_defs(
     err: *mut ApiError,
 ) -> ApiDict {
     // SAFETY: Caller passes valid options, arena, and error pointers.
-    unsafe {
-        reovim_ns_get_hl_defs(
-            ns_id,
-            opts,
-            arena,
-            err,
-        )
-    }
+    unsafe { reovim_ns_get_hl_defs(ns_id, opts, arena, err) }
 }
 
 /// # Safety
@@ -3729,14 +3715,7 @@ pub unsafe extern "C" fn syn_list_header(
     force_newline: bool,
 ) -> bool {
     // SAFETY: Caller invokes with live highlight group host and message services.
-    unsafe {
-        reovim_syn_list_header(
-            did_header,
-            outlen,
-            id,
-            force_newline,
-        )
-    }
+    unsafe { reovim_syn_list_header(did_header, outlen, id, force_newline) }
 }
 
 /// # Safety
@@ -3792,13 +3771,7 @@ pub unsafe extern "C" fn syn_id2attr(hl_id: i32) -> i32 {
 /// Arguments satisfy the C `highlight_group.c` contract.
 pub unsafe extern "C" fn syn_ns_id2attr(ns_id: i32, hl_id: i32, optional: *mut bool) -> i32 {
     // SAFETY: Caller passes a valid optional output flag pointer (or null).
-    unsafe {
-        reovim_syn_ns_id2attr(
-            ns_id,
-            hl_id,
-            optional,
-        )
-    }
+    unsafe { reovim_syn_ns_id2attr(ns_id, hl_id, optional) }
 }
 
 /// # Safety
@@ -3853,13 +3826,7 @@ pub unsafe extern "C" fn get_highlight_name_ext(
     skip_cleared: bool,
 ) -> *const u8 {
     // SAFETY: Caller passes a valid `expand_T` pointer.
-    unsafe {
-        reovim_get_highlight_name_ext(
-            xp,
-            idx,
-            skip_cleared,
-        )
-    }
+    unsafe { reovim_get_highlight_name_ext(xp, idx, skip_cleared) }
 }
 
 /// # Safety

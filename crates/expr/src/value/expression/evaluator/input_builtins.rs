@@ -29,9 +29,16 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
         }
     }
 }
-input_builtin!(f_input,reovim_f_input,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,false,inputsecret_get())}});
-input_builtin!(f_inputdialog,reovim_f_inputdialog,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{crate::completion::reovim_get_user_input(args,ret,true,inputsecret_get())}});
+input_builtin!(f_input,reovim_f_input,(h,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
+ unsafe{crate::completion::reovim_get_user_input(args,ret,false,inputsecret_get())}
+});
+input_builtin!(f_inputdialog,reovim_f_inputdialog,(h,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
+ unsafe{crate::completion::reovim_get_user_input(args,ret,true,inputsecret_get())}
+});
 input_builtin!(f_inputsecret,reovim_f_inputsecret,(h,args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
  unsafe{*STARS+=1;inputsecret_set(true);f_input(args,ret);*STARS-=1;inputsecret_set(false);}
 });
 input_builtin!(f_inputlist,reovim_f_inputlist,(h,args:*mut Value,ret:*mut Value)->(),{

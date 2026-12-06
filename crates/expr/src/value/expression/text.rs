@@ -706,7 +706,7 @@ text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
 // and combining-option paths keep the original controller below.
 #[inline]
 unsafe fn bounded_explicit_slice(
-    e: &TextFrame,
+    _e: &TextFrame,
     args: *mut Value,
     ret: *mut Value,
     s: *const u8,
@@ -749,7 +749,7 @@ unsafe fn bounded_explicit_slice(
             (s.add(begin), available - begin)
         };
         (*ret).kind = STRING;
-        (*ret).data.string = duplicate( begin, bytes);
+        (*ret).data.string = duplicate(begin, bytes);
         true
     }
 }
@@ -1665,10 +1665,10 @@ text!(transchar_byte_buf, (e, buffer: *const c_void, c: i32) -> *mut u8, {
         }
     }
 });
-text!(char2cells, (e, c: i32) -> i32, {
+text!(char2cells, (_e, c: i32) -> i32, {
     unsafe {
         if c < 0 {
-            char2cells(e, (-c) & 255) + 2
+            char2cells(_e, (-c) & 255) + 2
         } else if c >= 128 {
             retired::utf_char2cells(c)
         } else {
@@ -1987,9 +1987,6 @@ text_export!(f_tolower,reovim_f_tolower,(args:*mut Value,ret:*mut Value)->());
 text_export!(f_toupper,reovim_f_toupper,(args:*mut Value,ret:*mut Value)->());
 text_export!(f_charclass,reovim_f_charclass,(args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->());
 text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->());
-
-
-
 
 #[cfg(test)]
 mod text_safe_tests {

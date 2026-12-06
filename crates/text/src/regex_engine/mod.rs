@@ -71,7 +71,6 @@ pub use substitute::{reovim_vim_regsub as reovim_vim_regsub_raw, reovim_vim_regs
 pub use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
 use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
 
-
 #[inline(always)]
 pub unsafe fn alloc(size: usize) -> *mut c_void {
     // SAFETY: forwards to `reovim_xmalloc` with process-lifetime allocation host.
@@ -159,9 +158,7 @@ pub unsafe fn fold(c: i32) -> i32 {
 #[inline]
 pub unsafe fn compare(a: *const u8, b: *const u8, na: usize, nb: usize) -> i32 {
     // SAFETY: caller supplies readable byte slices `a[..na]` and `b[..nb]`.
-    unsafe {
-        text_unicode::reovim_text_utf_compare(a, b, na, nb, 1024, utf8proc_decompose_char)
-    }
+    unsafe { text_unicode::reovim_text_utf_compare(a, b, na, nb, 1024, utf8proc_decompose_char) }
 }
 #[inline]
 pub unsafe fn strnicmp(a: *const u8, b: *const u8, n: usize) -> i32 {
@@ -196,7 +193,7 @@ pub unsafe fn iscomposing(c: i32) -> bool {
 #[inline]
 pub unsafe fn grow(array: *mut GArray, count: i32) {
     // SAFETY: caller supplies initialized `GArray`.
-    unsafe { garray::reovim_ga_grow( array, count) }
+    unsafe { garray::reovim_ga_grow(array, count) }
 }
 #[inline]
 pub unsafe fn is_ident(c: i32) -> bool {
@@ -261,7 +258,6 @@ pub unsafe fn case_lower(c: i32) -> i32 {
     // SAFETY: pure codepoint case conversion.
     unsafe { mb_tolower(c) }
 }
-
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -514,7 +510,8 @@ impl FirstByteSet {
                 self.ic_mask,
                 self.ic_bytes,
                 self.ic_len,
-                self.ic_stop_non_ascii)
+                self.ic_stop_non_ascii,
+            )
         } else {
             (self.exact_mask, self.exact_bytes, self.exact_len, false)
         };
@@ -575,9 +572,6 @@ pub struct AChar {
 pub const WINDOW_CURSOR: usize = 136;
 /// `offsetof(win_T, w_buffer)`.
 pub const WINDOW_BUFFER: usize = 8;
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct RegexHost(pub u8);
 
 #[inline(always)]
 pub fn grapheme_break() -> grapheme::Break {
@@ -1000,7 +994,8 @@ pub unsafe fn cluster(p: *const u8) -> usize {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            arabic_enabled()) as usize
+            arabic_enabled(),
+        ) as usize
     }
 }
 #[inline]
@@ -1017,7 +1012,8 @@ unsafe fn compose(first: *const u8, second: *const u8, state: *mut i32) -> bool 
             second,
             state,
             utf8proc_grapheme_break_stateful,
-            arabic_enabled())
+            arabic_enabled(),
+        )
     }
 }
 #[inline]
@@ -1907,8 +1903,7 @@ unsafe fn cstrchr_known_len(s: *const u8, len: usize, c: i32) -> *mut u8 {
                 }
                 let p = s.add(idx);
                 let decoded = utf8::reovim_utf_ptr2char(p);
-                if (decoded < 128 || decoded != i32::from(b)) && fold(decoded) == i32::from(lower)
-                {
+                if (decoded < 128 || decoded != i32::from(b)) && fold(decoded) == i32::from(lower) {
                     return p.cast_mut();
                 }
                 pos = idx + cluster(p);
@@ -1932,11 +1927,7 @@ unsafe fn cstrchr_known_len(s: *const u8, len: usize, c: i32) -> *mut u8 {
                     return s.add(pos).cast_mut();
                 }
                 let next_ascii = pos + 1 >= len || slice[pos + 1] < 128;
-                pos += if next_ascii {
-                    1
-                } else {
-                    cluster(s.add(pos))
-                };
+                pos += if next_ascii { 1 } else { cluster(s.add(pos)) };
             }
             if pos >= len {
                 break;
@@ -2728,9 +2719,6 @@ kernel!(nfa_regfree,(p:*mut Prog)->(), {
         free(p.cast());
     }
 });
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct ArabicHost(pub u8);
 #[inline]
 fn achar(c: i32) -> Option<&'static AChar> {
     let key = c as u32;
@@ -2774,12 +2762,7 @@ fn arabic_ok(c: i32) -> bool {
 fn arabic_valid(c: i32) -> bool {
     arabic_ok(c) && c != 0x621
 }
-unsafe fn shape(
-    c: i32,
-    compose: *mut i32,
-    prev: i32,
-    prev_compose: i32,
-    next: i32) -> i32 {
+unsafe fn shape(c: i32, compose: *mut i32, prev: i32, prev_compose: i32, next: i32) -> i32 {
     if !arabic_ok(c) {
         return c;
     }
@@ -2815,24 +2798,23 @@ unsafe fn shape(
     };
     if shaped == 0 { c } else { shaped }
 }
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct IndentHost(pub u8);
-// SAFETY: immutable marker struct with no interior mutability.
 unsafe fn tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool {
+    // SAFETY: Caller passes valid option string and output array pointer on the main thread.
     unsafe {
         tabstop_set_with(
             var,
             array,
             crate::upcalls::reovim_upcall_l5e_i_native_message,
-            crate::upcalls::reovim_upcall_l5e_i_native_message_arg)
+            crate::upcalls::reovim_upcall_l5e_i_native_message_arg,
+        )
     }
 }
 unsafe fn tabstop_set_with(
     var: *mut u8,
     array: *mut *mut i32,
     message: unsafe extern "C-unwind" fn(*const u8),
-    message_arg: unsafe extern "C-unwind" fn(*const u8, *const u8)) -> bool {
+    message_arg: unsafe extern "C-unwind" fn(*const u8, *const u8),
+) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         if *var == 0 || (*var == b'0' && *var.add(1) == 0) {
@@ -2993,7 +2975,8 @@ unsafe fn tabstop_fromto(
     ts: i32,
     vts: *const i32,
     tabs: *mut i32,
-    spaces: *mut i32) {
+    spaces: *mut i32,
+) {
     // SAFETY: Caller passes valid out pointers for tabs and spaces and valid `vts`.
     unsafe {
         let ts = if ts == 0 {
@@ -3070,7 +3053,8 @@ mod indent_host_tests {
                 spec.as_mut_ptr(),
                 &mut arr,
                 test_msg,
-                test_msg_arg));
+                test_msg_arg
+            ));
             assert!(!arr.is_null());
             assert_eq!(core::slice::from_raw_parts(arr, 4), &[3, 4, 8, 12]);
             assert_eq!(tabstop_count(arr), 3);
@@ -3104,13 +3088,15 @@ mod indent_host_tests {
                     "2147483648",
                     false,
                     "E475: Invalid argument: 2147483648",
-                    &[]),
+                    &[],
+                ),
                 ("4294967297", true, "", &[1, 1]),
                 (
                     "999999999999999999999",
                     false,
                     "E475: Invalid argument: 999999999999999999999",
-                    &[]),
+                    &[],
+                ),
                 ("1,2x", false, "E475: Invalid argument: 1,2x", &[]),
             ];
             for &(input, expected_ok, expected_err, expected_arr) in cases {
@@ -3148,7 +3134,8 @@ mod indent_host_tests {
 pub unsafe extern "C" fn reovim_skip_regexp_err(
     startp: *mut u8,
     delim: i32,
-    magic: i32) -> *mut u8 {
+    magic: i32,
+) -> *mut u8 {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { skip_regexp_err(startp, delim, magic) }
 }
@@ -3161,7 +3148,8 @@ pub unsafe extern "C" fn reovim_skip_regexp_ex(
     magic: i32,
     newp: *mut *mut u8,
     dropped: *mut i32,
-    magic_val: *mut i32) -> *mut u8 {
+    magic_val: *mut i32,
+) -> *mut u8 {
     // SAFETY: Caller passes valid host and regexp pointers.
     unsafe { skip_regexp_ex(startp, dirc, magic, newp, dropped, magic_val) }
 }
@@ -3172,15 +3160,15 @@ pub unsafe extern "C" fn reovim_reg_getline_common(
     lnum: i32,
     flags: i32,
     line: *mut *mut u8,
-    length: *mut i32) {
+    length: *mut i32,
+) {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { reg_getline_common(lnum, flags, line, length) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_ref_extmatch(
-    em: *mut ExtMatch) -> *mut ExtMatch {
+pub unsafe extern "C" fn reovim_ref_extmatch(em: *mut ExtMatch) -> *mut ExtMatch {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { ref_extmatch(em) }
 }
@@ -3208,9 +3196,7 @@ pub unsafe extern "C" fn reovim_regnext(p: *mut u8) -> *mut u8 {
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_nfa_regcomp_start(
-    expr: *mut u8,
-    re_flags: i32) {
+pub unsafe extern "C" fn reovim_nfa_regcomp_start(expr: *mut u8, re_flags: i32) {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { nfa_regcomp_start(expr, re_flags) }
 }
@@ -3236,7 +3222,8 @@ pub unsafe extern "C" fn reovim_arabic_shape(
     c1p: *mut i32,
     prev_c: i32,
     prev_c1: i32,
-    next_c: i32) -> i32 {
+    next_c: i32,
+) -> i32 {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { shape(c, c1p, prev_c, prev_c1, next_c) }
 }
@@ -3630,30 +3617,21 @@ unsafe extern "C" fn reovim_arabic_enabled() -> bool {
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_set(
-    var: *mut u8,
-    array: *mut *mut i32) -> bool {
+pub unsafe extern "C" fn reovim_tabstop_set(var: *mut u8, array: *mut *mut i32) -> bool {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { tabstop_set(var, array) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_at(
-    col: i32,
-    ts: i64,
-    vts: *const i32,
-    left: bool) -> i32 {
+pub unsafe extern "C" fn reovim_tabstop_at(col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { tabstop_at(col, ts, vts, left) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_start(
-    col: i32,
-    ts: i32,
-    vts: *mut i32) -> i32 {
+pub unsafe extern "C" fn reovim_tabstop_start(col: i32, ts: i32, vts: *mut i32) -> i32 {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { tabstop_start(col, ts, vts) }
 }
@@ -3666,24 +3644,22 @@ pub unsafe extern "C" fn reovim_tabstop_fromto(
     ts_arg: i32,
     vts: *const i32,
     ntabs: *mut i32,
-    nspcs: *mut i32) {
+    nspcs: *mut i32,
+) {
     // SAFETY: Caller passes valid host and output column pointers.
     unsafe { tabstop_fromto(start_col, end_col, ts_arg, vts, ntabs, nspcs) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_eq(
-    ts1: *const i32,
-    ts2: *const i32) -> bool {
+pub unsafe extern "C" fn reovim_tabstop_eq(ts1: *const i32, ts2: *const i32) -> bool {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { tabstop_eq(ts1, ts2) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn reovim_tabstop_copy(
-    oldts: *const i32) -> *mut i32 {
+pub unsafe extern "C" fn reovim_tabstop_copy(oldts: *const i32) -> *mut i32 {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { tabstop_copy(oldts) }
 }
@@ -3743,8 +3719,6 @@ mod layout_tests {
         assert_eq!(offset_of!(NfaProg, in_use), offset_of!(Prog, in_use));
 
         assert_eq!(offset_of!(AChar, c), 0);
-        assert_eq!(size_of::<ArabicHost>(), 1);
-        assert_eq!(size_of::<IndentHost>(), 1);
     }
 }
 kernel!(skip_to_start,(c:i32,col:*mut i32)->i32, {
@@ -3801,7 +3775,8 @@ fn range_contains_fold<'a>(
     preimages: impl FnOnce() -> &'a [(i32, i32)],
     low: i32,
     high: i32,
-    current: i32) -> bool {
+    current: i32,
+) -> bool {
     let target = fold(current);
     if i64::from(high) - i64::from(low) < RANGE_FOLD_SCAN_LIMIT {
         return (low..=high).any(|c| fold(c) == target);
@@ -3826,7 +3801,8 @@ unsafe fn range_contains_folded(low: i32, high: i32, current: i32) -> bool {
         || FOLD_PREIMAGES.get_or_init(|| fold_preimages(fold, 0..0x11_0000)),
         low,
         high,
-        current)
+        current,
+    )
 }
 #[inline]
 fn complete_literal_tail(text: &[u8]) -> bool {
@@ -4092,7 +4068,8 @@ pub unsafe extern "C" fn reovim_nfa_multi_bridge(
     n: i32,
     col: i32,
     time: *mut u64,
-    timed: *mut i32) -> i32 {
+    timed: *mut i32,
+) -> i32 {
     // SAFETY: Caller passes valid regex match, window, buffer, and host pointers.
     unsafe {
         init_regexec_multi(m, win, buf, n);
@@ -4106,7 +4083,8 @@ pub unsafe extern "C" fn reovim_nfa_regexec_nl(
     rmp: *mut Match,
     line: *mut u8,
     col: i32,
-    line_lbr: bool) -> i32 {
+    line_lbr: bool,
+) -> i32 {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { nfa_regexec_nl(rmp, line, col, line_lbr) }
 }
@@ -4219,8 +4197,7 @@ unsafe fn reg_match_visual() -> bool {
     unsafe {
         type Position = super::regex_engine::Position;
         let rex = rex();
-        if (*rex).buf != *current_buf() || (*visual_pos()).line == 0 || !(*rex).single.is_null()
-        {
+        if (*rex).buf != *current_buf() || (*visual_pos()).line == 0 || !(*rex).single.is_null() {
             return false;
         }
         let win = if (*rex).win.is_null() {
@@ -4252,7 +4229,8 @@ unsafe fn reg_match_visual() -> bool {
                 (*current_buf())
                     .cast::<u8>()
                     .add(buffer_line_count())
-                    .cast::<i32>());
+                    .cast::<i32>(),
+            );
             bottom.line = bottom.line.min(lines);
         }
         let line = (*rex).line_number + (*rex).first;
@@ -4276,13 +4254,15 @@ unsafe fn reg_match_visual() -> bool {
                 (&raw mut top).cast(),
                 &mut start,
                 ptr::null_mut(),
-                &mut end);
+                &mut end,
+            );
             crate::upcalls::reovim_upcall_l5c_getvvcol(
                 win,
                 (&raw mut bottom).cast(),
                 &mut start2,
                 ptr::null_mut(),
-                &mut end2);
+                &mut end2,
+            );
             start = start.min(start2);
             end = end.max(end2);
             if top.col == i32::MAX || bottom.col == i32::MAX || want == i32::MAX {
@@ -4294,7 +4274,8 @@ unsafe fn reg_match_visual() -> bool {
                 win,
                 (*rex).first + (*rex).line_number,
                 (*rex).line,
-                col);
+                col,
+            );
             if width < start || width > end - i32::from(**selection() == b'e') {
                 return false;
             }
@@ -4380,7 +4361,8 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         let mut prog = if *compiler_engine() != 1 {
             nfa::nfa_regcomp(
                 expr.cast_mut(),
-                flags + if *compiler_engine() == 0 { 8 } else { 0 })
+                flags + if *compiler_engine() == 0 { 8 } else { 0 },
+            )
         } else {
             bt::bt_regcomp(expr.cast_mut(), flags)
         };
@@ -4399,11 +4381,7 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
         prog
     }
 }
-unsafe fn vim_regexec_string(
-    m: *mut Match,
-    line: *const u8,
-    col: i32,
-    nl: bool) -> bool {
+unsafe fn vim_regexec_string(m: *mut Match, line: *const u8, col: i32, nl: bool) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
         if (*(*m).prog).in_use {
@@ -4457,7 +4435,8 @@ unsafe fn execute_multi(
     line_number: i32,
     col: i32,
     time: *mut u64,
-    timeout: *mut i32) -> i32 {
+    timeout: *mut i32,
+) -> i32 {
     // SAFETY: Caller passes a valid multi-match struct with an initialized Prog.
     unsafe {
         let engine = (*(*m).prog).engine;
@@ -4480,7 +4459,8 @@ unsafe fn vim_regexec_multi(
     line: i32,
     col: i32,
     time: *mut u64,
-    timeout: *mut i32) -> i32 {
+    timeout: *mut i32,
+) -> i32 {
     // SAFETY: Caller passes a valid multi-match struct with an initialized Prog.
     unsafe {
         if (*(*m).prog).in_use {
@@ -4528,9 +4508,7 @@ unsafe fn vim_regexec_multi(
 }
 /// # Safety
 /// Compiler expression and shared host state follow the pinned editor contract.
-pub unsafe extern "C" fn reovim_vim_regcomp(
-    expr: *const u8,
-    flags: i32) -> *mut Prog {
+pub unsafe extern "C" fn reovim_vim_regcomp(expr: *const u8, flags: i32) -> *mut Prog {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { vim_regcomp(expr, flags) }
 }
@@ -4540,7 +4518,8 @@ pub unsafe extern "C" fn reovim_vim_regexec_string(
     m: *mut Match,
     line: *const u8,
     col: i32,
-    nl: bool) -> bool {
+    nl: bool,
+) -> bool {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { vim_regexec_string(m, line, col, nl) }
 }
@@ -4554,7 +4533,8 @@ pub unsafe extern "C" fn reovim_vim_regexec_multi(
     line: i32,
     col: i32,
     time: *mut u64,
-    timeout: *mut i32) -> i32 {
+    timeout: *mut i32,
+) -> i32 {
     // SAFETY: Caller passes valid match, window, buffer, and host pointers.
     unsafe { vim_regexec_multi(m, win, buf, line, col, time, timeout) }
 }
@@ -4700,8 +4680,7 @@ pub unsafe extern "C" fn reovim_reg_submatch(no: i32) -> *mut u8 {
 }
 /// # Safety
 /// Submatch index and list allocation state satisfy the pinned editor contract.
-pub unsafe extern "C" fn reovim_reg_submatch_list_raw(
-    no: i32) -> *mut c_void {
+pub unsafe extern "C" fn reovim_reg_submatch_list_raw(no: i32) -> *mut c_void {
     // SAFETY: caller guarantees valid `host`.
     unsafe { reg_submatch_list(no) }
 }
@@ -4735,11 +4714,13 @@ unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
                     ptr::copy_nonoverlapping(
                         *previous_sub(),
                         replacement.add(prefix),
-                        *previous_sub_len());
+                        *previous_sub_len(),
+                    );
                     ptr::copy_nonoverlapping(
                         postfix,
                         replacement.add(prefix + *previous_sub_len()),
-                        garray::string_len(postfix) + 1);
+                        garray::string_len(postfix) + 1,
+                    );
                     if newsub != source {
                         free(newsub.cast());
                     }
@@ -4772,10 +4753,7 @@ unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
 }
 /// # Safety
 /// Writable source and previous replacement ownership follow the pinned editor contract.
-pub unsafe extern "C" fn reovim_regtilde(
-    source: *mut u8,
-    magic: i32,
-    preview: bool) -> *mut u8 {
+pub unsafe extern "C" fn reovim_regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
     // SAFETY: Caller passes a valid host pointer and satisfies the FFI contract.
     unsafe { regtilde(source, magic, preview) }
 }
@@ -4936,7 +4914,8 @@ struct RegEngine {
         i32,
         i32,
         *mut u64,
-        *mut i32) -> i32,
+        *mut i32,
+    ) -> i32,
 }
 
 unsafe extern "C" fn bt_regcomp_entry(expr: *mut u8, re_flags: i32) -> *mut Prog {
@@ -4951,11 +4930,10 @@ unsafe extern "C" fn bt_regexec_nl_entry(
     rmp: *mut Match,
     line: *mut u8,
     col: i32,
-    line_lbr: bool) -> i32 {
+    line_lbr: bool,
+) -> i32 {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        boundaries::reovim_regex_bt_string(rmp, line, col, line_lbr)
-    }
+    unsafe { boundaries::reovim_regex_bt_string(rmp, line, col, line_lbr) }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn bt_regexec_multi_entry(
@@ -4965,18 +4943,10 @@ unsafe extern "C" fn bt_regexec_multi_entry(
     lnum: i32,
     col: i32,
     tm: *mut u64,
-    timed_out: *mut i32) -> i32 {
+    timed_out: *mut i32,
+) -> i32 {
     // SAFETY: Caller passes valid regex match, window, and buffer pointers.
-    unsafe {
-        boundaries::reovim_regex_bt_multi(
-            rmp,
-            win,
-            buf,
-            lnum,
-            col,
-            tm,
-            timed_out)
-    }
+    unsafe { boundaries::reovim_regex_bt_multi(rmp, win, buf, lnum, col, tm, timed_out) }
 }
 unsafe extern "C" fn nfa_regcomp_entry(expr: *mut u8, re_flags: i32) -> *mut Prog {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
@@ -4990,7 +4960,8 @@ unsafe extern "C" fn nfa_regexec_nl_entry(
     rmp: *mut Match,
     line: *mut u8,
     col: i32,
-    line_lbr: bool) -> i32 {
+    line_lbr: bool,
+) -> i32 {
     // SAFETY: Forwards editor-thread entry call with process-lifetime regex host.
     unsafe { reovim_nfa_regexec_nl(rmp, line, col, line_lbr) }
 }
@@ -5002,7 +4973,8 @@ unsafe extern "C" fn nfa_regexec_multi_entry(
     lnum: i32,
     col: i32,
     tm: *mut u64,
-    timed_out: *mut i32) -> i32 {
+    timed_out: *mut i32,
+) -> i32 {
     // SAFETY: Caller passes valid regex match, window, and buffer pointers.
     unsafe { reovim_nfa_multi_bridge(rmp, win, buf, lnum, col, tm, timed_out) }
 }
@@ -5246,7 +5218,8 @@ pub(crate) unsafe extern "C" fn reovim_regex_virtual_width(
     win: *mut c_void,
     line: i32,
     text: *const u8,
-    col: i32) -> i32 {
+    col: i32,
+) -> i32 {
     // SAFETY: caller supplies live `win` and valid `text`.
     unsafe { regex_virtual_width(win, line, text, col) }
 }
@@ -5254,7 +5227,8 @@ pub(crate) unsafe extern "C" fn reovim_regex_exec_string(
     m: *mut Match,
     s: *const u8,
     col: i32,
-    nl: bool) -> i32 {
+    nl: bool,
+) -> i32 {
     // SAFETY: caller guarantees `m` and `(*m).prog` are valid.
     unsafe {
         let engine = (*(*m).prog).engine.cast::<RegEngine>();
@@ -5269,7 +5243,8 @@ pub(crate) unsafe extern "C" fn reovim_regex_exec_multi(
     line: i32,
     col: i32,
     t: *mut u64,
-    timeout: *mut i32) -> i32 {
+    timeout: *mut i32,
+) -> i32 {
     // SAFETY: caller guarantees `m` and `(*m).prog` are valid.
     unsafe {
         let engine = (*(*m).prog).engine.cast::<RegEngine>();
@@ -5303,10 +5278,10 @@ pub(crate) unsafe extern "C" fn reovim_regex_escape_backslash(s: *mut u8) -> *mu
             reovim_regex_rem_backslash,
             utf8proc_grapheme_break_stateful,
             *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
-            reovim_regex_alloc_u8)
+            reovim_regex_alloc_u8,
+        )
     }
 }
-
 
 /// # Safety
 /// Retains Neovim's C `re_multiline` entry point contract.
@@ -5334,11 +5309,10 @@ pub unsafe extern "C" fn entry_vim_regsub_raw(
     expr: *mut c_void,
     dest: *mut u8,
     destlen: i32,
-    flags: i32) -> i32 {
+    flags: i32,
+) -> i32 {
     // SAFETY: caller upholds `vim_regsub` pointer contract.
-    unsafe {
-        substitute::reovim_vim_regsub(rmp, source, expr, dest, destlen, flags)
-    }
+    unsafe { substitute::reovim_vim_regsub(rmp, source, expr, dest, destlen, flags) }
 }
 /// # Safety
 /// Retains Neovim's C `reg_submatch_list` entry point contract.
@@ -5370,15 +5344,10 @@ pub unsafe extern "C" fn entry_vim_regexec_prog(
     prog: *mut *mut Prog,
     ignore_case: bool,
     line: *const u8,
-    col: i32) -> bool {
+    col: i32,
+) -> bool {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
-    unsafe {
-        boundaries::reovim_regex_exec_program(
-            prog,
-            ignore_case,
-            line,
-            col)
-    }
+    unsafe { boundaries::reovim_regex_exec_program(prog, ignore_case, line, col) }
 }
 /// # Safety
 /// Retains Neovim's C `vim_regexec` entry point contract.
@@ -5436,7 +5405,8 @@ impl SearchFastFilter {
         text_len: usize,
         text_is_ascii: bool,
         must_lit: [u8; 64],
-        must_lit_len: u8) -> Option<Self> {
+        must_lit_len: u8,
+    ) -> Option<Self> {
         if flags & 8 != 0 || !(1..128).contains(&first) || first == i32::from(b'\n') {
             return None;
         }
@@ -5549,7 +5519,8 @@ impl SearchFastFilter {
                 text_len,
                 text_is_ascii,
                 must_lit,
-                must_lit_len)
+                must_lit_len,
+            )
         }
     }
 
@@ -5700,7 +5671,8 @@ mod rs071_simd_ic_tests {
             tail.len(),
             true,
             [0u8; 64],
-            0)
+            0,
+        )
         .expect("ic filter");
         // SAFETY: all slices are valid stack literals.
         unsafe {
@@ -5723,7 +5695,8 @@ mod rs071_simd_ic_tests {
             7,
             true,
             lit,
-            8)
+            8,
+        )
         .expect("non-alpha ic filter");
         assert_eq!(
             f_nonalpha.must_contain_literal(),

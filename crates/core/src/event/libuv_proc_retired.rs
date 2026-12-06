@@ -2,7 +2,6 @@
 //! `libuv_proc_close`, `reovim_libuv_proc_host`, and 6 of the 7 event-layer host tables
 //! previously hosted in `event/libuv_proc.c` (`reovim_event_runtime_host`, `reovim_stream_host`,
 //! `reovim_rstream_host`, `reovim_wstream_host`, `reovim_proc_host`, `reovim_socket_host`).
-//! `reovim_server_host` is Rust-internal.
 #![allow(
     non_upper_case_globals,
     non_snake_case,

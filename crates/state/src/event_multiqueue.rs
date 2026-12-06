@@ -350,10 +350,7 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue) {
 
 // Keep the established root splice path separate from callback-capable moves.
 #[inline(never)]
-unsafe fn move_linked_events(
-    destination: *mut Queue,
-    source: *mut Queue,
-) {
+unsafe fn move_linked_events(destination: *mut Queue, source: *mut Queue) {
     // SAFETY: Caller supplies live `destination`/`source` queues and valid `AllocationHost`.
     unsafe {
         while !(&*source).is_empty() {

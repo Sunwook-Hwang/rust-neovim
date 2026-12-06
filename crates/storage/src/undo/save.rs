@@ -35,8 +35,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
         if *field::<bool>(b, B_U_SYNCED) {
             *field::<bool>(b, B_NEW_CHANGE) = true;
             let header = if reovim_undo_level(b) >= 0 {
-                let p = allocation::reovim_xmalloc(size_of::<Header>())
-                    .cast::<Header>();
+                let p = allocation::reovim_xmalloc(size_of::<Header>()).cast::<Header>();
                 ptr::write(
                     &raw mut (*p).extmarks,
                     Vector {
@@ -174,9 +173,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_save_common(
         (*e).size = size;
         (*e).top = top;
         if size > 0 {
-            (*e).lines =
-                allocation::reovim_xmalloc(size_of::<*mut u8>() * size as usize)
-                    .cast();
+            (*e).lines = allocation::reovim_xmalloc(size_of::<*mut u8>() * size as usize).cast();
             for i in 0..size {
                 super::retired::fast_breakcheck();
                 if *crate::memfile::interrupt() {
@@ -211,4 +208,3 @@ unsafe fn set_bottom(b: *mut c_void, e: *mut Entry, bottom: i32, new_bottom: i32
         }
     }
 }
-

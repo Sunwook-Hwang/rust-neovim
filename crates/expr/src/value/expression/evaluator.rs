@@ -1636,7 +1636,7 @@ evaluation!(pattern_match, reovim_pattern_match, (e, pattern: *const u8, text: *
 });
 #[inline]
 unsafe fn lookup(
-    e: &EvaluatorFrame,
+    _e: &EvaluatorFrame,
     table: *mut HashTable,
     key: *const u8,
     len: usize,
@@ -1653,7 +1653,7 @@ unsafe fn lookup(
     }
 }
 #[inline]
-unsafe fn empty_slot(e: &EvaluatorFrame, item: *const HashItem) -> bool {
+unsafe fn empty_slot(_e: &EvaluatorFrame, item: *const HashItem) -> bool {
     // SAFETY: live hash slot, including the original removed-key sentinel.
     unsafe { (*item).key.is_null() || (*item).key == crate::value::host::removed() }
 }
@@ -2725,11 +2725,15 @@ evaluation!(get_list_line, reovim_get_list_line, (e, _character: i32, cookie: *m
     }
 });
 #[inline]
-unsafe fn unchecked_string(e: &EvaluatorFrame, tv: *const Value, buf: *mut u8) -> *const u8 {
+unsafe fn unchecked_string(_e: &EvaluatorFrame, tv: *const Value, buf: *mut u8) -> *const u8 {
     // SAFETY: C's unchecked getter turns conversion failure into the immutable empty string.
     unsafe {
         let s = value_string(tv, buf);
-        if s.is_null() { crate::value::host::empty() } else { s }
+        if s.is_null() {
+            crate::value::host::empty()
+        } else {
+            s
+        }
     }
 }
 evaluation!(f_char2nr, reovim_f_char2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
@@ -2744,7 +2748,7 @@ evaluation!(f_char2nr, reovim_f_char2nr, (e, args: *mut Value, ret: *mut Value) 
     }
 });
 unsafe extern "C" fn evaluator_escape_remove(p: *const u8) -> bool {
-    unsafe { crate::value::expression::text::reovim_rem_backslash( p) }
+    unsafe { crate::value::expression::text::reovim_rem_backslash(p) }
 }
 evaluation!(f_escape, reovim_f_escape, (e, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: both temporary number buffers stay live through the directly connected Rust escape kernel.
@@ -3470,7 +3474,7 @@ pub struct WindowSwitch {
     visual: bool,
 }
 #[inline]
-unsafe fn set_scoped_variable(e: &EvaluatorFrame, scope: u8, name: *const u8, tv: *mut Value) {
+unsafe fn set_scoped_variable(_e: &EvaluatorFrame, scope: u8, name: *const u8, tv: *mut Value) {
     // SAFETY: `name` is a valid NUL-terminated C string; `e.set_var` only borrows the prefix buffer.
     let name_bytes = unsafe { core::ffi::CStr::from_ptr(name.cast()).to_bytes() };
     let full_len = name_bytes.len() + 2;
@@ -4319,7 +4323,7 @@ evaluation!(f_split, reovim_f_split, (e, args: *mut Value, ret: *mut Value) -> (
     }
 });
 #[inline]
-unsafe fn submatches(e: &EvaluatorFrame, args: *const Value, index: usize) -> Result<bool, ()> {
+unsafe fn submatches(_e: &EvaluatorFrame, args: *const Value, index: usize) -> Result<bool, ()> {
     // SAFETY: optional dict key accepts BOOL exclusively, unlike general numeric truth conversion.
     unsafe {
         if (*args.add(index)).kind != UNKNOWN {
@@ -4730,8 +4734,8 @@ evaluation!(find_some_match, reovim_find_some_match, (e, args: *mut Value, ret: 
 pub mod builtins;
 
 pub mod eval_host {
-    use super::*;
     pub use super::vars::retired::eval_host_fns::*;
+    use super::*;
 
     #[inline]
     pub(crate) unsafe fn find_tab(a0: i32) -> *mut c_void {
@@ -4792,8 +4796,10 @@ pub mod eval_host {
     }
     pub(crate) unsafe fn variable_slot(a0: i32) -> *mut DictItem {
         unsafe {
-            ptr::addr_of_mut!((*super::vars::retired::var_runtime_host::vimvars().add(a0 as usize)).item)
-                .cast::<DictItem>()
+            ptr::addr_of_mut!(
+                (*super::vars::retired::var_runtime_host::vimvars().add(a0 as usize)).item
+            )
+            .cast::<DictItem>()
         }
     }
     pub(crate) unsafe fn function_exists(a0: *const u8, a1: bool) -> bool {
@@ -4854,19 +4860,11 @@ pub mod eval_host {
         unsafe { crate::regex::reovim_vim_regcomp(a0, a1).cast() }
     }
     pub(crate) unsafe fn regex_exec(a0: *mut RegMatch, a1: *const u8, a2: i32) -> bool {
-        unsafe {
-            crate::regex::boundaries::reovim_regex_exec_newlines(
-                a0.cast(),
-                a1,
-                a2,
-            )
-        }
+        unsafe { crate::regex::boundaries::reovim_regex_exec_newlines(a0.cast(), a1, a2) }
     }
     pub(crate) unsafe fn regex_free(a0: *mut c_void) {
         unsafe {
-            crate::regex::boundaries::reovim_regex_free_program(
-                a0.cast(),
-            );
+            crate::regex::boundaries::reovim_regex_free_program(a0.cast());
         }
     }
     pub(crate) unsafe fn function_name(a0: *const c_void) -> *mut u8 {
@@ -4894,9 +4892,7 @@ pub mod eval_host {
         unsafe { parser::reovim_check_luafunc_name(a0, a1) }
     }
     pub(crate) unsafe fn lua_partial() -> *mut Partial {
-        unsafe {
-            vars::reovim_vars_get_partial(101_i32)
-        }
+        unsafe { vars::reovim_vars_get_partial(101_i32) }
     }
     pub(crate) unsafe fn is_lua_partial(a0: *mut Partial) -> bool {
         unsafe { a0 == lua_partial() }
@@ -4931,13 +4927,7 @@ pub mod eval_host {
     }
     pub(crate) unsafe fn translate_function(a0: *mut *mut u8, a1: bool, a2: i32) -> *mut u8 {
         unsafe {
-            userfunc::reovim_user_trans_function_name(
-                a0,
-                a1,
-                a2,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
+            userfunc::reovim_user_trans_function_name(a0, a1, a2, ptr::null_mut(), ptr::null_mut())
         }
     }
     pub(crate) unsafe fn buffer_number() -> i32 {
@@ -4965,12 +4955,7 @@ pub mod eval_host {
         unsafe { crate::options::lookup::reovim_find_option(a0) }
     }
     pub(crate) unsafe fn bool_check(a0: *const Value, a1: *mut bool) -> i64 {
-        unsafe {
-            crate::value::control::reovim_value_bool_checked(
-                a0,
-                a1,
-            )
-        }
+        unsafe { crate::value::control::reovim_value_bool_checked(a0, a1) }
     }
     pub(crate) unsafe fn two_string_error(a0: *const u8, a1: *const u8, a2: *const u8) {
         unsafe {
@@ -4996,15 +4981,14 @@ pub mod eval_host {
     }
     pub(crate) unsafe fn option_free(a0: OptionValue) {
         unsafe {
-            crate::options::reovim_optval_free(
-                core::mem::transmute::<OptionValue, crate::options::OptionValue>(a0),
-            );
+            crate::options::reovim_optval_free(core::mem::transmute::<
+                OptionValue,
+                crate::options::OptionValue,
+            >(a0));
         }
     }
     pub(crate) unsafe fn find_window(a0: *const Value, a1: *mut c_void) -> *mut c_void {
-        unsafe {
-            crate::value::window::reovim_find_win_by_nr(a0.cast_mut(), a1)
-        }
+        unsafe { crate::value::window::reovim_find_win_by_nr(a0.cast_mut(), a1) }
     }
     pub(crate) unsafe fn first_tab_window(a0: *mut c_void) -> *mut c_void {
         unsafe {
@@ -5014,15 +4998,12 @@ pub mod eval_host {
     }
     pub(crate) unsafe fn prepare_buffer(a0: *mut AutoCommandSave, a1: *mut c_void) {
         unsafe {
-            crate::autocmd::context::reovim_autocmd_prepare(
-                a0,
-                a1,
-            );
+            crate::autocmd::context::reovim_autocmd_prepare(a0, a1);
         }
     }
     pub(crate) unsafe fn restore_buffer(a0: *mut AutoCommandSave) {
         unsafe {
-            crate::autocmd::context::reovim_autocmd_restore(a0,);
+            crate::autocmd::context::reovim_autocmd_restore(a0);
         }
     }
     pub(crate) unsafe fn switch_window(
@@ -5031,9 +5012,7 @@ pub mod eval_host {
         a2: *mut c_void,
         a3: bool,
     ) -> i32 {
-        unsafe {
-            crate::value::window::reovim_switch_win(a0.cast(), a1, a2, a3)
-        }
+        unsafe { crate::value::window::reovim_switch_win(a0.cast(), a1, a2, a3) }
     }
     pub(crate) unsafe fn restore_window(a0: *mut WindowSwitch, a1: bool) {
         unsafe {
@@ -5044,9 +5023,7 @@ pub mod eval_host {
         unsafe { vars::reovim_vars_set(a0, a1, a2, a3) }
     }
     pub(crate) unsafe fn buffer_window_options(a0: bool) -> *mut Dict {
-        unsafe {
-            crate::options::reovim_get_winbuf_options(i32::from(a0))
-        }
+        unsafe { crate::options::reovim_get_winbuf_options(i32::from(a0)) }
     }
     pub(crate) unsafe fn target_item(a0: i32, a1: *mut c_void) -> *mut DictItem {
         unsafe {
@@ -5133,15 +5110,10 @@ pub mod eval_host {
         unsafe { crate::allocation::reovim_free_block(a0.cast()) }
     }
     pub(crate) unsafe fn printable_function(a0: *const c_void) -> *const u8 {
-        unsafe {
-            userfunc::reovim_user_printable_func_name(a0.cast_mut().cast())
-                .cast_const()
-        }
+        unsafe { userfunc::reovim_user_printable_func_name(a0.cast_mut().cast()).cast_const() }
     }
     pub(crate) unsafe fn save_function(a0: *mut *mut u8, a1: bool, a2: i32) -> *mut u8 {
-        unsafe {
-            userfunc::reovim_user_save_function_name(a0, a1, a2, ptr::null_mut())
-        }
+        unsafe { userfunc::reovim_user_save_function_name(a0, a1, a2, ptr::null_mut()) }
     }
     pub(crate) unsafe fn find_function(a0: *const u8) -> *mut c_void {
         unsafe { userfunc::reovim_user_find_func(a0).cast() }
@@ -5156,24 +5128,15 @@ pub mod eval_host {
         unsafe { crate::storage::memline::reovim_ml_get_buf(a0, a1) }
     }
     pub(crate) unsafe fn check_buffer_arg(a0: *const Value, a1: i32) -> i32 {
-        unsafe {
-            crate::value::control::reovim_value_check_buffer(
-                a0,
-                a1,
-            )
-        }
+        unsafe { crate::value::control::reovim_value_check_buffer(a0, a1) }
     }
     pub(crate) unsafe fn check_lnum_arg(a0: *const Value, a1: i32) -> i32 {
-        unsafe {
-            crate::value::control::reovim_value_check_lnum( a0, a1)
-        }
+        unsafe { crate::value::control::reovim_value_check_lnum(a0, a1) }
     }
     pub(crate) unsafe fn encode_string(a0: *mut Value, a1: *mut usize) -> *mut u8 {
         unsafe { parser::reovim_encode_tv2string(a0, a1) }
     }
-
 }
-
 
 pub mod direct {
     use super::{List, reovim_get_copyID, reovim_set_vim_var_list, reovim_set_vim_var_string};

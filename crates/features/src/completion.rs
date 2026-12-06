@@ -296,8 +296,10 @@ pub unsafe fn escape_text(text: *const u8, characters: *const u8) -> *mut u8 {
             false,
             crate::options::retired::rem_backslash,
             crate::options::retired::utf8proc_grapheme_break_stateful,
-            *crate::options::host::arabic_shape() != 0 && *crate::options::host::terminal_bidi() == 0,
-            crate::options::retired::xmalloc)
+            *crate::options::host::arabic_shape() != 0
+                && *crate::options::host::terminal_bidi() == 0,
+            crate::options::retired::xmalloc,
+        )
     }
 }
 export!(reovim_wildescape, (xp:*mut c_void,text:*const u8,count:i32,files:*mut *mut u8) -> (), {
@@ -938,7 +940,8 @@ fn fuzzy_item_order(a: &FuzzyString, b: &FuzzyString, function_sort: bool) -> co
 unsafe fn export_matches_from_slice(
     items: &[*mut u8],
     matches: *mut *mut *mut u8,
-    count: *mut i32) {
+    count: *mut i32,
+) {
     if items.is_empty() {
         return;
     }
@@ -955,7 +958,8 @@ unsafe fn export_fuzzy_matches(
     items: &mut [FuzzyString],
     matches: *mut *mut *mut u8,
     count: *mut i32,
-    function_sort: bool) {
+    function_sort: bool,
+) {
     if items.is_empty() {
         return;
     }
@@ -2629,8 +2633,10 @@ unsafe fn restore_search_view(state: *mut c_void) {
         let view = field::<c_void>(state, *offsets.add(3));
         let fields = crate::completion::ex_getln_retired::c_reovim_search_view_fields();
         for index in 0..7 {
-            *field::<i32>(*crate::value::window::host::current_win(), *fields.add(index * 2)) =
-                load(view, *fields.add(index * 2 + 1));
+            *field::<i32>(
+                *crate::value::window::host::current_win(),
+                *fields.add(index * 2),
+            ) = load(view, *fields.add(index * 2 + 1));
         }
     }
 }
@@ -2908,7 +2914,8 @@ unsafe fn state_field<T>(state: *mut c_void, index: usize) -> *mut T {
     unsafe {
         field(
             state,
-            *crate::completion::ex_getln_retired::c_reovim_command_state_fields().add(index))
+            *crate::completion::ex_getln_retired::c_reovim_command_state_fields().add(index),
+        )
     }
 }
 unsafe fn state_load<T: Copy>(state: *mut c_void, index: usize) -> T {
@@ -3058,7 +3065,8 @@ unsafe fn command_content_item(
     arena: *mut crate::script::api_object::UiArena,
     attribute: i32,
     text: crate::decoration::ApiString,
-    highlight: i32) -> crate::decoration::ApiObject {
+    highlight: i32,
+) -> crate::decoration::ApiObject {
     use crate::decoration::{ApiData, ApiObject};
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
@@ -3361,8 +3369,7 @@ unsafe fn command_previous_character(base: *mut u8, text: *mut u8) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         if text > base {
-            text.sub(
-                1 + crate::value::mbyte::reovim_utf_head_off(base, text.sub(1)) as usize)
+            text.sub(1 + crate::value::mbyte::reovim_utf_head_off(base, text.sub(1)) as usize)
         } else {
             text
         }
@@ -3640,10 +3647,7 @@ struct PreviewVector {
     capacity: usize,
     items: *mut u8,
 }
-unsafe fn preview_push(
-    vector: *mut PreviewVector,
-    value: *const u8,
-    item_size: usize) {
+unsafe fn preview_push(vector: *mut PreviewVector, value: *const u8, item_size: usize) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         if (*vector).size == (*vector).capacity {
@@ -3663,14 +3667,12 @@ unsafe fn preview_push(
         ptr::copy_nonoverlapping(
             value,
             (*vector).items.add((*vector).size * item_size),
-            item_size);
+            item_size,
+        );
         (*vector).size += 1;
     }
 }
-unsafe fn preview_copy_view(
-    window: *mut c_void,
-    view: *mut c_void,
-    restore: bool) {
+unsafe fn preview_copy_view(window: *mut c_void, view: *mut c_void, restore: bool) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let layout = crate::completion::ex_getln_retired::c_reovim_search_view_fields();
@@ -3878,12 +3880,15 @@ internal!(reovim_getcmdline_prompt, (first:i32,prompt:*const u8,highlight:i32,ex
 
 unsafe fn command_array_push(
     array: *mut crate::decoration::ApiArray,
-    object: crate::decoration::ApiObject) {
+    object: crate::decoration::ApiObject,
+) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
-        preview_push(array.cast(),
+        preview_push(
+            array.cast(),
             (&object as *const crate::decoration::ApiObject).cast(),
-            core::mem::size_of::<crate::decoration::ApiObject>());
+            core::mem::size_of::<crate::decoration::ApiObject>(),
+        );
     }
 }
 internal!(reovim_ui_ext_cmdline_block_append, (indent:usize,line:*const u8) -> (), {
@@ -3927,11 +3932,7 @@ struct CommandParserColors {
     items: *mut CommandParserChunk,
     inline: [CommandParserChunk; 16],
 }
-unsafe fn command_color_push(
-    vector: *mut PreviewVector,
-    start: i32,
-    end: i32,
-    highlight: i32) {
+unsafe fn command_color_push(vector: *mut PreviewVector, start: i32, end: i32, highlight: i32) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let chunk = CommandColor {
@@ -3939,9 +3940,11 @@ unsafe fn command_color_push(
             end,
             highlight,
         };
-        preview_push(vector,
+        preview_push(
+            vector,
             (&chunk as *const CommandColor).cast(),
-            core::mem::size_of::<CommandColor>());
+            core::mem::size_of::<CommandColor>(),
+        );
     }
 }
 internal!(reovim_color_expr_cmdline, (line:*const c_void,colored:*mut c_void) -> (), {
@@ -3982,13 +3985,15 @@ unsafe fn command_color_error(
     end: i64,
     previous: i64,
     length: i32,
-    message: *const u8) {
+    message: *const u8,
+) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         *crate::value::window::host::message_scroll() = 1;
         crate::options::host::message_character(10);
         crate::options::retired::cmdline_color_error(
-            kind, index, start, end, previous, length, message);
+            kind, index, start, end, previous, length, message,
+        );
     }
 }
 internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, {
@@ -4233,10 +4238,7 @@ export!(reovim_set_one_cmd_context, (xp:*mut c_void,buffer:*const u8) -> *const 
     reovim_set_context_by_cmdname(command,index,xp,argument,flags,context_value,force)
 });
 
-unsafe fn wildmenu_shown_match(
-    matches: *mut *mut u8,
-    index: i32,
-    tail: bool) -> *mut u8 {
+unsafe fn wildmenu_shown_match(matches: *mut *mut u8, index: i32, tail: bool) -> *mut u8 {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let text = *matches.add(index as usize);
@@ -4750,7 +4752,8 @@ unsafe fn command_prompt_event(
     event: i32,
     name: *mut u8,
     leaving: bool,
-    error: *mut crate::decoration::ApiError) {
+    error: *mut crate::decoration::ApiError,
+) {
     // SAFETY: Native completion pointers and offsets are valid for the active editor state.
     unsafe {
         let mut saved = core::mem::MaybeUninit::<crate::value::abi_types::SavedEvent>::uninit();
@@ -4761,48 +4764,59 @@ unsafe fn command_prompt_event(
             c"cmdtype".as_ptr().cast(),
             7,
             name,
-            -1);
+            -1,
+        );
         crate::value::reovim_tv_dict_add_nr(
             dictionary,
             c"cmdlevel".as_ptr().cast(),
             8,
-            command_load::<i32>(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),
-                18) as i64);
+            command_load::<i32>(
+                crate::completion::ex_getln_retired::c_reovim_cmdline_current(),
+                18,
+            ) as i64,
+        );
         crate::value::reovim_tv_dict_set_keys_readonly(dictionary);
         if leaving {
             crate::value::reovim_tv_dict_add_bool(
                 dictionary,
                 c"abort".as_ptr().cast(),
                 5,
-                i32::from(state_load::<bool>(state, 18)));
+                i32::from(state_load::<bool>(state, 18)),
+            );
             crate::options::host::cmdline_set_variable_character(state_load(state, 3));
         }
         let mut try_state = core::mem::MaybeUninit::<[usize; 16]>::uninit();
         crate::options::host::command_try_enter(try_state.as_mut_ptr().cast());
-        crate::options::host::autocommands(event, name, name, false, *crate::value::window::host::current_buf());
+        crate::options::host::autocommands(
+            event,
+            name,
+            name,
+            false,
+            *crate::value::window::host::current_buf(),
+        );
         if !leaving {
             crate::upcalls_l4_eval::reovim_upcall_l4e_x_restore_v_event(
                 dictionary,
-                saved.as_mut_ptr());
+                saved.as_mut_ptr(),
+            );
         }
         crate::options::host::command_try_leave(try_state.as_mut_ptr().cast(), error);
         if leaving {
-            if crate::value::reovim_tv_dict_get_number_def(
-                dictionary,
-                c"abort".as_ptr().cast(),
-                0) != 0
+            if crate::value::reovim_tv_dict_get_number_def(dictionary, c"abort".as_ptr().cast(), 0)
+                != 0
             {
                 *state_field::<bool>(state, 18) = true;
             }
             crate::upcalls_l4_eval::reovim_upcall_l4e_x_restore_v_event(
                 dictionary,
-                saved.as_mut_ptr());
+                saved.as_mut_ptr(),
+            );
         }
     }
 }
 
 internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:bool) -> *mut u8, {
-    
+
     let level=crate::options::host::cmdline_level();*level+=1;
     let previous_preview = *crate::options::host::preview_active();*crate::options::host::preview_active().cast_mut()=false;
     let layout=crate::completion::ex_getln_retired::c_reovim_cmdline_enter_layout();

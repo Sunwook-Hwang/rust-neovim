@@ -2,7 +2,6 @@
 #![allow(non_upper_case_globals, non_snake_case, dead_code, unused_imports)]
 use core::ffi::c_void;
 
-
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 static U_NEWCOUNT: AtomicI32 = AtomicI32::new(0);

@@ -115,8 +115,7 @@ pub const DELETED_BYTES: usize = 12712;
 /// `offsetof(buf_T, deleted_bytes2)`.
 pub const DELETED_BYTES2: usize = 12720;
 
-
-    #[inline(always)]
+#[inline(always)]
 pub fn current() -> *mut *mut c_void {
     // SAFETY: Delegates to `reovim_upcall_l2_ml_curbuf_ptr`.
     unsafe { reovim_upcall_l2_ml_curbuf_ptr() }
@@ -313,9 +312,7 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool) -> *mut u8 
             }
             if change {
                 if (*l).flags & (2 | 16) == 0 {
-                    (*l).text =
-                        reovim_xmemdup((*l).text.cast(), (*l).text_length as usize)
-                            .cast();
+                    (*l).text = reovim_xmemdup((*l).text.cast(), (*l).text_length as usize).cast();
                 }
                 (*l).flags |= 2 | 4 | 8 | 16;
                 reovim_ml_deleted_len(b, (*l).text, -1);
@@ -377,8 +374,7 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool) -> *mut u8 
             reovim_ml_deleted_len(b, (*l).text, -1);
         }
         if allocate_lines() && (*l).flags & (2 | 16) == 0 {
-            (*l).text =
-                reovim_xmemdup((*l).text.cast(), (*l).text_length as usize).cast();
+            (*l).text = reovim_xmemdup((*l).text.cast(), (*l).text_length as usize).cast();
             (*l).flags |= 16;
             if change {
                 (*l).flags |= 2;
@@ -389,10 +385,7 @@ unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool) -> *mut u8 
 }
 /// # Safety
 /// b is a live buffer; the returned cached line is checked before reading its length.
-pub unsafe extern "C-unwind" fn reovim_ml_get_length(
-    b: *mut c_void,
-    n: i32,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ml_get_length(b: *mut c_void, n: i32) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         let text = reovim_ml_get_impl(b, n, false);
@@ -407,11 +400,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_length(
 }
 /// # Safety
 /// b is live; input text is terminated and len follows Native's -1 or nonnegative prefix contract.
-pub unsafe extern "C" fn reovim_ml_deleted_len(
-    b: *mut c_void,
-    text: *mut u8,
-    mut len: isize,
-) {
+pub unsafe extern "C" fn reovim_ml_deleted_len(b: *mut c_void, text: *mut u8, mut len: isize) {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         if *inhibit() != 0 {
@@ -466,11 +455,7 @@ pub unsafe extern "C" fn reovim_ml_flush_deleted(
 }
 /// # Safety
 /// Tree stack and Native maps share live ownership; failed insertion/deletion restores original counts.
-pub unsafe extern "C-unwind" fn reovim_ml_find(
-    b: *mut c_void,
-    n: i32,
-    action: i32,
-) -> *mut Block {
+pub unsafe extern "C-unwind" fn reovim_ml_find(b: *mut c_void, n: i32, action: i32) -> *mut Block {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         if crate::large_file::is_active(b) {
@@ -489,12 +474,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
                 }
                 return (*l).locked;
             }
-            memfile::reovim_mf_put(
-                m,
-                (*l).locked,
-                (*l).flags & 4 != 0,
-                (*l).flags & 8 != 0,
-            );
+            memfile::reovim_mf_put(m, (*l).locked, (*l).flags & 4 != 0, (*l).flags & 8 != 0);
             (*l).locked = ptr::null_mut();
             if (*l).added != 0 {
                 reovim_ml_lineadd(b, (*l).added);
@@ -570,8 +550,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find(
                     high = low - 1;
                     low -= count;
                     if number < 0 {
-                        let translated =
-                            memfile::reovim_mf_translate_delete(m, number);
+                        let translated = memfile::reovim_mf_translate_delete(m, number);
                         if number != translated {
                             number = translated;
                             (*entry).number = number;
@@ -1137,19 +1116,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_get(n: i32) -> *mut u8 {
 }
 /// # Safety
 /// Buffer and requested line obey ml_get_buf's Native contract.
-pub unsafe extern "C-unwind" fn reovim_ml_get_buf(
-    b: *mut c_void,
-    n: i32,
-) -> *mut u8 {
+pub unsafe extern "C-unwind" fn reovim_ml_get_buf(b: *mut c_void, n: i32) -> *mut u8 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe { reovim_ml_get_impl(b, n, false) }
 }
 /// # Safety
 /// The mutable line's lifetime ends at the same flush boundary as Native.
-pub unsafe extern "C-unwind" fn reovim_ml_get_mut(
-    b: *mut c_void,
-    n: i32,
-) -> *mut u8 {
+pub unsafe extern "C-unwind" fn reovim_ml_get_mut(b: *mut c_void, n: i32) -> *mut u8 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe { reovim_ml_get_impl(b, n, true) }
 }
@@ -1229,10 +1202,7 @@ pub unsafe fn reovim_ml_has_update_listeners(b: *mut c_void) -> bool {
 ///
 /// # Safety
 /// Current buffer and host pointers are live; `new_bytes` contains no interior NUL bytes.
-pub unsafe fn reovim_ml_replace_same_len_in_place(
-    n: i32,
-    new_bytes: &[u8],
-) -> bool {
+pub unsafe fn reovim_ml_replace_same_len_in_place(n: i32, new_bytes: &[u8]) -> bool {
     // SAFETY: Caller guarantees `host` and current buffer are live and `new_bytes` is readable.
     unsafe {
         let b = *current();
@@ -1618,11 +1588,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_impl(
 }
 /// # Safety
 /// Delete follows Native block-tree collapse, cached-count and single-line replacement contracts.
-pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
-    b: *mut c_void,
-    n: i32,
-    flags: i32,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(b: *mut c_void, n: i32, flags: i32) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         let l = lines(b);
@@ -1681,11 +1647,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
             (*indices(d).add((index - 1) as usize) & MASK).wrapping_sub(start as u32)
         } as i32;
         assert!(size >= 1);
-        reovim_ml_deleted_len(
-            b,
-            d.cast::<u8>().add(start as usize),
-            (size - 1) as isize,
-        );
+        reovim_ml_deleted_len(b, d.cast::<u8>().add(start as usize), (size - 1) as isize);
         if count == 1 {
             memfile::reovim_mf_free(m, block);
             (*l).locked = ptr::null_mut();
@@ -1833,10 +1795,8 @@ unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32) {
             return;
         }
         if (*l).chunks.is_null() {
-            (*l).chunks = reovim_base::allocation::reovim_xmalloc(
-                mem::size_of::<Chunk>() * 100,
-            )
-            .cast();
+            (*l).chunks =
+                reovim_base::allocation::reovim_xmalloc(mem::size_of::<Chunk>() * 100).cast();
             (*l).chunk_capacity = 100;
             (*l).chunk_count = 1;
             (*(*l).chunks).lines = 1;
@@ -2125,9 +2085,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_position(p: *const Position) -> *mut u
 }
 /// # Safety
 /// Position references a live current buffer; the column obeys Native length arithmetic.
-pub unsafe extern "C-unwind" fn reovim_ml_position_length(
-    p: *const Position,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ml_position_length(p: *const Position) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe { reovim_ml_get_length(*current(), (*p).line) - (*p).col }
 }
@@ -2236,12 +2194,7 @@ unsafe fn update_chunk_delete_block(
 /// Returns the number of lines deleted.
 /// # Safety
 /// `b` and `host` are live and follow Native memline delete ownership contracts.
-pub unsafe fn reovim_ml_delete_range(
-    b: *mut c_void,
-    first: i32,
-    count: i32,
-    flags: i32,
-) -> i32 {
+pub unsafe fn reovim_ml_delete_range(b: *mut c_void, first: i32, count: i32, flags: i32) -> i32 {
     // SAFETY: Caller guarantees live `b` and `host` on the main editor thread.
     unsafe {
         if count <= 0 || first < 1 {
@@ -2266,11 +2219,7 @@ pub unsafe fn reovim_ml_delete_range(
                 if *field::<usize>(b, B_UPDATE_CALLBACKS_SIZE) != 0 {
                     for ln in first..=end {
                         if let Some((old_ptr, old_len)) = crate::large_file::get_line(b, ln) {
-                            reovim_ml_deleted_len(
-                                b,
-                                old_ptr,
-                                (old_len.saturating_sub(1)) as isize,
-                            );
+                            reovim_ml_deleted_len(b, old_ptr, (old_len.saturating_sub(1)) as isize);
                         }
                     }
                 }
@@ -2533,10 +2482,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_append_buffer(
 }
 /// # Safety
 /// Current buffer and line number obey Native delete flags and cache ownership.
-pub unsafe extern "C-unwind" fn reovim_ml_delete_current(
-    n: i32,
-    flags: i32,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ml_delete_current(n: i32, flags: i32) -> i32 {
     // SAFETY: Caller upholds memline buffer, block, and host pointer invariants.
     unsafe {
         reovim_ml_flush(*current(), false);
@@ -2701,10 +2647,8 @@ pub unsafe fn ml_append_bulk_current(
         (*l).added = -1;
 
         if (*l).chunks.is_null() {
-            (*l).chunks = reovim_base::allocation::reovim_xmalloc(
-                mem::size_of::<Chunk>() * 100,
-            )
-            .cast();
+            (*l).chunks =
+                reovim_base::allocation::reovim_xmalloc(mem::size_of::<Chunk>() * 100).cast();
             (*l).chunk_capacity = 100;
         }
         (*l).chunk_count = 1;
@@ -2855,9 +2799,7 @@ pub unsafe fn ml_append_bulk_current(
 ///
 /// # Safety
 /// Caller guarantees `host` points to the live memline host on the main editor thread.
-pub unsafe fn ml_attach_large_file_current(
-    idx: crate::large_file::IndexedFile,
-) -> Option<i32> {
+pub unsafe fn ml_attach_large_file_current(idx: crate::large_file::IndexedFile) -> Option<i32> {
     // SAFETY: Main-thread current buffer and memline host are live.
     unsafe {
         let b = *current();

@@ -1433,8 +1433,7 @@ pub(crate) mod host {
         unsafe { super::transchar(c) }
     }
     #[inline(always)]
-    pub(crate) fn compose_fn(
-    ) -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {
+    pub(crate) fn compose_fn() -> unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool {
         utf_composinglike
     }
     #[inline(always)]

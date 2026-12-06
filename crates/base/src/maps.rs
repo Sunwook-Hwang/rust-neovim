@@ -1,5 +1,5 @@
 //! Native map layouts with probing, ownership and rehashing performed in Rust.
-use crate::{decoration::ApiString};
+use crate::decoration::ApiString;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -210,8 +210,8 @@ pub unsafe fn reovim_mh_realloc(hash: *mut MapHash, minimum: u32) {
         buckets |= buckets >> 8;
         buckets |= buckets >> 16;
         buckets = buckets.wrapping_add(1);
-        (*hash).hash = crate::array_host::alloc(buckets as usize * core::mem::size_of::<u32>())
-            .cast();
+        (*hash).hash =
+            crate::array_host::alloc(buckets as usize * core::mem::size_of::<u32>()).cast();
         (*hash).hash.write_bytes(0, buckets as usize);
         (*hash).occupied = 0;
         (*hash).size = 0;
@@ -388,12 +388,7 @@ unsafe fn find_bucket_put_u32(set: *const Set, key: u32) -> u32 {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_mh_get(
-    set: *mut Set,
-    key: *const u8,
-    size: usize,
-    kind: u32,
-) -> u32 {
+pub unsafe fn reovim_mh_get(set: *mut Set, key: *const u8, size: usize, kind: u32) -> u32 {
     unsafe {
         if (*set).hash.buckets == 0 {
             return TOMBSTONE;
@@ -494,8 +489,11 @@ pub unsafe fn reovim_mh_put(
             (*hash).keys += 1;
             if position >= (*hash).capacity {
                 (*hash).capacity = (*hash).capacity.wrapping_mul(2).max(8);
-                (*set).keys = crate::array_host::realloc((*set).keys.cast(), (*hash).capacity as usize * size)
-                    .cast();
+                (*set).keys = crate::array_host::realloc(
+                    (*set).keys.cast(),
+                    (*hash).capacity as usize * size,
+                )
+                .cast();
                 *status = 2;
             } else {
                 *status = 1;
@@ -516,12 +514,7 @@ pub unsafe fn reovim_mh_put(
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[inline]
-pub unsafe fn reovim_mh_delete(
-    set: *mut Set,
-    key: *mut u8,
-    size: usize,
-    kind: u32,
-) -> u32 {
+pub unsafe fn reovim_mh_delete(set: *mut Set, key: *mut u8, size: usize, kind: u32) -> u32 {
     // SAFETY: caller upholds `Set` layout, `key` readability, and `host` validity.
     unsafe {
         if (*set).hash.size == 0 {
@@ -597,10 +590,10 @@ pub unsafe fn reovim_map_put_ref(
         if status != 0 {
             if status == 2 {
                 (*map).values = crate::array_host::realloc(
-                        (*map).values.cast(),
-                        (*map).set.hash.capacity as usize * value_size,
-                    )
-                    .cast();
+                    (*map).values.cast(),
+                    (*map).set.hash.capacity as usize * value_size,
+                )
+                .cast();
             }
             copy_slot(
                 initial,
@@ -657,11 +650,7 @@ pub unsafe fn reovim_map_del(
 }
 pub use reovim_map_del as map_delete;
 
-unsafe fn reovim_mh_find_bucket_glyph(
-    set: *mut Set,
-    key: ApiString,
-    put: bool,
-) -> u32 {
+unsafe fn reovim_mh_find_bucket_glyph(set: *mut Set, key: ApiString, put: bool) -> u32 {
     unsafe {
         let mask = (*set).hash.buckets.wrapping_sub(1);
         let mut step = 0u32;
@@ -740,11 +729,7 @@ unsafe fn reovim_mh_rehash_glyph(set: *mut Set) {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_mh_put_glyph(
-    set: *mut Set,
-    key: ApiString,
-    status: *mut i32,
-) -> u32 {
+pub unsafe fn reovim_mh_put_glyph(set: *mut Set, key: ApiString, status: *mut i32) -> u32 {
     unsafe {
         let hash = ptr::addr_of_mut!((*set).hash);
         if (*hash).occupied >= (*hash).upper {
@@ -762,8 +747,9 @@ pub unsafe fn reovim_mh_put_glyph(
                 (*hash).capacity = (*hash).capacity.wrapping_mul(2).max(64);
                 // Native grows once and can underallocate an unusually long key.
                 (*hash).capacity = (*hash).capacity.max((*hash).keys);
-                (*set).keys = crate::array_host::realloc((*set).keys.cast(), (*hash).capacity as usize)
-                    .cast();
+                (*set).keys =
+                    crate::array_host::realloc((*set).keys.cast(), (*hash).capacity as usize)
+                        .cast();
                 *status = 2;
             } else {
                 *status = 1;
@@ -820,15 +806,8 @@ pub unsafe fn reovim_set_put(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe fn reovim_set_has(
-    set: *mut Set,
-    key: *const u8,
-    size: usize,
-    kind: u32,
-) -> bool {
-    unsafe {
-        reovim_mh_get(set, key, size, kind) != TOMBSTONE
-    }
+pub unsafe fn reovim_set_has(set: *mut Set, key: *const u8, size: usize, kind: u32) -> bool {
+    unsafe { reovim_mh_get(set, key, size, kind) != TOMBSTONE }
 }
 /// Pointer lookup under an `int` key, as `pmap_get(int)` does through `reovim_map_get`.
 ///

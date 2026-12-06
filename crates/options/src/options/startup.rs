@@ -125,9 +125,10 @@ option_safe!(reovim_free_all_options, () -> (), {
             reovim_optval_free(reovim_optval_from_varp(index, variable));
         }
         if lifecycle::default_is_owned(index) {
-            reovim_optval_free(
-                load(lifecycle::reovim_get_option(index), super::OPTION_DEFAULT),
-            );
+            reovim_optval_free(load(
+                lifecycle::reovim_get_option(index),
+                super::OPTION_DEFAULT,
+            ));
         }
     }
     // Only `free_all_options` (EXITFREE) calls this; the host entries were NULL otherwise.

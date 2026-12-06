@@ -843,6 +843,7 @@ pub unsafe extern "C" fn float_op_wrapper(args: *mut Value, ret: *mut Value, fpt
 /// # Safety
 /// As every builtin.
 pub unsafe extern "C" fn f_setcharsearch(args: *mut Value, _: *mut Value, _: Data) {
+    // SAFETY: Caller supplies valid Vimscript `args` on the main thread.
     unsafe { crate::search::patterns::reovim_f_setcharsearch(args) }
 }
 
