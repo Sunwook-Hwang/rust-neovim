@@ -9,17 +9,6 @@ use crate::garray::{
     reovim_ga_init, reovim_ga_remove_duplicate_strings, reovim_ga_set_growsize,
 };
 
-/// The `static reovim_array_warn` callback: `WLOG(...)` expands to
-/// `logmsg(LOGLVL_WRN, NULL, __func__, __LINE__, true, ...)`; `__func__` and `__LINE__` are
-/// those of the retired file so log lines stay byte-identical.
-#[cfg(not(test))]
-pub unsafe extern "C" fn reovim_array_warn(kind: i32, a: usize, b: usize) {
-    // SAFETY: link-time upcall into `reovim-core` logging (`upcall_exports_l0.rs`).
-    unsafe {
-        crate::upcalls::reovim_upcall_l0_array_warn(kind, a, b);
-    }
-}
-
 pub use crate::array_host::reovim_array_host;
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.

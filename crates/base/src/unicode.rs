@@ -188,7 +188,7 @@ fn cw_value_slice(c: i32, entries: &[CellInterval]) -> i32 {
 /// # Safety
 /// table is null or contains count nonoverlapping sorted intervals; nonnull count > 0.
 #[inline(always)]
-pub unsafe extern "C" fn reovim_cw_value(c: i32, table: *const CellInterval, count: usize) -> i32 {
+pub unsafe fn reovim_cw_value(c: i32, table: *const CellInterval, count: usize) -> i32 {
     if table.is_null() || count == 0 {
         return 0;
     }

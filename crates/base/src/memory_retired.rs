@@ -23,11 +23,6 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
-#[cfg(not(test))]
-#[inline(always)]
-pub(crate) unsafe fn release_scrollback(all: bool) {
-    unsafe { crate::upcalls::clear_sb_text(all) }
-}
 
 /// `MemMalloc`/`MemCalloc`/`MemRealloc`/`MemFree` of `memory.h`.
 pub type MemMalloc = unsafe extern "C" fn(usize) -> *mut c_void;
@@ -85,7 +80,7 @@ pub(crate) fn push_reuse_block(block: *mut Block) -> bool {
 /// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
 /// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
 #[cfg(not(test))]
-pub(crate) unsafe extern "C" fn reovim_allocation_report(size: usize) {
+pub(crate) unsafe fn reovim_allocation_report(size: usize) {
     // Longest message: 34 + 20 digits + 8 bytes (with NUL) = 62.
     let mut report = [0u8; 96];
     let mut digits = [0u8; 20];

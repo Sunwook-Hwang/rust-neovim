@@ -139,10 +139,6 @@ fn maycombine(two: i32, arabic: bool) -> bool {
     arabic && matches!(two, 0x0622 | 0x0623 | 0x0625 | 0x0627)
 }
 
-pub extern "C" fn reovim_arabic_maycombine(two: i32, arabic: bool) -> bool {
-    maycombine(two, arabic)
-}
-
 pub extern "C" fn reovim_arabic_combine(one: i32, two: i32, arabic: bool) -> bool {
     one == 0x0644 && maycombine(two, arabic)
 }

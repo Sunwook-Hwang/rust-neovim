@@ -41,7 +41,7 @@ pub unsafe extern "C" fn reovim_hash_init(table: *mut HashTable) {
 /// `table` must be writable and initialized. `item` must be its NULL/tombstone
 /// slot, and `key` a live NUL-terminated key with the given hash. After this
 /// call, C must run `hash_may_resize` before another lookup.
-pub unsafe extern "C" fn reovim_hash_add_item(
+pub unsafe fn reovim_hash_add_item(
     table: *mut HashTable,
     item: *mut HashItem,
     key: *const u8,
@@ -65,11 +65,7 @@ pub unsafe extern "C" fn reovim_hash_add_item(
 /// `table` must be writable and initialized with `item` as a live slot.
 /// `removed` must be its tombstone. C must run `hash_may_resize` afterwards;
 /// key/value ownership and cleanup remain the caller's responsibility.
-pub unsafe extern "C" fn reovim_hash_remove(
-    table: *mut HashTable,
-    item: *mut HashItem,
-    removed: *const u8,
-) {
+pub unsafe fn reovim_hash_remove(table: *mut HashTable, item: *mut HashItem, removed: *const u8) {
     // SAFETY: the caller supplies a live slot and the table's tombstone.
     unsafe {
         (*table).used -= 1;
@@ -91,7 +87,7 @@ pub unsafe extern "C" fn reovim_hash_lock(table: *mut HashTable) {
 ///
 /// # Safety
 /// `table` must point to a writable initialized table with a matching lock call.
-pub unsafe extern "C" fn reovim_hash_unlock(table: *mut HashTable) {
+pub unsafe fn reovim_hash_unlock(table: *mut HashTable) {
     // SAFETY: the caller guarantees a balanced lock and writable storage.
     unsafe { (*table).locked -= 1 }
 }
@@ -274,11 +270,7 @@ pub unsafe extern "C" fn reovim_hash_clear_all(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_hash_may_resize(
-    table: *mut HashTable,
-    minimum: usize,
-    host: *const HashHost,
-) {
+pub unsafe fn reovim_hash_may_resize(table: *mut HashTable, minimum: usize, host: *const HashHost) {
     unsafe {
         let h = &*host;
         if (*table).locked > 0 {

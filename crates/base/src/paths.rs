@@ -315,12 +315,7 @@ pub unsafe fn with_url(p: *const u8) -> i32 {
     // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
     with_url_bytes(unsafe { c_bytes(p) })
 }
-/// # Safety
-/// p is a terminated pathname.
-pub unsafe extern "C" fn reovim_path_with_url(p: *const u8) -> i32 {
-    // SAFETY: caller guarantees `p` is a NUL-terminated pathname.
-    with_url_bytes(unsafe { c_bytes(p) })
-}
+pub use with_url as reovim_path_with_url;
 #[inline]
 pub unsafe fn absolute(p: *const u8, flags: u32) -> bool {
     // SAFETY: third-byte probes follow a matched non-NUL letter and colon.
@@ -336,12 +331,7 @@ pub unsafe fn absolute(p: *const u8, flags: u32) -> bool {
         }
     }
 }
-/// # Safety
-/// p is a terminated pathname.
-pub unsafe extern "C" fn reovim_path_absolute(p: *const u8, flags: u32) -> bool {
-    // SAFETY: only original absolute-prefix positions are read.
-    unsafe { absolute(p, flags) }
-}
+pub use absolute as reovim_path_absolute;
 /// # Safety
 /// p is a terminated pathname.
 pub unsafe extern "C" fn reovim_path_abs_name(p: *const u8, flags: u32) -> bool {

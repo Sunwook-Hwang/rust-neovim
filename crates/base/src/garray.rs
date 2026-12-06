@@ -46,8 +46,8 @@ impl GArrayHostOps for ArrayHost {
 
     #[inline(always)]
     unsafe fn ga_warn(&self, kind: i32, a: usize, b: usize) {
-        // SAFETY: forwards to L0 array warning callback.
-        unsafe { crate::garray_retired::reovim_array_warn(kind, a, b) }
+        // SAFETY: link-time upcall into `reovim-core` logging (`upcall_exports_l0.rs`).
+        unsafe { crate::upcalls::reovim_upcall_l0_array_warn(kind, a, b) }
     }
 }
 

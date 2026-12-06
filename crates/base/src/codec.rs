@@ -1,16 +1,7 @@
 //! Binary codecs retain native allocation ownership and exact byte contracts.
+pub use crate::allocation::{xfree as free, xmalloc as allocate};
 pub use crate::sha256;
-use core::{ffi::c_void, ptr};
-
-#[inline(always)]
-pub unsafe fn allocate(size: usize) -> *mut c_void {
-    unsafe { crate::allocation::xmalloc(size) }
-}
-
-#[inline(always)]
-pub unsafe fn free(ptr: *mut c_void) {
-    unsafe { crate::allocation::xfree(ptr) }
-}
+use core::ptr;
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const fn decode_table() -> [u8; 256] {
     let mut table = [0; 256];
@@ -22,13 +13,6 @@ const fn decode_table() -> [u8; 256] {
     table
 }
 const DECODE: [u8; 256] = decode_table();
-
-pub extern "C" fn reovim_vim_htobe64(value: u64) -> u64 {
-    value.to_be()
-}
-pub extern "C" fn reovim_vim_htobe32(value: u32) -> u32 {
-    value.to_be()
-}
 
 /// # Safety
 /// Source is readable for `length` bytes. Host allocation sizes follow native limits.

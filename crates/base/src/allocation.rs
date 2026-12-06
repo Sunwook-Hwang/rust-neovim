@@ -140,7 +140,7 @@ impl AllocationHost {
     #[inline(always)]
     pub unsafe fn release_scrollback(&self, force: bool) {
         // SAFETY: Caller invokes OOM recovery on the main editor thread.
-        unsafe { crate::foundations::memory_retired::release_scrollback(force) }
+        unsafe { crate::upcalls::clear_sb_text(force) }
     }
 
     #[inline(always)]
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn reovim_arena_free_reuse_blks(host: *const AllocationHos
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_try_to_free_memory(host: *const AllocationHost) {
+pub unsafe fn reovim_try_to_free_memory(host: *const AllocationHost) {
     // SAFETY: caller upholds `host` validity.
     unsafe {
         let h = &*host;
@@ -473,7 +473,7 @@ pub unsafe extern "C" fn reovim_try_to_free_memory(host: *const AllocationHost) 
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_do_outofmem_msg(size: usize, host: *const AllocationHost) {
+pub unsafe fn reovim_do_outofmem_msg(size: usize, host: *const AllocationHost) {
     // SAFETY: caller upholds `host` validity.
     unsafe {
         let h = &*host;
@@ -640,7 +640,7 @@ pub unsafe extern "C" fn reovim_xmemcpyz(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xstrnlen(
+pub unsafe fn reovim_xstrnlen(
     text: *const u8,
     maximum: usize,
     host: *const AllocationHost,
@@ -658,7 +658,7 @@ pub unsafe extern "C" fn reovim_xstrnlen(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xstpcpy(
+pub unsafe fn reovim_xstpcpy(
     destination: *mut u8,
     source: *const u8,
     host: *const AllocationHost,
@@ -683,10 +683,7 @@ pub unsafe extern "C" fn reovim_xstrdup(text: *const u8, host: *const Allocation
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xstrdupnul(
-    text: *const u8,
-    host: *const AllocationHost,
-) -> *mut u8 {
+pub unsafe fn reovim_xstrdupnul(text: *const u8, host: *const AllocationHost) -> *mut u8 {
     // SAFETY: Caller guarantees `text` is null or NUL-terminated and `host` is live.
     unsafe {
         let h = &*host;
@@ -699,7 +696,7 @@ pub unsafe extern "C" fn reovim_xstrdupnul(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_xmemrchr(
+pub unsafe fn reovim_xmemrchr(
     source: *const c_void,
     character: u8,
     length: usize,
@@ -749,11 +746,7 @@ pub unsafe extern "C" fn reovim_xmemdup(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_strequal(
-    a: *const u8,
-    b: *const u8,
-    host: *const AllocationHost,
-) -> bool {
+pub unsafe fn reovim_strequal(a: *const u8, b: *const u8, host: *const AllocationHost) -> bool {
     // SAFETY: Caller guarantees `a` and `b` are null or NUL-terminated C strings.
     unsafe {
         let h = &*host;
@@ -779,7 +772,7 @@ pub unsafe extern "C" fn reovim_strequal(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_strnequal(
+pub unsafe fn reovim_strnequal(
     a: *const u8,
     b: *const u8,
     maximum: usize,
@@ -851,18 +844,14 @@ pub unsafe extern "C" fn reovim_alloc_block(host: *const AllocationHost) -> *mut
         }
     }
 }
-/// # Safety
-/// Pure alignment calculation; retains the `AllocationHost` C ABI parameter.
-pub unsafe extern "C" fn reovim_arena_align_offset(
-    offset: u64,
-    _host: *const AllocationHost,
-) -> usize {
+/// Pure alignment calculation; retains the `AllocationHost` parameter for internal callers.
+pub fn reovim_arena_align_offset(offset: u64, _host: *const AllocationHost) -> usize {
     let alignment = core::mem::size_of::<*mut c_void>().max(core::mem::size_of::<f64>()) as u64;
     offset.wrapping_add(alignment - 1) as usize & !(alignment as usize - 1)
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-pub unsafe extern "C" fn reovim_arena_alloc_block(arena: *mut Arena, host: *const AllocationHost) {
+pub unsafe fn reovim_arena_alloc_block(arena: *mut Arena, host: *const AllocationHost) {
     // SAFETY: Caller supplies a valid writable `Arena` and live `AllocationHost`.
     unsafe {
         let h = &*host;

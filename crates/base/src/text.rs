@@ -52,7 +52,7 @@ pub unsafe extern "C" fn entry_skipwhite(p: *const u8) -> *mut u8 {
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
-pub unsafe extern "C" fn entry_skipwhite_len(p: *const u8, n: usize) -> *mut u8 {
+pub unsafe fn entry_skipwhite_len(p: *const u8, n: usize) -> *mut u8 {
     // SAFETY: each probe stays within the host's bounded input.
     unsafe { scan::<0, false, true>(p, n) }
 }
@@ -66,35 +66,35 @@ pub unsafe extern "C" fn entry_skipdigits(p: *const u8) -> *mut u8 {
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
-pub unsafe extern "C" fn entry_skipbin(p: *const u8) -> *mut u8 {
+pub unsafe fn entry_skipbin(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<2, false, false>(p, usize::MAX) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
-pub unsafe extern "C" fn entry_skiphex(p: *const u8) -> *mut u8 {
+pub unsafe fn entry_skiphex(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<3, false, false>(p, usize::MAX) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
-pub unsafe extern "C" fn entry_skiptodigit(p: *const u8) -> *mut u8 {
+pub unsafe fn entry_skiptodigit(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<1, true, false>(p, usize::MAX) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
-pub unsafe extern "C" fn entry_skiptobin(p: *const u8) -> *mut u8 {
+pub unsafe fn entry_skiptobin(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<2, true, false>(p, usize::MAX) }
 }
 /// # Safety
 /// Same terminated/bounded input contract as the C entry point.
 #[inline(always)]
-pub unsafe extern "C" fn entry_skiptohex(p: *const u8) -> *mut u8 {
+pub unsafe fn entry_skiptohex(p: *const u8) -> *mut u8 {
     // SAFETY: each probe stays within the host's terminated input.
     unsafe { scan::<3, true, false>(p, usize::MAX) }
 }
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn reovim_text_hexbyte(p: *const u8) -> i32 {
 fn nibble(n: u32) -> u8 {
     b"0123456789abcdef"[(n & 15) as usize]
 }
-pub extern "C" fn reovim_text_nibble(n: u32) -> u32 {
+pub fn reovim_text_nibble(n: u32) -> u32 {
     u32::from(nibble(n))
 }
 /// # Safety
@@ -435,7 +435,7 @@ fn trim_end_len(bytes: &[u8]) -> usize {
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn reovim_text_trim_end(p: *mut u8) {
+pub unsafe fn reovim_text_trim_end(p: *mut u8) {
     // SAFETY: caller supplies a writable NUL-terminated string.
     let slice = unsafe { core::slice::from_raw_parts_mut(p, length(p)) };
     let n = trim_end_len(slice);
@@ -486,7 +486,7 @@ pub fn reovim_number_popcount(x: u64) -> u32 {
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn entry_vim_append_digit_int(value: *mut i32, digit: i32) -> i32 {
+pub unsafe fn entry_vim_append_digit_int(value: *mut i32, digit: i32) -> i32 {
     // SAFETY: caller supplies a valid writable `value` pointer.
     unsafe {
         let x = *value;
@@ -527,7 +527,7 @@ pub use entry_xstrchrnul as reovim_text_find_nul;
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn entry_xmemscan(p: *const u8, c: std::ffi::c_char, n: usize) -> *mut u8 {
+pub unsafe fn entry_xmemscan(p: *const u8, c: std::ffi::c_char, n: usize) -> *mut u8 {
     let c = c as u8;
     // SAFETY: caller supplies `n` readable bytes at `p`.
     unsafe {
@@ -548,12 +548,7 @@ pub use entry_xmemscan as reovim_text_memscan;
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn entry_memchrsub(
-    p: *mut u8,
-    c: std::ffi::c_char,
-    x: std::ffi::c_char,
-    n: usize,
-) {
+pub unsafe fn entry_memchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char, n: usize) {
     let c = c as u8;
     let x = x as u8;
     // SAFETY: caller supplies `n` writable bytes at `p`.
@@ -586,7 +581,7 @@ pub use entry_memchrsub as reovim_text_memsub;
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn entry_strchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char) {
+pub unsafe fn entry_strchrsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char) {
     if c == 0 || c == x {
         return;
     }
@@ -599,7 +594,7 @@ pub use entry_strchrsub as reovim_text_strsub;
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn entry_memcnt(p: *const u8, c: std::ffi::c_char, n: usize) -> usize {
+pub unsafe fn entry_memcnt(p: *const u8, c: std::ffi::c_char, n: usize) -> usize {
     let c = c as u8;
     if n == 0 {
         return 0;
@@ -616,7 +611,7 @@ pub use entry_memcnt as reovim_text_memcount;
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn entry_strcnt(p: *const u8, c: std::ffi::c_char) -> usize {
+pub unsafe fn entry_strcnt(p: *const u8, c: std::ffi::c_char) -> usize {
     if c == 0 {
         return 0;
     }
@@ -629,7 +624,7 @@ pub use entry_strcnt as reovim_text_strcount;
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
-pub unsafe extern "C" fn entry_xstpncpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+pub unsafe fn entry_xstpncpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
     // SAFETY: caller supplies `n` writable bytes at `dst` and disjoint readable `src`.
     unsafe {
         if n == 0 {
