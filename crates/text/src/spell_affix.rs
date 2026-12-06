@@ -702,8 +702,7 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
         let mut tp = out.add(strlen(out));
         let mut p = flags;
         while *p != 0 {
-            if !text_unicode::reovim_text_strchr(c"/?*+[]".as_ptr().cast(), i32::from(*p)).is_null()
-            {
+            if is_comprule_op(*p) {
                 *tp = *p;
                 tp = tp.add(1);
                 p = p.add(1);
@@ -729,9 +728,7 @@ unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
                             renumber(spin);
                             next = *comp;
                             *comp -= 1;
-                            if text_unicode::reovim_text_strchr(c"/?*+[]\\-^".as_ptr().cast(), next)
-                                .is_null()
-                            {
+                            if !is_reserved_compid(next) {
                                 break;
                             }
                         }
@@ -1484,5 +1481,43 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
         allocation::reovim_xfree(pc.cast());
         fclose(fd);
         aff
+    }
+}
+
+/// Pure Safe Rust check for compound-rule operator bytes (`/?*+[]`).
+pub const fn is_comprule_op(byte: u8) -> bool {
+    matches!(byte, b'/' | b'?' | b'*' | b'+' | b'[' | b']')
+}
+
+/// Pure Safe Rust check for compound-rule IDs reserved by regex/rule syntax (`/?*+[]\-^`).
+pub const fn is_reserved_compid(id: i32) -> bool {
+    id > 0
+        && id < 128
+        && matches!(
+            id as u8,
+            b'/' | b'?' | b'*' | b'+' | b'[' | b']' | b'\\' | b'-' | b'^'
+        )
+}
+
+#[cfg(test)]
+mod spell_affix_safe_tests {
+    use super::{is_comprule_op, is_reserved_compid};
+
+    #[test]
+    fn comprule_op_and_reserved_compid_classify_ascii_bytes() {
+        for &b in b"/?*+[]" {
+            assert!(is_comprule_op(b));
+            assert!(is_reserved_compid(i32::from(b)));
+        }
+        for &b in b"\\-^" {
+            assert!(!is_comprule_op(b));
+            assert!(is_reserved_compid(i32::from(b)));
+        }
+        assert!(!is_comprule_op(0));
+        assert!(!is_comprule_op(b'A'));
+        assert!(!is_reserved_compid(0));
+        assert!(!is_reserved_compid(-1));
+        assert!(!is_reserved_compid(128));
+        assert!(!is_reserved_compid(i32::from(b'Z')));
     }
 }

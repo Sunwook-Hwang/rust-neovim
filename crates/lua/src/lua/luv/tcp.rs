@@ -145,32 +145,15 @@ fn parse_af_flags(l: *mut State, idx: i32) -> Option<u32> {
         }
 
         let name = luajit::lua_tolstring(l, idx, ptr::null_mut());
-        let family = match CStr::from_ptr(name.cast()).to_bytes() {
-            b"unix" => libc::AF_UNIX,
-            b"inet" => libc::AF_INET,
-            b"inet6" => libc::AF_INET6,
-            b"ipx" => libc::AF_IPX,
-            b"appletalk" => libc::AF_APPLETALK,
-            #[cfg(target_os = "linux")]
-            b"netlink" => libc::AF_NETLINK,
-            #[cfg(target_os = "linux")]
-            b"x25" => libc::AF_X25,
-            #[cfg(target_os = "linux")]
-            b"ax25" => libc::AF_AX25,
-            #[cfg(target_os = "linux")]
-            b"atmpvc" => libc::AF_ATMPVC,
-            #[cfg(target_os = "linux")]
-            b"packet" => libc::AF_PACKET,
-            _ => libc::AF_UNSPEC,
-        };
-        if family == libc::AF_UNSPEC {
+        let Some(family) = parse_address_family(CStr::from_ptr(name.cast()).to_bytes()) else {
             let message = luajit::lua_pushfstring(
                 l,
                 c"invalid or unknown address family: '%s'".as_ptr().cast(),
                 name,
             );
             luajit::luaL_argerror(l, idx, message);
-        }
+            return Some(libc::AF_UNSPEC as u32);
+        };
         Some(family as u32)
     }
 }
@@ -353,17 +336,11 @@ unsafe extern "C-unwind" fn luv_socketpair(l: *mut State) -> i32 {
             4 => {
                 let mut len = 0usize;
                 let ptr = luajit::luaL_checklstring(l, 1, &mut len);
-                match core::slice::from_raw_parts(ptr, len) {
-                    b"stream" => libc::SOCK_STREAM,
-                    b"dgram" => libc::SOCK_DGRAM,
-                    b"raw" => libc::SOCK_RAW,
-                    b"seqpacket" => libc::SOCK_SEQPACKET,
-                    b"rdm" => libc::SOCK_RDM,
-                    _ => {
-                        luajit::luaL_argerror(l, 1, c"invalid socket type".as_ptr().cast());
-                        return 0;
-                    }
-                }
+                let Some(kind) = parse_socket_type(core::slice::from_raw_parts(ptr, len)) else {
+                    luajit::luaL_argerror(l, 1, c"invalid socket type".as_ptr().cast());
+                    return 0;
+                };
+                kind
             }
             _ => {
                 luajit::luaL_argerror(
@@ -382,16 +359,11 @@ unsafe extern "C-unwind" fn luv_socketpair(l: *mut State) -> i32 {
             4 => {
                 let mut len = 0usize;
                 let ptr = luajit::luaL_checklstring(l, 2, &mut len);
-                match core::slice::from_raw_parts(ptr, len) {
-                    b"tcp" => libc::IPPROTO_TCP,
-                    b"udp" => libc::IPPROTO_UDP,
-                    b"icmp" => libc::IPPROTO_ICMP,
-                    b"ip" => libc::IPPROTO_IP,
-                    _ => {
-                        luajit::luaL_argerror(l, 2, c"invalid protocol".as_ptr().cast());
-                        return 0;
-                    }
-                }
+                let Some(proto) = parse_ip_protocol(core::slice::from_raw_parts(ptr, len)) else {
+                    luajit::luaL_argerror(l, 2, c"invalid protocol".as_ptr().cast());
+                    return 0;
+                };
+                proto
             }
             _ => {
                 luajit::luaL_argerror(
@@ -432,5 +404,79 @@ unsafe extern "C-unwind" fn luv_socketpair(l: *mut State) -> i32 {
         luajit::lua_pushinteger(l, socks[1] as isize);
         luajit::lua_rawseti(l, -2, 2);
         1
+    }
+}
+
+/// Pure Safe Rust parser for `luv` address family names (`"unix"`, `"inet"`, `"inet6"`, etc.).
+pub fn parse_address_family(name: &[u8]) -> Option<i32> {
+    match name {
+        b"unix" => Some(libc::AF_UNIX),
+        b"inet" => Some(libc::AF_INET),
+        b"inet6" => Some(libc::AF_INET6),
+        b"ipx" => Some(libc::AF_IPX),
+        b"appletalk" => Some(libc::AF_APPLETALK),
+        #[cfg(target_os = "linux")]
+        b"netlink" => Some(libc::AF_NETLINK),
+        #[cfg(target_os = "linux")]
+        b"x25" => Some(libc::AF_X25),
+        #[cfg(target_os = "linux")]
+        b"ax25" => Some(libc::AF_AX25),
+        #[cfg(target_os = "linux")]
+        b"atmpvc" => Some(libc::AF_ATMPVC),
+        #[cfg(target_os = "linux")]
+        b"packet" => Some(libc::AF_PACKET),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust parser for `luv` socket type names (`"stream"`, `"dgram"`, etc.).
+pub fn parse_socket_type(name: &[u8]) -> Option<i32> {
+    match name {
+        b"stream" => Some(libc::SOCK_STREAM),
+        b"dgram" => Some(libc::SOCK_DGRAM),
+        b"raw" => Some(libc::SOCK_RAW),
+        b"seqpacket" => Some(libc::SOCK_SEQPACKET),
+        b"rdm" => Some(libc::SOCK_RDM),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust parser for `luv` IP protocol names (`"tcp"`, `"udp"`, `"icmp"`, `"ip"`).
+pub fn parse_ip_protocol(name: &[u8]) -> Option<i32> {
+    match name {
+        b"tcp" => Some(libc::IPPROTO_TCP),
+        b"udp" => Some(libc::IPPROTO_UDP),
+        b"icmp" => Some(libc::IPPROTO_ICMP),
+        b"ip" => Some(libc::IPPROTO_IP),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tcp_safe_tests {
+    use super::{libc, parse_address_family, parse_ip_protocol, parse_socket_type};
+
+    #[test]
+    fn parses_valid_and_invalid_luv_socket_names() {
+        assert_eq!(parse_address_family(b"unix"), Some(libc::AF_UNIX));
+        assert_eq!(parse_address_family(b"inet"), Some(libc::AF_INET));
+        assert_eq!(parse_address_family(b"inet6"), Some(libc::AF_INET6));
+        assert_eq!(parse_address_family(b"ipx"), Some(libc::AF_IPX));
+        assert_eq!(parse_address_family(b"appletalk"), Some(libc::AF_APPLETALK));
+        assert_eq!(parse_address_family(b"unknown"), None);
+        assert_eq!(parse_address_family(b""), None);
+
+        assert_eq!(parse_socket_type(b"stream"), Some(libc::SOCK_STREAM));
+        assert_eq!(parse_socket_type(b"dgram"), Some(libc::SOCK_DGRAM));
+        assert_eq!(parse_socket_type(b"raw"), Some(libc::SOCK_RAW));
+        assert_eq!(parse_socket_type(b"seqpacket"), Some(libc::SOCK_SEQPACKET));
+        assert_eq!(parse_socket_type(b"rdm"), Some(libc::SOCK_RDM));
+        assert_eq!(parse_socket_type(b"invalid"), None);
+
+        assert_eq!(parse_ip_protocol(b"tcp"), Some(libc::IPPROTO_TCP));
+        assert_eq!(parse_ip_protocol(b"udp"), Some(libc::IPPROTO_UDP));
+        assert_eq!(parse_ip_protocol(b"icmp"), Some(libc::IPPROTO_ICMP));
+        assert_eq!(parse_ip_protocol(b"ip"), Some(libc::IPPROTO_IP));
+        assert_eq!(parse_ip_protocol(b"sctp"), None);
     }
 }

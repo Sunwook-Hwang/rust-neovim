@@ -414,9 +414,7 @@ unsafe fn sal(r: &mut Reader, slang: *mut Slang) -> i32 {
             let mut i = 0;
             while i < ccnt {
                 c = r.byte();
-                if !text_unicode::reovim_text_strchr(c"0123456789(-<^$".as_ptr().cast(), c)
-                    .is_null()
-                {
+                if is_sal_lead_terminator(c) {
                     break;
                 }
                 *p = c as u8;
@@ -676,9 +674,7 @@ unsafe fn compound(r: &mut Reader, p: *mut Slang, len: i32) -> i32 {
                 free(pat);
                 return TRUNC;
             }
-            if text_unicode::reovim_text_strchr(c"?*+[]/".as_ptr().cast(), c).is_null()
-                && !characters::reovim_spell_byte_in((*p).sl_compallflags, c)
-            {
+            if !is_comprule_meta(c) && !characters::reovim_spell_byte_in((*p).sl_compallflags, c) {
                 *ap = c as u8;
                 ap = ap.add(1);
                 *ap = 0;
@@ -1156,9 +1152,49 @@ export!(reovim_spell_file_wide,wide,(s:*const u8)->*mut i32);
 export!(reovim_spell_file_set_charflags,charflags,(f:*const u8,n:i32,t:*const u8)->());
 export!(reovim_spell_file_finish,finish,(t:*mut Table)->i32);
 export!(reovim_spell_file_map,map,(p:*mut Slang,s:*const u8)->());
+/// Pure Safe Rust check for whether a byte terminates a SAL rule's leading characters.
+pub const fn is_sal_lead_terminator(c: i32) -> bool {
+    c > 0 && c < 128 && matches!(c as u8, b'0'..=b'9' | b'(' | b'-' | b'<' | b'^' | b'$')
+}
+
+/// Pure Safe Rust check for whether a byte is a compound-rule metacharacter (`?*+[]/`).
+pub const fn is_comprule_meta(c: i32) -> bool {
+    c > 0 && c < 128 && matches!(c as u8, b'?' | b'*' | b'+' | b'[' | b']' | b'/')
+}
+
 /// Pure Safe Rust check for whether a spell filename tail denotes an `.add.spl` user wordlist.
 pub fn is_spell_add_filename(tail: &[u8]) -> bool {
     tail.windows(8).any(|w| w == b".add.spl")
 }
 
 export!(reovim_spell_file_load,load,(f:*mut u8,l:*mut u8,p:*mut Slang,s:bool)->*mut Slang);
+
+#[cfg(test)]
+mod spell_file_read_safe_tests {
+    use super::{is_comprule_meta, is_sal_lead_terminator, is_spell_add_filename};
+
+    #[test]
+    fn sal_lead_terminator_and_comprule_meta_match_ascii_sets() {
+        for &b in b"0123456789(-<^$" {
+            assert!(is_sal_lead_terminator(i32::from(b)));
+        }
+        assert!(!is_sal_lead_terminator(0));
+        assert!(!is_sal_lead_terminator(-1));
+        assert!(!is_sal_lead_terminator(128));
+        assert!(!is_sal_lead_terminator(i32::from(b'a')));
+        assert!(!is_sal_lead_terminator(i32::from(b')')));
+
+        for &b in b"?*+[]/" {
+            assert!(is_comprule_meta(i32::from(b)));
+        }
+        assert!(!is_comprule_meta(0));
+        assert!(!is_comprule_meta(-1));
+        assert!(!is_comprule_meta(128));
+        assert!(!is_comprule_meta(i32::from(b'A')));
+        assert!(!is_comprule_meta(i32::from(b'\\')));
+
+        assert!(is_spell_add_filename(b"en.utf-8.add.spl"));
+        assert!(!is_spell_add_filename(b"en.utf-8.spl"));
+        assert!(!is_spell_add_filename(b".add.sp"));
+    }
+}
