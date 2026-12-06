@@ -1727,11 +1727,13 @@ export!(reovim_ins_compl_addfrommatch,()->(),{
 });
 export!(reovim_ins_compl_fixRedoBufForLeader,(argument:*mut u8)->(),{
     let text=if argument.is_null() {(*host::leader()).data} else {argument};if text.is_null() {return;}
-    let original=(*host::original()).data;let mut length=0;
+    let original = (*host::original()).data;
+    let mut length = 0;
     if !original.is_null() {
-        while *original.add(length)!=0 && *original.add(length)== *text.add(length) {length+=1;}
-        if length>0 {length-=crate::value::mbyte::reovim_utf_head_off(original,original.add(length)) as usize;}
-let mut remainder=original.add(length);
+        let orig_bytes = core::ffi::CStr::from_ptr(original.cast()).to_bytes();
+        let text_bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+        length = common_utf8_prefix_len(orig_bytes, text_bytes);
+        let mut remainder = original.add(length);
         while *remainder!=0 {
             super::buffer::reovim_AppendCharToRedobuff(host::backspace());
             remainder=remainder.add(crate::grapheme::reovim_cluster_len(remainder,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0) as usize);
@@ -3903,27 +3905,47 @@ export!(reovim_compare_scores,(left:*const c_void,right:*const c_void)->i32,{
 export!(reovim_get_next_filename_completion,()->(),{
     let mut matches=ptr::null_mut();let mut count=0;let original=leader_text();let mut leader=original.data;let mut leader_length=original.size;
     let mut collect=fuzzy() && leader_length>0;let best=collect && *host::longest();let mut maximum=0;let mut direction= *host::direction();
-    let slash=if host::backslash_paths() {*field::<*mut u8>(*host::current_buffer(),host::complete_slash_offset())} else {0};
-    let separator=if slash==b's' {b'/'} else if slash==b'b' {b'\\'} else {host::path_separator()};
+    let slash_mode=if host::backslash_paths() {CompleteSlashMode::from_opt_byte(*field::<*mut u8>(*host::current_buffer(),host::complete_slash_offset()))} else {CompleteSlashMode::Default};
+    let separator=slash_mode.separator(host::path_separator());
     if collect {
-        if host::backslash_paths() {
-            let slash= *field::<*mut u8>(*host::current_buffer(),host::complete_slash_offset());
-            if matches!(slash,b's'|b'b') {for index in 0..leader_length {let byte=leader.add(index);if slash==b's' && *byte==b'\\' {*byte=b'/';} else if slash==b'b' && *byte==b'/' {*byte=b'\\';}}}
+        if slash_mode != CompleteSlashMode::Default {
+            let leader_slice = core::slice::from_raw_parts_mut(leader, leader_length);
+            normalize_path_slashes_in_place(leader_slice, slash_mode);
         }
-        let mut p=leader;let mut last=ptr::null_mut();while *p!=0 {if *p==separator {last=p;}p=p.add(1);}
-        if last.is_null() {clear_string(host::pattern());copy_pattern(b"*".as_ptr(),1);}
-        else if *last.add(1)==0 {collect=false;}
-        else {
-            let size=last.offset_from(leader) as usize+1;let text=crate::allocation::xmalloc(size+2).cast::<u8>();ptr::copy_nonoverlapping(leader,text,size);*text.add(size)=b'*';*text.add(size+1)=0;clear_string(host::pattern());*host::pattern()=ApiString{data:text,size:size+1};leader=last.add(1);leader_length-=size;
+        let leader_bytes = core::slice::from_raw_parts(leader, leader_length);
+        match split_fuzzy_file_leader(leader_bytes, separator) {
+            FuzzyFileLeaderSplit::NoSeparator => {
+                clear_string(host::pattern());
+                copy_pattern(b"*".as_ptr(), 1);
+            }
+            FuzzyFileLeaderSplit::TrailingSeparator => {
+                collect = false;
+            }
+            FuzzyFileLeaderSplit::PrefixAndTail { prefix_len } => {
+                let text = crate::allocation::xmalloc(prefix_len + 2).cast::<u8>();
+                ptr::copy_nonoverlapping(leader, text, prefix_len);
+                *text.add(prefix_len) = b'*';
+                *text.add(prefix_len + 1) = 0;
+                clear_string(host::pattern());
+                *host::pattern() = ApiString {
+                    data: text,
+                    size: prefix_len + 1,
+                };
+                leader = leader.add(prefix_len);
+                leader_length -= prefix_len;
+            }
         }
     }
     if host::expand_files((*host::pattern()).data,&mut count,&mut matches)!=1 {return;}
     crate::completion::reovim_tilde_replace((*host::pattern()).data,count,matches);
-    if host::backslash_paths()
-        && *field::<*mut u8>(*host::current_buffer(),host::complete_slash_offset())!=0 {
-            let compose=crate::value::mbyte::retired::utf_composinglike;
-            for index in 0..count {let mut p= *matches.add(index as usize);while *p!=0 {let slash= *field::<*mut u8>(*host::current_buffer(),host::complete_slash_offset());if slash==b's' && *p==b'\\' {*p=b'/';} else if slash==b'b' && *p==b'/' {*p=b'\\';}p=p.add(crate::grapheme::reovim_utfc_ptr2len(p,compose) as usize);}}
+    if slash_mode != CompleteSlashMode::Default {
+        for index in 0..count {
+            let entry = *matches.add(index as usize);
+            let len = core::ffi::CStr::from_ptr(entry.cast()).to_bytes().len();
+            let slice = core::slice::from_raw_parts_mut(entry, len);
+            normalize_path_slashes_in_place(slice, slash_mode);
         }
+    }
     if collect {
         let mut indices: Vec<i32> = Vec::new();
         let mut scores = vec![0i32; count.max(0) as usize];
@@ -3976,6 +3998,77 @@ unsafe fn clear_extmarks() {
             capacity: 0,
             items: ptr::null_mut(),
         });
+    }
+}
+
+/// `'completeslash'` option mode for filename completion path normalization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompleteSlashMode {
+    Default,
+    ForwardSlash,
+    Backslash,
+}
+
+impl CompleteSlashMode {
+    #[inline]
+    const fn from_opt_byte(b: u8) -> Self {
+        match b {
+            b's' => Self::ForwardSlash,
+            b'b' => Self::Backslash,
+            _ => Self::Default,
+        }
+    }
+
+    #[inline]
+    const fn separator(self, default_sep: u8) -> u8 {
+        match self {
+            Self::ForwardSlash => b'/',
+            Self::Backslash => b'\\',
+            Self::Default => default_sep,
+        }
+    }
+}
+
+/// Pure Safe Rust in-place slash normalization (`\` <-> `/`) for UTF-8 path slices.
+/// ASCII `\` (0x5c) and `/` (0x2f) never appear inside multibyte UTF-8 continuation bytes.
+fn normalize_path_slashes_in_place(bytes: &mut [u8], mode: CompleteSlashMode) {
+    match mode {
+        CompleteSlashMode::ForwardSlash => {
+            for b in bytes {
+                if *b == b'\\' {
+                    *b = b'/';
+                }
+            }
+        }
+        CompleteSlashMode::Backslash => {
+            for b in bytes {
+                if *b == b'/' {
+                    *b = b'\\';
+                }
+            }
+        }
+        CompleteSlashMode::Default => {}
+    }
+}
+
+/// Split result for fuzzy filename completion leader strings around the last path separator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FuzzyFileLeaderSplit {
+    NoSeparator,
+    TrailingSeparator,
+    PrefixAndTail { prefix_len: usize },
+}
+
+fn split_fuzzy_file_leader(leader: &[u8], separator: u8) -> FuzzyFileLeaderSplit {
+    let Some(last) = leader.iter().rposition(|&b| b == separator) else {
+        return FuzzyFileLeaderSplit::NoSeparator;
+    };
+    if last + 1 >= leader.len() {
+        FuzzyFileLeaderSplit::TrailingSeparator
+    } else {
+        FuzzyFileLeaderSplit::PrefixAndTail {
+            prefix_len: last + 1,
+        }
     }
 }
 
@@ -4200,5 +4293,39 @@ mod arena_tests {
         assert_eq!(compl_page_count(10), 8);
         assert_eq!(compl_page_count(3), 3);
         assert_eq!(compl_page_count(1), 1);
+    }
+
+    #[test]
+    fn complete_slash_normalization_and_fuzzy_file_leader_split() {
+        assert_eq!(
+            CompleteSlashMode::from_opt_byte(b's').separator(b'\\'),
+            b'/'
+        );
+        assert_eq!(
+            CompleteSlashMode::from_opt_byte(b'b').separator(b'/'),
+            b'\\'
+        );
+        assert_eq!(CompleteSlashMode::from_opt_byte(0).separator(b'/'), b'/');
+
+        let mut p1 = *b"dir\\sub\\file";
+        normalize_path_slashes_in_place(&mut p1, CompleteSlashMode::ForwardSlash);
+        assert_eq!(&p1, b"dir/sub/file");
+
+        let mut p2 = *b"dir/sub/file";
+        normalize_path_slashes_in_place(&mut p2, CompleteSlashMode::Backslash);
+        assert_eq!(&p2, b"dir\\sub\\file");
+
+        assert_eq!(
+            split_fuzzy_file_leader(b"main.rs", b'/'),
+            FuzzyFileLeaderSplit::NoSeparator
+        );
+        assert_eq!(
+            split_fuzzy_file_leader(b"src/", b'/'),
+            FuzzyFileLeaderSplit::TrailingSeparator
+        );
+        assert_eq!(
+            split_fuzzy_file_leader(b"src/input/comp", b'/'),
+            FuzzyFileLeaderSplit::PrefixAndTail { prefix_len: 10 }
+        );
     }
 }
