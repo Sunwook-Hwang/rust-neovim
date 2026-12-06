@@ -13,25 +13,29 @@ unsafe extern "C" fn found_cb(
 ) -> bool {
     unsafe { found(count, names, all) }
 }
-unsafe fn split_stopdir(mut src: *mut u8) -> *mut u8 {
-    unsafe {
-        let mut dst = src;
-        while *src != 0 && *src != b';' {
-            if *src == b'\\' && *src.add(1) == b';' {
-                src = src.add(1);
-            }
-            *dst = *src;
-            dst = dst.add(1);
-            src = src.add(1);
+/// Unescapes `\;` in-place up to the first unescaped `;` or NUL byte,
+/// NUL-terminates the prefix, and returns the offset of the next segment
+/// after `;` if present.
+fn split_stopdir_in_place(buf: &mut [u8]) -> Option<usize> {
+    let mut src = 0usize;
+    let mut dst = 0usize;
+    while src < buf.len() && buf[src] != 0 && buf[src] != b';' {
+        if buf[src] == b'\\' && buf.get(src + 1) == Some(&b';') {
+            src += 1;
         }
-        let has_next = *src == b';';
-        *dst = 0;
-        if has_next {
-            *src = 0;
-            src.add(1)
-        } else {
-            ptr::null_mut()
-        }
+        buf[dst] = buf[src];
+        dst += 1;
+        src += 1;
+    }
+    let has_next = src < buf.len() && buf[src] == b';';
+    if dst < buf.len() {
+        buf[dst] = 0;
+    }
+    if has_next {
+        buf[src] = 0;
+        Some(src + 1)
+    } else {
+        None
     }
 }
 unsafe fn found(count: i32, names: *mut *mut u8, all: bool) -> bool {
@@ -159,7 +163,14 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
                     super::files::MAX_PATH - 1,
                     c" ,".as_ptr().cast_mut().cast(),
                 );
-                let mut stop = split_stopdir(buf);
+                let buf_len = core::ffi::CStr::from_ptr(buf.cast())
+                    .to_bytes_with_nul()
+                    .len();
+                let buf_slice = core::slice::from_raw_parts_mut(buf, buf_len);
+                let mut stop = match split_stopdir_in_place(buf_slice) {
+                    Some(off) => buf.add(off),
+                    None => ptr::null_mut(),
+                };
                 let mut filename = crate::paths::path_tail(buf);
                 if !stop.is_null() {
                     shift(stop);
@@ -193,5 +204,23 @@ pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf
         ptr::copy_nonoverlapping(result, buf, crate::text::length(result) + 1);
         crate::regex::free(result.cast());
         1
+    }
+}
+
+#[cfg(test)]
+mod stopdir_tests {
+    use super::split_stopdir_in_place;
+
+    #[test]
+    fn split_stopdir_unescapes_semicolons_and_splits_on_unescaped() {
+        let mut buf = b"a\\;b;stopdir\0".to_vec();
+        let next = split_stopdir_in_place(&mut buf);
+        assert_eq!(next, Some(5));
+        assert_eq!(&buf[..4], b"a;b\0");
+        assert_eq!(&buf[5..], b"stopdir\0");
+
+        let mut no_semi = b"tags\\;file\0".to_vec();
+        assert_eq!(split_stopdir_in_place(&mut no_semi), None);
+        assert_eq!(&no_semi[..10], b"tags;file\0");
     }
 }

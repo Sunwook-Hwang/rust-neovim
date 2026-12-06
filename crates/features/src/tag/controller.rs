@@ -106,6 +106,22 @@ unsafe fn count_message(current: i32, count: i32, more: bool, ic: bool) {
         }
     }
 }
+fn format_swap_message(dst: &mut [u8], name: Option<&[u8]>) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let arg = name.unwrap_or(b"[NULL]");
+    let max_len = dst.len() - 1;
+    let mut written = 0usize;
+    for part in [b":ta ".as_slice(), arg, b"\r".as_slice()] {
+        let take = part.len().min(max_len - written);
+        dst[written..written + take].copy_from_slice(&part[..take]);
+        written += take;
+    }
+    dst[written] = 0;
+    written
+}
+
 unsafe fn swap_message(name: *const u8) -> usize {
     unsafe {
         let cap = crate::message::host::io_capacity();
@@ -113,18 +129,10 @@ unsafe fn swap_message(name: *const u8) -> usize {
         if cap == 0 {
             return 0;
         }
-        let arg = if name.is_null() {
-            c"[NULL]".as_ptr().cast()
-        } else {
-            name
-        };
-        let n = snprintf(io, cap, c":ta %s\r".as_ptr().cast(), arg);
-        if n < 0 {
-            *io = 0;
-            0
-        } else {
-            (n as usize).min(cap - 1)
-        }
+        let dst = core::slice::from_raw_parts_mut(io, cap);
+        let name_bytes =
+            (!name.is_null()).then(|| core::ffi::CStr::from_ptr(name.cast()).to_bytes());
+        format_swap_message(dst, name_bytes)
     }
 }
 unsafe fn duplicate(text: *const u8) -> *mut u8 {
@@ -714,5 +722,26 @@ pub(crate) unsafe fn reovim_tag_control(
         *crate::value::window::host::postponed_split() = 0;
         *crate::value::window::host::tag_preview() = 0;
         crate::allocation::xfree(owned.cast());
+    }
+}
+
+#[cfg(test)]
+mod swap_message_tests {
+    use super::format_swap_message;
+
+    #[test]
+    fn format_swap_message_handles_some_none_and_truncation() {
+        let mut buf = [0xffu8; 32];
+        assert_eq!(format_swap_message(&mut buf, Some(b"foo")), 8);
+        assert_eq!(&buf[..9], b":ta foo\r\0");
+
+        assert_eq!(format_swap_message(&mut buf, None), 11);
+        assert_eq!(&buf[..12], b":ta [NULL]\r\0");
+
+        let mut small = [0xffu8; 6];
+        assert_eq!(format_swap_message(&mut small, Some(b"longname")), 5);
+        assert_eq!(&small, b":ta l\0");
+
+        assert_eq!(format_swap_message(&mut [], Some(b"x")), 0);
     }
 }

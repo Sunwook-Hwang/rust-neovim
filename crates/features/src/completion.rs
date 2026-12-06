@@ -3254,21 +3254,10 @@ unsafe fn command_history_entry(kind: i32, index: i32) -> *mut c_void {
             .cast()
     }
 }
-unsafe fn command_prefix_equal(left: *const u8, right: *const u8, length: usize) -> bool {
-    // SAFETY: Native completion pointers and offsets are valid for the active editor state.
-    unsafe {
-        for index in 0..length {
-            let a = *left.add(index);
-            let b = *right.add(index);
-            if a != b {
-                return false;
-            }
-            if a == 0 {
-                return true;
-            }
-        }
-        true
-    }
+fn command_prefix_equal(left: &[u8], right: &[u8], length: usize) -> bool {
+    let n_left = left.len().min(length);
+    let n_right = right.len().min(length);
+    n_left == n_right && left[..n_left] == right[..n_right]
 }
 internal!(reovim_command_line_next_histidx, (state:*mut c_void,next_match:bool) -> (), {
     loop {
@@ -3293,7 +3282,11 @@ internal!(reovim_command_line_next_histidx, (state:*mut c_void,next_match:bool) 
         let key=state_load::<i32>(state,3);
         if (key!= *crate::options::host::cmdline_history_keys() && key!= *crate::options::host::cmdline_history_keys().add(1))
             || *current==state_load::<i32>(state,14)
-            || command_prefix_equal(text,state_load(state,16),state_load::<i32>(state,17) as usize) { break; }
+            || command_prefix_equal(
+                core::ffi::CStr::from_ptr(text.cast()).to_bytes(),
+                core::ffi::CStr::from_ptr(state_load::<*const u8>(state, 16).cast()).to_bytes(),
+                state_load::<i32>(state, 17) as usize,
+            ) { break; }
     }
 });
 internal!(reovim_command_line_browse_history, (state:*mut c_void) -> i32, {
@@ -5191,5 +5184,14 @@ mod context_parse_tests {
             parse_breakadd_cmd_context(b"expr  g:var"),
             (BreakaddContext::Expression, 6)
         );
+    }
+
+    #[test]
+    fn command_prefix_equal_matches_bounded_slices() {
+        assert!(super::command_prefix_equal(b"echo 1", b"echo 2", 4));
+        assert!(!super::command_prefix_equal(b"echo 1", b"echo 2", 6));
+        assert!(super::command_prefix_equal(b"ec", b"ec", 5));
+        assert!(!super::command_prefix_equal(b"ec", b"echo", 5));
+        assert!(super::command_prefix_equal(b"", b"anything", 0));
     }
 }
