@@ -2237,23 +2237,9 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                     .read(reovim_state::typed_refs::buf::FILETYPE)
                     .cast_const();
                 if *filetype != 0 {
-                    let length = byte_length(filetype);
-                    if length < if v.option == b'y' { 67 } else { 68 } {
-                        *temporary = if v.option == b'y' { b'[' } else { b',' };
-                        ptr::copy_nonoverlapping(filetype, temporary.add(1), length);
-                        let mut end = length + 1;
-                        if v.option == b'y' {
-                            *temporary.add(end) = b']';
-                            end += 1;
-                        }
-                        *temporary.add(end) = 0;
-                        if v.option == b'Y' {
-                            for byte in 0..end {
-                                *temporary.add(byte) =
-                                    crate::ffi::libc_ext::toupper(*temporary.add(byte) as i32)
-                                        as u8;
-                            }
-                        }
+                    let ft_bytes = core::ffi::CStr::from_ptr(filetype.cast()).to_bytes();
+                    let out = core::slice::from_raw_parts_mut(temporary, 70);
+                    if format_stl_filetype_into(ft_bytes, v.option == b'Y', out).is_some() {
                         v.text = temporary;
                     }
                 }
@@ -2906,6 +2892,31 @@ fn parse_all_ascii_digits_i32(bytes: &[u8]) -> Option<i32> {
     Some(acc)
 }
 
+/// Formats `%y` (`[filetype]\0`) or `%Y` (`,FILETYPE\0`) into `out` (max 70 bytes),
+/// returning the byte length excluding NUL, or `None` if `filetype` exceeds the limit.
+fn format_stl_filetype_into(filetype: &[u8], uppercase: bool, out: &mut [u8]) -> Option<usize> {
+    let max_len = if uppercase { 68 } else { 67 };
+    let needed = filetype.len() + if uppercase { 2 } else { 3 };
+    if filetype.len() >= max_len || needed > out.len() {
+        return None;
+    }
+    out[0] = if uppercase { b',' } else { b'[' };
+    for (dst, &src) in out[1..1 + filetype.len()].iter_mut().zip(filetype) {
+        *dst = if uppercase {
+            src.to_ascii_uppercase()
+        } else {
+            src
+        };
+    }
+    let mut end = 1 + filetype.len();
+    if !uppercase {
+        out[end] = b']';
+        end += 1;
+    }
+    out[end] = 0;
+    Some(end)
+}
+
 #[cfg(test)]
 mod layout_tests {
     use super::*;
@@ -3112,5 +3123,26 @@ mod layout_tests {
         assert_eq!(parse_all_ascii_digits_i32(b"-5"), None);
         assert_eq!(parse_all_ascii_digits_i32(b"12a"), None);
         assert_eq!(parse_all_ascii_digits_i32(b" 12"), None);
+    }
+
+    #[test]
+    fn stl_filetype_formatting_handles_lower_upper_and_bounds() {
+        let mut buf = [0u8; 70];
+        assert_eq!(format_stl_filetype_into(b"rust", false, &mut buf), Some(6));
+        assert_eq!(&buf[..7], b"[rust]\0");
+
+        assert_eq!(format_stl_filetype_into(b"rust", true, &mut buf), Some(5));
+        assert_eq!(&buf[..6], b",RUST\0");
+
+        assert_eq!(
+            format_stl_filetype_into(&[b'a'; 66], false, &mut buf),
+            Some(68)
+        );
+        assert_eq!(format_stl_filetype_into(&[b'a'; 67], false, &mut buf), None);
+        assert_eq!(
+            format_stl_filetype_into(&[b'a'; 67], true, &mut buf),
+            Some(68)
+        );
+        assert_eq!(format_stl_filetype_into(&[b'a'; 68], true, &mut buf), None);
     }
 }

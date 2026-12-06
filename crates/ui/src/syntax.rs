@@ -3009,7 +3009,7 @@ unsafe fn syn_compare_stub(a: *const c_void, b: *const c_void) -> i32 {
     }
 }
 export!(reovim_syn_compare_stub,syn_compare_stub,(a:*const c_void,b:*const c_void)->i32);
-use crate::ffi::libc_ext::{qsort, strcmp};
+use crate::ffi::libc_ext::strcmp;
 
 /// Pure Safe Rust formatter for a single-`%s` C format template (preserving raw non-UTF-8 bytes).
 fn format_single_str_template_into(out: &mut [u8], template: &[u8], arg: &[u8]) -> usize {
@@ -4738,18 +4738,13 @@ unsafe fn ex_syntime(args: *mut c_void) {
     }
 }
 export!(entry "ex_syntime", entry_ex_syntime, reovim_ex_syntime, ex_syntime,(args:*mut c_void)->());
-unsafe extern "C" fn compare_time(a: *const c_void, b: *const c_void) -> i32 {
-    // SAFETY: `compare_time` upholds native syntax pointer, GArray, and host lifetime invariants.
-    unsafe {
-        let a = (*a.cast::<TimeEntry>()).total;
-        let b = (*b.cast::<TimeEntry>()).total;
-        if a == b {
-            0
-        } else if (b.wrapping_sub(a) as i64) < 0 {
-            -1
-        } else {
-            1
-        }
+fn cmp_syntime_desc(a: u64, b: u64) -> core::cmp::Ordering {
+    if a == b {
+        core::cmp::Ordering::Equal
+    } else if (b.wrapping_sub(a) as i64) < 0 {
+        core::cmp::Ordering::Less
+    } else {
+        core::cmp::Ordering::Greater
     }
 }
 unsafe fn syntime_report() {
@@ -4782,12 +4777,11 @@ unsafe fn syntime_report() {
             }
         }
         if (*gap).len > 1 {
-            qsort(
-                (*gap).data.cast(),
+            let entries = core::slice::from_raw_parts_mut(
+                (*gap).data.cast::<TimeEntry>(),
                 (*gap).len as usize,
-                mem::size_of::<TimeEntry>(),
-                compare_time,
             );
+            entries.sort_by(|a, b| cmp_syntime_desc(a.total, b.total));
         }
         syn_hf::title(syn_hf::translate(
             c"  TOTAL      COUNT  MATCH   SLOWEST     AVERAGE   NAME               PATTERN"
@@ -6937,5 +6931,16 @@ mod tests {
         let n = push_unescaped_syn_keyword(b"end\\", &mut out);
         assert_eq!(n, 4);
         assert_eq!(out, b"end\\\0");
+    }
+
+    #[test]
+    fn cmp_syntime_desc_orders_largest_first() {
+        assert_eq!(cmp_syntime_desc(100, 100), core::cmp::Ordering::Equal);
+        assert_eq!(cmp_syntime_desc(200, 100), core::cmp::Ordering::Less);
+        assert_eq!(cmp_syntime_desc(50, 100), core::cmp::Ordering::Greater);
+
+        let mut totals = [10u64, 500, 0, 250, 250];
+        totals.sort_by(|&a, &b| cmp_syntime_desc(a, b));
+        assert_eq!(totals, [500, 250, 250, 10, 0]);
     }
 }
