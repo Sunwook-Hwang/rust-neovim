@@ -45,7 +45,12 @@ fn space(c: i32) -> bool {
 }
 /// A blank that is not followed by a composing character.
 unsafe fn whitechar(c: i32) -> bool {
-    unsafe { white(c) && !retired::reovim_textformat_next_composing() }
+    unsafe {
+        white(c)
+            && !retired::utf_iscomposing_first(retired::utf_ptr2char(
+                retired::get_cursor_pos_ptr().add(1),
+            ))
+    }
 }
 
 /// Return true if format option 'x' is in effect.
@@ -173,7 +178,7 @@ unsafe fn internal_format(
             }
 
             // find column of textwidth border
-            retired::reovim_textformat_coladvance(textwidth);
+            let _ = retired::coladvance(*retired::curwin(), textwidth);
             let wantcol = (*cursor()).col;
 
             (*cursor()).col = startcol;
@@ -404,7 +409,8 @@ unsafe fn internal_format(
 
             // Split the line just before the margin.
             // Only insert/delete lines, but don't really redraw the window.
-            retired::reovim_textformat_open_line(
+            let _ = retired::open_line(
+                retired::FORWARD,
                 OPENLINE_DELSPACES
                     + OPENLINE_MARKFIX
                     + if fo_white_par { OPENLINE_KEEPTRAIL } else { 0 }
@@ -445,7 +451,7 @@ unsafe fn internal_format(
                     }
                     if second_indent >= 0 {
                         if (*retired::State()) & VREPLACE_FLAG != 0 {
-                            retired::reovim_textformat_change_indent(second_indent);
+                            retired::change_indent(retired::INDENT_SET, second_indent, 0, true);
                         } else if leader_len > 0 && second_indent - leader_len > 0 {
                             let padding = second_indent - leader_len;
 
@@ -456,10 +462,10 @@ unsafe fn internal_format(
                             // add the additional whitespace needed after the
                             // comment leader for the numbered list.
                             for _ in 0..padding {
-                                retired::reovim_textformat_ins_space();
+                                retired::ins_str(c" ".as_ptr().cast_mut().cast(), 1);
                             }
                         } else {
-                            retired::reovim_textformat_set_indent(second_indent);
+                            let _ = retired::set_indent(second_indent, retired::SIN_CHANGED);
                         }
                     }
                 }
@@ -498,7 +504,10 @@ unsafe fn internal_format(
             .field(reovim_state::typed_refs::win::LINEBREAK) = has_lbr;
 
         if !format_only && haveto_redraw {
-            retired::reovim_textformat_redraw_valid();
+            {
+                retired::update_topline(*retired::curwin());
+                retired::redraw_curbuf_later(retired::UPD_VALID);
+            }
         }
     }
 }
@@ -540,7 +549,7 @@ unsafe fn fmt_check_par(
         i32::from(
             *text == 0
                 || (*leader_len > 0 && *flags == COM_END)
-                || retired::reovim_textformat_start_ps(lnum),
+                || retired::startPS(lnum, 0, false),
         )
     }
 }
@@ -780,9 +789,9 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
         if (*cursor()).line > lines {
             // "cannot happen"
             (*cursor()).line = lines;
-            retired::reovim_textformat_coladvance(MAXCOL);
+            let _ = retired::coladvance(*retired::curwin(), MAXCOL);
         } else {
-            retired::reovim_textformat_check_cursor_col();
+            retired::check_cursor_col(*retired::curwin());
         }
 
         // Insert mode: If the cursor is now after the end of the line while it
@@ -796,7 +805,7 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
                 let plinep = retired::xstrnsave(linep, len as usize + 2);
                 *plinep.add(len as usize) = b' ';
                 *plinep.add(len as usize + 1) = 0;
-                retired::reovim_textformat_replace_line((*cursor()).line, plinep);
+                let _ = retired::ml_replace((*cursor()).line, plinep, false);
                 // remove the space later
                 *retired::did_add_space.get() = true;
             } else {
@@ -805,7 +814,7 @@ unsafe fn auto_format(trailblank: bool, prev_line: bool) {
             }
         }
 
-        retired::reovim_textformat_check_cursor();
+        retired::check_cursor(*retired::curwin());
     }
 }
 export!(reovim_auto_format,auto_format,(trailblank:bool,prev_line:bool) -> ());
@@ -832,7 +841,7 @@ unsafe fn check_auto_format(end_insert: bool) {
             }
             if c != 0 {
                 // The space is no longer at the end of the line, delete it.
-                retired::reovim_textformat_del_char();
+                let _ = retired::del_char(false);
                 *retired::did_add_space.get() = false;
             }
         }
@@ -862,7 +871,7 @@ unsafe fn comp_textwidth(ff: bool) -> i32 {
             if b == (*retired::cmdwin_buf()) {
                 textwidth -= 1;
             }
-            textwidth -= retired::reovim_textformat_fdccol();
+            textwidth -= retired::win_fdccol_count(*retired::curwin());
             textwidth -=
                 reovim_state::typed_refs::WindowRef::from_raw_unchecked(*retired::curwin())
                     .read(reovim_state::typed_refs::win::SIGN_WIDTH);
@@ -912,7 +921,7 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
 
         if load::<bool>(oap, retired::OA_IS_VISUAL) {
             // When there is no change: need to remove the Visual selection
-            retired::reovim_textformat_redraw_inverted();
+            retired::redraw_curbuf_later(retired::UPD_INVERTED);
         }
 
         if (*retired::cmdmod()) & CMOD_LOCKMARKS == 0 {
@@ -940,7 +949,7 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
         {
             (*cursor()).line += 1;
         }
-        retired::reovim_textformat_beginline();
+        retired::beginline(retired::BL_WHITE_FIX);
         old_line_count = reovim_state::typed_refs::BufferRef::from_raw_unchecked(*retired::curbuf())
             .read(reovim_state::typed_refs::buf::LINES) - old_line_count;
         retired::msgmore(old_line_count);
@@ -957,7 +966,7 @@ unsafe fn op_format(oap: *mut c_void, keep_cursor: bool) {
             (*retired::saved_cursor()).line = 0;
 
             // formatting may have made the cursor position invalid
-            retired::reovim_textformat_check_cursor();
+            retired::check_cursor(*retired::curwin());
         }
 
         if load::<bool>(oap, retired::OA_IS_VISUAL) {
@@ -990,7 +999,7 @@ unsafe fn op_formatexpr(oap: *mut c_void) {
     unsafe {
         if load::<bool>(oap, retired::OA_IS_VISUAL) {
             // When there is no change: need to remove the Visual selection
-            retired::reovim_textformat_redraw_inverted();
+            retired::redraw_curbuf_later(retired::UPD_INVERTED);
         }
 
         if fex_format(
@@ -1011,7 +1020,11 @@ export!(reovim_op_formatexpr,op_formatexpr,(oap:*mut c_void) -> ());
 /// to be inserted (can be NUL).
 unsafe fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
     unsafe {
-        let use_sandbox = retired::reovim_textformat_insecure();
+        let use_sandbox = retired::was_set_insecurely(
+            *retired::curwin(),
+            retired::OPT_FORMATEXPR,
+            retired::OPT_LOCAL,
+        ) != 0;
         let mut save_sctx = [0u8; 64];
         ptr::copy_nonoverlapping(
             (&raw mut (*retired::current_sctx())),
@@ -1021,7 +1034,11 @@ unsafe fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
 
         // Set v:lnum to the first line number and v:count to the number of lines.
         // Set v:char to the character to be inserted (can be NUL).
-        retired::reovim_textformat_fex_vars(lnum, count, c);
+        {
+            retired::set_vim_var_nr(retired::VV_LNUM, i64::from(lnum));
+            retired::set_vim_var_nr(retired::VV_COUNT, count);
+            retired::set_vim_var_char(c);
+        }
 
         // Make a copy, the option could be changed while calling it.
         let fex = retired::xstrdup(load(*retired::curbuf(), retired::B_P_FEX));
@@ -1035,12 +1052,12 @@ unsafe fn fex_format(lnum: i32, count: core::ffi::c_long, c: i32) -> i32 {
         if use_sandbox {
             (*retired::sandbox()) += 1;
         }
-        let r = retired::reovim_textformat_eval_number(fex) as i32;
+        let r = retired::eval_to_number(fex.cast(), true) as i32;
         if use_sandbox {
             (*retired::sandbox()) -= 1;
         }
 
-        retired::reovim_textformat_clear_char();
+        retired::set_vim_var_string(retired::VV_CHAR, core::ptr::null(), -1);
         retired::xfree(fex.cast());
         ptr::copy_nonoverlapping(
             save_sctx.as_ptr(),
@@ -1232,12 +1249,12 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                         } else {
                             retired::get_indent()
                         };
-                        retired::reovim_textformat_set_indent(indent);
+                        let _ = retired::set_indent(indent, retired::SIN_CHANGED);
                     }
 
                     // put cursor on last non-space
                     (*retired::State()) = MODE_NORMAL; // don't go past end-of-line
-                    retired::reovim_textformat_coladvance(MAXCOL);
+                    let _ = retired::coladvance(*retired::curwin(), MAXCOL);
                     while (*cursor()).col != 0 && space(retired::gchar_cursor()) {
                         retired::dec_cursor();
                     }
@@ -1247,7 +1264,8 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                     let smd_save = *retired::p_smd();
                     (*retired::p_smd()) = 0;
 
-                    retired::reovim_textformat_insertchar(
+                    retired::insertchar(
+                        0,
                         INSCHAR_FORMAT
                             + if do_comments { INSCHAR_DO_COM } else { 0 }
                             + if do_comments && do_comments_list {
@@ -1289,19 +1307,19 @@ unsafe fn format_lines(line_count: i32, avoid_fex: bool) {
                         break;
                     }
                     if next_leader_len > 0 {
-                        retired::reovim_textformat_del_bytes(next_leader_len);
-                        retired::reovim_textformat_col_adjust((*cursor()).line, -next_leader_len);
+                        let _ = retired::del_bytes(next_leader_len, false, false);
+                        retired::mark_col_adjust((*cursor()).line, 0, 0, -next_leader_len, 0);
                     } else if second_indent > 0 {
                         // the "leader" for FO_Q_SECOND
-                        let indent = retired::reovim_textformat_whitecols();
+                        let indent = retired::getwhitecols_curline() as i32;
 
                         if indent > 0 {
-                            retired::reovim_textformat_del_bytes(indent);
-                            retired::reovim_textformat_col_adjust((*cursor()).line, -indent);
+                            let _ = retired::del_bytes(indent, false, false);
+                            retired::mark_col_adjust((*cursor()).line, 0, 0, -indent, 0);
                         }
                     }
                     (*cursor()).line -= 1;
-                    if retired::reovim_textformat_join() == FAIL {
+                    if retired::do_join(2, true, false, false, false) == FAIL {
                         retired::beep_flush();
                         break;
                     }
