@@ -992,18 +992,6 @@ unsafe fn current_sent(oap: *mut c_void, mut count: i32, include: bool) -> i32 {
 }
 export!(reovim_current_sent,current_sent,(oap:*mut c_void,count:i32,include:bool) -> i32);
 
-unsafe fn option_has(mut p: *const u8, flag: u8) -> bool {
-    unsafe {
-        while *p != 0 {
-            if *p == flag {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
-    }
-}
-
 /// Go to the "count"th enclosing block ("what" opens it, "other" closes it).
 /// "include" selects the delimiters as well.
 unsafe fn current_block(
@@ -1055,7 +1043,10 @@ unsafe fn current_block(
         // user wants.
         let cpo = (&raw const (*retired::p_cpo())).cast_mut();
         let save_cpo = *cpo;
-        *cpo = if option_has(save_cpo, b'M') {
+        *cpo = if core::ffi::CStr::from_ptr(save_cpo.cast())
+            .to_bytes()
+            .contains(&b'M')
+        {
             c"%M".as_ptr().cast()
         } else {
             c"%".as_ptr().cast()

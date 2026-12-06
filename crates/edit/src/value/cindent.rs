@@ -1435,12 +1435,9 @@ unsafe fn cin_iswhileofdo(p: *const u8, lnum: i32) -> i32 {
             let cursor_save = *cursor();
             (*cursor()).line = lnum;
             (*cursor()).col = 0;
-            p = retired::get_cursor_line_ptr();
-            while *p != 0 && *p != b'w' {
-                // skip any '}', until the 'w' of the "while"
-                p = p.add(1);
-                (*cursor()).col += 1;
-            }
+            let line_bytes = cstr_bytes(retired::get_cursor_line_ptr());
+            // skip any '}', until the 'w' of the "while"
+            (*cursor()).col = find_byte_or_len(line_bytes, b'w') as i32;
             let trypos = retired::findmatchlimit(
                 ptr::null_mut(),
                 0,
@@ -4660,6 +4657,14 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
 }
 export!(reovim_in_cinkeys,in_cinkeys,(keytyped:i32,when:i32,line_is_empty:bool) -> bool);
 
+/// Return the index of the first occurrence of `needle` in `bytes`, or `bytes.len()`.
+fn find_byte_or_len(bytes: &[u8], needle: u8) -> usize {
+    bytes
+        .iter()
+        .position(|&b| b == needle)
+        .unwrap_or(bytes.len())
+}
+
 /// Parsed `'comments'` flag prefix (up to and including any trailing `':'`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CommentFlagPrefix {
@@ -5102,5 +5107,9 @@ mod tests {
                 consumed: 2,
             }
         );
+
+        assert_eq!(super::find_byte_or_len(b"} while (x);", b'w'), 2);
+        assert_eq!(super::find_byte_or_len(b"while (x);", b'w'), 0);
+        assert_eq!(super::find_byte_or_len(b"no match", b'w'), 8);
     }
 }

@@ -1037,10 +1037,7 @@ pub(crate) unsafe fn reovim_handle_showbreak_and_filler(
             let attr = combine((*line).cursorline_attribute, gap_attribute);
             let attr = combine(attr, window_attribute(win, ATTENTION_HIGHLIGHT));
             let before = (*line).virtual_column;
-            let mut length = 0;
-            while *text.add(length) != 0 {
-                length += 1;
-            }
+            let length = core::ffi::CStr::from_ptr(text.cast()).to_bytes().len();
             reovim_draw_col_buf(win, line, text, length, attr, ptr::null(), true);
             (*line).showbreak_column = (*line).virtual_column;
             if (*line).from_column >= before && (*line).from_column < (*line).virtual_column {
@@ -1150,10 +1147,7 @@ pub(crate) unsafe fn reovim_handle_inline_virtual_text(
                     continue;
                 }
                 (*line).extra_pointer = text;
-                let mut length = 0;
-                while *text.add(length) != 0 {
-                    length += 1;
-                }
+                let length = core::ffi::CStr::from_ptr(text.cast()).to_bytes().len();
                 (*line).extra_count = length as i32;
                 if length == 0 {
                     continue;

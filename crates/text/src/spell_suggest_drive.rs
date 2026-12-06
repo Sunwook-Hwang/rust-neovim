@@ -160,6 +160,12 @@ unsafe extern "C-unwind" fn visit(ctx: *mut c_void, word: *const u8, score: i32)
         }
     }
 }
+/// Return the byte length of the good-word portion of a `'spellsuggest'` file line
+/// (stopping at the first ASCII control byte `< b' '`, such as `\r`, `\n`, or `\0`).
+pub(crate) fn suggest_file_good_word_len(tail: &[u8]) -> usize {
+    tail.iter().position(|&b| b < b' ').unwrap_or(tail.len())
+}
+
 /// Find suggestions in file `fname`: lines of "bad/good".
 unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
     unsafe {
@@ -180,12 +186,10 @@ unsafe fn suggest_file(su: *mut SugInfo, fname: *const u8) {
             line[slash] = 0;
             if text::case_compare::strcasecmp((*su).badword.as_ptr(), line.as_ptr()) == 0 {
                 // Match! Isolate the good word, until the end of line or CTRL chars.
-                let mut p = line.as_mut_ptr().add(slash + 1);
-                let mut len = 0;
-                while *p.add(len) >= b' ' {
-                    len += 1;
-                }
-                *p.add(len) = 0;
+                let tail = &mut line[slash + 1..];
+                let len = suggest_file_good_word_len(tail);
+                tail[len] = 0;
+                let mut p = tail.as_mut_ptr();
                 // If the suggestion doesn't have specific case duplicate the case of the bad
                 // word.
                 if characters::reovim_spell_caps(p, ptr::null()) == 0 {
@@ -611,5 +615,10 @@ mod spell_suggest_drive_safe_tests {
         );
         assert_eq!(super::parse_sps_numeric_limit(b"10x"), None);
         assert_eq!(super::parse_sps_numeric_limit(b""), None);
+
+        assert_eq!(super::suggest_file_good_word_len(b"hello world\n"), 11);
+        assert_eq!(super::suggest_file_good_word_len(b"good\r\n"), 4);
+        assert_eq!(super::suggest_file_good_word_len(b"plain"), 5);
+        assert_eq!(super::suggest_file_good_word_len(b"\tbad"), 0);
     }
 }
