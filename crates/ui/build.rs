@@ -45,6 +45,9 @@ fn main() {
     );
 
     if let Some(model) = api_model.as_ref() {
+        for path in &model.watched_files {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
         let (bytes, watched) = build_codegen::api_metadata::generate_api_metadata_from_spec(
             &spec_root,
             &model.exported_functions,

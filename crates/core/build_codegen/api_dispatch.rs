@@ -1,6 +1,6 @@
 //! Pure-Rust replacement for Neovim's `src/gen/gen_api_dispatch.lua`.
 //!
-//! Parses `spec/api/*.h`, `spec/api/*.c`,
+//! Parses `spec/api/*.h`, `spec/api/signatures.json`,
 //! and `spec/api/dispatch_deprecated.lua` directly to produce:
 //! - `api_keysets.rs` (`KeyDict_*` structs)
 //! - `api_dispatch_wrappers.rs` (`*_table`, `*_hash`, `KeyDict_*_get_field`, `handle_*`,
@@ -213,11 +213,268 @@ fn proto_to_api_function(proto: Proto) -> Option<ApiFunction> {
     })
 }
 
+enum JsonVal {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Str(String),
+    Array(Vec<JsonVal>),
+    Object(BTreeMap<String, JsonVal>),
+}
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            bytes: src.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len()
+            && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\r' | b'\n')
+        {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn expect(&mut self, expected: u8) {
+        self.skip_ws();
+        assert!(
+            self.pos < self.bytes.len() && self.bytes[self.pos] == expected,
+            "expected '{}' at byte {}",
+            expected as char,
+            self.pos
+        );
+        self.pos += 1;
+    }
+
+    fn parse_string(&mut self) -> String {
+        self.expect(b'"');
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos += 1;
+            match b {
+                b'"' => return out,
+                b'\\' => {
+                    assert!(
+                        self.pos < self.bytes.len(),
+                        "unterminated escape in JSON string"
+                    );
+                    let esc = self.bytes[self.pos];
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000C}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+                                .expect("valid utf8 hex");
+                            let code = u32::from_str_radix(hex, 16).expect("valid \\uXXXX");
+                            self.pos += 4;
+                            out.push(char::from_u32(code).expect("valid unicode scalar"));
+                        }
+                        other => panic!("unsupported JSON escape \\{}", other as char),
+                    }
+                }
+                other => {
+                    if other < 0x80 {
+                        out.push(other as char);
+                    } else {
+                        let start = self.pos - 1;
+                        while self.pos < self.bytes.len() && (self.bytes[self.pos] & 0xC0) == 0x80 {
+                            self.pos += 1;
+                        }
+                        let s = std::str::from_utf8(&self.bytes[start..self.pos])
+                            .expect("valid utf8 in JSON string");
+                        out.push_str(s);
+                    }
+                }
+            }
+        }
+        panic!("unterminated JSON string");
+    }
+
+    fn parse_int(&mut self) -> i64 {
+        self.skip_ws();
+        let start = self.pos;
+        if self.pos < self.bytes.len() && self.bytes[self.pos] == b'-' {
+            self.pos += 1;
+        }
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+            self.pos += 1;
+        }
+        std::str::from_utf8(&self.bytes[start..self.pos])
+            .expect("ascii int")
+            .parse::<i64>()
+            .unwrap_or_else(|e| panic!("invalid JSON int at byte {start}: {e}"))
+    }
+
+    fn parse_value(&mut self) -> JsonVal {
+        match self.peek().expect("unexpected EOF in JSON") {
+            b'"' => JsonVal::Str(self.parse_string()),
+            b'[' => {
+                self.pos += 1;
+                let mut items = Vec::new();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return JsonVal::Array(items);
+                }
+                loop {
+                    items.push(self.parse_value());
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b']') => {
+                            self.pos += 1;
+                            return JsonVal::Array(items);
+                        }
+                        other => panic!("expected ',' or ']' at byte {}, got {other:?}", self.pos),
+                    }
+                }
+            }
+            b'{' => {
+                self.pos += 1;
+                let mut map = BTreeMap::new();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return JsonVal::Object(map);
+                }
+                loop {
+                    let key = self.parse_string();
+                    self.expect(b':');
+                    let val = self.parse_value();
+                    map.insert(key, val);
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b'}') => {
+                            self.pos += 1;
+                            return JsonVal::Object(map);
+                        }
+                        other => panic!("expected ',' or '}}' at byte {}, got {other:?}", self.pos),
+                    }
+                }
+            }
+            b't' => {
+                assert!(self.bytes[self.pos..].starts_with(b"true"));
+                self.pos += 4;
+                JsonVal::Bool(true)
+            }
+            b'f' => {
+                assert!(self.bytes[self.pos..].starts_with(b"false"));
+                self.pos += 5;
+                JsonVal::Bool(false)
+            }
+            b'n' => {
+                assert!(self.bytes[self.pos..].starts_with(b"null"));
+                self.pos += 4;
+                JsonVal::Null
+            }
+            b'-' | b'0'..=b'9' => JsonVal::Int(self.parse_int()),
+            other => panic!("unexpected JSON byte '{}' at {}", other as char, self.pos),
+        }
+    }
+}
+
+pub fn parse_signatures_json(src: &str) -> Vec<Proto> {
+    let mut parser = JsonParser::new(src);
+    let root = parser.parse_value();
+    assert!(
+        parser.peek().is_none(),
+        "trailing tokens in signatures.json"
+    );
+    let JsonVal::Array(items) = root else {
+        panic!("signatures.json root must be a JSON array");
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let JsonVal::Object(mut obj) = item else {
+            panic!("signatures.json entry must be a JSON object");
+        };
+        let get_str = |obj: &mut BTreeMap<String, JsonVal>, k: &str| match obj.remove(k) {
+            Some(JsonVal::Str(s)) => s,
+            other => panic!(
+                "signatures.json missing/invalid string field {k:?}: {:?}",
+                other.is_some()
+            ),
+        };
+        let get_opt_int = |obj: &mut BTreeMap<String, JsonVal>, k: &str| match obj.remove(k) {
+            None | Some(JsonVal::Null) => None,
+            Some(JsonVal::Int(v)) => Some(v),
+            _ => panic!("signatures.json invalid int field {k:?}"),
+        };
+        let get_bool = |obj: &mut BTreeMap<String, JsonVal>, k: &str| match obj.remove(k) {
+            None => false,
+            Some(JsonVal::Bool(b)) => b,
+            _ => panic!("signatures.json invalid bool field {k:?}"),
+        };
+
+        let name = get_str(&mut obj, "name");
+        let return_type = get_str(&mut obj, "return_type");
+        let parameters = match obj.remove("parameters") {
+            Some(JsonVal::Array(arr)) => arr
+                .into_iter()
+                .map(|pair| match pair {
+                    JsonVal::Array(mut elems) if elems.len() == 2 => {
+                        let pname = match elems.pop() {
+                            Some(JsonVal::Str(s)) => s,
+                            _ => panic!("invalid parameter name in {name}"),
+                        };
+                        let pty = match elems.pop() {
+                            Some(JsonVal::Str(s)) => s,
+                            _ => panic!("invalid parameter type in {name}"),
+                        };
+                        (pty, pname)
+                    }
+                    _ => panic!("invalid parameter pair in {name}"),
+                })
+                .collect(),
+            _ => panic!("signatures.json missing/invalid parameters in {name}"),
+        };
+
+        out.push(Proto {
+            name,
+            return_type,
+            parameters,
+            is_static: false,
+            is_inline: false,
+            since: get_opt_int(&mut obj, "since"),
+            deprecated_since: get_opt_int(&mut obj, "deprecated_since"),
+            fast: get_bool(&mut obj, "fast"),
+            ret_alloc: get_bool(&mut obj, "ret_alloc"),
+            noexport: false,
+            remote_only: get_bool(&mut obj, "remote_only"),
+            lua_only: get_bool(&mut obj, "lua_only"),
+            textlock_allow_cmdwin: get_bool(&mut obj, "textlock_allow_cmdwin"),
+            textlock: get_bool(&mut obj, "textlock"),
+            remote_impl: false,
+            compositor_impl: false,
+            client_impl: false,
+            client_ignore: false,
+        });
+    }
+    out
+}
+
 /// Loads all API definitions directly from `spec/api`.
 pub fn load_api_dispatch_from_spec(api_dir: &Path) -> ApiDispatchModel {
     let mut watched_files = Vec::new();
     let mut headers = Vec::new();
-    let mut sources = Vec::new();
 
     for entry in fs::read_dir(api_dir)
         .unwrap_or_else(|e| panic!("read_dir {}: {e}", api_dir.display()))
@@ -232,18 +489,15 @@ pub fn load_api_dispatch_from_spec(api_dir: &Path) -> ApiDispatchModel {
         };
         if fname.ends_with(".h") && fname != "ui_events.in.h" {
             headers.push(path);
-        } else if fname.ends_with(".c") && fname != "helpers.c" {
-            sources.push(path);
         }
     }
     headers.sort();
-    sources.sort();
 
     let mut keysets = Vec::new();
     let mut functions = Vec::new();
     let mut function_names = BTreeSet::new();
 
-    // Exact CMake order: first `api/*.h` (excluding `ui_events.in.h`), then `api/*.c` (non-static).
+    // Exact order: first `api/*.h` (excluding `ui_events.in.h`) for keysets, then `signatures.json`.
     for path in headers {
         watched_files.push(path.clone());
         let text =
@@ -260,18 +514,15 @@ pub fn load_api_dispatch_from_spec(api_dir: &Path) -> ApiDispatchModel {
             }
         }
     }
-    for path in sources {
-        watched_files.push(path.clone());
-        let text =
-            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        for item in parse_c_file(&text) {
-            if let CItem::Proto(p) = item
-                && !p.is_static
-                && let Some(af) = proto_to_api_function(p)
-            {
-                function_names.insert(af.name.clone());
-                functions.push(af);
-            }
+
+    let sigs_path = api_dir.join("signatures.json");
+    watched_files.push(sigs_path.clone());
+    let sigs_src = fs::read_to_string(&sigs_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", sigs_path.display()));
+    for p in parse_signatures_json(&sigs_src) {
+        if let Some(af) = proto_to_api_function(p) {
+            function_names.insert(af.name.clone());
+            functions.push(af);
         }
     }
 
