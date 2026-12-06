@@ -5,29 +5,17 @@
 use super::{leader, notify, open, views};
 pub(super) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
 use core::{ffi::c_void, mem, ptr};
+use reovim_base::typed_refs::BufferRef;
 
+pub(super) use crate::message::{
+    reovim_msg_clr_eos as msg_clr_eos, reovim_msg_delay as msg_delay,
+    reovim_msg_source as msg_source, reovim_wait_return as wait_return,
+};
+pub use crate::message::{
+    reovim_msg_ext_set_kind as msg_ext_set_kind, reovim_msg_puts_hl as msg_puts_hl,
+    reovim_msg_start as msg_start,
+};
 pub(super) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_get_lisp_indent as get_lisp_indent;
-pub unsafe fn msg_start() {
-    unsafe { crate::message::reovim_msg_start() }
-}
-pub(super) unsafe fn msg_clr_eos() {
-    unsafe { crate::message::reovim_msg_clr_eos() }
-}
-pub(super) unsafe fn msg_delay(ms: u64, ignore_input: bool) {
-    unsafe { crate::message::reovim_msg_delay(ms, ignore_input) }
-}
-pub(super) unsafe fn wait_return(redraw: i32) {
-    unsafe { crate::message::reovim_wait_return(redraw) }
-}
-pub(super) unsafe fn msg_source(highlight: i32) {
-    unsafe { crate::message::reovim_msg_source(highlight) }
-}
-pub unsafe fn msg_ext_set_kind(kind: *const u8) {
-    unsafe { crate::message::reovim_msg_ext_set_kind(kind) }
-}
-pub unsafe fn msg_puts_hl(text: *const u8, highlight: i32, history: bool) {
-    unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history) }
-}
 
 pub(super) use crate::startup::globals_retired::curbuf;
 
@@ -58,26 +46,44 @@ pub(super) const K_UI_MESSAGES: i32 = 4;
 pub(super) const K_MT_META_INLINE: usize = 0;
 pub(super) const K_MT_META_LINES: usize = 1;
 
+#[inline]
+fn marktree_meta_slot(kind: i32) -> usize {
+    if kind == 0 {
+        K_MT_META_LINES
+    } else {
+        K_MT_META_INLINE
+    }
+}
+
+fn format_invalid_del_bytes_count(count: i32, buf: &mut [u8; 64]) -> usize {
+    crate::message::format_into_stack_buf(
+        buf,
+        format_args!("E292: Invalid count for del_bytes(): {}", i64::from(count)),
+    )
+}
+
 // `static` callbacks of the retired file, ported one to one.
 pub(super) unsafe extern "C-unwind" fn invalid_count(count: i32) {
-    let text = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
-    unsafe { crate::message::siemsg_bytes(text.as_bytes()) }
+    let mut buf = [0u8; 64];
+    let n = format_invalid_del_bytes_count(count, &mut buf);
+    // SAFETY: Emits internal error message on the main thread from stack-formatted UTF-8 bytes.
+    unsafe { crate::message::siemsg_bytes(&buf[..n]) }
 }
 /// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`. `b_marktree` is an
 /// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.
 pub unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
+    // SAFETY: Caller passes a live `buf_T*` whose inline `b_marktree` stores `meta_root` after `root`.
     unsafe {
-        let offset = views::B_MARKTREE;
-        let tree = buffer.cast::<u8>().add(offset);
+        let Some(buf_ref) = BufferRef::from_raw(buffer) else {
+            return 0;
+        };
+        let tree = buf_ref.as_ptr().cast::<u8>().add(views::B_MARKTREE);
         let meta = tree.add(mem::size_of::<*const c_void>()).cast::<u32>();
-        *meta.add(if kind == 0 {
-            K_MT_META_LINES
-        } else {
-            K_MT_META_INLINE
-        })
+        *meta.add(marktree_meta_slot(kind))
     }
 }
 pub(super) unsafe extern "C-unwind" fn readonly_event(buffer: *mut c_void) {
+    // SAFETY: Caller passes a live `buf_T*` on the main thread.
     unsafe {
         crate::autocmd::apply_autocmds(
             EVENT_FILECHANGEDRO,
@@ -93,6 +99,7 @@ pub(super) unsafe extern "C-unwind" fn readonly_warning() {
     let warning = c"W10: Warning: Changing a readonly file"
         .as_ptr()
         .cast::<u8>();
+    // SAFETY: Emits static warning string and records `v:warningmsg` on the main thread.
     unsafe {
         msg_source(HLF_W);
         msg_ext_set_kind(c"wmsg".as_ptr().cast());
@@ -101,12 +108,15 @@ pub(super) unsafe extern "C-unwind" fn readonly_warning() {
     }
 }
 pub(super) unsafe extern "C" fn active() -> bool {
+    // SAFETY: Queries UI active state on the main thread.
     unsafe { ui_active() != 0 }
 }
 pub(super) unsafe extern "C" fn external_messages() -> bool {
+    // SAFETY: Queries UI `K_UI_MESSAGES` capability flag on the main thread.
     unsafe { ui_has(K_UI_MESSAGES) }
 }
 pub(super) unsafe extern "C" fn has_folding(window: *mut c_void) -> bool {
+    // SAFETY: Caller passes a live `win_T*` on the main thread.
     unsafe { hasAnyFolding(window) != 0 }
 }
 pub(super) unsafe extern "C" fn fold(
@@ -115,6 +125,7 @@ pub(super) unsafe extern "C" fn fold(
     first: *mut i32,
     last: *mut i32,
 ) -> bool {
+    // SAFETY: Caller passes a live `win_T*` and valid (or NULL) out-pointers `first`/`last`.
     unsafe { hasFoldingWin(window, line, first, last, false, ptr::null_mut()) }
 }
 pub(super) unsafe extern "C-unwind" fn open_lisp_indent() {
@@ -130,7 +141,10 @@ pub(super) unsafe extern "C-unwind" fn open_lisp_indent() {
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `change.c`; Native editor state is live.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
+ #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)$(->$ret)?{
+  // SAFETY: Exported C-unwind entry point forwarding validated ABI arguments to the Rust kernel.
+  unsafe{$body}
+ }
 }}
 entry!("change_warning",change_warning,(buf:*mut c_void,col:i32),notify::reovim_change_warning(buf,col));
 entry!("changed",changed,(buf:*mut c_void),notify::reovim_change_modified(buf));
@@ -216,11 +230,13 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_get_ve_flags")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_get_ve_flags(wp: *mut c_void) -> u32 {
+        // SAFETY: L2 upcall forwarding live `win_T*` to `get_ve_flags`.
         unsafe { get_ve_flags(wp) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_storage_set_flags")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_storage_set_flags(buf: *mut c_void) {
+        // SAFETY: L2 upcall forwarding live `buf_T*` to `reovim_storage_set_flags`.
         unsafe {
             crate::storage::memline::lifecycle::reovim_storage_set_flags(buf);
         }
@@ -228,6 +244,7 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_storage_open_file")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_storage_open_file(buf: *mut c_void) {
+        // SAFETY: L2 upcall forwarding live `buf_T*` to `reovim_storage_open_file`.
         unsafe {
             crate::storage::memline::lifecycle::reovim_storage_open_file(buf);
         }
@@ -235,6 +252,7 @@ mod l2_upcall_exports {
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_buffer_increment_tick")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_buffer_increment_tick(buf: *mut c_void) {
+        // SAFETY: L2 upcall forwarding live `buf_T*` to `reovim_buffer_increment_tick`.
         unsafe {
             crate::storage::buffer::reovim_buffer_increment_tick(buf);
         }
@@ -247,6 +265,7 @@ mod l2_upcall_exports {
         added: i64,
         removed: i64,
     ) {
+        // SAFETY: L2 upcall forwarding live `buf_T*` and line-delta counts to `reovim_update_changes`.
         unsafe {
             crate::storage::updates::reovim_update_changes(buf, lnum, added, removed);
         }
@@ -257,6 +276,7 @@ mod l2_upcall_exports {
         buf: *mut c_void,
         lnum: i32,
     ) {
+        // SAFETY: L2 upcall forwarding live `win_T*` and line number to `reovim_window_redraw_line`.
         unsafe { crate::value::window::eval_retired::reovim_window_redraw_line(buf, lnum) }
     }
 
@@ -269,6 +289,7 @@ mod l2_upcall_exports {
         amount_after: i32,
         undo: i32,
     ) {
+        // SAFETY: L2 upcall forwarding live `buf_T*` and line adjustment range to `extmark_adjust`.
         unsafe { extmark_adjust(buf, line1, line2, amount, amount_after, undo) }
     }
 
@@ -299,6 +320,7 @@ mod l2_upcall_exports {
         wp: *mut c_void,
         lnum: i32,
     ) -> i32 {
+        // SAFETY: L2 upcall forwarding live `win_T*` and line number to `find_wl_entry`.
         unsafe { find_wl_entry(wp, lnum) }
     }
 
@@ -308,11 +330,13 @@ mod l2_upcall_exports {
         top: i32,
         bot: i32,
     ) {
+        // SAFETY: L2 upcall forwarding live `win_T*` and line range to `foldUpdate`.
         unsafe { foldUpdate(wp, top, bot) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_has_folding")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_has_folding(wp: *mut c_void) -> bool {
+        // SAFETY: L2 upcall forwarding live `win_T*` to `has_folding`.
         unsafe { has_folding(wp) }
     }
 
@@ -323,56 +347,67 @@ mod l2_upcall_exports {
         first: *mut i32,
         last: *mut i32,
     ) -> bool {
+        // SAFETY: L2 upcall forwarding live `win_T*` and out-pointers to `fold`.
         unsafe { fold(wp, line, first, last) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_clr_eos")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_msg_clr_eos() {
+        // SAFETY: L2 upcall clearing message area on the main thread.
         unsafe { msg_clr_eos() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_msg_delay")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_msg_delay(ms: u64, ignore_input: bool) {
+        // SAFETY: L2 upcall delaying message display on the main thread.
         unsafe { msg_delay(ms, ignore_input) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_wait_return")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_wait_return(redraw: i32) {
+        // SAFETY: L2 upcall invoking `wait_return` on the main thread.
         unsafe { wait_return(redraw) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_invalid_count")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_invalid_count(count: i32) {
+        // SAFETY: L2 upcall reporting invalid byte delete count on the main thread.
         unsafe { invalid_count(count) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_readonly_event")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_readonly_event(buf: *mut c_void) {
+        // SAFETY: L2 upcall firing `FileChangedRO` for live `buf_T*`.
         unsafe { readonly_event(buf) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_readonly_warning")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_readonly_warning() {
+        // SAFETY: L2 upcall emitting W10 readonly warning on the main thread.
         unsafe { readonly_warning() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_ui_active")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_ui_active() -> bool {
+        // SAFETY: L2 upcall querying UI active flag on the main thread.
         unsafe { active() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_ui_ext_messages")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_ui_ext_messages() -> bool {
+        // SAFETY: L2 upcall querying external messages UI capability on the main thread.
         unsafe { external_messages() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_open_lisp_indent")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_open_lisp_indent() {
+        // SAFETY: L2 upcall running lisp indentation on the main thread.
         unsafe { open_lisp_indent() }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_mb_adjust_cursor")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_mb_adjust_cursor() {
+        // SAFETY: L2 upcall adjusting multibyte cursor on the main thread.
         unsafe { mb_adjust_cursor() }
     }
 
@@ -381,6 +416,7 @@ mod l2_upcall_exports {
         base: *mut u8,
         p: *mut u8,
     ) -> *mut u8 {
+        // SAFETY: L2 upcall forwarding valid `base <= p` UTF-8 line pointers.
         unsafe { mb_prevptr(base, p) }
     }
 
@@ -390,6 +426,7 @@ mod l2_upcall_exports {
         p2: *const u8,
         state: *mut i32,
     ) -> bool {
+        // SAFETY: L2 upcall forwarding valid UTF-8 pointers and grapheme state pointer.
         unsafe { utf_composinglike(p1, p2, state) }
     }
 
@@ -398,16 +435,37 @@ mod l2_upcall_exports {
         base: *const u8,
         p: *const u8,
     ) -> i32 {
+        // SAFETY: L2 upcall forwarding valid `base <= p` UTF-8 line pointers.
         unsafe { utf_head_off(base, p) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_utf_iscomposing_first")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_utf_iscomposing_first(c: i32) -> bool {
+        // SAFETY: L2 upcall querying first-composing-char predicate.
         unsafe { utf_iscomposing_first(c) }
     }
 
     #[unsafe(export_name = "reovim_upcall_l2_chg_utfc_ptr2len")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_chg_utfc_ptr2len(p: *const u8) -> i32 {
+        // SAFETY: L2 upcall forwarding valid NUL-terminated UTF-8 pointer.
         unsafe { utfc_ptr2len(p) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marktree_meta_slot_and_invalid_count_formatting() {
+        assert_eq!(marktree_meta_slot(0), K_MT_META_LINES);
+        assert_eq!(marktree_meta_slot(1), K_MT_META_INLINE);
+        assert_eq!(marktree_meta_slot(-1), K_MT_META_INLINE);
+
+        let mut buf = [0u8; 64];
+        let n = format_invalid_del_bytes_count(-3, &mut buf);
+        assert_eq!(&buf[..n], b"E292: Invalid count for del_bytes(): -3");
+        let n0 = format_invalid_del_bytes_count(0, &mut buf);
+        assert_eq!(&buf[..n0], b"E292: Invalid count for del_bytes(): 0");
     }
 }
