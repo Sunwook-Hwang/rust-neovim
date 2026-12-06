@@ -29,20 +29,7 @@ pub(super) fn emsg_off() -> *mut i32 {
     (&raw mut crate::value::expression::evaluator::funcs_retired::native::emsg_off).cast()
 }
 
-/// # Safety
-/// As the C function.
-pub unsafe extern "C" fn tv_get_buf(tv: *mut Value, curtab_only: i32) -> *mut c_void {
-    unsafe { super::reovim_tv_get_buf(tv, curtab_only) }
-}
-
-/// # Safety
-/// As the C function.
-pub unsafe extern "C" fn tv_get_buf_from_arg(tv: *mut Value) -> *mut c_void {
-    unsafe { super::reovim_tv_get_buf_from_arg(tv) }
-}
-
-/// # Safety
-/// As the C function.
-pub unsafe extern "C" fn get_buf_arg(arg: *mut Value) -> *mut c_void {
-    unsafe { super::reovim_get_buf_arg(arg) }
-}
+pub use super::{
+    reovim_get_buf_arg as get_buf_arg, reovim_tv_get_buf as tv_get_buf,
+    reovim_tv_get_buf_from_arg as tv_get_buf_from_arg,
+};

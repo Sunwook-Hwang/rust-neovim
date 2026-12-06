@@ -58,14 +58,4 @@ pub unsafe extern "C" fn reovim_job_server() -> *const u8 {
     unsafe { get_vim_var_str(VV_SEND_SERVER) }
 }
 
-/// # Safety
-/// As the C function.
-pub unsafe extern "C" fn create_environment(
-    job_env: *const DictItem,
-    clear_env: bool,
-    pty: bool,
-    set_nvim_addr: bool,
-    pty_term_name: *const u8,
-) -> *mut Dict {
-    unsafe { super::reovim_job_environment(job_env, clear_env, pty, set_nvim_addr, pty_term_name) }
-}
+pub use super::reovim_job_environment as create_environment;

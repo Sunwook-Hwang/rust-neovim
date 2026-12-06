@@ -50,14 +50,59 @@ lifecycle!(is_luafunc,reovim_lifecycle_luafunc,(partial:*mut Partial)->bool,{
 lifecycle!(tv_is_luafunc,reovim_lifecycle_lua_value,(tv:*mut Value)->bool,{
  unsafe{(*tv).kind==PARTIAL && is_luafunc((*tv).data.pointer.cast())}
 });
+/// Pure Safe Rust formatter for `eval_fmt_source_name_line`: writes `"?"` when `source` is
+/// `None`, or `"{source}:{line}"` truncated to `out.len() - 1` bytes with a trailing NUL.
+pub fn format_source_name_line_bytes(source: Option<&[u8]>, line: i32, out: &mut [u8]) -> usize {
+    let Some(limit) = out.len().checked_sub(1) else {
+        return 0;
+    };
+    let mut offset = 0usize;
+    let mut emit = |byte: u8| {
+        if offset < limit {
+            out[offset] = byte;
+            offset += 1;
+        }
+    };
+    match source {
+        None => emit(b'?'),
+        Some(text) => {
+            for &byte in text {
+                emit(byte);
+            }
+            emit(b':');
+            if line < 0 {
+                emit(b'-');
+            }
+            let mut magnitude = line.unsigned_abs();
+            let mut digits = [0u8; 10];
+            let mut n = 0usize;
+            loop {
+                digits[n] = b'0' + (magnitude % 10) as u8;
+                n += 1;
+                magnitude /= 10;
+                if magnitude == 0 {
+                    break;
+                }
+            }
+            while n > 0 {
+                n -= 1;
+                emit(digits[n]);
+            }
+        }
+    }
+    out[offset] = 0;
+    offset
+}
+
 lifecycle!(eval_fmt_source_name_line,reovim_lifecycle_source_name,(buffer:*mut u8,capacity:usize)->(),{
+ // SAFETY: `exestack` is non-empty during execution and `buffer` is writable for `capacity` bytes.
  unsafe{
   let stack = (&raw const super::retired::hosts::exestack).cast::<GArray>();
-  let entry=(*stack).data.cast::<provider::StackEntry>().add(((*stack).len-1) as usize);let source=(*entry).name;
-  if capacity==0{return;}let mut offset=0;
-  let mut emit=|byte:u8|{if offset<capacity-1{*buffer.add(offset)=byte;offset+=1;}};
-  if source.is_null(){emit(b'?');}
-  else{let mut text=source;while *text!=0{emit(*text);text=text.add(1);}emit(b':');let line=(*entry).line;if line<0{emit(b'-');}let mut magnitude=line.unsigned_abs();let mut digits=[0u8;10];let mut n=0;loop{digits[n]=b'0'+(magnitude%10) as u8;n+=1;magnitude/=10;if magnitude==0{break;}}while n>0{n-=1;emit(digits[n]);}}
-  *buffer.add(offset)=0;
+  let entry=(*stack).data.cast::<provider::StackEntry>().add(((*stack).len-1) as usize);
+  let source=(*entry).name;
+  if capacity==0{return;}
+  let out=core::slice::from_raw_parts_mut(buffer,capacity);
+  let text=if source.is_null(){None}else{Some(core::ffi::CStr::from_ptr(source.cast()).to_bytes())};
+  format_source_name_line_bytes(text,(*entry).line,out);
  }
 });

@@ -76,22 +76,49 @@ environment!(f_hostname,reovim_f_hostname,(args:*mut Value,ret:*mut Value)->(),{
 environment!(f_getpid,reovim_f_getpid,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=funcs_retired::native::os_get_pid();}});
 environment!(f_localtime,reovim_f_localtime,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=environment_funcs_retired::reovim_environment_time();}});
 
+/// Pure Safe Rust conversion between Vimscript's `[high, low]` reltime pair and `u64` nanoseconds.
+#[inline]
+pub fn proftime_from_words(high: i32, low: i32) -> u64 {
+    let mut bytes = [0u8; 8];
+    bytes[..4].copy_from_slice(&low.to_ne_bytes());
+    bytes[4..].copy_from_slice(&high.to_ne_bytes());
+    u64::from_ne_bytes(bytes)
+}
+
+/// Pure Safe Rust inverse of [`proftime_from_words`]: returns `(high, low)`.
+#[inline]
+pub fn proftime_to_words(time: u64) -> (i32, i32) {
+    let bytes = time.to_ne_bytes();
+    let low = i32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let high = i32::from_ne_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    (high, low)
+}
+
+/// Pure Safe Rust conversion from `proftime_T` nanoseconds to floating-point seconds.
+#[inline]
+pub fn proftime_to_seconds(time: u64) -> f64 {
+    (time as i64) as f64 / 1_000_000_000.0
+}
+
 environment!(list2proftime,reovim_list2proftime,(arg:*mut Value,time:*mut u64)->i32,{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{if (*arg).kind!=LIST{return 0;}let list=(*arg).data.list;if list.is_null() || (*list).len!=2{return 0;}let mut error=false;let high=crate::value::reovim_tv_list_find_nr(list,0,&mut error) as i32;let low=crate::value::reovim_tv_list_find_nr(list,1,&mut error) as i32;if error{return 0;}
-  let mut bytes=[0u8;8];bytes[..4].copy_from_slice(&low.to_ne_bytes());bytes[4..].copy_from_slice(&high.to_ne_bytes());*time=u64::from_ne_bytes(bytes);1
+  *time=proftime_from_words(high,low);1
  }
 });
 environment!(f_reltime,reovim_f_reltime,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
  unsafe{let mut result=0;if (*args).kind==UNKNOWN{result=funcs_retired::native::profile_start();}else if (*args.add(1)).kind==UNKNOWN{if list2proftime(args,&mut result)==0{return;}result=funcs_retired::native::profile_end(result);}else{let mut start=0;if list2proftime(args,&mut start)==0 || list2proftime(args.add(1),&mut result)==0{return;}result=result.wrapping_sub(start);}
-  let bytes=result.to_ne_bytes();let low=i32::from_ne_bytes(bytes[..4].try_into().unwrap());let high=i32::from_ne_bytes(bytes[4..].try_into().unwrap());crate::value::reovim_tv_list_alloc_ret(ret,2);crate::value::reovim_tv_list_append_number((*ret).data.list,i64::from(high));crate::value::reovim_tv_list_append_number((*ret).data.list,i64::from(low));
+  let (high,low)=proftime_to_words(result);crate::value::reovim_tv_list_alloc_ret(ret,2);crate::value::reovim_tv_list_append_number((*ret).data.list,i64::from(high));crate::value::reovim_tv_list_append_number((*ret).data.list,i64::from(low));
  }
 });
 environment!(f_reltimestr,reovim_f_reltimestr,(args:*mut Value,ret:*mut Value)->(),{
+ // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
  unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let mut time=0;if list2proftime(args,&mut time)==1{let text=funcs_retired::native::profile_msg(time);(*ret).data.string=duplicate(text,garray::string_len(text));}}
 });
 environment!(f_reltimefloat,reovim_f_reltimefloat,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=FLOAT;(*ret).data.float=0.0;let mut time=0;if list2proftime(args,&mut time)==1{(*ret).data.float=(time as i64) as f64/1_000_000_000.0;}}
+ // SAFETY: Caller supplies valid Vimscript `args` and `ret` pointers on the main thread.
+ unsafe{(*ret).kind=FLOAT;(*ret).data.float=0.0;let mut time=0;if list2proftime(args,&mut time)==1{(*ret).data.float=proftime_to_seconds(time);}}
 });
 
 #[path = "environment_funcs_retired.rs"]

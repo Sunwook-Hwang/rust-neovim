@@ -26,10 +26,6 @@ pub unsafe extern "C" fn reovim_capture_lines(cookie: *mut c_void) {
     }
 }
 
-/// # Safety
-/// As the C function.
-pub unsafe extern "C" fn execute_common(args: *mut Value, ret: *mut Value, arg_off: i32) {
-    unsafe { super::reovim_execute_common(args, ret, arg_off) }
-}
+pub use super::reovim_execute_common as execute_common;
 
 funcs_retired::builtin_wrappers!(@nohost; f_execute => super::reovim_f_execute);

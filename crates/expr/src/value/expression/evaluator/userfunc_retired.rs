@@ -159,9 +159,7 @@ pub(super) unsafe extern "C" fn reovim_userfunc_find_breakpoint(name: *mut u8, a
     unsafe { dbg_find_breakpoint(false, name, after) }
 }
 
-pub(super) unsafe extern "C" fn reovim_userfunc_breakpoint(name: *mut u8, lnum: i32) {
-    unsafe { dbg_breakpoint(name, lnum) }
-}
+pub(super) use super::super::debugger::retired::entry_dbg_breakpoint as reovim_userfunc_breakpoint;
 
 pub(super) unsafe extern "C" fn reovim_userfunc_stack_length() -> i32 {
     0
@@ -261,58 +259,24 @@ pub(super) unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
     unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_restore_redobuff(save_redo.cast()) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_userfunc_lua_context(current: *mut ScriptContext) {
-    unsafe { crate::upcalls::reovim_lua_set_sctx(current) }
-}
-
-pub(super) unsafe extern "C" fn aborted_in_try() -> bool {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_ex_aborted_in_try() }
-}
-
-pub(super) unsafe extern "C" fn api_free_luaref(ref_id: i32) {
-    unsafe { crate::upcalls::reovim_lua_free_ref(ref_id) }
-}
+pub(super) use crate::upcalls::reovim_lua_free_ref as api_free_luaref;
+pub(crate) use crate::upcalls::reovim_lua_set_sctx as reovim_userfunc_lua_context;
+pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_aborted_in_try as aborted_in_try;
 
 pub(super) unsafe extern "C" fn exception_state_save(state: *mut ExceptionState) {
     unsafe { crate::upcalls_features::reovim_upcall_feat_ex_exception_state_save(state.cast()) }
 }
 
-pub(super) unsafe extern "C" fn exception_state_clear() {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_ex_exception_state_clear() }
-}
+pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_exception_state_clear as exception_state_clear;
 
 pub(super) unsafe extern "C" fn exception_state_restore(state: *mut ExceptionState) {
     unsafe { crate::upcalls_features::reovim_upcall_feat_ex_exception_state_restore(state.cast()) }
 }
 
-pub(super) unsafe extern "C-unwind" fn typval_exec_lua_callable(
-    lua_ref: i32,
-    argc: i32,
-    argv: *mut Value,
-    rettv: *mut Value,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::upcalls::reovim_lua_typval_callable(lua_ref, argc, argv, rettv) }
-}
-
-pub(super) unsafe extern "C-unwind" fn nlua_typval_call(
-    str_arg: *const u8,
-    len: usize,
-    args: *mut Value,
-    argcount: i32,
-    ret_tv: *mut Value,
-) {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::upcalls::reovim_lua_typval_call(str_arg, len, args, argcount, ret_tv) }
-}
-
-pub(super) unsafe extern "C" fn update_force_abort() {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort() }
-}
-
-pub(super) unsafe extern "C" fn report_make_pending(pending: i32, value: *mut c_void) {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_ex_report_make_pending(pending, value) }
-}
+pub(super) use crate::upcalls::reovim_lua_typval_call as nlua_typval_call;
+pub(super) use crate::upcalls::reovim_lua_typval_callable as typval_exec_lua_callable;
+pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_report_make_pending as report_make_pending;
+pub(super) use crate::upcalls_features::reovim_upcall_feat_ex_update_force_abort as update_force_abort;
 
 #[repr(C)]
 pub struct RetiredUserTable {

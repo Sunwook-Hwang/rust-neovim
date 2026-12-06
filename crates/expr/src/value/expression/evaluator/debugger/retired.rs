@@ -492,9 +492,7 @@ pub unsafe extern "C" fn reovim_debugger_native_execute_line(line: *const u8, fl
     }
 }
 /// `reovim_debug_redraw`: `redraw_all_later(kind)`.
-pub unsafe extern "C" fn reovim_debugger_native_redraw(kind: i32) {
-    unsafe { redraw_all_later(kind) }
-}
+pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as reovim_debugger_native_redraw;
 
 macro_rules! entry {
     ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{

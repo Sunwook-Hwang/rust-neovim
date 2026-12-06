@@ -492,7 +492,7 @@ parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalAr
         if **arg == b'.' {
             key = (*arg).add(1);
             keylen = 0;
-            while eval_isdictc(&e.expression, i32::from(*key.offset(keylen) as i8)) {
+            while is_dict_char(i32::from(*key.offset(keylen) as i8)) {
                 keylen += 1;
             }
             if keylen == 0 {
@@ -840,35 +840,41 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
         result
     }
 });
+/// Pure Safe Rust prefix length of a `v:lua.*` callable identifier (`[A-Za-z0-9_.\-']*`).
+#[inline]
+pub fn skip_luafunc_name_bytes(source: &[u8]) -> usize {
+    source
+        .iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'\''))
+        .count()
+}
+
+/// Pure Safe Rust `check_luafunc_name`: returns byte length when `source` ends with `(` (if `paren`)
+/// or end-of-slice (if `!paren`), else `0`.
+#[inline]
+pub fn check_luafunc_name_bytes(source: &[u8], paren: bool) -> i32 {
+    let n = skip_luafunc_name_bytes(source);
+    let ok = if paren {
+        source.get(n) == Some(&b'(')
+    } else {
+        n == source.len()
+    };
+    if ok { n as i32 } else { 0 }
+}
+
 parser!(skip_luafunc_name, (e, source: *const u8) -> *const u8, {
+    let _ = e;
+    // SAFETY: `source` is a valid NUL-terminated C string per caller contract.
     unsafe {
-        let _ = e;
-        const NAME_BYTE: [bool; 256] = {
-            let mut table = [false; 256];
-            let mut byte = 0usize;
-            while byte < table.len() {
-                table[byte] = (byte as u8).is_ascii_alphanumeric()
-                    || matches!(byte as u8, b'_' | b'-' | b'.' | b'\'');
-                byte += 1;
-            }
-            table
-        };
-        let mut p = source;
-        while NAME_BYTE[*p as usize] {
-            p = p.add(1);
-        }
-        p
+        let bytes = core::ffi::CStr::from_ptr(source.cast()).to_bytes();
+        source.add(skip_luafunc_name_bytes(bytes))
     }
 });
 parser!(check_luafunc_name, (e, source: *const u8, paren: bool) -> i32, {
-    unsafe {
-        let p = skip_luafunc_name(e, source);
-        if *p == if paren { b'(' } else { 0 } {
-            p.offset_from(source) as i32
-        } else {
-            0
-        }
-    }
+    let _ = e;
+    // SAFETY: `source` is a valid NUL-terminated C string per caller contract.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(source.cast()).to_bytes() };
+    check_luafunc_name_bytes(bytes, paren)
 });
 /// Pure Safe Rust variable flavour classification matching Vim's `var_flavour`:
 /// - `1` (`VAR_FLAVOUR_DEFAULT`): does not start with an ASCII uppercase letter
@@ -1467,7 +1473,7 @@ parser!(var_exists, (e, source: *const u8) -> bool, {
 });
 parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
     unsafe {
-        if !eval_isnamec1(&e.expression, i32::from(*name as i8)) {
+        if !is_name_start_char(i32::from(*name as i8)) {
             (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());
             return 0;
         }
@@ -1588,28 +1594,30 @@ parser!(cat_prefix_varname, (e, prefix: i32, name: *const u8) -> *mut u8, {
         out
     }
 });
-parser!(builtin_function, (e, name: *const u8, length: i32) -> bool, {
-    unsafe {
-        let _ = e;
-        if !(*name).is_ascii_lowercase() || *name.add(1) == b':' {
-            return false;
-        }
-        if length == -1 {
-            let mut p = name;
-            for _ in 0..8 {
-                if *p == 0 {
-                    return true;
-                }
-                if *p == b'#' {
-                    return false;
-                }
-                p = p.add(1);
-            }
-            strchr(p, i32::from(b'#')).is_null()
-        } else {
-            !core::slice::from_raw_parts(name, length as usize).contains(&b'#')
-        }
+/// Pure Safe Rust check for whether `name` can denote a Vimscript builtin function:
+/// starts with ASCII lowercase, does not have a `:` scope prefix at index 1, and contains no `#`.
+#[inline]
+pub fn is_builtin_function_bytes(name: &[u8]) -> bool {
+    let Some(&first) = name.first() else {
+        return false;
+    };
+    if !first.is_ascii_lowercase() || name.get(1) == Some(&b':') {
+        return false;
     }
+    !name.contains(&b'#')
+}
+
+parser!(builtin_function, (e, name: *const u8, length: i32) -> bool, {
+    let _ = e;
+    // SAFETY: Caller supplies a NUL-terminated string (if `length == -1`) or `length` readable bytes.
+    let bytes = unsafe {
+        if length == -1 {
+            core::ffi::CStr::from_ptr(name.cast()).to_bytes()
+        } else {
+            core::slice::from_raw_parts(name, length as usize)
+        }
+    };
+    is_builtin_function_bytes(bytes)
 });
 /// Pure Safe Rust script-prefix length (`<SID>`/`<SNR>` case-insensitively -> 5, `s:` -> 2, else 0).
 #[inline]

@@ -147,68 +147,17 @@ pub static reovim_codec_native_callbacks: RetiredCodecCallbacks = RetiredCodecCa
     path: reovim_codec_path,
 };
 
-/// # Safety
-/// `encode_blob_write()` contract: `data` is a live blob, `buffer` readable for `length`.
-pub unsafe extern "C" fn retired_encode_blob_write(
-    data: *mut c_void,
-    buffer: *const u8,
-    length: usize,
-) -> i32 {
-    unsafe { reovim_encode_blob_write(data, buffer, length) }
-}
-/// # Safety
-/// `encode_list_write()` contract: `data` is a live list, `buffer` readable for `length`.
-pub unsafe extern "C" fn retired_encode_list_write(
-    data: *mut c_void,
-    buffer: *const u8,
-    length: usize,
-) {
-    unsafe { reovim_encode_list_write(data, buffer, length) }
-}
-/// # Safety
-/// `encode_vim_list_to_buf()` contract.
-pub unsafe extern "C" fn retired_encode_vim_list_to_buf(
-    list: *const List,
-    length: *mut usize,
-    buffer: *mut *mut u8,
-) -> bool {
-    unsafe { reovim_encode_vim_list_to_buf(list, length, buffer) }
-}
-/// # Safety
-/// `encode_read_from_list()` contract.
-pub unsafe extern "C" fn retired_encode_read_from_list(
-    state: *mut ListReader,
-    buffer: *mut u8,
-    capacity: usize,
-    read: *mut usize,
-) -> i32 {
-    unsafe { reovim_encode_read_from_list(state, buffer, capacity, read) }
-}
-/// # Safety
-/// `encode_check_json_key()` contract: `tv` is a live value.
-pub unsafe extern "C" fn retired_encode_check_json_key(tv: *const Value) -> bool {
-    unsafe { reovim_encode_check_json_key(tv) }
-}
-/// # Safety
-/// `encode_tv2string()` contract.
-pub unsafe extern "C" fn retired_encode_tv2string(tv: *mut Value, length: *mut usize) -> *mut u8 {
-    unsafe { reovim_encode_tv2string(tv, length) }
-}
-/// # Safety
-/// `encode_tv2echo()` contract.
-pub unsafe extern "C" fn retired_encode_tv2echo(tv: *mut Value, length: *mut usize) -> *mut u8 {
-    unsafe { reovim_encode_tv2echo(tv, length) }
-}
-/// # Safety
-/// `encode_tv2json()` contract.
-pub unsafe extern "C" fn retired_encode_tv2json(tv: *mut Value, length: *mut usize) -> *mut u8 {
-    unsafe { reovim_encode_tv2json(tv, length) }
-}
-/// # Safety
-/// `encode_init_lrstate()` contract: `list` is a live list.
-pub unsafe extern "C" fn retired_encode_init_lrstate(list: *const List) -> ListReader {
-    unsafe { reovim_encode_init_lrstate(list) }
-}
+pub use super::super::{
+    reovim_encode_blob_write as retired_encode_blob_write,
+    reovim_encode_check_json_key as retired_encode_check_json_key,
+    reovim_encode_init_lrstate as retired_encode_init_lrstate,
+    reovim_encode_list_write as retired_encode_list_write,
+    reovim_encode_read_from_list as retired_encode_read_from_list,
+    reovim_encode_tv2echo as retired_encode_tv2echo,
+    reovim_encode_tv2json as retired_encode_tv2json,
+    reovim_encode_tv2string as retired_encode_tv2string,
+    reovim_encode_vim_list_to_buf as retired_encode_vim_list_to_buf,
+};
 /// # Safety
 /// `encode_vim_to_echo()` contract: `array` is a live growable array.
 pub unsafe extern "C" fn retired_encode_vim_to_echo(

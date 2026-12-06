@@ -9,18 +9,10 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 pub unsafe extern "C" fn reovim_environment_uppercase(key: *const u8) -> *mut u8 {
     unsafe { strcase_save(key, true) }
 }
-/// `stdpaths_get_xdg_var(type)`.
-pub unsafe extern "C" fn reovim_environment_xdg(kind: i32) -> *mut u8 {
-    unsafe { stdpaths_get_xdg_var(kind) }
-}
-/// `get_xdg_home(type)`.
-pub unsafe extern "C" fn reovim_environment_home(kind: i32) -> *mut u8 {
-    unsafe { get_xdg_home(kind) }
-}
-/// `get_appname(trailing)`.
-pub unsafe extern "C" fn reovim_environment_app(trailing: bool) -> *const u8 {
-    unsafe { get_appname(trailing) }
-}
+pub use crate::environment::stdpaths::{
+    entry_get_appname as reovim_environment_app, entry_get_xdg_home as reovim_environment_home,
+    entry_stdpaths_get_xdg_var as reovim_environment_xdg,
+};
 /// `time(NULL)`.
 pub unsafe extern "C" fn reovim_environment_time() -> i64 {
     unsafe { time(ptr::null_mut()) }

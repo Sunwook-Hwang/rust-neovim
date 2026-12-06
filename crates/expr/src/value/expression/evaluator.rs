@@ -619,8 +619,8 @@ evaluation!(eval_multdiv_number, reovim_eval_multdiv_number, (e, a: *mut Value, 
             (*a).kind = NUMBER;
             (*a).data.number = match op {
                 42 => na.wrapping_mul(nb),
-                47 => num_divide(&e.expression, na, nb),
-                _ => num_modulus(&e.expression, na, nb),
+                47 => vim_num_divide(na, nb),
+                _ => vim_num_modulus(na, nb),
             };
         }
         1
@@ -1795,26 +1795,23 @@ evaluation!(eval_variable, reovim_eval_variable, (e, name: *const u8, len: i32, 
         1
     }
 });
+/// Pure Safe Rust variable-name syntax validation matching Vim's `valid_varname`:
+/// does not start with an ASCII digit and every byte is `[A-Za-z0-9_#]`.
+#[inline]
+pub fn is_valid_varname_bytes(name: &[u8]) -> bool {
+    if name.first().is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    name.iter()
+        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#'))
+}
+
 evaluation!(valid_varname, reovim_valid_varname, (e, name: *const u8) -> bool, {
-    // SAFETY: ASCII variable grammar retains autoload '#' and rejects a leading digit.
+    // SAFETY: `name` is a valid NUL-terminated C string per the caller contract.
     unsafe {
-        const NAME_BYTE: [bool; 256] = {
-            let mut table = [false; 256];
-            let mut i = 0;
-            while i < table.len() {
-                table[i] = (i as u8).is_ascii_alphanumeric() || i == b'_' as usize || i == b'#' as usize;
-                i += 1;
-            }
-            table
-        };
-        let mut p = name;
-        if !(*p).is_ascii_digit() {
-            while NAME_BYTE[*p as usize] {
-                p = p.add(1);
-            }
-            if *p == 0 {
-                return true;
-            }
+        let bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        if is_valid_varname_bytes(bytes) {
+            return true;
         }
         (crate::value::typval_retired::reovim_value_string_error)(eval_host::illvar(), name);
         false
@@ -2106,19 +2103,18 @@ evaluation!(find_name_end, reovim_find_name_end, (e, arg: *const u8, expr_start:
             *expr_start = ptr::null();
             *expr_end = ptr::null();
         }
-        if flags & 2 != 0 && !eval_isnamec1(&e.expression, i32::from(*arg as i8)) && *arg != b'{' {
+        if flags & 2 != 0 && !is_name_start_char(i32::from(*arg as i8)) && *arg != b'{' {
             return arg;
         }
         let mut magic = 0i32;
         let mut bracket = 0i32;
         let mut p = arg;
         while *p != 0
-            && (eval_isnamec(&e.expression, i32::from(*p as i8))
+            && (is_name_char(i32::from(*p as i8))
                 || *p == b'{'
                 || (flags & 1 != 0
                     && (*p == b'['
-                        || (*p == b'.'
-                            && eval_isdictc(&e.expression, i32::from(*p.add(1) as i8)))))
+                        || (*p == b'.' && is_dict_char(i32::from(*p.add(1) as i8)))))
                 || magic != 0
                 || bracket != 0)
         {

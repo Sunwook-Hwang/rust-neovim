@@ -238,23 +238,82 @@ expression!(tv_get_lnum_buf, reovim_tv_get_lnum_buf, (e, tv: *const Value, buf: 
         } else { value_number(tv, ptr::null_mut()) as i32 }
     }
 });
-expression!(eval_isdictc, reovim_eval_isdictc, (_e, c: i32) -> bool, {
-    (b'a' as i32..=b'z' as i32).contains(&c) || (b'A' as i32..=b'Z' as i32).contains(&c) || (b'0' as i32..=b'9' as i32).contains(&c) || c == b'_' as i32
-});
-expression!(eval_isnamec, reovim_eval_isnamec, (e, c: i32) -> bool, {
-    // SAFETY: character classification borrows no storage and has no side effects.
-    unsafe { eval_isdictc(e, c) || c == b':' as i32 || c == b'#' as i32 }
-});
-expression!(eval_isnamec1, reovim_eval_isnamec1, (_e, c: i32) -> bool, {
-    (b'a' as i32..=b'z' as i32).contains(&c) || (b'A' as i32..=b'Z' as i32).contains(&c) || c == b'_' as i32
-});
-expression!(num_divide, reovim_num_divide, (_e, a: i64, b: i64) -> i64, {
-    if b == 0 { if a == 0 { i64::MIN } else if a < 0 { -i64::MAX } else { i64::MAX } }
-    else if a == i64::MIN && b == -1 { i64::MAX } else { a / b }
-});
-expression!(num_modulus, reovim_num_modulus, (_e, a: i64, b: i64) -> i64, {
+/// Pure Safe Rust character classification for Vim dict keys (`[A-Za-z0-9_]`).
+#[inline]
+pub fn is_dict_char(c: i32) -> bool {
+    (b'a' as i32..=b'z' as i32).contains(&c)
+        || (b'A' as i32..=b'Z' as i32).contains(&c)
+        || (b'0' as i32..=b'9' as i32).contains(&c)
+        || c == b'_' as i32
+}
+
+/// Pure Safe Rust character classification for Vim variable/function names (`[A-Za-z0-9_:#]`).
+#[inline]
+pub fn is_name_char(c: i32) -> bool {
+    is_dict_char(c) || c == b':' as i32 || c == b'#' as i32
+}
+
+/// Pure Safe Rust character classification for Vim identifier start (`[A-Za-z_]`).
+#[inline]
+pub fn is_name_start_char(c: i32) -> bool {
+    (b'a' as i32..=b'z' as i32).contains(&c)
+        || (b'A' as i32..=b'Z' as i32).contains(&c)
+        || c == b'_' as i32
+}
+
+/// Pure Safe Rust Vimscript integer division (`num_divide`) matching Neovim overflow/zero semantics.
+#[inline]
+pub fn vim_num_divide(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        if a == 0 {
+            i64::MIN
+        } else if a < 0 {
+            -i64::MAX
+        } else {
+            i64::MAX
+        }
+    } else if a == i64::MIN && b == -1 {
+        i64::MAX
+    } else {
+        a / b
+    }
+}
+
+/// Pure Safe Rust Vimscript integer modulus (`num_modulus`) matching Neovim zero/overflow semantics.
+#[inline]
+pub fn vim_num_modulus(a: i64, b: i64) -> i64 {
     if b == 0 { 0 } else { a.wrapping_rem(b) }
-});
+}
+
+/// # Safety
+/// Pure character classification exported with the original C ABI.
+pub unsafe extern "C" fn reovim_eval_isdictc(c: i32) -> bool {
+    is_dict_char(c)
+}
+
+/// # Safety
+/// Pure character classification exported with the original C ABI.
+pub unsafe extern "C" fn reovim_eval_isnamec(c: i32) -> bool {
+    is_name_char(c)
+}
+
+/// # Safety
+/// Pure character classification exported with the original C ABI.
+pub unsafe extern "C" fn reovim_eval_isnamec1(c: i32) -> bool {
+    is_name_start_char(c)
+}
+
+/// # Safety
+/// Pure integer arithmetic exported with the original C ABI.
+pub unsafe extern "C" fn reovim_num_divide(a: i64, b: i64) -> i64 {
+    vim_num_divide(a, b)
+}
+
+/// # Safety
+/// Pure integer arithmetic exported with the original C ABI.
+pub unsafe extern "C" fn reovim_num_modulus(a: i64, b: i64) -> i64 {
+    vim_num_modulus(a, b)
+}
 #[inline]
 unsafe fn cluster(_e: &ExpressionFrame, p: *const u8) -> usize {
     // SAFETY: terminated cluster with the original borrowed break rules and current option values.
@@ -320,42 +379,80 @@ expression!(get_env_len, reovim_get_env_len, (e, arg: *mut *const u8) -> i32, {
         let len = p.offset_from(start) as i32; if len != 0 { *arg = p; } len
     }
 });
-expression!(get_id_len, reovim_get_id_len, (e, arg: *mut *const u8) -> i32, {
-    // SAFETY: namespace check and whitespace advance preserve C's byte and signed-char classifications.
-    unsafe {
-        let start = *arg; let mut p = start;
-        while eval_isnamec(e, i32::from(*p as i8)) {
-            if *p == b':' {
-                let len = p.offset_from(start);
-                if len > 1 || (len == 1 && !b"abglstvw".contains(&*start)) { break; }
-            }
-            p = p.add(1);
+/// Pure Safe Rust Vimscript identifier scanner matching `get_id_len`: returns `(id_len, next_offset)`
+/// where `next_offset` skips trailing spaces/tabs when `id_len != 0`.
+#[inline]
+pub fn scan_id_len_bytes(source: &[u8]) -> (usize, usize) {
+    let mut len = 0usize;
+    while let Some(&b) = source.get(len) {
+        if !is_name_char(i32::from(b as i8)) {
+            break;
         }
-        let len = p.offset_from(start) as i32;
-        if len != 0 { while matches!(*p, b' ' | b'\t') { p = p.add(1); } *arg = p; }
-        len
+        if b == b':' && (len > 1 || (len == 1 && !b"abglstvw".contains(&source[0]))) {
+            break;
+        }
+        len += 1;
+    }
+    if len == 0 {
+        return (0, 0);
+    }
+    let mut next = len;
+    while matches!(source.get(next), Some(b' ' | b'\t')) {
+        next += 1;
+    }
+    (len, next)
+}
+
+/// Pure Safe Rust Vimscript name-end scanner matching `to_name_end`: returns byte offset of the
+/// first non-name byte, optionally permitting a single-char namespace prefix (`[bgstvw]:`).
+#[inline]
+pub fn scan_name_end_bytes(source: &[u8], namespaces: bool) -> usize {
+    let Some(&first) = source.first() else {
+        return 0;
+    };
+    if !is_name_start_char(i32::from(first as i8)) {
+        return 0;
+    }
+    let mut idx = 1usize;
+    while let Some(&b) = source.get(idx) {
+        if !is_name_char(i32::from(b as i8)) {
+            break;
+        }
+        if b == b':' && (idx != 1 || !namespaces || !b"bgstvw".contains(&first)) {
+            break;
+        }
+        idx += 1;
+    }
+    idx
+}
+
+expression!(get_id_len, reovim_get_id_len, (e, arg: *mut *const u8) -> i32, {
+    // SAFETY: `*arg` is a valid NUL-terminated C string per caller contract.
+    unsafe {
+        let start = *arg;
+        let bytes = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
+        let (len, next) = scan_id_len_bytes(bytes);
+        if len != 0 {
+            *arg = start.add(next);
+        }
+        len as i32
     }
 });
 expression!(get_literal_key, reovim_get_literal_key, (e, arg: *mut *mut u8, tv: *mut Value) -> i32, {
     // SAFETY: the literal key is copied before the input cursor advances.
     unsafe {
         let start = *arg; let mut p = start;
-        if !eval_isdictc(e, i32::from(*p as i8)) && *p != b'-' { return 0; }
-        while eval_isdictc(e, i32::from(*p as i8)) || *p == b'-' { p = p.add(1); }
+        if !is_dict_char(i32::from(*p as i8)) && *p != b'-' { return 0; }
+        while is_dict_char(i32::from(*p as i8)) || *p == b'-' { p = p.add(1); }
         (*tv).kind = STRING; (*tv).data.string = duplicate(start, p.offset_from(start) as usize);
         while matches!(*p, b' ' | b'\t') { p = p.add(1); } *arg = p; 1
     }
 });
 expression!(to_name_end, reovim_to_name_end, (e, arg: *const u8, namespaces: bool) -> *const u8, {
-    // SAFETY: original byte classifications admit only ASCII name bytes; MB_PTR_ADV is therefore one byte.
+    // SAFETY: `arg` is a valid NUL-terminated C string per caller contract.
     unsafe {
-        if !eval_isnamec1(e, i32::from(*arg as i8)) { return arg; }
-        let mut p = arg.add(1);
-        while *p != 0 && eval_isnamec(e, i32::from(*p as i8)) {
-            if *p == b':' && (p != arg.add(1) || !namespaces || !b"bgstvw".contains(&*arg)) { break; }
-            p = p.add(1);
-        }
-        p
+        let bytes = core::ffi::CStr::from_ptr(arg.cast()).to_bytes();
+        arg.add(scan_name_end_bytes(bytes, namespaces))
     }
 });
 expression!(eval_addblob, reovim_eval_addblob, (e, a: *mut Value, b: *mut Value) -> (), {
@@ -1806,3 +1903,131 @@ expr_entry!("tv_check_for_string_or_list_arg", entry_tv_check_for_string_or_list
 expr_entry!("tv_check_for_string_or_list_or_blob_arg", entry_tv_check_for_string_or_list_or_blob_arg, reovim_tv_check_for_string_or_list_or_blob_arg, (args: *const Value, idx: i32) -> i32);
 expr_entry!("tv_check_for_string_or_func_arg", entry_tv_check_for_string_or_func_arg, reovim_tv_check_for_string_or_func_arg, (args: *const Value, idx: i32) -> i32);
 expr_entry!("tv_check_for_list_or_blob_arg", entry_tv_check_for_list_or_blob_arg, reovim_tv_check_for_list_or_blob_arg, (args: *const Value, idx: i32) -> i32);
+
+#[cfg(test)]
+mod safe_helper_tests {
+    use super::evaluator::{
+        environment::{proftime_from_words, proftime_to_seconds, proftime_to_words},
+        is_valid_varname_bytes,
+        lifecycle::format_source_name_line_bytes,
+        parser::{
+            check_luafunc_name_bytes, classify_variable_bytes, eval_fname_script_bytes,
+            is_builtin_function_bytes, skip_luafunc_name_bytes,
+        },
+        registers::format_regtype_bytes,
+    };
+    use super::{
+        is_dict_char, is_name_char, is_name_start_char, scan_id_len_bytes, scan_name_end_bytes,
+        vim_num_divide, vim_num_modulus,
+    };
+
+    #[test]
+    fn char_classification_matches_vim_grammar() {
+        assert!(is_dict_char(i32::from(b'a')));
+        assert!(is_dict_char(i32::from(b'Z')));
+        assert!(is_dict_char(i32::from(b'0')));
+        assert!(is_dict_char(i32::from(b'_')));
+        assert!(!is_dict_char(i32::from(b':')));
+        assert!(!is_dict_char(i32::from(b'#')));
+        assert!(!is_dict_char(-1));
+
+        assert!(is_name_char(i32::from(b':')));
+        assert!(is_name_char(i32::from(b'#')));
+        assert!(!is_name_char(i32::from(b'-')));
+
+        assert!(is_name_start_char(i32::from(b'_')));
+        assert!(is_name_start_char(i32::from(b'A')));
+        assert!(!is_name_start_char(i32::from(b'0')));
+        assert!(!is_name_start_char(i32::from(b':')));
+    }
+
+    #[test]
+    fn vim_num_divide_and_modulus_edge_cases() {
+        assert_eq!(vim_num_divide(10, 3), 3);
+        assert_eq!(vim_num_divide(-10, 3), -3);
+        assert_eq!(vim_num_divide(0, 0), i64::MIN);
+        assert_eq!(vim_num_divide(5, 0), i64::MAX);
+        assert_eq!(vim_num_divide(-5, 0), -i64::MAX);
+        assert_eq!(vim_num_divide(i64::MIN, -1), i64::MAX);
+
+        assert_eq!(vim_num_modulus(10, 3), 1);
+        assert_eq!(vim_num_modulus(5, 0), 0);
+        assert_eq!(vim_num_modulus(i64::MIN, -1), 0);
+    }
+
+    #[test]
+    fn scan_id_len_and_name_end_handle_namespaces_and_whitespace() {
+        assert_eq!(scan_id_len_bytes(b"g:foo_bar  + 1"), (9, 11));
+        assert_eq!(scan_id_len_bytes(b"x:foo"), (1, 1));
+        assert_eq!(scan_id_len_bytes(b"foo:bar"), (3, 3));
+        assert_eq!(scan_id_len_bytes(b"auto#fn\t("), (7, 8));
+        assert_eq!(scan_id_len_bytes(b"+abc"), (0, 0));
+
+        assert_eq!(scan_name_end_bytes(b"g:foo_1+2", true), 7);
+        assert_eq!(scan_name_end_bytes(b"g:foo_1+2", false), 1);
+        assert_eq!(scan_name_end_bytes(b"a:foo", true), 1);
+        assert_eq!(scan_name_end_bytes(b"foo#bar:baz", true), 7);
+        assert_eq!(scan_name_end_bytes(b"123abc", true), 0);
+        assert_eq!(scan_name_end_bytes(b"", true), 0);
+    }
+
+    #[test]
+    fn parser_luafunc_builtin_varname_and_script_prefix_helpers() {
+        assert_eq!(skip_luafunc_name_bytes(b"vim.fn.foo-bar_1'("), 17);
+        assert_eq!(check_luafunc_name_bytes(b"vim.api.nvim_eval()", true), 17);
+        assert_eq!(check_luafunc_name_bytes(b"vim.api.nvim_eval", true), 0);
+        assert_eq!(check_luafunc_name_bytes(b"vim.api.nvim_eval", false), 17);
+        assert_eq!(check_luafunc_name_bytes(b"vim.api.nvim_eval!", false), 0);
+
+        assert!(is_builtin_function_bytes(b"strlen"));
+        assert!(!is_builtin_function_bytes(b"Strlen"));
+        assert!(!is_builtin_function_bytes(b"g:foo"));
+        assert!(!is_builtin_function_bytes(b"foo#bar"));
+        assert!(!is_builtin_function_bytes(b""));
+
+        assert!(is_valid_varname_bytes(b"foo_1#bar"));
+        assert!(is_valid_varname_bytes(b"_x"));
+        assert!(!is_valid_varname_bytes(b"1abc"));
+        assert!(!is_valid_varname_bytes(b"foo-bar"));
+
+        assert_eq!(classify_variable_bytes(b"lower"), 1);
+        assert_eq!(classify_variable_bytes(b"Mixed"), 2);
+        assert_eq!(classify_variable_bytes(b"UPPER_1"), 4);
+        assert_eq!(classify_variable_bytes(b""), 1);
+
+        assert_eq!(eval_fname_script_bytes(b"<SID>foo"), 5);
+        assert_eq!(eval_fname_script_bytes(b"<snr>12_foo"), 5);
+        assert_eq!(eval_fname_script_bytes(b"s:foo"), 2);
+        assert_eq!(eval_fname_script_bytes(b"g:foo"), 0);
+    }
+
+    #[test]
+    fn lifecycle_environment_and_register_formatters() {
+        let mut out = [0u8; 16];
+        let n = format_source_name_line_bytes(Some(b"init.vim"), 42, &mut out);
+        assert_eq!(&out[..n], b"init.vim:42");
+        assert_eq!(out[n], 0);
+
+        let n = format_source_name_line_bytes(None, 7, &mut out);
+        assert_eq!(&out[..n], b"?");
+        assert_eq!(out[n], 0);
+
+        let mut small = [0u8; 6];
+        let n = format_source_name_line_bytes(Some(b"init.vim"), 123, &mut small);
+        assert_eq!(&small[..n], b"init.");
+        assert_eq!(small[n], 0);
+
+        let t = proftime_from_words(0x0102_0304, -5);
+        assert_eq!(proftime_to_words(t), (0x0102_0304, -5));
+        assert!((proftime_to_seconds(1_500_000_000) - 1.5).abs() < 1e-12);
+
+        let mut rbuf = [0u8; 67];
+        assert_eq!(format_regtype_bytes(0, 0, &mut rbuf), Some(1));
+        assert_eq!(&rbuf[..1], b"v");
+        assert_eq!(format_regtype_bytes(1, 0, &mut rbuf), Some(1));
+        assert_eq!(&rbuf[..1], b"V");
+        assert_eq!(format_regtype_bytes(2, 9, &mut rbuf), Some(3));
+        assert_eq!(&rbuf[..3], b"\x1610");
+        assert_eq!(format_regtype_bytes(-1, 0, &mut rbuf), None);
+    }
+}

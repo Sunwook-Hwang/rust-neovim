@@ -406,9 +406,7 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_sourcing(eap: *const c_void) ->
     unsafe { sourcing_a_script(eap.cast_mut().cast()) != 0 }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_aborting() -> bool {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_ex_aborting() }
-}
+pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as reovim_evaluator_aborting;
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_lua_callback(ref_id: i32) -> bool {
     unsafe {
@@ -428,21 +426,10 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_lua_callback(ref_id: i32) -> bo
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_lua_table(arg: *const Value) -> bool {
-    unsafe { crate::upcalls::reovim_lua_is_table(arg) }
-}
-
-pub(crate) unsafe extern "C" fn reovim_evaluator_lua_register_table(arg: *const Value) -> *mut u8 {
-    unsafe { crate::upcalls::reovim_lua_table_callable(arg) }
-}
-
-pub(crate) unsafe extern "C" fn reovim_evaluator_lua_exists(name: *const u8) -> bool {
-    unsafe { crate::upcalls::reovim_lua_func_exists(name) }
-}
-
-pub(crate) unsafe extern "C" fn reovim_evaluator_command_exists(name: *const u8) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exists(name) }
-}
+pub(crate) use crate::upcalls::reovim_lua_func_exists as reovim_evaluator_lua_exists;
+pub(crate) use crate::upcalls::reovim_lua_is_table as reovim_evaluator_lua_table;
+pub(crate) use crate::upcalls::reovim_lua_table_callable as reovim_evaluator_lua_register_table;
+pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_exists as reovim_evaluator_command_exists;
 
 pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
     text: *const u8,
@@ -462,23 +449,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_evaluator_lua_eval(
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_json_decode(
-    buf: *const u8,
-    buf_len: usize,
-    rettv: *mut Value,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::decode::json::reovim_json_decode(buf, buf_len, rettv) }
-}
-
-pub(crate) unsafe extern "C" fn reovim_evaluator_unpack_value(
-    buf: *mut *const u8,
-    len: *mut usize,
-    rettv: *mut Value,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::value::decode::msgpack::reovim_mpack_unpack(buf, len, rettv) }
-}
+pub(crate) use crate::value::decode::json::reovim_json_decode as reovim_evaluator_json_decode;
+pub(crate) use crate::value::decode::msgpack::reovim_mpack_unpack as reovim_evaluator_unpack_value;
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_parse_value(
     parser: *mut MpackParser,
@@ -493,33 +465,15 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_parser_error_free(parser: *mut 
     unsafe { crate::value::decode::msgpack::reovim_mpack_error_free(parser.cast()) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_function_completion(
-    xp: *mut c_void,
-    idx: i32,
-) -> *mut u8 {
-    unsafe { get_function_name(xp, idx) }
-}
+pub(crate) use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name as reovim_evaluator_function_completion;
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_command_lock(eap: *const c_void) -> bool {
     unsafe { *eap.cast::<u8>().add(64).cast::<i32>() == CMD_LOCKVAR }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_item_lock(
-    tv: *mut Value,
-    deep: i32,
-    lock: bool,
-    check_refcount: bool,
-) {
-    unsafe { crate::value::typval_retired::entry_tv_item_lock(tv, deep, lock, check_refcount) }
-}
-
-pub(crate) unsafe extern "C" fn reovim_evaluator_option_tty(name: *const u8) -> bool {
-    unsafe { is_tty_option(name) }
-}
-
-pub(crate) unsafe extern "C" fn reovim_evaluator_option_type(opt_idx: i32, typ: i32) -> bool {
-    unsafe { option_has_type(opt_idx, typ) }
-}
+pub(crate) use crate::options::option_retired::c_is_tty_option as reovim_evaluator_option_tty;
+pub(crate) use crate::options::option_retired::c_option_has_type as reovim_evaluator_option_type;
+pub(crate) use crate::value::typval_retired::entry_tv_item_lock as reovim_evaluator_item_lock;
 
 pub(crate) unsafe extern "C" fn reovim_evaluator_option_func(opt_idx: i32) -> bool {
     unsafe { (*get_option(opt_idx).cast::<u8>().add(16).cast::<u32>() & OPT_FLAG_FUNC) != 0 }
@@ -532,13 +486,8 @@ pub(crate) unsafe extern "C" fn reovim_evaluator_value_buffer(
     unsafe { tv_get_buf(tv.cast_mut(), i32::from(curtab_only)) }
 }
 
-pub(crate) unsafe extern "C" fn reovim_evaluator_expand_env(s: *const u8) -> *mut u8 {
-    unsafe { crate::environment::expand::expand_env_save(s) }
-}
-
-pub(crate) unsafe extern "C" fn reovim_evaluator_search_direction(cdir: i32) {
-    unsafe { crate::search::patterns::retired::entry_set_search_direction(cdir) }
-}
+pub(crate) use crate::environment::expand::expand_env_save as reovim_evaluator_expand_env;
+pub(crate) use crate::search::patterns::retired::entry_set_search_direction as reovim_evaluator_search_direction;
 
 pub(super) unsafe extern "C" fn reovim_vars_store_script(id: i32, script: *mut ScriptVars) {
     unsafe {

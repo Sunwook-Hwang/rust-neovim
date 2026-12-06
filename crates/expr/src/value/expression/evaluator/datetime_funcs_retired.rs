@@ -19,27 +19,10 @@ pub unsafe extern "C" fn reovim_datetime_now() -> i64 {
 pub unsafe extern "C" fn reovim_datetime_local(value: i64, storage: *mut c_void) -> *mut c_void {
     unsafe { os_localtime_r(&value, storage) }
 }
-/// `strftime(buf, size, fmt, tm)`.
-pub unsafe extern "C" fn reovim_datetime_format(
-    buf: *mut u8,
-    size: usize,
-    fmt: *const u8,
-    tm: *const c_void,
-) -> usize {
-    unsafe { strftime(buf, size, fmt, tm) }
-}
-/// `os_strptime(text, fmt, tm)`.
-pub unsafe extern "C" fn reovim_datetime_parse(
-    text: *const u8,
-    fmt: *const u8,
-    tm: *mut c_void,
-) -> *mut u8 {
-    unsafe { os_strptime(text, fmt, tm) }
-}
-/// `mktime(tm)`.
-pub unsafe extern "C" fn reovim_datetime_epoch(tm: *mut c_void) -> i64 {
-    unsafe { mktime(tm) }
-}
+pub use crate::ffi::libc_ext::{
+    mktime as reovim_datetime_epoch, strftime as reovim_datetime_format,
+};
+pub use crate::os_time::entry_os_strptime as reovim_datetime_parse;
 
 /// `"strftime({format}[, {time}])"` function.
 ///

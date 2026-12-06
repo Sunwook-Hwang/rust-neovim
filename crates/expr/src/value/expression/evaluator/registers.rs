@@ -46,11 +46,53 @@ register!(get_yank_type,reovim_get_yank_type,(cursor:*mut *mut u8,kind:*mut i32,
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut p=*cursor;match *p{b'v'|b'c'=>*kind=MOTIONS[0],b'V'|b'l'=>*kind=MOTIONS[1],b'b'|22=>{*kind=MOTIONS[2];if (*p.add(1)).is_ascii_digit(){p=p.add(1);*width=text::reovim_getdigits_int(&mut p,false,0)-1;p=p.sub(1);}},_=>return 0};*cursor=p;1}
 });
+/// Pure Safe Rust formatter for `getreginfo().regtype` (`"v"`, `"V"`, or `"\x16<width+1>"`).
+/// Returns `None` for invalid/uninitialized register kind (`-1`).
+pub fn format_regtype_bytes(kind: i32, width: i32, out: &mut [u8; 67]) -> Option<usize> {
+    out[0] = 0;
+    if kind == MOTIONS[1] {
+        out[0] = b'V';
+        out[1] = 0;
+        Some(1)
+    } else if kind == MOTIONS[0] {
+        out[0] = b'v';
+        out[1] = 0;
+        Some(1)
+    } else if kind == MOTIONS[2] {
+        out[0] = 22;
+        let number = width.wrapping_add(1);
+        let mut digits = [0u8; 11];
+        let mut end = digits.len();
+        let mut magnitude = number.unsigned_abs();
+        loop {
+            end -= 1;
+            digits[end] = b'0' + (magnitude % 10) as u8;
+            magnitude /= 10;
+            if magnitude == 0 {
+                break;
+            }
+        }
+        if number < 0 {
+            end -= 1;
+            digits[end] = b'-';
+        }
+        let len = digits.len() - end;
+        out[1..1 + len].copy_from_slice(&digits[end..]);
+        out[1 + len] = 0;
+        Some(1 + len)
+    } else if kind == MOTIONS[3] {
+        None
+    } else {
+        Some(0)
+    }
+}
+
 register!(f_getreginfo,reovim_f_getreginfo,(args:*mut Value,ret:*mut Value)->(),{
  // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
  unsafe{let mut name=getreg_get_regname(args);if name==0{return;}
 if name==i32::from(b'@'){name=i32::from(b'"');}crate::value::reovim_tv_dict_alloc_ret(ret);let dict=(*ret).data.dict;let list=funcs_retired::native::get_reg_contents(name,FLAGS[0]|FLAGS[1]).cast::<List>();if list.is_null(){return;}crate::value::reovim_tv_dict_add_list(dict,c"regcontents".as_ptr().cast(),11,list);
-  let mut buf=[0u8;67];let mut width=0;let kind=funcs_retired::native::get_reg_type(name,&mut width);if kind==MOTIONS[1]{buf[0]=b'V';}else if kind==MOTIONS[0]{buf[0]=b'v';}else if kind==MOTIONS[2]{buf[0]=22;let number=width.wrapping_add(1);let mut digits=[0u8;11];let mut end=digits.len();let mut magnitude=number.unsigned_abs();loop{end-=1;digits[end]=b'0'+(magnitude%10) as u8;magnitude/=10;if magnitude==0{break;}}if number<0{end-=1;digits[end]=b'-';}buf[1..1+digits.len()-end].copy_from_slice(&digits[end..]);}else if kind==MOTIONS[3]{std::process::abort();}
+  let mut buf=[0u8;67];let mut width=0;let kind=funcs_retired::native::get_reg_type(name,&mut width);
+  if format_regtype_bytes(kind,width,&mut buf).is_none(){std::process::abort();}
   crate::value::reovim_tv_dict_add_str_len(dict,c"regtype".as_ptr().cast(),7,buf.as_ptr(),-1);buf[0]=registers_funcs_retired::reovim_register_unnamed_name() as u8;buf[1]=0;if name==i32::from(b'"'){crate::value::reovim_tv_dict_add_str_len(dict,c"points_to".as_ptr().cast(),9,buf.as_ptr(),-1);}else{crate::value::reovim_tv_dict_add_bool(dict,c"isunnamed".as_ptr().cast(),9,i32::from(name==i32::from(buf[0])));}
  }
 });

@@ -50,7 +50,7 @@ unsafe fn tv_op_list(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *
         1
     }
 }
-unsafe fn tv_op_number(e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *const u8) -> i32 {
+unsafe fn tv_op_number(_e: &ExpressionFrame, a: *mut Value, b: *const Value, op: *const u8) -> i32 {
     unsafe {
         let mut error = false;
         let mut n = value_number(a, &mut error);
@@ -75,8 +75,8 @@ unsafe fn tv_op_number(e: &ExpressionFrame, a: *mut Value, b: *const Value, op: 
                 b'+' => n = n.wrapping_add(value_number(b, &mut error)),
                 b'-' => n = n.wrapping_sub(value_number(b, &mut error)),
                 b'*' => n = n.wrapping_mul(value_number(b, &mut error)),
-                b'/' => n = num_divide(e, n, value_number(b, &mut error)),
-                b'%' => n = num_modulus(e, n, value_number(b, &mut error)),
+                b'/' => n = vim_num_divide(n, value_number(b, &mut error)),
+                b'%' => n = vim_num_modulus(n, value_number(b, &mut error)),
                 _ => {}
             }
             clear_value(a);

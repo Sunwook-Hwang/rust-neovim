@@ -32,11 +32,7 @@ pub(super) fn search_wrapscan() -> *mut i32 {
     (&raw mut p_ws).cast()
 }
 
-/// # Safety
-/// As the C function: `xp` is the live completion context.
-pub unsafe extern "C" fn get_function_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { super::reovim_remaining_function_name(xp, idx) }
-}
+pub use super::reovim_remaining_function_name as get_function_name;
 
 /// `"expand({expr} [, {nosuf} [, {list}]])"` function.
 ///

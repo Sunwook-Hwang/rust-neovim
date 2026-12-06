@@ -290,14 +290,18 @@ pub mod native {
     #[inline]
     pub(crate) unsafe fn do_cmdline(
         cmdline: *mut u8,
-        fgetline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
+        fgetline: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8,
         cookie: *mut c_void,
         flags: i32,
     ) -> i32 {
+        // SAFETY: Caller supplies a valid command string and `fgetline` callback matching `do_cmdline`.
         unsafe {
-            let f: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8 =
-                core::mem::transmute(fgetline);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(cmdline, Some(f), cookie, flags)
+            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline(
+                cmdline,
+                Some(fgetline),
+                cookie,
+                flags,
+            )
         }
     }
     #[inline]
@@ -578,24 +582,16 @@ pub mod native {
     pub(crate) unsafe extern "C" fn win_id2wp_tp(a0: i32, a1: *mut *mut c_void) -> *mut u8 {
         unsafe { crate::value::window::eval_retired::win_id2wp_tp(a0, a1).cast() }
     }
-    pub(crate) unsafe extern "C" fn get_syntax_info(a0: *mut i32) -> i32 {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_info(a0) }
-    }
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_info as get_syntax_info;
     pub(crate) unsafe extern "C" fn loop_on_put(a0: *mut c_void, a1: *mut c_void) {
         unsafe { crate::event::loop_state::entry_loop_on_put(a0.cast(), a1) }
     }
-    pub(crate) unsafe extern "C" fn loop_poll_events(a0: *mut c_void, a1: i64) -> bool {
-        unsafe { crate::event::loop_state::entry_loop_poll_events(a0, a1) }
-    }
-    pub(crate) unsafe extern "C" fn proc_stop(a0: *mut c_void) {
-        unsafe { crate::event::proc::entry_proc_stop(a0) }
-    }
+    pub(crate) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
+    pub(crate) use crate::event::proc::entry_proc_stop as proc_stop;
     pub(crate) unsafe extern "C" fn proc_wait(a0: *mut c_void, a1: i32, a2: *mut c_void) -> i32 {
         unsafe { crate::event::proc::entry_proc_wait(a0, a1, a2.cast()) }
     }
-    pub(crate) unsafe extern "C" fn server_address_list(a0: *mut usize) -> *mut *mut u8 {
-        unsafe { crate::event::server::entry_server_address_list(a0) }
-    }
+    pub(crate) use crate::event::server::entry_server_address_list as server_address_list;
     pub(crate) unsafe extern "C" fn syn_get_id(
         a0: *mut u8,
         a1: i32,
@@ -607,15 +603,9 @@ pub mod native {
         // SAFETY: caller upholds `syn_get_id` window/position pointer preconditions.
         unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_id(a0.cast(), a1, a2, a3, a4, a5) }
     }
-    pub(crate) unsafe extern "C" fn syn_get_stack_item(a0: i32) -> i32 {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_stack_item(a0) }
-    }
-    pub(crate) unsafe extern "C" fn syn_get_sub_char() -> i32 {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_sub_char() }
-    }
-    pub(crate) unsafe extern "C" fn syntax_present(a0: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present(a0) }
-    }
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_stack_item as syn_get_stack_item;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_get_sub_char as syn_get_sub_char;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_present as syntax_present;
     pub(crate) unsafe extern "C" fn find_decl(
         a0: *mut u8,
         a1: usize,
@@ -627,9 +617,7 @@ pub mod native {
             crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_decl(a0.cast(), a1, a2, a3, a4)
         }
     }
-    pub(crate) unsafe extern "C" fn profile_msg(a0: u64) -> *const u8 {
-        unsafe { crate::profile_retired::profile_msg(a0) }
-    }
+    pub(crate) use crate::profile_retired::profile_msg;
     pub(crate) unsafe extern "C" fn terminal_buf(a0: *const u8) -> i32 {
         unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_buf(a0.cast_mut().cast()) }
     }
@@ -768,15 +756,7 @@ pub(crate) unsafe fn semsg_multiline(
     }
 }
 
-/// `get_list_line()`: the `getline` callback `execute()` runs a List through.
-pub(crate) unsafe extern "C" fn get_list_line(
-    c: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    concat: bool,
-) -> *mut u8 {
-    unsafe { reovim_get_list_line(c, cookie, indent, concat) }
-}
+pub(crate) use super::reovim_get_list_line as get_list_line;
 
 // Exported entry points (funcs.c's non-static functions).
 
@@ -802,36 +782,10 @@ pub unsafe extern "C" fn check_internal_func(fdef: *const Def, argcount: i32) ->
     unsafe { reovim_check_internal_func(fdef.cast(), argcount) }
 }
 
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn call_internal_func(
-    fname: *const u8,
-    argcount: i32,
-    argvars: *mut Value,
-    rettv: *mut Value,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_call_internal_func(fname, argcount, argvars, rettv) }
-}
-
-/// # Safety
-/// As the C function.
-pub unsafe extern "C-unwind" fn call_internal_method(
-    fname: *const u8,
-    argcount: i32,
-    argvars: *mut Value,
-    rettv: *mut Value,
-    basetv: *mut Value,
-) -> i32 {
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { reovim_call_internal_method(fname, argcount, argvars, rettv, basetv) }
-}
-
-/// # Safety
-/// As the C function: `xp` is the live completion context.
-pub unsafe extern "C" fn get_expr_name(xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_expr_name(xp, idx) }
-}
+pub use super::{
+    reovim_call_internal_func as call_internal_func,
+    reovim_call_internal_method as call_internal_method, reovim_get_expr_name as get_expr_name,
+};
 
 /// `float_op_wrapper()`: the table entry of every `float_func` builtin.
 ///
