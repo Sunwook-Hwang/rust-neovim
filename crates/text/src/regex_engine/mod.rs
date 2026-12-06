@@ -4157,6 +4157,28 @@ pub fn previous_substitution_revision() -> u64 {
     PREVIOUS_SUBSTITUTION_REVISION.load(Ordering::Relaxed)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum RegexEngineDirective {
+    None,
+    Select { engine: i32, advance: usize },
+    Invalid,
+}
+
+/// Parses a leading `\%#=N` regex engine selector directive (`0`, `1`, or `2`).
+#[inline]
+fn parse_regex_engine_directive(expr: &[u8]) -> RegexEngineDirective {
+    if !expr.starts_with(b"\\%#=") {
+        return RegexEngineDirective::None;
+    }
+    match expr.get(4).copied() {
+        Some(b @ b'0'..=b'2') => RegexEngineDirective::Select {
+            engine: i32::from(b - b'0'),
+            advance: 5,
+        },
+        _ => RegexEngineDirective::Invalid,
+    }
+}
+
 unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
     // SAFETY: Caller upholds the regex engine pointer and lifetime invariants.
     unsafe {
@@ -4198,12 +4220,20 @@ unsafe fn vim_regcomp(expr_arg: *const u8, flags: i32) -> *mut Prog {
             }
         }
         *compiler_engine() = opt_engine;
-        if compare_bytes(expr, c"\\%#=".as_ptr().cast(), 4) == 0 {
-            let engine = i32::from(*expr.add(4)) - 48;
-            if (0..=2).contains(&engine) {
+        let expr_bytes = if can_cache {
+            pat_bytes
+        } else if expr.is_null() {
+            &[][..]
+        } else {
+            core::slice::from_raw_parts(expr, garray::string_len(expr))
+        };
+        match parse_regex_engine_directive(expr_bytes) {
+            RegexEngineDirective::None => {}
+            RegexEngineDirective::Select { engine, advance } => {
                 *compiler_engine() = engine;
-                expr = expr.add(5);
-            } else {
+                expr = expr.add(advance);
+            }
+            RegexEngineDirective::Invalid => {
                 message(c"E864: \\%#= can only be followed by 0, 1, or 2. The automatic engine will be used ".as_ptr().cast());
                 *compiler_engine() = 0;
             }
@@ -5087,6 +5117,12 @@ pub unsafe extern "C" fn reovim_regex_is_file(c: i32) -> bool {
     // SAFETY: pure character-table classification via L3 upcall.
     unsafe { regex_is_file(c) }
 }
+/// Pure Safe Rust lookup for whether a byte (`0..=255`) is set in a 256-bit `chartab`.
+#[inline]
+const fn is_byte_in_chartab(byte: u8, chartab_words: &[u64; 4]) -> bool {
+    (chartab_words[(byte >> 6) as usize] & (1u64 << (byte & 63))) != 0
+}
+
 unsafe fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
     // SAFETY: `buf` is a live buffer with chartab at offset 5592.
     unsafe {
@@ -5094,8 +5130,8 @@ unsafe fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool {
             return false;
         }
         if c < 0x100 {
-            let chartab = buf.cast::<u8>().add(5592).cast::<u64>();
-            return (*chartab.add((c as usize) >> 6) & (1u64 << (c & 63))) != 0;
+            let words = &*buf.cast::<u8>().add(5592).cast::<[u64; 4]>();
+            return is_byte_in_chartab(c as u8, words);
         }
         let Some(ch) = char::from_u32(c as u32) else {
             return false;
@@ -5691,5 +5727,47 @@ mod posix_char_class_tests {
         assert_eq!(super::classify_ascii_regex_class(b'a', &chartab), 2);
         assert_eq!(super::classify_ascii_regex_class(b'_', &chartab), 2);
         assert_eq!(super::classify_ascii_regex_class(b'-', &chartab), 1);
+    }
+
+    #[test]
+    fn parse_regex_engine_directive_and_chartab_lookup() {
+        assert_eq!(
+            super::parse_regex_engine_directive(b"abc"),
+            super::RegexEngineDirective::None
+        );
+        assert_eq!(
+            super::parse_regex_engine_directive(b"\\%#=0foo"),
+            super::RegexEngineDirective::Select {
+                engine: 0,
+                advance: 5
+            }
+        );
+        assert_eq!(
+            super::parse_regex_engine_directive(b"\\%#=1foo"),
+            super::RegexEngineDirective::Select {
+                engine: 1,
+                advance: 5
+            }
+        );
+        assert_eq!(
+            super::parse_regex_engine_directive(b"\\%#=2foo"),
+            super::RegexEngineDirective::Select {
+                engine: 2,
+                advance: 5
+            }
+        );
+        assert_eq!(
+            super::parse_regex_engine_directive(b"\\%#=3foo"),
+            super::RegexEngineDirective::Invalid
+        );
+        assert_eq!(
+            super::parse_regex_engine_directive(b"\\%#="),
+            super::RegexEngineDirective::Invalid
+        );
+
+        let mut words = [0u64; 4];
+        words[(0xe9u8 >> 6) as usize] |= 1u64 << (0xe9u8 & 63);
+        assert!(super::is_byte_in_chartab(0xe9, &words));
+        assert!(!super::is_byte_in_chartab(0xe8, &words));
     }
 }
