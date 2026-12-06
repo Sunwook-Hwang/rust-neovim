@@ -10,14 +10,11 @@ use crate::{
     upcalls::{
         reovim_upcall_l3_autocmd_spellfilemissing as autocmd_spellfilemissing,
         reovim_upcall_l3_bufref_and_win_valid as bufref_and_win_valid,
-        reovim_upcall_l3_bufref_init as bufref_init,
-        reovim_upcall_l3_copy_option_part as copy_option_part,
-        reovim_upcall_l3_curwin_ptr as curwin_ptr,
+        reovim_upcall_l3_bufref_init as bufref_init, reovim_upcall_l3_curwin_ptr as curwin_ptr,
         reovim_upcall_l3_do_cmdline_cmd as do_cmdline_cmd,
         reovim_upcall_l3_do_in_runtimepath as do_in_runtimepath,
         reovim_upcall_l3_expand_env as expand_env, reovim_upcall_l3_firstwin_ptr as firstwin_ptr,
-        reovim_upcall_l3_fnamecmp as fnamecmp, reovim_upcall_l3_path_tail as path_tail,
-        reovim_upcall_l3_redraw_later as redraw_later,
+        reovim_upcall_l3_fnamecmp as fnamecmp, reovim_upcall_l3_redraw_later as redraw_later,
         reovim_upcall_l3_regex_free_program as regex_free_program,
         reovim_upcall_l3_smsg_s as smsg_s, reovim_upcall_l3_smsg_sss as smsg_sss,
         reovim_upcall_l3_starting_val as starting_val, reovim_upcall_l3_vim_regcomp as vim_regcomp,
@@ -28,6 +25,8 @@ use core::{
     mem, ptr,
 };
 use reovim_base::SyncCell;
+use reovim_base::paths::path_tail_cstr as path_tail;
+use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::{
     allocation::{self, xfree, xmalloc},
     garray::{self, GArray},

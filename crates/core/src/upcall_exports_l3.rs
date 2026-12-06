@@ -185,31 +185,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_emsg(s: *const u8) {
 }
 
 /// # Safety
-/// Forwards `options::reovim_valid_name` for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_valid_name")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_valid_name(
-    val: *const u8,
-    list: *const u8,
-) -> bool {
-    // SAFETY: caller guarantees NUL-terminated `val` and `list`.
-    unsafe { crate::options::reovim_valid_name(val, list) }
-}
-
-/// # Safety
-/// Forwards `options::reovim_copy_option_part` for `reovim-text::spell_characters`.
-#[unsafe(export_name = "reovim_upcall_l3_copy_option_part")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_copy_option_part(
-    option: *mut *mut u8,
-    buf: *mut u8,
-    maxlen: usize,
-    sep_chars: *mut u8,
-) -> usize {
-    // SAFETY: caller guarantees valid option pointer, output buffer of `maxlen` bytes, and `sep_chars`.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::options::reovim_copy_option_part(option, buf, maxlen, sep_chars) }
-}
-
-/// # Safety
 /// Forwards `reovim_os_fopen` for `reovim-text::spell_write`.
 #[unsafe(export_name = "reovim_upcall_l3_os_fopen")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_os_fopen(
@@ -602,14 +577,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_semsg_ss(
 }
 
 /// # Safety
-/// Forwards `paths::path_tail` for `reovim-text::spell_file_read`.
-#[unsafe(export_name = "reovim_upcall_l3_path_tail")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_path_tail(fname: *const u8) -> *mut u8 {
-    // SAFETY: caller guarantees NUL-terminated `fname`.
-    unsafe { crate::paths::path_tail(fname.cast_mut()) }
-}
-
-/// # Safety
 /// Forwards `runtime::reovim_estack_push` for `reovim-text::spell_file_read`.
 #[unsafe(export_name = "reovim_upcall_l3_estack_push")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_estack_push(kind: i32, name: *mut u8, line: i32) {
@@ -881,14 +848,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l3_tempname() -> *mut u8 {
 pub unsafe extern "C-unwind" fn reovim_upcall_l3_directory_exists(path: *const u8) -> bool {
     // SAFETY: caller guarantees NUL-terminated `path`.
     unsafe { crate::paths::native::directory_exists(path.cast_mut()) }
-}
-
-/// # Safety
-/// Forwards `paths::path_tail_with_sep` for `reovim-text::spell_wordlist`.
-#[unsafe(export_name = "reovim_upcall_l3_path_tail_with_sep")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_path_tail_with_sep(fname: *mut u8) -> *mut u8 {
-    // SAFETY: caller guarantees NUL-terminated `fname`.
-    unsafe { crate::paths::path_tail_with_sep(fname) }
 }
 
 /// # Safety

@@ -354,6 +354,26 @@ pub unsafe fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *
             .cast_mut()
     }
 }
+unsafe extern "C" fn ascii_alpha_c(c: i32) -> i32 {
+    i32::from((c as u8).is_ascii_alphabetic() && (0..=127).contains(&c))
+}
+
+const HOST_PATH_FLAGS: u32 = if cfg!(windows) { 1 } else { 0 };
+
+/// # Safety
+/// `p` is null or a valid NUL-terminated path buffer.
+pub unsafe fn path_tail_cstr(p: *const u8) -> *mut u8 {
+    // SAFETY: Caller guarantees `p` is null or NUL-terminated.
+    unsafe { reovim_path_tail(p, HOST_PATH_FLAGS, ascii_alpha_c) }
+}
+
+/// # Safety
+/// `p` is non-null and a valid NUL-terminated path buffer.
+pub unsafe fn path_tail_with_sep_cstr(p: *mut u8) -> *mut u8 {
+    // SAFETY: Caller guarantees `p` is non-null and NUL-terminated.
+    unsafe { reovim_path_tail_sep(p, HOST_PATH_FLAGS, ascii_alpha_c) }
+}
+
 /// # Safety
 /// p is null or terminated; alpha has the same host predicate contract.
 pub unsafe fn reovim_path_tail(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {

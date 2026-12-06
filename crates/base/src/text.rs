@@ -1133,6 +1133,90 @@ pub unsafe fn striequal(left: *const u8, right: *const u8) -> bool {
     unsafe { reovim_text_ascii_compare(left, right, usize::MAX) == 0 }
 }
 
+/// Returns `true` if every byte in `value` is ASCII alphanumeric or present in `allowed`.
+#[inline]
+pub fn is_valid_option_name(value: &[u8], allowed: &[u8]) -> bool {
+    value
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || allowed.contains(b))
+}
+
+/// Copies one option part from `input` into `out` (NUL-terminated), stopping at any byte in
+/// `separators` (with `\`-escaped separators unescaped). Returns `(written_len, consumed_len)`.
+pub fn copy_option_part_bytes(input: &[u8], separators: &[u8], out: &mut [u8]) -> (usize, usize) {
+    if out.is_empty() {
+        return (0, 0);
+    }
+    let max = out.len() - 1;
+    let mut len = 0;
+    let mut pos = 0;
+    if input.first() == Some(&b'.') {
+        if len < max {
+            out[len] = b'.';
+            len += 1;
+        }
+        pos += 1;
+    }
+    while pos < input.len() && !separators.contains(&input[pos]) {
+        if input[pos] == b'\\' && pos + 1 < input.len() && separators.contains(&input[pos + 1]) {
+            pos += 1;
+        }
+        if len < max {
+            out[len] = input[pos];
+            len += 1;
+        }
+        pos += 1;
+    }
+    out[len] = 0;
+    if pos < input.len() && input[pos] != b',' {
+        pos += 1;
+    }
+    (len, pos)
+}
+
+/// Returns the byte offset past an optional leading `','` and any following ASCII spaces.
+#[inline]
+pub fn skip_to_option_part_offset(input: &[u8]) -> usize {
+    let mut pos = usize::from(input.first() == Some(&b','));
+    while pos < input.len() && input[pos] == b' ' {
+        pos += 1;
+    }
+    pos
+}
+
+/// # Safety
+/// `val` and `list` must be valid NUL-terminated C strings.
+pub unsafe fn valid_name_cstr(val: *const u8, list: *const u8) -> bool {
+    // SAFETY: Caller guarantees valid NUL-terminated C strings.
+    unsafe {
+        let v = core::ffi::CStr::from_ptr(val.cast()).to_bytes();
+        let l = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
+        is_valid_option_name(v, l)
+    }
+}
+
+/// # Safety
+/// `*option` and `separators` must be valid NUL-terminated C strings and `buffer[..capacity]` writable.
+pub unsafe fn copy_option_part_cstr(
+    option: *mut *mut u8,
+    buffer: *mut u8,
+    capacity: usize,
+    separators: *mut u8,
+) -> usize {
+    // SAFETY: Caller guarantees valid NUL-terminated strings and writable output buffer.
+    unsafe {
+        let value = *option;
+        let input = core::ffi::CStr::from_ptr(value.cast()).to_bytes();
+        let sep = core::ffi::CStr::from_ptr(separators.cast()).to_bytes();
+        let out = core::slice::from_raw_parts_mut(buffer, capacity);
+        let (length, consumed) = copy_option_part_bytes(input, sep, out);
+        let tail = value.add(consumed);
+        let skip = skip_to_option_part_offset(&input[consumed..]);
+        *option = tail.add(skip);
+        length
+    }
+}
+
 #[cfg(test)]
 mod striequal_tests {
     use super::*;
@@ -1197,5 +1281,13 @@ mod striequal_tests {
         );
         assert_eq!(clamp_signed_nr(u64::MAX, true), (i64::MIN, u64::MAX, true));
         assert_eq!(clamp_signed_nr(42, true), (-42, 42, false));
+
+        assert!(is_valid_option_name(b"en_us-1", b"_-"));
+        assert!(!is_valid_option_name(b"en/us", b"_-"));
+        let mut opt_out = [0xAAu8; 16];
+        let (olen, ocons) = copy_option_part_bytes(b"foo\\,bar,baz", b",", &mut opt_out);
+        assert_eq!((olen, ocons), (7, 8));
+        assert_eq!(&opt_out[..8], b"foo,bar\0");
+        assert_eq!(skip_to_option_part_offset(b",  foo"), 3);
     }
 }

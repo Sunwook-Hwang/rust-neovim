@@ -20,12 +20,13 @@ use crate::spell_write::{self as write, OFF_SI_ADD, OFF_SI_MEMTOT, OFF_SI_SUGTIM
 use crate::upcalls::{
     reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_os_isdir as os_isdir, reovim_upcall_l3_os_path_exists as os_path_exists,
-    reovim_upcall_l3_path_tail as path_tail, reovim_upcall_l3_semsg_str as semsg_str,
-    reovim_upcall_l3_semsg_u as semsg_u, reovim_upcall_l3_smsg_bytes as smsg_bytes_raw,
+    reovim_upcall_l3_semsg_str as semsg_str, reovim_upcall_l3_semsg_u as semsg_u,
+    reovim_upcall_l3_smsg_bytes as smsg_bytes_raw,
     reovim_upcall_l3_spell_builder_conv_none as reovim_spell_builder_conv_none,
     reovim_upcall_l3_spell_builder_conv_reset as reovim_spell_builder_conv_reset,
 };
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
+use reovim_base::paths::path_tail_cstr as path_tail;
 use reovim_base::{garray, hashtab};
 
 const SPELLINFO_SIZE: usize = 736;

@@ -10,7 +10,6 @@ use crate::spell_suggest_sound::{self as suggest_sound, LangP, sps_flags};
 use crate::spell_suggest_walk::{self as suggest_walk, spell_suggest_timeout};
 use crate::spell_sugload as sugload;
 use crate::upcalls::{
-    reovim_upcall_l3_copy_option_part as copy_option_part,
     reovim_upcall_l3_curbuf_ptr as curbuf_ptr, reovim_upcall_l3_curwin_ptr as curwin_ptr,
     reovim_upcall_l3_got_int_ptr as got_int_ptr,
     reovim_upcall_l3_line_breakcheck as line_breakcheck,
@@ -24,6 +23,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
 use reovim_base::SyncCell;
 use reovim_base::allocation;
+use reovim_base::text::copy_option_part_cstr as copy_option_part;
 use reovim_base::{
     garray::{self, GArray},
     hashtab,

@@ -3,12 +3,9 @@
 //! All functions in this module operate exclusively on Rust byte slices with zero `unsafe`.
 
 /// Returns `true` if every byte in `value` is ASCII alphanumeric or present in `allowed`.
-#[inline]
-pub(super) fn is_valid_option_name(value: &[u8], allowed: &[u8]) -> bool {
-    value
-        .iter()
-        .all(|b| b.is_ascii_alphanumeric() || allowed.contains(b))
-}
+pub(super) use reovim_base::text::{
+    copy_option_part_bytes, is_valid_option_name, skip_to_option_part_offset,
+};
 
 /// Returns the first byte in `value` that is not present in `allowed`, or `None` if all are valid.
 #[inline]
@@ -310,50 +307,6 @@ pub(super) fn format_event_name_into(out: &mut [u8], subtract: bool, name: &[u8]
 /// Copies one separator-delimited option part from `input` into `out` (NUL-terminated),
 /// handling leading `'.'` and backslash-escaped separators. Returns `(written_len, consumed_len)`
 /// where `consumed_len` advances past a non-comma terminator byte matching `copy_option_part`.
-pub(super) fn copy_option_part_bytes(
-    input: &[u8],
-    separators: &[u8],
-    out: &mut [u8],
-) -> (usize, usize) {
-    if out.is_empty() {
-        return (0, 0);
-    }
-    let max = out.len() - 1;
-    let mut len = 0;
-    let mut pos = 0;
-    if input.first() == Some(&b'.') {
-        if len < max {
-            out[len] = b'.';
-            len += 1;
-        }
-        pos += 1;
-    }
-    while pos < input.len() && !separators.contains(&input[pos]) {
-        if input[pos] == b'\\' && pos + 1 < input.len() && separators.contains(&input[pos + 1]) {
-            pos += 1;
-        }
-        if len < max {
-            out[len] = input[pos];
-            len += 1;
-        }
-        pos += 1;
-    }
-    out[len] = 0;
-    if pos < input.len() && input[pos] != b',' {
-        pos += 1;
-    }
-    (len, pos)
-}
-
-/// Returns the byte offset past an optional leading `','` and any following ASCII spaces.
-pub(super) fn skip_to_option_part_offset(input: &[u8]) -> usize {
-    let mut pos = usize::from(input.first() == Some(&b','));
-    while pos < input.len() && input[pos] == b' ' {
-        pos += 1;
-    }
-    pos
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MousescrollError {
     InvalidArgument,

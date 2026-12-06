@@ -9,7 +9,7 @@ use crate::{
         reovim_upcall_l3_estack_push as estack_push, reovim_upcall_l3_os_fopen as os_fopen,
         reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
         reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-        reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr, reovim_upcall_l3_path_tail as path_tail,
+        reovim_upcall_l3_p_verbose_ptr as p_verbose_ptr,
         reovim_upcall_l3_semsg_bytes as semsg_bytes_raw, reovim_upcall_l3_semsg_ss as semsg_ss,
         reovim_upcall_l3_semsg_str as semsg_str,
         reovim_upcall_l3_spell_file_reading as reovim_spell_file_reading,
@@ -18,6 +18,7 @@ use crate::{
 };
 use core::{ffi::c_void, mem, ptr};
 use reovim_base::allocation;
+use reovim_base::paths::path_tail_cstr as path_tail;
 use reovim_base::{
     garray::{self, GArray},
     grapheme::utf8proc_grapheme_break_stateful,

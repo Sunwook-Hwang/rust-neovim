@@ -35,13 +35,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_utf_head_off(base: *const u8, p: *const u8) -> i32;
     pub fn reovim_upcall_l3_utf_class(c: i32, chartab: *const u64) -> i32;
     pub fn reovim_upcall_l3_emsg(s: *const u8);
-    pub fn reovim_upcall_l3_valid_name(val: *const u8, list: *const u8) -> bool;
-    pub fn reovim_upcall_l3_copy_option_part(
-        option: *mut *mut u8,
-        buf: *mut u8,
-        maxlen: usize,
-        sep_chars: *mut u8,
-    ) -> usize;
     pub fn reovim_upcall_l3_text_fname(c: i32) -> bool;
     pub fn reovim_upcall_l3_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void;
     pub fn reovim_upcall_l3_os_remove(path: *const u8) -> i32;
@@ -88,7 +81,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_spell_wordfile_ignored(spin: *mut c_void, count: i32);
     pub fn reovim_upcall_l3_semsg_bytes(ptr: *const u8, len: usize);
     pub fn reovim_upcall_l3_semsg_ss(fmt: *const u8, s1: *const u8, s2: *const u8);
-    pub fn reovim_upcall_l3_path_tail(fname: *const u8) -> *mut u8;
     pub fn reovim_upcall_l3_estack_push(kind: i32, name: *mut u8, line: i32);
     pub fn reovim_upcall_l3_estack_pop();
     pub fn reovim_upcall_l3_spell_file_reading(notopen: bool, name: *const u8);
@@ -135,7 +127,6 @@ unsafe extern "C-unwind" {
     ) -> i32;
     pub fn reovim_upcall_l3_tempname() -> *mut u8;
     pub fn reovim_upcall_l3_directory_exists(path: *const u8) -> bool;
-    pub fn reovim_upcall_l3_path_tail_with_sep(fname: *mut u8) -> *mut u8;
     pub fn reovim_upcall_l3_spell_command_arglist(
         arg: *mut u8,
         fcount: *mut i32,
