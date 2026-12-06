@@ -1377,14 +1377,22 @@ export!(reovim_prepend_startcol_text,(destination:*mut ApiString,source:*mut Api
     *(*destination).data.add(length as usize)=0;
 });
 export!(reovim_find_word_end,(text:*mut u8)->*mut u8,{
-    let class=host::word_class(text);let mut text=text;
-    if class>1 {
-        while *text!=0 {
-            text=text.add(crate::grapheme::reovim_cluster_len(text,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*crate::options::host::arabic_shape()!=0 && *crate::options::host::terminal_bidi()==0) as usize);
-            if host::word_class(text)!=class {break;}
-        }
-    }
-    text
+    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+    let arabic = *crate::options::host::arabic_shape() != 0 && *crate::options::host::terminal_bidi() == 0;
+    let offset = find_word_end_offset(
+        bytes,
+        |s| host::word_class(s.as_ptr()),
+        |s| {
+            crate::grapheme::reovim_cluster_len(
+                s.as_ptr(),
+                0,
+                false,
+                crate::options::retired::utf8proc_grapheme_break_stateful,
+                arabic,
+            ) as usize
+        },
+    );
+    text.add(offset)
 });
 export!(reovim_strip_caret_numbers_in_place,(text:*mut u8)->(),{
     if text.is_null() {
@@ -3045,8 +3053,14 @@ export!(reovim_thesaurus_add_words_in_line,(filename:*mut u8,buffer:*mut *mut u8
     let mut status=1;let mut text= *buffer;let compose=crate::value::mbyte::retired::utf_composinglike;
     while !*host::interrupted() {
         text=reovim_find_word_start(text);if matches!(*text,0|10) {break;}
-        let start=text;
-        while *text!=0 {let size=crate::grapheme::reovim_utfc_ptr2len(text,compose);if size<2 && !host::word(*text as i32) {break;}text=text.add(size as usize);}
+        let start = text;
+        let tail = core::ffi::CStr::from_ptr(start.cast()).to_bytes();
+        let word_len = thesaurus_word_len(
+            tail,
+            |s| crate::grapheme::reovim_utfc_ptr2len(s.as_ptr(), compose) as usize,
+            |b| host::word(i32::from(b)),
+        );
+        text = start.add(word_len);
         if start!=skip.cast_mut() {status=reovim_ins_compl_add_infercase(start,text.offset_from(start) as i32,*host::ignore_case()!=0,filename,direction,false,i32::MIN);if status==0 {break;}}
     }
     *buffer=text;status
@@ -4254,6 +4268,47 @@ const fn infercase_add_flags(continuation: bool, ignore_case: bool) -> i32 {
     (if continuation { 4 } else { 0 }) | (if ignore_case { 16 } else { 0 })
 }
 
+/// Pure Safe Rust scan for the end of a same-class word token (class > 1).
+fn find_word_end_offset(
+    bytes: &[u8],
+    word_class: impl Fn(&[u8]) -> i32,
+    cluster_len: impl Fn(&[u8]) -> usize,
+) -> usize {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let class = word_class(bytes);
+    if class <= 1 {
+        return 0;
+    }
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let step = cluster_len(&bytes[i..]).max(1).min(bytes.len() - i);
+        i += step;
+        if i >= bytes.len() || word_class(&bytes[i..]) != class {
+            break;
+        }
+    }
+    i
+}
+
+/// Pure Safe Rust scan for a thesaurus word (multibyte chars or single-byte word chars).
+fn thesaurus_word_len(
+    bytes: &[u8],
+    char_len: impl Fn(&[u8]) -> usize,
+    is_word_byte: impl Fn(u8) -> bool,
+) -> usize {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let size = char_len(&bytes[i..]).max(1).min(bytes.len() - i);
+        if size < 2 && !is_word_byte(bytes[i]) {
+            break;
+        }
+        i += size;
+    }
+    i
+}
+
 #[cfg(test)]
 mod common_prefix_tests {
     use super::common_char_bytes;
@@ -4577,5 +4632,25 @@ mod arena_tests {
         assert_eq!(infercase_add_flags(true, false), 4);
         assert_eq!(infercase_add_flags(false, true), 16);
         assert_eq!(infercase_add_flags(true, true), 20);
+
+        let ascii_class = |s: &[u8]| {
+            if s[0].is_ascii_alphanumeric() { 2 } else { 1 }
+        };
+        assert_eq!(find_word_end_offset(b"hello world", ascii_class, |_| 1), 5);
+        assert_eq!(find_word_end_offset(b"  hello", ascii_class, |_| 1), 0);
+        assert_eq!(find_word_end_offset(b"", ascii_class, |_| 1), 0);
+
+        assert_eq!(
+            thesaurus_word_len(
+                b"alpha_1, beta",
+                |_| 1,
+                |b| b.is_ascii_alphanumeric() || b == b'_'
+            ),
+            7
+        );
+        assert_eq!(
+            thesaurus_word_len(b",beta", |_| 1, |b| b.is_ascii_alphabetic()),
+            0
+        );
     }
 }
