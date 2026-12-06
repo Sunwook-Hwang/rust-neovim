@@ -267,14 +267,19 @@ unsafe fn lcat(dst: *mut u8, src: *const u8) {
         *dst.add(used + n) = 0;
     }
 }
+/// Pure Safe Rust builder for a NUL-terminated fixed-size affix hash key (`AH_KEY_LEN` bytes).
+pub fn make_affix_key(bytes: &[u8]) -> [u8; AH_KEY_LEN] {
+    let mut key = [0u8; AH_KEY_LEN];
+    let n = bytes.len().min(AH_KEY_LEN - 1);
+    key[..n].copy_from_slice(&bytes[..n]);
+    key
+}
 /// The affix-name key of the item between `from` and `to`. The Native buffer has AH_KEY_LEN
 /// bytes and a longer flag text overflows it there; keep the copy inside the buffer.
 unsafe fn key_of(from: *const u8, to: *const u8) -> [u8; AH_KEY_LEN] {
     unsafe {
-        let mut key = [0u8; AH_KEY_LEN];
-        let n = (to.offset_from(from) as usize).min(AH_KEY_LEN - 1);
-        ptr::copy_nonoverlapping(from, key.as_mut_ptr(), n);
-        key
+        let len = to.offset_from(from) as usize;
+        make_affix_key(core::slice::from_raw_parts(from, len))
     }
 }
 unsafe fn affix_flags(affile: *mut AffFile, afflist: *mut u8) -> i32 {
@@ -991,8 +996,8 @@ pub fn parse_wordfile_slash_flags(
 #[cfg(test)]
 mod spell_wordfile_safe_tests {
     use super::{
-        WF_BANNED, WF_FIXCAP, WF_KEEPCAP, WF_RARE, WF_REGION, WordfileSlashError,
-        WordfileSlashFlags, find_wordfile_slash, parse_wordfile_slash_flags,
+        AH_KEY_LEN, WF_BANNED, WF_FIXCAP, WF_KEEPCAP, WF_RARE, WF_REGION, WordfileSlashError,
+        WordfileSlashFlags, find_wordfile_slash, make_affix_key, parse_wordfile_slash_flags,
     };
 
     #[test]
@@ -1032,5 +1037,11 @@ mod spell_wordfile_safe_tests {
                 error: Some(WordfileSlashError::InvalidFlag { offset: 1 }),
             }
         );
+
+        let short = make_affix_key(b"AB");
+        assert_eq!(&short[..3], b"AB\0");
+        let long = make_affix_key(&[b'x'; AH_KEY_LEN + 8]);
+        assert_eq!(long[AH_KEY_LEN - 1], 0);
+        assert!(long[..AH_KEY_LEN - 1].iter().all(|&b| b == b'x'));
     }
 }

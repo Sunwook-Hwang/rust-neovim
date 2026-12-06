@@ -1020,6 +1020,20 @@ fn append_newline_and_indent(out: &mut Vec<u8>, indent: &[u8], depth: usize) {
     }
 }
 
+/// Pure Safe Rust validator for 1-based JSON array keys (`1..=i32::MAX`, integral).
+pub fn json_array_key(k: f64) -> Option<usize> {
+    if k != 0.0 && k.floor() == k && k >= 1.0 && k <= (i32::MAX as f64) {
+        Some(k as usize)
+    } else {
+        None
+    }
+}
+
+/// Pure Safe Rust check for whether a Lua array exceeds the JSON sparse-array threshold.
+pub const fn is_excessively_sparse_array(max: usize, items: usize) -> bool {
+    max > items.saturating_mul(DEFAULT_SPARSE_RATIO) && max > DEFAULT_SPARSE_SAFE
+}
+
 unsafe fn lua_array_length(state: *mut State) -> Result<isize, String> {
     let mut max: usize = 0;
     let mut items: usize = 0;
@@ -1028,8 +1042,7 @@ unsafe fn lua_array_length(state: *mut State) -> Result<isize, String> {
     while unsafe { lua_next(state, -2) } != 0 {
         if unsafe { lua_type(state, -2) } == LUA_TNUMBER {
             let k = unsafe { lua_tonumber(state, -2) };
-            if k != 0.0 && k.floor() == k && k >= 1.0 && k <= (i32::MAX as f64) {
-                let ku = k as usize;
+            if let Some(ku) = json_array_key(k) {
                 if ku > max {
                     max = ku;
                 }
@@ -1042,7 +1055,7 @@ unsafe fn lua_array_length(state: *mut State) -> Result<isize, String> {
         return Ok(-1);
     }
 
-    if max > items.saturating_mul(DEFAULT_SPARSE_RATIO) && max > DEFAULT_SPARSE_SAFE {
+    if is_excessively_sparse_array(max, items) {
         return Err("Cannot serialise table: excessively sparse array".to_string());
     }
 
@@ -1877,5 +1890,21 @@ mod tests {
             .map(|e| e.order)
             .collect();
         assert_eq!(ones, vec![5, 25]);
+    }
+
+    #[test]
+    fn json_array_key_and_sparse_threshold_match_contract() {
+        assert_eq!(json_array_key(1.0), Some(1));
+        assert_eq!(json_array_key(42.0), Some(42));
+        assert_eq!(json_array_key(0.0), None);
+        assert_eq!(json_array_key(-1.0), None);
+        assert_eq!(json_array_key(1.5), None);
+        assert_eq!(json_array_key(f64::NAN), None);
+        assert_eq!(json_array_key((i32::MAX as f64) + 1.0), None);
+
+        assert!(!is_excessively_sparse_array(10, 1));
+        assert!(is_excessively_sparse_array(11, 1));
+        assert!(!is_excessively_sparse_array(20, 10));
+        assert!(is_excessively_sparse_array(21, 10));
     }
 }

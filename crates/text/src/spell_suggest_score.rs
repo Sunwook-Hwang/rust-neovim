@@ -243,26 +243,29 @@ pub unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
         m1 == class(c2)
     }
 }
+/// Pure Safe Rust comparator for primary and alternate suggestion scores (`-1`/`0`/`1`).
+pub const fn cmp_suggestion_scores(score1: i32, alt1: i32, score2: i32, alt2: i32) -> i32 {
+    if score1 < score2 {
+        -1
+    } else if score1 > score2 {
+        1
+    } else if alt1 < alt2 {
+        -1
+    } else if alt1 > alt2 {
+        1
+    } else {
+        0
+    }
+}
 /// Order suggestions by score, then alternate score, then word ignoring case.
 pub unsafe fn sug_compare(s1: *const Suggest, s2: *const Suggest) -> i32 {
     unsafe {
-        let order = |a: i32, b: i32| {
-            if a == b {
-                0
-            } else if a > b {
-                1
-            } else {
-                -1
-            }
-        };
-        let mut n = order((*s1).score, (*s2).score);
-        if n == 0 {
-            n = order((*s1).altscore, (*s2).altscore);
-            if n == 0 {
-                n = case_compare::strcasecmp((*s1).word, (*s2).word);
-            }
+        let n = cmp_suggestion_scores((*s1).score, (*s1).altscore, (*s2).score, (*s2).altscore);
+        if n != 0 {
+            n
+        } else {
+            case_compare::strcasecmp((*s1).word, (*s2).word)
         }
-        n
     }
 }
 /// Score for the difference between two sound-folded words: at most two changes are
@@ -621,7 +624,7 @@ pub unsafe fn edit_score_limit(
 
 #[cfg(test)]
 mod spell_suggest_score_safe_tests {
-    use super::decode_sug_offset;
+    use super::{cmp_suggestion_scores, decode_sug_offset};
     use crate::spell_sugtable::encode_sug_offset;
 
     #[test]
@@ -646,5 +649,11 @@ mod spell_suggest_score_safe_tests {
             assert_eq!(decode_sug_offset(&buf[..len]), Some((nr, len)));
         }
         assert_eq!(decode_sug_offset(&[]), None);
+
+        assert_eq!(cmp_suggestion_scores(10, 50, 20, 10), -1);
+        assert_eq!(cmp_suggestion_scores(20, 10, 10, 50), 1);
+        assert_eq!(cmp_suggestion_scores(10, 5, 10, 9), -1);
+        assert_eq!(cmp_suggestion_scores(10, 9, 10, 5), 1);
+        assert_eq!(cmp_suggestion_scores(10, 5, 10, 5), 0);
     }
 }

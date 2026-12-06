@@ -164,17 +164,20 @@ unsafe fn bytes(r: &mut Reader, out: *mut u8, n: usize, nonnul: bool) -> i32 {
         }
     }
 }
-unsafe fn magic(r: &mut Reader) -> i32 {
-    unsafe {
-        let mut b = [0; 8];
-        let res = bytes(r, b.as_mut_ptr(), 8, false);
-        if res != 0 {
-            res
-        } else if &b != b"VIMspell" {
-            FORM
-        } else {
-            0
-        }
+/// Pure Safe Rust validator for the 8-byte `"VIMspell"` spell-file magic header.
+pub fn validate_spell_magic_bytes(header: &[u8]) -> i32 {
+    if header.len() < 8 {
+        TRUNC
+    } else if &header[..8] != b"VIMspell" {
+        FORM
+    } else {
+        0
+    }
+}
+fn magic(r: &mut Reader) -> i32 {
+    match r.take(8) {
+        Err(e) => e,
+        Ok(b) => validate_spell_magic_bytes(b),
     }
 }
 unsafe fn cnt_string(r: &mut Reader, n: i32, cnt: *mut i32) -> *mut u8 {
@@ -1171,7 +1174,10 @@ export!(reovim_spell_file_load,load,(f:*mut u8,l:*mut u8,p:*mut Slang,s:bool)->*
 
 #[cfg(test)]
 mod spell_file_read_safe_tests {
-    use super::{is_comprule_meta, is_sal_lead_terminator, is_spell_add_filename};
+    use super::{
+        FORM, TRUNC, is_comprule_meta, is_sal_lead_terminator, is_spell_add_filename,
+        validate_spell_magic_bytes,
+    };
 
     #[test]
     fn sal_lead_terminator_and_comprule_meta_match_ascii_sets() {
@@ -1196,5 +1202,9 @@ mod spell_file_read_safe_tests {
         assert!(is_spell_add_filename(b"en.utf-8.add.spl"));
         assert!(!is_spell_add_filename(b"en.utf-8.spl"));
         assert!(!is_spell_add_filename(b".add.sp"));
+
+        assert_eq!(validate_spell_magic_bytes(b"VIMspell"), 0);
+        assert_eq!(validate_spell_magic_bytes(b"VIMspelX"), FORM);
+        assert_eq!(validate_spell_magic_bytes(b"VIM"), TRUNC);
     }
 }

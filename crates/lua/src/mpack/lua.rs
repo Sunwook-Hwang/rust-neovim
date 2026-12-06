@@ -539,7 +539,7 @@ unsafe fn unpacker_spill_stack(l: *mut State, u: &mut UnpackerState) {
     }
 }
 
-unsafe fn unpacker_pop(u: &mut UnpackerState) -> Option<StackNode> {
+fn unpacker_pop(u: &mut UnpackerState) -> Option<StackNode> {
     let top = u.stack.last()?;
     if top.tok.kind > MPACK_TOKEN_CHUNK && top.pos < top.tok.length as usize {
         return None;
