@@ -487,16 +487,4 @@ pub unsafe extern "C-unwind" fn reovim_fileio_read(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn readfile(
-    name: *mut u8,
-    short: *mut u8,
-    from: i32,
-    skip: i32,
-    count: i32,
-    eap: *mut Exarg,
-    flags: i32,
-    silent: bool,
-) -> i32 {
-    unsafe { reovim_fileio_read(name, short, from, skip, count, eap, flags, silent) }
-}
+pub use reovim_fileio_read as readfile;

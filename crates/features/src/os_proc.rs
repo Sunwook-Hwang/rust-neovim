@@ -355,9 +355,7 @@ mod win {
             TerminateProcess(proc, sig as u32) != 0
         }
     }
-    pub unsafe extern "C" fn os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
-        unsafe { reovim_os_proc_info(pid, arena) }
-    }
+    pub use reovim_os_proc_info as os_proc_info;
     unsafe extern "C" fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
         unsafe {
             let mut out = vim::empty_dict();

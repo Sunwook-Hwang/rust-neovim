@@ -49,16 +49,8 @@ fn current_tab() -> *const *mut c_void {
 fn first_window() -> *const *mut u8 {
     funcs_retired::native::firstwin.get().cast_const().cast()
 }
-#[inline]
-pub(crate) unsafe fn update_wanted() {
-    // SAFETY: Main-thread cursor state update via L5 upcall.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant() }
-}
-#[inline]
-pub(crate) unsafe fn check_cursor(a0: *mut c_void) {
-    // SAFETY: Caller passes a valid `win_T*`.
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(a0) }
-}
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant as update_wanted;
 #[inline]
 pub(crate) unsafe fn chartab_size(a0: *mut u8, a1: *mut u8, a2: i32) -> i32 {
     // SAFETY: Caller obeys L5 plines win_chartabsize ABI contract.

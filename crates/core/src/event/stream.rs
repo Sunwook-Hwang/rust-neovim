@@ -124,10 +124,7 @@ pub(crate) unsafe fn handle_stream_closed(handle: *mut c_void) {
         close_callback(handle, native_host());
     }
 }
-pub unsafe extern "C" fn set_blocking(fd: i32, blocking: bool) -> i32 {
-    // SAFETY: the stream caller retains the existing descriptor ownership contract.
-    unsafe { legacy::set_blocking(fd, blocking) }
-}
+pub use legacy::set_blocking;
 
 /// # Safety
 /// Retains Neovim's C `stream_set_blocking` entry point contract.

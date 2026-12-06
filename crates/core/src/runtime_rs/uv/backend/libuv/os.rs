@@ -86,17 +86,11 @@ pub fn chdir(path: &CStr) -> UvResult<()> {
 
 /// # Safety
 /// buf must be writable for the capacity passed in size, per the editor ABI.
-pub unsafe fn cwd_into(buf: *mut u8, size: &mut usize) -> i32 {
-    // SAFETY: libuv updates size with the length or required capacity.
-    unsafe { ffi::uv_cwd(buf, size) }
-}
+pub use ffi::uv_cwd as cwd_into;
 
 /// # Safety
 /// buf must be writable for the capacity passed in size, per the editor ABI.
-pub unsafe fn homedir_into(buf: *mut u8, size: &mut usize) -> i32 {
-    // SAFETY: libuv writes only within the caller-provided capacity.
-    unsafe { ffi::uv_os_homedir(buf, size) }
-}
+pub use ffi::uv_os_homedir as homedir_into;
 
 fn luv_path(query: unsafe extern "C" fn(*mut u8, *mut usize) -> i32) -> UvResult<Vec<u8>> {
     // Luv uses a fixed 2048-byte buffer and returns ENOBUFS for longer paths.
@@ -211,10 +205,7 @@ pub fn cpu_info() -> UvResult<Vec<CpuInfo>> {
 
 /// # Safety
 /// name must be a C string and buf must be writable for the capacity passed in size.
-pub unsafe fn getenv_into(name: *const u8, buf: *mut u8, size: &mut usize) -> i32 {
-    // SAFETY: Name and output storage are supplied by the caller and survive the call.
-    unsafe { ffi::uv_os_getenv(name, buf, size) }
-}
+pub use ffi::uv_os_getenv as getenv_into;
 
 pub fn kill(pid: i32, signal: i32) -> UvResult<()> {
     UvError::from_status(crate::runtime_rs::uv::native::helpers::uv_kill(pid, signal)).map(|_| ())

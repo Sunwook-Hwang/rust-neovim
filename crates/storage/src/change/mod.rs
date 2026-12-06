@@ -647,15 +647,9 @@ pub mod open;
 
 mod retired;
 
-pub unsafe fn appended_lines_buf(b: *mut c_void, line: i32, count: i32) {
-    // SAFETY: Delegates directly to `reovim_change_appended` with identical contract.
-    unsafe { reovim_change_appended(b, line, count) }
-}
+pub use reovim_change_appended as appended_lines_buf;
 
-pub unsafe fn deleted_lines_buf(b: *mut c_void, line: i32, count: i32) {
-    // SAFETY: Delegates directly to `reovim_change_deleted` with identical contract.
-    unsafe { reovim_change_deleted(b, line, count) }
-}
+pub use reovim_change_deleted as deleted_lines_buf;
 
 #[cfg(test)]
 mod tests {

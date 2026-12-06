@@ -1352,10 +1352,7 @@ unsafe fn frame_has_win(fr: *mut c_void, wp: *mut c_void) -> bool {
         false
     }
 }
-unsafe fn frame_has_win_host(fr: *mut c_void, wp: *mut c_void) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { frame_has_win(fr, wp) }
-}
+use frame_has_win as frame_has_win_host;
 export!(reovim_frame_has_win,frame_has_win_host,(fr:*mut c_void,wp:*mut c_void)->bool);
 unsafe fn is_bottom_win(wp: *mut c_void) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -1688,10 +1685,7 @@ unsafe fn get_snapshot_curwin_rec(fr: *mut c_void) -> *mut c_void {
         load(fr, crate::value::window::FRAME_WIN)
     }
 }
-unsafe fn get_snapshot_curwin_rec_host(fr: *mut c_void) -> *mut c_void {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { get_snapshot_curwin_rec(fr) }
-}
+use get_snapshot_curwin_rec as get_snapshot_curwin_rec_host;
 export!(reovim_get_snapshot_curwin_rec,get_snapshot_curwin_rec_host,(fr:*mut c_void)->*mut c_void);
 unsafe fn get_snapshot_curwin(index: i32) -> *mut c_void {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
@@ -2431,11 +2425,7 @@ pub mod host {
             crate::upcalls_l5_cursor::reovim_upcall_l5c_scroll_cursor_halfway(a0, false, false)
         }
     }
-    #[inline]
-    pub unsafe fn validate_virtual_column(a0: *mut c_void) {
-        // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol(a0) }
-    }
+    pub use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_virtcol as validate_virtual_column;
 }
 
 pub use frame::{reovim_check_colorcolumn, reovim_free_tabpage};

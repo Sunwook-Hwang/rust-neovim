@@ -30,10 +30,7 @@ pub unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32
         0
     }
 }
-pub(crate) unsafe extern "C" fn reovim_os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
-    // SAFETY: The ABI supplies writable path storage and its capacity.
-    unsafe { os::exepath_into(buf, size) }
-}
+pub(crate) use os::exepath_into as reovim_os_exepath;
 pub(crate) unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe {
@@ -207,15 +204,9 @@ pub(crate) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const
     unsafe { fs::scandir(req, CStr::from_ptr(path.cast())) }
 }
 
-pub unsafe extern "C" fn os_scandir_next(dir: *mut c_void) -> *const u8 {
-    // SAFETY: the editor calls this only after successfully opening dir.
-    unsafe { fs::scandir_next(dir) }
-}
+pub use fs::scandir_next as os_scandir_next;
 
-pub(crate) unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
-    // SAFETY: the editor closes each successfully opened directory once.
-    unsafe { fs::closedir(req) }
-}
+pub(crate) use fs::closedir as reovim_os_closedir;
 pub unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
     // SAFETY: the editor passes NUL-terminated paths.
     unsafe { UvError::status(fs::unlink(CStr::from_ptr(path.cast()))) }

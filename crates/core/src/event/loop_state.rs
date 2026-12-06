@@ -13,9 +13,7 @@ use core::{ffi::c_void, mem, ptr};
 pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
     unsafe { ptr::write(base.byte_add(offset).cast::<T>(), value) }
 }
-unsafe fn queue(loop_: *mut c_void, offset: usize) -> *mut q::Queue {
-    unsafe { read(loop_, offset) }
-}
+use read as queue;
 unsafe extern "C" fn on_put_cb(_queue: *mut q::Queue, data: *mut c_void) {
     unsafe { on_put(ptr::null_mut(), data, native_host()) }
 }

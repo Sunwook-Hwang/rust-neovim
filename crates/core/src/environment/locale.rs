@@ -356,7 +356,7 @@ unsafe fn init_locales() {
 }
 
 #[allow(dead_code)]
-pub(crate) unsafe fn reovim_free_locales() {
+pub unsafe extern "C" fn reovim_free_locales() {
     unsafe {
         if (*AVAILABLE.get()).is_null() {
             return;
@@ -373,9 +373,7 @@ pub(crate) unsafe fn reovim_free_locales() {
 /// # Safety
 /// Frees cached locale strings during editor shutdown per Neovim's `free_locales`.
 #[allow(dead_code)]
-pub unsafe extern "C" fn free_locales() {
-    unsafe { reovim_free_locales() }
-}
+pub use reovim_free_locales as free_locales;
 
 /// # Safety
 /// Callback for `ExpandGeneric()` per Neovim's `get_locales`.

@@ -111,15 +111,9 @@ pub(super) unsafe extern "C" fn reovim_command_popup_ui() -> bool {
     unsafe { ui_has(K_UI_POPUPMENU) }
 }
 
-unsafe extern "C" fn command_line_check(state: *mut c_void) -> i32 {
-    // SAFETY: Caller passes a valid `CommandLineState` pointer from the state loop.
-    unsafe { reovim_command_line_check(state) }
-}
+use reovim_command_line_check as command_line_check;
 
-unsafe extern "C" fn command_line_execute(state: *mut c_void, key: i32) -> i32 {
-    // SAFETY: Caller passes a valid `CommandLineState` pointer from the state loop.
-    unsafe { reovim_command_line_execute(state, key) }
-}
+use reovim_command_line_execute as command_line_execute;
 
 // Public C entry points of retired `ex_getln.c`.
 

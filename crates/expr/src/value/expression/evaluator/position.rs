@@ -150,15 +150,6 @@ pub unsafe extern "C" fn reovim_var2fpos(
     }
 }
 
-#[inline]
-unsafe fn check_cursor(a0: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_moved(a0) }
-}
-#[inline]
-unsafe fn update_top(a0: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(a0) }
-}
-#[inline]
-unsafe fn validate_bottom(a0: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(a0) }
-}
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_moved as check_cursor;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline as update_top;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win as validate_bottom;

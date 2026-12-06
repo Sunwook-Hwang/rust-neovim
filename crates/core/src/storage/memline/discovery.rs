@@ -7,7 +7,7 @@ use crate::{
 use core::{ffi::CStr, mem::MaybeUninit};
 /// # Safety
 /// Names are terminated and output has Native path-capacity bytes.
-pub(crate) unsafe fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u8) -> i32 {
+pub unsafe extern "C" fn reovim_storage_resolve_symlink(name: *const u8, out: *mut u8) -> i32 {
     unsafe {
         if name.is_null() {
             return 0;

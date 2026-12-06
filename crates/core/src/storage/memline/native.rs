@@ -333,15 +333,7 @@ pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
     unsafe { open_buffer(false, ptr::null_mut(), 0) }
 }
 
-pub(crate) unsafe extern "C-unwind" fn find_swap_name(
-    buf: *mut c_void,
-    dirp: *mut *mut u8,
-    old_fname: *mut u8,
-    found_existing_dir: *mut bool,
-) -> *mut u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { selection::select_swap(buf, dirp, old_fname, found_existing_dir) }
-}
+pub(crate) use selection::select_swap as find_swap_name;
 pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -426,10 +418,7 @@ pub(super) unsafe extern "C-unwind" fn symlink_error(name: *const u8) {
         );
     }
 }
-pub(super) unsafe extern "C" fn after_separator(base: *const u8, p: *const u8) -> bool {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { after_pathsep(base, p) }
-}
+pub(super) use crate::paths::native::after_separator;
 pub(super) unsafe extern "C-unwind" fn swap_event(name: *const u8) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe {
@@ -711,10 +700,7 @@ pub(super) unsafe extern "C" fn recovery_kind(kind: i32) {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { msg_ext_set_kind(if kind == 0 { c"emsg" } else { c"wmsg" }.as_ptr()) }
 }
-pub(super) unsafe extern "C" fn recovery_special(buffer: *mut c_void) -> *const u8 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { buf_spname(buffer) }
-}
+pub(super) use crate::storage::buffer_retired::buf_spname as recovery_special;
 pub(super) unsafe extern "C-unwind" fn recovery_name(buffer: *mut c_void, name: *const u8) -> i32 {
     // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
     unsafe { setfname(buffer, name.cast_mut(), ptr::null_mut(), true) }
@@ -1073,10 +1059,7 @@ entry! {
 /// # Safety
 /// Retains the C `resolve_symlink` contract (HAVE_READLINK only): `buf` has MAXPATHL bytes.
 #[cfg(unix)]
-pub unsafe extern "C-unwind" fn resolve_symlink(fname: *const u8, buf: *mut u8) -> i32 {
-    // SAFETY: Caller upholds the enclosing `unsafe fn` contract and editor main-thread invariants.
-    unsafe { super::discovery::reovim_storage_resolve_symlink(fname, buf) }
-}
+pub use super::discovery::reovim_storage_resolve_symlink as resolve_symlink;
 
 #[cfg(test)]
 mod tests {

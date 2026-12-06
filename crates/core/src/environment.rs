@@ -32,7 +32,6 @@ use core::{
 #[cfg(unix)]
 mod native {
     use super::*;
-    use crate::allocation::xstrdup;
 
     pub(super) unsafe fn entries() -> impl Iterator<Item = *const u8> {
         #[cfg(target_vendor = "apple")]
@@ -55,10 +54,7 @@ mod native {
         })
     }
 
-    pub(super) unsafe fn copy(entry: *const u8) -> *mut u8 {
-        // SAFETY: `entry` is a valid NUL-terminated string from `environ`.
-        unsafe { xstrdup(entry) }
-    }
+    pub(super) use crate::allocation::xstrdup as copy;
 
     pub(super) unsafe fn name(entry: *const u8) -> *mut u8 {
         // SAFETY: `entry` is a valid NUL-terminated `NAME=VALUE` string from `environ`.

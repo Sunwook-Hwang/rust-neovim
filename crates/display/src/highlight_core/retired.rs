@@ -86,20 +86,8 @@ pub(super) unsafe extern "C" fn reovim_hl_define(
 pub(super) unsafe extern "C" fn reovim_hl_remote_group(ui: *mut c_void, name: ApiString, id: i64) {
     unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_remote_ui_hl_group_set(ui.cast(), name, id) }
 }
-pub(super) unsafe extern "C" fn reovim_hl_convert_definition(
-    dict: *mut c_void,
-    values: ApiDict,
-    err: *mut ApiError,
-) -> bool {
-    unsafe { crate::upcalls_l6_api::reovim_upcall_l6a_hl_dict_to_keydict(dict, values, err) }
-}
-pub(super) unsafe extern "C" fn hl_invalid_attribute(err: *mut ApiError, id: i64) {
-    unsafe {
-        crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute(
-            err, id,
-        )
-    }
-}
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_hl_dict_to_keydict as reovim_hl_convert_definition;
+pub(super) use crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_invalid_attribute as hl_invalid_attribute;
 pub(super) unsafe extern "C" fn hl_remote_define(
     ui: *mut c_void,
     id: i64,

@@ -51,9 +51,7 @@ pub unsafe extern "C" fn reovim_header_list_set_copyid(list: *mut List, copyid: 
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.
-pub unsafe extern "C" fn reovim_header_list_length(list: *const List) -> i32 {
-    unsafe { list_len(list) }
-}
+pub use crate::value::list_len as reovim_header_list_length;
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.
@@ -150,9 +148,7 @@ pub unsafe extern "C" fn reovim_header_blob_result(value: *mut Value, blob: *mut
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.
-pub unsafe extern "C" fn reovim_header_blob_length(blob: *const Blob) -> i32 {
-    unsafe { blob_len(blob) }
-}
+pub use crate::value::blob_len as reovim_header_blob_length;
 /// # Safety
 /// Inputs follow the original typval accessor contract: non-null pointers
 /// address live Native records, and mutation targets are exclusively owned.

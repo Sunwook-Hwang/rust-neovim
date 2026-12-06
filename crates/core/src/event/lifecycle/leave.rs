@@ -38,9 +38,7 @@ use crate::ffi::libc_ext::exit;
 
 use crate::upcalls_l4_eval::reovim_upcall_l4e_profile_dump as profile_dump;
 
-unsafe fn wait_return(redraw: i32) {
-    unsafe { reovim_wait_return(redraw) }
-}
+use reovim_wait_return as wait_return;
 
 pub unsafe fn getout(exitval: i32) -> ! {
     unsafe {

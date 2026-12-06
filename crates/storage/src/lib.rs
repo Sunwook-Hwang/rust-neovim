@@ -19,17 +19,9 @@ pub(crate) mod garray {
     pub(crate) use reovim_base::array_host::GArray;
     pub(crate) use reovim_base::garray::ga_free;
 
-    #[inline(always)]
-    pub(crate) unsafe fn reovim_ga_init(gap: *mut GArray, itemsize: i32, growsize: i32) {
-        // SAFETY: caller upholds `ga_init` C contract.
-        unsafe { crate::upcalls::ga_init(gap, itemsize, growsize) }
-    }
+    pub(crate) use crate::upcalls::ga_init as reovim_ga_init;
 
-    #[inline(always)]
-    pub(crate) unsafe fn reovim_ga_concat_len(gap: *mut GArray, s: *const u8, len: usize) {
-        // SAFETY: caller upholds `ga_concat_len` C contract.
-        unsafe { crate::upcalls::ga_concat_len(gap, s, len) }
-    }
+    pub(crate) use crate::upcalls::ga_concat_len as reovim_ga_concat_len;
 }
 pub(crate) use reovim_base::{grapheme, maps, unicode, utf8};
 

@@ -103,7 +103,7 @@ unsafe fn unblock_signals() -> i32 {
     }
 }
 
-pub(crate) unsafe fn reovim_signal_init() {
+pub unsafe extern "C" fn reovim_signal_init() {
     unsafe {
         if unblock_signals() != 0 {
             crate::logging::log_cstr(
@@ -130,11 +130,9 @@ pub(crate) unsafe fn reovim_signal_init() {
 
 /// # Safety
 /// Initializes Neovim's global signal watchers on `main_loop`.
-pub unsafe extern "C" fn signal_init() {
-    unsafe { reovim_signal_init() }
-}
+pub use reovim_signal_init as signal_init;
 
-pub(crate) unsafe fn reovim_signal_teardown() {
+pub unsafe extern "C" fn reovim_signal_teardown() {
     unsafe {
         signal_stop();
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
@@ -147,9 +145,7 @@ pub(crate) unsafe fn reovim_signal_teardown() {
 
 /// # Safety
 /// Tears down Neovim's global signal watchers.
-pub unsafe extern "C" fn signal_teardown() {
-    unsafe { reovim_signal_teardown() }
-}
+pub use reovim_signal_teardown as signal_teardown;
 
 /// # Safety
 /// Starts Neovim's global signal watchers.

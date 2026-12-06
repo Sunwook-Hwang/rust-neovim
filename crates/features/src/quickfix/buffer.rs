@@ -80,7 +80,7 @@ pub unsafe extern "C" fn position(s: *mut Stack, old: i32) -> bool {
         !w.is_null()
     }
 }
-unsafe fn titles(s: *mut Stack) {
+pub unsafe fn titles(s: *mut Stack) {
     unsafe {
         let l = current_list(s);
         let saved = *crate::value::window::host::current_win();
@@ -244,7 +244,7 @@ unsafe fn fill(l: *mut List, b: *mut c_void, old: *mut Entry, win: i32) {
         *retired::key_typed_ptr() = key;
     }
 }
-unsafe fn update(s: *mut Stack, old: *mut Entry) {
+pub unsafe fn update(s: *mut Stack, old: *mut Entry) {
     unsafe {
         let b = window_state::reovim_qf_find_buffer(s);
         if b.is_null() {
@@ -350,15 +350,11 @@ export!(reovim_qf_buffer_titles,(s:*mut Stack)->(),titles);
 export!(reovim_qf_buffer_fill,(l:*mut List,b:*mut c_void,old:*mut Entry,win:i32)->(),fill);
 export!(reovim_qf_buffer_update,(s:*mut Stack,old:*mut Entry)->(),update);
 /// # Safety
-/// Native supplies a live list and entry with the canonical buffer owner.
-pub unsafe extern "C" fn reovim_qf_buffer_update_native(s: *mut Stack, old: *mut Entry) {
-    unsafe { update(s, old) }
-}
-/// # Safety
-/// Native supplies a live list with the canonical buffer owner.
-pub unsafe extern "C" fn reovim_qf_buffer_titles_native(s: *mut Stack) {
-    unsafe { titles(s) }
-}
-/// # Safety
 /// Native supplies a live list and previous index with the canonical buffer owner.
 pub use self::position as reovim_qf_buffer_position_native;
+/// # Safety
+/// Native supplies a live list with the canonical buffer owner.
+pub use titles as reovim_qf_buffer_titles_native;
+/// # Safety
+/// Native supplies a live list and entry with the canonical buffer owner.
+pub use update as reovim_qf_buffer_update_native;
