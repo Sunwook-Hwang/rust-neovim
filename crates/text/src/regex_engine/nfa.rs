@@ -1200,18 +1200,6 @@ pub fn recognize_nfa_char_class_bytes(body: &[u8], extra: i32) -> i32 {
     };
     extra + class
 }
-
-unsafe fn nfa_recognize_char_class(start: *mut u8, end: *const u8, extra: i32) -> i32 {
-    // SAFETY: Caller supplies `start <= end` within the same pattern buffer with readable `*end`.
-    unsafe {
-        if *end != b']' || start.cast_const() > end {
-            return 0;
-        }
-        let len = end.offset_from(start.cast_const()) as usize;
-        let body = core::slice::from_raw_parts(start.cast_const(), len);
-        recognize_nfa_char_class_bytes(body, extra)
-    }
-}
 unsafe fn nfa_regpiece() -> i32 {
     unsafe {
         let mut old = core::mem::MaybeUninit::<ParseState>::uninit();
@@ -2103,7 +2091,13 @@ unsafe fn collection_atom(c: i32, old: *mut u8, mut extra: i32) -> i32 {
             }
             return literal_atom(c, old);
         }
-        let recognized = nfa_recognize_char_class(*regparse(), end, i32::from(extra == 31));
+        let start = (*regparse()).cast_const();
+        let recognized = if start <= end {
+            let body = core::slice::from_raw_parts(start, end.offset_from(start) as usize);
+            recognize_nfa_char_class_bytes(body, i32::from(extra == 31))
+        } else {
+            0
+        };
         if recognized != 0 {
             if (NFA_ANY + 31..=NFA_NUPPER_IC + 31).contains(&recognized) {
                 emit(recognized - 31);

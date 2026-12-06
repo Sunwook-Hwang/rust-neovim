@@ -991,83 +991,47 @@ fn backslash_trans(c: i32) -> i32 {
         _ => c,
     }
 }
-// Class names contain no NUL: stop on the first differing byte before reading further.
-#[inline(always)]
-unsafe fn class_name_matches<const N: usize>(p: *const u8, name: &[u8; N]) -> bool {
-    for (i, &byte) in name.iter().enumerate().skip(1) {
-        // SAFETY: `p` is NUL-terminated; stopping on first mismatch prevents reading past NUL.
-        if unsafe { *p.add(i) } != byte {
-            return false;
+/// Pure Safe Rust parser for Vim POSIX/extended character classes (`[:alnum:]`, `[:ident:]`, etc.).
+/// Returns `(class_id, consumed_len)` starting at `[` (e.g. `b"[:digit:]"` -> `Some((4, 9))`).
+pub fn parse_posix_char_class(input: &[u8]) -> Option<(i32, usize)> {
+    const CLASSES: &[(&[u8], i32)] = &[
+        (b"alnum:]", 0),
+        (b"alpha:]", 1),
+        (b"backspace:]", 14),
+        (b"blank:]", 2),
+        (b"cntrl:]", 3),
+        (b"digit:]", 4),
+        (b"escape:]", 15),
+        (b"fname:]", 18),
+        (b"graph:]", 5),
+        (b"ident:]", 16),
+        (b"keyword:]", 17),
+        (b"lower:]", 6),
+        (b"print:]", 7),
+        (b"punct:]", 8),
+        (b"return:]", 13),
+        (b"space:]", 9),
+        (b"tab:]", 12),
+        (b"upper:]", 10),
+        (b"xdigit:]", 11),
+    ];
+    if input.get(1) != Some(&b':') {
+        return None;
+    }
+    let rest = &input[2..];
+    for &(name, id) in CLASSES {
+        if rest.starts_with(name) {
+            return Some((id, name.len() + 2));
         }
     }
-    true
+    None
 }
 kernel!(get_char_class,(pp:*mut *mut u8)->i32, {
     let p = *pp;
-    if *p.add(1) != b':' {
-        return 99;
-    }
-    macro_rules! class {
-        ($name:literal, $id:literal) => {
-            if class_name_matches(p.add(2), $name) {
-                *pp = p.add($name.len() + 2);
-                return $id;
-            }
-        };
-    }
-    match *p.add(2) {
-        b'a' => {
-            class!(b"alnum:]", 0);
-            class!(b"alpha:]", 1);
-        }
-        b'b' => {
-            class!(b"backspace:]", 14);
-            class!(b"blank:]", 2);
-        }
-        b'c' => {
-            class!(b"cntrl:]", 3);
-        }
-        b'd' => {
-            class!(b"digit:]", 4);
-        }
-        b'e' => {
-            class!(b"escape:]", 15);
-        }
-        b'f' => {
-            class!(b"fname:]", 18);
-        }
-        b'g' => {
-            class!(b"graph:]", 5);
-        }
-        b'i' => {
-            class!(b"ident:]", 16);
-        }
-        b'k' => {
-            class!(b"keyword:]", 17);
-        }
-        b'l' => {
-            class!(b"lower:]", 6);
-        }
-        b'p' => {
-            class!(b"print:]", 7);
-            class!(b"punct:]", 8);
-        }
-        b'r' => {
-            class!(b"return:]", 13);
-        }
-        b's' => {
-            class!(b"space:]", 9);
-        }
-        b't' => {
-            class!(b"tab:]", 12);
-        }
-        b'u' => {
-            class!(b"upper:]", 10);
-        }
-        b'x' => {
-            class!(b"xdigit:]", 11);
-        }
-        _ => {}
+    let bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+    if let Some((id, consumed)) = parse_posix_char_class(bytes) {
+        *pp = p.add(consumed);
+        return id;
     }
     99
 });
@@ -5639,5 +5603,45 @@ mod rs071_simd_ic_tests {
             super::find_char_in_slice("a\u{007f}b".as_bytes(), 0x7f),
             Some(1)
         );
+    }
+}
+
+#[cfg(test)]
+mod posix_char_class_tests {
+    use super::parse_posix_char_class;
+
+    #[test]
+    fn parse_posix_char_class_matches_all_19_classes_and_rejects_invalid() {
+        let cases: &[(&[u8], i32, usize)] = &[
+            (b"[:alnum:]rest", 0, 9),
+            (b"[:alpha:]", 1, 9),
+            (b"[:blank:]", 2, 9),
+            (b"[:cntrl:]", 3, 9),
+            (b"[:digit:]", 4, 9),
+            (b"[:graph:]", 5, 9),
+            (b"[:lower:]", 6, 9),
+            (b"[:print:]", 7, 9),
+            (b"[:punct:]", 8, 9),
+            (b"[:space:]", 9, 9),
+            (b"[:upper:]", 10, 9),
+            (b"[:xdigit:]", 11, 10),
+            (b"[:tab:]", 12, 7),
+            (b"[:return:]", 13, 10),
+            (b"[:backspace:]", 14, 13),
+            (b"[:escape:]", 15, 10),
+            (b"[:ident:]", 16, 9),
+            (b"[:keyword:]", 17, 11),
+            (b"[:fname:]", 18, 9),
+        ];
+        for &(input, expected_id, expected_len) in cases {
+            assert_eq!(
+                parse_posix_char_class(input),
+                Some((expected_id, expected_len))
+            );
+        }
+        assert_eq!(parse_posix_char_class(b""), None);
+        assert_eq!(parse_posix_char_class(b"[digit:]"), None);
+        assert_eq!(parse_posix_char_class(b"[:unknown:]"), None);
+        assert_eq!(parse_posix_char_class(b"[:digit]"), None);
     }
 }
