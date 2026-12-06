@@ -597,6 +597,72 @@ pub mod buf {
     pub const READ_LOCK: FieldOffset<BufferTag, i32> = FieldOffset::new(oc::BUFFER_READ_LOCK);
     pub const TICK_VALUE: FieldOffset<BufferTag, c_void> =
         FieldOffset::new(window::BUFFER_TICK_VALUE);
+    pub const ADDITIONAL: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_ADDITIONAL);
+    pub const CHANGE_MARKS: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_CHANGE_MARKS);
+    pub const DID_FILETYPE: FieldOffset<BufferTag, bool> =
+        FieldOffset::new(window::BUFFER_DID_FILETYPE);
+    pub const FILE_ID: FieldOffset<BufferTag, c_void> = FieldOffset::new(window::BUFFER_FILE_ID);
+    pub const FILE_ID_VALID: FieldOffset<BufferTag, bool> =
+        FieldOffset::new(window::BUFFER_FILE_ID_VALID);
+    pub const INFOS_CAPACITY: FieldOffset<BufferTag, usize> =
+        FieldOffset::new(window::BUFFER_INFOS_CAPACITY);
+    pub const KEYMAP_STATE: FieldOffset<BufferTag, i16> =
+        FieldOffset::new(window::BUFFER_KEYMAP_STATE);
+    pub const KEYWORDS_IGNORE_CASE: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_KEYWORDS_IGNORE_CASE);
+    pub const LANGUAGES: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_LANGUAGES);
+    pub const LAST_CHANGE: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_LAST_CHANGE);
+    pub const LAST_INSERT: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_LAST_INSERT);
+    pub const LAST_POPUP_TICK: FieldOffset<BufferTag, i64> =
+        FieldOffset::new(window::BUFFER_LAST_POPUP_TICK);
+    pub const MODELINE: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_MODELINE);
+    pub const MODIFIED_NANOSECONDS: FieldOffset<BufferTag, i64> =
+        FieldOffset::new(window::BUFFER_MODIFIED_NANOSECONDS);
+    pub const MODIFIED_SECONDS: FieldOffset<BufferTag, i64> =
+        FieldOffset::new(window::BUFFER_MODIFIED_SECONDS);
+    pub const NAMED_MARKS: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_NAMED_MARKS);
+    pub const OPERATION_END: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_OPERATION_END);
+    pub const OPERATION_START: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_OPERATION_START);
+    pub const PROMPT_APPEND: FieldOffset<BufferTag, bool> =
+        FieldOffset::new(window::BUFFER_PROMPT_APPEND);
+    pub const PROMPT_CALLBACK: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_PROMPT_CALLBACK);
+    pub const PROMPT_INTERRUPT: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_PROMPT_INTERRUPT);
+    pub const PROMPT_TEXT: FieldOffset<BufferTag, *mut u8> =
+        FieldOffset::new(window::BUFFER_PROMPT_TEXT);
+    pub const SAVING: FieldOffset<BufferTag, bool> = FieldOffset::new(window::BUFFER_SAVING);
+    pub const SCOPE_VARIABLE: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_SCOPE_VARIABLE);
+    pub const SPLIT_LOCK: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_SPLIT_LOCK);
+    pub const START_BOM: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_START_BOM);
+    pub const START_ENCODING: FieldOffset<BufferTag, *mut u8> =
+        FieldOffset::new(window::BUFFER_START_ENCODING);
+    pub const START_EOF: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_START_EOF);
+    pub const START_EOL: FieldOffset<BufferTag, i32> = FieldOffset::new(window::BUFFER_START_EOL);
+    pub const TICK_KEY: FieldOffset<BufferTag, u8> = FieldOffset::new(window::BUFFER_TICK_KEY);
+    pub const UPDATE_CALLBACKS_CAPACITY: FieldOffset<BufferTag, usize> =
+        FieldOffset::new(window::BUFFER_UPDATE_CALLBACKS_CAPACITY);
+    pub const UPDATE_CALLBACKS_ITEMS: FieldOffset<BufferTag, *mut c_void> =
+        FieldOffset::new(window::BUFFER_UPDATE_CALLBACKS_ITEMS);
+    pub const UPDATE_CALLBACKS_SIZE: FieldOffset<BufferTag, usize> =
+        FieldOffset::new(window::BUFFER_UPDATE_CALLBACKS_SIZE);
+    pub const UPDATE_CHANNELS_CAPACITY: FieldOffset<BufferTag, usize> =
+        FieldOffset::new(window::BUFFER_UPDATE_CHANNELS_CAPACITY);
+    pub const UPDATE_CHANNELS_ITEMS: FieldOffset<BufferTag, *mut c_void> =
+        FieldOffset::new(window::BUFFER_UPDATE_CHANNELS_ITEMS);
+    pub const UPDATE_CHANNELS_SIZE: FieldOffset<BufferTag, usize> =
+        FieldOffset::new(window::BUFFER_UPDATE_CHANNELS_SIZE);
+    pub const USER_COMMANDS: FieldOffset<BufferTag, c_void> =
+        FieldOffset::new(window::BUFFER_USER_COMMANDS);
 }
 
 /// Typed `win_T` field offsets derived from the single-source-of-truth constants.
@@ -767,6 +833,91 @@ pub mod win {
     pub const VSEP: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_VSEP);
     pub const WIDTH_REQUEST: FieldOffset<WindowTag, i32> =
         FieldOffset::new(window::WIN_WIDTH_REQUEST);
+    pub const ALL_SCROLLOFF: FieldOffset<WindowTag, i64> =
+        FieldOffset::new(window::WIN_ALL_SCROLLOFF);
+    pub const ALL_SIDESCROLLOFF: FieldOffset<WindowTag, i64> =
+        FieldOffset::new(window::WIN_ALL_SIDESCROLLOFF);
+    pub const ALT_FNUM: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_ALT_FNUM);
+    pub const CHANGELIST_INDEX: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_CHANGELIST_INDEX);
+    pub const COLORCOLUMN: FieldOffset<WindowTag, *mut u8> =
+        FieldOffset::new(window::WIN_COLORCOLUMN);
+    pub const COLORCOLUMNS: FieldOffset<WindowTag, *mut i32> =
+        FieldOffset::new(window::WIN_COLORCOLUMNS);
+    pub const CORRECTED_CURSOR: FieldOffset<WindowTag, crate::value::mbyte::Position> =
+        FieldOffset::new(window::WIN_CORRECTED_CURSOR);
+    pub const CORRECTED_TOPLINE: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_CORRECTED_TOPLINE);
+    pub const EXTERNAL: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_EXTERNAL);
+    pub const FIXBUF: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_FIXBUF);
+    pub const FIXHEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_FIXHEIGHT);
+    pub const FIXWIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_FIXWIDTH);
+    pub const FIX_CURSOR_PENDING: FieldOffset<WindowTag, bool> =
+        FieldOffset::new(window::WIN_FIX_CURSOR_PENDING);
+    pub const FOLDINVALID: FieldOffset<WindowTag, bool> =
+        FieldOffset::new(window::WINDOW_FOLDINVALID);
+    pub const FRACTION: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_FRACTION);
+    pub const JUMPLIST: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_JUMPLIST);
+    pub const JUMPLIST_IDX: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_JUMPLIST_IDX);
+    pub const JUMPLIST_LEN: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_JUMPLIST_LEN);
+    pub const LAST_HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LAST_HEIGHT);
+    pub const LAST_LEFTCOL: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_LAST_LEFTCOL);
+    pub const LAST_SKIPCOL: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_LAST_SKIPCOL);
+    pub const LAST_TOPFILL: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_LAST_TOPFILL);
+    pub const LAST_TOPLINE: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_LAST_TOPLINE);
+    pub const LAST_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_LAST_WIDTH);
+    pub const LEADMULTISPACE: FieldOffset<WindowTag, *mut c_void> =
+        FieldOffset::new(window::WIN_LEADMULTISPACE);
+    pub const LOCALDIR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_LOCALDIR);
+    pub const MULTISPACE: FieldOffset<WindowTag, *mut c_void> =
+        FieldOffset::new(window::WIN_MULTISPACE);
+    pub const NEXT_MATCH_ID: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_NEXT_MATCH_ID);
+    pub const NORMALNC_ATTR: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_NORMALNC_ATTR);
+    pub const NORMAL_ATTR: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_NORMAL_ATTR);
+    pub const OUTER_HEIGHT: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_OUTER_HEIGHT);
+    pub const OUTER_WIDTH: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_OUTER_WIDTH);
+    pub const PCMARK: FieldOffset<WindowTag, crate::value::mbyte::Position> =
+        FieldOffset::new(window::WIN_PCMARK);
+    pub const POS_CHANGED: FieldOffset<WindowTag, bool> = FieldOffset::new(window::WIN_POS_CHANGED);
+    pub const PREVDIR: FieldOffset<WindowTag, *mut u8> = FieldOffset::new(window::WIN_PREVDIR);
+    pub const PREV_FRACTION_ROW: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_PREV_FRACTION_ROW);
+    pub const PREV_HEIGHT: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_PREV_HEIGHT);
+    pub const PREV_PCMARK: FieldOffset<WindowTag, crate::value::mbyte::Position> =
+        FieldOffset::new(window::WIN_PREV_PCMARK);
+    pub const PREV_ROW: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_PREV_ROW);
+    pub const RELATIVE: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_RELATIVE);
+    pub const SAVED_CURSOR: FieldOffset<WindowTag, crate::value::mbyte::Position> =
+        FieldOffset::new(window::WIN_SAVED_CURSOR);
+    pub const SAVED_TOPLINE: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_SAVED_TOPLINE);
+    pub const SCROLL_LNUM: FieldOffset<WindowTag, i64> = FieldOffset::new(window::WIN_SCROLL_LNUM);
+    pub const SCROLL_SID: FieldOffset<WindowTag, i32> = FieldOffset::new(window::WIN_SCROLL_SID);
+    pub const TAGSTACK: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_TAGSTACK);
+    pub const TAGSTACK_INDEX: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_TAGSTACK_INDEX);
+    pub const TAGSTACK_LEN: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_TAGSTACK_LEN);
+    pub const TOPLINE_WAS_SET: FieldOffset<WindowTag, u8> =
+        FieldOffset::new(window::WINDOW_TOPLINE_WAS_SET);
+    pub const VIEWPORT_BOTLINE: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_VIEWPORT_BOTLINE);
+    pub const VIEWPORT_SKIPCOL: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_VIEWPORT_SKIPCOL);
+    pub const VIEWPORT_TOPFILL: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_VIEWPORT_TOPFILL);
+    pub const VIEWPORT_TOPLINE: FieldOffset<WindowTag, i32> =
+        FieldOffset::new(window::WIN_VIEWPORT_TOPLINE);
+    pub const WINVAR: FieldOffset<WindowTag, c_void> = FieldOffset::new(window::WIN_WINVAR);
 }
 
 /// Typed `tabpage_T` field offsets derived from the single-source-of-truth constants.
@@ -1255,5 +1406,393 @@ mod tests {
             win::WIDTH_REQUEST.offset(),
             crate::value::window::WIN_WIDTH_REQUEST
         );
+
+        // Wave 2 storage/features/command/core buffer & window descriptors: alignment + single-source parity.
+        assert_aligned(buf::DID_FILETYPE);
+        assert_aligned(buf::FILE_ID_VALID);
+        assert_aligned(buf::INFOS_CAPACITY);
+        assert_aligned(buf::KEYMAP_STATE);
+        assert_aligned(buf::LAST_POPUP_TICK);
+        assert_aligned(buf::MODELINE);
+        assert_aligned(buf::MODIFIED_NANOSECONDS);
+        assert_aligned(buf::MODIFIED_SECONDS);
+        assert_aligned(buf::PROMPT_APPEND);
+        assert_aligned(buf::PROMPT_TEXT);
+        assert_aligned(buf::SAVING);
+        assert_aligned(buf::SPLIT_LOCK);
+        assert_aligned(buf::START_BOM);
+        assert_aligned(buf::START_ENCODING);
+        assert_aligned(buf::START_EOF);
+        assert_aligned(buf::START_EOL);
+        assert_aligned(buf::TICK_KEY);
+        assert_aligned(buf::UPDATE_CALLBACKS_CAPACITY);
+        assert_aligned(buf::UPDATE_CALLBACKS_ITEMS);
+        assert_aligned(buf::UPDATE_CALLBACKS_SIZE);
+        assert_aligned(buf::UPDATE_CHANNELS_CAPACITY);
+        assert_aligned(buf::UPDATE_CHANNELS_ITEMS);
+        assert_aligned(buf::UPDATE_CHANNELS_SIZE);
+        assert_eq!(
+            buf::ADDITIONAL.offset(),
+            crate::value::window::BUFFER_ADDITIONAL
+        );
+        assert_eq!(
+            buf::CHANGE_MARKS.offset(),
+            crate::value::window::BUFFER_CHANGE_MARKS
+        );
+        assert_eq!(
+            buf::DID_FILETYPE.offset(),
+            crate::value::window::BUFFER_DID_FILETYPE
+        );
+        assert_eq!(buf::FILE_ID.offset(), crate::value::window::BUFFER_FILE_ID);
+        assert_eq!(
+            buf::FILE_ID_VALID.offset(),
+            crate::value::window::BUFFER_FILE_ID_VALID
+        );
+        assert_eq!(
+            buf::INFOS_CAPACITY.offset(),
+            crate::value::window::BUFFER_INFOS_CAPACITY
+        );
+        assert_eq!(
+            buf::KEYMAP_STATE.offset(),
+            crate::value::window::BUFFER_KEYMAP_STATE
+        );
+        assert_eq!(
+            buf::KEYWORDS_IGNORE_CASE.offset(),
+            crate::value::window::BUFFER_KEYWORDS_IGNORE_CASE
+        );
+        assert_eq!(
+            buf::LANGUAGES.offset(),
+            crate::value::window::BUFFER_LANGUAGES
+        );
+        assert_eq!(
+            buf::LAST_CHANGE.offset(),
+            crate::value::window::BUFFER_LAST_CHANGE
+        );
+        assert_eq!(
+            buf::LAST_INSERT.offset(),
+            crate::value::window::BUFFER_LAST_INSERT
+        );
+        assert_eq!(
+            buf::LAST_POPUP_TICK.offset(),
+            crate::value::window::BUFFER_LAST_POPUP_TICK
+        );
+        assert_eq!(
+            buf::MODELINE.offset(),
+            crate::value::window::BUFFER_MODELINE
+        );
+        assert_eq!(
+            buf::MODIFIED_NANOSECONDS.offset(),
+            crate::value::window::BUFFER_MODIFIED_NANOSECONDS
+        );
+        assert_eq!(
+            buf::MODIFIED_SECONDS.offset(),
+            crate::value::window::BUFFER_MODIFIED_SECONDS
+        );
+        assert_eq!(
+            buf::NAMED_MARKS.offset(),
+            crate::value::window::BUFFER_NAMED_MARKS
+        );
+        assert_eq!(
+            buf::OPERATION_END.offset(),
+            crate::value::window::BUFFER_OPERATION_END
+        );
+        assert_eq!(
+            buf::OPERATION_START.offset(),
+            crate::value::window::BUFFER_OPERATION_START
+        );
+        assert_eq!(
+            buf::PROMPT_APPEND.offset(),
+            crate::value::window::BUFFER_PROMPT_APPEND
+        );
+        assert_eq!(
+            buf::PROMPT_CALLBACK.offset(),
+            crate::value::window::BUFFER_PROMPT_CALLBACK
+        );
+        assert_eq!(
+            buf::PROMPT_INTERRUPT.offset(),
+            crate::value::window::BUFFER_PROMPT_INTERRUPT
+        );
+        assert_eq!(
+            buf::PROMPT_TEXT.offset(),
+            crate::value::window::BUFFER_PROMPT_TEXT
+        );
+        assert_eq!(buf::SAVING.offset(), crate::value::window::BUFFER_SAVING);
+        assert_eq!(
+            buf::SCOPE_VARIABLE.offset(),
+            crate::value::window::BUFFER_SCOPE_VARIABLE
+        );
+        assert_eq!(
+            buf::SPLIT_LOCK.offset(),
+            crate::value::window::BUFFER_SPLIT_LOCK
+        );
+        assert_eq!(
+            buf::START_BOM.offset(),
+            crate::value::window::BUFFER_START_BOM
+        );
+        assert_eq!(
+            buf::START_ENCODING.offset(),
+            crate::value::window::BUFFER_START_ENCODING
+        );
+        assert_eq!(
+            buf::START_EOF.offset(),
+            crate::value::window::BUFFER_START_EOF
+        );
+        assert_eq!(
+            buf::START_EOL.offset(),
+            crate::value::window::BUFFER_START_EOL
+        );
+        assert_eq!(
+            buf::TICK_KEY.offset(),
+            crate::value::window::BUFFER_TICK_KEY
+        );
+        assert_eq!(
+            buf::UPDATE_CALLBACKS_CAPACITY.offset(),
+            crate::value::window::BUFFER_UPDATE_CALLBACKS_CAPACITY
+        );
+        assert_eq!(
+            buf::UPDATE_CALLBACKS_ITEMS.offset(),
+            crate::value::window::BUFFER_UPDATE_CALLBACKS_ITEMS
+        );
+        assert_eq!(
+            buf::UPDATE_CALLBACKS_SIZE.offset(),
+            crate::value::window::BUFFER_UPDATE_CALLBACKS_SIZE
+        );
+        assert_eq!(
+            buf::UPDATE_CHANNELS_CAPACITY.offset(),
+            crate::value::window::BUFFER_UPDATE_CHANNELS_CAPACITY
+        );
+        assert_eq!(
+            buf::UPDATE_CHANNELS_ITEMS.offset(),
+            crate::value::window::BUFFER_UPDATE_CHANNELS_ITEMS
+        );
+        assert_eq!(
+            buf::UPDATE_CHANNELS_SIZE.offset(),
+            crate::value::window::BUFFER_UPDATE_CHANNELS_SIZE
+        );
+        assert_eq!(
+            buf::USER_COMMANDS.offset(),
+            crate::value::window::BUFFER_USER_COMMANDS
+        );
+
+        assert_aligned(win::ALL_SCROLLOFF);
+        assert_aligned(win::ALL_SIDESCROLLOFF);
+        assert_aligned(win::ALT_FNUM);
+        assert_aligned(win::CHANGELIST_INDEX);
+        assert_aligned(win::COLORCOLUMN);
+        assert_aligned(win::COLORCOLUMNS);
+        assert_aligned(win::CORRECTED_CURSOR);
+        assert_aligned(win::CORRECTED_TOPLINE);
+        assert_aligned(win::EXTERNAL);
+        assert_aligned(win::FIXBUF);
+        assert_aligned(win::FIXHEIGHT);
+        assert_aligned(win::FIXWIDTH);
+        assert_aligned(win::FIX_CURSOR_PENDING);
+        assert_aligned(win::FOLDINVALID);
+        assert_aligned(win::FRACTION);
+        assert_aligned(win::JUMPLIST_IDX);
+        assert_aligned(win::JUMPLIST_LEN);
+        assert_aligned(win::LAST_HEIGHT);
+        assert_aligned(win::LAST_LEFTCOL);
+        assert_aligned(win::LAST_SKIPCOL);
+        assert_aligned(win::LAST_TOPFILL);
+        assert_aligned(win::LAST_TOPLINE);
+        assert_aligned(win::LAST_WIDTH);
+        assert_aligned(win::LEADMULTISPACE);
+        assert_aligned(win::LOCALDIR);
+        assert_aligned(win::MULTISPACE);
+        assert_aligned(win::NEXT_MATCH_ID);
+        assert_aligned(win::NORMALNC_ATTR);
+        assert_aligned(win::NORMAL_ATTR);
+        assert_aligned(win::OUTER_HEIGHT);
+        assert_aligned(win::OUTER_WIDTH);
+        assert_aligned(win::PCMARK);
+        assert_aligned(win::POS_CHANGED);
+        assert_aligned(win::PREVDIR);
+        assert_aligned(win::PREV_FRACTION_ROW);
+        assert_aligned(win::PREV_HEIGHT);
+        assert_aligned(win::PREV_PCMARK);
+        assert_aligned(win::PREV_ROW);
+        assert_aligned(win::RELATIVE);
+        assert_aligned(win::SAVED_CURSOR);
+        assert_aligned(win::SAVED_TOPLINE);
+        assert_aligned(win::SCROLL_LNUM);
+        assert_aligned(win::SCROLL_SID);
+        assert_aligned(win::TAGSTACK_INDEX);
+        assert_aligned(win::TAGSTACK_LEN);
+        assert_aligned(win::TOPLINE_WAS_SET);
+        assert_aligned(win::VIEWPORT_BOTLINE);
+        assert_aligned(win::VIEWPORT_SKIPCOL);
+        assert_aligned(win::VIEWPORT_TOPFILL);
+        assert_aligned(win::VIEWPORT_TOPLINE);
+        assert_eq!(
+            win::ALL_SCROLLOFF.offset(),
+            crate::value::window::WIN_ALL_SCROLLOFF
+        );
+        assert_eq!(
+            win::ALL_SIDESCROLLOFF.offset(),
+            crate::value::window::WIN_ALL_SIDESCROLLOFF
+        );
+        assert_eq!(win::ALT_FNUM.offset(), crate::value::window::WIN_ALT_FNUM);
+        assert_eq!(
+            win::CHANGELIST_INDEX.offset(),
+            crate::value::window::WIN_CHANGELIST_INDEX
+        );
+        assert_eq!(
+            win::COLORCOLUMN.offset(),
+            crate::value::window::WIN_COLORCOLUMN
+        );
+        assert_eq!(
+            win::COLORCOLUMNS.offset(),
+            crate::value::window::WIN_COLORCOLUMNS
+        );
+        assert_eq!(
+            win::CORRECTED_CURSOR.offset(),
+            crate::value::window::WIN_CORRECTED_CURSOR
+        );
+        assert_eq!(
+            win::CORRECTED_TOPLINE.offset(),
+            crate::value::window::WIN_CORRECTED_TOPLINE
+        );
+        assert_eq!(win::EXTERNAL.offset(), crate::value::window::WIN_EXTERNAL);
+        assert_eq!(win::FIXBUF.offset(), crate::value::window::WIN_FIXBUF);
+        assert_eq!(win::FIXHEIGHT.offset(), crate::value::window::WIN_FIXHEIGHT);
+        assert_eq!(win::FIXWIDTH.offset(), crate::value::window::WIN_FIXWIDTH);
+        assert_eq!(
+            win::FIX_CURSOR_PENDING.offset(),
+            crate::value::window::WIN_FIX_CURSOR_PENDING
+        );
+        assert_eq!(
+            win::FOLDINVALID.offset(),
+            crate::value::window::WINDOW_FOLDINVALID
+        );
+        assert_eq!(win::FRACTION.offset(), crate::value::window::WIN_FRACTION);
+        assert_eq!(win::JUMPLIST.offset(), crate::value::window::WIN_JUMPLIST);
+        assert_eq!(
+            win::JUMPLIST_IDX.offset(),
+            crate::value::window::WIN_JUMPLIST_IDX
+        );
+        assert_eq!(
+            win::JUMPLIST_LEN.offset(),
+            crate::value::window::WIN_JUMPLIST_LEN
+        );
+        assert_eq!(
+            win::LAST_HEIGHT.offset(),
+            crate::value::window::WIN_LAST_HEIGHT
+        );
+        assert_eq!(
+            win::LAST_LEFTCOL.offset(),
+            crate::value::window::WIN_LAST_LEFTCOL
+        );
+        assert_eq!(
+            win::LAST_SKIPCOL.offset(),
+            crate::value::window::WIN_LAST_SKIPCOL
+        );
+        assert_eq!(
+            win::LAST_TOPFILL.offset(),
+            crate::value::window::WIN_LAST_TOPFILL
+        );
+        assert_eq!(
+            win::LAST_TOPLINE.offset(),
+            crate::value::window::WIN_LAST_TOPLINE
+        );
+        assert_eq!(
+            win::LAST_WIDTH.offset(),
+            crate::value::window::WIN_LAST_WIDTH
+        );
+        assert_eq!(
+            win::LEADMULTISPACE.offset(),
+            crate::value::window::WIN_LEADMULTISPACE
+        );
+        assert_eq!(win::LOCALDIR.offset(), crate::value::window::WIN_LOCALDIR);
+        assert_eq!(
+            win::MULTISPACE.offset(),
+            crate::value::window::WIN_MULTISPACE
+        );
+        assert_eq!(
+            win::NEXT_MATCH_ID.offset(),
+            crate::value::window::WIN_NEXT_MATCH_ID
+        );
+        assert_eq!(
+            win::NORMALNC_ATTR.offset(),
+            crate::value::window::WIN_NORMALNC_ATTR
+        );
+        assert_eq!(
+            win::NORMAL_ATTR.offset(),
+            crate::value::window::WIN_NORMAL_ATTR
+        );
+        assert_eq!(
+            win::OUTER_HEIGHT.offset(),
+            crate::value::window::WIN_OUTER_HEIGHT
+        );
+        assert_eq!(
+            win::OUTER_WIDTH.offset(),
+            crate::value::window::WIN_OUTER_WIDTH
+        );
+        assert_eq!(win::PCMARK.offset(), crate::value::window::WIN_PCMARK);
+        assert_eq!(
+            win::POS_CHANGED.offset(),
+            crate::value::window::WIN_POS_CHANGED
+        );
+        assert_eq!(win::PREVDIR.offset(), crate::value::window::WIN_PREVDIR);
+        assert_eq!(
+            win::PREV_FRACTION_ROW.offset(),
+            crate::value::window::WIN_PREV_FRACTION_ROW
+        );
+        assert_eq!(
+            win::PREV_HEIGHT.offset(),
+            crate::value::window::WIN_PREV_HEIGHT
+        );
+        assert_eq!(
+            win::PREV_PCMARK.offset(),
+            crate::value::window::WIN_PREV_PCMARK
+        );
+        assert_eq!(win::PREV_ROW.offset(), crate::value::window::WIN_PREV_ROW);
+        assert_eq!(win::RELATIVE.offset(), crate::value::window::WIN_RELATIVE);
+        assert_eq!(
+            win::SAVED_CURSOR.offset(),
+            crate::value::window::WIN_SAVED_CURSOR
+        );
+        assert_eq!(
+            win::SAVED_TOPLINE.offset(),
+            crate::value::window::WIN_SAVED_TOPLINE
+        );
+        assert_eq!(
+            win::SCROLL_LNUM.offset(),
+            crate::value::window::WIN_SCROLL_LNUM
+        );
+        assert_eq!(
+            win::SCROLL_SID.offset(),
+            crate::value::window::WIN_SCROLL_SID
+        );
+        assert_eq!(win::TAGSTACK.offset(), crate::value::window::WIN_TAGSTACK);
+        assert_eq!(
+            win::TAGSTACK_INDEX.offset(),
+            crate::value::window::WIN_TAGSTACK_INDEX
+        );
+        assert_eq!(
+            win::TAGSTACK_LEN.offset(),
+            crate::value::window::WIN_TAGSTACK_LEN
+        );
+        assert_eq!(
+            win::TOPLINE_WAS_SET.offset(),
+            crate::value::window::WINDOW_TOPLINE_WAS_SET
+        );
+        assert_eq!(
+            win::VIEWPORT_BOTLINE.offset(),
+            crate::value::window::WIN_VIEWPORT_BOTLINE
+        );
+        assert_eq!(
+            win::VIEWPORT_SKIPCOL.offset(),
+            crate::value::window::WIN_VIEWPORT_SKIPCOL
+        );
+        assert_eq!(
+            win::VIEWPORT_TOPFILL.offset(),
+            crate::value::window::WIN_VIEWPORT_TOPFILL
+        );
+        assert_eq!(
+            win::VIEWPORT_TOPLINE.offset(),
+            crate::value::window::WIN_VIEWPORT_TOPLINE
+        );
+        assert_eq!(win::WINVAR.offset(), crate::value::window::WIN_WINVAR);
     }
 }
