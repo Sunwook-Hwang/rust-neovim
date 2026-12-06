@@ -1302,6 +1302,56 @@ pub unsafe fn strrep_cstr(source: *const u8, needle: *const u8, replacement: *co
     }
 }
 
+/// Pure Safe Rust signed decimal `i64` parser matching `strtoimax(..., 10)` clamping & overflow.
+pub fn parse_decimal_i64(bytes: &[u8]) -> Option<(i64, usize, bool)> {
+    let (negative, start) = match bytes.first() {
+        Some(&b'-') => (true, 1usize),
+        Some(&b'+') => (false, 1usize),
+        _ => (false, 0usize),
+    };
+    let cutoff = i64::MAX as u64 / 10;
+    let last = 7 + u64::from(negative);
+    let mut n = 0u64;
+    let mut overflow = false;
+    let mut idx = start;
+    while let Some(&b) = bytes.get(idx) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        let digit = u64::from(b - b'0');
+        if n > cutoff || (n == cutoff && digit > last) {
+            overflow = true;
+            while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
+                idx += 1;
+            }
+            break;
+        }
+        n = n * 10 + digit;
+        idx += 1;
+    }
+    if idx == start {
+        return None;
+    }
+    let val = if overflow {
+        if negative { i64::MIN } else { i64::MAX }
+    } else if negative {
+        (n as i64).wrapping_neg()
+    } else {
+        n as i64
+    };
+    Some((val, idx, overflow))
+}
+
+/// Pure Safe Rust wrapper around [`parse_decimal_i64`] matching `try_getdigits` semantics:
+/// skips leading ASCII whitespace and returns `(value, total_bytes_consumed, no_overflow)`.
+pub fn try_getdigits_bytes(bytes: &[u8]) -> (i64, usize, bool) {
+    let skip = bytes.iter().take_while(|b| b.is_ascii_whitespace()).count();
+    match parse_decimal_i64(&bytes[skip..]) {
+        Some((val, consumed, overflow)) => (val, skip + consumed, !overflow),
+        None => (0, 0, true),
+    }
+}
+
 #[cfg(test)]
 mod striequal_tests {
     use super::*;

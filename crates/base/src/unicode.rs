@@ -328,6 +328,14 @@ pub unsafe fn utf_class_with_chartab(c: i32, chartab: *const u64) -> i32 {
     unsafe { reovim_utf_class(c, chartab, unicode_property_bits_c) }
 }
 
+/// Pure Safe Rust check whether codepoint `c` is a keyword character under `chartab`.
+pub fn iswordc_tab(c: i32, chartab: &[u64; 4]) -> bool {
+    if c < 0x100 {
+        return c > 0 && (chartab[(c as usize) >> 6] & (1u64 << (c & 0x3f))) != 0;
+    }
+    isword_with(c, chartab, crate::utf8proc::unicode_property_bits)
+}
+
 pub unsafe fn reovim_utf_class(c: i32, chartab: *const u64, property: Property) -> i32 {
     static EMPTY: [u64; 4] = [0; 4];
     // SAFETY: when `chartab` is non-null it has four readable `u64` keyword bitsets.

@@ -105,7 +105,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l3_profile_setlimit(msec: i64) -> u64;
     pub fn reovim_upcall_l3_profile_passed_limit(tm: u64) -> bool;
     pub fn reovim_upcall_l3_p_sps_ptr() -> *mut *mut u8;
-    pub fn reovim_upcall_l3_getdigits_int(pp: *mut *mut u8, strict: bool, def: i32) -> i32;
     pub fn reovim_upcall_l3_plain_vgetc() -> i32;
     pub fn reovim_upcall_l3_spell_sugdrive_expr_each(
         badword: *mut u8,

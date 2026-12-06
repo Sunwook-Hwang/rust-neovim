@@ -1267,12 +1267,13 @@ unsafe fn chk_modeline(line_number: i32, flags: i32) -> i32 {
                                 3
                             },
                     );
-                    let mut version = 0;
-                    if !crate::upcalls_l4_eval::reovim_upcall_l4e_t_try_getdigits(&mut cursor,
-                        &mut version,
-                    ) {
+                    let (version, consumed, ok) = reovim_base::text::try_getdigits_bytes(
+                        core::ffi::CStr::from_ptr(cursor.cast()).to_bytes(),
+                    );
+                    if !ok {
                         continue;
                     }
+                    cursor = cursor.add(consumed);
                     let minimum = i64::from(super::host::vim_version());
                     let colon = *cursor == b':';
                     let uppercase_set = if byte == b'V' && colon {

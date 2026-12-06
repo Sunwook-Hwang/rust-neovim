@@ -224,10 +224,8 @@ unsafe extern "C-unwind" {
         b: B,
         c: core::ffi::c_long,
     ) -> core::ffi::c_long;
-    pub fn reovim_upcall_l4e_t_try_getdigits(a: *mut *mut u8, b: *mut i64) -> B;
     pub fn reovim_upcall_l4e_t_vim_isprintc(a: N) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordc(a: N) -> B;
-    pub fn reovim_upcall_l4e_t_vim_iswordc_tab(a: N, b: *const u64) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordp(a: U) -> B;
     pub fn reovim_upcall_l4e_t_vim_iswordp_buf(a: U, b: V) -> B;
     pub fn reovim_upcall_l4e_t_ptr2cells(a: U) -> N;
@@ -611,7 +609,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_t_transchar(N) -> *mut u8;
         reovim_upcall_l4e_t_transchar_buf() -> *mut u8;
         reovim_upcall_l4e_t_transchar_byte_buf(CV, N) -> *mut u8;
-        reovim_upcall_l4e_t_try_getdigits(*mut *mut u8, *mut i64) -> B;
         reovim_upcall_l4e_t_tv_float(*mut crate::value::Value, *mut N) -> f64;
         reovim_upcall_l4e_t_tv_nr(*mut crate::value::Value, *mut N) -> i64;
         reovim_upcall_l4e_t_tv_ptr(*mut crate::value::Value, *mut N) -> CV;
@@ -635,7 +632,6 @@ mod link_test_stubs {
         reovim_upcall_l4e_v_unref_dict(*mut crate::value::Dict);
         reovim_upcall_l0_escape_text(U, U, core::ffi::c_char, B) -> *mut u8;
         reovim_upcall_l0_transchar(N) -> U;
-        reovim_upcall_l3_getdigits_int(*mut *mut u8, B, N) -> N;
         reovim_upcall_l3_text_fname(N) -> B;
         vim_isprintc(N) -> B;
         reovim_upcall_l4e_x_vars_new_script(N);

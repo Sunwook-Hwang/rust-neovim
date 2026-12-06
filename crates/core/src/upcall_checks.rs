@@ -977,10 +977,6 @@ const _: () = {
         reovim_text::upcalls::reovim_upcall_l3_p_sps_ptr;
     let _: unsafe extern "C-unwind" fn() -> *mut *mut u8 =
         crate::upcall_exports_l3::reovim_upcall_l3_p_sps_ptr;
-    let _: unsafe extern "C-unwind" fn(*mut *mut u8, bool, i32) -> i32 =
-        reovim_text::upcalls::reovim_upcall_l3_getdigits_int;
-    let _: unsafe extern "C-unwind" fn(*mut *mut u8, bool, i32) -> i32 =
-        reovim_expr::upcall_exports::reovim_upcall_l3_getdigits_int;
     let _: unsafe extern "C-unwind" fn() -> i32 =
         reovim_text::upcalls::reovim_upcall_l3_plain_vgetc;
     let _: unsafe extern "C-unwind" fn() -> i32 =

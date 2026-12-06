@@ -114,11 +114,10 @@ unsafe fn init(loop_: *mut c_void, w: *mut c_void, endpoint: *const u8, h: &Host
         if !end.is_null() {
             *end = 0;
             let mut port = end.add(1);
-            let mut parsed = 0i64;
-            let mut cursor = port;
-            if !crate::upcalls_l4_eval::reovim_upcall_l4e_t_try_getdigits(&mut cursor, &mut parsed)
-                || !(0..=65535).contains(&parsed)
-            {
+            let (parsed, _consumed, ok) = reovim_base::text::try_getdigits_bytes(
+                core::ffi::CStr::from_ptr(port.cast()).to_bytes(),
+            );
+            if !ok || !(0..=65535).contains(&parsed) {
                 super::libuv_proc::retired::reovim_socket_log(0, port, 0);
                 return socket_host::INVALID;
             }

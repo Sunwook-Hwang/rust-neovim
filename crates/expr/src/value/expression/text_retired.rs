@@ -356,10 +356,7 @@ crate::unicode::reovim_isword(
     crate::value::mbyte::retired::reovim_unicode_property,
 ));
 entry!("vim_iswordc_tab", entry_vim_iswordc_tab, (c: i32, chartab: *const u64) -> bool, {
-    if c < 0x100 {
-        return c > 0 && (*chartab.add((c as usize) >> 6) & (1u64 << (c & 0x3f))) != 0;
-    }
-    crate::unicode::reovim_isword(c, chartab, crate::value::mbyte::retired::reovim_unicode_property)
+    reovim_base::unicode::iswordc_tab(c, &*chartab.cast::<[u64; 4]>())
 });
 entry!(internal "vim_iswordc_buf", entry_vim_iswordc_buf, (c: i32, buf: *mut c_void) -> bool,
 crate::unicode::reovim_isword(

@@ -190,11 +190,6 @@ e!(
     (c: i32) -> bool,
     reovim_base::text::reovim_text_fname(c, crate::value::expression::text::chartab())
 );
-e!(
-    reovim_upcall_l3_getdigits_int,
-    (pp: *mut *mut u8, strict: bool, def: i32) -> i32,
-    crate::value::expression::text::reovim_getdigits_int(pp, strict, def)
-);
 
 pub use c6b::*;
 
@@ -215,10 +210,8 @@ mod c6b {
     e!(reovim_upcall_l4e_t_getdigits_int, (a: *mut *mut u8, b: B, c: N) -> N, et::reovim_getdigits_int(a, b, c));
     e!(reovim_upcall_l4e_t_getdigits_int32, (a: *mut *mut u8, b: B, c: N) -> N, et::reovim_getdigits_int32(a, b, c));
     e!(reovim_upcall_l4e_t_getdigits_long, (a: *mut *mut u8, b: B, c: core::ffi::c_long) -> core::ffi::c_long, et::reovim_getdigits_long(a, b, c));
-    e!(reovim_upcall_l4e_t_try_getdigits, (a: *mut *mut u8, b: *mut i64) -> B, etr::entry_try_getdigits(a, b));
     e!(reovim_upcall_l4e_t_vim_isprintc, (a: N) -> B, etr::entry_vim_isprintc(a));
     e!(reovim_upcall_l4e_t_vim_iswordc, (a: N) -> B, etr::entry_vim_iswordc(a));
-    e!(reovim_upcall_l4e_t_vim_iswordc_tab, (a: N, b: *const u64) -> B, etr::entry_vim_iswordc_tab(a, b));
     e!(reovim_upcall_l4e_t_vim_iswordp, (a: U) -> B, etr::entry_vim_iswordp(a));
     e!(reovim_upcall_l4e_t_vim_iswordp_buf, (a: U, b: V) -> B, et::reovim_vim_iswordp_buf(a, b));
     e!(reovim_upcall_l4e_t_ptr2cells, (a: U) -> N, etr::entry_ptr2cells(a));

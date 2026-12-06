@@ -41,10 +41,10 @@ use crate::grapheme::{utf8proc_grapheme_break, utf8proc_grapheme_break_stateful}
 use crate::message::retired::msg::emsg;
 use crate::message::retired::msg::msg;
 pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc_tab as vim_iswordc_tab;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
 pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
+use reovim_base::unicode::iswordc_tab as vim_iswordc_tab;
 
 pub unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
     // SAFETY: Caller passes a valid UTF-8 byte slice `(buf, len)` for screen-char interning.
@@ -629,7 +629,7 @@ pub unsafe extern "C" fn mb_get_class_tab(p: *const u8, chartab: *const u64) -> 
             if b == 0 || b == b' ' || b == b'\t' {
                 return 0;
             }
-            return if vim_iswordc_tab(b as i32, chartab) {
+            return if vim_iswordc_tab(b as i32, &*chartab.cast::<[u64; 4]>()) {
                 2
             } else {
                 1
