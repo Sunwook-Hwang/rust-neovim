@@ -517,9 +517,19 @@ pub unsafe fn eq(s: *const u8, name: &CStr) -> bool {
     // SAFETY: Caller supplies a valid NUL-terminated string `s`.
     unsafe { CStr::from_ptr(s.cast()).to_bytes() == name.to_bytes() }
 }
-unsafe fn cat(dst: *mut u8, src: *const u8) {
-    unsafe { ptr::copy_nonoverlapping(src, dst.add(strlen(dst)), strlen(src) + 1) }
+/// Pure Safe Rust single-pass concatenation of byte slices into `out` with a trailing NUL.
+/// Returns the number of bytes written excluding the NUL terminator.
+fn join_cstr_parts(out: &mut [u8], parts: &[&[u8]]) -> usize {
+    let mut pos = 0usize;
+    for part in parts {
+        let end = pos + part.len();
+        out[pos..end].copy_from_slice(part);
+        pos = end;
+    }
+    out[pos] = 0;
+    pos
 }
+
 pub unsafe fn save(spin: *mut c_void, s: *const u8) -> *mut u8 {
     unsafe {
         let size = strlen(s) + 1;
@@ -565,14 +575,6 @@ pub fn opt_cstr_bytes_eq(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
     a == b
 }
 
-unsafe fn info_item(s: *const u8) -> bool {
-    // SAFETY: Caller supplies a valid NUL-terminated string.
-    unsafe { is_affix_info_key(CStr::from_ptr(s.cast()).to_bytes()) }
-}
-unsafe fn sal_bool(s: *const u8) -> bool {
-    // SAFETY: Caller supplies a valid NUL-terminated string.
-    unsafe { is_sal_truthy(CStr::from_ptr(s.cast()).to_bytes()) }
-}
 /// Pure Safe Rust parser for a single affix flag item (`AFT_CHAR`, `AFT_LONG`, `AFT_CAPLONG`,
 /// `AFT_NUM`), returning `(flag, bytes_consumed)`.
 pub(crate) fn parse_affix_flag_item(flagtype: i32, bytes: &[u8]) -> (u32, usize) {
@@ -762,17 +764,23 @@ unsafe fn renumber(spin: *mut c_void) {
 unsafe fn compflags(spin: *mut c_void, aff: *mut AffFile, flags: *mut u8) {
     unsafe {
         let slot: *mut *mut u8 = at(spin, OFF_SI_COMPFLAGS);
+        let prev = if (*slot).is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr((*slot).cast()).to_bytes()
+        };
         let mut len = strlen(flags) + 1;
-        if !(*slot).is_null() {
-            len += strlen(*slot) + 1;
+        if !prev.is_empty() {
+            len += prev.len() + 1;
         }
         let out = wordtree::room(spin, len, false);
-        if !(*slot).is_null() {
-            ptr::copy_nonoverlapping(*slot, out, strlen(*slot) + 1);
-            cat(out, c"/".as_ptr().cast());
-        }
+        let prefix_len = if !prev.is_empty() {
+            join_cstr_parts(core::slice::from_raw_parts_mut(out, len), &[prev, b"/"])
+        } else {
+            0
+        };
         *slot = out;
-        let mut tp = out.add(strlen(out));
+        let mut tp = out.add(prefix_len);
         let mut p = flags;
         while *p != 0 {
             if is_comprule_op(*p) {
@@ -1045,17 +1053,23 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 {
                     message(M_FLAG_AFTER, fname, lnum, items[1]);
                 }
-            } else if info_item(items[0]) && itemcnt > 1 {
+            } else if is_affix_info_key(CStr::from_ptr(items[0].cast()).to_bytes()) && itemcnt > 1 {
                 let info: *mut *mut u8 = at(spin, OFF_SI_INFO);
-                let old = if (*info).is_null() { 0 } else { strlen(*info) };
-                let p = wordtree::room(spin, old + strlen(items[0]) + strlen(items[1]) + 3, false);
-                if !(*info).is_null() {
-                    ptr::copy_nonoverlapping(*info, p, old + 1);
-                    cat(p, c"\n".as_ptr().cast());
+                let old_bytes = if (*info).is_null() {
+                    &[][..]
+                } else {
+                    CStr::from_ptr((*info).cast()).to_bytes()
+                };
+                let k = CStr::from_ptr(items[0].cast()).to_bytes();
+                let v = CStr::from_ptr(items[1].cast()).to_bytes();
+                let cap = old_bytes.len() + k.len() + v.len() + 3;
+                let p = wordtree::room(spin, cap, false);
+                let out = core::slice::from_raw_parts_mut(p, cap);
+                if (*info).is_null() {
+                    join_cstr_parts(out, &[k, b" ", v]);
+                } else {
+                    join_cstr_parts(out, &[old_bytes, b"\n", k, b" ", v]);
                 }
-                cat(p, items[0]);
-                cat(p, c" ".as_ptr().cast());
-                cat(p, items[1]);
                 *info = p;
             } else if rule(c"MIDWORD", 2) && midword.is_null() {
                 midword = save(spin, items[1]);
@@ -1091,9 +1105,10 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 }
             } else if rule(c"COMPOUNDFLAG", 2) && flags.is_null() {
                 // Turn "COMPOUNDFLAG f" into the rule "f+".
-                let p = wordtree::room(spin, strlen(items[1]) + 2, false);
-                ptr::copy_nonoverlapping(items[1], p, strlen(items[1]) + 1);
-                cat(p, c"+".as_ptr().cast());
+                let item1 = CStr::from_ptr(items[1].cast()).to_bytes();
+                let cap = item1.len() + 2;
+                let p = wordtree::room(spin, cap, false);
+                join_cstr_parts(core::slice::from_raw_parts_mut(p, cap), &[item1, b"+"]);
                 flags = p;
             } else if rule(c"COMPOUNDRULES", 2) {
                 if parse_c_atoi_bytes(CStr::from_ptr(items[1].cast()).to_bytes()) == 0 {
@@ -1101,21 +1116,21 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
                 }
             } else if rule(c"COMPOUNDRULE", 2) {
                 // A lone number is the old rule count; anything else is a rule.
-                let mut digits = items[1].cast_const();
-                while (*digits).is_ascii_digit() {
-                    digits = digits.add(1);
-                }
-                if !flags.is_null() || *digits != 0 {
-                    let mut l = strlen(items[1]) + 1;
-                    if !flags.is_null() {
-                        l += strlen(flags) + 1;
+                let item1 = CStr::from_ptr(items[1].cast()).to_bytes();
+                if !flags.is_null() || !item1.iter().all(u8::is_ascii_digit) {
+                    let prev = if flags.is_null() {
+                        &[][..]
+                    } else {
+                        CStr::from_ptr(flags.cast()).to_bytes()
+                    };
+                    let cap = item1.len() + 1 + if flags.is_null() { 0 } else { prev.len() + 1 };
+                    let p = wordtree::room(spin, cap, false);
+                    let out = core::slice::from_raw_parts_mut(p, cap);
+                    if flags.is_null() {
+                        join_cstr_parts(out, &[item1]);
+                    } else {
+                        join_cstr_parts(out, &[prev, b"/", item1]);
                     }
-                    let p = wordtree::room(spin, l, false);
-                    if !flags.is_null() {
-                        ptr::copy_nonoverlapping(flags, p, strlen(flags) + 1);
-                        cat(p, c"/".as_ptr().cast());
-                    }
-                    cat(p, items[1]);
                     flags = p;
                 }
             } else if rule(c"COMPOUNDWORDMAX", 2) && compmax == 0 {
@@ -1459,11 +1474,14 @@ pub unsafe fn read(spin: *mut c_void, fname: *const u8) -> *mut AffFile {
             } else if rule(c"SAL", 3) {
                 if do_sal {
                     if eq(items[1], c"followup") {
-                        *at::<i32>(spin, OFF_SI_FOLLOWUP) = i32::from(sal_bool(items[2]));
+                        *at::<i32>(spin, OFF_SI_FOLLOWUP) =
+                            i32::from(is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes()));
                     } else if eq(items[1], c"collapse_result") {
-                        *at::<i32>(spin, OFF_SI_COLLAPSE) = i32::from(sal_bool(items[2]));
+                        *at::<i32>(spin, OFF_SI_COLLAPSE) =
+                            i32::from(is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes()));
                     } else if eq(items[1], c"remove_accents") {
-                        *at::<i32>(spin, OFF_SI_REM_ACCENTS) = i32::from(sal_bool(items[2]));
+                        *at::<i32>(spin, OFF_SI_REM_ACCENTS) =
+                            i32::from(is_sal_truthy(CStr::from_ptr(items[2].cast()).to_bytes()));
                     } else {
                         let to = if eq(items[2], c"_") {
                             c"".as_ptr().cast()
@@ -1813,5 +1831,10 @@ mod spell_affix_safe_tests {
             (super::ZERO_FLAG as u32, 1)
         );
         assert_eq!(super::parse_affix_flag_item(super::AFT_NUM, b"x"), (0, 1));
+
+        let mut joined = [0u8; 32];
+        let n = super::join_cstr_parts(&mut joined, &[b"prev", b"/", b"next"]);
+        assert_eq!(n, 9);
+        assert_eq!(&joined[..10], b"prev/next\0");
     }
 }
