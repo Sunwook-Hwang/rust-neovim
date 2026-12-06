@@ -1638,20 +1638,7 @@ unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
         //	{}
         while lnum > 1 {
             line = retired::ml_get(lnum - 1);
-            s = skipwhite(line);
-            if *s == b'#' || *s == 0 {
-                break;
-            }
-            while *s != 0 {
-                s = cin_skipcomment(s);
-                if *s == b'{' || *s == b'}' || (*s == b';' && cin_nocode(s.add(1)) != 0) {
-                    break;
-                }
-                if *s != 0 {
-                    s = s.add(1);
-                }
-            }
-            if *s != 0 {
+            if cin_line_has_stmt_boundary(cstr_bytes(line), curbuf_hash_comment()) {
                 break;
             }
             lnum -= 1;
@@ -2141,16 +2128,10 @@ unsafe fn parse_cino(buf: *mut c_void) {
             let mut divider = 0i32;
             if *p == b'.' {
                 // ".5s" means a fraction.
-                p = p.add(1);
-                fraction = retired::atoi(p);
-                while (*p).is_ascii_digit() {
-                    p = p.add(1);
-                    if divider != 0 {
-                        divider = divider.wrapping_mul(10);
-                    } else {
-                        divider = 10;
-                    }
-                }
+                let (frac, div, consumed) = parse_cino_fraction(cstr_bytes(p.add(1)));
+                fraction = frac;
+                divider = div;
+                p = p.add(1 + consumed);
             }
             if *p == b's' {
                 // "2s" means two times 'shiftwidth'.
@@ -4657,6 +4638,52 @@ unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
 }
 export!(reovim_in_cinkeys,in_cinkeys,(keytyped:i32,when:i32,line_is_empty:bool) -> bool);
 
+/// Return `true` if `line` is empty, a `#` preprocessor line, or contains a statement
+/// boundary (`{`, `}`, or `;` followed by no code) outside comments.
+fn cin_line_has_stmt_boundary(line: &[u8], hash_comment: bool) -> bool {
+    let mut s = skipwhite_bytes(line);
+    if s.is_empty() || s[0] == b'#' {
+        return true;
+    }
+    while !s.is_empty() {
+        let skip = cin_skipcomment_offset(s, hash_comment);
+        s = &s[skip..];
+        if s.is_empty() {
+            break;
+        }
+        if s[0] == b'{' || s[0] == b'}' || (s[0] == b';' && cin_nocode_bytes(&s[1..], hash_comment))
+        {
+            return true;
+        }
+        s = &s[1..];
+    }
+    false
+}
+
+/// Pure Safe parser for the fractional digits after `'.'` in `'cinoptions'` (e.g. `.5s`).
+/// Returns `(fraction_value, divider, bytes_consumed)`.
+fn parse_cino_fraction(bytes: &[u8]) -> (i32, i32, usize) {
+    let mut val: i64 = 0;
+    let mut divider = 0i32;
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        val = val
+            .saturating_mul(10)
+            .saturating_add(i64::from(bytes[i] - b'0'));
+        divider = if divider != 0 {
+            divider.wrapping_mul(10)
+        } else {
+            10
+        };
+        i += 1;
+    }
+    (
+        val.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        divider,
+        i,
+    )
+}
+
 /// Return the index of the first occurrence of `needle` in `bytes`, or `bytes.len()`.
 fn find_byte_or_len(bytes: &[u8], needle: u8) -> usize {
     bytes
@@ -5111,5 +5138,19 @@ mod tests {
         assert_eq!(super::find_byte_or_len(b"} while (x);", b'w'), 2);
         assert_eq!(super::find_byte_or_len(b"while (x);", b'w'), 0);
         assert_eq!(super::find_byte_or_len(b"no match", b'w'), 8);
+
+        assert!(super::cin_line_has_stmt_boundary(b"   ", false));
+        assert!(super::cin_line_has_stmt_boundary(b"  #define X 1", false));
+        assert!(super::cin_line_has_stmt_boundary(b"  foo(); // end", false));
+        assert!(super::cin_line_has_stmt_boundary(b"  if (x) {", false));
+        assert!(!super::cin_line_has_stmt_boundary(b"  foo(a,", false));
+        assert!(!super::cin_line_has_stmt_boundary(
+            b"  foo(/* ; */ a)",
+            false
+        ));
+
+        assert_eq!(super::parse_cino_fraction(b"5s"), (5, 10, 1));
+        assert_eq!(super::parse_cino_fraction(b"25s"), (25, 100, 2));
+        assert_eq!(super::parse_cino_fraction(b"s"), (0, 0, 0));
     }
 }
