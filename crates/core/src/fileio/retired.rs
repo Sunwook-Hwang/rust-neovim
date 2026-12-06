@@ -24,6 +24,7 @@ use core::{
     ptr,
 };
 use reovim_base::SyncCell;
+use reovim_base::typed_refs::BufferRef;
 
 #[cfg(target_os = "macos")]
 pub(crate) const MAXPATHL: usize = 1024;
@@ -627,24 +628,40 @@ pub unsafe extern "C-unwind" fn c_buf_reload(
     // SAFETY: Caller passes a valid buffer pointer.
     unsafe { reload::reload(buf, orig_mode, reload_options) }
 }
-pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
-    // SAFETY: Caller passes valid `buf` and `file_info` pointers.
+fn is_dot_or_dotdot(name: &[u8]) -> bool {
+    matches!(name, b"." | b"..")
+}
+
+#[cfg(unix)]
+fn valid_symlink_len(n: isize, buf_len: usize) -> Option<usize> {
+    let n = usize::try_from(n).ok()?;
+    (n > 0 && n < buf_len).then_some(n)
+}
+
+unsafe fn buf_store_file_info_ref(buf: BufferRef, file_info: &Stat) {
+    let (sec, nsec) = file_info.modified_time();
+    let ptr = buf.as_ptr();
+    // SAFETY: `buf` is a live `buf_T` with pinned metadata field offsets.
     unsafe {
-        let (sec, nsec) = (*file_info).modified_time();
         super::reovim_fileio_store_metadata(
-            buf.byte_add(crate::value::window::BUFFER_MODIFIED_SECONDS)
+            ptr.byte_add(crate::value::window::BUFFER_MODIFIED_SECONDS)
                 .cast(),
-            buf.byte_add(crate::value::window::BUFFER_MODIFIED_NANOSECONDS)
+            ptr.byte_add(crate::value::window::BUFFER_MODIFIED_NANOSECONDS)
                 .cast(),
-            buf.byte_add(crate::value::window::READ_MTIME_NS + 8).cast(),
-            buf.byte_add(crate::value::window::READ_MTIME_NS + 16)
+            ptr.byte_add(crate::value::window::READ_MTIME_NS + 8).cast(),
+            ptr.byte_add(crate::value::window::READ_MTIME_NS + 16)
                 .cast(),
             sec,
             nsec,
-            (*file_info).size,
-            (*file_info).mode,
+            file_info.size,
+            file_info.mode,
         );
     }
+}
+
+pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
+    // SAFETY: Caller passes valid non-null `buf` and `file_info` pointers.
+    unsafe { buf_store_file_info_ref(BufferRef::from_raw_unchecked(buf), &*file_info) }
 }
 pub unsafe extern "C-unwind" fn c_check_timestamps(focus: i32) -> i32 {
     // SAFETY: Global editor state is initialized.
@@ -668,23 +685,29 @@ pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot
     // SAFETY: Caller passes valid NUL-terminated extension and nullable filename pointer.
     unsafe { names::modname(fname, ext, prepend_dot) }
 }
-pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
-    // SAFETY: Caller passes valid `Exarg` and buffer pointers.
+unsafe fn prep_exarg_ref(eap: *mut Exarg, buf: BufferRef) {
+    let ptr = buf.as_ptr().cast_const();
+    // SAFETY: `buf` is a live `buf_T` and `eap` is a valid writable `Exarg`.
     unsafe {
-        let fenc = *buf
+        let fenc = *ptr
             .byte_add(crate::options::BUFFER_ENCODING)
             .cast::<*const u8>();
-        let ff_ptr = *buf
+        let ff_ptr = *ptr
             .byte_add(crate::options::BUFFER_FORMAT)
             .cast::<*const u8>();
         let ff = if ff_ptr.is_null() { 0 } else { *ff_ptr };
-        let bad_char = *buf.byte_add(bad_char_offset()).cast::<i32>();
-        let bin = *buf
+        let bad_char = *ptr.byte_add(bad_char_offset()).cast::<i32>();
+        let bin = *ptr
             .byte_add(crate::value::window::BUFFER_BINARY)
             .cast::<i32>()
             != 0;
         encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin);
     }
+}
+
+pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
+    // SAFETY: Caller passes valid `Exarg` and non-null `buf_T` pointers.
+    unsafe { prep_exarg_ref(eap, BufferRef::from_raw_unchecked(buf.cast_mut())) }
 }
 pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize) -> isize {
     // SAFETY: Caller passes valid writable buffer of at least `bufsize` bytes.
@@ -710,7 +733,7 @@ pub unsafe extern "C-unwind" fn c_readdir_core(
             if name.is_null() {
                 break;
             }
-            if matches!(CStr::from_ptr(name.cast()).to_bytes(), b"." | b"..") {
+            if is_dot_or_dotdot(CStr::from_ptr(name.cast()).to_bytes()) {
                 continue;
             }
             if let Some(check) = checkitem {
@@ -804,12 +827,9 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
             {
                 let mut link = vec![0u8; MAXPATHL + 1];
                 let n = readlink(from, link.as_mut_ptr(), MAXPATHL);
-                let Ok(n) = usize::try_from(n) else {
+                let Some(n) = valid_symlink_len(n, link.len()) else {
                     return 0;
                 };
-                if n == 0 || n >= link.len() {
-                    return 0;
-                }
                 link[n] = 0;
                 return i32::from(symlink(link.as_ptr(), to) == 0);
             }
@@ -948,5 +968,16 @@ mod tests {
     fn path_builders_append_nul_and_suffix() {
         assert_eq!(join_child_path_nul(b"/tmp/a", b"b.txt"), b"/tmp/a/b.txt\0");
         assert_eq!(rename_temp_candidate(b"Foo.txt", 3), b"Foo.txt.3\0");
+        assert!(is_dot_or_dotdot(b"."));
+        assert!(is_dot_or_dotdot(b".."));
+        assert!(!is_dot_or_dotdot(b"..."));
+        assert!(!is_dot_or_dotdot(b"a"));
+        #[cfg(unix)]
+        {
+            assert_eq!(valid_symlink_len(-1, 16), None);
+            assert_eq!(valid_symlink_len(0, 16), None);
+            assert_eq!(valid_symlink_len(16, 16), None);
+            assert_eq!(valid_symlink_len(5, 16), Some(5));
+        }
     }
 }

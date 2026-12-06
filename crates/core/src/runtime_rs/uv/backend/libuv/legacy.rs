@@ -5,6 +5,21 @@
 
 use super::ffi;
 use core::ffi::c_void;
+use reovim_base::typed_refs::TypedRef;
+
+/// Marker tag for raw `uv_loop_t` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UvLoopTag;
+
+/// Zero-overhead typed non-null handle to a live `uv_loop_t`.
+pub type UvLoopRef = TypedRef<UvLoopTag>;
+
+/// Marker tag for raw `uv_handle_t` pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UvHandleTag;
+
+/// Zero-overhead typed non-null handle to a live `uv_handle_t`.
+pub type UvHandleRef = TypedRef<UvHandleTag>;
 
 mod callbacks;
 pub use callbacks::*;
@@ -16,69 +31,40 @@ pub use process::{process_env, process_slot, spawn, stdio};
 
 // Loop and wakeup.
 
-pub unsafe fn close_loop(loop_: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_loop_close(loop_) }
-}
+pub use ffi::{
+    uv_accept as accept_stream, uv_async_init as init_wakeup, uv_async_send as wake_loop,
+    uv_close as close_handle, uv_freeaddrinfo as free_addresses, uv_handle_get_data as handle_data,
+    uv_idle_init as init_idle, uv_idle_start as start_idle, uv_idle_stop as stop_idle,
+    uv_is_closing as handle_is_closing, uv_listen as listen_stream, uv_loop_close as close_loop,
+    uv_loop_init as init_loop, uv_pipe_bind2 as bind_pipe, uv_pipe_connect as connect_pipe,
+    uv_pipe_init as init_pipe, uv_pipe_open as open_pipe, uv_read_start as start_read,
+    uv_read_stop as stop_read, uv_recv_buffer_size as receive_buffer_size, uv_run as run_loop,
+    uv_signal_init as init_signal, uv_signal_start as start_signal, uv_signal_stop as stop_signal,
+    uv_spawn as spawn_process, uv_stop as stop_loop,
+    uv_stream_get_write_queue_size as pending_write_bytes, uv_tcp_bind as bind_tcp,
+    uv_tcp_connect as connect_tcp, uv_tcp_init as init_tcp, uv_tcp_nodelay as set_tcp_nodelay,
+    uv_timer_get_due_in as timer_due_in, uv_timer_init as init_timer,
+    uv_timer_start as start_timer, uv_timer_stop as stop_timer, uv_tty_get_winsize as tty_size,
+    uv_tty_init as init_tty, uv_tty_set_mode as set_tty_mode, uv_unref as unref_handle,
+    uv_walk as walk_handles,
+};
 
-pub unsafe fn init_loop(loop_: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_loop_init(loop_) }
-}
+#[cfg(windows)]
+pub use ffi::{uv_thread_create as create_thread, uv_thread_detach as detach_thread};
+
+pub use crate::runtime_rs::uv::native::helpers::{
+    uv_disable_stdio_inheritance as disable_stdio_inheritance, uv_guess_handle as guess_handle,
+    uv_pipe as make_pipe,
+};
+
+use ffi::{
+    uv_getaddrinfo as lookup_native_addresses, uv_stream_set_blocking as set_stream_blocking,
+    uv_tcp_getsockname as tcp_socket_name, uv_write as write_native_buffers,
+};
 
 fn loop_size() -> usize {
     // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
     unsafe { ffi::uv_loop_size() }
-}
-
-pub unsafe fn run_loop(loop_: *mut c_void, mode: i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_run(loop_, mode) }
-}
-
-pub unsafe fn stop_loop(loop_: *mut c_void) {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_stop(loop_) }
-}
-
-pub unsafe fn init_wakeup(
-    loop_: *mut c_void,
-    handle: *mut c_void,
-    cb: unsafe extern "C" fn(*mut c_void),
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_async_init(loop_, handle, cb) }
-}
-
-pub unsafe fn wake_loop(handle: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_async_send(handle) }
-}
-
-pub unsafe fn walk_handles(
-    loop_: *mut c_void,
-    cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    arg: *mut c_void,
-) {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_walk(loop_, cb, arg) }
-}
-
-// Inline handle lifetime and dispatch.
-
-pub unsafe fn close_handle(handle: *mut c_void, cb: Option<unsafe extern "C" fn(*mut c_void)>) {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_close(handle, cb) }
-}
-
-pub unsafe fn handle_data(handle: *mut c_void) -> *mut c_void {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_handle_get_data(handle) }
-}
-
-pub unsafe fn handle_is_closing(handle: *const c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_is_closing(handle) }
 }
 
 fn handle_size(kind: i32) -> usize {
@@ -86,226 +72,9 @@ fn handle_size(kind: i32) -> usize {
     unsafe { ffi::uv_handle_size(kind) }
 }
 
-pub unsafe fn unref_handle(handle: *mut c_void) {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_unref(handle) }
-}
-
-pub unsafe fn init_timer(loop_: *mut c_void, handle: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_timer_init(loop_, handle) }
-}
-
-pub unsafe fn start_timer(
-    handle: *mut c_void,
-    cb: unsafe extern "C" fn(*mut c_void),
-    timeout: u64,
-    repeat: u64,
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_timer_start(handle, cb, timeout, repeat) }
-}
-
-pub unsafe fn stop_timer(handle: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_timer_stop(handle) }
-}
-
-pub unsafe fn timer_due_in(timer: *mut c_void) -> u64 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_timer_get_due_in(timer) }
-}
-
-pub unsafe fn init_signal(loop_: *mut c_void, handle: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_signal_init(loop_, handle) }
-}
-
-pub unsafe fn start_signal(
-    handle: *mut c_void,
-    cb: unsafe extern "C" fn(*mut c_void, i32),
-    signum: i32,
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_signal_start(handle, cb, signum) }
-}
-
-pub unsafe fn stop_signal(handle: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_signal_stop(handle) }
-}
-
-// Streams and sockets.
-
-pub unsafe fn accept_stream(server: *mut c_void, client: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_accept(server, client) }
-}
-
-pub unsafe fn bind_tcp(handle: *mut c_void, addr: *const c_void, flags: u32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_tcp_bind(handle, addr, flags) }
-}
-
-pub unsafe fn connect_tcp(
-    req: *mut c_void,
-    handle: *mut c_void,
-    addr: *const c_void,
-    cb: unsafe extern "C" fn(*mut c_void, i32),
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_tcp_connect(req, handle, addr, cb) }
-}
-
-pub unsafe fn free_addresses(ai: *mut c_void) {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_freeaddrinfo(ai) }
-}
-
-unsafe fn lookup_native_addresses(
-    loop_: *mut c_void,
-    req: *mut c_void,
-    cb: *const c_void,
-    node: *const u8,
-    service: *const u8,
-    hints: *const c_void,
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_getaddrinfo(loop_, req, cb, node, service, hints) }
-}
-
-pub unsafe fn listen_stream(
-    stream: *mut c_void,
-    backlog: i32,
-    cb: unsafe extern "C" fn(*mut c_void, i32),
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_listen(stream, backlog, cb) }
-}
-
-unsafe fn tcp_socket_name(
-    handle: *mut c_void,
-    name: *mut c_void,
-    namelen: *mut core::ffi::c_int,
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_tcp_getsockname(handle, name, namelen) }
-}
-
-pub unsafe fn init_tcp(loop_: *mut c_void, handle: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_tcp_init(loop_, handle) }
-}
-
-pub unsafe fn set_tcp_nodelay(handle: *mut c_void, enable: i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_tcp_nodelay(handle, enable) }
-}
-
-pub unsafe fn init_idle(loop_: *mut c_void, handle: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_idle_init(loop_, handle) }
-}
-
-pub unsafe fn start_idle(idle: *mut c_void, cb: unsafe extern "C" fn(*mut c_void)) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_idle_start(idle, cb) }
-}
-
-pub unsafe fn stop_idle(idle: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_idle_stop(idle) }
-}
-
-pub unsafe fn init_pipe(loop_: *mut c_void, pipe: *mut c_void, ipc: i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_pipe_init(loop_, pipe, ipc) }
-}
-
-pub unsafe fn open_pipe(pipe: *mut c_void, fd: i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_pipe_open(pipe, fd) }
-}
-
-pub unsafe fn make_pipe(fds: *mut i32, read_flags: i32, write_flags: i32) -> i32 {
-    // SAFETY: The caller supplies a writable `[i32; 2]` buffer.
-    unsafe { crate::runtime_rs::uv::native::helpers::uv_pipe(fds, read_flags, write_flags) }
-}
-
-pub unsafe fn bind_pipe(handle: *mut c_void, name: *const u8, namelen: usize, flags: u32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_pipe_bind2(handle, name, namelen, flags) }
-}
-
-pub unsafe fn connect_pipe(
-    req: *mut c_void,
-    handle: *mut c_void,
-    name: *const u8,
-    cb: unsafe extern "C" fn(*mut c_void, i32),
-) {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_pipe_connect(req, handle, name, cb) }
-}
-
-pub fn guess_handle(fd: i32) -> i32 {
-    crate::runtime_rs::uv::native::helpers::uv_guess_handle(fd)
-}
-
 fn request_size(kind: i32) -> usize {
     // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
     unsafe { ffi::uv_req_size(kind) }
-}
-
-pub unsafe fn receive_buffer_size(handle: *mut c_void, value: *mut i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_recv_buffer_size(handle, value) }
-}
-
-pub unsafe fn pending_write_bytes(handle: *const c_void) -> usize {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_stream_get_write_queue_size(handle) }
-}
-
-unsafe fn set_stream_blocking(handle: *mut c_void, blocking: i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_stream_set_blocking(handle, blocking) }
-}
-
-pub unsafe fn start_read(
-    stream: *mut c_void,
-    alloc_cb: unsafe extern "C" fn(*mut c_void, usize, *mut c_void),
-    read_cb: unsafe extern "C" fn(*mut c_void, isize, *const c_void),
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_read_start(stream, alloc_cb, read_cb) }
-}
-
-pub unsafe fn stop_read(stream: *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_read_stop(stream) }
-}
-
-unsafe fn write_native_buffers(
-    req: *mut c_void,
-    handle: *mut c_void,
-    bufs: *const c_void,
-    nbufs: u32,
-    cb: *const c_void,
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_write(req, handle, bufs, nbufs, cb) }
-}
-
-// TTY and process.
-
-pub unsafe fn tty_size(handle: *mut c_void, width: *mut i32, height: *mut i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_tty_get_winsize(handle, width, height) }
-}
-
-pub unsafe fn init_tty(loop_: *mut c_void, tty: *mut c_void, fd: i32, readable: i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_tty_init(loop_, tty, fd, readable) }
 }
 
 pub fn reset_tty_mode() -> i32 {
@@ -313,44 +82,10 @@ pub fn reset_tty_mode() -> i32 {
     unsafe { ffi::uv_tty_reset_mode() }
 }
 
-pub unsafe fn set_tty_mode(tty: *mut c_void, mode: i32) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_tty_set_mode(tty, mode) }
-}
-
 #[cfg(windows)]
 pub fn set_tty_vterm_state(state: i32) {
     // SAFETY: libuv accepts scalar inputs here and does not dereference caller pointers.
     unsafe { ffi::uv_tty_set_vterm_state(state) }
-}
-
-pub fn disable_stdio_inheritance() {
-    crate::runtime_rs::uv::native::helpers::uv_disable_stdio_inheritance();
-}
-
-pub unsafe fn spawn_process(
-    loop_: *mut c_void,
-    handle: *mut c_void,
-    options: *const c_void,
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_spawn(loop_, handle, options) }
-}
-
-#[cfg(windows)]
-pub unsafe fn create_thread(
-    thread: *mut *mut c_void,
-    run: unsafe extern "C" fn(*mut c_void),
-    arg: *mut c_void,
-) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_thread_create(thread, run, arg) }
-}
-
-#[cfg(windows)]
-pub unsafe fn detach_thread(thread: *mut *mut c_void) -> i32 {
-    // SAFETY: The caller upholds the native layout and lifetime contract.
-    unsafe { ffi::uv_thread_detach(thread) }
 }
 
 /// # Safety
@@ -367,14 +102,24 @@ pub unsafe extern "C" fn print_all_handles(loop_: *mut c_void, stream: *mut c_vo
     unsafe { ffi::uv_print_all_handles(loop_, stream) };
 }
 
+pub unsafe fn set_loop_owner_ref(loop_: UvLoopRef, owner: *mut c_void) {
+    // SAFETY: `loop_` is a live `uv_loop_t`; `uv_loop_t.data` is its first field.
+    unsafe { loop_.as_ptr().cast::<*mut c_void>().write(owner) };
+}
+
 pub unsafe fn set_loop_owner(loop_: *mut c_void, owner: *mut c_void) {
-    // SAFETY: The caller provides a native loop. uv_loop_t.data is its first field.
-    unsafe { loop_.cast::<*mut c_void>().write(owner) };
+    // SAFETY: The caller provides a non-null native loop.
+    unsafe { set_loop_owner_ref(UvLoopRef::from_raw_unchecked(loop_), owner) };
+}
+
+pub unsafe fn handle_loop_ref(handle: UvHandleRef) -> *mut c_void {
+    // SAFETY: `handle` is an initialized `uv_handle_t` whose `loop` pointer follows `data`.
+    unsafe { handle.as_ptr().byte_add(8).cast::<*mut c_void>().read() }
 }
 
 pub unsafe fn handle_loop(handle: *mut c_void) -> *mut c_void {
-    // SAFETY: The caller provides an initialized handle whose loop pointer follows data.
-    unsafe { handle.byte_add(8).cast::<*mut c_void>().read() }
+    // SAFETY: The caller provides a non-null initialized handle.
+    unsafe { handle_loop_ref(UvHandleRef::from_raw_unchecked(handle)) }
 }
 
 pub unsafe fn handle_loop_owner(handle: *mut c_void) -> *mut c_void {
@@ -382,9 +127,14 @@ pub unsafe fn handle_loop_owner(handle: *mut c_void) -> *mut c_void {
     unsafe { handle_loop(handle).cast::<*mut c_void>().read() }
 }
 
+pub unsafe fn set_handle_data_ref(handle: UvHandleRef, data: *mut c_void) {
+    // SAFETY: `handle` is a live `uv_handle_t`; its first field is `data`.
+    unsafe { handle.as_ptr().cast::<*mut c_void>().write(data) };
+}
+
 pub unsafe fn set_handle_data(handle: *mut c_void, data: *mut c_void) {
-    // SAFETY: The caller provides a native handle storage slot. Its first field is data.
-    unsafe { handle.cast::<*mut c_void>().write(data) };
+    // SAFETY: The caller provides a non-null native handle storage slot.
+    unsafe { set_handle_data_ref(UvHandleRef::from_raw_unchecked(handle), data) };
 }
 
 pub unsafe fn signal_number(handle: *mut c_void) -> i32 {
@@ -407,9 +157,14 @@ pub unsafe fn connect_stream(request: *mut c_void) -> *mut c_void {
     unsafe { request.byte_add(72).cast::<*mut c_void>().read() }
 }
 
+pub unsafe fn handle_kind_ref(handle: UvHandleRef) -> i32 {
+    // SAFETY: `handle` is an initialized `uv_handle_t` with `type` at offset 16.
+    unsafe { handle.as_ptr().byte_add(16).cast::<i32>().read() }
+}
+
 pub unsafe fn handle_kind(handle: *mut c_void) -> i32 {
-    // SAFETY: The caller provides an initialized native handle.
-    unsafe { handle.byte_add(16).cast::<i32>().read() }
+    // SAFETY: The caller provides a non-null initialized native handle.
+    unsafe { handle_kind_ref(UvHandleRef::from_raw_unchecked(handle)) }
 }
 
 fn scratch_words(bytes: usize) -> usize {
@@ -425,20 +180,22 @@ pub fn with_connect_request<T>(run: impl FnOnce(*mut c_void) -> T) -> T {
 unsafe fn set_blocking_with_scratch(
     fd: i32,
     blocking: bool,
-    loop_: *mut c_void,
-    pipe: *mut c_void,
+    loop_: UvLoopRef,
+    pipe: UvHandleRef,
 ) -> i32 {
     const RUN_NOWAIT: i32 = 2;
+    let loop_ptr = loop_.as_ptr();
+    let pipe_ptr = pipe.as_ptr();
     // SAFETY: The caller provides writable native loop and pipe storage. This function
     // initializes and closes both before the caller can release the storage.
     unsafe {
-        init_loop(loop_);
-        init_pipe(loop_, pipe, 0);
-        open_pipe(pipe, fd);
-        let result = set_stream_blocking(pipe, i32::from(blocking));
-        close_handle(pipe, None);
-        run_loop(loop_, RUN_NOWAIT);
-        close_loop(loop_);
+        init_loop(loop_ptr);
+        init_pipe(loop_ptr, pipe_ptr, 0);
+        open_pipe(pipe_ptr, fd);
+        let result = set_stream_blocking(pipe_ptr, i32::from(blocking));
+        close_handle(pipe_ptr, None);
+        run_loop(loop_ptr, RUN_NOWAIT);
+        close_loop(loop_ptr);
         result
     }
 }
@@ -447,20 +204,20 @@ pub unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
     const PIPE_HANDLE: i32 = 7;
     let mut loop_storage = vec![0u128; scratch_words(loop_size())];
     let mut pipe_storage = vec![0u128; scratch_words(handle_size(PIPE_HANDLE))];
-    // SAFETY: Buffer sizes come from libuv and u128 supplies native alignment.
+    // SAFETY: Buffer sizes come from libuv and u128 supplies native alignment; vec pointers are non-null.
     unsafe {
         set_blocking_with_scratch(
             fd,
             blocking,
-            loop_storage.as_mut_ptr().cast(),
-            pipe_storage.as_mut_ptr().cast(),
+            UvLoopRef::from_raw_unchecked(loop_storage.as_mut_ptr().cast()),
+            UvHandleRef::from_raw_unchecked(pipe_storage.as_mut_ptr().cast()),
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::scratch_words;
+    use super::{UvHandleRef, UvLoopRef, scratch_words};
 
     #[test]
     fn scratch_words_rounds_up_to_16_byte_alignment() {
@@ -469,5 +226,19 @@ mod tests {
         assert_eq!(scratch_words(16), 1);
         assert_eq!(scratch_words(17), 2);
         assert_eq!(scratch_words(1024), 64);
+    }
+
+    #[test]
+    fn typed_uv_refs_reject_null_and_preserve_pointer_size() {
+        assert_eq!(
+            core::mem::size_of::<Option<UvLoopRef>>(),
+            core::mem::size_of::<*mut core::ffi::c_void>()
+        );
+        assert_eq!(
+            core::mem::size_of::<Option<UvHandleRef>>(),
+            core::mem::size_of::<*mut core::ffi::c_void>()
+        );
+        assert!(UvLoopRef::from_raw(core::ptr::null_mut()).is_none());
+        assert!(UvHandleRef::from_raw(core::ptr::null_mut()).is_none());
     }
 }
