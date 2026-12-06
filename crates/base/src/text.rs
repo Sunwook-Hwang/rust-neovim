@@ -782,11 +782,16 @@ pub unsafe fn reovim_text_screen_size(
     arabic: bool,
 ) -> i32 {
     // SAFETY: only complete terminated clusters are traversed, as in vim_strnsize.
+    if p.is_null() || limit <= 0 {
+        return 0;
+    }
     unsafe {
         let (mut offset, mut width) = (0usize, 0i32);
-        while *p.add(offset) != 0 && (offset as isize) < limit as isize {
+        let limit_usize = limit as usize;
+        while offset < limit_usize && *p.add(offset) != 0 {
             let q = p.add(offset);
-            let first = crate::render::decode_bounded(q, usize::MAX).unwrap();
+            let rem = limit_usize - offset;
+            let first = crate::render::decode_bounded(q, rem).unwrap();
             let cells = if *q < 128 {
                 i32::from(*(*o).chartab.add(*q as usize) & 7)
             } else if first.0 == 1 {
@@ -795,8 +800,7 @@ pub unsafe fn reovim_text_screen_size(
                 crate::unicode::decoded_cells(q, first.1, first.0 as i32, &*o, property)
             };
             width = width.wrapping_add(cells);
-            offset +=
-                crate::grapheme::decoded_cluster::<false>(q, usize::MAX, first, breaks, arabic);
+            offset += crate::grapheme::decoded_cluster::<false>(q, rem, first, breaks, arabic);
         }
         width
     }

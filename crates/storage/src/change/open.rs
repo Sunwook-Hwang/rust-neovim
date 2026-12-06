@@ -472,7 +472,6 @@ unsafe fn comment(
                 }
             }
             if let Some(ref rep_bytes) = plan.replacement {
-                let replacement = rep_bytes.as_ptr();
                 let (alignment, offset) =
                     parse_leader_alignment_and_offset(&comments_bytes[lead_flags_off..]);
                 if alignment == b'r' {
@@ -481,7 +480,11 @@ unsafe fn comment(
                         p = p.sub(1);
                     }
                     p = p.add(1);
-                    let width = retired::vim_strnsize(replacement.cast_mut(), replacement_len);
+                    let width = if replacement_len > 0 {
+                        retired::vim_strnsize(rep_bytes.as_ptr().cast_mut(), replacement_len)
+                    } else {
+                        0
+                    };
                     let mut old = 0;
                     let end = p;
                     while old < width && p > w.leader {
@@ -497,7 +500,9 @@ unsafe fn comment(
                         );
                     }
                     w.lead_len += delta;
-                    ptr::copy(replacement, p, replacement_len as usize);
+                    if replacement_len > 0 {
+                        ptr::copy(rep_bytes.as_ptr(), p, replacement_len as usize);
+                    }
                     if p.add(replacement_len as usize) > w.leader.add(w.lead_len as usize) {
                         *p.add(replacement_len as usize) = 0;
                     }
@@ -528,7 +533,11 @@ unsafe fn comment(
                 } else {
                     let lead_slice = core::slice::from_raw_parts(w.leader, w.lead_len as usize);
                     let mut p = w.leader.add(skip_white_offset(lead_slice));
-                    let width = retired::vim_strnsize(replacement.cast_mut(), replacement_len);
+                    let width = if replacement_len > 0 {
+                        retired::vim_strnsize(rep_bytes.as_ptr().cast_mut(), replacement_len)
+                    } else {
+                        0
+                    };
                     let mut bytes = 0;
                     while bytes < w.lead_len && *p.add(bytes as usize) != 0 {
                         let length = retired::utfc_ptr2len(p.add(bytes as usize));
@@ -545,7 +554,9 @@ unsafe fn comment(
                         );
                         w.lead_len += replacement_len - bytes;
                     }
-                    ptr::copy(replacement, p, replacement_len as usize);
+                    if replacement_len > 0 {
+                        ptr::copy(rep_bytes.as_ptr(), p, replacement_len as usize);
+                    }
                     p = p.add(replacement_len as usize);
                     while p < w.leader.add(w.lead_len as usize) {
                         if !white(*p) {
