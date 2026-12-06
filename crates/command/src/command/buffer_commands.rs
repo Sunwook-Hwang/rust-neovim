@@ -177,28 +177,22 @@ unsafe fn buffer_message(kind: i32, arg: *const u8) -> bool {
         }
     }
 }
-unsafe fn format_dialog_message(
-    dst: &mut [u8; 1000],
+/// Format a confirmation dialog prompt into `dst`, defaulting `None` buffer names to `"Untitled"`.
+pub(crate) fn format_dialog_message_slice(
+    dst: &mut [u8],
     prefix: &[u8],
-    name: *const u8,
+    name: Option<&[u8]>,
     suffix: &[u8],
-) {
-    unsafe {
-        let name = if name.is_null() {
-            b"Untitled".as_slice()
-        } else {
-            let len = crate::garray::string_len(name);
-            core::slice::from_raw_parts(name, len)
-        };
-        let mut pos = 0usize;
-        let cap = dst.len() - 1;
-        for part in [prefix, name, suffix] {
-            let take = part.len().min(cap - pos);
-            dst[pos..pos + take].copy_from_slice(&part[..take]);
-            pos += take;
-        }
-        dst[pos] = 0;
-    }
+) -> usize {
+    super::shell_controller::bounded_write_slice(
+        dst,
+        &[prefix, name.unwrap_or(b"Untitled"), suffix],
+    )
+}
+
+/// Format `"compiler/<arg>.*"` into `dst` with bounded truncation and NUL termination.
+pub(crate) fn format_compiler_path_slice(dst: &mut [u8], arg: &[u8]) -> usize {
+    super::shell_controller::bounded_write_slice(dst, &[b"compiler/", arg, b".*"])
 }
 unsafe fn buffer_dialog(all: bool, text: *mut u8) -> i32 {
     const VIM_QUESTION: i32 = 4;
@@ -334,7 +328,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(b: *mut c_void,
     unsafe {
         let mut text = [0u8; 1000];
         let mut e: Exarg = mem::zeroed();
-        format_dialog_message(&mut text, b"Save changes to \"", field(b, 2), b"\"?");
+        let name_ptr = field::<*mut u8>(b, 2);
+        let name =
+            (!name_ptr.is_null()).then(|| core::ffi::CStr::from_ptr(name_ptr.cast()).to_bytes());
+        format_dialog_message_slice(&mut text, b"Save changes to \"", name, b"\"?");
         match buffer_dialog(all, text.as_mut_ptr()) {
             2 => {
                 let empty = field::<*mut u8>(b, 2).is_null();
@@ -409,16 +406,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_cmd_close_terminal(b: *mut c_void)
     unsafe {
         let mut text = [0u8; 1000];
         let name = field::<*mut u8>(b, 2);
-        format_dialog_message(
-            &mut text,
-            b"Close \"",
-            if name.is_null() {
-                c"?".as_ptr().cast()
-            } else {
-                name
-            },
-            b"\"?",
-        );
+        let label = if name.is_null() {
+            b"?".as_slice()
+        } else {
+            core::ffi::CStr::from_ptr(name.cast()).to_bytes()
+        };
+        format_dialog_message_slice(&mut text, b"Close \"", Some(label), b"\"?");
         buffer_dialog(false, text.as_mut_ptr()) == 2
     }
 }
@@ -660,10 +653,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_compiler(e: *mut Exarg) {
             );
             return;
         }
-        let mut len = 0;
-        while *(*e).arg.add(len) != 0 {
-            len += 1;
-        }
+        let len = core::ffi::CStr::from_ptr((*e).arg.cast()).count_bytes();
         let capacity = len + 14;
         let path = reovim_xmalloc(capacity).cast::<u8>();
         let mut old = ptr::null_mut();
@@ -697,27 +687,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_compiler(e: *mut Exarg) {
             true,
         );
         // snprintf truncation contract: callbacks may alter e.arg after capacity was computed.
-        let prefix = b"compiler/";
-        let mut written = 0;
-        for &byte in prefix {
-            if written + 1 < capacity {
-                *path.add(written) = byte;
-                written += 1;
-            }
-        }
-        let mut arg = (*e).arg;
-        while *arg != 0 && written + 1 < capacity {
-            *path.add(written) = *arg;
-            written += 1;
-            arg = arg.add(1);
-        }
-        for byte in b".*" {
-            if written + 1 < capacity {
-                *path.add(written) = *byte;
-                written += 1;
-            }
-        }
-        *path.add(written) = 0;
+        let arg_bytes = core::ffi::CStr::from_ptr((*e).arg.cast()).to_bytes();
+        let path_slice = core::slice::from_raw_parts_mut(path, capacity);
+        format_compiler_path_slice(path_slice, arg_bytes);
         if crate::command::ex_docmd_retired::source_runtime_vim_lua(path, id(16)) == 0 {
             buffer_message(4, (*e).arg);
         }
@@ -1115,4 +1087,31 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg) {
 }
 unsafe fn is_quickfix(e: *mut Exarg) -> bool {
     unsafe { [8, 9, 10, 11].iter().any(|i| (*e).cmdidx == id(*i)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_compiler_path_slice, format_dialog_message_slice};
+
+    #[test]
+    fn format_dialog_message_slice_uses_untitled_for_none_and_truncates() {
+        let mut buf = [0u8; 64];
+        format_dialog_message_slice(&mut buf, b"Save changes to \"", None, b"\"?");
+        assert!(buf.starts_with(b"Save changes to \"Untitled\"?\0"));
+
+        let mut small = [0xAAu8; 10];
+        format_dialog_message_slice(&mut small, b"Close \"", Some(b"term"), b"\"?");
+        assert_eq!(&small, b"Close \"te\0");
+    }
+
+    #[test]
+    fn format_compiler_path_slice_formats_and_truncates_on_reentry() {
+        let mut buf = [0u8; 32];
+        format_compiler_path_slice(&mut buf, b"gcc");
+        assert!(buf.starts_with(b"compiler/gcc.*\0"));
+
+        let mut short = [0xAAu8; 14];
+        format_compiler_path_slice(&mut short, b"much_longer_name");
+        assert_eq!(&short, b"compiler/much\0");
+    }
 }

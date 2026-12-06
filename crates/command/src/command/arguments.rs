@@ -23,18 +23,48 @@ pub(super) unsafe fn field<T>(e: *mut c_void, i: usize) -> *mut T {
 unsafe fn arg(e: *mut c_void) -> *mut u8 {
     unsafe { *field(e, 0) }
 }
-unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
-    unsafe {
-        for (i, b) in s.iter().enumerate() {
-            if *p.add(i) != *b {
-                return false;
-            }
-        }
-        true
-    }
-}
 fn space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+/// Map a command flag prefix byte (`l`, `p`, `#`) to its Exarg `flags` bit.
+pub(crate) fn parse_cmd_flag(b: u8) -> Option<i32> {
+    match b {
+        b'l' => Some(1),
+        b'p' => Some(4),
+        b'#' => Some(2),
+        _ => None,
+    }
+}
+
+/// Key kind for `++<opt>=<val>` Ex command arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ValueArgOpt {
+    FileFormat,
+    Encoding,
+    Bad,
+}
+
+/// Parse a `++<opt>=` prefix starting after `++`, returning `(offset_after_eq, kind)`.
+pub(crate) fn parse_value_argopt(bytes: &[u8]) -> Option<(usize, ValueArgOpt)> {
+    const PREFIXES: [(&[u8], ValueArgOpt); 5] = [
+        (b"fileformat=", ValueArgOpt::FileFormat),
+        (b"ff=", ValueArgOpt::FileFormat),
+        (b"encoding=", ValueArgOpt::Encoding),
+        (b"enc=", ValueArgOpt::Encoding),
+        (b"bad=", ValueArgOpt::Bad),
+    ];
+    for (pat, kind) in PREFIXES {
+        if bytes.starts_with(pat) {
+            return Some((pat.len(), kind));
+        }
+    }
+    None
+}
+
+/// Return `true` if `bytes` is a valid `++fileformat=` value (`dos`, `unix`, or `mac`).
+pub(crate) fn is_valid_fileformat(bytes: &[u8]) -> bool {
+    matches!(bytes, b"dos" | b"unix" | b"mac")
 }
 /// Finds the offset immediately after the first `|` or `\n` command separator.
 pub(crate) fn find_nextcmd_offset(bytes: &[u8]) -> Option<usize> {
@@ -269,12 +299,8 @@ pub unsafe extern "C" fn reovim_cmd_getargcmd(pp: *mut *mut u8) -> *mut u8 {
 /// Command fields and host offsets follow the Native Ex argument layout.
 pub unsafe extern "C" fn reovim_cmd_get_flags(e: *mut c_void) {
     unsafe {
-        while matches!(*arg(e), b'l' | b'p' | b'#') {
-            *field::<i32>(e, 4) |= match *arg(e) {
-                b'l' => 1,
-                b'p' => 4,
-                _ => 2,
-            };
+        while let Some(flag) = parse_cmd_flag(*arg(e)) {
+            *field::<i32>(e, 4) |= flag;
             *field::<*mut u8>(e, 0) = reovim_text_skipwhite(arg(e).add(1));
         }
     }
@@ -364,8 +390,9 @@ pub unsafe extern "C" fn reovim_cmd_get_argopt_name(_context: *mut c_void, index
 pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
     unsafe {
         let mut p = arg(e).add(2);
-        if prefix(p, b"bin") || prefix(p, b"nobin") {
-            if *p == b'n' {
+        let bytes = CStr::from_ptr(p.cast()).to_bytes();
+        if bytes.starts_with(b"bin") || bytes.starts_with(b"nobin") {
+            if bytes[0] == b'n' {
                 p = p.add(2);
                 *field::<i32>(e, 6) = 2;
             } else {
@@ -377,35 +404,25 @@ pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
             *field::<*mut u8>(e, 0) = reovim_text_skipwhite(p);
             return 1;
         }
-        if prefix(p, b"edit") && !(*p.add(4)).is_ascii_alphabetic() {
+        if bytes.starts_with(b"edit") && !bytes.get(4).is_some_and(u8::is_ascii_alphabetic) {
             *field::<i32>(e, 7) = 1;
             *field::<*mut u8>(e, 0) = reovim_text_skipwhite(p.add(4));
             return 1;
         }
-        if *p == b'p' && !(*p.add(1)).is_ascii_alphabetic() {
+        if bytes.first() == Some(&b'p') && !bytes.get(1).is_some_and(u8::is_ascii_alphabetic) {
             *field::<i32>(e, 8) = 1;
             *field::<*mut u8>(e, 0) = reovim_text_skipwhite(p.add(1));
             return 1;
         }
-        let kind = if prefix(p, b"ff") {
-            p = p.add(2);
-            9
-        } else if prefix(p, b"fileformat") {
-            p = p.add(10);
-            9
-        } else if prefix(p, b"enc") {
-            p = p.add(if prefix(p, b"encoding") { 8 } else { 3 });
-            10
-        } else if prefix(p, b"bad") {
-            p = p.add(3);
-            11
-        } else {
+        let Some((eq_offset, opt_kind)) = parse_value_argopt(bytes) else {
             return 0;
         };
-        if *p != b'=' {
-            return 0;
-        }
-        p = p.add(1);
+        p = p.add(eq_offset);
+        let kind = match opt_kind {
+            ValueArgOpt::FileFormat => 9,
+            ValueArgOpt::Encoding => 10,
+            ValueArgOpt::Bad => 11,
+        };
         let index = p.offset_from(*field::<*mut u8>(e, 12)) as i32;
         if kind != 11 {
             *field::<i32>(e, kind) = index;
@@ -415,20 +432,15 @@ pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
         *p = 0;
         if kind == 9 {
             let start = (*field::<*mut u8>(e, 12)).add(*field::<i32>(e, 9) as usize);
-            if !matches!(
-                CStr::from_ptr(start.cast()).to_bytes(),
-                b"dos" | b"unix" | b"mac"
-            ) {
+            if !is_valid_fileformat(CStr::from_ptr(start.cast()).to_bytes()) {
                 return 0;
             }
             *field::<i32>(e, 9) =
                 i32::from(*(*field::<*mut u8>(e, 12)).add(*field::<i32>(e, 9) as usize));
         } else if kind == 10 {
-            let mut q = (*field::<*mut u8>(e, 12)).add(*field::<i32>(e, 10) as usize);
-            while *q != 0 {
-                *q = q.read().to_ascii_lowercase();
-                q = q.add(1);
-            }
+            let q = (*field::<*mut u8>(e, 12)).add(*field::<i32>(e, 10) as usize);
+            let q_len = CStr::from_ptr(q.cast()).count_bytes();
+            core::slice::from_raw_parts_mut(q, q_len).make_ascii_lowercase();
         } else if reovim_cmd_get_bad_opt((*field::<*mut u8>(e, 12)).add(index as usize), e) == 0 {
             return 0;
         }
@@ -439,8 +451,9 @@ pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        OneLetterCmd, check_nextcmd_offset, checkforcmd_match, find_nextcmd_offset,
-        match_one_letter_cmd, parse_bad_opt,
+        OneLetterCmd, ValueArgOpt, check_nextcmd_offset, checkforcmd_match, find_nextcmd_offset,
+        is_valid_fileformat, match_one_letter_cmd, parse_bad_opt, parse_cmd_flag,
+        parse_value_argopt,
     };
 
     #[test]
@@ -493,5 +506,41 @@ mod tests {
         assert_eq!(parse_bad_opt(b""), None);
         assert_eq!(parse_bad_opt(b"??"), None);
         assert_eq!(parse_bad_opt(&[0xC3]), None);
+    }
+
+    #[test]
+    fn parse_cmd_flag_maps_l_p_and_hash() {
+        assert_eq!(parse_cmd_flag(b'l'), Some(1));
+        assert_eq!(parse_cmd_flag(b'p'), Some(4));
+        assert_eq!(parse_cmd_flag(b'#'), Some(2));
+        assert_eq!(parse_cmd_flag(b'x'), None);
+    }
+
+    #[test]
+    fn parse_value_argopt_and_fileformat_validate_keys_and_values() {
+        assert_eq!(
+            parse_value_argopt(b"ff=unix"),
+            Some((3, ValueArgOpt::FileFormat))
+        );
+        assert_eq!(
+            parse_value_argopt(b"fileformat=dos"),
+            Some((11, ValueArgOpt::FileFormat))
+        );
+        assert_eq!(
+            parse_value_argopt(b"enc=utf-8"),
+            Some((4, ValueArgOpt::Encoding))
+        );
+        assert_eq!(
+            parse_value_argopt(b"encoding=latin1"),
+            Some((9, ValueArgOpt::Encoding))
+        );
+        assert_eq!(parse_value_argopt(b"bad=drop"), Some((4, ValueArgOpt::Bad)));
+        assert_eq!(parse_value_argopt(b"ff"), None);
+        assert_eq!(parse_value_argopt(b"encx=utf-8"), None);
+
+        assert!(is_valid_fileformat(b"dos"));
+        assert!(is_valid_fileformat(b"unix"));
+        assert!(is_valid_fileformat(b"mac"));
+        assert!(!is_valid_fileformat(b"crlf"));
     }
 }

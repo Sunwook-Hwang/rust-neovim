@@ -474,6 +474,30 @@ pub unsafe extern "C" fn reovim_name_to_color(name: *const u8, index: *mut i32) 
         -1
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColorIndexTarget {
+    TableIndex(usize),
+    None,
+    Fg,
+    Bg,
+    Hex,
+    Invalid,
+}
+
+fn classify_color_index(index: i32) -> ColorIndexTarget {
+    if index >= 0 {
+        ColorIndexTarget::TableIndex(index as usize)
+    } else {
+        match index {
+            -1 => ColorIndexTarget::None,
+            -2 => ColorIndexTarget::Hex,
+            -3 => ColorIndexTarget::Fg,
+            -4 => ColorIndexTarget::Bg,
+            _ => ColorIndexTarget::Invalid,
+        }
+    }
+}
+
 /// # Safety
 /// Hex buffer has eight writable bytes; nonnegative index names a native color.
 pub unsafe extern "C" fn reovim_coloridx_to_name(
@@ -481,22 +505,62 @@ pub unsafe extern "C" fn reovim_coloridx_to_name(
     value: i32,
     hex: *mut u8,
 ) -> *const u8 {
+    // SAFETY: Nonnegative `index` is within `host::colors()`; `hex` has 8 writable bytes for `-2`.
     unsafe {
-        if index >= 0 {
-            return (*host::colors().add(index as usize)).name;
-        }
-        match index {
-            -1 => ptr::null(),
-            -3 => c"fg".as_ptr().cast(),
-            -4 => c"bg".as_ptr().cast(),
-            -2 => {
+        match classify_color_index(index) {
+            ColorIndexTarget::TableIndex(i) => (*host::colors().add(i)).name,
+            ColorIndexTarget::None => ptr::null(),
+            ColorIndexTarget::Fg => c"fg".as_ptr().cast(),
+            ColorIndexTarget::Bg => c"bg".as_ptr().cast(),
+            ColorIndexTarget::Hex => {
                 host::format_hex(hex, value);
                 hex
             }
-            _ => std::process::abort(),
+            ColorIndexTarget::Invalid => std::process::abort(),
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HighlightCompletionEntry {
+    Group(i32),
+    Cleared,
+    Keyword(&'static core::ffi::CStr),
+    End,
+}
+
+fn classify_highlight_completion_entry(
+    index: i32,
+    count: i32,
+    skip_cleared: bool,
+    group_cleared: bool,
+    include_none: i32,
+    include_default: i32,
+    include_link: i32,
+) -> HighlightCompletionEntry {
+    if index < 0 {
+        return HighlightCompletionEntry::End;
+    }
+    if index < count {
+        return if skip_cleared && group_cleared {
+            HighlightCompletionEntry::Cleared
+        } else {
+            HighlightCompletionEntry::Group(index)
+        };
+    }
+    if index == count && include_none != 0 {
+        HighlightCompletionEntry::Keyword(c"none")
+    } else if index == count + include_none && include_default != 0 {
+        HighlightCompletionEntry::Keyword(c"default")
+    } else if index == count + include_none + include_default && include_link != 0 {
+        HighlightCompletionEntry::Keyword(c"link")
+    } else if index == count + include_none + include_default + 1 && include_link != 0 {
+        HighlightCompletionEntry::Keyword(c"clear")
+    } else {
+        HighlightCompletionEntry::End
+    }
+}
+
 /// # Safety
 /// Host points to native completion state and the native highlight group array.
 pub unsafe extern "C" fn reovim_get_highlight_name_ext(
@@ -504,30 +568,24 @@ pub unsafe extern "C" fn reovim_get_highlight_name_ext(
     index: i32,
     skip_cleared: bool,
 ) -> *const u8 {
+    // SAFETY: Host globals and highlight group table are initialized.
     unsafe {
-        if index < 0 {
-            return ptr::null();
-        }
         let count = (*host::groups()).len;
-        if skip_cleared && index < count && (*group(index)).cleared {
-            return c"".as_ptr().cast();
+        let group_cleared = index >= 0 && index < count && (*group(index)).cleared;
+        match classify_highlight_completion_entry(
+            index,
+            count,
+            skip_cleared,
+            group_cleared,
+            *host::include_none(),
+            *host::include_default(),
+            *host::include_link(),
+        ) {
+            HighlightCompletionEntry::Group(i) => (*group(i)).name,
+            HighlightCompletionEntry::Cleared => c"".as_ptr().cast(),
+            HighlightCompletionEntry::Keyword(kw) => kw.as_ptr().cast(),
+            HighlightCompletionEntry::End => ptr::null(),
         }
-        if index == count && *host::include_none() != 0 {
-            return c"none".as_ptr().cast();
-        } else if index == count + *host::include_none() && *host::include_default() != 0 {
-            return c"default".as_ptr().cast();
-        } else if index == count + *host::include_none() + *host::include_default()
-            && *host::include_link() != 0
-        {
-            return c"link".as_ptr().cast();
-        } else if index == count + *host::include_none() + *host::include_default() + 1
-            && *host::include_link() != 0
-        {
-            return c"clear".as_ptr().cast();
-        } else if index >= count {
-            return ptr::null();
-        }
-        (*group(index)).name
     }
 }
 fn lookup_color_safe(index: usize, foreground: bool, terminal_colors: i32) -> (i32, Option<i32>) {
@@ -635,9 +693,18 @@ pub unsafe extern "C" fn reovim_set_hl_attr(index: i32) {
         set_attr(index);
     }
 }
+fn has_highlight_attr(attr: i32, flag: i32) -> bool {
+    if flag & 0x38 != 0 {
+        attr & 0x38 == flag
+    } else {
+        attr & flag != 0
+    }
+}
+
 /// # Safety
 /// Host points to native highlight groups.
 pub unsafe extern "C" fn reovim_highlight_has_attr(id: i32, flag: i32, mode: i32) -> *const u8 {
+    // SAFETY: `host::groups()` is initialized and `group(id - 1)` is valid for `1 <= id <= len`.
     unsafe {
         if id <= 0 || id > (*host::groups()).len {
             return ptr::null();
@@ -648,53 +715,69 @@ pub unsafe extern "C" fn reovim_highlight_has_attr(id: i32, flag: i32, mode: i32
         } else {
             (*g).cterm
         };
-        let present = if flag & 0x38 != 0 {
-            attr & 0x38 == flag
-        } else {
-            attr & flag != 0
-        };
-        if present {
+        if has_highlight_attr(attr, flag) {
             c"1".as_ptr().cast()
         } else {
             ptr::null()
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HighlightColorChannel {
+    Fg,
+    Bg,
+    Sp,
+    Font,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HighlightColorQuery {
+    channel: HighlightColorChannel,
+    prefer_hex: bool,
+}
+
+fn parse_highlight_color_query(what: &[u8]) -> Option<HighlightColorQuery> {
+    let prefix = what.get(..2)?;
+    let channel = if prefix.eq_ignore_ascii_case(b"fg") {
+        HighlightColorChannel::Fg
+    } else if prefix.eq_ignore_ascii_case(b"bg") {
+        HighlightColorChannel::Bg
+    } else if prefix.eq_ignore_ascii_case(b"sp") {
+        HighlightColorChannel::Sp
+    } else if what
+        .get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"font"))
+    {
+        HighlightColorChannel::Font
+    } else {
+        return None;
+    };
+    Some(HighlightColorQuery {
+        channel,
+        prefer_hex: what.get(2) == Some(&b'#'),
+    })
+}
+
 /// # Safety
 /// What is NUL-terminated; host points to native colors, groups and scratch storage.
 pub unsafe extern "C" fn reovim_highlight_color(id: i32, what: *const u8, mode: i32) -> *const u8 {
+    // SAFETY: `what` is a valid NUL-terminated query string; `host::groups()` is live.
     unsafe {
         if id <= 0 || id > (*host::groups()).len {
             return ptr::null();
         }
-        let mut fg = false;
-        let mut special = false;
-        let mut font = false;
-        if (*what).eq_ignore_ascii_case(&b'f') && (*what.add(1)).eq_ignore_ascii_case(&b'g') {
-            fg = true;
-        } else if (*what).eq_ignore_ascii_case(&b'f')
-            && (*what.add(1)).eq_ignore_ascii_case(&b'o')
-            && (*what.add(2)).eq_ignore_ascii_case(&b'n')
-            && (*what.add(3)).eq_ignore_ascii_case(&b't')
-        {
-            font = true;
-        } else if (*what).eq_ignore_ascii_case(&b's') && (*what.add(1)).eq_ignore_ascii_case(&b'p')
-        {
-            special = true;
-        } else if !((*what).eq_ignore_ascii_case(&b'b')
-            && (*what.add(1)).eq_ignore_ascii_case(&b'g'))
-        {
+        let what_bytes = core::ffi::CStr::from_ptr(what.cast()).to_bytes();
+        let Some(query) = parse_highlight_color_query(what_bytes) else {
             return ptr::null();
-        }
+        };
         let g = group(id - 1);
         if mode == b'g' as i32 {
-            if *what.add(2) == b'#' && crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached() {
-                let color = if fg {
-                    (*g).rgb_fg
-                } else if special {
-                    (*g).rgb_sp
-                } else {
-                    (*g).rgb_bg
+            if query.prefer_hex && crate::upcalls_l6_ui::reovim_upcall_l6u_rgb_attached() {
+                let color = match query.channel {
+                    HighlightColorChannel::Fg => (*g).rgb_fg,
+                    HighlightColorChannel::Sp => (*g).rgb_sp,
+                    HighlightColorChannel::Bg | HighlightColorChannel::Font => (*g).rgb_bg,
                 };
                 if !(0..=0xffffff).contains(&color) {
                     return ptr::null();
@@ -702,20 +785,27 @@ pub unsafe extern "C" fn reovim_highlight_color(id: i32, what: *const u8, mode: 
                 host::format_hex(host::color_scratch(), color);
                 return host::color_scratch();
             }
-            let (index, value) = if fg {
-                ((*g).rgb_fg_index, (*g).rgb_fg)
-            } else if special {
-                ((*g).rgb_sp_index, (*g).rgb_sp)
-            } else {
-                ((*g).rgb_bg_index, (*g).rgb_bg)
+            let (index, value) = match query.channel {
+                HighlightColorChannel::Fg => ((*g).rgb_fg_index, (*g).rgb_fg),
+                HighlightColorChannel::Sp => ((*g).rgb_sp_index, (*g).rgb_sp),
+                HighlightColorChannel::Bg | HighlightColorChannel::Font => {
+                    ((*g).rgb_bg_index, (*g).rgb_bg)
+                }
             };
             return reovim_coloridx_to_name(index, value, host::color_scratch());
         }
-        if font || special {
+        if matches!(
+            query.channel,
+            HighlightColorChannel::Font | HighlightColorChannel::Sp
+        ) {
             return ptr::null();
         }
         if mode == b'c' as i32 {
-            let color = (if fg { (*g).cterm_fg } else { (*g).cterm_bg }) - 1;
+            let color = (if query.channel == HighlightColorChannel::Fg {
+                (*g).cterm_fg
+            } else {
+                (*g).cterm_bg
+            }) - 1;
             if color < 0 {
                 return ptr::null();
             }
@@ -2568,5 +2658,92 @@ mod tests {
         assert_eq!(classify_cterm_dark_bg(256, 8), Some(true));
         assert_eq!(classify_cterm_dark_bg(256, 15), Some(false));
         assert_eq!(classify_cterm_dark_bg(256, 16), None);
+    }
+
+    #[test]
+    fn parse_highlight_color_query_handles_short_case_and_hex_suffix() {
+        assert_eq!(
+            parse_highlight_color_query(b"fg"),
+            Some(HighlightColorQuery {
+                channel: HighlightColorChannel::Fg,
+                prefer_hex: false,
+            })
+        );
+        assert_eq!(
+            parse_highlight_color_query(b"BG#"),
+            Some(HighlightColorQuery {
+                channel: HighlightColorChannel::Bg,
+                prefer_hex: true,
+            })
+        );
+        assert_eq!(
+            parse_highlight_color_query(b"sp#"),
+            Some(HighlightColorQuery {
+                channel: HighlightColorChannel::Sp,
+                prefer_hex: true,
+            })
+        );
+        assert_eq!(
+            parse_highlight_color_query(b"Font"),
+            Some(HighlightColorQuery {
+                channel: HighlightColorChannel::Font,
+                prefer_hex: false,
+            })
+        );
+        assert_eq!(parse_highlight_color_query(b""), None);
+        assert_eq!(parse_highlight_color_query(b"f"), None);
+        assert_eq!(parse_highlight_color_query(b"fo"), None);
+    }
+
+    #[test]
+    fn has_highlight_attr_matches_exact_underline_style_and_single_bits() {
+        // Underline style bits live in 0x38 and must match the exact style value.
+        assert!(has_highlight_attr(0x10 | 0x02, 0x10));
+        assert!(!has_highlight_attr(0x18, 0x10));
+        assert!(has_highlight_attr(0x10 | 0x02, 0x02));
+        assert!(!has_highlight_attr(0x10, 0x02));
+    }
+
+    #[test]
+    fn classify_color_index_and_completion_entry_map_all_variants() {
+        assert_eq!(classify_color_index(5), ColorIndexTarget::TableIndex(5));
+        assert_eq!(classify_color_index(-1), ColorIndexTarget::None);
+        assert_eq!(classify_color_index(-2), ColorIndexTarget::Hex);
+        assert_eq!(classify_color_index(-3), ColorIndexTarget::Fg);
+        assert_eq!(classify_color_index(-4), ColorIndexTarget::Bg);
+        assert_eq!(classify_color_index(-5), ColorIndexTarget::Invalid);
+
+        assert_eq!(
+            classify_highlight_completion_entry(-1, 3, false, false, 1, 1, 1),
+            HighlightCompletionEntry::End
+        );
+        assert_eq!(
+            classify_highlight_completion_entry(1, 3, true, true, 1, 1, 1),
+            HighlightCompletionEntry::Cleared
+        );
+        assert_eq!(
+            classify_highlight_completion_entry(1, 3, true, false, 1, 1, 1),
+            HighlightCompletionEntry::Group(1)
+        );
+        assert_eq!(
+            classify_highlight_completion_entry(3, 3, false, false, 1, 1, 1),
+            HighlightCompletionEntry::Keyword(c"none")
+        );
+        assert_eq!(
+            classify_highlight_completion_entry(4, 3, false, false, 1, 1, 1),
+            HighlightCompletionEntry::Keyword(c"default")
+        );
+        assert_eq!(
+            classify_highlight_completion_entry(5, 3, false, false, 1, 1, 1),
+            HighlightCompletionEntry::Keyword(c"link")
+        );
+        assert_eq!(
+            classify_highlight_completion_entry(6, 3, false, false, 1, 1, 1),
+            HighlightCompletionEntry::Keyword(c"clear")
+        );
+        assert_eq!(
+            classify_highlight_completion_entry(7, 3, false, false, 1, 1, 1),
+            HighlightCompletionEntry::End
+        );
     }
 }

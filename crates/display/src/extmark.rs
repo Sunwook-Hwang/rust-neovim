@@ -286,6 +286,35 @@ pub unsafe extern "C" fn extmark_del(b: *mut c_void, itr: *mut Iter, mut key: Ke
         crate::decoration_lifecycle::reovim_decor_state_invalidate(b);
     }
 }
+fn pos_past_upper(row: i32, col: i32, urow: i32, ucol: i32) -> bool {
+    row > urow || (row == urow && col > ucol)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MarkKeyMeta {
+    row: i32,
+    col: i32,
+    namespace: u32,
+    flags: u16,
+}
+
+impl MarkKeyMeta {
+    const fn from_key(key: &Key) -> Self {
+        Self {
+            row: key.pos.row,
+            col: key.pos.col,
+            namespace: key.namespace,
+            flags: key.flags,
+        }
+    }
+}
+
+fn can_bulk_clear_key(key: MarkKeyMeta, ns: u32, all_ns: bool, urow: i32, ucol: i32) -> bool {
+    !pos_past_upper(key.row, key.col, urow, ucol)
+        && (all_ns || key.namespace == ns)
+        && key.flags & DECOR_MASK == 0
+}
+
 /// # Safety
 /// Buffer and inclusive range satisfy the Native clear contract.
 pub unsafe extern "C" fn extmark_clear(
@@ -296,6 +325,7 @@ pub unsafe extern "C" fn extmark_clear(
     urow: i32,
     ucol: i32,
 ) -> bool {
+    // SAFETY: Caller supplies a live buffer pointer with initialized namespaces and marktree.
     unsafe {
         let map = namespaces(b);
         if (*map).set.hash.keys == 0 {
@@ -317,11 +347,7 @@ pub unsafe extern "C" fn extmark_clear(
                 if key.pos.row < 0 {
                     break;
                 }
-                if key.pos.row > urow
-                    || (key.pos.row == urow && key.pos.col > ucol)
-                    || (!all && key.namespace != ns)
-                    || key.flags & DECOR_MASK != 0
-                {
+                if !can_bulk_clear_key(MarkKeyMeta::from_key(&key), ns, all, urow, ucol) {
                     can_bulk_clear = false;
                     break;
                 }
@@ -341,8 +367,7 @@ pub unsafe extern "C" fn extmark_clear(
         marktree_itr_get(tree(b), lrow, lcol, &mut itr);
         loop {
             let key = marktree_itr_current(&itr);
-            if key.pos.row < 0 || key.pos.row > urow || (key.pos.row == urow && key.pos.col > ucol)
-            {
+            if key.pos.row < 0 || pos_past_upper(key.pos.row, key.pos.col, urow, ucol) {
                 if key.pos.row >= 0 {
                     cleared_all = false;
                 }
@@ -388,18 +413,47 @@ pub unsafe extern "C" fn push_mark(array: *mut NativeVec<Pair>, ns: u32, filter:
         }
     }
 }
+fn mark_matches_filter(
+    mark_ns: u32,
+    mark_flags: u16,
+    ns: u32,
+    filter: i32,
+    decor_type_flags: impl FnOnce() -> u16,
+) -> bool {
+    if ns != u32::MAX && mark_ns != ns {
+        return false;
+    }
+    if filter == 1 {
+        return true;
+    }
+    mark_flags & DECOR_MASK != 0 && decor_type_flags() & filter as u16 != 0
+}
+
 unsafe fn selected(mark: Key, ns: u32, filter: i32) -> bool {
-    unsafe {
-        if ns != u32::MAX && mark.namespace != ns {
-            return false;
-        }
-        if filter == 1 {
-            return true;
-        }
-        mark.flags & DECOR_MASK != 0
-            && decoration::reovim_decor_type_flags(decor(mark)) & filter as u16 != 0
+    mark_matches_filter(mark.namespace, mark.flags, ns, filter, || {
+        // SAFETY: `mark` carries a valid decoration payload when `DECOR_MASK` bits are set.
+        unsafe { decoration::reovim_decor_type_flags(decor(mark)) }
+    })
+}
+
+fn extmark_get_bounds(
+    lrow: i32,
+    lcol: i32,
+    urow: i32,
+    ucol: i32,
+    reverse: bool,
+) -> ((i32, i32), (i32, i32)) {
+    if reverse {
+        ((urow, ucol), (lrow, lcol))
+    } else {
+        ((lrow, lcol), (urow, ucol))
     }
 }
+
+fn extmark_past_bound(pos: (i32, i32), last: (i32, i32), reverse: bool) -> bool {
+    pos.0 < 0 || if reverse { pos < last } else { pos > last }
+}
+
 /// # Safety
 /// Buffer owns live extmarks; caller owns returned Native vector storage.
 pub unsafe fn extmark_get(
@@ -422,11 +476,7 @@ pub unsafe fn extmark_get(
             items: ptr::null_mut(),
         };
         let mut itr: Iter = mem::zeroed();
-        let (first, last) = if reverse {
-            ((urow, ucol), (lrow, lcol))
-        } else {
-            ((lrow, lcol), (urow, ucol))
-        };
+        let (first, last) = extmark_get_bounds(lrow, lcol, urow, ucol, reverse);
         if overlap {
             if !marktree_itr_get_overlap(tree(b), lrow, lcol, &mut itr) {
                 return array;
@@ -455,7 +505,7 @@ pub unsafe fn extmark_get(
         while (array.size as i64) < amount {
             let mark = marktree_itr_current(&itr);
             let pos = (mark.pos.row, mark.pos.col);
-            if mark.pos.row < 0 || (if reverse { pos < last } else { pos > last }) {
+            if extmark_past_bound(pos, last, reverse) {
                 break;
             }
             if mark.flags & END == 0 && selected(mark, ns, filter) {
@@ -672,6 +722,31 @@ pub unsafe extern "C" fn extmark_apply_undo(info: UndoObject, undoing: bool) {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AdjustRows {
+    old_row: i32,
+    new_row: i32,
+    uses_deleted_bytes: bool,
+}
+
+fn compute_adjust_rows(line1: i32, line2: i32, amount: i32, after: i32) -> AdjustRows {
+    if amount == i32::MAX {
+        let old = line2 - line1 + 1;
+        AdjustRows {
+            old_row: old,
+            new_row: after + old,
+            uses_deleted_bytes: true,
+        }
+    } else {
+        debug_assert!(line2 == i32::MAX);
+        AdjustRows {
+            old_row: 0,
+            new_row: amount,
+            uses_deleted_bytes: false,
+        }
+    }
+}
+
 /// # Safety
 /// Buffer and line-edit coordinates obey the Native adjust contract.
 pub unsafe extern "C" fn extmark_adjust(
@@ -682,24 +757,20 @@ pub unsafe extern "C" fn extmark_adjust(
     after: i32,
     op: i32,
 ) {
+    // SAFETY: Caller provides a live buffer `b` and valid 1-based line adjustment coordinates.
     unsafe {
         if *splice_pending() != 0 {
             return;
         }
         let start = memline::reovim_ml_find_offset(b, line1, ptr::null_mut(), true) as isize;
-        let (old_row, old_byte, new_row) = if amount == i32::MAX {
-            let old = line2 - line1 + 1;
-            (
-                old,
-                *field::<usize>(b, crate::storage::memline::DELETED_BYTES2) as isize,
-                after + old,
-            )
+        let rows = compute_adjust_rows(line1, line2, amount, after);
+        let old_byte = if rows.uses_deleted_bytes {
+            *field::<usize>(b, crate::storage::memline::DELETED_BYTES2) as isize
         } else {
-            debug_assert!(line2 == i32::MAX);
-            (0, 0, amount)
+            0
         };
-        let new_byte = if new_row > 0 {
-            memline::reovim_ml_find_offset(b, line1 + new_row, ptr::null_mut(), true) as isize
+        let new_byte = if rows.new_row > 0 {
+            memline::reovim_ml_find_offset(b, line1 + rows.new_row, ptr::null_mut(), true) as isize
                 - start
         } else {
             0
@@ -709,10 +780,10 @@ pub unsafe extern "C" fn extmark_adjust(
             line1 - 1,
             0,
             start,
-            old_row,
+            rows.old_row,
             0,
             old_byte,
-            new_row,
+            rows.new_row,
             0,
             new_byte,
             op,
@@ -975,5 +1046,66 @@ mod layout_tests {
         assert_eq!(align_of::<UndoObject>(), align_of::<UndoData>());
         assert_eq!(size_of::<NativeVec<UndoObject>>(), 3 * size_of::<usize>());
         assert_eq!(size_of::<NativeVec<Pair>>(), 3 * size_of::<usize>());
+    }
+
+    #[test]
+    fn pos_past_upper_and_bulk_clear_key_respect_bounds_and_decor_flags() {
+        let plain_key = MarkKeyMeta {
+            row: 3,
+            col: 4,
+            namespace: 2,
+            flags: 0,
+        };
+        assert!(!pos_past_upper(3, 4, 3, 4));
+        assert!(pos_past_upper(3, 5, 3, 4));
+        assert!(pos_past_upper(4, 0, 3, 4));
+
+        assert!(can_bulk_clear_key(plain_key, 2, false, 3, 4));
+        assert!(!can_bulk_clear_key(plain_key, 3, false, 3, 4));
+        assert!(can_bulk_clear_key(plain_key, 3, true, 3, 4));
+        assert!(!can_bulk_clear_key(plain_key, 2, false, 3, 3));
+
+        let decor_key = MarkKeyMeta {
+            flags: DECOR_EXT,
+            ..plain_key
+        };
+        assert!(!can_bulk_clear_key(decor_key, 2, true, 10, 10));
+    }
+
+    #[test]
+    fn mark_matches_filter_and_bounds_work_in_both_directions() {
+        assert!(mark_matches_filter(5, 0, u32::MAX, 1, || 0));
+        assert!(!mark_matches_filter(5, 0, 4, 1, || 0));
+        assert!(!mark_matches_filter(5, 0, 5, 2, || 2));
+        assert!(mark_matches_filter(5, DECOR_EXT, 5, 2, || 2 | 4));
+        assert!(!mark_matches_filter(5, DECOR_EXT, 5, 2, || 4));
+
+        assert_eq!(extmark_get_bounds(1, 2, 5, 6, false), ((1, 2), (5, 6)));
+        assert_eq!(extmark_get_bounds(1, 2, 5, 6, true), ((5, 6), (1, 2)));
+        assert!(extmark_past_bound((-1, 0), (5, 6), false));
+        assert!(extmark_past_bound((5, 7), (5, 6), false));
+        assert!(!extmark_past_bound((5, 6), (5, 6), false));
+        assert!(extmark_past_bound((1, 1), (1, 2), true));
+        assert!(!extmark_past_bound((1, 2), (1, 2), true));
+    }
+
+    #[test]
+    fn compute_adjust_rows_handles_delete_and_insert_cases() {
+        assert_eq!(
+            compute_adjust_rows(3, 5, i32::MAX, -2),
+            AdjustRows {
+                old_row: 3,
+                new_row: 1,
+                uses_deleted_bytes: true,
+            }
+        );
+        assert_eq!(
+            compute_adjust_rows(4, i32::MAX, 2, 0),
+            AdjustRows {
+                old_row: 0,
+                new_row: 2,
+                uses_deleted_bytes: false,
+            }
+        );
     }
 }

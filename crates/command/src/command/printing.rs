@@ -665,6 +665,23 @@ unsafe fn separator() {
         }
     }
 }
+/// Compare two byte slices using either ASCII case-insensitive (`strcasecmp` in C locale)
+/// or exact unsigned byte order (`strcmp`), returning `-1`, `0`, or `1`.
+pub(crate) fn compare_sort_bytes(a: &[u8], b: &[u8], ignore_case: bool) -> i32 {
+    let ord = if ignore_case {
+        a.iter()
+            .map(u8::to_ascii_lowercase)
+            .cmp(b.iter().map(u8::to_ascii_lowercase))
+    } else {
+        a.cmp(b)
+    };
+    match ord {
+        core::cmp::Ordering::Less => -1,
+        core::cmp::Ordering::Equal => 0,
+        core::cmp::Ordering::Greater => 1,
+    }
+}
+
 /// # Safety
 /// Strings are terminated; locale and case globals are consulted for every comparison.
 pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
@@ -675,10 +692,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
         use crate::ffi::libc_ext::strcoll;
         if *super::ex_cmds_retired::printing_native::locale_sort() {
             strcoll(a.cast(), b.cast())
-        } else if *super::ex_cmds_retired::printing_native::ignore_case_sort() {
-            super::help::retired::strcasecmp(a.cast(), b.cast())
         } else {
-            super::help::retired::strcmp(a.cast(), b.cast())
+            let a_bytes = core::ffi::CStr::from_ptr(a.cast()).to_bytes();
+            let b_bytes = core::ffi::CStr::from_ptr(b.cast()).to_bytes();
+            compare_sort_bytes(
+                a_bytes,
+                b_bytes,
+                *super::ex_cmds_retired::printing_native::ignore_case_sort(),
+            )
         }
     }
 }
@@ -893,5 +914,16 @@ mod tests {
         assert!(!is_sub_join_lines_candidate(b"\\t", b"", b"g"));
         assert!(!is_sub_join_lines_candidate(b"\\n", b"", b"gl"));
         assert!(!is_sub_join_lines_candidate(b"\\n", b"", b"c"));
+    }
+
+    #[test]
+    fn compare_sort_bytes_handles_exact_and_ascii_ignore_case() {
+        assert_eq!(compare_sort_bytes(b"abc", b"abc", false), 0);
+        assert_eq!(compare_sort_bytes(b"abc", b"abd", false), -1);
+        assert_eq!(compare_sort_bytes(b"abd", b"abc", false), 1);
+        assert_eq!(compare_sort_bytes(b"Abc", b"abc", false), -1);
+        assert_eq!(compare_sort_bytes(b"Abc", b"aBC", true), 0);
+        assert_eq!(compare_sort_bytes(b"aBc", b"abd", true), -1);
+        assert_eq!(compare_sort_bytes(b"a", b"ab", true), -1);
     }
 }

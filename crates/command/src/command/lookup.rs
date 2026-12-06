@@ -68,21 +68,62 @@ pub(crate) fn user_index() -> usize {
 pub(crate) fn expand_nothing() -> i32 {
     super::ex_docmd_retired::EXPAND_NOTHING
 }
+/// Match `a` and `b` up to `n` bytes (stopping at NUL if either C string is shorter).
+pub(crate) fn matches_c_prefix(a: &[u8], b: &[u8], n: usize) -> bool {
+    if n == 0 {
+        return true;
+    }
+    if a.len() < n || b.len() < n {
+        a == b
+    } else {
+        a[..n] == b[..n]
+    }
+}
+
+/// Scan an Ex command name token at the start of `bytes`, returning
+/// `(scanned_len, lookup_len, delete_flags)` where `delete_flags` is `1` (`dl`) or `4` (`dp`).
+pub(crate) fn scan_ex_cmd_token(bytes: &[u8]) -> (usize, usize, i32) {
+    let mut len = bytes.iter().take_while(|b| b.is_ascii_alphabetic()).count();
+    if bytes.starts_with(b"py") {
+        len += bytes[len..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .count();
+    }
+    if len == 0
+        && matches!(
+            bytes.first(),
+            Some(b'@' | b'!' | b'=' | b'>' | b'<' | b'&' | b'~' | b'#')
+        )
+    {
+        len = 1;
+    }
+    let mut lookup_len = len;
+    let mut flags = 0;
+    if len >= 2
+        && bytes[0] == b'd'
+        && matches!(bytes[len - 1], b'l' | b'p')
+        && b"delete".starts_with(&bytes[..len - 1])
+        && !b"delete".starts_with(&bytes[..len])
+    {
+        lookup_len = len - 1;
+        flags = if bytes[len - 1] == b'l' { 1 } else { 4 };
+    }
+    (len, lookup_len, flags)
+}
+
+/// Match a command modifier name (`input` as exact or `>= minimum` prefix of `mod_name`),
+/// returning `Some(2)` for exact match or `Some(1)` for abbreviated match.
+pub(crate) fn match_modifier_name(input: &[u8], mod_name: &[u8], minimum: i32) -> Option<i32> {
+    if mod_name.starts_with(input) && input.len() as i32 >= minimum {
+        Some(if input.len() == mod_name.len() { 2 } else { 1 })
+    } else {
+        None
+    }
+}
+
 unsafe fn command(e: *mut c_void) -> *mut u8 {
     unsafe { *field(e, 12) }
-}
-unsafe fn prefix(a: *const u8, b: *const u8, n: usize) -> bool {
-    unsafe {
-        for i in 0..n {
-            if *a.add(i) != *b.add(i) {
-                return false;
-            }
-            if *a.add(i) == 0 {
-                return true;
-            }
-        }
-        true
-    }
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
@@ -98,35 +139,11 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                 *full = 1;
             }
         } else {
-            while (*p).is_ascii_alphabetic() {
-                p = p.add(1);
-            }
-            if *command(e) == b'p' && *command(e).add(1) == b'y' {
-                while (*p).is_ascii_alphanumeric() {
-                    p = p.add(1);
-                }
-            }
-            if p == command(e)
-                && matches!(*p, b'@' | b'!' | b'=' | b'>' | b'<' | b'&' | b'~' | b'#')
-            {
-                p = p.add(1);
-            }
-            let mut length = p.offset_from(command(e)) as i32;
-            if *command(e) == b'd' && matches!(*p.sub(1), b'l' | b'p') {
-                let mut i = 0;
-                while i < length {
-                    if *command(e).add(i as usize)
-                        != *c"delete".as_ptr().cast::<u8>().add(i as usize)
-                    {
-                        break;
-                    }
-                    i += 1;
-                }
-                if i == length - 1 {
-                    length -= 1;
-                    *field::<i32>(e, 4) |= if *p.sub(1) == b'l' { 1 } else { 4 };
-                }
-            }
+            let cmd_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            let (scanned_len, lookup_len, extra_flags) = scan_ex_cmd_token(cmd_bytes);
+            p = p.add(scanned_len);
+            *field::<i32>(e, 4) |= extra_flags;
+            let length = lookup_len as i32;
             let first = *command(e);
             let index = if first.is_ascii_lowercase() {
                 let second = if length == 1 { 0 } else { *command(e).add(1) };
@@ -148,12 +165,13 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
             };
             *field::<i32>(e, 1) = index;
             assert!(index >= 0);
-            if length == 3 && prefix(c"def".as_ptr().cast(), command(e), 3) {
+            if length == 3 && cmd_bytes.starts_with(b"def") {
                 *field::<i32>(e, 1) = self::count();
             }
             while *field::<i32>(e, 1) < self::count() {
                 let entry = self::commands().add(*field::<i32>(e, 1) as usize);
-                if prefix((*entry).name, command(e), length as usize) {
+                let entry_name = core::ffi::CStr::from_ptr((*entry).name.cast()).to_bytes();
+                if matches_c_prefix(entry_name, cmd_bytes, length as usize) {
                     if !full.is_null() && *(*entry).name.add(length as usize) == 0 {
                         *full = 1;
                     }
@@ -178,17 +196,12 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
 /// Native command tables, IDs and parser fields must follow the original function contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_void) -> i32 {
     unsafe {
+        let input = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
         for i in 0..self::modifier_count() {
             let m = &*self::modifiers().add(i);
-            let mut j = 0;
-            while *name.add(j) != 0 {
-                if *name.add(j) != *m.name.add(j) {
-                    break;
-                }
-                j += 1;
-            }
-            if *name.add(j) == 0 && j as i32 >= m.minimum {
-                return if *m.name.add(j) == 0 { 2 } else { 1 };
+            let mod_name = core::ffi::CStr::from_ptr(m.name.cast()).to_bytes();
+            if let Some(status) = match_modifier_name(input, mod_name, m.minimum) {
+                return status;
             }
         }
         *field::<*const u8>(e, 12) = if matches!(*name, b'2' | b'3') {
@@ -222,13 +235,17 @@ pub unsafe extern "C-unwind" fn reovim_cmd_exists(name: *const u8, e: *mut c_voi
 /// Native command tables, IDs and parser fields must follow the original function contracts.
 pub unsafe extern "C-unwind" fn reovim_cmd_get_cmdidx(cmd: *const u8, length: usize) -> i32 {
     unsafe {
-        if length == 3 && prefix(c"def".as_ptr().cast(), cmd, 3) {
+        let cmd_bytes = core::ffi::CStr::from_ptr(cmd.cast()).to_bytes();
+        if length == 3 && cmd_bytes.starts_with(b"def") {
             return self::count();
         }
         let mut index = 0;
         if reovim_cmd_one_letter(cmd, &mut index) == 0 {
             while index < self::count() {
-                if prefix((*self::commands().add(index as usize)).name, cmd, length) {
+                let entry_name =
+                    core::ffi::CStr::from_ptr((*self::commands().add(index as usize)).name.cast())
+                        .to_bytes();
+                if matches_c_prefix(entry_name, cmd_bytes, length) {
                     break;
                 }
                 index += 1;
@@ -332,5 +349,39 @@ pub unsafe extern "C-unwind" fn reovim_cmd_get_name(_context: *mut c_void, index
         } else {
             (*self::commands().add(index as usize)).name
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{match_modifier_name, matches_c_prefix, scan_ex_cmd_token};
+
+    #[test]
+    fn matches_c_prefix_respects_prefix_len_and_nul_boundaries() {
+        assert!(matches_c_prefix(b"edit", b"ed", 2));
+        assert!(matches_c_prefix(b"edit", b"edit", 10));
+        assert!(!matches_c_prefix(b"edit", b"ed", 4));
+        assert!(!matches_c_prefix(b"ed", b"edit", 4));
+        assert!(matches_c_prefix(b"", b"anything", 0));
+    }
+
+    #[test]
+    fn scan_ex_cmd_token_handles_py_symbols_and_delete_suffixes() {
+        assert_eq!(scan_ex_cmd_token(b"write foo"), (5, 5, 0));
+        assert_eq!(scan_ex_cmd_token(b"py3file a.py"), (7, 7, 0));
+        assert_eq!(scan_ex_cmd_token(b"!ls"), (1, 1, 0));
+        assert_eq!(scan_ex_cmd_token(b"dl"), (2, 1, 1));
+        assert_eq!(scan_ex_cmd_token(b"dp"), (2, 1, 4));
+        assert_eq!(scan_ex_cmd_token(b"dell"), (4, 3, 1));
+        assert_eq!(scan_ex_cmd_token(b"del"), (3, 3, 0));
+        assert_eq!(scan_ex_cmd_token(b"deletel"), (7, 6, 1));
+    }
+
+    #[test]
+    fn match_modifier_name_distinguishes_exact_abbreviated_and_too_short() {
+        assert_eq!(match_modifier_name(b"silent", b"silent", 3), Some(2));
+        assert_eq!(match_modifier_name(b"sil", b"silent", 3), Some(1));
+        assert_eq!(match_modifier_name(b"si", b"silent", 3), None);
+        assert_eq!(match_modifier_name(b"silentx", b"silent", 3), None);
     }
 }

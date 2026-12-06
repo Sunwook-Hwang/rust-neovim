@@ -14,27 +14,25 @@ use crate::{
     value::mbyte::Position,
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
-unsafe fn parse_atol(mut p: *const u8) -> i64 {
-    unsafe {
-        while matches!(*p, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-            p = p.add(1);
+/// Parse a signed ASCII decimal integer after skipping C whitespace (` `, `\t`, `\n`, `\r`, `\x0b`, `\x0c`).
+pub(crate) fn parse_atol_bytes(bytes: &[u8]) -> i64 {
+    let trimmed = bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+        .map_or(&b""[..], |i| &bytes[i..]);
+    let (neg, rest) = match trimmed.first() {
+        Some(b'-') => (true, &trimmed[1..]),
+        Some(b'+') => (false, &trimmed[1..]),
+        _ => (false, trimmed),
+    };
+    let mut acc = 0i64;
+    for &b in rest {
+        if !b.is_ascii_digit() {
+            break;
         }
-        let neg = if *p == b'-' {
-            p = p.add(1);
-            true
-        } else {
-            if *p == b'+' {
-                p = p.add(1);
-            }
-            false
-        };
-        let mut acc = 0i64;
-        while (*p).is_ascii_digit() {
-            acc = acc.wrapping_mul(10).wrapping_add(i64::from(*p - b'0'));
-            p = p.add(1);
-        }
-        if neg { acc.wrapping_neg() } else { acc }
+        acc = acc.wrapping_mul(10).wrapping_add(i64::from(b - b'0'));
     }
+    if neg { acc.wrapping_neg() } else { acc }
 }
 unsafe fn field<T>(object: *mut c_void, index: usize) -> *mut T {
     unsafe { object.cast::<u8>().add(native::offset(index)).cast() }
@@ -159,7 +157,8 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                         let line = if command.is_null() {
                             0
                         } else {
-                            (parse_atol(command) as i32).max(1)
+                            let bytes = core::ffi::CStr::from_ptr(command.cast()).to_bytes();
+                            (parse_atol_bytes(bytes) as i32).max(1)
                         };
                         let added = crate::value::window::frame::direct::buflist_new(
                             full,
@@ -611,4 +610,20 @@ pub(crate) unsafe fn do_ecmd(
     old_window: *mut c_void,
 ) -> i32 {
     unsafe { reovim_do_ecmd(number, full, short, e, new_line, flags, old_window) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_atol_bytes;
+
+    #[test]
+    fn parse_atol_bytes_handles_whitespace_signs_and_suffixes() {
+        assert_eq!(parse_atol_bytes(b""), 0);
+        assert_eq!(parse_atol_bytes(b"   \t\n\r\x0b\x0c42abc"), 42);
+        assert_eq!(parse_atol_bytes(b"+17"), 17);
+        assert_eq!(parse_atol_bytes(b" -99 "), -99);
+        assert_eq!(parse_atol_bytes(b"abc"), 0);
+        assert_eq!(parse_atol_bytes(b"-"), 0);
+        assert_eq!(parse_atol_bytes(b"0"), 0);
+    }
 }

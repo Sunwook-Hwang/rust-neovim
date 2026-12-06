@@ -38,72 +38,158 @@ unsafe fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
 }
 const THRESHOLD: usize = 10 * 1024;
 const CHUNK: usize = THRESHOLD / 2;
-static STARTED: SyncCell<u64> = SyncCell::new(0);
-static RECEIVED: SyncCell<usize> = SyncCell::new(0);
-static VISIT: SyncCell<usize> = SyncCell::new(0);
-static SAVED: SyncCell<[u8; CHUNK]> = SyncCell::new([0; CHUNK]);
-static SAVED_LEN: SyncCell<usize> = SyncCell::new(0);
 
-pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> bool {
-    unsafe {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThrottleDecision {
+    PassThrough,
+    Throttle,
+    Pulse { first: bool, dots: [u8; 4] },
+}
+
+const fn format_pulse_dots(visit: usize) -> [u8; 4] {
+    let mut pulse = *b"   \0";
+    let tick = visit % 4;
+    let mut i = 0;
+    while i < tick {
+        pulse[i] = b'.';
+        i += 1;
+    }
+    pulse
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ThrottleState {
+    started: u64,
+    received: usize,
+    visit: usize,
+}
+
+impl ThrottleState {
+    const fn new() -> Self {
+        Self {
+            started: 0,
+            received: 0,
+            visit: 0,
+        }
+    }
+
+    fn decide(&mut self, size: usize, now_ns: impl FnOnce() -> u64) -> ThrottleDecision {
         if size == 0 {
-            let prev = *VISIT.get() != 0;
-            *STARTED.get() = 0;
-            *RECEIVED.get() = 0;
-            *VISIT.get() = 0;
-            return prev;
+            let prev = self.visit != 0;
+            self.started = 0;
+            self.received = 0;
+            self.visit = 0;
+            return if prev {
+                ThrottleDecision::Throttle
+            } else {
+                ThrottleDecision::PassThrough
+            };
         }
-        *RECEIVED.get() = (*RECEIVED.get()).wrapping_add(size);
-        if *RECEIVED.get() < THRESHOLD
-            || (*STARTED.get() == 0 && *RECEIVED.get() < size.wrapping_add(1000))
+        self.received = self.received.wrapping_add(size);
+        if self.received < THRESHOLD
+            || (self.started == 0 && self.received < size.wrapping_add(1000))
         {
-            return false;
+            return ThrottleDecision::PassThrough;
         }
-        if *VISIT.get() == 0 {
-            *STARTED.get() = reovim_os_hrtime();
+        if self.visit == 0 {
+            self.started = now_ns();
         } else {
-            let since = reovim_os_hrtime().wrapping_sub(*STARTED.get());
-            if since < (*VISIT.get() as u64).wrapping_mul(100_000_000) {
-                return true;
+            let since = now_ns().wrapping_sub(self.started);
+            if since < (self.visit as u64).wrapping_mul(100_000_000) {
+                return ThrottleDecision::Throttle;
             }
             if since > 3_000_000_000 {
-                *RECEIVED.get() = 0;
-                *VISIT.get() = 0;
-                return false;
+                self.received = 0;
+                self.visit = 0;
+                return ThrottleDecision::PassThrough;
             }
         }
-        *VISIT.get() = (*VISIT.get()).wrapping_add(1);
-        let mut pulse = *b"   \0";
-        let tick = *VISIT.get() % 4;
-        pulse[..tick].fill(b'.');
-        if *VISIT.get() == 1 {
-            message::reovim_msg_puts(c"...\n".as_ptr().cast());
+        self.visit = self.visit.wrapping_add(1);
+        ThrottleDecision::Pulse {
+            first: self.visit == 1,
+            dots: format_pulse_dots(self.visit),
         }
-        message::reovim_msg_putchar(13);
-        message::reovim_msg_puts(pulse.as_ptr());
-        message::reovim_msg_putchar(13);
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        true
+    }
+}
+
+struct RingTail<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> RingTail<N> {
+    const fn new() -> Self {
+        Self {
+            buf: [0; N],
+            len: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn push(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        if data.len() >= N {
+            self.buf.copy_from_slice(&data[data.len() - N..]);
+            self.len = N;
+        } else {
+            let keep = self.len.min(N - data.len());
+            self.buf.copy_within(self.len - keep..self.len, 0);
+            self.buf[keep..keep + data.len()].copy_from_slice(data);
+            self.len = keep + data.len();
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+static THROTTLE: SyncCell<ThrottleState> = SyncCell::new(ThrottleState::new());
+static SAVED_TAIL: SyncCell<RingTail<CHUNK>> = SyncCell::new(RingTail::new());
+
+pub(super) unsafe extern "C" fn reovim_out_data_decide_throttle(size: usize) -> bool {
+    // SAFETY: Main-thread exclusive access to `THROTTLE`; `reovim_msg_*` and `reovim_os_hrtime` are live.
+    unsafe {
+        match (*THROTTLE.get()).decide(size, || reovim_os_hrtime()) {
+            ThrottleDecision::PassThrough => false,
+            ThrottleDecision::Throttle => true,
+            ThrottleDecision::Pulse { first, dots } => {
+                if first {
+                    message::reovim_msg_puts(c"...\n".as_ptr().cast());
+                }
+                message::reovim_msg_putchar(13);
+                message::reovim_msg_puts(dots.as_ptr());
+                message::reovim_msg_putchar(13);
+                crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+                true
+            }
+        }
     }
 }
 pub(super) unsafe extern "C" fn reovim_out_data_ring(data: *const u8, size: usize) {
+    // SAFETY: Main-thread exclusive access to `SAVED_TAIL`; when `data` is non-null it is readable for `size` bytes.
     unsafe {
-        let saved = SAVED.get().cast::<u8>();
+        let tail = &mut *SAVED_TAIL.get();
         if data.is_null() {
             if size == 0 {
-                *SAVED_LEN.get() = 0;
+                tail.clear();
             } else {
                 debug_assert_eq!(size, usize::MAX);
-                reovim_out_data_append_to_screen(saved, SAVED_LEN.get(), STDOUT_FILENO, true);
+                reovim_out_data_append_to_screen(
+                    tail.buf.as_ptr(),
+                    &raw mut tail.len,
+                    STDOUT_FILENO,
+                    true,
+                );
             }
-        } else if size >= CHUNK {
-            ptr::copy_nonoverlapping(data.add(size - CHUNK), saved, CHUNK);
-            *SAVED_LEN.get() = CHUNK;
         } else if size != 0 {
-            let keep = (*SAVED_LEN.get()).min(CHUNK - size);
-            ptr::copy(saved.add(*SAVED_LEN.get() - keep), saved, keep);
-            ptr::copy_nonoverlapping(data, saved.add(keep), size);
-            *SAVED_LEN.get() = keep + size;
+            let bytes = core::slice::from_raw_parts(data, size);
+            tail.push(bytes);
         }
     }
 }
@@ -130,28 +216,41 @@ unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
         crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
     }
 }
+fn complete_utf8_prefix_len(
+    data: &[u8],
+    eof: bool,
+    cluster_len_at: impl Fn(&[u8]) -> usize,
+) -> usize {
+    let mut at = 0;
+    while at < data.len() {
+        let remaining = data.len() - at;
+        let c = data[at];
+        let len = if c == 0 {
+            1
+        } else {
+            cluster_len_at(&data[at..]).max(1)
+        };
+        if !eof && len == 1 && usize::from(utf8len_tab_zero[c as usize]) > remaining {
+            return at;
+        }
+        at += len;
+    }
+    data.len()
+}
+
 unsafe extern "C" fn reovim_out_data_append_to_screen(
     data: *const u8,
     count: *mut usize,
     fd: i32,
     eof: bool,
 ) {
+    // SAFETY: Caller supplies `data` readable for `*count` bytes and writable `count`.
     unsafe {
-        let mut at = 0;
-        while at < *count {
-            let remaining = *count - at;
-            let c = *data.add(at);
-            let len = if c == 0 {
-                1
-            } else {
-                utfc_ptr2len_len(data.add(at), remaining as i32) as usize
-            };
-            if !eof && len == 1 && usize::from(utf8len_tab_zero[c as usize]) > remaining {
-                *count = at;
-                break;
-            }
-            at += len;
-        }
+        let input = core::slice::from_raw_parts(data, *count);
+        *count = complete_utf8_prefix_len(input, eof, |tail| {
+            // SAFETY: `tail` is within the caller-provided buffer of length `tail.len()`.
+            utfc_ptr2len_len(tail.as_ptr(), tail.len() as i32) as usize
+        });
         let copy = xmemdupz(data.cast(), *count).cast();
         let mut args = [ptr::null_mut(); 10];
         args[0] = copy;
@@ -189,5 +288,112 @@ pub(super) unsafe extern "C" fn reovim_out_data_cb(
             }
         }
         count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_tail_keeps_most_recent_capacity_bytes() {
+        let mut ring = RingTail::<5>::new();
+        assert_eq!(ring.as_slice(), b"");
+
+        ring.push(b"abc");
+        assert_eq!(ring.as_slice(), b"abc");
+
+        ring.push(b"de");
+        assert_eq!(ring.as_slice(), b"abcde");
+
+        ring.push(b"fg");
+        assert_eq!(ring.as_slice(), b"cdefg");
+
+        ring.push(b"1234567");
+        assert_eq!(ring.as_slice(), b"34567");
+
+        ring.push(b"");
+        assert_eq!(ring.as_slice(), b"34567");
+
+        ring.clear();
+        assert_eq!(ring.as_slice(), b"");
+    }
+
+    #[test]
+    fn throttle_state_handles_threshold_pulses_timeout_and_reset() {
+        let mut state = ThrottleState::new();
+        assert_eq!(state.decide(0, || 0), ThrottleDecision::PassThrough);
+
+        // Below THRESHOLD -> PassThrough.
+        assert_eq!(state.decide(5000, || 100), ThrottleDecision::PassThrough);
+        // First pulse starts timer and emits first=true with 1 dot.
+        assert_eq!(
+            state.decide(6000, || 1_000_000_000),
+            ThrottleDecision::Pulse {
+                first: true,
+                dots: *b".  \0"
+            }
+        );
+        // Within 100ms -> Throttle without advancing visit.
+        assert_eq!(
+            state.decide(100, || 1_050_000_000),
+            ThrottleDecision::Throttle
+        );
+        // After 100ms -> second pulse.
+        assert_eq!(
+            state.decide(100, || 1_150_000_000),
+            ThrottleDecision::Pulse {
+                first: false,
+                dots: *b".. \0"
+            }
+        );
+        // After > 3s -> resets and passes through.
+        assert_eq!(
+            state.decide(100, || 4_500_000_000),
+            ThrottleDecision::PassThrough
+        );
+
+        // Flush/reset after active visit returns Throttle (prev=true) then PassThrough.
+        assert_eq!(
+            state.decide(THRESHOLD + 1500, || 5_000_000_000),
+            ThrottleDecision::Pulse {
+                first: true,
+                dots: *b".  \0"
+            }
+        );
+        assert_eq!(
+            state.decide(0, || 5_000_000_000),
+            ThrottleDecision::Throttle
+        );
+        assert_eq!(
+            state.decide(0, || 5_000_000_000),
+            ThrottleDecision::PassThrough
+        );
+    }
+
+    #[test]
+    fn complete_utf8_prefix_len_trims_incomplete_trailing_sequence_unless_eof() {
+        // Two-byte UTF-8 char 'é' (0xC3 0xA9) truncated after 0xC3.
+        let truncated = b"hi\xc3";
+        let prefix = complete_utf8_prefix_len(truncated, false, |tail| {
+            if tail[0] < 0x80 {
+                1
+            } else if tail.len() >= 2 && (tail[0] & 0xE0) == 0xC0 {
+                2
+            } else {
+                1
+            }
+        });
+        assert_eq!(prefix, 2);
+
+        // On EOF, emit full slice even if incomplete.
+        let at_eof = complete_utf8_prefix_len(truncated, true, |_| 1);
+        assert_eq!(at_eof, 3);
+
+        // Complete sequence + NUL byte stays intact.
+        let full = b"hi\0\xc3\xa9";
+        let full_len =
+            complete_utf8_prefix_len(full, false, |tail| if tail[0] < 0x80 { 1 } else { 2 });
+        assert_eq!(full_len, 5);
     }
 }

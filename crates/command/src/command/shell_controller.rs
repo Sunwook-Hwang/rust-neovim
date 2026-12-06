@@ -57,18 +57,6 @@ unsafe fn id(i: usize) -> i32 {
 unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
 }
-unsafe fn has(text: *const u8, c: u8) -> bool {
-    unsafe {
-        let mut text = text;
-        while *text != 0 {
-            if *text == c {
-                return true;
-            }
-            text = text.add(1);
-        }
-        false
-    }
-}
 /// # Safety
 /// Shell callbacks retain command borrowing and live message/autocommand state.
 pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(cmd: *mut u8, flags: i32) {
@@ -385,7 +373,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                     crate::storage::change::reovim_change_line_marks(last, read_count, false);
                 }
                 if input {
-                    if *modifier & id(9) != 0 || !has(*wc::cpoptions(), id(10) as u8) {
+                    if *modifier & id(9) != 0
+                        || !CStr::from_ptr((*wc::cpoptions()).cast())
+                            .to_bytes()
+                            .contains(&(id(10) as u8))
+                    {
                         if read_count >= count {
                             super::ex_cmds_retired::mark_adjust(first, last, count, 0, id(11));
                         } else {
@@ -472,22 +464,24 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
         reovim_xfree(otmp.cast());
     }
 }
-unsafe fn bounded_write(out: *mut u8, capacity: usize, parts: &[&[u8]]) -> usize {
-    unsafe {
-        let mut full = 0;
-        let mut written = 0;
-        for part in parts {
-            full += part.len();
-            let len = part.len().min(capacity.saturating_sub(written + 1));
-            ptr::copy_nonoverlapping(part.as_ptr(), out.add(written), len);
-            written += len;
-        }
-        if capacity > 0 {
-            *out.add(written) = 0;
-        }
-        full
+/// Write `parts` sequentially into `out` (always NUL-terminating if `out` is non-empty),
+/// truncating cleanly and returning the untruncated total byte length of `parts`.
+pub(crate) fn bounded_write_slice(out: &mut [u8], parts: &[&[u8]]) -> usize {
+    let mut full = 0;
+    let mut written = 0;
+    let capacity = out.len();
+    for part in parts {
+        full += part.len();
+        let len = part.len().min(capacity.saturating_sub(written + 1));
+        out[written..written + len].copy_from_slice(&part[..len]);
+        written += len;
     }
+    if capacity > 0 {
+        out[written] = 0;
+    }
+    full
 }
+
 /// # Safety
 /// Command and argv are NUL terminated; fixed-size formatting preserves Native truncation before synchronous execution.
 pub unsafe extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
@@ -502,17 +496,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
                 &mut multiple,
             );
             assert!(len < command.len());
-            let added = bounded_write(
-                command.as_mut_ptr().add(len),
-                command.len() - len,
-                &[b" new"],
-            );
+            let added = bounded_write_slice(&mut command[len..], &[b" new"]);
             assert!(added > 0);
             len + added
         } else {
-            bounded_write(
-                command.as_mut_ptr(),
-                command.len(),
+            bounded_write_slice(
+                &mut command,
                 &[b"enew", if (*e).forceit != 0 { b"!" } else { b"" }],
             )
         };
@@ -520,9 +509,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
         if *(*e).arg != 0 {
             let escaped =
                 super::ex_docmd_retired::vim_strsave_escaped((*e).arg, c"\"\\".as_ptr().cast());
-            bounded_write(
-                command.as_mut_ptr().add(len),
-                command.len() - len,
+            bounded_write_slice(
+                &mut command[len..],
                 &[
                     b" | call jobstart(\"",
                     CStr::from_ptr(escaped.cast()).to_bytes(),
@@ -542,31 +530,47 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(e: *mut Exarg) {
                 let escaped =
                     super::ex_docmd_retired::vim_strsave_escaped(*arg, c"\"\\".as_ptr().cast());
                 let mut temporary = [0u8; 512];
-                bounded_write(
-                    temporary.as_mut_ptr(),
-                    temporary.len(),
+                bounded_write_slice(
+                    &mut temporary,
                     &[b",\"", CStr::from_ptr(escaped.cast()).to_bytes(), b"\""],
                 );
                 reovim_xfree(escaped.cast());
-                let used = string_len(shell.as_ptr());
-                bounded_write(
-                    shell.as_mut_ptr().add(used),
-                    shell.len() - used,
-                    &[CStr::from_ptr(temporary.as_ptr().cast()).to_bytes()],
-                );
+                let used =
+                    CStr::from_bytes_until_nul(&shell).map_or(shell.len(), |s| s.to_bytes().len());
+                let temp_bytes =
+                    CStr::from_bytes_until_nul(&temporary).map_or(&temporary[..], |s| s.to_bytes());
+                bounded_write_slice(&mut shell[used..], &[temp_bytes]);
                 arg = arg.add(1);
             }
             super::ex_cmds_retired::shell_free_argv(argv);
-            bounded_write(
-                command.as_mut_ptr().add(len),
-                command.len() - len,
-                &[
-                    b" | call jobstart([",
-                    CStr::from_ptr(shell.as_ptr().add(1).cast()).to_bytes(),
-                    b"], {'term':v:true})",
-                ],
+            let shell_tail =
+                CStr::from_bytes_until_nul(&shell[1..]).map_or(&shell[1..], |s| s.to_bytes());
+            bounded_write_slice(
+                &mut command[len..],
+                &[b" | call jobstart([", shell_tail, b"], {'term':v:true})"],
             );
         }
         crate::command::ex_docmd_retired::do_cmdline_cmd(command.as_ptr());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bounded_write_slice;
+
+    #[test]
+    fn bounded_write_slice_concatenates_truncates_and_nul_terminates() {
+        let mut buf = [0xAAu8; 16];
+        let full = bounded_write_slice(&mut buf, &[b"enew", b"!"]);
+        assert_eq!(full, 5);
+        assert_eq!(&buf[..6], b"enew!\0");
+
+        let mut small = [0xAAu8; 6];
+        let full = bounded_write_slice(&mut small, &[b"abc", b"defgh"]);
+        assert_eq!(full, 8);
+        assert_eq!(&small, b"abcde\0");
+
+        let mut empty = [];
+        assert_eq!(bounded_write_slice(&mut empty, &[b"hi"]), 2);
     }
 }

@@ -273,6 +273,46 @@ pub(crate) fn help_language_suffix_offset(arg: &[u8]) -> Option<usize> {
     None
 }
 
+/// Return `true` if `tag` has a `@<lang>` suffix matching `lang` case-insensitively.
+pub(crate) fn help_tag_matches_lang(tag: &[u8], lang: &[u8]) -> bool {
+    tag.len() > 3 && tag[tag.len() - 3] == b'@' && tag[tag.len() - 2..].eq_ignore_ascii_case(lang)
+}
+
+/// Extract the two-letter language code from a help file extension (`.txt` -> `en`, `.<alpha><alpha>x` -> `<alpha><alpha>`).
+pub(crate) fn help_file_lang(path: &[u8]) -> Option<[u8; 2]> {
+    if path.len() <= 4 {
+        return None;
+    }
+    let ext = &path[path.len() - 4..];
+    if ext.eq_ignore_ascii_case(b".txt") {
+        Some(*b"en")
+    } else if ext[0] == b'.' && alpha(ext[1]) && alpha(ext[2]) && ext[3].eq_ignore_ascii_case(&b'x')
+    {
+        Some([ext[1].to_ascii_lowercase(), ext[2].to_ascii_lowercase()])
+    } else {
+        None
+    }
+}
+
+/// Return `true` if `:helptags` target argument is the special `ALL` sentinel.
+pub(crate) fn is_helptags_all(arg: &[u8]) -> bool {
+    arg == b"ALL"
+}
+
+/// Return `true` if a help line ends with `>` (or `>[a-z0-9]+`) preceding an example block.
+pub(crate) fn help_line_starts_example(line: &[u8]) -> bool {
+    let Some(mut off) = line.len().checked_sub(2) else {
+        return false;
+    };
+    if line[line.len() - 1] != b'\n' {
+        return false;
+    }
+    while off > 0 && (line[off].is_ascii_lowercase() || line[off].is_ascii_digit()) {
+        off -= 1;
+    }
+    line[off] == b'>' && (off == 0 || line[off - 1] == b' ')
+}
+
 /// Compute Neovim's help-tag match quality score for `subject` matched at `offset`.
 pub(crate) fn help_heuristic_score(subject: &[u8], mut offset: i32, wrong: bool) -> i32 {
     if subject.is_empty() {
@@ -467,7 +507,9 @@ pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer() {
         *slot::<bool>(buffer(), 8) = true;
         retired::reovim_help_native_set_option(id(3), c"help".as_ptr().cast(), id(6), 0);
         let keyword = c"!-~,^*,^|,^\",192-255".as_ptr().cast();
-        if retired::strcmp(field(buffer(), 9), keyword) != 0 {
+        let current_isk =
+            core::ffi::CStr::from_ptr(field::<*const u8>(buffer(), 9).cast()).to_bytes();
+        if current_isk != b"!-~,^*,^|,^\",192-255" {
             retired::reovim_help_native_set_option(id(4), keyword, id(6), 0);
             crate::options::reovim_check_buf_options(buffer());
             crate::value::expression::text::reovim_buf_init_chartab(buffer(), false);
@@ -583,13 +625,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg) {
         );
         let mut i = 0;
         if n != 0 && !lang.is_null() {
+            let lang_bytes = core::ffi::CStr::from_ptr(lang.cast()).to_bytes();
             while i < count {
                 let p = *matches.add(i as usize);
-                let len = string_len(p);
-                if len > 3
-                    && *p.add(len - 3) == b'@'
-                    && retired::strcasecmp(p.add(len - 2), lang) == 0
-                {
+                let tag_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+                if help_tag_matches_lang(tag_bytes, lang_bytes) {
                     break;
                 }
                 i += 1;
@@ -827,18 +867,9 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                     }
                     start = end;
                 }
-                let mut off = string_len(io());
-                if off >= 2 && *io().add(off - 1) == b'\n' {
-                    off -= 2;
-                    while off > 0
-                        && ((*io().add(off)).is_ascii_lowercase()
-                            || (*io().add(off)).is_ascii_digit())
-                    {
-                        off -= 1;
-                    }
-                    if *io().add(off) == b'>' && (off == 0 || *io().add(off - 1) == b' ') {
-                        example = true;
-                    }
+                let line_bytes = core::slice::from_raw_parts(io(), string_len(io()));
+                if help_line_starts_example(line_bytes) {
+                    example = true;
                 }
                 retired::line_breakcheck();
             }
@@ -918,22 +949,8 @@ pub unsafe extern "C-unwind" fn reovim_helptags_directory(dir: *mut u8, add: boo
         reovim_ga_init(&mut ga, 1, 10);
         for i in 0..count {
             let p = *files.add(i as usize);
-            let len = string_len(p);
-            if len <= 4 {
-                continue;
-            }
-            let lang = if retired::strcasecmp(p.add(len - 4), c".txt".as_ptr().cast()) == 0 {
-                *b"en"
-            } else if *p.add(len - 4) == b'.'
-                && alpha(*p.add(len - 3))
-                && alpha(*p.add(len - 2))
-                && (*p.add(len - 1)).eq_ignore_ascii_case(&b'x')
-            {
-                [
-                    (*p.add(len - 3)).to_ascii_lowercase(),
-                    (*p.add(len - 2)).to_ascii_lowercase(),
-                ]
-            } else {
+            let path_bytes = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
+            let Some(lang) = help_file_lang(path_bytes) else {
                 continue;
             };
             let mut found = false;
@@ -997,7 +1014,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg) {
             add = true;
             (*e).arg = crate::text::reovim_text_skipwhite(arg.add(3));
         }
-        if retired::strcmp((*e).arg, c"ALL".as_ptr().cast()) == 0 {
+        let arg_bytes = core::ffi::CStr::from_ptr((*e).arg.cast()).to_bytes();
+        if is_helptags_all(arg_bytes) {
             retired::do_in_path(
                 *runtime(),
                 c"".as_ptr().cast(),
@@ -1073,5 +1091,44 @@ mod tests {
             help_tag_compare(b"a", b"001", b"a", b"001"),
             Ordering::Equal
         );
+    }
+
+    #[test]
+    fn help_tag_matches_lang_checks_at_suffix_case_insensitively() {
+        assert!(help_tag_matches_lang(b"foo@en", b"en"));
+        assert!(help_tag_matches_lang(b"foo@JA", b"ja"));
+        assert!(!help_tag_matches_lang(b"@en", b"en"));
+        assert!(!help_tag_matches_lang(b"foo_en", b"en"));
+        assert!(!help_tag_matches_lang(b"foo@fr", b"en"));
+    }
+
+    #[test]
+    fn help_file_lang_extracts_txt_and_two_letter_x_extensions() {
+        assert_eq!(help_file_lang(b"help.txt"), Some(*b"en"));
+        assert_eq!(help_file_lang(b"HELP.TXT"), Some(*b"en"));
+        assert_eq!(help_file_lang(b"intro.jaX"), Some(*b"ja"));
+        assert_eq!(help_file_lang(b"a.frx"), Some(*b"fr"));
+        assert_eq!(help_file_lang(b".txt"), None);
+        assert_eq!(help_file_lang(b"foo.12x"), None);
+        assert_eq!(help_file_lang(b"foo.md"), None);
+    }
+
+    #[test]
+    fn is_helptags_all_matches_exact_all_only() {
+        assert!(is_helptags_all(b"ALL"));
+        assert!(!is_helptags_all(b"all"));
+        assert!(!is_helptags_all(b"ALL "));
+        assert!(!is_helptags_all(b""));
+    }
+
+    #[test]
+    fn help_line_starts_example_detects_trailing_gt_markers() {
+        assert!(help_line_starts_example(b">\n"));
+        assert!(help_line_starts_example(b"example >\n"));
+        assert!(help_line_starts_example(b"example >lua\n"));
+        assert!(help_line_starts_example(b">vim9\n"));
+        assert!(!help_line_starts_example(b"foo>\n"));
+        assert!(!help_line_starts_example(b"example >"));
+        assert!(!help_line_starts_example(b"\n"));
     }
 }

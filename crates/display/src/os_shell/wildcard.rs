@@ -10,6 +10,8 @@ use crate::{
     text::halve_with,
 };
 use core::{ffi::CStr, mem::size_of, ptr, slice};
+use std::io::Read as _;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const DIR: i32 = 0x01;
@@ -22,8 +24,6 @@ const SHELLCMD: i32 = 0x2000;
 const SPECIAL: &[u8] = b"\t \"&'$;<>()\\|\n";
 const VIMGLOB: &[u8] = b"vimglob() { while [ $# -ge 1 ]; do echo \"$1\"; shift; done }; vimglob >";
 const GLOBSTAR: &[u8] = b"[[ ${BASH_VERSINFO[0]} -ge 4 ]] && shopt -s globstar; ";
-
-use crate::ffi::libc_ext::fopen;
 
 #[cfg(unix)]
 unsafe extern "C" fn ascii_alpha(c: i32) -> i32 {
@@ -69,11 +69,19 @@ unsafe extern "C" fn reovim_have_wildcard(count: i32, list: *mut *mut u8) -> boo
             .any(|&p| reovim_path_wild(p, u32::from(cfg!(unix)), 0))
     }
 }
+fn has_dollar_in_patterns(pats: &[&[u8]]) -> bool {
+    pats.iter().any(|p| p.contains(&b'$'))
+}
+
+fn check_sandbox_or_backtick_secure(sandbox: i32, secure: i32, pats: &[&[u8]]) -> bool {
+    sandbox != 0 || (secure != 0 && pats.iter().any(|p| p.contains(&b'`')))
+}
+
 unsafe extern "C" fn reovim_have_dollars(count: i32, list: *mut *mut u8) -> bool {
+    // SAFETY: Caller passes `count` valid NUL-terminated strings in `list`.
     unsafe {
-        patterns(count, list)
-            .iter()
-            .any(|&p| bytes(p).contains(&b'$'))
+        let pats: Vec<&[u8]> = patterns(count, list).iter().map(|&p| bytes(p)).collect();
+        has_dollar_in_patterns(&pats)
     }
 }
 
@@ -249,41 +257,51 @@ unsafe fn wild_error(command_failed: bool, flags: i32) {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadError {
     NoFile,
     Read,
 }
+
+fn with_path_from_bytes<R>(bytes: &[u8], f: impl FnOnce(&Path) -> R) -> Option<R> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(f(Path::new(std::ffi::OsStr::from_bytes(bytes))))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(bytes).ok().map(|s| f(Path::new(s)))
+    }
+}
+
+fn read_output_from_path(path: &Path) -> Result<Vec<u8>, ReadError> {
+    let mut file = std::fs::File::open(path).map_err(|_| ReadError::NoFile)?;
+    let mut buffer = Vec::new();
+    let read_res = file.read_to_end(&mut buffer);
+    drop(file);
+    let _ = std::fs::remove_file(path);
+    read_res.map_err(|_| ReadError::Read)?;
+    // Trailing NUL sentinel expected by `names()`.
+    buffer.push(0);
+    Ok(buffer)
+}
+
 unsafe fn read_output(name: *mut u8) -> Result<Vec<u8>, ReadError> {
+    // SAFETY: Caller passes a valid NUL-terminated temporary filename pointer and `e_cant_read_file_str` is a static format string.
     unsafe {
-        let f = fopen(name, READBIN.as_ptr().cast());
-        if f.is_null() {
-            return Err(ReadError::NoFile);
-        }
-        let len = if fseek(f, 0, SEEK_END) < 0 {
-            -1
-        } else {
-            ftell(f)
-        };
-        if len < 0 {
-            fclose(f);
-            return Err(ReadError::Read);
-        }
-        fseek(f, 0, SEEK_SET);
-        let len = len as usize;
-        let mut buffer = vec![0; len + 1];
-        let read = fread(buffer.as_mut_ptr().cast(), 1, len, f);
-        fclose(f);
-        reovim_os_remove(name);
-        if read != len {
+        let name_bytes = bytes(name);
+        let result = with_path_from_bytes(name_bytes, read_output_from_path)
+            .unwrap_or(Err(ReadError::NoFile));
+        if result == Err(ReadError::Read) {
             crate::message::semsg_fmt(
                 reovim_text_gettext(
                     (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
                 ),
                 &[crate::message::FormatArg::Str(name)],
             );
-            return Err(ReadError::Read);
         }
-        Ok(buffer)
+        result
     }
 }
 
@@ -348,6 +366,43 @@ fn names(buf: &mut [u8], style: Style) -> Vec<usize> {
     }
     out
 }
+fn should_check_path_exists(flags: i32) -> bool {
+    flags & NOTFOUND == 0
+}
+
+fn matches_entry_type(is_dir: bool, flags: i32) -> bool {
+    flags & if is_dir { DIR } else { FILE } != 0
+}
+
+fn needs_executable_check(is_dir: bool, flags: i32) -> bool {
+    !is_dir && flags & EXEC != 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShellExpandExtraArg {
+    None,
+    PrintNoGlob,
+    GlobNoExpand,
+}
+
+fn shell_expand_extra_arg(style: Style, has_dollars: bool) -> ShellExpandExtraArg {
+    match style {
+        Style::Print => ShellExpandExtraArg::PrintNoGlob,
+        Style::Glob if !has_dollars => ShellExpandExtraArg::GlobNoExpand,
+        _ => ShellExpandExtraArg::None,
+    }
+}
+
+fn shell_expand_opts(flags: i32) -> i32 {
+    SHELL_OPT_EXPAND
+        | SHELL_OPT_SILENT
+        | if flags & SILENT != 0 {
+            SHELL_OPT_HIDE_MESS
+        } else {
+            0
+        }
+}
+
 unsafe fn select_files(
     mut buffer: Vec<u8>,
     style: Style,
@@ -355,19 +410,19 @@ unsafe fn select_files(
     num: *mut i32,
     out: *mut *mut *mut u8,
 ) -> bool {
+    // SAFETY: Caller passes valid writable `num`/`out` pointers; `buffer` holds valid NUL-terminated entries.
     unsafe {
         let mut matches = Vec::new();
         for start in names(&mut buffer, style) {
             let p = buffer.as_ptr().add(start);
-            if flags & NOTFOUND == 0 && !reovim_os_path_exists(p) {
+            if should_check_path_exists(flags) && !reovim_os_path_exists(p) {
                 continue;
             }
             let dir = reovim_os_isdir(p);
-            if flags & if dir { DIR } else { FILE } == 0 {
+            if !matches_entry_type(dir, flags) {
                 continue;
             }
-            if !dir
-                && flags & EXEC != 0
+            if needs_executable_check(dir, flags)
                 && !reovim_os_can_exe(p, ptr::null_mut(), flags & SHELLCMD == 0)
             {
                 continue;
@@ -406,18 +461,16 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
             return 1;
         }
         let pats = patterns(count, list);
-        if (*crate::startup::globals_retired::sandbox
+        let pat_slices: Vec<&[u8]> = pats.iter().map(|&p| bytes(p)).collect();
+        let sandbox_val = *crate::startup::globals_retired::sandbox
             .get()
             .cast_const()
-            .cast::<i32>()
-            != 0
-            || (*crate::startup::globals_retired::secure
-                .get()
-                .cast_const()
-                .cast::<i32>()
-                != 0
-                && pats.iter().any(|&p| bytes(p).contains(&b'`'))))
-            && check_secure()
+            .cast::<i32>();
+        let secure_val = *crate::startup::globals_retired::secure
+            .get()
+            .cast_const()
+            .cast::<i32>();
+        if check_sandbox_or_backtick_secure(sandbox_val, secure_val, &pat_slices) && check_secure()
         {
             return 0;
         }
@@ -430,18 +483,12 @@ pub unsafe extern "C" fn reovim_os_expand_wildcards(
         }
         let style = style(pats);
         let (mut cmd, background) = command(pats, style, bytes(name), flags);
-        let extra = match style {
-            Style::Print => c"-G".as_ptr().cast_mut().cast(),
-            Style::Glob if !reovim_have_dollars(count, list) => c"-f".as_ptr().cast_mut().cast(),
-            _ => ptr::null_mut(),
+        let extra = match shell_expand_extra_arg(style, has_dollar_in_patterns(&pat_slices)) {
+            ShellExpandExtraArg::PrintNoGlob => c"-G".as_ptr().cast_mut().cast(),
+            ShellExpandExtraArg::GlobNoExpand => c"-f".as_ptr().cast_mut().cast(),
+            ShellExpandExtraArg::None => ptr::null_mut(),
         };
-        let opts = SHELL_OPT_EXPAND
-            | SHELL_OPT_SILENT
-            | if flags & SILENT != 0 {
-                SHELL_OPT_HIDE_MESS
-            } else {
-                0
-            };
+        let opts = shell_expand_opts(flags);
         let code = reovim_call_shell(cmd.as_mut_ptr(), opts, extra);
         if background {
             reovim_os_delay(10, true);
@@ -552,5 +599,70 @@ mod tests {
         let mut vg_buf = b"alpha\nbeta gamma\n\0".to_vec();
         let vg_offsets = names(&mut vg_buf, Style::Vimglob);
         assert_eq!(vg_offsets, vec![0, 6]);
+    }
+
+    #[test]
+    fn wildcard_filters_and_security_predicates() {
+        assert!(should_check_path_exists(0));
+        assert!(!should_check_path_exists(NOTFOUND));
+
+        assert!(matches_entry_type(true, DIR));
+        assert!(!matches_entry_type(true, FILE));
+        assert!(matches_entry_type(false, FILE));
+        assert!(!matches_entry_type(false, DIR));
+
+        assert!(needs_executable_check(false, EXEC));
+        assert!(!needs_executable_check(true, EXEC));
+        assert!(!needs_executable_check(false, 0));
+
+        assert!(has_dollar_in_patterns(&[b"foo", b"$HOME/*.rs"]));
+        assert!(!has_dollar_in_patterns(&[b"foo", b"*.rs"]));
+
+        assert!(check_sandbox_or_backtick_secure(1, 0, &[b"*.rs"]));
+        assert!(check_sandbox_or_backtick_secure(0, 1, &[b"`ls`"]));
+        assert!(!check_sandbox_or_backtick_secure(0, 1, &[b"*.rs"]));
+        assert!(!check_sandbox_or_backtick_secure(0, 0, &[b"`ls`"]));
+    }
+
+    #[test]
+    fn shell_expand_extra_arg_and_opts_match_style_and_flags() {
+        assert_eq!(
+            shell_expand_extra_arg(Style::Print, true),
+            ShellExpandExtraArg::PrintNoGlob
+        );
+        assert_eq!(
+            shell_expand_extra_arg(Style::Glob, false),
+            ShellExpandExtraArg::GlobNoExpand
+        );
+        assert_eq!(
+            shell_expand_extra_arg(Style::Glob, true),
+            ShellExpandExtraArg::None
+        );
+        assert_eq!(
+            shell_expand_extra_arg(Style::Vimglob, false),
+            ShellExpandExtraArg::None
+        );
+
+        assert_eq!(shell_expand_opts(0), SHELL_OPT_EXPAND | SHELL_OPT_SILENT);
+        assert_eq!(
+            shell_expand_opts(SILENT),
+            SHELL_OPT_EXPAND | SHELL_OPT_SILENT | SHELL_OPT_HIDE_MESS
+        );
+    }
+
+    #[test]
+    fn read_output_from_path_reads_appends_nul_and_removes_file() {
+        let missing = std::env::temp_dir().join("reovim_display_wildcard_missing_test_file");
+        let _ = std::fs::remove_file(&missing);
+        assert_eq!(read_output_from_path(&missing), Err(ReadError::NoFile));
+
+        let temp = std::env::temp_dir().join(format!(
+            "reovim_display_wildcard_test_{}.tmp",
+            std::process::id()
+        ));
+        std::fs::write(&temp, b"a.rs\nb.rs\n").unwrap();
+        let data = read_output_from_path(&temp).unwrap();
+        assert_eq!(data, b"a.rs\nb.rs\n\0");
+        assert!(!temp.exists());
     }
 }

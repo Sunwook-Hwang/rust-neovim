@@ -32,9 +32,6 @@ use crate::upcalls::nlua_exec;
 pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 
 pub(crate) use crate::ffi::libc_ext::fclose;
-pub(crate) use crate::ffi::libc_ext::strcmp;
-
-pub(crate) use crate::ffi::libc_ext::strcasecmp;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_do_tag as do_tag;
 pub(super) use crate::upcalls_features::reovim_upcall_feat_tag_find_tags as find_tags;
 pub(crate) use crate::value::window::retired::win_split;
