@@ -66,9 +66,7 @@ pub(super) use crate::filesystem_descriptors::{
     reovim_os_fopen as os_fopen, reovim_os_open as os_open,
 };
 pub(super) use crate::upcalls::{
-    reovim_upcall_l2_fileio_os_remove as os_remove,
-    reovim_upcall_l2_pat_copy_option_part as copy_option_part,
-    reovim_upcall_l2_path_os_isdir as os_isdir,
+    reovim_upcall_l2_fileio_os_remove as os_remove, reovim_upcall_l2_path_os_isdir as os_isdir,
     reovim_upcall_l2_undo_block_autocmds as block_autocmds,
     reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite,
     reovim_upcall_l2_undo_buffer_empty as buffer_empty,
@@ -121,6 +119,7 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l6s_redraw_winline as redrawWinline,
 };
 pub(super) use reovim_base::libc_ext::{close, fclose, fdopen, fflush, fread, fwrite, getc};
+pub(super) use reovim_base::text::copy_option_part_cstr as copy_option_part;
 
 /// Global pointers:
 /// 0=p_ul, 1=no_u_sync, 2=sandbox, 3=textlock, 4=p_verbose, 5=p_udir,

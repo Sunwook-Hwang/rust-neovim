@@ -236,7 +236,7 @@ pub unsafe extern "C" fn reovim_path_expand_option(
             Some(core::slice::from_raw_parts(file, prefix_len))
         };
         while *option != 0 {
-            let mut size = crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
+            let mut size = reovim_base::text::copy_option_part_cstr(
                 &mut option,
                 buf,
                 cap,

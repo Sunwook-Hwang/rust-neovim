@@ -80,7 +80,7 @@ impl Pending {
             let mut entry = vec![0u8; cap];
             let base = self.option.as_mut_ptr();
             let mut cursor = base.add(self.offset);
-            crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
+            reovim_base::text::copy_option_part_cstr(
                 &mut cursor,
                 entry.as_mut_ptr(),
                 cap,
@@ -180,7 +180,7 @@ pub unsafe fn reovim_file_search_option(
                             break;
                         }
                         written = base
-                            + crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
+                            + reovim_base::text::copy_option_part_cstr(
                                 &mut suffix,
                                 buf.add(base),
                                 cap - base,

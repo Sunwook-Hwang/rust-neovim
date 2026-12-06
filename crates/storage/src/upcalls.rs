@@ -132,13 +132,6 @@ unsafe extern "C-unwind" {
         force_ff: *mut i32,
         force_enc_ptr: *mut *mut u8,
     );
-    pub fn reovim_upcall_l2_pat_tail(p: *mut u8) -> *mut u8;
-    pub fn reovim_upcall_l2_pat_copy_option_part(
-        option: *mut *mut u8,
-        buf: *mut u8,
-        maxlen: usize,
-        sep_chars: *mut u8,
-    ) -> usize;
     pub fn reovim_upcall_l2_pat_regcomp(pat: *mut u8, magic: i32) -> *mut c_void;
     pub fn reovim_upcall_l2_pat_regexec_file(prog: *mut c_void, line: *mut u8) -> bool;
     pub fn reovim_upcall_l2_pat_regfree(prog: *mut c_void);
@@ -265,7 +258,6 @@ unsafe extern "C-unwind" {
     pub fn reovim_upcall_l2_undo_virtual_active(wp: *mut c_void) -> bool;
     pub fn reovim_upcall_l2_undo_setpcmark();
     pub fn reovim_upcall_l2_undo_concat_fnames(f1: *const u8, f2: *const u8, sep: bool) -> *mut u8;
-    pub fn reovim_upcall_l2_undo_vim_ispathsep(c: i32) -> bool;
     pub fn reovim_upcall_l2_undo_block_autocmds();
     pub fn reovim_upcall_l2_undo_unblock_autocmds();
     pub fn reovim_upcall_l2_undo_fold_open_cursor();

@@ -227,7 +227,7 @@ pub unsafe extern "C" fn reovim_path_match_suffix(
         let len = length(name);
         let mut suffix = [0u8; 30]; // MAXSUFLEN, including its NUL
         while *option != 0 {
-            let n = crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
+            let n = reovim_base::text::copy_option_part_cstr(
                 &mut option,
                 suffix.as_mut_ptr(),
                 suffix.len(),

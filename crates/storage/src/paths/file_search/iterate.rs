@@ -211,7 +211,7 @@ unsafe fn check_names(
                     break;
                 }
                 file.size = base
-                    + crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
+                    + reovim_base::text::copy_option_part_cstr(
                         &mut suffix,
                         file.data.add(base),
                         state.maxpath - base,

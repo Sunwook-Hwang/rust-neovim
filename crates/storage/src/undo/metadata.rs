@@ -101,14 +101,14 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                 c",".as_ptr().cast_mut().cast(),
             );
             if len == 1 && directory[0] == b'.' {
-                let tail = crate::upcalls::reovim_upcall_l2_pat_tail(name.cast_mut());
+                let tail = reovim_base::paths::path_tail_cstr(name);
                 let tail_offset = tail.offset_from(name).max(0) as usize;
                 let formatted = format_dot_undo_filename(name_bytes, tail_offset);
                 result = allocation::reovim_xmalloc(formatted.len()).cast::<u8>();
                 ptr::copy_nonoverlapping(formatted.as_ptr(), result, formatted.len());
             } else {
                 strip_trailing_path_seps(&mut directory, len, |b| {
-                    crate::upcalls::reovim_upcall_l2_undo_vim_ispathsep(i32::from(b))
+                    reovim_base::paths::is_pathsep(i32::from(b))
                 });
                 let mut exists = retired::os_isdir(directory.as_ptr());
                 if !exists && *parts == 0 && !reading {
@@ -118,7 +118,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                     let munged_buf = munged.get_or_insert_with(|| {
                         munge_path_seps(
                             name_bytes,
-                            |b| crate::upcalls::reovim_upcall_l2_undo_vim_ispathsep(i32::from(b)),
+                            |b| reovim_base::paths::is_pathsep(i32::from(b)),
                             |rest| reovim_base::utf8::reovim_utf_ptr2len(rest.as_ptr()) as usize,
                         )
                     });

@@ -575,26 +575,6 @@ pub unsafe extern "C-unwind" fn reovim_upcall_l2_fileio_exarg_info(
     }
 }
 
-/// Returns path tail pointer for `reovim-storage::fileio_patterns`.
-#[unsafe(export_name = "reovim_upcall_l2_pat_tail")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_tail(p: *mut u8) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated path pointer.
-    unsafe { crate::paths::native::tail(p) }
-}
-
-/// Splits an option part for `reovim-storage::fileio_patterns`.
-#[unsafe(export_name = "reovim_upcall_l2_pat_copy_option_part")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_copy_option_part(
-    option: *mut *mut u8,
-    buf: *mut u8,
-    maxlen: usize,
-    sep_chars: *mut u8,
-) -> usize {
-    // SAFETY: Caller passes valid option cursor, scratch buffer, and separator string.
-    // SAFETY: Caller upholds the enclosing unsafe fn and Neovim runtime invariants.
-    unsafe { crate::options::reovim_copy_option_part(option, buf, maxlen, sep_chars) }
-}
-
 /// Compiles a file pattern regex for `reovim-storage::fileio_patterns`.
 #[unsafe(export_name = "reovim_upcall_l2_pat_regcomp")]
 pub unsafe extern "C-unwind" fn reovim_upcall_l2_pat_regcomp(

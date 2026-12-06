@@ -812,12 +812,6 @@ mod l2_upcall_exports {
         unsafe { crate::storage::memline::native::concat_fnames(f1, f2, sep) }
     }
 
-    #[unsafe(export_name = "reovim_upcall_l2_undo_vim_ispathsep")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_vim_ispathsep(c: i32) -> bool {
-        // SAFETY: Delegates to `vim_ispathsep`.
-        unsafe { crate::storage::memline::native::vim_ispathsep(c) }
-    }
-
     #[unsafe(export_name = "reovim_upcall_l2_undo_block_autocmds")]
     pub unsafe extern "C-unwind" fn reovim_upcall_l2_undo_block_autocmds() {
         // SAFETY: Delegates to `block_autocmds`.

@@ -547,14 +547,6 @@ const _: () = {
         reovim_storage::upcalls::reovim_upcall_l2_fileio_exarg_info;
     let _: unsafe extern "C-unwind" fn(*mut c_void, *mut i32, *mut i32, *mut *mut u8) =
         crate::upcall_exports_l2::reovim_upcall_l2_fileio_exarg_info;
-    let _: unsafe extern "C-unwind" fn(*mut u8) -> *mut u8 =
-        reovim_storage::upcalls::reovim_upcall_l2_pat_tail;
-    let _: unsafe extern "C-unwind" fn(*mut u8) -> *mut u8 =
-        crate::upcall_exports_l2::reovim_upcall_l2_pat_tail;
-    let _: unsafe extern "C-unwind" fn(*mut *mut u8, *mut u8, usize, *mut u8) -> usize =
-        reovim_storage::upcalls::reovim_upcall_l2_pat_copy_option_part;
-    let _: unsafe extern "C-unwind" fn(*mut *mut u8, *mut u8, usize, *mut u8) -> usize =
-        crate::upcall_exports_l2::reovim_upcall_l2_pat_copy_option_part;
     let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> *mut c_void =
         reovim_storage::upcalls::reovim_upcall_l2_pat_regcomp;
     let _: unsafe extern "C-unwind" fn(*mut u8, i32) -> *mut c_void =

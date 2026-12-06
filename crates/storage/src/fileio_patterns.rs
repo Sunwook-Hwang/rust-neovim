@@ -1,8 +1,7 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::upcalls::{
-    reovim_upcall_l2_fileio_emsg, reovim_upcall_l2_pat_copy_option_part,
-    reovim_upcall_l2_pat_regcomp, reovim_upcall_l2_pat_regexec_file, reovim_upcall_l2_pat_regfree,
-    reovim_upcall_l2_pat_tail, reovim_upcall_l4e_t_chartab,
+    reovim_upcall_l2_fileio_emsg, reovim_upcall_l2_pat_regcomp, reovim_upcall_l2_pat_regexec_file,
+    reovim_upcall_l2_pat_regfree, reovim_upcall_l4e_t_chartab,
 };
 use core::{ffi::c_void, ptr, slice};
 use reovim_base::{
@@ -224,7 +223,7 @@ pub unsafe fn matches_list(
 ) -> bool {
     // SAFETY: Caller passes valid NUL-terminated option list, file paths, and writable `scratch[..cap]`.
     unsafe {
-        let tail = reovim_upcall_l2_pat_tail(short);
+        let tail = reovim_base::paths::path_tail_cstr(short);
         let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
         let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
         FILEPAT_CACHE.with(|cell| {
@@ -261,7 +260,7 @@ pub unsafe fn matches_list(
             let mut p = list.add(entry.pending);
             while *p != 0 {
                 let start = p.offset_from(list) as usize;
-                reovim_upcall_l2_pat_copy_option_part(
+                reovim_base::text::copy_option_part_cstr(
                     &mut p,
                     scratch,
                     cap,
