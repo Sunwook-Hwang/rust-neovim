@@ -55,10 +55,6 @@ pub(crate) unsafe fn called_emsg() -> i32 {
     unsafe { *globals::called_emsg.get().cast_const().cast::<i32>() }
 }
 #[inline]
-pub(crate) unsafe fn did_throw() -> bool {
-    unsafe { *globals::did_throw.get().cast_const().cast::<bool>() }
-}
-#[inline]
 pub(crate) const fn emsg_severe_ptr() -> *mut bool {
     globals::emsg_severe.get().cast()
 }
@@ -79,10 +75,6 @@ pub(crate) const fn garbage_collect_at_exit_ptr() -> *mut bool {
     globals::garbage_collect_at_exit.get().cast()
 }
 #[inline]
-pub(crate) unsafe fn firstbuf() -> *mut c_void {
-    unsafe { *globals::firstbuf.get().cast_const().cast::<*mut c_void>() }
-}
-#[inline]
 pub(crate) unsafe fn first_tabpage() -> *mut c_void {
     unsafe {
         *globals::first_tabpage
@@ -90,14 +82,6 @@ pub(crate) unsafe fn first_tabpage() -> *mut c_void {
             .cast_const()
             .cast::<*mut c_void>()
     }
-}
-#[inline]
-pub(crate) unsafe fn curtab() -> *mut c_void {
-    unsafe { *globals::curtab.get().cast_const().cast::<*mut c_void>() }
-}
-#[inline]
-pub(crate) unsafe fn firstwin() -> *mut c_void {
-    unsafe { *globals::firstwin.get().cast_const().cast::<*mut c_void>() }
 }
 #[inline]
 pub(crate) unsafe fn curbuf() -> *mut c_void {
@@ -110,10 +94,6 @@ pub(crate) unsafe fn curwin() -> *mut c_void {
 #[inline]
 pub(crate) unsafe fn p_verbose() -> i64 {
     unsafe { *globals::p_verbose.get().cast_const().cast::<i64>() }
-}
-#[inline]
-pub(crate) unsafe fn do_profiling() -> i32 {
-    unsafe { *globals::do_profiling.get().cast_const().cast::<i32>() }
 }
 #[inline]
 pub(crate) const fn autocmd_fname_ptr() -> *mut *mut u8 {
@@ -134,22 +114,6 @@ pub(crate) const fn autocmd_bufnr_ptr() -> *mut i32 {
 #[inline]
 pub(crate) const fn provider_call_nesting_ptr() -> *mut i32 {
     globals::provider_call_nesting.get().cast()
-}
-#[inline]
-pub(crate) unsafe fn p_lpl() -> i32 {
-    unsafe { *globals::p_lpl.get().cast_const().cast::<i32>() }
-}
-#[inline]
-pub(crate) unsafe fn visual_active() -> bool {
-    unsafe { *globals::VIsual_active.get().cast_const().cast::<bool>() }
-}
-#[inline]
-pub(crate) unsafe fn force_abort() -> bool {
-    unsafe { *globals::force_abort.get().cast_const().cast::<bool>() }
-}
-#[inline]
-pub(crate) unsafe fn msg_didout() -> bool {
-    unsafe { *globals::msg_didout.get().cast_const().cast::<bool>() }
 }
 #[inline]
 pub(crate) const fn msg_ext_skip_verbose_ptr() -> *mut bool {
@@ -394,14 +358,6 @@ pub(crate) unsafe extern "C" fn tv_get_float_chk(
     unsafe {
         crate::value::headers::reovim_header_checked_float(tv, ret, reovim_header_float_error)
     }
-}
-pub(crate) unsafe fn expression_callback_call(
-    cb: *mut crate::value::Callback,
-    argc: i32,
-    argv: *mut crate::value::Value,
-    ret: *mut crate::value::Value,
-) -> bool {
-    unsafe { super::callback_call(cb.cast(), argc, argv.cast(), ret.cast()) }
 }
 pub(crate) unsafe fn expression_evaluate(
     expr: *const crate::value::Value,

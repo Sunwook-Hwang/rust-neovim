@@ -128,10 +128,6 @@ pub(super) use crate::value::window::retired::win_valid_any_tab;
 unsafe fn buflist_findfmark(buf: *mut c_void) -> *mut Position {
     unsafe { (crate::storage::buffer_retired::buflist_findfmark(buf)).cast() }
 }
-#[inline]
-pub(super) unsafe fn terminal_running(buf: *const c_void) -> bool {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(buf.cast_mut().cast()) }
-}
 pub(super) use crate::command::help::retired::prepare_help_buffer;
 pub(super) use crate::storage::buffer_retired::bt_dontwrite;
 pub(super) use crate::storage::buffer_retired::buf_clear_file;

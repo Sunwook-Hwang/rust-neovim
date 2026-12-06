@@ -41,10 +41,6 @@ pub(super) unsafe fn vim_regcomp(expr: *mut u8, re_flags: i32) -> *mut c_void {
     unsafe { (crate::regex::entry_vim_regcomp(expr.cast_const().cast(), re_flags)).cast() }
 }
 #[inline]
-unsafe fn vim_regexec_nl(rmp: *mut RegMatch, line: *mut u8, col: i32) -> bool {
-    unsafe { crate::regex::entry_vim_regexec_nl(rmp.cast(), line.cast_const().cast(), col) }
-}
-#[inline]
 pub(super) unsafe fn vim_regfree(prog: *mut c_void) {
     unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
 }
@@ -61,16 +57,8 @@ pub(super) unsafe extern "C-unwind" fn stacktrace_create() -> *mut c_void {
     unsafe { crate::runtime::retired::c_stacktrace_create().cast() }
 }
 #[inline]
-unsafe fn do_finish(eap: *mut c_void, reanimate: bool) {
-    unsafe { crate::runtime::retired::c_do_finish(eap.cast(), reanimate) }
-}
-#[inline]
 pub(super) unsafe extern "C-unwind" fn tv_list_unref(l: *mut c_void) {
     unsafe { crate::value::typval_retired::entry_tv_list_unref(l.cast()) }
-}
-#[inline]
-unsafe fn set_vim_var_list(idx: i32, val: *mut c_void) {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_list(idx, val.cast()) }
 }
 use crate::options::option_retired::p_vfile;
 use crate::upcalls_l4_eval::reovim_upcall_l4e_x_dbg_check_skipped;
@@ -183,7 +171,9 @@ unsafe extern "C-unwind" fn reovim_exception_set_string(
 }
 
 unsafe extern "C-unwind" fn reovim_exception_set_list(list: *mut c_void) {
-    unsafe { set_vim_var_list(VV_STACKTRACE, list) }
+    unsafe {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_x_set_vim_var_list(VV_STACKTRACE, list.cast())
+    }
 }
 
 unsafe extern "C" fn reovim_exception_format_point(
@@ -360,7 +350,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_try_matches(
             .as_mut_ptr()
             .cast::<*mut c_void>()
             .write(*program);
-        let result = vim_regexec_nl(&raw mut regmatch, value, 0);
+        let result = crate::regex::entry_vim_regexec_nl(
+            (&raw mut regmatch).cast(),
+            value.cast_const().cast(),
+            0,
+        );
         *program = regmatch.0.as_ptr().cast::<*mut c_void>().read();
         result
     }
@@ -387,7 +381,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_ex_try_return(eap: *mut c_void, va
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_ex_try_finish(eap: *mut c_void) {
-    unsafe { do_finish(eap, false) }
+    unsafe { crate::runtime::retired::c_do_finish(eap.cast(), false) }
 }
 
 pub mod exc {

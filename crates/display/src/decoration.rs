@@ -350,7 +350,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(window: *mut c_void) 
         let h = &DecorProviders;
         debug_assert!(*h.current_end() == 0 && *h.future_begin() == *h.ranges_size() as i32);
         if (*h.providers()).size > 0 || crate::decoration_provider::has_native_on_win() {
-            h.validate_botline(window);
+            crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(window);
         }
         let buffer = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
             .read(reovim_state::typed_refs::win::BUFFER);
@@ -1093,7 +1093,7 @@ pub unsafe extern "C" fn reovim_decor_sh_from_inline(item: InlineHighlight) -> S
     inline_sign(item)
 }
 unsafe fn redraw_sign(
-    h: &Decorations,
+    _h: &Decorations,
     buffer: *mut c_void,
     row1: i32,
     row2: i32,
@@ -1116,7 +1116,7 @@ unsafe fn redraw_sign(
                     .read(reovim_state::typed_refs::win::BUFFER)
                     == buffer
                 {
-                    h.changed_window(window);
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(window);
                 }
                 window = reovim_state::typed_refs::WindowRef::from_raw_unchecked(window)
                     .read(reovim_state::typed_refs::win::NEXT)
@@ -3297,20 +3297,6 @@ unsafe fn provider_call(
             core::ptr::null_mut(),
             error,
         )
-    }
-}
-
-impl Decorations {
-    #[inline]
-    pub(crate) unsafe fn changed_window(&self, a0: *mut c_void) {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting(a0) }
-    }
-}
-
-impl DecorProviders {
-    #[inline]
-    pub(crate) unsafe fn validate_botline(&self, a0: *mut c_void) {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(a0) }
     }
 }
 

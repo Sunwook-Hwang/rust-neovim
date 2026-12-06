@@ -57,10 +57,6 @@ pub(crate) fn functions() -> *const *const c_void {
         .as_ptr()
 }
 #[inline(always)]
-pub(crate) unsafe fn get_string(tv: *const Value) -> *const u8 {
-    unsafe { crate::value::typval_retired::entry_tv_get_string(tv.cast()).cast() }
-}
-#[inline(always)]
 pub(crate) fn user_index() -> usize {
     156
 }
@@ -317,7 +313,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_fullcommand(
     e: *mut c_void,
 ) {
     unsafe {
-        let mut name = self::get_string(arguments).cast_mut();
+        let mut name = crate::value::typval_retired::entry_tv_get_string(arguments.cast())
+            .cast::<u8>()
+            .cast_mut();
         (*result).kind = 2;
         (*result).data.string = ptr::null_mut();
         while *name == b':' {

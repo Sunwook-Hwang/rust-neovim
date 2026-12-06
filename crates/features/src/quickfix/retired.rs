@@ -86,10 +86,6 @@ pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
 
 pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
 
-pub(super) unsafe fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(arg.cast(), eap.cast()).cast() }
-}
-
 pub const IOSIZE: usize = 1025;
 const OPT_VAL_STRING: i32 = 2;
 pub(super) const OPT_LOCAL: i32 = 2;

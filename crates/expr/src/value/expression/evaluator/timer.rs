@@ -73,7 +73,7 @@ timer!(timer_due_cb,reovim_timer_due,(watcher:*mut c_void,data:*mut c_void)->(),
   if *field::<i32>(t,REPEAT)>=0{*field::<i32>(t,REPEAT)-=1;if *field::<i32>(t,REPEAT)==0{timer_stop(t);}}
   let mut argv=[Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};2];argv[0].kind=NUMBER;argv[0].data.number=i64::from(*field::<i32>(t,ID));let mut ret=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
   reovim_callback_call(field(t,CALLBACK),1,argv.as_mut_ptr(),&mut ret);
-  if hosts::called_emsg()>before && *hosts::did_emsg_ptr()!=0{*field::<i32>(t,ERRORS)+=1;if hosts::did_throw(){crate::upcalls_features::reovim_upcall_feat_ex_discard_current_exception();}}
+  if hosts::called_emsg()>before && *hosts::did_emsg_ptr()!=0{*field::<i32>(t,ERRORS)+=1;if *crate::startup::globals_retired::did_throw.get().cast_const().cast::<bool>(){crate::upcalls_features::reovim_upcall_feat_ex_discard_current_exception();}}
   *hosts::did_emsg_ptr()=saved;hosts::set_pressedreturn(pressed);
   if *field::<i32>(t,ERRORS)>=3{timer_stop(t);}crate::value::typval_retired::entry_tv_clear(&mut ret);
   if !*field::<bool>(t,STOPPED) && *field::<i64>(t,TIMEOUT)==0{crate::event::watchers::entry_time_watcher_start(field(t,WATCHER),hosts::reovim_timer_due_cb,0,0);}timer_decref(t);

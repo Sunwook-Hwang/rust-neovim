@@ -1310,7 +1310,7 @@ expression!(tv_dict_watcher_notify, reovim_tv_dict_watcher_notify, (e, d: *mut D
             let next=(*node).next; let w=watcher(node);
             if !(*w).busy && tv_dict_watcher_matches(e,w,key) {
                 let mut ret=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}; (*w).busy=true;
-                crate::value::expression::evaluator::retired::hosts::expression_callback_call(ptr::addr_of_mut!((*w).callback),3,args.as_mut_ptr(),&mut ret);
+                crate::value::expression::evaluator::retired::callback_call(ptr::addr_of_mut!((*w).callback).cast(),3,args.as_mut_ptr().cast(),(&raw mut ret).cast());
                 (*w).busy=false; clear_value(&mut ret); any_free|=(*w).needs_free;
             } node=next;
         }

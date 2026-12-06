@@ -98,7 +98,7 @@ unsafe fn channel_id(channel: *mut c_void) -> u64 {
             .cast::<u64>()
     }
 }
-unsafe fn error() -> ApiError {
+fn error() -> ApiError {
     ApiError {
         kind: -1,
         message: ptr::null_mut(),

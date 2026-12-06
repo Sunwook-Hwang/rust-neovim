@@ -21,7 +21,7 @@ message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
    *super::eval_host::need_clear_eos()=true;let previous=arg;let mut ret=core::mem::MaybeUninit::<Value>::uninit();
    if reovim_eval1(&mut arg,ret.as_mut_ptr(),&mut context)==0{if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && *hosts::did_emsg_ptr()==before && hosts::called_emsg()==called{(crate::value::typval_retired::reovim_value_string_error)(super::eval_host::invexpr(),previous);}*super::eval_host::need_clear_eos()=false;break;}*super::eval_host::need_clear_eos()=false;
    if (*command).skip==0{
-    if start{start=false;hosts::msg_ext_set_append((*command).index==COMMANDS[1]);hosts::msg_ext_set_kind(c"echo".as_ptr().cast());if (*command).index==COMMANDS[0]{if !hosts::msg_didout(){hosts::msg_sb_eol();}hosts::msg_start();}}
+    if start{start=false;hosts::msg_ext_set_append((*command).index==COMMANDS[1]);hosts::msg_ext_set_kind(c"echo".as_ptr().cast());if (*command).index==COMMANDS[0]{if !*crate::startup::globals_retired::msg_didout.get().cast_const().cast::<bool>(){hosts::msg_sb_eol();}hosts::msg_start();}}
     else if (*command).index==COMMANDS[0]{hosts::msg_puts_hl(c" ".as_ptr().cast(),*hosts::echo_hl_id.get(),false);}
     let text=parser::reovim_encode_tv2echo(ret.as_mut_ptr(),ptr::null_mut());crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_message_multiline(text.cast(),*hosts::echo_hl_id.get(),true,false,&mut clear);crate::allocation::xfree(text.cast());
    }
@@ -49,7 +49,7 @@ message!(ex_execute,reovim_message_execute,(command:*mut ExCommand)->(),{
   }
   if result!=0 && !array.data.is_null(){
    if (*command).index==COMMANDS[3]{hosts::msg_ext_set_kind(c"echomsg".as_ptr().cast());hosts::msg(array.data,*hosts::echo_hl_id.get());}
-   else if (*command).index==COMMANDS[4]{let saved=*hosts::did_emsg_ptr();hosts::reovim_message_error(array.data);if !hosts::force_abort(){*hosts::did_emsg_ptr()=saved;}}
+   else if (*command).index==COMMANDS[4]{let saved=*hosts::did_emsg_ptr();hosts::reovim_message_error(array.data);if !*crate::startup::globals_retired::force_abort.get().cast_const().cast::<bool>(){*hosts::did_emsg_ptr()=saved;}}
    else if (*command).index==COMMANDS[2]{hosts::reovim_message_execute_line(array.data,command.cast());}
   }
   crate::garray::reovim_ga_clear(&mut array);if (*command).skip!=0{*super::eval_host::emsg_skip()-=1;}(*command).next=super::eval_host::next_command(arg);

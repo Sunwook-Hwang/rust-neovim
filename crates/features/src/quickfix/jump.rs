@@ -492,7 +492,7 @@ unsafe fn first(s: *mut Stack, id: u32, force: i32) {
             return;
         }
         if !super::reovim_qf_list_empty(current(s)) {
-            jump(s, 0, 0, force);
+            jump_new(s, 0, 0, force, false);
         }
     }
 }

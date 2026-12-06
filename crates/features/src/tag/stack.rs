@@ -236,12 +236,6 @@ unsafe fn add_list(w: *mut c_void, list: *mut List) {
         }
     }
 }
-unsafe fn set_index(w: *mut c_void, i: i32) {
-    unsafe {
-        *index(w) = i;
-        *index(w) = (*index(w)).max(0).min(*length(w));
-    }
-}
 pub(crate) unsafe fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action: i32) -> i32 {
     unsafe {
         if *super::retired::tfu_in_use.get() {
@@ -263,7 +257,7 @@ pub(crate) unsafe fn reovim_tag_stack_set(w: *mut c_void, d: *const Dict, action
             let idx = (value::reovim_tv_get_number_chk(ptr::addr_of!((*di).value), &mut error)
                 as i32)
                 .wrapping_sub(1);
-            set_index(w, idx);
+            *index(w) = idx.clamp(0, *length(w));
         }
         if action == i32::from(b't') {
             let base = entries(w);

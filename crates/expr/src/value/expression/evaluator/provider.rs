@@ -49,7 +49,7 @@ provider!(eval_has_provider,reovim_provider_has,(feature:*const u8,throw_fast:bo
    if !native{len=name(&mut buffer,b"provider#",normalized.as_ptr(),b"#bogus");crate::runtime::retired::c_script_autoload(buffer.as_ptr(),len as usize,false);}
    len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
    if reovim_eval_variable(buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
-    name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if !userfunc::reovim_user_find_func(buffer.as_ptr()).is_null() && super::retired::hosts::p_lpl()!=0{super::retired::hosts::reovim_provider_diagnostic(1,normalized.as_ptr(),ptr::null());}return false;
+    name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if !userfunc::reovim_user_find_func(buffer.as_ptr()).is_null() && *crate::startup::globals_retired::p_lpl.get().cast_const().cast::<i32>()!=0{super::retired::hosts::reovim_provider_diagnostic(1,normalized.as_ptr(),ptr::null());}return false;
    }
   }
   let mut ok=(*tv.as_ptr()).kind==NUMBER && (*tv.as_ptr()).data.number==2;

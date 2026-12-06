@@ -589,21 +589,15 @@ unsafe extern "C-unwind" fn find_pattern_in_path(
         )
     }
 }
+pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
 pub(super) use crate::storage::memline::native::ml_preserve;
 pub(crate) use crate::storage::undo::retired::entry_u_redo as u_redo;
 pub(super) use crate::upcalls_l2::reovim_upcall_l2_shada_write_file as shada_write_file;
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc as vpeekc;
 pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_make_popup as pum_make_popup;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_start as var_redir_start;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_var_redir_stop as var_redir_stop;
 pub(crate) use crate::value::window::frame::entry_win_float_remove as win_float_remove;
-#[inline]
-unsafe fn vim_dialog_yesno(type_: i32, title: *const u8, message: *const u8, dflt: i32) -> i32 {
-    unsafe {
-        crate::message::reovim_vim_dialog_yesno(type_, title.cast_mut(), message.cast_mut(), dflt)
-    }
-}
-pub(super) use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
-pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vpeekc as vpeekc;
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C-unwind" fn ExpandGeneric(
@@ -763,7 +757,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_lifecycle_confirm_more(n: i32) -> 
             fmt,
             &[crate::message::FormatArg::Signed(i64::from(n))],
         );
-        vim_dialog_yesno(VIM_QUESTION, ptr::null(), text.as_ptr(), 1)
+        crate::message::reovim_vim_dialog_yesno(
+            VIM_QUESTION,
+            ptr::null_mut(),
+            text.as_ptr().cast_mut(),
+            1,
+        )
     }
 }
 

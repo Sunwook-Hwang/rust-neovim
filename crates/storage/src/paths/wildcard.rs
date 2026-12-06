@@ -1,8 +1,8 @@
 //! Filter filesystem matches and collect the output of backtick expansion.
 use super::directory::reovim_path_add_separator;
 use super::retired::{
-    K_SHELL_OPT_SILENT, MAXPATHL, PATHSEP_STR, eval_to_string, get_cmd_output, os_can_exe,
-    os_isdir, os_path_exists, path_link_exists,
+    K_SHELL_OPT_SILENT, MAXPATHL, PATHSEP_STR, get_cmd_output, os_can_exe, os_isdir,
+    os_path_exists, path_link_exists,
 };
 use super::with_url;
 use core::{ffi::c_char, ptr, slice};
@@ -137,7 +137,8 @@ pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
     unsafe {
         let cmd = reovim_xmemdupz(pattern.add(1).cast(), length(pattern) - 2).cast::<u8>();
         let output = if *cmd == b'=' {
-            eval_to_string(cmd.add(1), true, false)
+            crate::upcalls::reovim_upcall_l4e_e_eval_to_string(cmd.add(1).cast(), true, false)
+                .cast::<u8>()
         } else {
             let flags = if expand & EW_SILENT != 0 {
                 K_SHELL_OPT_SILENT

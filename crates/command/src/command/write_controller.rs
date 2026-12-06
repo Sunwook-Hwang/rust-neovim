@@ -473,6 +473,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(e: *mut Exarg) {
         }
     }
 }
-unsafe fn matches_command(command: i32, indices: &[usize]) -> bool {
+fn matches_command(command: i32, indices: &[usize]) -> bool {
     indices.iter().any(|i| command == id(*i))
 }

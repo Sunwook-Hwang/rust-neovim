@@ -272,7 +272,7 @@ unsafe fn alloc_stack(kind: i32, n: i32) -> *mut Stack {
         };
         (*stack).kind = kind;
         (*stack).buffer = 0;
-        (*stack).lists = alloc_lists(n);
+        (*stack).lists = crate::allocation::xcalloc(n as usize, size_of::<List>()).cast();
         (*stack).capacity = n;
         stack
     }

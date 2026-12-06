@@ -89,7 +89,12 @@ pub unsafe extern "C" fn reovim_var2fpos(
             ptr::copy(cursor, pos, 1);
         } else if *name == b'v' && *name.add(1) == 0 {
             ptr::copy(
-                if hosts::visual_active() && window == hosts::curwin().cast::<u8>() {
+                if *crate::startup::globals_retired::VIsual_active
+                    .get()
+                    .cast_const()
+                    .cast::<bool>()
+                    && window == hosts::curwin().cast::<u8>()
+                {
                     hosts::VIsual.get().cast_const().cast::<Position>()
                 } else {
                     cursor

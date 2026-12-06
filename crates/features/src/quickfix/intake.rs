@@ -362,10 +362,11 @@ unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
 }
 unsafe fn expr(e: *mut Exarg) {
     unsafe {
-        if expr_pre((*e).cmdidx) == 0 {
+        if !pre((*e).cmdidx, 2, true) {
             return;
         }
-        let tv = retired::eval_expr((*e).arg, e);
+        let tv = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr((*e).arg.cast(), e.cast())
+            .cast::<Value>();
         if tv.is_null() {
             return;
         }

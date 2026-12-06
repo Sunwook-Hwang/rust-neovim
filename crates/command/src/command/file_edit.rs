@@ -305,8 +305,9 @@ pub unsafe fn reovim_do_ecmd(
                         );
                         let action = if flags & 1 != 0
                             || (!terminal.is_null()
-                                && super::ex_cmds_retired::terminal_running(terminal))
-                        {
+                                && crate::upcalls_l6_grid::reovim_upcall_l6g_terminal_running(
+                                    terminal.cast(),
+                                )) {
                             0
                         } else {
                             id(6)

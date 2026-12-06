@@ -16,7 +16,7 @@ pub mod wildcard;
 pub(crate) mod retired {
     use super::compare;
     use super::*;
-    use crate::upcalls::{reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l4e_e_eval_to_string};
+    use crate::upcalls::reovim_upcall_l2_ml_curbuf_ptr;
     pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
@@ -64,12 +64,6 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_fileid as os_fileid;
 
     pub(super) use crate::upcalls::reovim_upcall_l2_path_link_id as path_link_id;
-
-    #[inline]
-    pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {
-        // SAFETY: Caller passes valid NUL-terminated expression string.
-        unsafe { reovim_upcall_l4e_e_eval_to_string(arg.cast(), convert, use_sandbox).cast() }
-    }
 
     pub(super) unsafe extern "C" fn path_sort(names: *mut *mut u8, count: usize) {
         if count <= 1 {

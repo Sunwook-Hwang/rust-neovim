@@ -393,11 +393,8 @@ unsafe fn free_formats(slot: *mut *mut Format) {
         *retired::fmt_start.get() = ptr::null_mut();
     }
 }
-unsafe fn buffer_size(input: *const u8) -> usize {
-    // SAFETY: `input` is a NUL-terminated errorformat string.
-    unsafe {
-        42 + (crate::text::length(input) << 2) + PATTERNS.iter().map(|p| p.len()).sum::<usize>() + 2
-    }
+fn buffer_size(input: &[u8]) -> usize {
+    42 + (input.len() << 2) + PATTERNS.iter().map(|p| p.len()).sum::<usize>() + 2
 }
 pub unsafe extern "C" fn part_length(input: *const u8) -> i32 {
     // SAFETY: `input` is a NUL-terminated errorformat string.
@@ -405,7 +402,8 @@ pub unsafe extern "C" fn part_length(input: *const u8) -> i32 {
 }
 unsafe fn parse(mut input: *mut u8) -> *mut Format {
     unsafe {
-        let buffer = crate::allocation::xmalloc(buffer_size(input)).cast::<u8>();
+        let input_bytes = core::ffi::CStr::from_ptr(input.cast()).to_bytes();
+        let buffer = crate::allocation::xmalloc(buffer_size(input_bytes)).cast::<u8>();
         let mut first: *mut Format = ptr::null_mut();
         let mut last: *mut Format = ptr::null_mut();
         while *input != 0 {
@@ -463,7 +461,10 @@ export!(reovim_qf_efm_scanf,scanf,(input:*mut *const u8,base:*const u8,len:i32,o
 export!(reovim_qf_efm_prefix,prefix,(input:*const u8,info:*mut Format)->*const u8);
 export!(reovim_qf_efm_compile,compile_pattern,(input:*const u8,len:i32,info:*mut Format,out:*mut u8)->i32);
 export!(reovim_qf_efm_free,free_formats,(slot:*mut *mut Format)->());
-export!(reovim_qf_efm_buffer_size,buffer_size,(input:*const u8)->usize);
+pub unsafe extern "C" fn reovim_qf_efm_buffer_size(input: *const u8) -> usize {
+    // SAFETY: `input` is a NUL-terminated errorformat string.
+    unsafe { buffer_size(core::ffi::CStr::from_ptr(input.cast()).to_bytes()) }
+}
 /// # Safety
 /// Input is terminated;the returned byte length must fit the Native int contract.
 pub use self::part_length as reovim_qf_efm_part_length;
@@ -785,5 +786,12 @@ mod tests {
         assert_eq!(prefixed, b"^ignore\\.*$");
         assert_eq!(prefix_state.flags, b'-' as i8);
         assert_eq!(prefix_state.prefix, b'G' as i8);
+    }
+
+    #[test]
+    fn buffer_size_scales_with_input_length() {
+        let base = super::buffer_size(b"");
+        assert!(base > 44);
+        assert_eq!(super::buffer_size(b"%f:%l:%m"), base + (8 << 2));
     }
 }

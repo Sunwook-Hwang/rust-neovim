@@ -166,7 +166,7 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
   }
   let id=super::retired::get_copyID();let mut abort=userfunc::reovim_user_set_ref_in_previous_funccal(id);
   abort=abort || garbage_collect_scriptvars(id);
-  let mut buffer=hosts::firstbuf().cast::<u8>();
+  let mut buffer=(*crate::startup::globals_retired::firstbuf.get().cast_const().cast::<*mut c_void>()).cast::<u8>();
   while !buffer.is_null(){
    abort=abort || set_ref_in_item(buffer.add(BUFFER_OFFSETS[1]).cast(),id,ptr::null_mut(),ptr::null_mut());
    for offset in &BUFFER_OFFSETS[2..9]{abort=abort || callback(buffer.add(*offset).cast(),id,ptr::null_mut(),ptr::null_mut());}
@@ -180,7 +180,7 @@ marking!(garbage_collect,reovim_gc_collect,(testing:bool)->bool,{
   abort = abort || hosts::set_ref_in_findfunc(id);
   let mut tab=hosts::first_tabpage().cast::<u8>();
   while !tab.is_null(){
-   let mut window=if tab==hosts::curtab().cast::<u8>(){hosts::firstwin().cast::<u8>()}else{pointer_at(tab,TAB_OFFSETS[1])};
+   let mut window=if tab==(*crate::startup::globals_retired::curtab.get().cast_const().cast::<*mut c_void>()).cast::<u8>(){(*crate::startup::globals_retired::firstwin.get().cast_const().cast::<*mut c_void>()).cast::<u8>()}else{pointer_at(tab,TAB_OFFSETS[1])};
    while !window.is_null(){abort=abort || set_ref_in_item(window.add(WINDOW_OFFSETS[1]).cast(),id,ptr::null_mut(),ptr::null_mut());window=pointer_at(window,WINDOW_OFFSETS[0]);}
    tab=pointer_at(tab,TAB_OFFSETS[0]);
   }

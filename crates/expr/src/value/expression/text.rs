@@ -929,49 +929,42 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
     }
 });
 #[inline(never)]
-unsafe fn utf16_index_ascii<const INVALID_BYTES: bool>(
-    _e: &TextFrame,
-    mut p: *const u8,
-    s: *const u8,
-    mut idx: i64,
-    charidx: bool,
-) -> i64 {
-    unsafe {
-        let mut len = 0i32;
-        let mut previous = 0;
-        while if charidx {
-            idx >= 0
-        } else {
-            p.offset_from(s) as i64 <= idx
-        } {
-            if *p == 0 {
-                return if if charidx {
-                    idx == 0
-                } else {
-                    p.offset_from(s) as i64 == idx
-                } {
-                    i64::from(len)
-                } else {
-                    -1
-                };
-            }
-            previous = len;
-            let (n, c) = if *p < 128 || (INVALID_BYTES && !(0xc0..=0xfd).contains(&*p)) {
-                (1, i32::from(*p))
+fn utf16_index_bytes<const INVALID_BYTES: bool>(bytes: &[u8], mut idx: i64, charidx: bool) -> i64 {
+    let mut pos = 0usize;
+    let mut len = 0i32;
+    let mut previous = 0;
+    while if charidx {
+        idx >= 0
+    } else {
+        (pos as i64) <= idx
+    } {
+        let Some(&first) = bytes.get(pos) else {
+            return if if charidx {
+                idx == 0
             } else {
-                crate::render::decode_bounded(p, usize::MAX).unwrap()
+                (pos as i64) == idx
+            } {
+                i64::from(len)
+            } else {
+                -1
             };
-            if c > 0xffff {
-                len += 1;
-            }
-            p = p.add(n);
-            if charidx {
-                idx -= 1;
-            }
+        };
+        previous = len;
+        let (n, c) = if first < 128 || (INVALID_BYTES && !(0xc0..=0xfd).contains(&first)) {
+            (1, i32::from(first))
+        } else {
+            crate::render::decode_bounded_slice(&bytes[pos..]).unwrap_or((1, i32::from(first)))
+        };
+        if c > 0xffff {
             len += 1;
         }
-        i64::from(previous)
+        pos += n;
+        if charidx {
+            idx -= 1;
+        }
+        len += 1;
     }
+    i64::from(previous)
 }
 text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
@@ -995,11 +988,13 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
             && (*args.add(3)).kind != UNKNOWN
             && retired::tv_get_bool_chk(args.add(3), ptr::null_mut()) != 0;
         if countcc && *s < 128 {
-            (*ret).data.number = utf16_index_ascii::<false>(e, s, s, idx, charidx);
+            let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+            (*ret).data.number = utf16_index_bytes::<false>(bytes, idx, charidx);
             return;
         }
         if countcc && !(0xc0..=0xfd).contains(&*s) {
-            (*ret).data.number = utf16_index_ascii::<true>(e, s, s, idx, charidx);
+            let bytes = core::ffi::CStr::from_ptr(s.cast()).to_bytes();
+            (*ret).data.number = utf16_index_bytes::<true>(bytes, idx, charidx);
             return;
         }
         let mut p = s;
@@ -1996,7 +1991,7 @@ text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,option
 
 #[cfg(test)]
 mod text_safe_tests {
-    use super::{parse_decimal_i64, scanned_codepoint_length_bytes};
+    use super::{parse_decimal_i64, scanned_codepoint_length_bytes, utf16_index_bytes};
 
     #[test]
     fn scanned_codepoint_length_handles_valid_and_truncated_utf8() {
@@ -2031,5 +2026,28 @@ mod text_safe_tests {
         );
         assert_eq!(parse_decimal_i64(b"+abc"), None);
         assert_eq!(parse_decimal_i64(b""), None);
+    }
+
+    #[test]
+    fn utf16_index_bytes_handles_ascii_bmp_surrogates_and_invalid_bytes() {
+        let s = "aé😀z".as_bytes();
+        // Byte indices: a=0(1), é=1..3(2), 😀=3..7(4, 2 UTF-16 units), z=7(1), end=8
+        assert_eq!(utf16_index_bytes::<false>(s, 0, false), 0);
+        assert_eq!(utf16_index_bytes::<false>(s, 1, false), 1);
+        assert_eq!(utf16_index_bytes::<false>(s, 3, false), 2);
+        assert_eq!(utf16_index_bytes::<false>(s, 7, false), 4);
+        assert_eq!(utf16_index_bytes::<false>(s, 8, false), 5);
+        assert_eq!(utf16_index_bytes::<false>(s, 9, false), -1);
+        // Char indices: 0='a'->0, 1='é'->1, 2='😀'->2, 3='z'->4, 4=end->5, 5=oob->-1
+        assert_eq!(utf16_index_bytes::<false>(s, 0, true), 0);
+        assert_eq!(utf16_index_bytes::<false>(s, 2, true), 2);
+        assert_eq!(utf16_index_bytes::<false>(s, 3, true), 4);
+        assert_eq!(utf16_index_bytes::<false>(s, 4, true), 5);
+        assert_eq!(utf16_index_bytes::<false>(s, 5, true), -1);
+        // Invalid lead/continuation bytes treated as 1 unit each when INVALID_BYTES=true
+        let raw = &[0x80u8, b'a', 0xff];
+        assert_eq!(utf16_index_bytes::<true>(raw, 0, true), 0);
+        assert_eq!(utf16_index_bytes::<true>(raw, 2, true), 2);
+        assert_eq!(utf16_index_bytes::<true>(raw, 3, true), 3);
     }
 }

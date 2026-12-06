@@ -235,13 +235,6 @@ pub(super) unsafe fn tell_file(fp: *mut c_void) -> i64 {
 }
 
 #[inline]
-unsafe fn reset_file(fp: *mut c_void) -> i32 {
-    // SAFETY: `fp` is a live `TagReader` from `open_tag_reader`.
-    unsafe { (*fp.cast::<TagReader>()).pos = 0 };
-    0
-}
-
-#[inline]
 unsafe fn read_line(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
     debug_assert!(size > 0);
     // SAFETY: `fp` is a live `TagReader` and `buf` is writable for `size` bytes.
@@ -472,7 +465,7 @@ pub(crate) unsafe fn reovim_tag_next_line(s: *mut State, i: *mut SearchInfo) -> 
             (*i).current -= ((*s).line_size * 2) as i64;
             if (*i).current < 0 {
                 (*i).current = 0;
-                reset_file((*s).file);
+                (*(*s).file.cast::<TagReader>()).pos = 0;
                 (*s).state = 4;
             }
         }
